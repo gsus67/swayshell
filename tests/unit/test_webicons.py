@@ -2,7 +2,6 @@ import base64
 import io
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -13,9 +12,9 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock, patch
 import zlib
-
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -56,7 +55,7 @@ def make_ico(extra_bytes=0):
 
 
 def make_svg(body='<circle cx="16" cy="16" r="14"/>', prefix=""):
-    return f'{prefix}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">{body}</svg>'.encode("utf-8")
+    return f'{prefix}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">{body}</svg>'.encode()
 
 
 def rgba_png(*pixels, size=None):
@@ -1043,7 +1042,7 @@ class WebIconsTests(unittest.TestCase):
             self.assertIn(f'webIcon("{key}")', panel)
         # Lazy first-open icon fetch must cover every app/service submenu.
         # Only the keys of iconPageGroups count: a page name elsewhere in the panel fetches nothing.
-        groups = re.search(r"iconPageGroups: \(\{(.*?)\}\)", panel, re.S)[1]
+        groups = re.search(r"iconPageGroups: \(\{(.*?)\}\)", panel, re.DOTALL)[1]
         pages = {quoted or bare for quoted, bare in re.findall(r'(?:"([\w-]+)"|(\w+)):', groups)}
         for page in ("install-gaming", "ai", "remove-ai", "install-messaging", "remove-messaging",
                      "install", "development", "tools", "remove-tools", "compatibility", "drivers"):
@@ -1052,7 +1051,7 @@ class WebIconsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node requerido")
     def test_app_icon_priority_keeps_installed_desktop_icon_over_cached_favicon_and_generic(self):
         source = (ROOT / "shell/core/ApplicationService.qml").read_text(encoding="utf-8")
-        app_fn = re.search(r"function appIcon\(.*?\n    \}", source, re.S)[0]
+        app_fn = re.search(r"function appIcon\(.*?\n    \}", source, re.DOTALL)[0]
         cleaned = re.sub(r": (?:string|var|bool|real)", "", app_fn)
         system_icons = (ROOT / "shell/core/SystemIcons.js").read_text(encoding="utf-8").replace(".pragma library", "")
         script = system_icons + """

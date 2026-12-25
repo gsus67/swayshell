@@ -2,12 +2,13 @@
 
 import json
 import os
-from pathlib import Path
+import runpy
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,12 +16,19 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.foot_theme import apply_foot_theme, foot_colors, ink, stub_ini, theme_ini, write_new
+from swayshell.foot_theme import (
+    apply_foot_theme,
+    foot_colors,
+    ink,
+    stub_ini,
+    theme_ini,
+    write_new,
+)
 from swayshell.i18n import t
 
-PALETTE = dict(base="#202020", surface="#2d2d2d", text="#ffffff", muted="#a1a1a1",
-               accent="#4c1d95", warning="#ffb900", critical="#e81123",
-               font="JetBrainsMono Nerd Font", spacing=8)
+PALETTE = {"base": "#202020", "surface": "#2d2d2d", "text": "#ffffff", "muted": "#a1a1a1",
+           "accent": "#4c1d95", "warning": "#ffb900", "critical": "#e81123",
+           "font": "JetBrainsMono Nerd Font", "spacing": 8}
 
 
 class FootThemeTests(unittest.TestCase):
@@ -38,7 +46,7 @@ class FootThemeTests(unittest.TestCase):
                "PATH": os.environ.get("PATH", "")}
         return subprocess.run(  # noqa: S603 - fixed local test script and arguments
             [sys.executable, str(ROOT / "scripts/sway-autostart.py"), *args],
-            env=env, capture_output=True, text=True, timeout=60)
+            env=env, capture_output=True, text=True, check=False, timeout=60)
 
     def test_theme_ini_uses_the_theme_font_spacing_and_an_opaque_background(self):
         ini = theme_ini(PALETTE)
@@ -57,6 +65,39 @@ class FootThemeTests(unittest.TestCase):
             with self.subTest(palette=palette):
                 self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", theme_ini(palette))
 
+    def test_theme_ini_font_size_follows_the_text_scale(self):
+        for scale, size in ((100, 14), (115, 16), (130, 18), (150, 21)):
+            with self.subTest(textScale=scale):
+                ini = theme_ini(dict(PALETTE, textScale=scale))
+                self.assertIn(f"font=JetBrainsMono Nerd Font:pixelsize={size}\n", ini)
+                self.assertEqual(ini.count("pixelsize="), 1)
+
+    def test_theme_ini_keeps_fourteen_pixels_without_a_valid_text_scale(self):
+        for scale in (None, 99, 0, -130, True, "130", 130.0, [130]):
+            with self.subTest(textScale=scale):
+                palette = dict(PALETTE) if scale is None else dict(PALETTE, textScale=scale)
+                self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", theme_ini(palette))
+
+    def test_apply_writes_the_scaled_font_size_into_the_fragment(self):
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=150)), ("written", True))
+        fragment = (self.foot_dir / "swayshell-theme.ini").read_text()
+        self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=21\n", fragment)
+        self.assertEqual(fragment.count("pixelsize="), 1)
+
+    def test_changing_the_text_scale_rewrites_the_fragment_and_leaves_the_user_file_alone(self):
+        self.foot_dir.mkdir(parents=True)
+        fragment = self.foot_dir / "swayshell-theme.ini"
+        # A foot.ini of the user that already includes the fragment and adds their own setting.
+        user_text = f"include={fragment}\n[main]\nfont=Comic:pixelsize=22\n"
+        user_ini = self.foot_dir / "foot.ini"
+        user_ini.write_text(user_text)
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=100)), ("edited", True))
+        self.assertIn("pixelsize=14\n", fragment.read_text())
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=130)), ("edited", True))
+        self.assertIn("pixelsize=18\n", fragment.read_text())
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=130)), ("edited", False))
+        self.assertEqual(user_ini.read_text(), user_text)
+
     def test_theme_ini_maps_the_sixteen_ansi_colors_from_the_palette(self):
         ini = theme_ini(PALETTE)
         regular = ("202020", "e81123", "4c1d95", "ffb900", "4c1d95", "4c1d95", "4c1d95", "ffffff")
@@ -64,8 +105,8 @@ class FootThemeTests(unittest.TestCase):
             "background": "202020", "foreground": "ffffff",
             "selection-foreground": "ffffff", "selection-background": "4c1d95",
             **{f"regular{index}": value for index, value in enumerate(regular)},
-            **{"bright0": "a1a1a1",
-               **{f"bright{index}": value for index, value in enumerate(regular) if index}},
+            "bright0": "a1a1a1",
+            **{f"bright{index}": value for index, value in enumerate(regular) if index},
         }
         for name, value in expected.items():
             with self.subTest(name=name):
@@ -161,6 +202,19 @@ class FootThemeTests(unittest.TestCase):
         self.assertTrue(fragment.is_absolute())
         self.assertEqual(stub_ini(fragment).splitlines()[2], f"include={fragment}")
 
+    def test_theme_warning_uses_the_system_language_when_the_configured_one_is_invalid(self):
+        sway_palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"]
+        self.config_dir.mkdir()
+        for lang, locale, fragment in (("fr", "en_US.UTF-8", "Invalid theme"), (5, "en_US.UTF-8", "Invalid theme"),
+                                       ("fr", "es_ES.UTF-8", "inválido"), (None, "es_ES.UTF-8", "inválido"),
+                                       ("es", "en_US.UTF-8", "inválido"), ("en", "es_ES.UTF-8", "Invalid theme")):
+            with self.subTest(lang=lang, locale=locale):
+                (self.config_dir / "config.json").write_text(json.dumps({"lang": lang, "theme": "no-such-theme"}))
+                env = {"LC_ALL": "", "LC_MESSAGES": "", "LANG": locale}
+                with patch.dict(os.environ, env), self.assertLogs("swayshell.config", "WARNING") as logs:
+                    sway_palette(self.config_dir)
+                self.assertTrue(any(fragment in line for line in logs.output), logs.output)
+
     def test_colors_only_writes_the_foot_theme(self):
         result = self.run_autostart("--colors-only")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -211,6 +265,24 @@ class FootThemeTests(unittest.TestCase):
         result = self.run_autostart("--colors-only")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", fragment.read_text())
+
+    def test_autostart_scales_the_foot_font_size_when_config_declares_a_text_scale(self):
+        self.config_dir.mkdir()
+        # The custom font proves config.json validated with textScale=150 instead of falling back to defaults.
+        (self.config_dir / "config.json").write_text(
+            json.dumps({"version": 1, "textScale": 150, "font": "DejaVu Sans Mono"}))
+        result = self.run_autostart("--colors-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fragment = (self.foot_dir / "swayshell-theme.ini").read_text()
+        self.assertIn("font=DejaVu Sans Mono:pixelsize=21\n", fragment)
+        self.assertEqual(fragment.count("pixelsize="), 1)
+
+    def test_autostart_keeps_fourteen_pixels_when_config_does_not_declare_a_text_scale(self):
+        self.config_dir.mkdir()
+        (self.config_dir / "config.json").write_text(json.dumps({"version": 1, "font": "DejaVu Sans Mono"}))
+        result = self.run_autostart("--colors-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", (self.foot_dir / "swayshell-theme.ini").read_text())
 
     def test_explicit_path_leaves_the_real_foot_alone(self):
         target = self.root / "other" / "config"

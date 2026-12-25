@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import pty
 import re
 import runpy
@@ -12,18 +11,19 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit.profile_env import isolated_environment
 
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit.probe_process import popen_in_group, run_in_group
+from tests.unit.test_install_ownership import OLD_BAR_UNITS
+
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
-
-from tests.unit.probe_process import popen_in_group, run_in_group
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -569,6 +569,114 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.config_home / "xdg-desktop-portal").exists())
 
+    def test_uninstall_removes_the_portal_configuration_only_when_it_is_the_one_installed(self):
+        path = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        shipped = (ROOT / "config/sway-portals.conf").read_bytes()
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        self.assertEqual(path.read_bytes(), shipped)
+        dry = self.install("--uninstall", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(self.said("install.dry_uninstall_portal", dry.stdout, path=path), dry.stdout)
+        self.assertEqual(path.read_bytes(), shipped)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.said("install.portal_removed", result.stdout, path=path), result.stdout)
+        self.assertFalse(path.exists())
+        # The folder may hold the user's other portal files: it stays.
+        self.assertTrue(path.parent.is_dir())
+        # A second uninstall has nothing to say about it.
+        again = self.install("--uninstall")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        for key in ("install.portal_removed", "install.portal_kept"):
+            for text in (again.stdout, again.stderr):
+                self.assertFalse(self.said(key, text, path=path), text)
+
+    def test_uninstall_keeps_a_portal_configuration_that_is_not_ours_and_says_so(self):
+        path = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        shipped = (ROOT / "config/sway-portals.conf").read_bytes()
+        target = self.home / "portals-of-the-user.conf"
+
+        def edit(_):
+            path.write_bytes(shipped + b"# mine\n")
+
+        def link(_):
+            target.write_bytes(shipped)
+            path.unlink()
+            path.symlink_to(target)
+
+        for name, change in (("edited", edit), ("symlink with the same bytes", link)):
+            with self.subTest(name):
+                self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+                change(path)
+                before = (path.is_symlink(), path.read_bytes())
+                dry = self.install("--uninstall", "--dry-run")
+                self.assertEqual(dry.returncode, 0, dry.stderr)
+                self.assertTrue(self.said("install.dry_portal_kept", dry.stdout, path=path), dry.stdout)
+                self.assertFalse(self.said("install.portal_kept", dry.stderr, path=path), dry.stderr)
+                self.assertFalse(self.said("install.dry_uninstall_portal", dry.stdout, path=path), dry.stdout)
+                result = self.install("--uninstall")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.said("install.portal_kept", result.stderr, path=path), result.stderr)
+                self.assertFalse(self.said("install.portal_removed", result.stdout, path=path), result.stdout)
+                self.assertEqual((path.is_symlink(), path.read_bytes()), before)
+                path.unlink()
+
+    def test_terminal_install_says_it_cannot_offer_tty1_for_a_shell_without_a_profile(self):
+        profiles = (".bash_profile", ".bash_login", ".profile", ".zprofile")
+        for shell in ("fish", "tcsh", "nu"):
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = f"/usr/bin/{shell}"
+                result = self.install_with_login_answer(b"")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.said("install.tty_login_unsupported", result.stderr, login_shell=shell),
+                                result.stderr)
+                self.assertNotIn("tty1? [S/n]", result.stderr)
+                for name in profiles:
+                    self.assertFalse((self.home / name).exists(), name)
+        # With a display manager the question would not have been asked either: nothing to explain.
+        (self.home / "display-manager").write_text("", encoding="utf-8")
+        self.env["SHELL"] = "/usr/bin/fish"
+        result = self.install_with_login_answer(b"")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.tty_login_unsupported", result.stderr, login_shell="fish"),
+                         result.stderr)
+
+    def test_install_without_a_terminal_does_not_complain_about_the_shell(self):
+        self.env["SHELL"] = "/usr/bin/fish"
+        result = self.install("--yes", "--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.tty_login_unsupported", result.stderr, login_shell="fish"),
+                         result.stderr)
+
+    def test_install_retires_an_edited_legacy_unit_of_an_old_git_checkout_with_a_copy(self):
+        self.unit_dir.mkdir(parents=True)
+        old = self.unit_dir / "sway-bar.service"
+        edited = OLD_BAR_UNITS[0] + b"Environment=MINE=1\n"
+        old.write_bytes(edited)
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old.exists())
+        self.assertEqual(old.with_name(old.name + ".swayshell.bak").read_bytes(), edited)
+
+    def test_every_python_the_installer_runs_is_the_validated_one_in_isolated_mode(self):
+        # A python3 first in the PATH that records how it is called. The installer validates it once
+        # and must then run it as "$translator -I ..." (or "-I -B" / "-IB", which also skip the bytecode),
+        # never as a bare `python3` found again later.
+        calls = self.home / "python3.log"
+        self.executable("python3", f'printf "%s\\n" "$1" >> "{calls}"\nexec "{sys.executable}" "$@"\n')
+        self.set_sway_session()
+        self.write_sway_config(b"# Sway config\n")
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first_arguments = calls.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(first_arguments)
+        # The CLI is started by its own `#!/usr/bin/env python3` line: that call is not the installer's.
+        own_calls = [argument for argument in first_arguments if argument != str(ROOT / "bin/swayshellctl")]
+        self.assertTrue(own_calls, first_arguments)
+        self.assertLessEqual(set(own_calls), {"-I", "-IB"}, first_arguments)
+        self.assertIn(b"exec sway", (self.home / ".bash_profile").read_bytes())
+
     def write_sway_config(self, content):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(content)
@@ -787,6 +895,103 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(usage, result.stdout)
 
+    def put_config(self, content):
+        """Leave `content` as config.json: bytes, or "directory" or "dangling" for what is not a file."""
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        path = self.config_dir / "config.json"
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink(missing_ok=True)
+        if content == "directory":
+            path.mkdir()
+        elif content == "dangling":
+            path.symlink_to(self.config_dir / "missing.json")
+        else:
+            path.write_bytes(content)
+        return path
+
+    # A config.json that fixes no language: it cannot be read, is not JSON or UTF-8, is not an object, is too
+    # deep, repeats a key or holds a number out of range. Each is syntactically JSON or not, but none counts.
+    DAMAGED_CONFIGS = (b"{broken", b"", b"\xff\xfe", b"[]", b'"es"', b'{"lang": "es", "lang": "es"}',
+                       b'{"lang": "es", "x": 1e999}', b"[" * 2000 + b"]" * 2000, "directory", "dangling")
+
+    def test_installer_with_damaged_config_follows_the_system_language(self):
+        # The same rule as without config.json, whatever the damage: a damaged file is not Spanish.
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        for content in self.DAMAGED_CONFIGS:
+            for locale, usage in (("en_US.UTF-8", "Usage: install.sh"), ("en", "Usage: install.sh"),
+                                  ("fr_FR.UTF-8", "Uso: install.sh"), ("es_ES.UTF-8", "Uso: install.sh")):
+                with self.subTest(content=content, locale=locale):
+                    path = self.put_config(content)
+                    result = run_in_group([str(ROOT / "scripts/install.sh"), "--help"],
+                                          env={**self.env, "LANG": locale}, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(usage, result.stdout)
+                    bogus = run_in_group([str(ROOT / "scripts/install.sh"), "--bogus"],
+                                         env={**self.env, "LANG": locale}, timeout=30)
+                    self.assertEqual(bogus.returncode, 2)
+                    self.assertIn("Unknown option" if usage.startswith("Usage") else "Opción desconocida",
+                                  bogus.stderr)
+                    if isinstance(content, bytes):
+                        self.assertEqual(path.read_bytes(), content)
+
+    def test_swayshellctl_with_damaged_config_follows_the_system_language(self):
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        cases = ((b'{"bar": ', "invalid JSON", "JSON inválido"),
+                 (b"\xff\xfe", "invalid encoding", "codificación"),
+                 (b'{"a": 1, "a": 2}', "duplicate JSON key", "clave JSON duplicada"),
+                 (b'{"x": 1e999}', "non-finite JSON number", "número JSON no finito"))
+        for content, english, spanish in cases:
+            for locale, expected in (("en_US.UTF-8", english), ("fr_FR.UTF-8", spanish),
+                                     ("es_ES.UTF-8", spanish)):
+                with self.subTest(content=content, locale=locale):
+                    path = self.put_config(content)
+                    self.env["LANG"] = locale
+                    result = self.cli("apply")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stderr)
+                    self.assertEqual(path.read_bytes(), content)
+        # `set lang` writes its own messages, also the failure of a damaged file, in the language asked for.
+        path = self.put_config(b'{"bar": ')
+        self.env["LANG"] = "es_ES.UTF-8"
+        result = self.cli("set", "lang", "en")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid JSON", result.stderr)
+        self.assertEqual(path.read_bytes(), b'{"bar": ')
+
+    def test_safe_mode_language_follows_the_system_unless_the_damaged_config_fixes_one(self):
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        self.state_path.parent.mkdir(parents=True)
+        for content, locale, language, notice in (
+            (b'{"bar": ', "en_US.UTF-8", "en", "safe mode"), (b'{"bar": ', "es_ES.UTF-8", "es", "modo seguro"),
+            (b"\xff\xfe", "fr_FR.UTF-8", "es", "modo seguro"), (b"[]", "en", "en", "safe mode"),
+            (b'{"a": 1, "a": 2}', "en_US.UTF-8", "en", "safe mode"),
+            (b'{"x": 1e999}', "en_US.UTF-8", "en", "safe mode"),
+            (b'{"lang": "fr", "a": 1, "a": 2}', "en_US.UTF-8", "en", "safe mode"),
+            # Valid JSON that fixes es or en but fails validation: that language is kept.
+            (b'{"lang": "es", "bar": 5}', "en_US.UTF-8", "es", "modo seguro"),
+            (b'{"lang": "en", "bar": 5}', "es_ES.UTF-8", "en", "safe mode"),
+            (b'{"lang": "fr", "bar": 5}', "en_US.UTF-8", "en", "safe mode"),
+        ):
+            with self.subTest(content=content, locale=locale):
+                path = self.put_config(content)
+                self.state_path.write_bytes(b"truncated")
+                self.env["LANG"] = locale
+                result = self.cli("apply", "--if-missing")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(notice, result.stderr)
+                self.assertEqual(json.loads(self.state_path.read_bytes())["lang"], language)
+                self.assertEqual(path.read_bytes(), content)
+        # A valid resolved.json is kept as it is, whatever the damaged config says.
+        kept = self.state_path.read_bytes()
+        self.env["LANG"] = "es_ES.UTF-8"
+        self.assertEqual(self.cli("apply", "--if-missing").returncode, 0)
+        self.assertEqual(self.state_path.read_bytes(), kept)
+
     def test_installer_and_autostart_use_configured_language(self):
         self.config_dir.mkdir(parents=True)
         config = self.config_dir / "config.json"
@@ -826,7 +1031,9 @@ class InstallTests(unittest.TestCase):
         old_config.write_text('{"bar": {"height": 34}}\n', encoding="utf-8")
         self.unit_dir.mkdir(parents=True)
         old_unit = self.unit_dir / "sway-bar.service"
-        old_unit.write_bytes((ROOT / "systemd/swayshell.service").read_bytes())
+        # The unit a git checkout of sway-bar really published (paths under %E/sway-bar/app), not
+        # the current one: the test would otherwise hide that the old one was treated as foreign.
+        old_unit.write_bytes(OLD_BAR_UNITS[-1])
         wants_dir = self.unit_dir / "sway-session.target.wants"
         wants_dir.mkdir()
         old_enablement = wants_dir / old_unit.name
@@ -848,6 +1055,8 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("app", result.stderr)
 
         self.assertFalse(old_unit.exists())
+        # Intact as published: nothing worth a copy.
+        self.assertFalse(old_unit.with_name(old_unit.name + ".swayshell.bak").exists())
         self.assertFalse(old_enablement.is_symlink())
         self.assertTrue(overrides.is_dir())
         unit = self.unit_dir / "swayshell.service"
@@ -1465,7 +1674,8 @@ class InstallTests(unittest.TestCase):
         exe_files = self.exe_registration()
         app.unlink()
         replace(app)
-        files = (*units, self.sway_config, profile, stub, fragment, *exe_files)
+        portal = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        files = (*units, self.sway_config, profile, stub, fragment, portal, *exe_files)
         before = {path: path.read_bytes() for path in files}
         links = {link: os.readlink(link) for link in (self.cli_link, keys)}
         self.assertIn(b"exec sway", before[profile])
@@ -1486,6 +1696,11 @@ class InstallTests(unittest.TestCase):
                                 "install.exe_handler_remove_failed"):
                     for stream_text in (result.stdout, result.stderr):
                         self.assertFalse(self.said(exe_key, stream_text), stream_text)
+                # Nor the portal configuration: it is neither removed nor announced as kept.
+                for portal_key in ("install.dry_uninstall_portal", "install.portal_removed",
+                                   "install.portal_kept", "install.dry_portal_kept"):
+                    for stream_text in (result.stdout, result.stderr):
+                        self.assertFalse(self.said(portal_key, stream_text, path=portal), stream_text)
                 # Nothing about Foot or the links is announced, changed or removed.
                 for stream_text in (result.stdout, result.stderr):
                     self.assertNotIn(str(stub.parent), stream_text)
@@ -2495,8 +2710,8 @@ class InstallTests(unittest.TestCase):
 
     def test_managed_block_has_no_panel_effects_and_removes_the_old_ones(self):
         legacy = (b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'",
-                  b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
-                  b" && swaymsg -q 'blur_radius 8'")
+                  (b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+                   b" && swaymsg -q 'blur_radius 8'"))
         end_marker = b"# END swayshell (scripts/install.sh)"
         for user_config in (b"set $mod Mod4\n", b"blur_radius 4\n"):
             with self.subTest(user_config=user_config):
@@ -2844,10 +3059,10 @@ class InstallTests(unittest.TestCase):
             signal.raise_signal(signal.SIGINT)
             cli["restore"](path, previous)
 
-        with patch.dict(publish.__globals__, revision=lambda *_: "old",
-                        wait_for_revision=interrupt, restore=restore):
-            with self.assertRaisesRegex(cli["ConfigError"], "interrumpida"):
-                publish(self.state_path, {}, config, {"version": 1}, None)
+        with (patch.dict(publish.__globals__, revision=lambda *_: "old",
+                         wait_for_revision=interrupt, restore=restore),
+              self.assertRaisesRegex(cli["ConfigError"], "interrumpida")):
+            publish(self.state_path, {}, config, {"version": 1}, None)
         self.assertEqual(config.read_bytes(), b"{}\n")
         self.assertEqual(self.state_path.read_bytes(), b'{"revision": "old"}\n')
         self.assertIs(signal.getsignal(signal.SIGINT), old_handler)
@@ -2855,7 +3070,7 @@ class InstallTests(unittest.TestCase):
     @staticmethod
     def package_maps():
         text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
-        bodies = [body for body in re.findall(r"packages=\((.*?)\)\n", text, re.S) if body]
+        bodies = [body for body in re.findall(r"packages=\((.*?)\)\n", text, re.DOTALL) if body]
         return [dict(re.findall(r"\[([\w-]+)\]=([\w+.-]+)", body)) for body in bodies]
 
     # Maintainer tools that never run on the user's session, so they need no package on the installer maps.
@@ -2943,7 +3158,7 @@ class InstallTests(unittest.TestCase):
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in ("qrencode + wl-clipboard", "NetworkManager + curl + iputils", "pciutils",
-                     "fwupd", "power-profiles-daemon", "brightnessctl", "polkit + udev"):
+                     "fwupd", "power-profiles-daemon", "brightnessctl + ddcutil", "polkit + udev"):
             self.assertIn(f"  - {name}.", result.stderr)
         self.assertNotIn("Comando de instalación", result.stderr)
         self.assertNotIn("[S/n]", result.stderr)

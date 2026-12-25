@@ -17,18 +17,21 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import (
-    ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, load_json,
+    ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, default_settings, load_json,
     load_theme, palette_overrides, valid_theme_name, validate_config, xdg_dir,
 )
 from swayshell.foot_theme import apply_foot_theme
-from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
+from swayshell.i18n import LANGUAGES, argparse_messages, language_or_system, t, using_language
 from swayshell.outputs_config import FILE_NAME as OUTPUTS_FILE
-from swayshell.sway_reload import INTERRUPTED, blocks, check_reload, deferred_stop
+from swayshell.sway_reload import INTERRUPTED, blocks, check_reload, deferred_stop, in_session
 from swayshell.sway_config import (
     BEGIN, DEFAULT_WALLPAPER, END, WALLPAPER, append_block, block_bounds, config_lock, expand_config,
     file_version, logical_lines, preserved_wallpaper_lines, split_block, write_file,
 )
-from swayshell.wallpapers import DEFAULT_IMAGE, default_desktop_line, listener_lines
+from swayshell.wallpapers import (
+    DEFAULT_IMAGE, WallpaperError, default_desktop_line, listener_lines, listener_upgrade, relaunch_listener,
+    upgraded_listener_lines, without_listener,
+)
 
 
 DISABLED = b"#swayshell-disabled# "
@@ -106,7 +109,7 @@ def client_colors(palette):
 
 
 def sway_palette(config_dir):
-    defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+    defaults = default_settings(load_json(ROOT / "config/config.default.json"))
     settings = config_dir / "config.json"
     raw = None
     if settings.is_file():
@@ -118,7 +121,7 @@ def sway_palette(config_dir):
     selected_name = default_name
     lang = defaults["lang"]
     if isinstance(raw, dict):
-        lang = raw.get("lang", lang)
+        lang = language_or_system(raw.get("lang"))
         raw_theme = raw.get("theme")
         if isinstance(raw_theme, dict) and isinstance(raw_theme.get("name"), str):
             selected_name = raw_theme["name"]
@@ -151,6 +154,9 @@ def sway_palette(config_dir):
     if config["font"]:
         # The configured font wins over the theme's, like Theme.qml (configuredFont first).
         palette["font"] = config["font"]
+    if "textScale" in config:
+        # Only when config.json declares it: the foot theme keeps its 14 pixels otherwise.
+        palette["textScale"] = config["textScale"]
     accent = config["bar"]["accent"]
     accents = loaded.get("namedAccents") or bundled["namedAccents"]
     if accent != "auto":
@@ -588,6 +594,7 @@ def restore_written(path, target, original, mode, written):
 
 def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None, validate=False):
     original = None
+    upgrade = None
     mode = 0o600
     exists = os.path.lexists(path)
     if not exists and uninstall:
@@ -631,8 +638,14 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
             raise ValueError(t("autostart.keybindings_path", path=keybindings))
         preserved = preserved_wallpaper_lines(original) if parts is not None else []
         palette = sway_palette(keybindings.parent)
+        # Managed listener lines of an older version (no `before-sleep`) are replaced by the
+        # current one; a listener of the user, inside or outside the block, is left alone.
+        upgrade = listener_upgrade(b"\n".join(preserved), converted)
+        if upgrade is not None:
+            preserved = [line.removesuffix(b"\n") for line in without_listener([line + b"\n" for line in preserved])]
         wallpaper = default_wallpaper(converted, target, theme_wallpaper(palette)) + preserved
-        wallpaper += listener_lines(b"\n".join([converted, *preserved]))
+        wallpaper += (listener_lines(b"\n".join([converted, *preserved])) if upgrade is None
+                      else upgraded_listener_lines(upgrade))
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
                              bindings=missing_default_bindings(converted, target, keybindings))
@@ -693,6 +706,13 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                                      stopped=stopped)
         if not uninstall and bar_count:
             print(t("autostart.disabled_bars", count=bar_count, path=path))
+    if upgrade is not None and in_session():
+        # Sway only runs `exec` at startup: without this the listener of the previous version
+        # (no `before-sleep`) would keep running, and sleeping unlocked, until the next login.
+        try:
+            relaunch_listener(upgrade)
+        except WallpaperError as error:
+            print(t(str(error)), file=sys.stderr)
 
 
 def parse_args():

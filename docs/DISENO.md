@@ -152,9 +152,13 @@ mantener legible el texto del tema. `Theme.surfaceGlass` usa el alfa del panel
 y `Theme.accentGlass` lo ajusta para destacar los controles seleccionados.
 Puedes cambiar los modos por separado con `swayshellctl appearance background.mode auto`
 y `swayshellctl appearance panels.background.mode glass`.
-`bar.accent` admite `auto` (el acento de la paleta), `blue`, `green`, `orange`,
-`pink`, `purple` o un color `#RRGGBB`. Los nombres tienen un tono por modo.
-Un valor inválido genera un aviso y usa el predeterminado.
+`bar.accent` admite `auto` (el acento de la paleta), el nombre de un acento del
+tema activo o un color `#RRGGBB`. Los nombres dependen del tema: `retro-terminal`
+y `cielo` definen `blue`, `green`, `orange`, `pink` y `purple`, y `crystalshell`
+y `eleven` definen `blue`, `brown`, `cyan`, `green`, `magenta`, `orange`, `red` y
+`yellow` (véase [`namedAccents`](TEMAS.md#bloque-namedaccents-opcional)). Los
+nombres tienen un tono por modo. Un nombre que el tema no define genera un aviso
+y usa el predeterminado.
 Tras editar `config.json`, ejecuta `swayshellctl apply`. También puedes
 guardar el modo y el acento desde Apariencia o con
 `swayshellctl appearance panelMode light` y `swayshellctl appearance accent blue`.
@@ -180,8 +184,15 @@ anteriores tras desinstalar. En Sway, Cristal se distingue de Transparente por s
   lateral, menús, barras de desplazamiento, descripciones, pestañas, barra de
   estado y cabeceras de listas. El helper escribe `gtk-application-prefer-dark-theme`
   en los `settings.ini` de GTK 3 y 4 y usa `gsettings` para aplicar `prefer-dark`
-  o `prefer-light`. El portal de ajustes de GTK publica esta preferencia cuando está
-  activo. Thunar puede requerir un reinicio para releer `settings.ini`.
+  o `prefer-light`. Un quinto argumento opcional, el factor de texto (`1.00` a
+  `1.50`, validado antes de cualquier efecto), fija además el
+  `text-scaling-factor` de `org.gnome.desktop.interface`; swayshell solo lo
+  pasa cuando `config.json` declara `textScale`, y sin él no toca ese ajuste.
+  El mismo valor hace crecer la altura de la barra (`Resolved.js`), el tamaño de
+  `foot` en el tema generado (`lib/swayshell/foot_theme.py`) y la ventana del
+  instalador (`catalog.json`).
+  El portal de ajustes de GTK publica esta preferencia cuando está activo. Thunar
+  puede requerir un reinicio para releer `settings.ini`.
 - El lector de paleta valida los colores y los ajustes de `palette.json`.
 - El resolvedor de módulos coloca las pastillas en las secciones que ya usa el arrastre.
 - El script de Sway valida cada RGB antes de escribir comandos en el bloque que retira el instalador.
@@ -204,6 +215,21 @@ requisitos (`swaylock`, `pgrep`, `systemd-run` o el entorno de sesión), se
 intenta el bloqueo nativo. Un fallo al ejecutar swaylock se comunica como error.
 La inactividad y el apagado de pantallas siguen delegados en `swayidle`, cuyo
 listener invoca el mismo comando y respeta la selección en cada bloqueo.
+El listener gestionado lleva además `before-sleep` con ese comando: logind avisa
+(`PrepareForSleep`) antes de suspender, hibernar o cerrar la tapa y, con `-w`,
+`swayidle` mantiene el inhibidor de retraso hasta que el comando termina, es decir,
+hasta que la sesión está bloqueada (`swayshellctl lock` solo retorna entonces). El
+límite: logind no espera más de `InhibitDelayMaxSec` (5 s por defecto; swayshell no
+toca la configuración del sistema) y el bloqueo puede tardar más (hasta 12 s por
+IPC, 3 s de confirmación y luego el respaldo con swaylock): pasado ese plazo logind
+duerme el equipo sin esperar. Las líneas escritas por versiones anteriores, sin
+`before-sleep`, se reconocen como propias y se migran al instalar o actualizar, al
+aplicar un fondo y al refrescar el listener (el `swayidle` en marcha se relanza); un
+listener de `swayidle` del usuario se respeta tal cual y es él quien debe añadir
+`before-sleep`. Sin `swayidle` (es opcional) no hay listener: Suspender y Hibernar
+del menú de energía bloquean primero, esperan a que la sesión conste bloqueada y,
+si no lo consigue en 15 s, no duermen el equipo y lo avisan; suspender con la tapa
+o con `systemctl` no queda cubierto sin ese listener.
 Los ejecutables se resuelven a rutas absolutas y se ejecutan con listas de
 argumentos, sin construir órdenes de shell con el ajuste de usuario.
 

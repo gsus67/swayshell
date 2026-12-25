@@ -1,7 +1,9 @@
 # Integración continua
 
-Todos los PR ejecutan todas las verificaciones de `.github/workflows/`,
-independientemente de sus etiquetas:
+Todos los PR ejecutan todas las verificaciones de `.github/workflows/`
+(`codeql.yml`, `osv.yml`, `security.yml` y `unit.yml`), independientemente de
+sus etiquetas. `release.yml` no es una verificación: solo se dispara al subir
+un tag `v*` (véase más abajo) y no se ejecuta en los PR:
 
 - **Seguridad**: `forbidden-words`,
   `gitleaks`, `ruff-s` y `shellcheck`, todos en `security.yml`.
@@ -16,8 +18,8 @@ Los `push` a `main` también ejecutan todas las verificaciones. Las
 revisiones programadas semanales (`codeql.yml`, `osv.yml` y `security.yml`)
 también ejecutan todo; `unit.yml` no tiene ejecución programada.
 
-Los flujos de trabajo en `.github/workflows/` validan cada cambio y ejecutan
-revisiones semanales:
+Estos son los flujos de trabajo de `.github/workflows/`; los de verificación
+validan cada cambio y algunos ejecutan revisiones semanales:
 
 - `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS. La
   suite (26-30 minutos en un solo job) se reparte en una matriz de 3 shards
@@ -34,9 +36,63 @@ revisiones semanales:
 - `security.yml`: detección de secretos con Gitleaks, reglas de seguridad de
   Python con Ruff (`--select S`), revisión de scripts shell con ShellCheck y
   control de términos prohibidos en el árbol.
+
+  Para declarar una excepción de las palabras vigiladas, añade una entrada al
+  mapa `allowed` del paso «Check forbidden terms»: la ruta del archivo y la
+  expresión regular completa de los únicos tokens que puede contener. El token
+  es la secuencia máxima sin espacios que contiene la palabra, con su
+  puntuación exacta (comillas, comas, paréntesis, corchetes, `;`): una URL
+  permitida con algo pegado, como `…/;v=2`, es otro token y falla. Cada
+  excepción se escribe como el literal que existe hoy, sin alternativas que
+  combinen nombres, terminaciones o puntuación que no aparecen juntos (por
+  ejemplo, `"network.dns_…": "…",` con su coma final, o cada URL de la prueba
+  de velocidad con la puntuación de su propia línea). La única salvedad es el SHA
+  fijado en `.github/workflows/osv.yml`: su excepción acepta cualquier SHA de 40
+  cifras hexadecimales, porque cambia con cada actualización. Si lo
+  permitido necesita espacios (un par clave/valor de i18n, una frase de la
+  licencia), el token solo se acepta además en la línea exacta que declara
+  `allowed_line` para ese archivo. Ningún archivo queda exento, tampoco el
+  workflow, donde las palabras se escriben con corchetes. Los archivos con
+  bytes NUL se revisan igual que el resto (cada NUL cuenta como un carácter
+  más del token y de la línea exacta). Como un NUL entre letras parte la
+  palabra (UTF-16: `o\0m\0a…`), cada archivo se cuenta además con los NUL
+  eliminados, y si salen más apariciones de las palabras vigiladas (las dos
+  comprobaciones) que con los NUL conservados, el paso falla por palabra
+  oculta. Del nombre del otro sistema y de las apariciones no permitidas, el
+  registro muestra como máximo 5 fragmentos por archivo y comprobación, más
+  una línea `... y N mas` con los fragmentos restantes (el paso falla igual,
+  aunque no se muestren todos). En la comprobación del nombre del otro sistema
+  cada fragmento puede reunir varias apariciones cercanas, así que N cuenta
+  fragmentos, no apariciones; en la de la lista de excepciones cada elemento es
+  un token, que también puede contener la palabra más de una vez. Cada
+  fragmento lleva su etiqueta `archivo:línea`, con el
+  nombre saneado en ambas comprobaciones por una única función y cortado a 200
+  bytes (lo que se conserva siempre es el número de línea y el separador), y
+  solo un trozo acotado de la coincidencia (40 caracteres a cada lado), con lo
+  no imprimible escapado (`cat -vT`: los bytes de control salen como `^X` y
+  también los bytes ≥ 0x80, así que el UTF-8 imprimible sale en notación `M-`,
+  por ejemplo `ñá` como `M-CM-1M-CM-!`; el registro es solo ASCII a propósito).
+  Un NUL y un byte `\001` real salen igual, como `<NUL|^A>`. La búsqueda
+  del nombre del otro sistema se aplica a todos los archivos, imágenes
+  incluidas. Solo tres fondos de pantalla
+  (`assets/wallpapers/swayshell-aurora-acantilado.jpeg`,
+  `swayshell-aurora-fiordo.jpeg` y `swayshell-cristal-fluido.jpeg`), y solo si
+  sus tres primeros bytes son la firma JPEG (`ffd8ff`), quedan fuera de la
+  lista de excepciones: son binarios opacos y sus metadatos pueden nombrar a
+  la herramienta que los generó. Cualquier otra imagen, esté donde esté y
+  tenga la firma que tenga, esas rutas sin la firma o un binario de otro tipo
+  también se revisan contra esa lista como texto. Un
+  archivo que no se puede leer, o un fallo de lectura o de grep (todo salvo
+  «sin coincidencias»), hace fallar el paso. Lo comprueba
+  `tests/unit/test_forbidden_words_job.py`, que ejecuta el script del
+  workflow sobre árboles de prueba y sobre el propio repositorio.
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
+- `release.yml`: publicación de la versión, solo con un `push` de un tag `v*`
+  (no en PR, en `push` a `main` ni programada). Comprueba que el tag coincide
+  con `VERSION` (`vX.Y.Z`) y publica el archivo `swayshell-<tag>.tar.gz` y
+  `SHA256SUMS` en la release de GitHub.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
 La etiqueta `patch` no omite comprobaciones ni modifica esta política.

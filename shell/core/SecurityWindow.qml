@@ -49,10 +49,52 @@ Scope {
     // The summary only waits for its return to Enforcing; the alerts page waits for any change, as its
     // fixes, undos and retries run on both services.
     readonly property bool modeWorking: Boolean(selinux && selinux.actionApplying)
+    // The summary also waits for the read of the permissive domains, which asks for an authorization:
+    // no other page (and so no other change) is shown and the summary is not read again meanwhile.
+    readonly property bool permissiveWorking: Boolean(selinux && selinux.permissiveLoading)
+    readonly property bool summaryWorking: modeWorking || permissiveWorking
+    // The booleans page also waits for the read of the booleans with a saved change (it asks for an
+    // authorization): the page does not change while it is running.
+    readonly property bool localBooleansWorking: Boolean(selinux && selinux.localBooleansLoading)
+    // The firewall holds an authorization prompt: a change or the read with authorization is running
+    // (`authorizing`: the plain reads of the state, the connections and the log never ask Polkit) or
+    // the terminal that asks for the password is open.
+    readonly property bool firewallAuthorizing: Boolean(firewall && (firewall.authorizing || firewall.terminalRunning))
+    // One authorization prompt at a time across the window's services, one criterion for every control
+    // that can open one (a change, a read with authorization, a terminal that asks for the sudo
+    // password): it waits while ANOTHER service of the window holds a prompt, whatever page is on
+    // screen (a click outside closes the window while a service works, and `open ...` then shows
+    // another page). The holders are: the SELinux service (a boolean, a fix or the return to Enforcing,
+    // its terminal, and the read of the permissive domains with the process of a dropped read, which
+    // outlives the window that closed and ends by itself: `permissiveBusy`), the contexts service, the
+    // firewall (`firewallAuthorizing`) and the terminal that installs the package of the alerts. Each
+    // view gets what the OTHER services hold as `windowWorking`; its own service is in its own `busy`.
+    // The read of the booleans with a saved change asks for an authorization too and has the same
+    // dropped-read process, so it counts here: the other pages and changes wait for it.
+    readonly property bool permissiveBusy: Boolean(selinux
+        && (selinux.permissiveLoading || selinux.permissiveRunning
+            || selinux.localBooleansLoading || selinux.localBooleansRunning))
+    readonly property bool installTerminalRunning: Boolean(packageTerminal && packageTerminal.running)
+    // The summary and the booleans (the SELinux service): the contexts, the firewall, the install terminal.
+    readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing || installTerminalRunning
+    readonly property bool contextsBlocked: selinuxWorking || firewallAuthorizing || installTerminalRunning
+    readonly property bool firewallBlocked: selinuxWorking || contextsWorking || installTerminalRunning
+    readonly property bool alertsBlocked: firewallAuthorizing || installTerminalRunning
     readonly property bool alertsWorking: selinuxWorking || contextsWorking
     readonly property bool pageLocked: open && ((page === "firewall" && firewallWorking)
-        || (page === "selinux" && modeWorking) || (page === "booleans" && selinuxWorking)
+        || (page === "selinux" && summaryWorking)
+        || (page === "booleans" && (selinuxWorking || localBooleansWorking))
         || (page === "contexts" && contextsWorking) || (page === "alerts" && alertsWorking))
+    // The window gives the keyboard up (the agent of Polkit needs it to ask for the authorization)
+    // while ANY of its services works, whatever the page on screen: the window may have been closed
+    // with a change running and `open ...` shows another page again, and the prompt of Polkit of the
+    // service that works must never be covered. That is the firewall, the SELinux service (a boolean,
+    // a fix or the return to Enforcing), the contexts, the read of the permissive domains and the
+    // process of a stopped read. The firewall counts as working on its own page (its reads are on screen
+    // and the page stays locked meanwhile); on any other page it releases the keyboard only while it can
+    // ask for an authorization (`firewallAuthorizing`): its plain reads never ask Polkit.
+    readonly property bool keyboardReleased: Boolean(firewallAuthorizing || (page === "firewall" && firewallWorking)
+        || selinuxWorking || contextsWorking || summaryWorking || permissiveBusy)
     // The surface is hidden while the terminal asks for the sudo password, whatever the page: the
     // full-screen Overlay layer must never cover that terminal (a click outside is ignored then,
     // so only Esc would close it). The state is kept and the window reappears when it ends.
@@ -124,6 +166,13 @@ Scope {
                 selinux.clearPreview();
             if (selinux.actionPreviewLoading)
                 selinux.clearActionPreview();
+            // The list of the permissive domains is not kept: it would be shown again, on opening,
+            // without saying from when it is. Its read, if any, is dropped (its answer is not taken)
+            // but not killed: its authorization prompt would stay open, so the service keeps it as
+            // running until the helper ends by itself. The preview goes.
+            selinux.forgetPermissive();
+            // Likewise the names of the booleans with a saved change and their read.
+            selinux.forgetLocalBooleans();
         }
         if (contexts) {
             if (contexts.reading)
@@ -135,7 +184,9 @@ Scope {
 
     // Reads again only what the page on screen shows: the booleans page loads the booleans (and
     // not the summary), the contexts and alerts pages read nothing (their first read is an explicit
-    // step), the other two read their own state.
+    // step), the other two read their own state. A new summary does not keep the permissive domains
+    // read before (the SELinux service forgets them on every summary read): they would sit next to it
+    // as if they were from the same moment (the page asks for them again, with their authorization).
     function refresh(): void {
         if (page === "contexts" || page === "alerts")
             return;
@@ -144,6 +195,10 @@ Scope {
                 selinux.loadBooleans();
             return;
         }
+        // Reading the summary ends the read of the permissive domains that waits for its authorization
+        // (the IPC `open selinux` reaches this with the page already on screen).
+        if (page === "selinux" && permissiveWorking)
+            return;
         const service = page === "selinux" ? selinux : firewall;
         if (service)
             service.refresh();
@@ -216,15 +271,9 @@ Scope {
                 anchors { top: true; bottom: true; left: true; right: true }
                 exclusionMode: ExclusionMode.Ignore
                 WlrLayershell.layer: WlrLayer.Overlay
-                // Sin teclado mientras el cortafuegos trabaja (solo en su página: la de SELinux
-                // nunca depende del estado del cortafuegos) ni mientras se aplica un booleano,
-                // un contexto o puerto, una solución de un aviso o la vuelta a Enforcing (el
-                // agente de polkit necesita el teclado para pedir la autorización).
-                WlrLayershell.keyboardFocus: visible && !(overlay.page === "firewall" && overlay.firewall
-                    && overlay.firewall.busy) && !(overlay.page === "booleans" && overlay.selinuxWorking)
-                    && !(overlay.page === "contexts" && overlay.contextsWorking)
-                    && !(overlay.page === "selinux" && overlay.modeWorking)
-                    && !(overlay.page === "alerts" && overlay.alertsWorking)
+                // Sin teclado cuando `keyboardReleased` lo dice (el agente de polkit lo necesita
+                // para pedir la autorización).
+                WlrLayershell.keyboardFocus: visible && !overlay.keyboardReleased
                     ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
                 surfaceFormat.opaque: false
                 color: Theme.clear

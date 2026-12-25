@@ -21,8 +21,8 @@ Item {
     onMonitorChanged: { follow(); if (monitor) monitor.refreshDevices(); }
     Component.onCompleted: { follow(); if (monitor) monitor.refreshDevices(); }
     Component.onDestruction: if (followed) followed.unwatch()
-    implicitWidth: 360
-    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    implicitWidth: Theme.scaled(360)
+    implicitHeight: Math.min(Theme.scaled(520), contents.implicitHeight + 2 * Theme.spacing)
     // Found devices and the pairing question can fall outside the panel: the focused control stays in view.
     readonly property Item focusedItem: panel.Window.activeFocusItem
     onFocusedItemChanged: reveal(focusedItem)

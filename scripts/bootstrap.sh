@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
+# say SPANISH ENGLISH prints one of them: the first of LC_ALL, LC_MESSAGES and LANG that has a value picks it.
+say() {
+    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) printf '%s' "$2" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 if (( EUID == 0 )); then
-    printf 'Ejecuta el bootstrap con tu usuario.\n' >&2
+    say $'Ejecuta el bootstrap con tu usuario.\n' $'Run the bootstrap as your own user.\n' >&2
     exit 1
 fi
 
@@ -8,13 +16,6 @@ set -euo pipefail
 umask 077
 
 origin=https://github.com/gsus67/swayshell.git
-
-say() {
-    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-        en|en[_-]*|en.*) printf '%s' "$2" ;;
-        *) printf '%s' "$1" ;;
-    esac
-}
 
 fail() {
     say "$@" >&2

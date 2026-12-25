@@ -26,14 +26,15 @@ previewed one after `--`.
 """
 
 import contextlib
-from dataclasses import dataclass
 import json
 import os
+import pwd
 import re
 import selectors
 import shlex
 import subprocess
 import time
+from dataclasses import dataclass
 
 from swayshell import privileged_unit
 from swayshell.child_process import die_with_parent
@@ -73,7 +74,7 @@ CONTEXT_TIMEOUT_SECONDS = PERMANENT_TIMEOUT_SECONDS
 RELABEL_TIMEOUT_SECONDS = 300
 # `sealert` asks the troubleshooting service to analyse its whole log.
 ALERTS_TIMEOUT_SECONDS = 60
-ALERTS_OUTPUT_LIMIT = 1024 * 1024  # the most its parser accepts (selinux_alerts.MAX_INPUT_CHARS)
+ALERTS_OUTPUT_LIMIT = 4 * 1024 * 1024  # the most its parser accepts (selinux_alerts.MAX_INPUT_CHARS)
 # The Fedora package of `sealert`.
 ALERTS_PACKAGE = "setroubleshoot-server"
 OUTPUT_LIMIT = 256 * 1024
@@ -133,9 +134,8 @@ FILE_CONTEXT_TYPES = (
     "public_content_t", "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t",
 )
 PORT_TYPES = ("ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t", "syncthing_port_t")
-# The one type of FILE_CONTEXT_TYPES that is the ordinary label of a home. Every other one lets a
-# service into the files, so none may cover a whole home of /home or anything hidden in one.
-HOME_FILE_TYPE = "user_home_t"
+# No type of FILE_CONTEXT_TYPES may cover a whole home of /home or anything hidden in one: the
+# `restorecon -R` that follows would replace ssh_home_t and gpg_secret_t (or let a service in).
 PORT_PROTOCOLS = ("tcp", "udp")
 # Roots a path must be strictly below, compared by components (never by text prefix).
 ALLOWED_ROOTS = (("srv",), ("mnt",), ("media",), ("var", "www"), ("home",))
@@ -160,6 +160,16 @@ MAX_FILE_RULES = 512
 FILE_RULE_PATTERN_MAX = 512
 CONTEXT_MAX_LENGTH = 256
 MAX_POLICY_PORTS = 4096
+# The permissive domains (`semanage permissive -l`): the two sections it prints and the grammar of a
+# type name. A line of any other shape makes the whole list unreadable, never a shorter list.
+MAX_PERMISSIVE_DOMAINS = 1024
+PERMISSIVE_HEADINGS = {"Builtin Permissive Types": "builtin", "Customized Permissive Types": "custom"}
+PERMISSIVE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", re.ASCII)
+# The booleans with a saved change (`semanage boolean -l -C`): the header of its table and a row
+# `name (current, default) description`. A line of any other shape makes the whole list unreadable.
+LOCAL_BOOLEAN_HEADER_RE = re.compile(r"SELinux boolean\s+State\s+Default\s+Description", re.ASCII)
+LOCAL_BOOLEAN_ROW_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,127})\s+\((?:on|off)\s*,\s*(?:on|off)\)"
+                                  r"(?:\s+[^\x00-\x1f\x7f]*)?", re.ASCII)
 LABEL_OUTPUT_LIMIT = 4096
 LABEL_REASON_MAX = 128  # the longest reason (a system error) of `matchpathcon -V` that is accepted
 CONTEXT_RE = re.compile(r"[A-Za-z0-9_:.,-]{1,256}", re.ASCII)
@@ -178,7 +188,7 @@ ERROR_KEYS = frozenset({
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
     "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
     "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
-    "selinux.context_failed",
+    "selinux.home_scan_refused", "selinux.context_failed",
     "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
     # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these eight).
     "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
@@ -189,6 +199,10 @@ ERROR_KEYS = frozenset({
     "selinux.enforcing_unchanged", "selinux.mode_failed",
     # A command cut off before it finished: like a time-out, what it did is unknown.
     "selinux.interrupted",
+    # The list of permissive domains: a read that could not be made or understood is never "none".
+    "selinux.permissive_read_failed",
+    # The list of the booleans with a saved change: same rule as the permissive domains.
+    "selinux.boolean_local_read_failed",
 })
 # A change that ends with one of these may have been made, or still be made.
 UNCERTAIN_KEYS = ("selinux.timeout", "selinux.interrupted")
@@ -466,9 +480,9 @@ def session_only(name, value):
 def can_revert_boolean(name, value, previous, persistent):
     """Whether going back from `value` to `previous` can be offered after a change of `name`.
 
-    Turning `secure_mode_policyload` on locks every boolean until the next boot, so nothing can be
-    undone in the session; and a way back that may not be saved (`session_only`) is not offered
-    after a permanent change.
+    Turning `secure_mode_policyload` on locks every boolean and cannot be turned off without a
+    restart (a permanent change stays on after it), so nothing can be undone in the session; and a
+    way back that may not be saved (`session_only`) is not offered after a permanent change.
     """
     if name == "secure_mode_policyload" and value == "on":
         return False
@@ -601,25 +615,317 @@ def validate_file_type(file_type):
     return file_type
 
 
-def _exposes_home(pattern, file_type):
-    """Whether the rule would let a service into a whole home, or into something hidden in /home.
+# The home of an account is protected whatever the id of the account: a person's and also a
+# service's (`git` with `/srv/git`, `ftp`, `postgres`, `root`), because the home of a service holds
+# its own `.ssh` and keys too. Only the reserved ids at the top of the range (nobody, the unset ones)
+# have no home to protect. There is no threshold such as `UID_MIN`, so no file but the account
+# database itself is read to decide it (and nothing can change halfway through an action).
+RESERVED_UIDS = frozenset({65534, 4294967294, 4294967295})
+# The tree below a rule with `(/.*)?` is walked, as the user acts, to find the home of an account
+# the database does not list. Only FOLDERS are counted (a tree of web files, `node_modules` included,
+# is not refused for its number of files): a folder that cannot be read, more folders than this or a
+# tree deeper than this refuses the rule with `selinux.home_scan_refused`, which says why (it is not
+# a home folder).
+MAX_SCAN_ENTRIES = 20000
+MAX_SCAN_DEPTH = 16
 
-    Pure; `pattern` is already validated. Hidden folders of a home hold keys, sessions and settings.
+
+class HomeScanRefused(Exception):
+    """The folders below a rule could not all be checked (unreadable, too many, too deep)."""
+
+
+def _home_components(text):
+    """The components of a home directory as the account database gives it, or None.
+
+    Only an absolute, plain path counts (`//` and `.` parts are dropped, `..` is not a home): what
+    the database holds is third-party text and is never used as a path, only compared by component.
     """
-    root, *below = _checked_components(_pattern_base(pattern))
-    return (file_type != HOME_FILE_TYPE and root == "home"
-            and (len(below) == 1 or any(name.startswith(".") for name in below)))
+    if not _text(text) or not text.startswith("/"):
+        return None
+    parts = tuple(part for part in text.split("/") if part not in ("", "."))
+    return None if not parts or ".." in parts else parts
+
+
+class SystemAccounts:
+    """The accounts of the machine, asked only when a rule is judged (never at startup).
+
+    Reading them is part of an action of the user: the validator that needs them is the one of a
+    rule being created, previewed or reviewed. Every account counts, a service's too (`RESERVED_UIDS`
+    aside), so no other file than the database is read. `homes` lists the accounts the database
+    enumerates; `named` and `owner` ask for one account (by the name its folder suggests, or by who
+    owns the folder), which works for accounts a directory service does not list; `homes_below`
+    walks the folders that exist below a base and finds a folder that is the home of its owner;
+    `resolve` gives a path with its links resolved. An answer is the home of an account as
+    components, or None.
+    """
+
+    @staticmethod
+    def _home(entry):
+        if entry.pw_uid in RESERVED_UIDS:
+            return None
+        return _home_components(entry.pw_dir)
+
+    def homes(self):
+        """The homes of every account the database lists."""
+        try:
+            entries = pwd.getpwall()
+        except (KeyError, OSError, ValueError):
+            return []
+        return [home for home in (self._home(entry) for entry in entries) if home]
+
+    def named(self, name):
+        """The home of the account called `name`, if there is one."""
+        try:
+            return self._home(pwd.getpwnam(name))
+        except (KeyError, OverflowError, ValueError, OSError):
+            return None
+
+    def owner(self, path):
+        """The home of the account that owns the folder `path`, if there is one."""
+        try:
+            return self._home(pwd.getpwuid(os.lstat(path).st_uid))
+        except (KeyError, OverflowError, ValueError, OSError):
+            return None
+
+    def resolve(self, path):
+        """The components of `path` with every link on the way resolved (it need not exist), or None."""
+        try:
+            return _home_components(os.path.realpath(path))
+        except (OSError, ValueError):
+            return None
+
+    def _owner_home(self, uid, by_uid):
+        """The home of the account with this `uid` (asked once per uid of a walk), or None."""
+        if uid not in by_uid:
+            try:
+                by_uid[uid] = self._home(pwd.getpwuid(uid))
+            except (KeyError, OverflowError, ValueError, OSError):
+                by_uid[uid] = None
+        return by_uid[uid]
+
+    @staticmethod
+    def _open_folder(folder, depth):
+        """The open listing of `folder`, or None for the base of the walk when it is not there.
+
+        Only the base (`depth` 0) may be missing or not be a folder: it has nothing below it. A
+        folder met during the walk that cannot be opened (gone, not a folder any more, unreadable)
+        refuses the walk.
+        """
+        try:
+            return os.scandir(folder)
+        except (FileNotFoundError, NotADirectoryError):
+            if depth == 0:
+                return None
+            raise HomeScanRefused from None
+        except OSError:
+            raise HomeScanRefused from None
+
+    def homes_below(self, path):
+        """The first folder below `path` that is the home of the account that owns it, as a list of
+        one, or an empty list when there is none (the walk stops at the first one it finds).
+
+        `path` is resolved first; below it nothing is followed (no link is entered, as `restorecon -R`
+        does not enter one either). A base that does not exist, or is not a folder, has nothing
+        below it (only the base: whatever disappears or cannot be read once the walk has begun
+        refuses it). Fails closed: `HomeScanRefused` if any folder cannot be read or vanishes
+        between being listed and being looked at, if more than `MAX_SCAN_ENTRIES` folders are seen
+        (files are not counted) or if the tree is deeper than `MAX_SCAN_DEPTH`.
+        """
+        try:
+            root = os.path.realpath(path)
+        except (OSError, ValueError):
+            raise HomeScanRefused from None
+        by_uid, real_homes = {}, {}
+        seen, pending = 0, [(root, 0)]
+        while pending:
+            folder, depth = pending.pop()
+            listing = self._open_folder(folder, depth)
+            if listing is None:
+                return []
+            try:
+                with listing as entries:
+                    for entry in entries:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        seen += 1
+                        if seen > MAX_SCAN_ENTRIES or depth + 1 > MAX_SCAN_DEPTH:
+                            raise HomeScanRefused
+                        here = _home_components(entry.path)
+                        home = self._owner_home(entry.stat(follow_symlinks=False).st_uid, by_uid)
+                        if here is None:
+                            raise HomeScanRefused
+                        if home is not None:
+                            if home not in real_homes:
+                                real_homes[home] = self.resolve(_path_text(home))
+                            if here in (home, real_homes[home]):
+                                return [here]
+                        pending.append((entry.path, depth + 1))
+            except OSError:
+                raise HomeScanRefused from None
+        return []
+
+
+_ACCOUNTS = SystemAccounts()
+
+
+class AccountsSnapshot:
+    """What the accounts answered during one action, so that each question is asked only once.
+
+    The list of alerts judges many suggestions in one call: every answer (a refusal of the walk
+    too) is kept for that call and dropped with the object. Nothing is asked until a rule needs it.
+    """
+
+    def __init__(self, accounts=None):
+        self._accounts = accounts or _ACCOUNTS
+        self._answers = {}
+
+    def _ask(self, key, call):
+        if key not in self._answers:
+            try:
+                self._answers[key] = (True, call())
+            except HomeScanRefused:
+                self._answers[key] = (False, None)
+        done, answer = self._answers[key]
+        if not done:
+            raise HomeScanRefused
+        return answer
+
+    def homes(self):
+        return self._ask(("homes",), self._accounts.homes)
+
+    def named(self, name):
+        return self._ask(("named", name), lambda: self._accounts.named(name))
+
+    def owner(self, path):
+        return self._ask(("owner", path), lambda: self._accounts.owner(path))
+
+    def resolve(self, path):
+        return self._ask(("resolve", path), lambda: self._accounts.resolve(path))
+
+    def homes_below(self, path):
+        return self._ask(("below", path), lambda: self._accounts.homes_below(path))
+
+
+def _path_text(components):
+    """The absolute path of some plain components."""
+    return "/" + "/".join(components)
+
+
+def _account_homes(forms, accounts):
+    """The homes (as components) of the accounts that matter for the `forms` of a path.
+
+    The listed accounts plus, for each folder on the way down each form of the path (as written and
+    with its links resolved), the account that folder could be the home of: the one called like it
+    (`ana`, `ana@domain`, `domain\\ana`) and the one that owns it. Together they find the home of an
+    account the database does not enumerate.
+    """
+    homes = {tuple(home) for home in accounts.homes()}
+    for components in forms:
+        for depth in range(2, len(components) + 1):
+            prefix = components[:depth]
+            name, parent = prefix[-1], prefix[-2]
+            for candidate in (name, f"{name}@{parent}", f"{parent}\\{name}"):
+                home = accounts.named(candidate)
+                if home:
+                    homes.add(tuple(home))
+            home = accounts.owner(_path_text(prefix))
+            if home:
+                homes.add(tuple(home))
+    return homes
+
+
+def _exposes_home_path(pattern):
+    """Whether the path alone says the rule is over a whole home or something hidden in one.
+
+    Pure; `pattern` is already validated. A whole home (`/home/ana`, with or without the suffix)
+    holds `.ssh` and `.gnupg`, which carry their own labels (`ssh_home_t`, `gpg_secret_t`): a rule
+    over it, `user_home_t` too, makes the next `restorecon -R` replace them. The same goes for
+    anything hidden below: nothing of the sort is accepted, whatever the type. What remains is a
+    visible folder of a home (`/home/ana/web`); the ordinary label of a home needs no rule. Inside
+    `/home` the path says it: `/home/<name>` is a home and a hidden part is hidden.
+    """
+    return _home_shaped(_checked_components(_pattern_base(pattern)))
+
+
+def _home_shaped(components):
+    """Whether these components are `/home/<name>` or something hidden below it."""
+    root, *below = components
+    return root == "home" and (len(below) == 1 or any(name.startswith(".") for name in below))
+
+
+def _meets_home(place, home, covers):
+    """Whether a rule over `place` (with the suffix when `covers`) reaches the `home` of an account:
+    it is that home, a hidden part of it or, with the suffix, a folder that holds it."""
+    if place[:len(home)] == home:
+        inside = place[len(home):]
+        return not inside or any(name.startswith(".") for name in inside)
+    return covers and home[:len(place)] == place
+
+
+def _exposes_account_home(pattern, accounts):
+    """Whether the rule is over the home of an account (a service's too), anything hidden in one, or
+    a folder (with the suffix) that holds one, wherever that home is: nested (`/home/domain/ana`),
+    in a service (`/srv/git`) or not.
+
+    `accounts` is asked now, at the action of the user. The path is compared as written and with its
+    links resolved (`/home` may be a link to `/var/home`), and so is each home. With the suffix the
+    folders that exist below the base are walked (`homes_below`), which finds the home of an account
+    the database does not list by who owns the folder; the walk fails closed: a tree that cannot be
+    read whole, or is over the limits, raises `selinux.home_scan_refused` (a refusal that says
+    so, not that the folder is a home). What cannot be recognised is the home of an account that
+    the database neither lists nor knows by the name or by the owner of its folder, and a folder
+    that becomes a home after the rule is written.
+    """
+    components = _checked_components(_pattern_base(pattern))
+    covers = _split_pattern(pattern)[1]
+    resolved = accounts.resolve(_path_text(components))
+    forms = [components] + ([resolved] if resolved and resolved != components else [])
+    if len(forms) > 1 and _home_shaped(resolved):
+        return True
+    for home in _account_homes(forms, accounts):
+        real_home = accounts.resolve(_path_text(home))
+        for candidate in {home, real_home} - {None}:
+            if any(_meets_home(form, candidate, covers) for form in forms):
+                return True
+    if covers:
+        try:
+            return bool(accounts.homes_below(_path_text(components)))
+        except HomeScanRefused:
+            # Not "this is a home": the folders below could not be checked, which is another reason
+            # (and another text) for the same refusal.
+            raise SelinuxError("selinux.home_scan_refused") from None
+    return False
+
+
+def _exposes_home(pattern, accounts=None):
+    """The path and the accounts together: the rule is refused if either one exposes a home."""
+    return _exposes_home_path(pattern) or _exposes_account_home(pattern, accounts or _ACCOUNTS)
 
 
 def validate_file_context(pattern, file_type):
     """(pattern, type) for `semanage fcontext -a -t`.
 
-    Pure; the path is judged first, then the type, then the two together (`_exposes_home`).
+    Pure; the path is judged first, then the type; after that the pattern is refused if its path
+    alone covers a whole home or anything hidden in one (`_exposes_home_path`), whatever the type.
+    The homes that only the accounts of the machine reveal are `refuse_account_homes`, which asks
+    for them when the action of the user is judged.
     """
     pattern, file_type = validate_file_pattern(pattern), validate_file_type(file_type)
-    if _exposes_home(pattern, file_type):
+    if _exposes_home_path(pattern):
         raise SelinuxError("selinux.home_type_refused")
     return pattern, file_type
+
+
+def refuse_account_homes(pattern, accounts=None):
+    """Raise `selinux.home_type_refused` if `pattern` is over the home of an account of this machine
+    (a service's too, nested or not) or anything hidden in it, whatever the type; or
+    `selinux.home_scan_refused` if the folders below it (with the suffix) could not all be checked.
+
+    Not pure: it reads the accounts, and only here, when a rule is previewed, applied or reviewed
+    (never at startup). `pattern` is already validated.
+    """
+    if _exposes_home(pattern, accounts):
+        raise SelinuxError("selinux.home_type_refused")
 
 
 def validate_remove_file_context(pattern):
@@ -694,7 +1000,10 @@ def _privileged_tools(binaries, program, allowed):
 
 
 def build_set_file_context(pattern, file_type, binaries):
-    """`[pkexec, semanage, "fcontext", "-a", "-t", type, regex]`, the regex of `fcontext_regex`. Pure."""
+    """`[pkexec, semanage, "fcontext", "-a", "-t", type, regex]`, the regex of `fcontext_regex`. Pure.
+
+    The homes that only the accounts reveal are refused by the plan (`refuse_account_homes`).
+    """
     valid_pattern, valid_type = validate_file_context(pattern, file_type)
     pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
     return [pkexec, semanage, "fcontext", "-a", "-t", valid_type, fcontext_regex(valid_pattern)]
@@ -746,6 +1055,82 @@ def build_list_policy_ports(binaries):
     """
     pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
     return [pkexec, semanage, "port", "-l"]
+
+
+def build_list_local_booleans(binaries):
+    """`[pkexec, semanage, "boolean", "-l", "-C"]`: the booleans with a saved change, read-only. Pure.
+
+    It reads the same root-only policy store as the other lists, so it is an explicit action with its
+    own Polkit confirmation; no flag that changes a boolean is ever built.
+    """
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "boolean", "-l", "-C"]
+
+
+def build_list_permissive(binaries):
+    """`[pkexec, semanage, "permissive", "-l"]`: the domains that are permissive, read-only. Pure.
+
+    It reads the same root-only policy store as the port lists, so it is an explicit action with its
+    own Polkit confirmation too; no flag that adds or removes a permissive domain is ever built.
+    """
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "permissive", "-l"]
+
+
+def parse_permissive_domains(text):
+    """The `{name, kind}` list of the output of `semanage permissive -l` (`kind`: builtin or custom). Pure.
+
+    The output has the headings `Builtin Permissive Types` and `Customized Permissive Types`, each
+    followed by type names, and it is empty when no domain is permissive. A name before the first
+    heading, a line that is not a type name or more domains than `MAX_PERMISSIVE_DOMAINS` is never
+    guessed at: it is `selinux.permissive_read_failed` (or `selinux.output_too_large`), because an
+    unreadable list must never be shown as "none".
+    """
+    kind, domains = "", []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line in PERMISSIVE_HEADINGS:
+            kind = PERMISSIVE_HEADINGS[line]
+        elif kind and PERMISSIVE_NAME_RE.fullmatch(line):
+            domains.append({"name": line, "kind": kind})
+        else:
+            raise SelinuxError("selinux.permissive_read_failed")
+    if len(domains) > MAX_PERMISSIVE_DOMAINS:
+        raise SelinuxError("selinux.output_too_large")
+    return domains
+
+
+def parse_local_booleans(text):
+    """The sorted names of the output of `semanage boolean -l -C`, the booleans with a saved change.
+
+    A saved change is a customization kept in the policy store (`setsebool -P` / `semanage boolean
+    -m`); a change that only lasts until the next boot is not in this list. Pure.
+
+    The table starts with its header and has one row per boolean; the output is empty (or only the
+    header) when no boolean has a saved change. A row before the header, a line that is not a row, a
+    repeated name or more booleans than `MAX_BOOLEANS` is never guessed at: it is
+    `selinux.boolean_local_read_failed` (or `selinux.output_too_large`), because an unreadable list
+    must never be shown as "no saved changes".
+    """
+    names, header = [], False
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if not header:
+            if LOCAL_BOOLEAN_HEADER_RE.fullmatch(line) is None:
+                raise SelinuxError("selinux.boolean_local_read_failed")
+            header = True
+            continue
+        match = LOCAL_BOOLEAN_ROW_RE.fullmatch(line)
+        if match is None or match[1] in names:
+            raise SelinuxError("selinux.boolean_local_read_failed")
+        names.append(match[1])
+        if len(names) > MAX_BOOLEANS:
+            raise SelinuxError("selinux.output_too_large")
+    return sorted(names)
 
 
 def port_rule(selinux_type, protocol, port):
@@ -807,7 +1192,9 @@ def wrap_privileged(argv, binaries, env=None, *, timeout):
     """`argv` carried inside a transient user unit when `systemd-run` is known; otherwise unchanged.
 
     Transport only: everything after `--` is the validated argv, untouched. `--expand-environment=no`
-    keeps systemd from interpreting any `%` or `$` in it.
+    keeps systemd from interpreting any `%` or `$` in it. The language is fixed with `LC_ALL=C`,
+    `LANG=C` and an empty `LANGUAGE`: gettext (semanage is Python) reads `LANGUAGE` before `LC_ALL`
+    and pkexec keeps it, so the English headers the parsers expect need it emptied too.
     """
     systemd_run = binaries.get("systemd_run") if isinstance(binaries, dict) else ""
     if not (isinstance(systemd_run, str) and systemd_run in SYSTEMD_RUN_PATHS):
@@ -816,7 +1203,7 @@ def wrap_privileged(argv, binaries, env=None, *, timeout):
     session = ["".join(("--setenv=", key, "=", source[key])) for key in SESSION_ENV_KEYS if source.get(key)]
     return [systemd_run, "--user", "--pipe", "--quiet", "--collect", "--wait", "--expand-environment=no",
             "-p", "Type=exec", *privileged_unit.unit_flags(timeout), *session, "--setenv=LC_ALL=C",
-            "--setenv=LANG=C", "--", *argv]
+            "--setenv=LANG=C", "--setenv=LANGUAGE=", "--", *argv]
 
 
 def _launch(argv, timeout, binaries, env, run, discard=False):
@@ -923,7 +1310,7 @@ def set_boolean(name, value, scope, *, binaries=None, run=None, euid=None, env=N
 
 def _preflight():
     """The preflight module, imported when first needed (it imports this one for its errors)."""
-    from . import selinux_preflight  # noqa: PLC0415 - circular at import time otherwise
+    from . import selinux_preflight  # circular at import time otherwise
     return selinux_preflight
 
 
@@ -961,11 +1348,13 @@ def _readers(readers, *names):
 def _context_plan(pattern, file_type, relabel_path, binaries, run, euid, readers):
     """(steps, outcome, binaries, run) for `fcontext -a` and, optionally, `restorecon -R`.
 
-    Validation first, then the preflight (the only part that observes the system). The path to
+    Validation first, then the accounts and the preflight (what observes the system). The path to
     relabel must be the base of the pattern or lie below it, never wider.
     """
     binaries, run = _start(binaries, euid, run)
     steps = [build_set_file_context(pattern, file_type, binaries)]
+    # The accounts are read here, with the rest of what observes the system, when the user acts.
+    refuse_account_homes(pattern)
     base = pattern_base(pattern)
     if relabel_path is not None:
         inside, wanted = _checked_components(relabel_path), _checked_components(base)
@@ -1061,7 +1450,13 @@ def _remove_context_plan(pattern, binaries, run, euid, readers):
         steps.append(build_restorecon(base, True, binaries))
     revert, revert_argvs = None, []
     # A type that left the closed list, or that would open a home again, is not offered back.
-    if seen["type"] in FILE_CONTEXT_TYPES and not _exposes_home(pattern, seen["type"]):
+    # (A walk of the folders that cannot finish is not an error of the removal, which is never
+    # limited by the accounts: the rule is simply not offered back.)
+    try:
+        exposes = _exposes_home(pattern)
+    except SelinuxError:
+        exposes = True
+    if seen["type"] in FILE_CONTEXT_TYPES and not exposes:
         # Putting the rule back relabels the folder as the removal did (2.3), when it exists.
         relabel = base if len(steps) > 1 else None
         revert = {"action": "set-context", "pattern": pattern, "type": seen["type"], "relabelPath": relabel}
@@ -1158,6 +1553,71 @@ def preview_list_policy_ports(*, binaries=None, run=None, euid=None):
     """The command `list_policy_ports` would run, without running it."""
     binaries, _ = _start(binaries, euid, run)
     return {"ok": True, "messageKey": "", "command": preview_command(build_list_policy_ports(binaries))}
+
+
+def list_permissive(*, binaries=None, run=None, euid=None, env=None):
+    """The permissive domains (`semanage permissive -l`): a read, through one explicit Polkit read.
+
+    Same kind of action as `list_policy_ports`: the policy store is root-only, so the interface asks
+    for it with the exact command shown, never at start-up and never as a poll. `domains` is a list
+    of `{name, kind}` (an empty list is a read that found none). A command that failed, timed out or
+    was cut, or an output that does not parse, is an error with its command and no `domains`.
+    """
+    binaries, run = _start(binaries, euid, run)
+    argv = build_list_permissive(binaries)
+    outcome = {"command": preview_command(argv)}
+    result = _launch(argv, SESSION_TIMEOUT_SECONDS, binaries, env, run)
+    if result.timed_out:
+        return {"ok": False, "messageKey": "selinux.timeout", **outcome}
+    if result.truncated:
+        return {"ok": False, "messageKey": "selinux.output_too_large", **outcome}
+    if result.os_error or result.interrupted or result.returncode != 0:
+        return {"ok": False, "messageKey": "selinux.permissive_read_failed", **outcome}
+    try:
+        domains = parse_permissive_domains(result.stdout)
+    except SelinuxError as error:
+        return {"ok": False, "messageKey": error_key(str(error)), **outcome}
+    return {"ok": True, "messageKey": "", **outcome, "domains": domains}
+
+
+def preview_list_permissive(*, binaries=None, run=None, euid=None):
+    """The command `list_permissive` would run, without running it."""
+    binaries, _ = _start(binaries, euid, run)
+    return {"ok": True, "messageKey": "", "command": preview_command(build_list_permissive(binaries))}
+
+
+def list_local_booleans(*, binaries=None, run=None, euid=None, env=None):
+    """The booleans with a saved change (`semanage boolean -l -C`): a read, through one Polkit read.
+
+    Same kind of action as `list_permissive`: the policy store is root-only, so the interface asks
+    for it with the exact command shown, never at start-up and never as a poll. The sorted list of
+    names (`names`) holds the booleans with a customization saved in the policy store (`setsebool -P`
+    / `semanage boolean -m`; one saved with the default value is listed too). An empty list is a
+    read that found none. A command that failed, timed out or was cut, or an output that does not
+    parse, is an error with its command and no `names`.
+    """
+    binaries, run = _start(binaries, euid, run)
+    argv = build_list_local_booleans(binaries)
+    outcome = {"command": preview_command(argv)}
+    result = _launch(argv, SESSION_TIMEOUT_SECONDS, binaries, env, run)
+    if result.timed_out:
+        return {"ok": False, "messageKey": "selinux.timeout", **outcome}
+    if result.truncated:
+        return {"ok": False, "messageKey": "selinux.output_too_large", **outcome}
+    if result.os_error or result.interrupted or result.returncode != 0:
+        return {"ok": False, "messageKey": "selinux.boolean_local_read_failed", **outcome}
+    try:
+        names = parse_local_booleans(result.stdout)
+    except SelinuxError as error:
+        return {"ok": False, "messageKey": error_key(str(error)), **outcome}
+    return {"ok": True, "messageKey": "", **outcome, "names": names}
+
+
+def preview_list_local_booleans(*, binaries=None, run=None, euid=None):
+    """The command `list_local_booleans` would run, without running it."""
+    binaries, _ = _start(binaries, euid, run)
+    command = preview_command(build_list_local_booleans(binaries))
+    return {"ok": True, "messageKey": "", "command": command}
 
 
 def list_file_rules(*, binaries=None, run=None, euid=None, readers=None):
@@ -1374,7 +1834,7 @@ def relabel(path, scope, *, binaries=None, run=None, euid=None, env=None, reader
 
 def _alerts_module():
     """The parser and adapter of `sealert`, imported when first needed (it imports this one)."""
-    from . import selinux_alerts  # noqa: PLC0415 - circular at import time otherwise
+    from . import selinux_alerts  # circular at import time otherwise
     return selinux_alerts
 
 
@@ -1393,7 +1853,8 @@ def list_alerts(*, binaries=None, run=None, euid=None):
                 "installHint": "sudo dnf install " + ALERTS_PACKAGE}
     alerts_module = _alerts_module()
     result = run([path, "-l", "*"], timeout=ALERTS_TIMEOUT_SECONDS, limit=ALERTS_OUTPUT_LIMIT, partial=True)
-    # Past the limit the output is only a start: the alerts read whole are kept and `truncated` is set.
+    # Past the limit the output is only a start: the alerts read whole are kept (newest first, as the
+    # parser orders them) and `truncated` is set.
     cut = bool(result.truncated and not result.timed_out and not result.os_error)
     output = result.stdout if cut else _output(result)
     parsed = alerts_module.parse_sealert_output(output, cut=cut)
@@ -1406,8 +1867,10 @@ def list_alerts(*, binaries=None, run=None, euid=None):
     if parsed["alerts"]:
         current = read_booleans(binaries=binaries, run=run, euid=euid)
         known = [entry["name"] for entry in current["booleans"]]
+    # The accounts are asked when a suggestion needs them (never otherwise) and once for the whole list.
+    validators = {"known_names": known, "accounts": AccountsSnapshot()}
     for alert in parsed["alerts"]:
-        alert["suggestions"] = alerts_module.classify_alert_suggestions(alert, {"known_names": known})
+        alert["suggestions"] = alerts_module.classify_alert_suggestions(alert, validators)
     return {"ok": True, "status": "ok", "messageKey": parsed["messageKey"], "alerts": parsed["alerts"],
             "total": parsed["total"], "truncated": parsed["truncated"]}
 

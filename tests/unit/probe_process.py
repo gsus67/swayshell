@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import os
+import re
 import select
 import signal
 import subprocess
@@ -196,22 +197,99 @@ def popen_in_group(args, **options):
             signal.raise_signal(pending[0])
 
 
-def run_in_group(args, timeout, **options):
-    """Capture a command's text in its own session; nothing left in its process group outlives the call."""
+def probe_clock(limit, timeout):
+    """The environment with which a probe counts its own time limit from the launch of qs (#436).
+
+    The probes read PROBE_LAUNCHED_AT and PROBE_LIMIT_MS, so that the time qs takes to start counts against
+    the limit as it does against the outer timeout of the test. The limit must stay below that timeout, or the
+    run is killed bare instead of failing with the state the probe reports."""
+    if limit >= timeout:
+        raise ValueError("the limit of a probe must be reached before the timeout of its test")
+    return {"PROBE_LAUNCHED_AT": str(int(time.time() * 1000)), "PROBE_LIMIT_MS": str(int(limit * 1000))}
+
+
+# The clock of every QML probe, written once (#441). It goes inside the Timer that drives the probe, where the
+# line `// PROBE_CLOCK` stands; `with_probe_clock` fills in the name of the probe. The probe asks `clockMissing()`
+# at the start of each tick and returns when it is true (`with_probe_clock` only checks that the call exists, not
+# where it stands); the past-the-limit check stays with the probe, since each one reports its own state in it.
+PROBE_CLOCK_QML = """\
+// In time from the launch of qs, not in ticks (#436); the test hands over both (probe_clock).
+readonly property double launchedAt: Number(Quickshell.env("PROBE_LAUNCHED_AT"))
+readonly property double limit: Number(Quickshell.env("PROBE_LIMIT_MS"))
+// Without its clock the probe would have no limit of its own: fail at once, the same way in every probe.
+function clockMissing() {
+    if (isFinite(launchedAt) && limit > 0)
+        return false;
+    running = false;
+    console.error("@NAME@_NOCLOCK", "PROBE_LAUNCHED_AT and PROBE_LIMIT_MS are required");
+    Qt.exit(1);
+    return true;
+}"""
+# The indentation of the line `// PROBE_CLOCK` (group 1) is given to every line of the fragment.
+_CLOCK_MARK = re.compile(r"^([ \t]*)// PROBE_CLOCK[ \t]*$", re.MULTILINE)
+# The real call, `if (clockMissing()) return`, not the name in a comment: comments go first.
+_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+_CLOCK_CALL = re.compile(r"\bif\s*\(\s*clockMissing\(\)\s*\)\s*return\b")
+_CLOCK_NAME = re.compile(r"[A-Z][A-Z0-9]*")
+
+
+def with_probe_clock(source, name):
+    """The QML `source` of a probe with its clock (PROBE_CLOCK_QML) in place of the line `// PROBE_CLOCK`.
+
+    `name` (capitals) opens the failure the probe reports when the test did not hand over its clock:
+    <NAME>_NOCLOCK. The line must appear exactly once, and the probe must call `clockMissing()`: a probe with
+    the clock but without the call (a mention in a comment does not count) would go on with `launchedAt` NaN,
+    where no time is ever past the limit. The fragment takes the indentation of the line it replaces."""
+    if not _CLOCK_NAME.fullmatch(name):
+        raise ValueError("the name of a probe is in capitals")
+    if len(_CLOCK_MARK.findall(source)) != 1:
+        raise ValueError("a probe must have exactly one line `// PROBE_CLOCK`")
+    if not _CLOCK_CALL.search(_COMMENT.sub("", source)):
+        raise ValueError("a probe must call clockMissing()")
+    fragment = PROBE_CLOCK_QML.replace("@NAME@", name).split("\n")
+    return _CLOCK_MARK.sub(lambda mark: "\n".join(mark[1] + line for line in fragment), source)
+
+
+def quiet_since_last_mark(directory, patterns, spent):
+    """Seconds between the newest file matching `patterns` in `directory` and now.
+
+    Without any, the run's own start (`spent` seconds ago): the cut is then measured from there.
+    """
+    now = time.time()
+    marks = [mark.stat().st_mtime for pattern in patterns for mark in Path(directory).glob(pattern)]
+    return now - max(marks, default=now - spent)
+
+
+def run_in_group(args, timeout, progress=None, ceiling=None, **options):
+    """Capture a command's text in its own session; nothing left in its process group outlives the call.
+
+    `timeout` is the whole run. With `progress` (a callable returning any comparable value) it is how
+    long the run may go without that value changing: a loaded machine slows every step of a run that
+    is still moving, so only one that stops ends it. `ceiling` then bounds the whole run, by default
+    to six times `timeout`.
+    """
     # Files, not pipes: communicate() would reap the leader before the group is ended.
     # A killed process may stop halfway through a character: decoding must not hide the timeout.
     text = {"encoding": "utf-8", "errors": "backslashreplace"}
     with tempfile.TemporaryFile("w+", **text) as stdout, tempfile.TemporaryFile("w+", **text) as stderr:
         with popen_in_group(args, stdout=stdout, stderr=stderr, **options) as process:
-            deadline = time.monotonic() + timeout
+            started = time.monotonic()
+            deadline = limit = started + timeout
+            if progress:
+                last = progress()
+                limit = started + (ceiling if ceiling is not None else 6 * timeout)
             # WNOWAIT leaves the leader unreaped until the group has been ended.
             while not (exited := os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)):
-                if time.monotonic() > deadline:
+                now = time.monotonic()
+                if progress and (seen := progress()) != last:
+                    last, deadline = seen, now + timeout
+                if now > min(deadline, limit):
                     break
                 time.sleep(0.01)
         stdout.seek(0)
         stderr.seek(0)
         output, errors = stdout.read(), stderr.read()
     if not exited:
-        raise subprocess.TimeoutExpired(args, timeout, output, errors)
+        # The time really spent, not the allowance: with `progress` the run may have lasted up to the ceiling.
+        raise subprocess.TimeoutExpired(args, time.monotonic() - started, output, errors)
     return subprocess.CompletedProcess(args, process.returncode, output, errors)

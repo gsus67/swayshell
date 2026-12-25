@@ -1,20 +1,18 @@
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
-
 
 REGEX_AFTER_WORDS = frozenset((
     "return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "else", "do", "instanceof", "yield", "await",
@@ -892,6 +890,8 @@ ShellRoot {
             menu = shell / "modules/startmenu"
             shutil.copytree(ROOT / "shell/modules/startmenu", menu,
                             ignore=shutil.ignore_patterns("__pycache__", "maintenance.py"))
+            # Start imports the settings panel ("../settings"): the partial tree must carry that directory too.
+            (menu.parent / "settings").symlink_to(ROOT / "shell/modules/settings", target_is_directory=True)
             (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
 

@@ -4,14 +4,15 @@ import io
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import ClassVar
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -20,11 +21,12 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import firewall as fw
-from swayshell.i18n import t, using_language
 from tests.unit.firewall_cli_loader import load_firewall_cli
 from tests.unit.probe_process import run_in_group
 from tests.unit.ufw_guard import forbid_host_ufw_reads
+
+from swayshell import firewall as fw
+from swayshell.i18n import t, using_language
 
 
 def setUpModule():
@@ -41,6 +43,15 @@ def runtime_client(zone="public"):
     client = Mock()
     client.get_default_zone.return_value = zone
     client.get_active_zones.side_effect = fw.FirewalldDBusError("unavailable")
+    return client
+
+
+def saving_client(zone="public"):
+    """A client whose default zone and zones in use can be read and filter: save-permanent may go ahead."""
+    client = Mock()
+    client.get_default_zone.return_value = zone
+    client.get_active_zones.return_value = {zone: {"interfaces": ["eth0"]}}
+    client.get_zone_settings.return_value = {"target": "default", "rules_str": []}
     return client
 
 
@@ -67,7 +78,7 @@ class UnprivilegedFirewallTests(unittest.TestCase):
                 if cli:
                     replies = {"--state": "running", "--get-default-zone": "public",
                                "--get-zones": "public home", "--get-active-zones": "home\n  interfaces: eth0"}
-                    runner.side_effect = lambda argv, **unused: fw.CommandResult(0, replies[argv[-1]])
+                    runner.side_effect = lambda argv, *, replies=replies, **unused: fw.CommandResult(0, replies[argv[-1]])
                 result = fw.read_status(privileged=False,
                                         binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
                                         runner=runner, dbus_client=PublicClient(use_gio=False),
@@ -89,6 +100,16 @@ class UnprivilegedFirewallTests(unittest.TestCase):
                 result = fw.read_activity(kind, exists=lambda _path: True,
                                           runner=lambda *args, **kwargs: fw.CommandResult(0, ""))
                 self.assertTrue(result["ok"])
+
+
+# What the wrapper puts in front of a privileged command when there is no systemd-run to set the language.
+ENV_PREFIX = ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE="]
+
+
+def unwrapped(argv):
+    """The command without the language prefix, as the fake runners of the tests without systemd-run read it."""
+    argv = list(argv)
+    return argv[len(ENV_PREFIX):] if argv[:len(ENV_PREFIX)] == ENV_PREFIX else argv
 
 
 FIREWALLD_LIST_ALL_SAMPLE = """\
@@ -715,11 +736,12 @@ class FirewallActivityTests(unittest.TestCase):
                 with self.subTest(kind=kind, present=present):
                     calls = []
 
-                    def runner(argv, timeout):
+                    def runner(argv, timeout, *, calls=calls, output=output):
                         calls.append((argv, timeout))
                         return fw.CommandResult(0, output, "")
 
-                    result = fw.read_activity(kind, runner=runner, exists=lambda path: path == present)
+                    result = fw.read_activity(kind, runner=runner,
+                                              exists=lambda path, *, present=present: path == present)
                     self.assertEqual(calls, [([present, *arguments], 8)])
                     self.assertTrue(result[kind])
                     self.assertEqual(result[kind + "MessageKey"], "")
@@ -831,50 +853,51 @@ class FirewallValidationTests(unittest.TestCase):
             None, 80,
         )
         for bad in bad_ports:
-            with self.subTest(port=bad):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_port_input(bad)
+            with self.subTest(port=bad), self.assertRaises(fw.FirewallError):
+                fw.validate_port_input(bad)
 
     def test_protocol_service_zone_policy_and_rule_validation_rejects_injection(self):
         for bad_proto in ("", "icmp", "tcp;id", "tcp\n", " tcp", "tcp/udp", None):
-            with self.subTest(proto=bad_proto):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_protocol(bad_proto)
+            with self.subTest(proto=bad_proto), self.assertRaises(fw.FirewallError):
+                fw.validate_protocol(bad_proto)
 
         for bad_service in ("", "ssh;id", "$(id)", "http\n", "--reload", "unknown-custom", "SSH", None):
-            with self.subTest(service=bad_service):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_common_service(bad_service)
+            with self.subTest(service=bad_service), self.assertRaises(fw.FirewallError):
+                fw.validate_common_service(bad_service)
 
         for bad_fwd_svc in ("", "-ssh", "ssh;id", "ssh$(id)", "ssh\n", "SSH", "a" * 65, None):
-            with self.subTest(fwd_service=bad_fwd_svc):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_firewalld_service(bad_fwd_svc)
+            with self.subTest(fwd_service=bad_fwd_svc), self.assertRaises(fw.FirewallError):
+                fw.validate_firewalld_service(bad_fwd_svc)
         self.assertEqual(fw.validate_firewalld_service("dhcpv6-client"), "dhcpv6-client")
 
         for bad_zone in ("", "-public", "--reload", "public;id", "public\n", "../etc", "a..b", "pub lic", None):
-            with self.subTest(zone=bad_zone):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_zone(bad_zone)
+            with self.subTest(zone=bad_zone), self.assertRaises(fw.FirewallError):
+                fw.validate_zone(bad_zone)
         self.assertEqual(fw.validate_zone("FedoraWorkstation"), "FedoraWorkstation")
         self.assertEqual(fw.validate_zone("nm-shared"), "nm-shared")
 
         for direction, policy in (("routed", "deny"), ("incoming", "drop"), ("incoming;id", "deny"), ("incoming", "allow\n")):
-            with self.subTest(direction=direction, policy=policy):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_ufw_policy(direction, policy)
+            with self.subTest(direction=direction, policy=policy), self.assertRaises(fw.FirewallError):
+                fw.validate_ufw_policy(direction, policy)
+
+        # An incoming policy of "allow" would leave the computer without incoming filtering (#467).
+        with self.assertRaises(fw.FirewallError) as refused:
+            fw.validate_ufw_policy("incoming", "allow")
+        self.assertEqual(str(refused.exception), "firewall.policy_open_refused")
+        for direction, policy in (("incoming", "deny"), ("incoming", "reject"), ("outgoing", "allow"),
+                                  ("outgoing", "deny"), ("outgoing", "reject")):
+            self.assertEqual(fw.validate_ufw_policy(direction, policy), (direction, policy))
 
         # UFW port ranges require explicit protocol; injection targets must be rejected.
         for bad_target in ("8000:8010", "8000-8010/tcp", "22/tcp;id", "22/tcp\n", "0/tcp", "80,443/tcp", "OpenSSH"):
-            with self.subTest(ufw_target=bad_target):
-                with self.assertRaises(fw.FirewallError):
-                    fw.validate_ufw_target(bad_target)
+            with self.subTest(ufw_target=bad_target), self.assertRaises(fw.FirewallError):
+                fw.validate_ufw_target(bad_target)
         for ok_target in ("22/tcp", "53", "8000:8010/udp"):
             self.assertEqual(fw.validate_ufw_target(ok_target), ok_target)
 
 
 class FirewallArgvTests(unittest.TestCase):
-    bins = {
+    bins: ClassVar[dict[str, str]] = {
         "firewall_cmd": "/usr/bin/firewall-cmd",
         "ufw": "/usr/bin/ufw",
         "pkexec": "/usr/bin/pkexec",
@@ -943,9 +966,8 @@ class FirewallArgvTests(unittest.TestCase):
         # The firewall is never switched off: no value but True builds an argv.
         for backend in ("ufw", "firewalld", "none"):
             for value in (False, None, 0, 1, "on", "off", ""):
-                with self.subTest(backend=backend, value=value):
-                    with self.assertRaises(fw.FirewallError):
-                        fw.argv_set_enabled(backend, value, binaries=self.bins)
+                with self.subTest(backend=backend, value=value), self.assertRaises(fw.FirewallError):
+                    fw.argv_set_enabled(backend, value, binaries=self.bins)
         # Activation is the only argv that exists, and it carries no stop verb.
         argv = fw.argv_set_enabled("ufw", True, binaries=self.bins)
         self.assertEqual(argv, ["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "enable"])
@@ -967,7 +989,7 @@ class FirewallArgvTests(unittest.TestCase):
                 with self.subTest(backend=backend, args=args):
                     calls = []
 
-                    def runner(argv, timeout=None):
+                    def runner(argv, timeout=None, *, calls=calls):
                         calls.append(list(argv))
                         return fw.CommandResult(1, "")
 
@@ -992,7 +1014,16 @@ class FirewallArgvTests(unittest.TestCase):
     def test_no_new_privs_wraps_pkexec_with_systemd_run(self):
         cmd = ["/usr/bin/pkexec", "/usr/bin/ufw", "allow", "80/tcp"]
         no_systemd_run = {**self.bins, "systemd_run": ""}
-        self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env={}), cmd)
+        # Without systemd-run nothing else sets the language: ufw would answer in the one of the session, and
+        # its status is read only in the C one (#409).
+        # ufw (Python) reads LANGUAGE before LC_ALL, and pkexec keeps it: it is emptied too.
+        for env in ({}, {"LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"},
+                    {"LANGUAGE": "es", "LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}):
+            with self.subTest(env=env):
+                self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env=env),
+                                 ["/usr/bin/env", "LC_ALL=C", "LANG=C", "LANGUAGE=", *cmd])
+        # The polkit action is still the one of pkexec: env goes before it, never after.
+        self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env={}).index("/usr/bin/pkexec"), 4)
         for nnp in (None, False, True):
             with self.subTest(no_new_privs=nnp):
                 wrapped = fw.wrap_privileged_argv(
@@ -1007,7 +1038,13 @@ class FirewallArgvTests(unittest.TestCase):
                 self.assertIn("--expand-environment=no", wrapped)
                 self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-1", wrapped)
                 self.assertIn("--setenv=LC_ALL=C", wrapped)
+                self.assertIn("--setenv=LANG=C", wrapped)
+                self.assertIn("--setenv=LANGUAGE=", wrapped)
                 self.assertEqual(wrapped[wrapped.index("--") + 1:], cmd)
+        # The language of the session never reaches the unit, LANGUAGE included, even when it is a session variable.
+        wrapped = fw.wrap_privileged_argv(cmd, self.bins, env={"LANGUAGE": "es", "LC_ALL": "es_ES.UTF-8"})
+        self.assertNotIn("--setenv=LANGUAGE=es", wrapped)
+        self.assertIn("--setenv=LANGUAGE=", wrapped)
 
     def test_firewall_python_files_have_no_fstrings_and_no_shell_true(self):
         for rel in ("lib/swayshell/firewall.py", "shell/core/firewall_cli.py"):
@@ -1024,8 +1061,305 @@ class FirewallArgvTests(unittest.TestCase):
                             )
 
 
+class CommonServicePortsTests(unittest.TestCase):
+    """The ports the window shows are the ones the backend opens (#409)."""
+
+    bins: ClassVar[dict[str, str]] = {
+        "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec",
+    }
+    SERVICES_DIR = Path("/usr/lib/firewalld/services")
+
+    @staticmethod
+    def shown(backend):
+        return {item["id"]: item["port"] for item in fw.public_common_services(backend)}
+
+    def test_firewalld_shows_every_port_of_the_service(self):
+        shown = self.shown("firewalld")
+        self.assertEqual(shown["samba"], "137/udp, 138/udp, 139/tcp, 445/tcp")
+        self.assertEqual(shown["vnc-server"], "5900-5903/tcp")
+        self.assertEqual(shown["syncthing"], "22000/tcp, 22000/udp, 21027/udp")
+        self.assertEqual(shown["dns"], "53/tcp, 53/udp")
+        # mDNS opens its port only towards the multicast addresses, and the window says so.
+        self.assertEqual(shown["mdns"], "5353/udp → 224.0.0.251, ff02::fb")
+        self.assertEqual(shown["ssh"], "22/tcp")
+
+    def test_ufw_offers_only_the_services_one_rule_opens_exactly(self):
+        shown = self.shown("ufw")
+        for service in ("samba", "syncthing", "mdns"):
+            with self.subTest(service=service):
+                self.assertNotIn(service, shown)
+                with self.assertRaisesRegex(fw.FirewallError, "firewall.service_invalid"):
+                    fw.argv_add_service("ufw", service, binaries=self.bins)
+                # firewalld still opens the whole service.
+                self.assertEqual(fw.argv_add_service("firewalld", service, binaries=self.bins)[-1],
+                                 "--add-service=" + service)
+        self.assertEqual(shown["vnc-server"], "5900:5903/tcp")
+        self.assertEqual(fw.argv_add_service("ufw", "vnc-server", binaries=self.bins)[-2:],
+                         ["allow", "5900:5903/tcp"])
+
+    def test_what_ufw_shows_is_what_its_rule_opens(self):
+        for item in fw.public_common_services("ufw"):
+            with self.subTest(service=item["id"]):
+                rule = fw.argv_add_service("ufw", item["id"], binaries=self.bins)[-1]
+                opened = {rule} if "/" in rule else {rule + "/tcp", rule + "/udp"}
+                self.assertEqual(opened, set(item["port"].split(", ")))
+                self.assertEqual(item["match"], [rule])
+
+    def test_a_service_with_several_ports_or_a_destination_matches_no_plain_port_rule(self):
+        by_id = {item["id"]: item for item in fw.public_common_services("firewalld")}
+        for service in ("samba", "syncthing", "dns", "mdns"):
+            with self.subTest(service=service):
+                self.assertEqual(by_id[service]["match"], [])
+        self.assertEqual(by_id["ssh"]["match"], ["22/tcp"])
+        self.assertEqual(by_id["vnc-server"]["match"], ["5900-5903/tcp"])
+
+    def test_the_ports_are_the_ones_of_the_firewalld_service_files(self):
+        # Without firewalld there are no service files to compare with, so a machine that does not have it skips
+        # the check. CI (GitHub Actions sets GITHUB_ACTIONS=true) installs firewalld in
+        # .github/workflows/unit.yml: there a missing directory is a failure, never a reason to leave the ports
+        # unchecked.
+        if not self.SERVICES_DIR.is_dir() and os.environ.get("GITHUB_ACTIONS") != "true":
+            self.skipTest("firewalld is not installed (" + str(self.SERVICES_DIR) + "); CI checks the ports")
+        self.assertTrue(self.SERVICES_DIR.is_dir(), "firewalld is not installed: " + str(self.SERVICES_DIR))
+        for entry in fw.COMMON_SERVICES:
+            with self.subTest(service=entry["id"]):
+                roots = self.service_roots(entry["firewalld"])
+                ports = {port.get("port") + "/" + port.get("protocol") for root in roots for port in root.iter("port")}
+                self.assertEqual(ports, set(entry["ports"]))
+                self.assertEqual(self.destinations(roots), set(entry.get("destination", ())))
+
+    def destinations(self, roots):
+        """The <destination> of the service itself: firewalld applies one only to its own ports.
+
+        An included service keeps its destination for its own ports, so one that declares it
+        would make the window show the wrong addresses for the whole service: a failure.
+        """
+        for root in roots[1:]:
+            self.assertEqual(list(root.iter("destination")), [],
+                             "an included firewalld service declares a <destination>: it only "
+                             "applies to its own ports, not to the including service")
+        return {value for destination in roots[0].iter("destination")
+                for value in (destination.get("ipv4"), destination.get("ipv6")) if value}
+
+    def test_a_destination_is_read_only_from_the_service_itself(self):
+        main = ('<service><destination ipv4="224.0.0.251"/><port protocol="udp" port="1"/>'
+                '<include service="inc"/></service>')
+        inc = '<service><port protocol="tcp" port="2"/>%s</service>'
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "main.xml").write_text(main)
+            (folder / "inc.xml").write_text(inc % "")
+            with patch.object(self, "SERVICES_DIR", folder):
+                self.assertEqual(self.destinations(self.service_roots("main")), {"224.0.0.251"})
+                (folder / "inc.xml").write_text(inc % '<destination ipv6="ff02::fb"/>')
+                with self.assertRaisesRegex(AssertionError, "included firewalld service declares"):
+                    self.destinations(self.service_roots("main"))
+
+    def service_roots(self, name, seen=None):
+        """The service file and, as firewalld applies them, those of its <include service="..."/> (no cycles)."""
+        seen = set() if seen is None else seen
+        if name in seen:
+            return []
+        seen.add(name)
+        path = self.SERVICES_DIR / (name + ".xml")
+        self.assertTrue(path.is_file(), "missing firewalld service file " + str(path))
+        root = ET.parse(path).getroot()  # noqa: S314 - the package files of firewalld, never user-supplied XML
+        roots = [root]
+        for include in root.iter("include"):
+            roots.extend(self.service_roots(include.get("service"), seen))
+        return roots
+
+
+class FirewalldZoneTargetTests(unittest.TestCase):
+    """The target of each zone is the one firewalld reports, or the one of its file when the user can read it.
+
+    On Fedora /etc/firewalld is 0750 root: a directory the user cannot read leaves the target unknown (the window
+    warns); it never becomes the target of the package, which the administrator may have changed.
+    """
+
+    def targets(self, vendor, config, zones, known=None):
+        return fw._firewalld_zone_targets(zones, vendor, config, known=known)
+
+    @contextlib.contextmanager
+    def denied(self, directory):
+        """Everything under `directory` is refused to the user, also when the tests run as root."""
+        real = os.stat
+        prefix = str(directory) + os.sep
+
+        def stat(path, *args, **kwargs):
+            if str(path).startswith(prefix):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+
+        with patch.object(fw.os, "stat", side_effect=stat):
+            yield
+
+    def test_a_directory_the_user_cannot_read_leaves_the_target_unknown_not_the_one_of_the_package(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(vendor) / "public.xml").write_text('<zone/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            with self.denied(config):
+                result = self.targets(vendor, config, ["lab", "public"])
+        self.assertEqual(result, {})
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any directory: the mocked refusal above covers it")
+    def test_a_directory_in_mode_000_leaves_the_target_unknown(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            os.chmod(config, 0)
+            try:
+                result = self.targets(vendor, config, ["lab"])
+                self.assertEqual(result, {})
+                os.chmod(config, 0o700)
+                self.assertEqual(self.targets(vendor, config, ["lab"]), {"lab": "ACCEPT"})
+            finally:
+                os.chmod(config, 0o700)
+
+    def test_a_zone_file_that_exists_but_cannot_be_used_does_not_fall_back_to_the_package(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "broken.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "broken.xml").write_text("<zone", encoding="utf-8")
+            (Path(vendor) / "dir.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "dir.xml").mkdir()
+            (Path(vendor) / "gone.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            self.assertEqual(self.targets(vendor, config, ["broken", "dir", "gone"]), {"gone": "DROP"})
+
+    def test_an_unreadable_package_file_leaves_the_target_unknown(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            with self.denied(vendor):
+                self.assertEqual(self.targets(vendor, config, ["lab"]), {})
+
+    def test_the_target_firewalld_reports_wins_over_every_file_and_over_a_denied_directory(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            (Path(config) / "other.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            known = {"lab": "ACCEPT", "bad": "", "worse": 3}
+            self.assertEqual(self.targets(vendor, config, ["lab", "other", "bad"], known),
+                             {"lab": "ACCEPT", "other": "ACCEPT"})
+            with self.denied(config):
+                self.assertEqual(self.targets(vendor, config, ["lab", "other"], known), {"lab": "ACCEPT"})
+
+    def test_the_target_comes_from_the_zone_file_and_the_administrator_wins(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "public.xml").write_text('<zone><short>x</short></zone>', encoding="utf-8")
+            (Path(vendor) / "drop.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            (Path(vendor) / "block.xml").write_text('<zone target="%%REJECT%%"/>', encoding="utf-8")
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            result = self.targets(vendor, config, ["public", "drop", "block", "lab", "ghost", "bad zone"])
+        self.assertEqual(result, {"public": "default", "drop": "DROP", "block": "%%REJECT%%", "lab": "ACCEPT"})
+
+    def test_a_file_that_cannot_be_read_leaves_the_target_unknown(self):
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(config) / "broken.xml").write_text("<zone", encoding="utf-8")
+            (Path(vendor) / "real.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            (Path(config) / "linked.xml").symlink_to(Path(vendor) / "real.xml")
+            result = self.targets(vendor, config, ["broken", "linked"])
+        self.assertEqual(result, {"linked": "ACCEPT"})
+
+    def test_read_status_reports_the_targets_of_the_zones_it_lists(self):
+        cmd = "/usr/bin/firewall-cmd"
+
+        def runner(argv, timeout=15):
+            samples = {
+                (cmd, "--state"): "running\n",
+                (cmd, "--get-default-zone"): "public\n",
+                (cmd, "--get-zones"): "lab public\n",
+                (cmd, "--list-all-zones"): FIREWALLD_ACTIVE_ZONES_SAMPLE,
+            }
+            if tuple(argv) in samples:
+                return fw.CommandResult(0, samples[tuple(argv)])
+            return fw.CommandResult(1, "", "unexpected")
+
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "public.xml").write_text("<zone/>", encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            status = fw.read_status(privileged=True, binaries={"firewall_cmd": cmd}, runner=runner,
+                                    firewalld_vendor_dir=vendor, firewalld_config_dir=config)
+        # The zones of the listing state their own target; the one that is not listed (lab) comes from its file.
+        self.assertEqual(status["zoneTargets"], {"home": "default", "public": "default", "unused": "default",
+                                                 "lab": "ACCEPT"})
+        self.assertEqual(fw._base_payload("ufw", {})["zoneTargets"], {})
+
+    def test_the_listing_of_firewalld_wins_and_a_denied_directory_leaves_the_other_zones_unknown(self):
+        cmd = "/usr/bin/firewall-cmd"
+        listing = FIREWALLD_ACTIVE_ZONES_SAMPLE.replace("home (active)\n  target: default",
+                                                        "home (active)\n  target: ACCEPT")
+
+        def runner(argv, timeout=15):
+            samples = {
+                (cmd, "--state"): "running\n",
+                (cmd, "--get-default-zone"): "public\n",
+                (cmd, "--get-zones"): "lab public home unused\n",
+                (cmd, "--list-all-zones"): listing,
+                (cmd, "--get-active-zones"): "home\n  interfaces: enp1s0\n",
+            }
+            if tuple(argv) in samples:
+                return fw.CommandResult(0, samples[tuple(argv)])
+            return fw.CommandResult(1, "", "unexpected")
+
+        real_stat = os.stat
+
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            (Path(vendor) / "home.xml").write_text('<zone target="DROP"/>', encoding="utf-8")
+            (Path(vendor) / "lab.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            (Path(config) / "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+
+            def stat(path, *args, **kwargs):
+                if str(path).startswith(config):  # /etc/firewalld is 0750 root on Fedora
+                    raise PermissionError(13, "Permission denied", str(path))
+                return real_stat(path, *args, **kwargs)
+
+            with patch.object(fw.os, "stat", side_effect=stat):
+                privileged = fw.read_status(privileged=True, binaries={"firewall_cmd": cmd}, runner=runner,
+                                            firewalld_vendor_dir=vendor, firewalld_config_dir=config)
+                unprivileged = fw.read_status(privileged=False, binaries={"firewall_cmd": cmd}, runner=runner,
+                                              firewalld_vendor_dir=vendor, firewalld_config_dir=config)
+        # lab is not in the listing and its file cannot be checked: unknown, never the "default" of the package.
+        self.assertEqual(privileged["zoneTargets"], {"home": "ACCEPT", "public": "default", "unused": "default"})
+        # Without the detail firewalld reports nothing, and nothing can be read: every zone is unknown.
+        self.assertEqual(unprivileged["zoneTargets"], {})
+
+
+class FirewalldDefaultZoneWriteTests(unittest.TestCase):
+    """Without a zone the change goes to the default zone read when it is applied; a given zone wins (#409)."""
+
+    bins: ClassVar[dict[str, str]] = {
+        "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+        "systemctl": "/usr/bin/systemctl", "systemd_run": "/usr/bin/systemd-run", "foot": "",
+    }
+
+    @staticmethod
+    def read_back(**kwargs):
+        """The read after the write: the service is there, in the zone that was asked for."""
+        zone = kwargs["firewalld_zone"]
+        return {"ok": True, "rulesLoaded": True, "ruleZones": [zone],
+                "rules": [{"zone": zone, "kind": "service", "target": "ssh"}]}
+
+    def apply(self, client, arguments=("ssh",), **extra):
+        with patch.object(fw, "read_status", side_effect=self.read_back):
+            return fw.perform_action("add-service", list(arguments), binaries=self.bins,
+                                     runner=lambda argv, timeout=15: fw.CommandResult(1, "", "unexpected"),
+                                     no_new_privs=False, dbus_client=client, backend="firewalld", **extra)
+
+    def test_without_a_zone_the_default_one_is_written(self):
+        client = runtime_client("home")
+        self.assertTrue(self.apply(client)["ok"])
+        client.add_service.assert_called_once_with("home", "ssh")
+
+    def test_a_zone_given_explicitly_is_the_one_written(self):
+        client = runtime_client("home")
+        result = self.apply(client, ("ssh", "work"))
+        self.assertTrue(result["ok"])
+        client.add_service.assert_called_once_with("work", "ssh")
+
+
 class FirewallOptionalZoneTests(unittest.TestCase):
-    bins = {
+    bins: ClassVar[dict[str, str]] = {
         "firewall_cmd": "/usr/bin/firewall-cmd",
         "ufw": "/usr/bin/ufw",
         "pkexec": "/usr/bin/pkexec",
@@ -1104,7 +1438,8 @@ class FirewallOptionalZoneTests(unittest.TestCase):
         )
 
         def runner(argv, timeout=15):
-            calls.append(list(argv))
+            argv = unwrapped(argv)  # without systemd-run the wrapper puts the C language before pkexec
+            calls.append(argv)
             if argv == ["/usr/bin/firewall-cmd", "--state"]:
                 return fw.CommandResult(0, "running\n")
             if argv == ["/usr/bin/firewall-cmd", "--get-default-zone"]:
@@ -1154,7 +1489,7 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                 calls = []
                 base_runner = self._runner_with_calls(calls)
 
-                def runner(argv, timeout=15):
+                def runner(argv, timeout=15, *, base_runner=base_runner, action=action):
                     result = base_runner(argv, timeout)
                     if "--list-all-zones" in argv:
                         text = result.stdout
@@ -1170,7 +1505,9 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                     return result
 
                 result = fw.perform_action(action, arguments, binaries=bins, runner=runner,
-                                           no_new_privs=False, dbus_client=runtime_client("work"))
+                                           no_new_privs=False,
+                                           dbus_client=saving_client("work") if action == "save-permanent"
+                                           else runtime_client("work"))
                 self.assertTrue(result["ok"])
                 if action == "save-permanent":
                     # Readback after save-permanent is unprivileged: no --list-all-zones
@@ -1334,7 +1671,7 @@ class FirewallParsingTests(unittest.TestCase):
                 result = fw.read_status(
                     binaries={"firewall_cmd": "/usr/bin/firewall-cmd"}, dbus_client=client,
                     firewalld_vendor_dir="/nonexistent", firewalld_permanent=False,
-                    runner=lambda argv, **_: fw.CommandResult(0, replies.get(argv[-1], "")))
+                    runner=lambda argv, *, replies=replies, **_: fw.CommandResult(0, replies.get(argv[-1], "")))
                 self.assertEqual(result["interfaces"],
                                  [{"name": "virbr0", "zone": "libvirt", "assigned": True}])
                 self.assertEqual(result["ruleZones"], ["public", "libvirt"])
@@ -1383,7 +1720,7 @@ class FirewallParsingTests(unittest.TestCase):
                     result = fw.read_status(
                         binaries={"ufw": "/usr/sbin/ufw"}, ufw_conf_path=conf,
                         ufw_default_path=Path(directory) / "missing",
-                        runner=lambda argv, **_: fw.CommandResult(0, output))
+                        runner=lambda argv, *, output=output, **_: fw.CommandResult(0, output))
                     self.assertEqual(result["active"], active)
 
     def test_an_unknown_dbus_setting_with_hidden_characters_is_the_same_as_the_permanent_one(self):
@@ -1406,8 +1743,8 @@ class FirewallParsingTests(unittest.TestCase):
 
     def test_entries_that_differ_past_the_cut_are_still_different(self):
         long = "a" * 3000
-        runtime = "public (default)\n  target: default\n  services: {0}b {0}c\n  new-key: {0}b\n".format(long)
-        permanent = "public\n  target: default\n  services: {0}b {0}d\n  new-key: {0}d\n".format(long)
+        runtime = f"public (default)\n  target: default\n  services: {long}b {long}c\n  new-key: {long}b\n"
+        permanent = f"public\n  target: default\n  services: {long}b {long}d\n  new-key: {long}d\n"
         payload = {"active": True, "rulesLoaded": True, "ruleZones": ["public"], "rules":
                    fw._firewalld_zone_rules("public", runtime.splitlines(), "/nonexistent")}
         fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
@@ -1872,7 +2209,7 @@ class FirewallBootStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "conf").write_bytes(conf.encode("utf-8"))
             (Path(directory) / "default").write_bytes(default.encode("utf-8"))
-            done = subprocess.run(  # noqa: S603 - fixed /bin/sh and script; sources a constant case of the test
+            done = subprocess.run(
                 ["/bin/sh", "-c", 'set -e; . ./default; . ./conf; printf %s "$ENABLED"'],
                 capture_output=True, env={}, cwd=directory, timeout=10, check=False)
         return done.returncode == 0 and done.stdout in (b"yes", b"YES")
@@ -2233,7 +2570,7 @@ class FirewallBootStateTests(unittest.TestCase):
                 reads = []
                 real_read = fw._read_text_file
 
-                def counting(path, *args, **kwargs):
+                def counting(path, *args, reads=reads, real_read=real_read, **kwargs):
                     reads.append(Path(path))
                     return real_read(path, *args, **kwargs)
 
@@ -2472,6 +2809,7 @@ class FirewallWorkflowTests(unittest.TestCase):
             calls = []
 
             def runner(argv, timeout=15):
+                argv = unwrapped(argv)
                 calls.append(argv)
                 if argv == ["/usr/bin/ufw", "status", "verbose"]:
                     return fw.CommandResult(1, "", "ERROR: You need to be root to run this script\n")
@@ -2537,7 +2875,8 @@ class FirewallWorkflowTests(unittest.TestCase):
             calls = []
 
             def runner(argv, timeout=15):
-                calls.append(list(argv))
+                argv = unwrapped(argv)
+                calls.append(argv)
                 if argv[0] == "/usr/bin/ufw":
                     return fw.CommandResult(1, "", "ERROR: You need to be root\n")
                 return fw.CommandResult(0, "")
@@ -2581,6 +2920,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         calls = []
 
         def runner(argv, timeout=15):
+            argv = unwrapped(argv)
             calls.append(argv)
             if argv == ["/usr/bin/firewall-cmd", "--state"]:
                 return fw.CommandResult(0, "running\n")
@@ -2632,6 +2972,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         }
 
         def missing_pkexec_runner(argv, timeout=15):
+            argv = unwrapped(argv)
             if argv[0] == "/usr/bin/pkexec":
                 return missing
             if argv == ["/usr/bin/firewall-cmd", "--state"]:
@@ -2643,7 +2984,8 @@ class FirewallWorkflowTests(unittest.TestCase):
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
         res = fw.perform_action("save-permanent", [],
-                                binaries=bins, runner=missing_pkexec_runner, no_new_privs=False)
+                                binaries=bins, runner=missing_pkexec_runner, no_new_privs=False,
+                                dbus_client=saving_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.action_failed")
 
@@ -2670,7 +3012,8 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "public\n")
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
-        res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner)
+        res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner,
+                                dbus_client=saving_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
         # Selected by pkexec, not by the wrapper, so an unwrapped privileged command is caught too.
@@ -2853,6 +3196,8 @@ ShellRoot {
         property bool active: true
         property string zone: ""
         property var zones: []
+        // The target in execution of each zone (#467): a zone without a readable target is not armed.
+        property var zoneTargets: ({home: "default", public: "default"})
         property var connections: []
         property var logs: []
         property bool connectionsTruncated: false
@@ -2869,6 +3214,9 @@ ShellRoot {
         property bool needsAuth: false
         property bool canMutate: true
         property var commonServices: [{id: "ssh", label: "SSH", port: "22/tcp"}]
+        // The real service derives these rows from commonServices; the mock has none unless a check
+        // sets them, so the service rows of the view are only instantiated when a check needs them.
+        property var serviceRules: []
         property string installHint: ""
         property bool canOpenTerminal: false
         property bool loading: false
@@ -2917,7 +3265,8 @@ ShellRoot {
         function savePermanent() {}
         function refresh() {}
         function refreshActivity(tab) { calls.push(["refreshActivity", tab]); }
-        function refreshPrivileged() {}
+        property int privilegedLoads: 0
+        function refreshPrivileged() { privilegedLoads += 1; }
         function openTerminal() {}
     }
 
@@ -2977,6 +3326,7 @@ ShellRoot {
             const cancelBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.cancel"));
             const confirmBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.confirm"));
             const allowInBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming_allow");
+            const denyOutBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_outgoing_deny");
             const removeBtn = root.findBy(confirmView, item => item.objectName === "firewallRemoveRule");
 
             confirmView.editorOpen = true;
@@ -2994,10 +3344,17 @@ ShellRoot {
 
             // Changing default policy requires confirmation.
             const callsBeforePolicy = mockSvc.calls.length;
+            // Allowing all incoming traffic is not offered (it is hidden) and cannot be armed (#467).
+            const previewsBeforePolicy = mockSvc.previews.length;
             allowInBtn.clicked();
+            const allowIncomingRefused = !allowInBtn.visible && !confirmView.confirming
+                && mockSvc.calls.length === callsBeforePolicy && mockSvc.incoming === "deny";
+            confirmView.armConfirmation({kind: "policy", direction: "incoming", policy: "allow"});
+            const allowIncomingNotArmed = !confirmView.confirming && mockSvc.previews.length === previewsBeforePolicy;
+            denyOutBtn.clicked();
             const policyArmed = confirmView.confirming && mockSvc.calls.length === callsBeforePolicy
-                && confirmText.text.includes(I18n.t("firewall.policy_incoming"))
-                && confirmText.text.includes(I18n.t("firewall.policy_allow"));
+                && confirmText.text.includes(I18n.t("firewall.policy_outgoing"))
+                && confirmText.text.includes(I18n.t("firewall.policy_deny"));
             // The exact command is shown before confirming, with Copy for a terminal command.
             const previewShown = root.findBy(confirmView, item => item.objectName === "commandPreviewText").text
                     === "pkexec /usr/bin/ufw policy"
@@ -3008,27 +3365,27 @@ ShellRoot {
             cancelBtn.clicked();
             const previewCleared = mockSvc.previewSteps.length === 0;
             const policyCanceled =!confirmView.confirming && mockSvc.calls.length === callsBeforePolicy;
-            allowInBtn.clicked();
-            // Allowing every incoming connection names the danger and needs an explicit
+            denyOutBtn.clicked();
+            // Blocking every outgoing connection names the danger and needs an explicit
             // acknowledgement: Confirm alone changes nothing.
             const riskAck = root.findBy(confirmView, item => item.objectName === "firewallRiskAcknowledge");
             const callsBeforeAck = mockSvc.calls.length;
-            const riskWarned = confirmText.text.includes(I18n.t("firewall.warn_allow_incoming"))
+            const riskWarned = confirmText.text.includes(I18n.t("firewall.warn_block_outgoing"))
                 && Boolean(riskAck) && riskAck.visible && !riskAck.checked && !confirmView.canConfirmPending;
             confirmBtn.clicked();
             const riskBlocksConfirm = confirmView.confirming && mockSvc.calls.length === callsBeforeAck
-                && mockSvc.incoming === "deny";
+                && mockSvc.outgoing === "allow";
             riskAck.clicked();
             const riskAcknowledgedEnablesConfirm = riskAck.checked && confirmView.canConfirmPending;
             riskAck.clicked();
             const riskCanBeUndone = !riskAck.checked && !confirmView.canConfirmPending;
             cancelBtn.clicked();
-            allowInBtn.clicked();
+            denyOutBtn.clicked();
             const riskAskedAgain = confirmView.confirming && !riskAck.checked && !confirmView.canConfirmPending;
             riskAck.clicked();
             confirmBtn.clicked();
             const policyConfirmed = !confirmView.confirming
-                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "incoming", "allow"]);
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "outgoing", "deny"]);
 
             // Removing a rule requires confirmation.
             const callsBeforeRemove = mockSvc.calls.length;
@@ -3038,8 +3395,14 @@ ShellRoot {
             cancelBtn.clicked();
             const removeCanceled = !confirmView.confirming && mockSvc.calls.length === callsBeforeRemove;
             removeBtn.clicked();
+            // The rule is the one that lets ssh in: the danger is named and Confirm alone removes nothing.
+            const sshWarned = confirmText.text.includes(I18n.t("firewall.warn_remove_ssh"))
+                && riskAck.visible && !riskAck.checked && !confirmView.canConfirmPending;
             confirmBtn.clicked();
-            const removeConfirmed = !confirmView.confirming
+            const sshBlocked = confirmView.confirming && mockSvc.calls.length === callsBeforeRemove;
+            riskAck.clicked();
+            confirmBtn.clicked();
+            const removeConfirmed = sshWarned && sshBlocked && !confirmView.confirming
                 && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1])
                     === JSON.stringify(["removeRule", "ufw:allow:in:22/tcp:Anywhere"]);
 
@@ -3138,7 +3501,9 @@ ShellRoot {
             switchSvc.available = true;
             switchSvc.active = true;
             switchSvc.canMutate = true;
-            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true});
+            // With readable targets, so the restriction checked below is canSetZone and not an unknown target.
+            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true,
+                zoneTargets: {public: "default", home: "default"}});
             switchSvc.rulesLoaded = true;
             switchSvc.zone = "public";
             switchSvc.zones = ["public", "home"];
@@ -3211,12 +3576,145 @@ ShellRoot {
             saveView.cancelConfirmation();
             const helperRestricted = zoneRestricted && switchSvc.calls.length === beforeRestricted
                 && switchSvc.canMutate;
+            // With the rules unreadable (needsAuth) the Incoming/Outgoing boxes ask to press
+            // "Load rules": the button sits right under them, above the tabs, not at the end of
+            // the rules card. It stays hidden without needsAuth and without permission to change.
+            const loadRules = root.findBy(confirmView, item => item.objectName === "firewallLoadRules");
+            const authPrompt = root.findBy(confirmView, item => item.objectName === "firewallAuthPrompt");
+            const policyBox = root.findBy(confirmView, item => item.objectName === "firewallPolicy_outgoing");
+            const tabsRow = root.findBy(confirmView, item => item.objectName === "firewallTabs");
+            const rulesCount = root.findBy(confirmView, item => item.objectName === "firewallRulesCount");
+            const rulesHeading = root.findBy(confirmView, item => item.text === I18n.t("firewall.rules_title"));
+            const authHint = authPrompt
+                ? root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint")) : null;
+            // A missing object fails this check (and the QML check list) instead of throwing.
+            let loadRulesBehaviour = Boolean(loadRules && authPrompt && authPrompt.parent && authHint
+                && policyBox && policyBox.parent && policyBox.parent.parent && tabsRow && rulesCount && rulesCount.parent && rulesCount.parent.parent
+                && rulesHeading);
+            if (loadRulesBehaviour) {
+                const loadRulesHiddenWithoutAuth = !loadRules.visible && !authPrompt.visible;
+                const policyRows = [
+                    {id: "ufw:policy:in", kind: "policy", target: "incoming", action: "deny", direction: "in", removable: false},
+                    {id: "ufw:policy:fwd", kind: "policy", target: "forward", action: "deny", direction: "fwd", removable: false}
+                ];
+                const savedRules = mockSvc.rules;
+                mockSvc.active = true;
+                mockSvc.rulesLoaded = false;
+                mockSvc.needsAuth = true;
+                mockSvc.rules = [];
+                confirmView.currentTab = 0;
+                confirmView.advancedOpen = false;
+                // The positioner holding the prompt card re-lays out its children lazily: force it
+                // so the positions below are read after the card appears and the tabs move down.
+                if (typeof authPrompt.parent.forceLayout === "function") authPrompt.parent.forceLayout();
+                // The Outgoing box is the Card holding the Column that holds the text.
+                const policyCard = policyBox.parent.parent;
+                const boxBottom = policyCard.mapToItem(confirmView, 0, policyCard.height).y;
+                const promptTop = authPrompt.mapToItem(confirmView, 0, 0).y;
+                const loadTop = loadRules.mapToItem(confirmView, 0, 0).y;
+                const loadBottom = loadRules.mapToItem(confirmView, 0, loadRules.height).y;
+                const tabsTop = tabsRow.mapToItem(confirmView, 0, 0).y;
+                const loadRulesBesideBoxes = loadRules.visible && policyBox.text === I18n.t("firewall.authorization_required")
+                    && promptTop >= boxBottom && loadTop >= promptTop && loadBottom <= tabsTop;
+                const loadRulesShowsHint = authHint.visible && authHint.textFormat === Text.PlainText;
+                const loadRulesOutsideRulesCard = !root.findBy(
+                    rulesCount.parent.parent, item => item.objectName === "firewallLoadRules");
+                // The rules card does not open just for needsAuth: with nothing to list it stays
+                // closed, with the policy rows UFW still returns it shows them, and the advanced
+                // button still opens it either way.
+                const rulesCardClosedWithoutRows = !rulesHeading.visible;
+                mockSvc.rules = policyRows;
+                const rulesCardShowsPolicyRows = rulesHeading.visible;
+                mockSvc.rules = [];
+                confirmView.advancedOpen = true;
+                const rulesCardFollowsAdvanced = rulesHeading.visible;
+                confirmView.advancedOpen = false;
+                const showingCardAsksNothing = mockSvc.privilegedLoads === 0;
+                const loadsBefore = mockSvc.privilegedLoads;
+                loadRules.clicked();
+                const loadRulesAsksPrivileged = mockSvc.privilegedLoads === loadsBefore + 1;
+                const loadRulesOnEveryTab = [0, 1, 2, 3].every(tab => {
+                    confirmView.currentTab = tab;
+                    return loadRules.visible && authPrompt.visible;
+                });
+                confirmView.currentTab = 0;
+                mockSvc.canMutate = false;
+                const loadRulesNeedsPermission = !loadRules.visible;
+                // #457: without permission to change there is no "Load rules" button, so neither the
+                // Incoming/Outgoing boxes nor the prompt card may ask to press it.
+                const incomingBox = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming");
+                const loadLabel = I18n.t("firewall.load_rules");
+                const unavailableHint = root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint_unavailable"));
+                // The mock has no service rows of its own: give it one so the view instantiates a real
+                // "firewallService_ssh" row, and read its detail (the unreadable-rules text) from it.
+                mockSvc.serviceRules = [{id: "ssh", label: "SSH", port: "22/tcp", allowed: false, editable: true}];
+                const serviceRow = root.findBy(confirmView, item => item.objectName === "firewallService_ssh");
+                const noButtonNothingToPress = Boolean(incomingBox && unavailableHint && serviceRow)
+                    && serviceRow.detail === I18n.t("firewall.authorization_unavailable")
+                    && !serviceRow.detail.includes(loadLabel)
+                    && authPrompt.visible && unavailableHint.visible
+                    && policyBox.text === I18n.t("firewall.authorization_unavailable")
+                    && incomingBox.text === policyBox.text
+                    && !policyBox.text.includes(loadLabel) && !unavailableHint.text.includes(loadLabel)
+                    && !root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint"));
+                mockSvc.canMutate = true;
+                const pressTextBack = Boolean(serviceRow)
+                    && policyBox.text === I18n.t("firewall.authorization_required")
+                    && policyBox.text.includes(loadLabel)
+                    && serviceRow.detail === I18n.t("firewall.authorization_required");
+                mockSvc.serviceRules = [];
+                confirmView.armConfirmation({kind: "zone", zone: "home"});
+                const loadsWhileConfirming = mockSvc.privilegedLoads;
+                loadRules.clicked();
+                const loadRulesBlockedWhileConfirming = !loadRules.interactive
+                    && mockSvc.privilegedLoads === loadsWhileConfirming;
+                confirmView.cancelConfirmation();
+                mockSvc.rules = policyRows;
+                mockSvc.needsAuth = false;
+                mockSvc.rulesLoaded = true;
+                const loadRulesGoneWhenLoaded = !loadRules.visible && !authPrompt.visible;
+                const rulesCardClosedWhenLoaded = !rulesHeading.visible;
+                mockSvc.rules = savedRules;
+                loadRulesBehaviour = loadRulesHiddenWithoutAuth && loadRulesBesideBoxes && loadRulesShowsHint
+                    && loadRulesOutsideRulesCard && rulesCardClosedWithoutRows && rulesCardShowsPolicyRows
+                    && rulesCardFollowsAdvanced && showingCardAsksNothing && loadRulesAsksPrivileged && loadRulesOnEveryTab
+                    && loadRulesNeedsPermission && noButtonNothingToPress && pressTextBack
+                    && loadRulesBlockedWhileConfirming && loadRulesGoneWhenLoaded
+                    && rulesCardClosedWhenLoaded;
+            }
+            mockSvc.needsAuth = false;
+            mockSvc.rulesLoaded = true;
+            confirmView.advancedOpen = true;
             mockSvc.active = true;
             confirmView.currentTab = 1;
             confirmView.armConfirmation({kind: "zone", zone: "home"});
             const zoneArmed = confirmView.confirming && mockSvc.zone !== "home";
             confirmBtn.clicked();
             const zoneConfirmed = mockSvc.zone === "home";
+            // #467: "trusted", a zone with the ACCEPT target and a zone whose target could not be read
+            // are never armed, as a zone or as the zone of an interface; the last one is told apart.
+            const savedZones = mockSvc.zones;
+            mockSvc.zoneTargets = {home: "default", open: "ACCEPT", closed: "DROP"};
+            mockSvc.zones = ["home", "trusted", "open", "closed", "mystery"];
+            const zoneActions = [
+                {kind: "zone", zone: "trusted"}, {kind: "zone", zone: "open"}, {kind: "zone", zone: "mystery"},
+                {kind: "interface", name: "eth0", zone: "trusted"}, {kind: "interface", name: "eth0", zone: "open"},
+                {kind: "interface", name: "eth0", zone: "mystery"}
+            ];
+            const zonesRefused = zoneActions.every(action => {
+                confirmView.armConfirmation(action);
+                const armed = confirmView.confirming;
+                confirmView.cancelConfirmation();
+                return !armed;
+            });
+            confirmView.armConfirmation({kind: "zone", zone: "closed"});
+            const closedZoneStillArmed = confirmView.confirming && confirmView.riskKey === "zone:closed:closed";
+            confirmView.cancelConfirmation();
+            const unknownZoneTold = confirmView.unknownTargetZones.length === 1
+                && confirmView.unknownTargetZones[0] === "mystery"
+                && confirmView.unknownTargetNotice.includes("mystery");
+            mockSvc.zones = savedZones;
+            mockSvc.zoneTargets = {home: "default", public: "default"};
             const tabsExist = ["rules", "zones", "connections", "logs"].every(name =>
                 root.findBy(confirmView, item => item.objectName === "firewallTab_" + name));
             switchSvc.applyResponse({ok: true, connections: [{protocol: "tcp", state: "LISTEN",
@@ -3227,10 +3725,12 @@ ShellRoot {
             confirmView.currentTab = 2;
             const connectionText = root.findBy(confirmView, item => item.text && item.text.includes("127.0.0.1:22"));
             const connectionIsPlain = connectionText && connectionText.textFormat === Text.PlainText;
+            const callsBeforeLogs = mockSvc.calls.length;
             confirmView.currentTab = 3;
             const logText = root.findBy(confirmView, item => item.text && item.text.includes("invalid.example"));
             const logIsPlain = logText && logText.textFormat === Text.PlainText;
-            const activityRequested = mockSvc.calls.some(call => call[0] === "refreshActivity" && call[1] === 3);
+            const activityRequested = mockSvc.calls.slice(callsBeforeLogs)
+                .some(call => call[0] === "refreshActivity" && call[1] === 3);
             switchSvc.applyResponse({ok: true, logs: [], logsMessageKey: "firewall.logs_denied"});
             const staleLogsCleared = switchSvc.logs.length === 0 && switchSvc.logsMessageKey === "firewall.logs_denied";
 
@@ -3391,15 +3891,71 @@ ShellRoot {
             const loadedPolicies = incomingPolicy.text === I18n.t("firewall.policy_deny")
                 && outgoingPolicy.text === I18n.t("firewall.policy_allow")
                 && serviceRow.detail === I18n.t("firewall.allowed");
+            // One authorization prompt at a time: while the read of the permissive domains of SELinux waits for
+            // its authorization (the window sets the flag) nothing of the firewall can be changed, and a change
+            // that was waiting for confirmation is dropped.
+            confirmView.pendingConfirmation = null;
+            const permissiveFreeBefore = confirmView.canMutateNow && confirmView.readyToMutate;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const permissiveWasArmed = confirmView.confirming;
+            confirmView.permissiveBusy = true;
+            const permissiveDropped = !confirmView.confirming && !confirmView.canMutateNow
+                && !confirmView.readyToMutate && !confirmView.rulesEditable;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const permissiveNoArm = !confirmView.confirming;
+            confirmView.permissiveBusy = false;
+            const permissiveFreeAfter = confirmView.canMutateNow && confirmView.readyToMutate;
+            confirmView.pendingConfirmation = null;
+            // The same while another service of the window holds a prompt (the SELinux service, the contexts,
+            // the terminal that installs a package: the window sets `windowWorking`), and the terminal that
+            // installs firewalld (it asks for the sudo password) waits for both.
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const windowWasArmed = confirmView.confirming;
+            const terminalFree = !confirmView.terminalBlocked;
+            confirmView.windowWorking = true;
+            const windowDropped = !confirmView.confirming && !confirmView.canMutateNow
+                && !confirmView.readyToMutate && !confirmView.rulesEditable && confirmView.terminalBlocked;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const windowNoArm = !confirmView.confirming;
+            confirmView.windowWorking = false;
+            confirmView.permissiveBusy = true;
+            const readBlocksTerminal = confirmView.terminalBlocked;
+            confirmView.permissiveBusy = false;
+            const windowFreeAfter = confirmView.canMutateNow && confirmView.readyToMutate
+                && !confirmView.terminalBlocked;
+            confirmView.pendingConfirmation = null;
+            const permissiveHolds = permissiveFreeBefore && permissiveWasArmed && permissiveDropped
+                && permissiveNoArm && permissiveFreeAfter && windowWasArmed && terminalFree && windowDropped
+                && windowNoArm && readBlocksTerminal && windowFreeAfter;
+            // Without an engine, the card of the missing package and the page wait for the same prompt: the
+            // person reads the reason once (the card's button still waits).
+            function waitNotices(item) {
+                let count = item.visible && item.text === I18n.t("security.authorization_wait") ? 1 : 0;
+                for (let i = 0; i < (item.children || []).length; i++) count += waitNotices(item.children[i]);
+                return count;
+            }
+            mockSvc.backend = "none";
+            mockSvc.canOpenTerminal = true;
+            const noticeIdle = waitNotices(confirmView) === 0;
+            confirmView.windowWorking = true;
+            const noticeWindow = waitNotices(confirmView) === 1 && confirmView.terminalBlocked;
+            confirmView.windowWorking = false;
+            confirmView.permissiveBusy = true;
+            const noticeRead = waitNotices(confirmView) === 1 && confirmView.terminalBlocked;
+            confirmView.permissiveBusy = false;
+            const noticeAfter = waitNotices(confirmView) === 0;
+            mockSvc.canOpenTerminal = false;
+            mockSvc.backend = "ufw";
+            const waitNoticeOnce = noticeIdle && noticeWindow && noticeRead && noticeAfter;
             const checks = [
-                authRequired, checking, readUnavailable, loadedPolicies, unknownPermanentDefaultsRuntime,
-                saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
+                permissiveHolds, waitNoticeOnce, authRequired, checking, readUnavailable, loadedPolicies,
+                unknownPermanentDefaultsRuntime, saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
                 permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, shortScreenActivity, activityKeepsScroll, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
-                zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
+                zoneArmed, zoneConfirmed, zonesRefused, closedZoneStillArmed, unknownZoneTold, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
                 svc.validPortInput("8080"),
                 svc.validPortInput("8000-8010"),
                 svc.validPortInput("8000:8010"),
@@ -3410,7 +3966,9 @@ ShellRoot {
                 view.implicitHeight > 0,
                 view.subtitleText === I18n.t("firewall.rule_added"),
                 Boolean(statusRow && confirmCard && confirmText && confirmButtons
-                    && cancelBtn && confirmBtn && allowInBtn && removeBtn),
+                    && cancelBtn && confirmBtn && allowInBtn && denyOutBtn && removeBtn),
+                allowIncomingRefused,
+                allowIncomingNotArmed,
                 noDisableSwitch,
                 noDisableArmed,
                 disableKindRejected,
@@ -3454,7 +4012,8 @@ ShellRoot {
                 invalidPortClearsCause,
                 failRequestClearsCause,
                 authRetryOffersOriginalRequest,
-                successfulPortClearsField
+                successfulPortClearsField,
+                loadRulesBehaviour
             ];
             if (!checks.every(Boolean)) {
                 console.error("FIREWALL_QML_FAILED", JSON.stringify(checks));

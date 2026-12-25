@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import stat
@@ -8,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 SCRIPT = ROOT / "scripts/gtk-appearance.py"
-PALETTE = dict(base="#101010", surface="#202020", text="#eeeeee", accent="#abcdef", accent_text="#000000")
+PALETTE = {"base": "#101010", "surface": "#202020", "text": "#eeeeee", "accent": "#abcdef",
+           "accent_text": "#000000"}
 
 
 class GtkAppearanceTests(unittest.TestCase):
@@ -223,9 +224,9 @@ class GtkAppearanceTests(unittest.TestCase):
         broken = self.root / "gtk-3.0/gtk.css"
         broken.parent.mkdir()
         broken.write_bytes(self.gtk["BEGIN"])
-        with patch("os.access", return_value=True), patch("subprocess.run") as run:
-            with self.assertRaisesRegex(ValueError, "GTK block"):
-                self.gtk["configure_gtk"](PALETTE)
+        with patch("os.access", return_value=True), patch("subprocess.run") as run, \
+                self.assertRaisesRegex(ValueError, "GTK block"):
+            self.gtk["configure_gtk"](PALETTE)
         self.assertEqual(broken.read_bytes(), self.gtk["BEGIN"])
         self.assertEqual(run.call_args_list[0].args[0][-2:], ["color-scheme", "prefer-dark"])
         for version in (3, 4):
@@ -355,6 +356,20 @@ class GtkAppearanceTests(unittest.TestCase):
         gtk3_css = (self.root / "gtk-3.0/gtk.css").read_text()
         self.assertIn("@define-color swayshell_window_bg alpha(@swayshell_base, 0.72);", gtk3_css)
         self.assertNotIn("window.thunar, window.thunar.background", gtk3_css)
+
+    def test_text_scale_sets_the_gtk_text_scaling_factor_and_is_validated_first(self):
+        with patch("os.geteuid", return_value=1000), patch("os.access", return_value=True), \
+                patch("subprocess.run") as run:
+            self.assertEqual(self.gtk["main"](["theme", json.dumps(PALETTE), "dark", "1.00", "1.30"]), 0)
+            calls = [call.args[0] for call in run.call_args_list]
+            self.assertIn(["/usr/bin/gsettings", "set", "org.gnome.desktop.interface",
+                           "text-scaling-factor", "1.30"], calls)
+            self.assertEqual(run.call_args_list[0].kwargs["timeout"], 3)
+        for bad in ("0.90", "1.51", "2.00", "1.3", "1.30; exec x", "", "nan"):
+            with self.subTest(scale=bad), patch("subprocess.run") as run:
+                with self.assertRaises(ValueError):
+                    self.gtk["configure_gtk"](PALETTE, "dark", None, bad)
+                run.assert_not_called()
 
     def test_invalid_opacity_is_rejected_before_side_effects(self):
         for bad in ("0", "0.05", "1.5", "0.8; exec x", "nan", True, -0.2, float("inf")):

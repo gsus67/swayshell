@@ -14,7 +14,9 @@ import stat
 import sys
 import tempfile
 
-from .i18n import DEFAULT_LANGUAGE, LANGUAGES, normalize_language, t, using_language
+from .i18n import (
+    DEFAULT_LANGUAGE, LANGUAGES, language_or_system, normalize_language, system_language, t, using_language,
+)
 
 
 SECTIONS = ("left", "center-left", "center", "center-right", "right")
@@ -37,7 +39,7 @@ PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "
 APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
                    "panels.background.transparency", "panels.startMenuPosition", "panels.animation", "groups", "iconFont", "font",
-                   "position", "taskbarGrouping", "dock.enabled", "dock.position", "dock.autohide")
+                   "textScale", "position", "taskbarGrouping", "dock.enabled", "dock.position", "dock.autohide")
 BAR_POSITIONS = ("top", "right", "bottom", "left")
 PANEL_MODES = ("dark", "light")
 BACKGROUND_MODES = ("solid", "glass", "transparent")
@@ -49,6 +51,8 @@ THEME_WALLPAPER_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\.(?:png|jpe?g)")
 MAX_ORDER = 2147483647
 SCREEN_OFF_CHOICES = (0, 1, 5, 10, 15, 30)
 DEFAULT_SCREEN_OFF = 10
+# Interface text size in percent of the base size; 100 is the default.
+TEXT_SCALE_CHOICES = (100, 115, 130, 150)
 LOCK_BACKENDS = ("swaylock", "quickshell")
 DEFAULT_LOCK_BACKEND = "swaylock"
 LOG = logging.getLogger(__name__)
@@ -159,7 +163,8 @@ def load_json(path):
         raise ConfigError(f"{path.name}: {reason}") from exc
 
 
-def configured_language(config_dir=None, *, fallback=DEFAULT_LANGUAGE):
+def configured_language(config_dir=None, *, fallback=None):
+    """The `lang` of config.json; without a readable es or en, `fallback`, else the installer's system language."""
     if config_dir is None:
         config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
     if not os.path.lexists(config_dir):
@@ -171,7 +176,12 @@ def configured_language(config_dir=None, *, fallback=DEFAULT_LANGUAGE):
     except (ConfigError, OSError):
         raw = {}
     language = raw.get("lang") if isinstance(raw, dict) else None
-    return language if language in LANGUAGES else normalize_language(fallback)
+    return language if language in LANGUAGES else normalize_language(fallback or system_language())
+
+
+def default_settings(bundled):
+    """The bundled defaults, validated; their language is the system's (config.default.json's `lang` is no choice)."""
+    return {**validate_config(bundled), "lang": system_language()}
 
 
 def palette_text(path):
@@ -550,6 +560,7 @@ APPEARANCE_CHOICES = {
     "dock.enabled": ("true", "false"),
     "dock.autohide": ("true", "false"),
     "panels.animation": ("true", "false"),
+    "textScale": tuple(str(choice) for choice in TEXT_SCALE_CHOICES),
     "taskbarGrouping": ("combined", "independent"),
     "style": ("auto", *THEME_BAR_STYLES),
     "theme.source": THEME_SOURCES,
@@ -612,6 +623,8 @@ def change_appearance(raw, fields, *, named_accents=None):
             changed.setdefault("dock", {})[key.split(".")[1]] = value if key == "dock.position" else value == "true"
         elif key == "font":
             changed[key] = value
+        elif key == "textScale":
+            changed[key] = int(value)
         elif key.startswith("background."):
             bar["background"] = {**bar.get("background", {}), key.split(".")[1]: value}
         elif key == "groups":
@@ -667,7 +680,7 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "lock", "updateChannel", "dock", "firstSteps"},
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "textScale", "layout", "modules", "idle", "lock", "updateChannel", "dock", "firstSteps"},
                          "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
@@ -679,7 +692,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
     update_channel = data.get("updateChannel", defaults.get("updateChannel", "stable"))
     if update_channel not in ("stable", "main"):
         raise ConfigError(t("startmenu.shell_update_channel_invalid"))
-    lang = normalize_language(data.get("lang", defaults.get("lang", DEFAULT_LANGUAGE)))
+    lang = language_or_system(data.get("lang", defaults.get("lang")))
     default_theme = defaults.get("theme", {"source": "swayshell", "name": DEFAULT_THEME})
     if isinstance(default_theme, dict):
         default_source = default_theme.get("source", "swayshell")
@@ -794,6 +807,14 @@ def validate_config(data, defaults=None, *, named_accents=None):
     font = data.get("font", defaults.get("font", ""))
     if not isinstance(font, str) or not ICON_FONT_PATTERN.fullmatch(font):
         raise ConfigError(t("config.font"))
+    # Absent from the result while neither config.json nor the defaults declare it (so a validated
+    # configuration validates again): the text scaling factor of GTK in the user's session is then
+    # left alone and the text of swayshell stays at 100 %.
+    declared_text_scale = "textScale" in data
+    text_scale = data["textScale"] if declared_text_scale else defaults.get("textScale")
+    if (declared_text_scale or text_scale is not None) \
+            and (type(text_scale) is not int or text_scale not in TEXT_SCALE_CHOICES):
+        raise ConfigError(t("config.text_scale"))
     if "groups" in bar:
         bar["groups"] = bar_groups(bar["groups"])
         if section_layout:
@@ -847,6 +868,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
     return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position,
                        "animation": panel_animation}, "font": font,
+            **({} if text_scale is None else {"textScale": text_scale}),
             "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}, "lock": {"backend": backend},
             "dock": dock}
 

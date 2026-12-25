@@ -12,6 +12,9 @@ de comportamiento y actualiza las guías afectadas. Evita mezclar refactorizacio
 con correcciones no relacionadas. Revisa el diff para excluir secretos, registros
 y archivos personales. Atiende la revisión y los resultados de CI antes de integrar.
 
+Si el cambio se anota en `CHANGELOG.md`, la entrada nueva va al principio de
+«## Sin publicar»: la sección se lee de la más reciente a la más antigua.
+
 ## Pruebas
 
 Desde la raíz del repositorio, ejecuta la suite con la biblioteca estándar:
@@ -111,6 +114,13 @@ archivos, entre ellas `DBUS_SESSION_BUS_ADDRESS`, `SWAYSOCK`, `WINEPREFIX`,
 Solo `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tus carpetas, para
 que los ejecutables gestionados con mise encuentren sus herramientas.
 
+Tampoco heredan tu idioma (#397): sin `lang` en `config.json` los programas
+usan el del sistema (la primera de `LC_ALL`, `LC_MESSAGES` y `LANG` con valor),
+así que un `en_US` heredado cambiaría al inglés los mensajes en español que
+esperan las pruebas. La ejecución quita `LC_ALL`, `LC_MESSAGES` y `LANGUAGE` y
+fija `LANG=C.UTF-8` (español). Una prueba que compruebe otro idioma lo fija
+ella misma, y un proceso hijo de la ejecución conserva el que ella le dio.
+
 Las pruebas no usan tu sesión gráfica, aunque la tengas abierta: se eliminan
 `DISPLAY` y `WAYLAND_DISPLAY` y Qt dibuja fuera de pantalla
 (`QT_QPA_PLATFORM=offscreen`).
@@ -127,6 +137,14 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 `ruff.toml` no aplica E402 (importaciones fuera de lugar) a `tests/`: ni esa línea
 ni las importaciones que la siguen necesitan `noqa: E402`; la línea solo lleva
 `F401` porque `profile_env` se importa por su efecto.
+
+La sección `ayudas-de-pruebas` de `[lint.isort]` en `ruff.toml` agrupa `tests` en
+un bloque propio, justo tras la biblioteca estándar, así que ruff ya coloca
+`tests...` antes de `swayshell` y `maintenance` y `profile_env` se carga antes del
+código del proyecto. El comentario `# isort: split` sirve para conservar el orden
+entre importaciones de la MISMA sección: p. ej. `from tests.unit import profile_env`
+debe ir antes de `from tests import ci_shards`, y sin el `split` ruff las
+reordenaría alfabéticamente.
 
 Antes de esa importación solo puede haber la documentación del módulo,
 importaciones de la biblioteca estándar, `ROOT` y rutas derivadas de él, textos
@@ -165,6 +183,10 @@ osv-scanner scan --recursive .
 shellcheck scripts/*.sh tests/smoke/*.sh
 ruff check --select S .
 ```
+
+Al tocar pruebas, deja además limpio `ruff check tests/unit`: `ruff.toml` activa
+más reglas que la CI (E402 y E731, para que RUF100 no marque sus `noqa`) y ordena
+las importaciones con la sección `[lint.isort]`.
 
 Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones.
 No publiques valores secretos si una herramienta los detecta. Un análisis de

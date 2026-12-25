@@ -2,14 +2,13 @@ import contextlib
 import importlib.util
 import io
 import os
-from pathlib import Path
 import stat
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -231,9 +230,8 @@ class SystemCleanupTests(unittest.TestCase):
                 cleanup.execute_system("orphans", plan, "arch")
             run.assert_not_called()
         with patch.object(cleanup, "available", return_value=True), patch.object(
-                cleanup, "query", return_value=["--noconfirm"]):
-            with self.assertRaises(cleanup.CleanupError):
-                cleanup.orphan_plan("arch")
+                cleanup, "query", return_value=["--noconfirm"]), self.assertRaises(cleanup.CleanupError):
+            cleanup.orphan_plan("arch")
 
     def test_fixed_commands_and_fedora_transaction_confirmation(self):
         with (patch.object(cleanup, "available", return_value=True),
@@ -256,13 +254,18 @@ class SystemCleanupTests(unittest.TestCase):
             with self.subTest(language=language), cleanup.using_language(language), contextlib.redirect_stdout(
                     io.StringIO()) as output, patch.object(cleanup, "available", return_value=True), patch.object(
                     cleanup.subprocess, "run") as run:
-                cleanup.report(cleanup.Result(1024, ["<b>name</b>\x1b[31m"], 1))
+                cleanup.report(cleanup.Result(1024, ["<b>name</b>\x1b[31m", "a\\nb"], 0))
                 self.assertIn(expected, output.getvalue())
+                # stdout keeps the single backslash; notify-send gets it doubled.
+                self.assertIn("a\\nb", output.getvalue())
+                self.assertNotIn("a\\\\nb", output.getvalue())
+                self.assertIn("a\\\\nb", run.call_args.args[0][-1])
                 self.assertIn("1.0 KiB", output.getvalue())
                 self.assertIn("2.", output.getvalue())
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[:2], (cleanup.NOTIFY, "--"))
-                self.assertIn("&lt;b&gt;name&lt;/b&gt;", argv[-1])
+                self.assertIn("<b>name</b>", argv[-1])
+                self.assertNotIn("&lt;", argv[-1])
                 self.assertNotIn("\x1b", argv[-1])
         with patch.object(sys.stdin, "isatty", return_value=True), patch.object(sys.stdout, "isatty", return_value=True):
             with patch("builtins.input", return_value=""):

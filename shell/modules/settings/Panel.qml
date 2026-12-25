@@ -6,21 +6,32 @@ import qs.core
 import qs.ui
 import "../../core/SettingsModel.js" as Model
 
-Item {
+// The settings module is retired from the bar, so nothing opens this file as a panel of its own: Start loads it
+// as its Settings page (embedded), where the module list and the time zone are Start's own pages.
+FocusScope {
     id: panel
 
     required property var settings
     required property var screen
     required property var services
 
-    property string page: "modules"
-    // Set by PanelHost while the closed panel animates out.
+    // Inside another panel: the module list and the time zone live there, and Back asks the owner to go back.
+    property bool embedded: false
+    signal backRequested()
+
+    property string page: embedded ? "screen" : "modules"
+    // Set by PanelHost while the closed panel animates out, or by the panel that embeds this one.
     property bool leaving: false
 
     implicitWidth: Math.min(Theme.menuWideWidth, screen ? screen.width - 2 * Theme.spacing : Theme.menuWideWidth)
     implicitHeight: Math.min(Theme.menuFallbackHeight, screen ? screen.height * Theme.menuMaxHeightRatio : Theme.menuFallbackHeight)
 
     Component.onCompleted: snapshot.reload()
+    Keys.onEscapePressed: event => {
+        if (panel.embedded && !event.isAutoRepeat)
+            panel.backRequested();
+        event.accepted = panel.embedded;
+    }
 
     ConfigurationService {
         id: snapshot
@@ -36,9 +47,10 @@ Item {
             Layout.fillWidth: true
             spacing: Theme.menuRowSpacing
 
-            Tab { key: "modules"; label: I18n.t("settings.modules") }
+            // Embedded in Start, whose Modules and Update → Time zone pages already do these two.
+            Tab { key: "modules"; label: I18n.t("settings.modules"); visible: !panel.embedded }
             Tab { key: "screen"; label: I18n.t("settings.screen") }
-            Tab { key: "timezone"; label: I18n.t("startmenu.timezone") }
+            Tab { key: "timezone"; label: I18n.t("startmenu.timezone"); visible: !panel.embedded }
             Tab { key: "sway"; label: I18n.t("settings.sway") }
         }
 
@@ -113,6 +125,7 @@ Item {
 
     component Tab: IconButton {
         required property string key
+        objectName: "settingsTab-" + key
         highlighted: panel.page === key
         onClicked: panel.page = key
     }
@@ -148,6 +161,7 @@ Item {
                     delegate: IconButton {
                         required property var modelData
                         readonly property int minutes: modelData
+                        objectName: "settingsScreenOff-" + minutes
                         width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
                         label: minutes === 0 ? I18n.t("settings.screen_off_never")
                             : I18n.t("settings.screen_off_min", {minutes: minutes})
@@ -164,6 +178,38 @@ Item {
             Notice {
                 Layout.fillWidth: true
                 text: I18n.t("settings.screen_off_note")
+            }
+            Notice {
+                Layout.fillWidth: true
+                text: I18n.t("settings.text_size")
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.menuRowSpacing
+
+                Repeater {
+                    model: [100, 115, 130, 150]
+
+                    delegate: IconButton {
+                        required property var modelData
+                        readonly property int percent: modelData
+                        objectName: "settingsTextSize-" + percent
+                        width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
+                        label: I18n.t(percent === 100 ? "settings.text_size_default" : "settings.text_size_percent",
+                            {percent: percent})
+                        highlighted: (snapshot.data?.textScale ?? 100) === percent
+                        checkable: true
+                        checked: highlighted
+                        groupChoice: true
+                        interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
+                        onClicked: if (interactive)
+                            snapshot.writer.save("textScale", String(percent))
+                    }
+                }
+            }
+            Notice {
+                Layout.fillWidth: true
+                text: I18n.t("settings.text_size_note")
             }
         }
     }

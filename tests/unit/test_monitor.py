@@ -1,12 +1,12 @@
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -15,10 +15,11 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit.probe_process import run_in_group
+
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
 
 MODULES = ("cpu", "memory", "gpu", "temperature")
 
@@ -48,7 +49,7 @@ class MonitorContractTests(unittest.TestCase):
     def test_node_parsers(self):
         result = subprocess.run(  # noqa: S603 - resolved node and fixed local tests
             [NODE, "--test", str(ROOT / "tests/unit/monitor.test.js")],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

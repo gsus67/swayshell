@@ -12,6 +12,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -958,7 +959,7 @@ class SettingsTests(unittest.TestCase):
 
     # Ways a copy can be unusable: unreadable, rejected by the configuration and nested so deep that
     # copying it would exhaust the interpreter's stack.
-    damaged_copies = {
+    damaged_copies: ClassVar[dict[str, str]] = {
         "not JSON": "{",
         "invalid content": json.dumps({"version": 1, "modules": {}, "bar": {"position": "nowhere"}}),
         "nested too deep": '{"version": 1, "modules": {}, "layout": {"left": ' + "[" * 2000 + "]" * 2000 + "}}",
@@ -1551,6 +1552,22 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.config()["font"], "")
         self.assertEqual(self.config()["bar"]["iconFont"], "")
 
+    def test_text_scale_is_saved_published_listed_and_restored_to_the_default(self):
+        runtime = self.root / "state/swayshell/resolved.json"
+        # Not declared yet: published as null (GTK's factor is left alone) and listed as the default 100.
+        self.assertEqual(self.run_cli("apply")[0], 0, self.err.getvalue())
+        self.assertIsNone(json.loads(runtime.read_text())["textScale"])
+        self.assertEqual(json.loads(self.run_cli("list", "--settings")[1])["textScale"], 100)
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        self.assertEqual(self.config()["textScale"], 130)
+        self.assertEqual(json.loads(runtime.read_text())["textScale"], 130)
+        self.assertEqual(json.loads(self.run_cli("list", "--settings")[1])["textScale"], 130)
+        self.assertNotEqual(self.run_cli("appearance", "textScale", "120")[0], 0)
+        self.assertEqual(self.config()["textScale"], 130)
+        self.assertEqual(self.run_cli("appearance", "textScale", "100")[0], 0, self.err.getvalue())
+        self.assertEqual(json.loads(runtime.read_text())["textScale"], 100)
+        self.assertEqual(json.loads(self.run_cli("list", "--settings")[1])["textScale"], 100)
+
     def test_existing_theme_ids_are_resolved_on_read(self):
         config = self.root / "config/swayshell/config.json"
         config.parent.mkdir(parents=True)
@@ -1570,7 +1587,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.run_cli("appearance", "theme", "cielo")[0], 0)
         runtime = self.root / "state/swayshell/resolved.json"
         state = json.loads(runtime.read_text())
-        del state["panels"], state["font"]
+        del state["panels"], state["font"], state["textScale"]
         state["theme"]["font"] = "Old Font"
         runtime.write_text(json.dumps(state))
         self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
@@ -1578,6 +1595,44 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(state["theme"]["font"], "JetBrainsMono Nerd Font")
         self.assertEqual(state["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button",
                                            "animation": True})
+
+    def test_prepare_refreshes_a_runtime_that_only_lacks_the_text_scale(self):
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        state = json.loads(runtime.read_text())
+        del state["textScale"]
+        runtime.write_text(json.dumps(state))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        self.assertEqual(json.loads(runtime.read_text())["textScale"], 130)
+
+    def test_prepare_keeps_a_runtime_that_says_the_text_scale_is_not_declared(self):
+        self.assertEqual(self.run_cli("appearance", "theme", "cielo")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        before = runtime.read_text()
+        self.assertIsNone(json.loads(before)["textScale"])
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        self.assertEqual(runtime.read_text(), before)
+
+    def test_validate_config_requires_an_exact_integer_text_scale_only_when_declared(self):
+        self.assertNotIn("textScale", validate_config({}))
+        self.assertNotIn("textScale", validate_config(validate_config({})))
+        for value in (100, 115, 130, 150):
+            with self.subTest(value=value):
+                self.assertEqual(validate_config({"textScale": value})["textScale"], value)
+        for value in ("130", True, False, 120, 130.0, 1.15, None, 0, 151, [], {}):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                validate_config({"textScale": value})
+
+    def test_a_config_json_with_an_invalid_text_scale_is_rejected_by_apply_and_keeps_the_runtime(self):
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        before = runtime.read_text()
+        config = self.root / "config/swayshell/config.json"
+        for value in ("130", True, 120, 130.0):
+            with self.subTest(value=value):
+                config.write_text(json.dumps({"textScale": value}))
+                self.assertNotEqual(self.run_cli("apply")[0], 0)
+                self.assertEqual(runtime.read_text(), before)
 
     def test_prepare_refreshes_a_runtime_without_a_complete_dock(self):
         self.assertEqual(self.run_cli("appearance", "dock.position", "left")[0], 0, self.err.getvalue())
@@ -1591,6 +1646,20 @@ class SettingsTests(unittest.TestCase):
                 runtime.write_text(json.dumps(state))
                 self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
                 self.assertEqual(json.loads(runtime.read_text())["dock"], complete["dock"])
+
+    def test_prepare_refreshes_a_runtime_without_a_valid_language(self):
+        self.assertEqual(self.run_cli("appearance", "dock.position", "left")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        complete = json.loads(runtime.read_text())
+        self.assertIn(complete["lang"], ("es", "en"))
+        for lang in (None, "fr", 5, "", ["en"], {}):
+            with self.subTest(lang=lang):
+                state = {key: value for key, value in complete.items() if key != "lang"}
+                if lang is not None:
+                    state["lang"] = lang
+                runtime.write_text(json.dumps(state))
+                self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+                self.assertEqual(json.loads(runtime.read_text())["lang"], complete["lang"])
 
     def test_start_menu_position_persists_and_rejects_other_values(self):
         runtime = self.root / "state/swayshell/resolved.json"
@@ -1661,7 +1730,7 @@ class SettingsTests(unittest.TestCase):
         runtime_path = self.root / "state/swayshell/resolved.json"
         for args, failure in zip(attempts, failures, strict=True):
             with self.subTest(args=args):
-                def refresh(command, **options):
+                def refresh(command, *, args=args, failure=failure, **options):
                     self.assertEqual(command[1:], [str(ROOT / "scripts/sway-autostart.py"), "--colors-only"])
                     self.assertEqual(self.config()["bar"]["accent"], args[-1])
                     self.assertEqual(json.loads(runtime_path.read_text())["bar"]["accent"], args[-1])

@@ -3,7 +3,9 @@
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
 transform NAME VALOR, enable NAME, disable NAME, vrr NAME on|off, move NAME X Y,
-rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue.
+rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue,
+brightness, brightness-set backlight|ddc REF PERCENT, scenes, scene-save NOMBRE [replace], scene-delete NOMBRE,
+scene-apply NOMBRE.
 `vrr` (sincronización adaptable) responde "unsupported" si la salida no la admite; no es un error.
 Si falla otra cosa (otra pantalla, el modo o una lectura), sí lo es. `enable` busca sitio a la pantalla
 para que no pise a otra.
@@ -18,9 +20,28 @@ datos como objeto JSON y, con otro monitor en el conector, no ordenan nada.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
-solo `save` y `apply-save` (que repone como `restore` y, si se cumple, guarda) escriben un
-archivo: el bloque gestionado de outputs.conf.
+solo `save` y `apply-save` (que repone como `restore` y, si se cumple, guarda) escriben el
+bloque gestionado de outputs.conf, y `scene-save` y `scene-delete`, el archivo de escenas.
 `rescue` enciende las pantallas si la configuración ha dejado apagadas todas.
+Las escenas son disposiciones con nombre: `scene-save` guarda la actual (cada monitor, por marca, modelo y
+serie antes que por conector) en display-scenes.json, en el perfil del usuario y con escritura atómica.
+`scene-apply` la repone como `apply`, solo en las pantallas que difieren; si falta un monitor encendido de
+la escena, no ordena nada, y si ya está tal cual, responde `unchanged`. Una escena es la disposición
+entera: un monitor encendido que no figura en ella (conectado después de guardarla) se apaga, para que no
+quede encima de otro. `scene-save` con un nombre que ya existe falla con `display.error_scene_exists`
+(se comprueba con el cerrojo tomado) y no toca nada; solo lo sustituye con `replace` tras el nombre, que
+el panel manda cuando el usuario lo confirma. El nombre se normaliza a NFC (la misma «é» compuesta o descompuesta es la misma escena).
+`scenes` lista los nombres sin depender de Sway: si no se pueden leer las pantallas, `missing`, `lit`
+(los monitores que la escena deja encendidos) y `monitors` (las identidades de las pantallas con las que
+calculó la lista) son null (se desconocen) y la escena se puede aplicar o borrar igualmente desde la línea
+de órdenes. `scene-apply` lee la escena con el cerrojo de pantallas ya
+tomado: un `scene-save` o `scene-delete` simultáneo no deja aplicar una versión vieja o borrada.
+`brightness` lee el brillo de las pantallas encendidas: la interna (eDP, LVDS, DSI) con brightnessctl y las
+externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no puede abrir los buses
+i2c de una tarjeta de vídeo, lo dice (`state`) y no intenta elevar. Cada panel interno usa la
+retroiluminación que el núcleo cuelga de su conector; con varios paneles, el que no tiene la suya queda sin
+control. Solo se ejecuta al abrir el panel, nunca al arrancar.
+`brightness-set` recibe el `kind` y el `ref` (dispositivo o bus i2c) que dio `brightness`.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
 la lista de claves de los avisos sobre algo que sí se ha hecho).
 """
@@ -36,6 +57,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell import outputs_config, sway_reload  # noqa: E402
@@ -45,6 +67,8 @@ from swayshell.sway_config import (  # noqa: E402
 )
 
 SWAYMSG = "/usr/bin/swaymsg"
+BRIGHTNESSCTL = "/usr/bin/brightnessctl"
+DDCUTIL = "/usr/bin/ddcutil"
 TIMEOUT_SECONDS = 5
 MAX_OUTPUT_BYTES = 1 << 20
 # La configuración principal y sus includes que `save` llega a revisar.
@@ -53,6 +77,8 @@ MAX_OUTPUTS = 16
 MAX_MODES = 64
 MAX_TEXT = 80
 MAX_LAYOUTS = 32
+MAX_SCENES = 16
+SCENES_FILE = "display-scenes.json"
 # Caben todas las pantallas con la identidad más larga (tres textos de MAX_TEXT en UTF-8).
 MAX_LAYOUT_BYTES = 32768
 # Sway responde antes de aplicar la configuración (la aplaza unos 10 ms): se espera antes
@@ -61,7 +87,50 @@ SETTLE_SECONDS = 0.1
 VERIFY_ATTEMPTS = 5
 VERIFY_DELAY_SECONDS = 0.2
 
+# La detección de ddcutil recorre todos los buses: tarda más que una lectura.
+DETECT_TIMEOUT_SECONDS = 20
+MAX_I2C_BUSES = 64
+MAX_BACKLIGHTS = 16
+I2C_DEV_DIR = Path("/dev")
+I2C_SYS_DIR = Path("/sys/class/i2c-dev")
+BACKLIGHT_SYS_DIR = Path("/sys/class/backlight")
+# La regla udev de ddcutil (ATTRS{class}=="0x03*") da acceso (uaccess) a los buses con algún ancestro de la
+# clase PCI de vídeo, sea cual sea su subclase e interfaz.
+VIDEO_CLASS = re.compile(r"0x03[0-9a-f]{4}", re.ASCII)
+MAX_SYSFS_ANCESTORS = 8
+CONNECTOR_DIR = re.compile(r"card\d+-([A-Za-z0-9._:-]{1,40})", re.ASCII)
+INTERNAL_PATTERN = re.compile(r"(eDP|LVDS|DSI)-\d{1,3}", re.ASCII)
+DEVICE_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", re.ASCII)
+BUS_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
+PERCENT_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
+DETECT_BUS = re.compile(r"^\s+I2C bus:\s+/dev/i2c-(\d{1,3})\s*$", re.M | re.ASCII)
+DETECT_CONNECTOR = re.compile(r"^\s+DRM[_ ]connector:\s+card\d+-([A-Za-z0-9._:-]{1,40})\s*$", re.M | re.ASCII)
+# Lectura de `ddcutil getvcp 10` sin --brief:
+# «VCP code 0x10 (Brightness): current value = 30, max value = 100».
+BRIGHTNESS_VCP = re.compile(r"current value =\s*(\d{1,5}),\s*max value =\s*(\d{1,5})", re.ASCII)
+# Respuesta de `getvcp 10` cuando el monitor no tiene ese control (sale con código distinto de 0).
+# Con --brief ddcutil escribe «VCP 10 ERR» ante cualquier error, no solo ante este: no se usa.
+UNSUPPORTED_VCP = re.compile(r"Unsupported feature code", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
+# El nombre de una escena es texto del usuario: sin barras ni nada que se lea como ruta u opción.
+# Una letra o un dígito de cualquier idioma (nunca «_»), y los signos y el espacio que se admiten entre ellos.
+# Base de un nombre: solo letras (categorías Unicode L*) y dígitos decimales (Nd); los demás numéricos
+# («½», «①», «Ⅻ», «²») no lo son. Las marcas combinantes (la tilde suelta, la vocal de «हिन्दी») y los
+# unidores de ancho cero (U+200C, U+200D) los acepta scene_name_ok() solo en su sitio.
+SCENE_JOINERS = "\u200c\u200d"
+# Puntos sin glifo que la categoría deja pasar como letra (Lo: los rellenos Hangul U+115F, U+1160, U+3164 y
+# U+FFA0) o como marca (Mn): los Default_Ignorable_Code_Point (U+034F, U+17B4-17B5, U+180B-180D y U+180F,
+# los selectores de variación U+FE00-FE0F y U+E0100-E01EF) y los demás que son solo control o relleno
+# (el relleno khitan U+16FE4 y los unidores U+2D7F de tifinagh y U+1107F de numeración brahmi). No se ven, así
+# que no cuentan como base ni como marca de un nombre. U+200C y U+200D, también ignorables, son SCENE_JOINERS.
+SCENE_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2D7F, 0x2D7F),
+                   (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0x1107F, 0x1107F), (0x16FE4, 0x16FE4),
+                   (0xE0100, 0xE01EF))
+SCENE_SEPARATORS = " .()+-"
+SCENE_NAME_MAX = 40
+# Marcas combinantes seguidas que admite una letra o un dígito: cubre las escrituras reales (vietnamita 2,
+# tailandés 3, hebreo con puntos y acento 4, tibetano apilado) y deja fuera el texto «zalgo» apilado.
+SCENE_MARKS_MAX = 4
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
 COORDINATE_PATTERN = re.compile(r"-?(0|[1-9]\d{0,6})", re.ASCII)
@@ -101,8 +170,17 @@ ERROR_CONFIG_TOO_LARGE = "display.error_config_too_large"
 ERROR_OUTPUTS_FILE = "display.error_outputs_file"
 ERROR_CONFIG_INVALID = "display.error_config_invalid"
 ERROR_UNCHECKED = "display.error_unchecked"
+ERROR_SCENE_NAME = "display.error_invalid_scene"
+ERROR_SCENE_UNKNOWN = "display.error_scene_unknown"
+ERROR_SCENE_EXISTS = "display.error_scene_exists"
+ERROR_SCENE_MISSING = "display.error_scene_missing"
+ERROR_SCENE_FILE = "display.error_scenes_file"
+ERROR_SCENE_LIMIT = "display.error_scenes_limit"
 ERROR_RESTORE_FILE = "display.error_restore_file"
 ERROR_UNREVERTED = "display.error_unreverted"
+ERROR_BRIGHTNESS = "display.error_brightness"
+ERROR_BRIGHTNESS_MISSING = "display.error_brightness_missing"
+ERROR_BRIGHTNESS_DENIED = "display.error_brightness_denied"
 WARN_USER_OUTPUTS = "display.warn_user_outputs"
 WARN_UNCHECKED = "display.warn_unchecked"
 
@@ -770,7 +848,7 @@ def arrangement(action, name, value, identity):
     así un monitor llevado a la izquierda o arriba de los demás no deja coordenadas negativas.
     Si `move` no cambia la posición de ninguna pantalla, no devuelve entradas.
     """
-    def entries(outputs):
+    def entries(outputs, _data=None):
         rects = geometry(outputs)
         placed = {other: rect[:2] for other, rect in rects.items()}
         shown = next((output for output in outputs if output["name"] == name), None)
@@ -929,16 +1007,18 @@ def apply_layout(executor, entries, resized=None, unplaced=False):
 def change_outputs(executor, entries, resized=None, unplaced=False, probing=False):
     """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
 
-    `entries` puede ser también una función que las calcula a partir de las pantallas actuales.
+    `entries` puede ser también una función que las calcula a partir de las pantallas actuales y de
+    la respuesta de get_outputs de la que salen: una sola lectura, hecha bajo el cerrojo.
     Las pantallas que no figuran no reciben órdenes y deben conservar el encendido, la imagen
     y el modo; Sway puede recolocar las que no tienen posición fija. Con `resized`, si esa
     pantalla cambia de tamaño se fija además la posición de todas. Con `unplaced`, a las entradas
     sin posición se les busca sitio (`find_places`). Con `probing`, si lo único que no se cumple es
     la sincronización adaptable pedida, el fallo es `VrrNotTaken`. Indica si ha ordenado algo.
     """
-    before, scales, custom = read_outputs(executor)
+    data = query(executor, "get_outputs")
+    before, scales, custom = describe(data)
     if callable(entries):
-        entries = entries(before)
+        entries = entries(before, data)
     configure, disable, wanted, others_on = plan_layout(entries, before)
     if not configure and not disable:
         return False
@@ -1049,6 +1129,17 @@ def read_config(executor, path):
     return expanded["config"]
 
 
+def layout_values(output, scales):
+    """Modo, giro, escala, posición y sincronización adaptable que tiene una pantalla encendida."""
+    values = {key: output[key] for key in ("mode", "transform") if output[key]}
+    values["scale"] = scales.get(output["name"], output["scale"])
+    if output["x"] is not None:
+        values.update(x=output["x"], y=output["y"])
+    if output["vrr"] is not None:
+        values["vrr"] = output["vrr"]
+    return values
+
+
 def output_lines(outputs, scales, custom, keys):
     """Una línea `output` por pantalla conectada con su estado actual."""
     lines = []
@@ -1056,13 +1147,7 @@ def output_lines(outputs, scales, custom, keys):
         name = output["name"]
         words = ["disable"]
         if output["active"]:
-            values = {key: output[key] for key in ("mode", "transform") if output[key]}
-            values["scale"] = scales.get(name, output["scale"])
-            if output["x"] is not None:
-                values.update(x=output["x"], y=output["y"])
-            if output["vrr"] is not None:
-                values["vrr"] = output["vrr"]
-            words = ["enable", *settings_words(values)]
+            words = ["enable", *settings_words(layout_values(output, scales))]
             if name in custom:
                 words.insert(words.index("mode") + 1, "--custom")
         lines.append(" ".join(["output", f'"{keys[name][0]}"', *words]))
@@ -1116,6 +1201,20 @@ def write_checked(path, previous, mode, content):
     return result == sway_reload.START_FAILED
 
 
+def require_image(outputs):
+    """Sin imagen en alguna pantalla encendida no se sabe si su modo y su escala sirven."""
+    active = [output for output in outputs if output["active"]]
+    if not active or not all(output["power"] and output["mode"] for output in active):
+        raise DisplayError(ERROR_NO_IMAGE)
+
+
+def connector_keys(data, outputs):
+    """{conector: (clave, identificador)} de las pantallas leídas: marca, modelo y serie mandan."""
+    names = {output["name"] for output in outputs}
+    return outputs_config.output_keys(
+        [item for item in data if isinstance(item, dict) and str(item.get("name")) in names])
+
+
 def save_layout(executor):
     """Guarda en outputs.conf el estado actual de las pantallas; devuelve los avisos.
 
@@ -1123,15 +1222,10 @@ def save_layout(executor):
     """
     data = query(executor, "get_outputs")
     outputs, scales, custom = describe(data)
-    active = [output for output in outputs if output["active"]]
-    # Sin imagen no se sabe si el modo y la escala sirven.
-    if not active or not all(output["power"] and output["mode"] for output in active):
-        raise DisplayError(ERROR_NO_IMAGE)
+    require_image(outputs)
     path = xdg_dir("XDG_CONFIG_HOME", ".config") / outputs_config.FILE_NAME
     config = read_config(executor, path)
-    names = {output["name"] for output in outputs}
-    keys = outputs_config.output_keys(
-        [item for item in data if isinstance(item, dict) and str(item.get("name")) in names])
+    keys = connector_keys(data, outputs)
     try:
         previous, metadata = outputs_config.read(path)
         before, _, after = outputs_config.split(previous or b"")
@@ -1161,7 +1255,7 @@ def still_present(entries, unmet=None):
     la que ya no anuncia su modo, solo el modo. En `unmet` se anotan las pantallas que, por eso,
     se quedan con un modo que no es el pedido.
     """
-    def kept(outputs):
+    def kept(outputs, _data=None):
         known = {output["name"]: output for output in outputs}
         result = []
         for entry in entries:
@@ -1201,6 +1295,284 @@ def save(executor, entries=None):
     return {"ok": True, "warnings": warnings} if warnings else {"ok": True}
 
 
+def scene_visible(character):
+    code = ord(character)
+    return not any(first <= code <= last for first, last in SCENE_INVISIBLE)
+
+
+def scene_base_ok(character):
+    category = unicodedata.category(character)
+    return (category.startswith("L") or category == "Nd") and scene_visible(character)
+
+
+def scene_name_ok(name):
+    """De 1 a 40 caracteres: empieza por letra o dígito y sigue con letras, dígitos, espacios y `. ( ) + -`.
+
+    Letra es la categoría Unicode L* y dígito la Nd (no «½», «①» ni «²»), y siempre visibles: los rellenos
+    Hangul y las marcas invisibles (U+034F, selectores de variación…) no valen. Una marca combinante (categoría M)
+    solo va detrás de una letra, un dígito u otra marca de esa misma letra; nunca al principio ni detrás
+    de un espacio o un signo; son como mucho SCENE_MARKS_MAX seguidas por letra o dígito (las que envuelven,
+    categoría Me, cuentan como cualquier otra). U+200C y U+200D (nombres persas, ligaduras índicas como
+    «क्‍ष») solo van entre una letra o dígito (con sus marcas) y otra letra o dígito: nunca al principio, al
+    final ni dobles. El único espacio es el ASCII (U+0020), nunca dos seguidos ni al final, y los signos son
+    solo los de SCENE_SEPARATORS en ASCII. Sin «_», barras ni controles.
+    """
+    if not 1 <= len(name) <= SCENE_NAME_MAX or name.endswith(" "):
+        return False
+    anchored = False
+    marks = 0
+    for index, character in enumerate(name):
+        if scene_base_ok(character):
+            anchored = True
+            marks = 0
+        elif unicodedata.category(character).startswith("M") and scene_visible(character) and anchored:
+            marks += 1
+            if marks > SCENE_MARKS_MAX:
+                return False
+        elif (character in SCENE_JOINERS and anchored and name[index - 1] not in SCENE_JOINERS
+              and index + 1 < len(name) and scene_base_ok(name[index + 1])):
+            continue
+        elif index > 0 and character in SCENE_SEPARATORS and name[index - 1:index + 1] != "  ":
+            anchored = False
+        else:
+            return False
+    return True
+
+
+def validate_scene_name(name):
+    """El nombre, en forma NFC: la misma letra compuesta o descompuesta es la misma escena."""
+    if not isinstance(name, str):
+        raise DisplayError(ERROR_SCENE_NAME)
+    name = unicodedata.normalize("NFC", name)
+    if not scene_name_ok(name):
+        raise DisplayError(ERROR_SCENE_NAME)
+    return name
+
+
+def scenes_path():
+    return xdg_dir("XDG_CONFIG_HOME", ".config") / SCENES_FILE
+
+
+def valid_scene(entries):
+    """Escena del archivo: pantallas completas, con clave y con `active` booleano, de las que alguna se enciende."""
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_OUTPUTS:
+        return False
+    keys = set()
+    for entry in entries:
+        key = entry.get("key") if isinstance(entry, dict) else None
+        if (not isinstance(key, str) or not key.isprintable() or key in keys
+                or not 0 < len(key.encode()) <= outputs_config.MAX_IDENTIFIER
+                or not set(IDENTITY_KEYS).issubset(entry) or not isinstance(entry.get("active"), bool)):
+            return False
+        keys.add(key)
+        validate_entry({name: value for name, value in entry.items() if name != "key"})
+    return len({entry["name"] for entry in entries}) == len(entries) and any(
+        entry["active"] for entry in entries)
+
+
+def read_scenes(path):
+    """{nombre: [pantallas]} del archivo de escenas, estricto y acotado; vacío si no existe."""
+    try:
+        content, _ = outputs_config.read(path)
+        data = {"scenes": {}} if content is None else json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys)
+        scenes = data["scenes"] if isinstance(data, dict) and set(data) == {"scenes"} else None
+        if (not isinstance(scenes, dict) or len(scenes) > MAX_SCENES
+                # Un nombre que no está ya en NFC se rechaza: dos formas del mismo nombre serían dos escenas.
+                or not all(valid_scene(entries) and validate_scene_name(name) == name
+                           for name, entries in scenes.items())):
+            raise ValueError("scenes")
+    except (OSError, ValueError, RecursionError, DisplayError):
+        raise DisplayError(ERROR_SCENE_FILE) from None
+    return scenes
+
+
+def write_scenes(path, scenes):
+    """Escribe el archivo entero y en un solo paso, privado del usuario."""
+    content = json.dumps({"scenes": scenes}, ensure_ascii=False, sort_keys=True).encode()
+    if len(content) > outputs_config.MAX_FILE_BYTES:
+        raise DisplayError(ERROR_SCENE_LIMIT)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_file(path, content, 0o600)
+    except OSError:
+        raise DisplayError(ERROR_SCENE_FILE) from None
+
+
+def scene_context(executor):
+    data = query(executor, "get_outputs")
+    outputs, scales, custom = describe(data)
+    return outputs, scales, custom, connector_keys(data, outputs)
+
+
+def scene_entries(outputs, scales, custom, keys):
+    """Las pantallas tal como están, cada una con la clave que la identifica entre conexiones."""
+    entries = []
+    for output in outputs:
+        entry = {"key": keys[output["name"]][0], "active": output["active"],
+                 **{key: output[key] for key in ("name", *IDENTITY_KEYS)}}
+        if output["active"]:
+            entry.update(layout_values(output, scales))
+            # Un modo que la pantalla no anuncia no se podría reponer: la escena no lo fija.
+            if output["name"] in custom:
+                del entry["mode"]
+        entries.append(entry)
+    return entries
+
+
+def scene_match(scene, outputs, keys):
+    """(pantallas de la escena con su conector de ahora, cuántas de las encendidas faltan).
+
+    El monitor se reconoce por su clave y, si esta ha cambiado (es el conector cuando hay un gemelo
+    idéntico conectado, y la marca, modelo y serie cuando no), por su mismo conector o por su marca,
+    modelo y serie si solo hay un candidato. Entre candidatos ambiguos no se elige y un monitor nunca
+    se asigna a dos entradas. Uno apagado en la escena que no está conectado no importa.
+    """
+    free = {output["name"]: output for output in outputs}
+    chosen = {}
+
+    def take(index, output):
+        chosen[index] = output
+        del free[output["name"]]
+
+    by_key = {keys[output["name"]][0]: output for output in outputs}
+    for index, saved in enumerate(scene):
+        output = by_key.get(saved["key"])
+        if output is not None and same_monitor(saved, output):
+            take(index, output)
+    for index, saved in enumerate(scene):
+        output = free.get(saved["name"])
+        if index not in chosen and output is not None and same_monitor(saved, output):
+            take(index, output)
+    candidates = {index: [output for output in free.values() if same_monitor(saved, output)]
+                  for index, saved in enumerate(scene) if index not in chosen}
+    for index, options in candidates.items():
+        # Si otra entrada puede ser el mismo monitor, tampoco se sabe cuál es cuál.
+        if len(options) == 1 and sum(options[0] in other for other in candidates.values()) == 1:
+            take(index, options[0])
+    entries, missing = [], 0
+    for index, saved in enumerate(scene):
+        if index not in chosen:
+            missing += saved["active"]
+            continue
+        entries.append({**{key: value for key, value in saved.items() if key != "key"},
+                        "name": chosen[index]["name"]})
+    return entries, missing
+
+
+def scene_changes(entries, outputs):
+    """Las pantallas de la escena que no están ya como pide: las que coinciden no reciben órdenes."""
+    current = {output["name"]: output for output in outputs}
+    changes = []
+    for entry in entries:
+        if entry.get("active") is False:
+            wanted = {"active": False}
+        else:
+            wanted = {"active": True, "power": True,
+                      **{key: value for key, value in entry.items() if key in SETTING_KEYS and key != "active"}}
+        if not matches([current[entry["name"]]], {entry["name"]: wanted}):
+            changes.append(entry)
+    return changes
+
+
+def list_scenes(executor):
+    """Las escenas guardadas, si a cada una le falta algún monitor encendido, cuáles deja encendidos y con
+    qué monitores se calculó la lista.
+
+    Los nombres salen del archivo, no de Sway: si no se pueden leer las pantallas, `missing`, `lit` y
+    `monitors` son None (se desconocen) y la escena se puede borrar y aplicar igualmente (aplicar vuelve a
+    comprobarlo). `lit` son los monitores de la escena que quedan encendidos, con su conector de ahora: el
+    panel pregunta por uno de ellos y no por uno que la escena apague. `monitors` son las identidades de
+    todas las pantallas con las que se calculó (conector, marca, modelo y serie, saneadas igual que las de
+    `status`): el panel compara ese conjunto con el que tiene para saber si lo leído vale para ahora.
+    """
+    scenes = read_scenes(scenes_path())
+    try:
+        outputs, _, _, keys = scene_context(executor)
+    except DisplayError:
+        outputs = None
+    listed = []
+    for name in sorted(scenes, key=lambda text: (text.casefold(), text)):
+        item = {"name": name, "missing": None, "lit": None}
+        if outputs is not None:
+            found, missing = scene_match(scenes[name], outputs, keys)
+            item["missing"] = missing > 0
+            item["lit"] = [{key: entry[key] for key in ("name", *IDENTITY_KEYS)} for entry in found if entry["active"]]
+        listed.append(item)
+    monitors = None if outputs is None else [{key: output[key] for key in ("name", *IDENTITY_KEYS)}
+                                             for output in outputs]
+    return {"ok": True, "scenes": listed, "monitors": monitors}
+
+
+def save_scene(executor, name, replace=False):
+    """Guarda la disposición actual con ese nombre.
+
+    Si ya existe falla con ERROR_SCENE_EXISTS, salvo que se pida sustituirla: se comprueba en el archivo
+    con el cerrojo tomado, no en una lista que quien llama haya leído antes y que pudo quedar desfasada.
+    """
+    name = validate_scene_name(name)
+    with output_lock():
+        outputs, scales, custom, keys = scene_context(executor)
+        require_image(outputs)
+        entries = scene_entries(outputs, scales, custom, keys)
+        for entry in entries:
+            validate_entry({key: value for key, value in entry.items() if key != "key"})
+        scenes = read_scenes(scenes_path())
+        if name in scenes and not replace:
+            raise DisplayError(ERROR_SCENE_EXISTS)
+        if name not in scenes and len(scenes) >= MAX_SCENES:
+            raise DisplayError(ERROR_SCENE_LIMIT)
+        scenes[name] = entries
+        write_scenes(scenes_path(), scenes)
+    return {"ok": True}
+
+
+def delete_scene(name):
+    name = validate_scene_name(name)
+    with output_lock():
+        scenes = read_scenes(scenes_path())
+        if scenes.pop(name, None) is None:
+            raise DisplayError(ERROR_SCENE_UNKNOWN)
+        write_scenes(scenes_path(), scenes)
+    return {"ok": True}
+
+
+def apply_scene(executor, name):
+    """Repone la escena como `apply`: con su misma validación, comprobación y vuelta atrás.
+
+    Si falta un monitor encendido de la escena no se ordena nada. La escena es la disposición entera:
+    un monitor encendido que no figura en ella se apaga (sin orden, podría quedar encima de otro).
+    """
+    name = validate_scene_name(name)
+
+    def entries(outputs, data):
+        # Se llama con el cerrojo ya tomado: la escena se lee aquí, no antes, para que un scene-save o
+        # un scene-delete simultáneo no deje aplicar una versión vieja o ya borrada. Las pantallas son
+        # las de la misma lectura con la que se planifica: un monitor conectado entre dos lecturas no
+        # se quedaría sin apagar.
+        scene = read_scenes(scenes_path()).get(name)
+        if scene is None:
+            raise DisplayError(ERROR_SCENE_UNKNOWN)
+        found, missing = scene_match(scene, outputs, connector_keys(data, outputs))
+        if missing:
+            raise DisplayError(ERROR_SCENE_MISSING)
+        in_scene = {entry["name"] for entry in found}
+        changes = scene_changes(found, outputs) + [
+            {"name": output["name"], "active": False} for output in outputs
+            if output["active"] and output["name"] not in in_scene]
+        if not changes:
+            return []  # Ya está como la escena: no se ordena nada.
+        # Sway recoloca las que no tienen posición fija al cambiar otra: las que ya coinciden reciben
+        # también su posición, y así la comprobación final (y la vuelta atrás) la mira en todas.
+        ordered = {entry["name"] for entry in changes}
+        return changes + [
+            {"name": entry["name"], "x": entry["x"], "y": entry["y"]} for entry in found
+            if entry["name"] not in ordered and entry.get("active") is not False and "x" in entry]
+
+    if apply_layout(executor, entries, unplaced=True):
+        return {"ok": True}
+    return {"ok": True, "unchanged": True}
+
+
 def rescue(executor):
     """Enciende las pantallas conectadas si ninguna está encendida.
 
@@ -1220,6 +1592,282 @@ def rescue(executor):
     return {"ok": True}
 
 
+def default_tool(argv, timeout=TIMEOUT_SECONDS, unsupported_ok=False):
+    """Ejecuta una herramienta de brillo sin shell y con plazo; su salida, o None si falla.
+
+    Un fallo cuenta como respuesta solo si quien llama pasa `unsupported_ok` (la lectura del brillo,
+    `vcp_text`) y es la de un monitor sin control de brillo (`UNSUPPORTED_VCP`): cualquier otra orden
+    que salga con error, como `setvcp`, falla.
+    """
+    try:
+        result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if len(result.stdout) > MAX_OUTPUT_BYTES or len(result.stderr) > MAX_OUTPUT_BYTES:
+        return None
+    text = result.stdout.decode("utf-8", "replace")
+    if result.returncode != 0:
+        failure = text + result.stderr.decode("utf-8", "replace")
+        return failure if unsupported_ok and UNSUPPORTED_VCP.search(failure) else None
+    return text
+
+
+def installed(path):
+    return os.access(path, os.X_OK)
+
+
+def video_bus(sys_dir, name):
+    """Si el bus i2c cuelga de una tarjeta de vídeo (clase PCI 0x03), como pide la regla udev de ddcutil.
+
+    ATTRS de udev vale si coincide cualquier ancestro: se sigue subiendo mientras no coincida el que se mira.
+    """
+    try:
+        path = (sys_dir / name).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    for folder in [path, *path.parents][:MAX_SYSFS_ANCESTORS]:
+        try:
+            with (folder / "class").open("r", encoding="ascii", errors="replace") as handle:
+                if VIDEO_CLASS.fullmatch(handle.read(16).strip()) is not None:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def i2c_state(dev_dir=None, sys_dir=None):
+    """Si el usuario puede abrir un bus i2c de una tarjeta de vídeo, el único que da la regla de ddcutil.
+
+    «ok»; «none» si no hay ningún /dev/i2c-*; «no_video» si hay, pero ninguno es de vídeo (solo SMBus u
+    otros); «denied» si hay alguno de vídeo y el usuario no puede abrirlo. Solo mira permisos y sysfs: no
+    ejecuta nada ni intenta elevar.
+    """
+    dev_dir = I2C_DEV_DIR if dev_dir is None else Path(dev_dir)
+    sys_dir = I2C_SYS_DIR if sys_dir is None else Path(sys_dir)
+    names = sorted(bus.name for bus in dev_dir.glob("i2c-[0-9]*"))[:MAX_I2C_BUSES]
+    if not names:
+        return "none"
+    video = [name for name in names if video_bus(sys_dir, name)]
+    if not video:
+        return "no_video"
+    return "ok" if any(os.access(dev_dir / name, os.R_OK | os.W_OK) for name in video) else "denied"
+
+
+def backlight_connectors(sys_dir=None):
+    """Retroiluminación de cada conector, por sysfs: {conector: dispositivo}.
+
+    El núcleo cuelga la retroiluminación de un panel del directorio de su conector (cardN-eDP-1).
+    Las que no cuelgan de uno (acpi_video0, por ejemplo) no constan.
+    """
+    sys_dir = BACKLIGHT_SYS_DIR if sys_dir is None else Path(sys_dir)
+    found = {}
+    try:
+        names = sorted(entry.name for entry in sys_dir.iterdir())[:MAX_BACKLIGHTS]
+    except OSError:
+        return found
+    for name in names:
+        try:
+            parent = (sys_dir / name).resolve(strict=True).parent.name
+        except (OSError, RuntimeError):
+            continue
+        match = CONNECTOR_DIR.fullmatch(parent)
+        if match and valid_device(name):
+            found.setdefault(match.group(1), name)
+    return found
+
+
+def backlight_present(sys_dir=None):
+    """Si el núcleo ofrece alguna retroiluminación: sin ninguna, brightnessctl sale con error."""
+    sys_dir = BACKLIGHT_SYS_DIR if sys_dir is None else Path(sys_dir)
+    try:
+        return next(sys_dir.iterdir(), None) is not None
+    except OSError:
+        return False
+
+
+def valid_device(name):
+    return DEVICE_PATTERN.fullmatch(name) is not None and ".." not in name
+
+
+def parse_backlight(text):
+    """Porcentaje de «dispositivo,clase,actual,%,máximo» (brightnessctl --machine-readable), o None."""
+    fields = text.strip().split(",") if isinstance(text, str) else []
+    if len(fields) != 5 or fields[1] != "backlight" or not valid_device(fields[0]):
+        return None
+    if not all(fields[index].isascii() and fields[index].isdecimal() for index in (2, 4)):
+        return None
+    current, maximum = int(fields[2]), int(fields[4])
+    if maximum <= 0 or current > maximum:
+        return None
+    return {"device": fields[0], "percent": round(current / maximum * 100)}
+
+
+def parse_detect(text, valid=True):
+    """Bus i2c de cada conector que `ddcutil detect` da por válido: {conector: bus}.
+
+    Con valid=False da los de las pantallas que `ddcutil` no ha podido usar («Invalid display»).
+    """
+    buses = {}
+    header = r"Display \d{1,3}\s*$" if valid else r"Invalid display\s*$"
+    for block in re.split(r"^(?=\S)", text if isinstance(text, str) else "", flags=re.M):
+        if not re.match(header, block.split("\n", 1)[0]):
+            continue
+        bus, connector = DETECT_BUS.search(block), DETECT_CONNECTOR.search(block)
+        if bus and connector:
+            buses.setdefault(connector.group(1), bus.group(1))
+    return buses
+
+
+def bus_openable(bus, dev_dir=None):
+    """Si el usuario puede abrir /dev/i2c-<bus> para leer y escribir."""
+    dev_dir = I2C_DEV_DIR if dev_dir is None else Path(dev_dir)
+    return BUS_PATTERN.fullmatch(bus) is not None and os.access(dev_dir / f"i2c-{bus}", os.R_OK | os.W_OK)
+
+
+def parse_vcp(text):
+    """(actual, máximo) del brillo en la respuesta de `getvcp`, o None si no es una lectura válida."""
+    match = BRIGHTNESS_VCP.search(text) if text else None
+    if match is None or int(match.group(2)) <= 0 or int(match.group(1)) > int(match.group(2)):
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def vcp_text(tool, bus):
+    """Respuesta de `ddcutil getvcp` del brillo en un bus, o None si el programa falla o agota el plazo."""
+    return tool([DDCUTIL, "--bus", bus, "getvcp", "10"], TIMEOUT_SECONDS, unsupported_ok=True)
+
+
+def read_vcp(tool, bus):
+    """(actual, máximo) del brillo por DDC/CI en un bus, o None si el monitor no responde."""
+    return parse_vcp(vcp_text(tool, bus))
+
+
+def ddc_unavailable():
+    """Por qué no se puede usar DDC/CI sin más, o None: «missing», «denied», «no_bus» o «unsupported».
+
+    «unsupported»: hay buses i2c, pero ninguno de una tarjeta de vídeo.
+    """
+    if not installed(DDCUTIL):
+        return "missing"
+    return {"none": "no_bus", "denied": "denied", "no_video": "unsupported"}.get(i2c_state())
+
+
+def read_backlights(internal, tool):
+    """Da a cada panel interno su retroiluminación y la lee.
+
+    Cada uno recibe la que el núcleo cuelga de su conector. Con un solo panel y sin ninguna retroiluminación
+    ligada a un conector, vale la predeterminada de brightnessctl. Si alguna está ligada (aunque sea a otro
+    conector) o hay varios paneles, el que no tiene la suya queda sin control: la predeterminada podría ser
+    la de otro panel, y dos paneles no pueden compartir el mismo dispositivo. Si brightnessctl falla o agota
+    el plazo, el panel queda en «error»; si responde algo que no es una lectura, en «unsupported». Sin
+    ninguna retroiluminación en sysfs no se ejecuta brightnessctl: los paneles quedan en «unsupported».
+    """
+    if not backlight_present():
+        return
+    owned = backlight_connectors()
+    for entry in internal:
+        device = owned.get(entry["name"])
+        if device is None and (owned or len(internal) > 1):
+            continue
+        argv = [BRIGHTNESSCTL, "--machine-readable", "--class=backlight"]
+        if device is not None:
+            argv += ["--device", device]
+        text = tool([*argv, "info"], TIMEOUT_SECONDS)
+        reading = parse_backlight(text)
+        if reading is not None:
+            entry.update(state="ok", percent=reading["percent"], ref=reading["device"])
+        elif text is None:
+            entry["state"] = "error"
+
+
+def read_brightness(executor, tool):
+    """Brillo de cada pantalla encendida: la interna con brightnessctl y las externas por DDC/CI."""
+    entries, external, internal = [], [], []
+    for output in parse_outputs(query(executor, "get_outputs")):
+        if not output["active"]:
+            continue
+        entry = {"name": output["name"], "kind": "ddc", "state": "unsupported", "percent": None, "ref": ""}
+        entries.append(entry)
+        if INTERNAL_PATTERN.fullmatch(output["name"]):
+            entry["kind"] = "backlight"
+            internal.append(entry)
+        else:
+            external.append(entry)
+    if internal and not installed(BRIGHTNESSCTL):
+        for entry in internal:
+            entry["state"] = "missing"
+    elif internal:
+        read_backlights(internal, tool)
+    # Sin pantallas externas no se ejecuta ddcutil.
+    reason = ddc_unavailable() if external else None
+    detected = tool([DDCUTIL, "detect"], DETECT_TIMEOUT_SECONDS) if external and reason is None else None
+    buses = parse_detect(detected)
+    unusable = parse_detect(detected, valid=False)
+    for entry in external:
+        if reason is not None:
+            entry["state"] = reason
+            continue
+        # `detect` falla o agota su plazo (un fallo pasajero de DDC/CI): no es que el monitor no tenga control.
+        if detected is None:
+            entry["state"] = "error"
+            continue
+        bus = buses.get(entry["name"], unusable.get(entry["name"]))
+        # i2c_state solo mira si algún bus de vídeo se abre: el de este monitor puede estar denegado.
+        if bus is not None and not video_bus(I2C_SYS_DIR, f"i2c-{bus}"):
+            continue
+        if bus is not None and not bus_openable(bus):
+            entry["state"] = "denied"
+        elif entry["name"] in buses:
+            text = vcp_text(tool, bus)
+            reading = parse_vcp(text)
+            if reading is not None:
+                entry.update(state="ok", percent=round(reading[0] / reading[1] * 100), ref=bus)
+            elif text is None or not UNSUPPORTED_VCP.search(text):
+                # Solo «Unsupported feature code» es un monitor sin control: lo demás es un error.
+                entry["state"] = "error"
+    return {"ok": True, "brightness": entries}
+
+
+def set_brightness(kind, ref, value, tool):
+    """Fija el brillo (1-100) de una retroiluminación o de un bus i2c y devuelve el valor real."""
+    if kind not in ("backlight", "ddc") or PERCENT_PATTERN.fullmatch(value) is None or not 1 <= int(value) <= 100:
+        raise DisplayError(ERROR_USAGE)
+    percent = int(value)
+    if kind == "backlight":
+        if not valid_device(ref):
+            raise DisplayError(ERROR_USAGE)
+        if not installed(BRIGHTNESSCTL):
+            raise DisplayError(ERROR_BRIGHTNESS_MISSING)
+        reading = parse_backlight(tool([BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "--device", ref,
+                                        "--min-value=1", "set", f"{percent}%"], TIMEOUT_SECONDS))
+        if reading is None:
+            raise DisplayError(ERROR_BRIGHTNESS)
+        return {"ok": True, "percent": reading["percent"]}
+    if BUS_PATTERN.fullmatch(ref) is None:
+        raise DisplayError(ERROR_USAGE)
+    reason = ddc_unavailable()
+    if reason is not None:
+        raise DisplayError({"missing": ERROR_BRIGHTNESS_MISSING, "denied": ERROR_BRIGHTNESS_DENIED}
+                           .get(reason, ERROR_BRIGHTNESS))
+    # Solo un bus de la tarjeta de vídeo: con acceso a todos los /dev/i2c-*, ddcutil escribiría en cualquier
+    # bus SMBus.
+    if not video_bus(I2C_SYS_DIR, f"i2c-{ref}"):
+        raise DisplayError(ERROR_BRIGHTNESS)
+    if not bus_openable(ref):
+        raise DisplayError(ERROR_BRIGHTNESS_DENIED)
+    reading = read_vcp(tool, ref)
+    if reading is None:
+        raise DisplayError(ERROR_BRIGHTNESS)
+    # Nunca 0: en un monitor con un máximo pequeño 1 % redondea a 0 y apagaría la luz (el mínimo es 1).
+    wanted = max(1, round(percent * reading[1] / 100))
+    if tool([DDCUTIL, "--bus", ref, "setvcp", "10", str(wanted)], TIMEOUT_SECONDS) is None:
+        raise DisplayError(ERROR_BRIGHTNESS)
+    return {"ok": True, "percent": round(wanted / reading[1] * 100)}
+
+
 # Subcomandos de una sola pantalla y su número de argumentos.
 ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1, "vrr": 2}
 # Las del panel: admiten además, al final, el monitor que se mostraba.
@@ -1228,7 +1876,7 @@ IDENTIFIED = frozenset(("mode", "scale", "position", "move", "rotate", "enable",
 ARRANGEMENTS = {"move": 3, "rotate": 2}
 
 
-def run(argv, executor=default_executor):
+def run(argv, executor=default_executor, tool=default_tool):
     """Despacha un subcomando y devuelve el objeto JSON de respuesta."""
     if os.geteuid() == 0:
         raise DisplayError(ERROR_ROOT)
@@ -1238,6 +1886,10 @@ def run(argv, executor=default_executor):
     if action == "layout-next" and not args:
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
+    if action == "brightness" and not args:
+        return read_brightness(executor, tool)
+    if action == "brightness-set" and len(args) == 3:
+        return set_brightness(*args, tool)
     identity = {}
     if action in IDENTIFIED and len(args) == {**ARGUMENTS, **ARRANGEMENTS}[action] + 1:
         identity, args = parse_identity(args[-1]), args[:-1]
@@ -1271,13 +1923,23 @@ def run(argv, executor=default_executor):
         return save(executor, parse_layout(args[0]))
     if action == "rescue" and not args:
         return rescue(executor)
+    if action == "scenes" and not args:
+        return list_scenes(executor)
+    if action == "scene-save" and len(args) == 1:
+        return save_scene(executor, args[0])
+    if action == "scene-save" and len(args) == 2 and args[1] == "replace":
+        return save_scene(executor, args[0], replace=True)
+    if action == "scene-delete" and len(args) == 1:
+        return delete_scene(args[0])
+    if action == "scene-apply" and len(args) == 1:
+        return apply_scene(executor, args[0])
     raise DisplayError(ERROR_USAGE)
 
 
-def main(argv=None, executor=default_executor, stdout=None):
+def main(argv=None, executor=default_executor, stdout=None, tool=default_tool):
     stdout = stdout or sys.stdout
     try:
-        result, code = run(sys.argv[1:] if argv is None else argv, executor), 0
+        result, code = run(sys.argv[1:] if argv is None else argv, executor, tool), 0
     except DisplayError as error:
         result, code = {"ok": False, "error": error.key}, 1
     stdout.write(json.dumps(result, ensure_ascii=False) + "\n")

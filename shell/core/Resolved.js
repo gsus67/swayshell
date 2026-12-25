@@ -304,6 +304,14 @@ function overflowEntries(runtime) {
     return overflowIds(runtime).map(id => runtime.modules[id]);
 }
 
+// The bar text is derived from the bar height, so the bar grows with the interface text size (textScale, in
+// percent; null is 100) and its text is not cut: the configured height at 100 %, in proportion above, 96 at most.
+// Only Theme.barHeight and the bar window use this value: the runtime and the layout state keep the configured
+// height, so changing the text size does not look like a layout change (which would close the Settings panel).
+function scaledBarHeight(height, textScale) {
+    return Math.min(96, Math.round(height * (textScale ?? 100) / 100));
+}
+
 // The bar islands without the hidden modules; an island left empty disappears.
 function barIslands(islands, hidden) {
     return islands.map(group => group.filter(id => !hidden.includes(id))).filter(group => group.length);
@@ -342,6 +350,11 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         && (panelBackground.mode === "auto" || backgroundMode(panelBackground.mode))
         && validBackgroundTransparency(panelBackground);
     const font = own(candidate, "font") ? candidate.font : "";
+    // null: config.json does not declare it, so the GTK text scaling factor is left alone and the text stays
+    // at 100 %. An invalid value must not discard the rest of the runtime: it also falls back to that.
+    const declaredTextScale = own(candidate, "textScale") ? candidate.textScale : null;
+    const textScaleValid = declaredTextScale === null || [100, 115, 130, 150].includes(declaredTextScale);
+    const textScale = textScaleValid ? declaredTextScale : null;
     const modeValid = ["auto", "dark", "light"].includes(panelMode);
     const themeAccents = object(candidate.theme) && object(candidate.theme.namedAccents)
         ? candidate.theme.namedAccents : {};
@@ -349,6 +362,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         || own(themeAccents, accent) || own(namedAccents, accent) || rgbColor(accent));
     if (!modeValid) warn("config.panel_mode_fallback");
     if (!accentValid) warn("config.accent_fallback");
+    if (!textScaleValid) warn("config.text_scale_fallback");
     if (!barPositions().includes(bar.position)
         || typeof look !== "string"
         || (iconSet !== "unicode" && iconSet !== "nerd" && iconSet !== "auto")
@@ -416,7 +430,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         version: 1, revision: candidate.revision, theme: candidate.theme, lang: language(candidate.lang),
         themeSource: hasThemeSource ? (source === "builtin" ? source : "swayshell") : undefined,
         themeName: hasThemeName ? (validThemeName(themeName) ? themeName : "cielo") : undefined,
-        panels: validPanels ? panels : {background: {mode: "auto"}}, font: font,
+        panels: validPanels ? panels : {background: {mode: "auto"}}, font: font, textScale: textScale,
         dock: dockState(candidate.dock),
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin,

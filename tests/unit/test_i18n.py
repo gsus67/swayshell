@@ -1,7 +1,6 @@
 import ast
 import json
 import os
-from pathlib import Path
 import re
 import select
 import shutil
@@ -9,8 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -18,12 +17,13 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import validate_config
-from swayshell.i18n import LANGUAGES, confirm, t, using_language
+from tests.unit.probe_process import run_in_group
+
+from swayshell.config import configured_language, default_settings, validate_config
+from swayshell.i18n import LANGUAGES, confirm, system_language, t, using_language
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from swayshell.system_information import fastfetch_config
-from tests.unit.probe_process import run_in_group
 
 
 class I18nTests(unittest.TestCase):
@@ -38,8 +38,63 @@ class I18nTests(unittest.TestCase):
                             "firewall.until_restart", "firewall.per_rule_permanent",
                             "firewall.runtime_only", "firewall.permanent_only",
                             "firewall.runtime_and_permanent", "firewall.permanent_unavailable",
-                            "firewall.authorization_required", "firewall.rules_unavailable"):
+                            "firewall.authorization_required", "firewall.authorization_unavailable",
+                            "firewall.rules_auth_hint_unavailable", "firewall.rules_unavailable"):
                     self.assertNotEqual(t(key), key)
+
+    def test_system_language_is_the_rule_of_the_installer(self):
+        # scripts/install.sh: the first of LC_ALL, LC_MESSAGES and LANG with a value (empty is unset);
+        # English only for en, en_*, en-*, en.* and en@*, Spanish for anything else or nothing.
+        cases = (({}, "es"), ({"LANG": "en"}, "en"), ({"LANG": "en_US.UTF-8"}, "en"), ({"LANG": "en-GB"}, "en"),
+                 ({"LANG": "en.UTF-8"}, "en"), ({"LANG": "en@euro"}, "en"), ({"LANG": "english"}, "es"),
+                 ({"LANG": "eng"}, "es"), ({"LANG": "C"}, "es"), ({"LANG": "POSIX"}, "es"),
+                 ({"LANG": "fr_FR.UTF-8"}, "es"), ({"LANG": "es_ES.UTF-8"}, "es"), ({"LANG": "EN_US"}, "es"),
+                 ({"LC_ALL": "", "LC_MESSAGES": "", "LANG": "en_US"}, "en"),
+                 ({"LC_ALL": "C", "LANG": "en_US"}, "es"), ({"LC_ALL": "es", "LC_MESSAGES": "en"}, "es"),
+                 ({"LC_MESSAGES": "en", "LANG": "es_ES"}, "en"), ({"LANGUAGE": "en"}, "es"))
+        for variables, expected in cases:
+            with self.subTest(variables=variables), patch.dict(os.environ, variables):
+                for name in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+                    if name not in variables:
+                        os.environ.pop(name, None)
+                self.assertEqual(system_language(), expected)
+
+    def test_system_language_agrees_with_the_function_written_in_install_sh(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        detector = re.search(r"^system_language\(\) \{.*?^\}", script, re.MULTILINE | re.DOTALL).group(0)
+        for variables in ({}, {"LANG": ""}, {"LANG": "en"}, {"LANG": "en_US.UTF-8"}, {"LANG": "en-GB"},
+                          {"LANG": "en.UTF-8"}, {"LANG": "en@euro"}, {"LANG": "english"}, {"LANG": "EN"},
+                          {"LANG": "C"}, {"LANG": "fr_FR"}, {"LC_ALL": "C", "LANG": "en"},
+                          {"LC_ALL": "", "LC_MESSAGES": "en", "LANG": "es"}, {"LC_MESSAGES": "es", "LANG": "en"}):
+            with self.subTest(variables=variables):
+                environment = {"PATH": os.defpath, **variables}
+                shell = subprocess.run(  # noqa: S603 - fixed local shell and the function copied from install.sh
+                    ["/usr/bin/bash", "-c", f"{detector}\nsystem_language"], env=environment,
+                    capture_output=True, text=True, check=False, timeout=10)
+                self.assertEqual(shell.returncode, 0, shell.stderr)
+                with patch.dict(os.environ, environment, clear=True):
+                    self.assertEqual(system_language(), shell.stdout.strip())
+
+    def test_configured_language_falls_back_to_the_system_language_when_none_is_fixed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / "config.json"
+            damaged = (None, b"{broken", b"", b"\xff\xfe", b"[]", b'{"a": 1, "a": 2}', b'{"x": 1e999}',
+                       b'{"lang": "fr"}', b'{"lang": 1}', b'{"lang": "es", "lang": "es"}', b"[" * 2000 + b"]" * 2000)
+            for content in damaged:
+                for locale, expected in (("en_US.UTF-8", "en"), ("fr_FR.UTF-8", "es"), ("", "es")):
+                    with self.subTest(content=content, locale=locale), patch.dict(
+                            os.environ, {"LANG": locale, "LC_ALL": "", "LC_MESSAGES": ""}):
+                        config.unlink(missing_ok=True)
+                        if content is not None:
+                            config.write_bytes(content)
+                        self.assertEqual(configured_language(home), expected)
+            # An explicit fallback still wins over the system, and a fixed language over both.
+            with patch.dict(os.environ, {"LANG": "en_US.UTF-8", "LC_ALL": "", "LC_MESSAGES": ""}):
+                config.write_bytes(b"{broken")
+                self.assertEqual(configured_language(home, fallback="es"), "es")
+                config.write_bytes(b'{"lang": "es", "bar": 5}')
+                self.assertEqual(configured_language(home), "es")
 
     def test_catalog_lines_put_a_space_after_the_colon(self):
         for language in LANGUAGES:
@@ -101,7 +156,7 @@ class I18nTests(unittest.TestCase):
 
     def test_fastfetch_and_proton_flathub_labels_exist_in_both_catalogs(self):
         with patch("swayshell.system_information.t", side_effect=lambda key: key):
-            config = fastfetch_config(dict(accent="#112233", text="#eeeeee", muted="#444444"), "7", "2026-01-01")
+            config = fastfetch_config({"accent": "#112233", "text": "#eeeeee", "muted": "#444444"}, "7", "2026-01-01")
         required = {"startmenu.proton_flathub_missing"}
         for module in config["modules"]:
             if isinstance(module, dict):
@@ -112,7 +167,7 @@ class I18nTests(unittest.TestCase):
                 self.assertFalse(required - messages.keys(), sorted(required - messages.keys()))
 
     def test_fastfetch_report_shows_the_themed_distribution_logo_beside_the_sections(self):
-        config = fastfetch_config(dict(accent="#112233", text="#eeeeee", muted="#444444"), "7", "2026-01-01")
+        config = fastfetch_config({"accent": "#112233", "text": "#eeeeee", "muted": "#444444"}, "7", "2026-01-01")
         self.assertEqual(config["logo"]["type"], "builtin")
         self.assertNotIn("source", config["logo"])
         self.assertEqual(config["logo"]["color"]["1"], "38;2;17;34;51")
@@ -129,7 +184,7 @@ class I18nTests(unittest.TestCase):
                               if isinstance(module, dict) and module["type"] == "disk"), "/")
 
     def test_fastfetch_translated_labels_fit_the_key_column(self):
-        palette = dict(accent="#112233", text="#eeeeee", muted="#444444")
+        palette = {"accent": "#112233", "text": "#eeeeee", "muted": "#444444"}
         for language in LANGUAGES:
             with self.subTest(language=language), using_language(language):
                 config = fastfetch_config(palette, "7", "2026-01-01")
@@ -220,21 +275,25 @@ class I18nTests(unittest.TestCase):
                     self.assertIn(key, catalog)
                     self.assertNotRegex(catalog[key], r"(?i)\b(?:rpm|dnf|yay|paru)\b")
 
-    def test_invalid_language_and_missing_translation_fall_back(self):
-        defaults = validate_config({"lang": "en"})
-        self.assertEqual(validate_config({})["lang"], "es")
-        self.assertEqual(validate_config({}, defaults)["lang"], "en")
-        for invalid in ("../en", "", None, 42, [], {}):
-            with self.subTest(invalid=invalid):
-                self.assertEqual(validate_config({"lang": invalid}, defaults)["lang"], "es")
-                runtime, _ = resolve({**defaults, "lang": invalid}, {}, {}, {})
-                self.assertEqual(runtime["lang"], "es")
-                with using_language(invalid):
-                    self.assertEqual(t("clock.today"), "Hoy")
+    def test_invalid_language_is_the_system_language_and_missing_translation_falls_back(self):
+        # One rule everywhere: a lang that is not es or en (absent, "fr", wrong type) is the system's.
+        for locale, system in (("en_US.UTF-8", "en"), ("es_ES.UTF-8", "es"), ("fr_FR.UTF-8", "es"), ("", "es")):
+            with patch.dict(os.environ, {"LANG": locale, "LC_ALL": "", "LC_MESSAGES": ""}):
+                defaults = validate_config({"lang": "en"})
+                self.assertEqual(validate_config({})["lang"], system)
+                self.assertEqual(validate_config({}, defaults)["lang"], "en")
+                for invalid in ("fr", "../en", "", None, 42, [], {}):
+                    with self.subTest(locale=locale, invalid=invalid):
+                        self.assertEqual(validate_config({"lang": invalid}, defaults)["lang"], system)
+                        self.assertEqual(validate_config({"lang": invalid})["lang"], system)
+                        runtime, _ = resolve({**defaults, "lang": invalid}, {}, {}, {})
+                        self.assertEqual(runtime["lang"], system)
+        for invalid in ("fr", "../en", "", None, 42, [], {}):
+            with self.subTest(invalid=invalid), using_language(invalid):
+                self.assertEqual(t("clock.today"), "Hoy")
         catalogs = {"es": {"greeting": "Hola, {name}"}, "en": {}}
-        with patch("swayshell.i18n.catalog", side_effect=catalogs.__getitem__):
-            with using_language("en"):
-                self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
+        with patch("swayshell.i18n.catalog", side_effect=catalogs.__getitem__), using_language("en"):
+            self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
 
     def test_bundled_names_and_reports_follow_resolved_language(self):
         modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
@@ -247,15 +306,17 @@ class I18nTests(unittest.TestCase):
     def test_cli_set_applies_language_and_preserves_partial_config(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
+            # Without config.json the language is the system's: fix it, so that it is not the machine's.
             env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": directory,
-                   "XDG_STATE_HOME": directory, "XDG_RUNTIME_DIR": directory}
+                   "XDG_STATE_HOME": directory, "XDG_RUNTIME_DIR": directory,
+                   "LC_ALL": "", "LC_MESSAGES": "", "LANG": "es_ES.UTF-8"}
             for variable in ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
                 env.pop(variable, None)
             cli = [sys.executable, str(ROOT / "bin/swayshellctl")]
 
             def run(*args):
                 result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
-                    [*cli, *args], text=True, capture_output=True, timeout=10, env=env,
+                    [*cli, *args], text=True, capture_output=True, check=False, timeout=10, env=env,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return result.stdout
@@ -279,7 +340,8 @@ class I18nTests(unittest.TestCase):
             for invalid in ("fr", "../en"):
                 with self.subTest(invalid=invalid):
                     rejected = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
-                        [*cli, "set", "lang", invalid], text=True, capture_output=True, timeout=10, env=env,
+                        [*cli, "set", "lang", invalid], text=True, capture_output=True, check=False,
+                        timeout=10, env=env,
                     )
                     self.assertEqual(rejected.returncode, 2)
                     self.assertIn("invalid choice", rejected.stderr)
@@ -290,6 +352,44 @@ class I18nTests(unittest.TestCase):
             self.assertEqual(json.loads(config_file.read_text()), {"lang": "es", "bar": {"position": "bottom"}})
             self.assertEqual(json.loads(runtime_file.read_text())["lang"], "es")
             self.assertIn("clock: activo", run("list"))
+
+    def test_bundled_defaults_take_the_system_language_not_the_one_of_the_file(self):
+        bundled = json.loads((ROOT / "config/config.default.json").read_text())
+        for locale, expected in (("en_US.UTF-8", "en"), ("es_ES.UTF-8", "es"), ("fr_FR.UTF-8", "es"), ("", "es")):
+            with self.subTest(locale=locale), patch.dict(
+                    os.environ, {"LC_ALL": "", "LC_MESSAGES": "", "LANG": locale}):
+                defaults = default_settings(bundled)
+                self.assertEqual(defaults["lang"], expected)
+                self.assertEqual(validate_config({}, defaults)["lang"], expected)
+                # A language written in config.json still wins over the defaults.
+                self.assertEqual(validate_config({"lang": "es"}, defaults)["lang"], "es")
+                self.assertEqual(validate_config({"lang": "en"}, defaults)["lang"], "en")
+
+    def test_shell_runtime_without_a_saved_language_follows_the_system_language(self):
+        # config.json absent, or valid but without `lang`: resolved.json carries the system language
+        # (the installer's rule), not the `es` of config.default.json; a saved language wins.
+        cases = ((None, "en_US.UTF-8", "en"), (None, "fr_FR.UTF-8", "es"), (None, "", "es"),
+                 (b'{"bar":{"position":"bottom"}}', "en_US.UTF-8", "en"),
+                 (b'{"bar":{"position":"bottom"}}', "es_ES.UTF-8", "es"),
+                 (b'{"lang":"es"}', "en_US.UTF-8", "es"), (b'{"lang":"en"}', "es_ES.UTF-8", "en"))
+        for content, locale, expected in cases:
+            with self.subTest(content=content, locale=locale), tempfile.TemporaryDirectory() as directory:
+                env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": directory,
+                       "XDG_STATE_HOME": directory, "XDG_RUNTIME_DIR": directory,
+                       "LC_ALL": "", "LC_MESSAGES": "", "LANG": locale}
+                for variable in ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+                    env.pop(variable, None)
+                config_file = Path(directory) / "swayshell/config.json"
+                if content is not None:
+                    config_file.parent.mkdir()
+                    config_file.write_bytes(content)
+                result = subprocess.run(  # noqa: S603 - fixed local CLI
+                    [sys.executable, str(ROOT / "bin/swayshellctl"), "apply"],
+                    text=True, capture_output=True, timeout=20, env=env, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runtime = json.loads((config_file.parent / "resolved.json").read_text())
+                self.assertEqual(runtime["lang"], expected)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la recarga de idioma")
     def test_shell_loads_resolved_language_and_uses_spanish_fallback(self):

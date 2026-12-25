@@ -40,9 +40,16 @@ Item {
         return needle === "" ? list : list.filter(alert => String(alert.source).toLowerCase().includes(needle)
             || (view.hasTarget(alert) && String(alert.target).toLowerCase().includes(needle)));
     }
+    // The read of the permissive domains waits for its authorization (or its stopped process has not ended):
+    // no fix, undo or retry asks for a second prompt of Polkit meanwhile. The window sets it.
+    property bool permissiveBusy: false
+    // Another service of the window (the firewall, the install terminal) holds an authorization prompt:
+    // a second one would be a second authorization prompt. The window sets it.
+    property bool windowWorking: false
     readonly property bool busy: Boolean(selinux
             && (selinux.applying || selinux.actionApplying || selinux.terminalRunning))
         || Boolean(contexts && (contexts.applying || contexts.terminalRunning || contexts.terminalStarting))
+        || permissiveBusy || windowWorking
     readonly property var outcome: currentOutcome()
     // A change of ports is compared with the rules of the ports, which only the contexts page reads.
     readonly property bool revertNeedsPorts: Boolean(contexts) && contexts.needsPorts(outcome.revert)
@@ -202,7 +209,7 @@ Item {
 
     // The line of a confirmation that says who gains access; nothing when it adds no label rule.
     function accessText(rule: var): string {
-        const key = rule ? Contexts.accessKey(rule.type, rule.pattern) : "";
+        const key = rule ? Contexts.accessKey(rule.type) : "";
         return key === "" ? "" : "\n" + I18n.t(key);
     }
 
@@ -522,6 +529,13 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
         spacing: Theme.spacing * 1.5
 
+        // The buttons below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            id: pageNotice
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
+
         Title {
             objectName: "selinuxAlertsTitle"
             text: view.status === "ok" ? I18n.t("selinux.alerts_title_count", {count: view.selinux.alertsTotal})
@@ -675,7 +689,10 @@ Item {
             description: I18n.t("selinux.alerts_missing")
             command: view.status === "missing" ? view.selinux.alertsInstallHint : ""
             canOpenTerminal: Boolean(view.installTerminal) && !view.installTerminal.running
-            onOpenTerminalRequested: view.installTerminal.open(view.selinux.alertsInstallHint)
+            // The terminal asks for the administrator password: it waits for every other prompt of the window.
+            terminalBlocked: view.busy
+            pageNoticeShown: pageNotice.visible
+            onOpenTerminalRequested: if (!view.busy) view.installTerminal.open(view.selinux.alertsInstallHint)
         }
 
         Note {

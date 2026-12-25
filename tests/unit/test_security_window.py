@@ -2,18 +2,22 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
+
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell import selinux as selinux_lib
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 CORE = ROOT / "shell/core"
@@ -45,13 +49,14 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
               "selinux.path_invalid",
               "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
-              "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
+              "selinux.home_scan_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
               "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
               "selinux.preflight.nested_mount", "selinux.preflight.rule_missing",
               "selinux.preflight.disabled", "selinux.preflight.read_failed",
               "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
               "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-              "selinux.mode_failed", "selinux.interrupted")
+              "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed",
+              "selinux.boolean_local_read_failed")
 # What a finished change answers with (APPLIED_KEYS of the backend).
 APPLIED_KEYS = ("selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
                 "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
@@ -221,9 +226,10 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 34 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 37 keys of the white list (#465 added the read of the booleans with a saved change)
+        // are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 34;
+        let keysOk = keys.length === 37;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -266,6 +272,7 @@ ShellRoot {
         property int refreshes: 0
         property int booleanLoads: 0
         property bool applying: false
+        property bool actionApplying: false
         property bool terminalRunning: false
         function refresh() { refreshes++; }
         function loadBooleans() { booleanLoads++; return true; }
@@ -274,16 +281,28 @@ ShellRoot {
         property bool alertsLoading: false
         property bool previewLoading: false
         property bool actionPreviewLoading: false
+        property bool permissiveLoading: false
+        property bool permissiveRunning: false
+        property bool localBooleansLoading: false
+        property bool localBooleansRunning: false
         property var stopped: []
+        property int forgot: 0
+        property int forgotLocal: 0
         function stopProcess() { stopped = stopped.concat(["stopProcess"]); }
         function stopBooleans() { stopped = stopped.concat(["stopBooleans"]); }
         function stopAlerts() { stopped = stopped.concat(["stopAlerts"]); }
         function clearPreview() { stopped = stopped.concat(["clearPreview"]); }
         function clearActionPreview() { stopped = stopped.concat(["clearActionPreview"]); }
+        function forgetPermissive() { forgot++; }
+        function forgetLocalBooleans() { forgotLocal++; }
+        signal localBooleansForgotten()
     }
     QtObject {
         id: fakeFirewall
         property bool busy: false
+        // The running request may ask Polkit (a change, the read with authorization): the plain reads
+        // set `busy` only.
+        property bool authorizing: false
         property bool terminalRunning: false
         property int refreshes: 0
         function refresh() { refreshes++; }
@@ -291,6 +310,10 @@ ShellRoot {
     QtObject {
         id: fakeContexts
         property bool applying: false
+        // The properties the window reads and the probe assigns: they must exist here (assigning one
+        // that does not is a QML error that stops the probe before Qt.quit).
+        property bool terminalRunning: false
+        property bool terminalStarting: false
         property int refreshes: 0
         function refresh() { refreshes++; }
         property bool reading: false
@@ -518,8 +541,139 @@ ShellRoot {
         win.packageTerminal = fakePackageTerminal;
         fakePackageTerminal.running = true;
         results.packageTerminalHides = win.surfaceVisible === false;
+        // It is the terminal of the alerts page itself: while it runs the page counts as blocked
+        // (`alertsBlocked`) but the surface is hidden, so the notice about ANOTHER operation is never
+        // on screen for it.
+        results.packageTerminalOwnPageHidden = win.page === "alerts" && win.alertsBlocked
+            && win.installTerminalRunning && win.surfaceVisible === false;
         fakePackageTerminal.running = false;
         results.packageTerminalBack = win.surfaceVisible === true;
+
+        // 12b. Reading the summary again (`open selinux` on the open window, or selecting its page) is one
+        // read of the service, once per request, and only for that page: the service itself forgets the
+        // permissive domains read before in refresh() (tested with the real service), so the window does
+        // not forget them on its own and the other pages do not ask for that summary.
+        win.openOn(null, "selinux");
+        const forgotOpen = fakeSelinux.forgot;
+        const refreshOpen = fakeSelinux.refreshes;
+        win.openOn(null, "selinux");
+        const reopened = fakeSelinux.forgot === forgotOpen && fakeSelinux.refreshes === refreshOpen + 1;
+        win.selectPage("booleans");
+        win.selectPage("firewall");
+        win.selectPage("contexts");
+        win.selectPage("alerts");
+        const otherPages = fakeSelinux.refreshes === refreshOpen + 1 && fakeSelinux.forgot === forgotOpen;
+        win.selectPage("selinux");
+        results.refreshReadsSummaryOnce = reopened && otherPages && fakeSelinux.refreshes === refreshOpen + 2
+            && fakeSelinux.forgot === forgotOpen;
+
+        // 12c. While the permissive domains are read (their authorization prompt is open) the summary page
+        // is locked, keeps the keyboard away from the page and is not read again: neither selecting it nor
+        // `open selinux` on the open window ends the read. When the read ends everything is back.
+        win.openOn(null, "selinux");
+        const refreshBeforeRead = fakeSelinux.refreshes;
+        fakeSelinux.permissiveLoading = true;
+        win.openOn(null, "selinux");
+        win.selectPage("booleans");
+        win.selectPage("firewall");
+        const lockedRead = win.pageLocked && win.page === "selinux" && win.permissiveWorking
+            && win.summaryWorking && fakeSelinux.refreshes === refreshBeforeRead;
+        fakeSelinux.permissiveLoading = false;
+        const unlockedRead = !win.pageLocked && !win.summaryWorking;
+        win.openOn(null, "selinux");
+        results.permissiveReadLocksTheSummary = lockedRead && unlockedRead
+            && fakeSelinux.refreshes === refreshBeforeRead + 1;
+
+        // 12d. One authorization prompt at a time across the services of the window: the read of the
+        // permissive domains (and its stopped process, until it ends) holds the pages of the contexts and
+        // the firewall back, and the contexts or the firewall working hold the summary back, even when the
+        // window was closed and `open selinux` shows it again.
+        const quietBefore = !win.permissiveBusy && !win.otherServicesWorking;
+        fakeSelinux.permissiveLoading = true;
+        const readHolds = win.permissiveBusy && !win.otherServicesWorking;
+        fakeSelinux.permissiveLoading = false;
+        fakeSelinux.permissiveRunning = true;
+        const stoppedHolds = win.permissiveBusy && !win.permissiveWorking;
+        fakeSelinux.permissiveRunning = false;
+        fakeContexts.applying = true;
+        const contextsHold = win.otherServicesWorking && !win.permissiveBusy;
+        fakeContexts.applying = false;
+        // Reading the state, the connections or the log asks Polkit for nothing: it does not hold the
+        // summary (the firewall page itself stays locked and the keyboard released meanwhile).
+        fakeFirewall.busy = true;
+        const firewallReads = !win.otherServicesWorking && !win.firewallAuthorizing && win.firewallWorking;
+        fakeFirewall.authorizing = true;
+        const firewallHolds = win.otherServicesWorking && win.firewallAuthorizing && !win.permissiveBusy;
+        fakeFirewall.authorizing = false;
+        fakeFirewall.busy = false;
+        fakeFirewall.terminalRunning = true;
+        const firewallTerminalHolds = win.otherServicesWorking && win.firewallAuthorizing;
+        fakeFirewall.terminalRunning = false;
+        // The terminal that installs the missing package asks for the sudo password: it holds every page.
+        fakePackageTerminal.running = true;
+        const installHolds = win.otherServicesWorking && win.contextsBlocked && win.firewallBlocked
+            && win.alertsBlocked && win.installTerminalRunning;
+        fakePackageTerminal.running = false;
+        results.oneAuthorizationAtATime = quietBefore && readHolds && stoppedHolds && contextsHold
+            && firewallReads && firewallHolds && firewallTerminalHolds && installHolds
+            && !win.permissiveBusy && !win.otherServicesWorking && !win.firewallAuthorizing
+            && !win.contextsBlocked && !win.firewallBlocked && !win.alertsBlocked;
+
+        // 12d2. What each page waits for is what the OTHER services hold, never its own service (that is
+        // in the busy of its view): the contexts and the firewall wait for the SELinux service, the
+        // summary and the booleans do not wait for it, and the alerts wait for the firewall prompt only
+        // (its own changes run on the SELinux and contexts services and are in the view's own busy).
+        const blocked = () => [win.otherServicesWorking, win.contextsBlocked, win.firewallBlocked, win.alertsBlocked];
+        const holdersByService = [];
+        fakeSelinux.applying = true;
+        holdersByService.push(is(blocked(), [false, true, true, false]));
+        fakeSelinux.applying = false;
+        fakeContexts.applying = true;
+        holdersByService.push(is(blocked(), [true, false, true, false]));
+        fakeContexts.applying = false;
+        fakeFirewall.authorizing = true;
+        holdersByService.push(is(blocked(), [true, true, false, true]));
+        fakeFirewall.authorizing = false;
+        holdersByService.push(is(blocked(), [false, false, false, false]));
+        results.eachPageWaitsForTheOtherServices = holdersByService.every(ok => ok);
+
+        // 12e. Every page gives the keyboard up while ANY service of the window works (the window was
+        // closed with a change running and `open ...` shows another page again), so that the prompt of
+        // Polkit of that service is not covered; with nothing working every page keeps the keyboard.
+        // The firewall reading the state, the connections or the log (`busy` without `authorizing`) asks
+        // Polkit for nothing: it only releases the keyboard on its own page (checked after the loop).
+        const workers = {
+            firewallAuthorizing: [fakeFirewall, "authorizing"], firewallTerminal: [fakeFirewall, "terminalRunning"],
+            selinuxApplying: [fakeSelinux, "applying"], selinuxAction: [fakeSelinux, "actionApplying"],
+            selinuxTerminal: [fakeSelinux, "terminalRunning"], permissiveRead: [fakeSelinux, "permissiveLoading"],
+            permissiveStopped: [fakeSelinux, "permissiveRunning"], contextsApplying: [fakeContexts, "applying"],
+            contextsStarting: [fakeContexts, "terminalStarting"], contextsTerminal: [fakeContexts, "terminalRunning"]
+        };
+        const keyboardFailures = [];
+        win.openOn(null, "selinux");
+        for (const pageId of ["firewall", "selinux", "booleans", "contexts", "alerts"]) {
+            win.selectPage(pageId);
+            if (win.page !== pageId || win.keyboardReleased) keyboardFailures.push(pageId + ":quiet");
+            for (const name of Object.keys(workers)) {
+                const holder = workers[name][0];
+                const key = workers[name][1];
+                holder[key] = true;
+                if (win.page !== pageId || !win.keyboardReleased) keyboardFailures.push(pageId + ":" + name);
+                holder[key] = false;
+                if (win.keyboardReleased) keyboardFailures.push(pageId + ":" + name + ":stays");
+            }
+        }
+        for (const pageId of ["firewall", "selinux", "booleans", "contexts", "alerts"]) {
+            win.selectPage(pageId);
+            fakeFirewall.busy = true;
+            if (win.keyboardReleased !== (pageId === "firewall")) keyboardFailures.push(pageId + ":firewallReads");
+            fakeFirewall.busy = false;
+            if (win.keyboardReleased) keyboardFailures.push(pageId + ":firewallReads:stays");
+        }
+        if (keyboardFailures.length > 0) console.error("KEYBOARD_FAILED", JSON.stringify(keyboardFailures));
+        results.everyPageGivesTheKeyboardUp = keyboardFailures.length === 0;
+        win.selectPage("selinux");
+        results.keyboardBackWhenIdle = !win.keyboardReleased;
 
         // 13. Closing ends the reads still running, and only those.
         results.closeKeptNothing = is([fakeSelinux.stopped, fakeContexts.stopped], [[], []]);
@@ -530,6 +684,7 @@ ShellRoot {
         fakeSelinux.actionPreviewLoading = true;
         fakeContexts.reading = true;
         fakeContexts.previewLoading = true;
+        const forgotBefore = fakeSelinux.forgot;
         win.close();
         results.closeStopsReads = is(fakeSelinux.stopped,
             ["stopProcess", "stopBooleans", "stopAlerts", "clearPreview", "clearActionPreview"])
@@ -541,6 +696,11 @@ ShellRoot {
         fakeSelinux.actionPreviewLoading = false;
         fakeContexts.reading = false;
         fakeContexts.previewLoading = false;
+        // Closing also forgets the permissive domains (their read, preview and answer), once and only
+        // when the window was open: a list of an earlier moment is never shown again on opening.
+        results.closeForgetsPermissive = fakeSelinux.forgot === forgotBefore + 1;
+        win.close();
+        results.closedWindowForgetsNothingMore = fakeSelinux.forgot === forgotBefore + 1;
 
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {
@@ -577,6 +737,7 @@ ShellRoot {
     }
     function named(item, name) { return findBy(item, i => i.objectName === name); }
     function shown(item, name) { const i = named(item, name); return i !== null && i.visible; }
+    function same(first, second) { return JSON.stringify(first) === JSON.stringify(second); }
     function inside(item, frame) {
         // The item lies inside the frame (nothing is cut off): map its corners to the frame.
         const topLeft = item.mapToItem(frame, 0, 0);
@@ -781,6 +942,22 @@ ShellRoot {
         win.page = "booleans";
         check("fw_leave_for_booleans_cancels", !body.firewallPage.confirming);
 
+        // The confirmation of the read of the saved changes of the booleans (#465): Esc cancels it first
+        // and the window stays open, the next one closes; leaving the page cancels it too.
+        win.open = true;
+        win.page = "booleans";
+        body.booleansPage.localReadConfirming = true;
+        check("lb_esc_confirming", body.booleansPage.localReadConfirming && !body.booleansPage.confirming);
+        body.handleEscape();
+        check("lb_esc_cancels", !body.booleansPage.localReadConfirming && win.open);
+        body.handleEscape();
+        check("lb_esc_closes", !win.open);
+        win.open = true;
+        win.page = "booleans";
+        body.booleansPage.localReadConfirming = true;
+        win.page = "selinux";
+        check("lb_leave_cancels", !body.booleansPage.localReadConfirming);
+
         // The contexts page: Esc cancels its confirmation first, and leaving the page cancels it too.
         win.open = true;
         win.page = "contexts";
@@ -860,6 +1037,26 @@ ShellRoot {
         check("ctx_link_changes_nothing", !body.firewallPage.confirming && body.firewallPage.pendingConfirmation === null
             && fw.runCalls === 0 && !fw.busy && !ctx.applying && ctx.previewRequest === null
             && !body.contextsPage.confirming);
+        // Only the requests that may ask Polkit (the read with authorization and every change) hold the
+        // one authorization prompt of the window; the plain reads (state, connections, log) hold the
+        // firewall page but not the summary.
+        const asked = {};
+        fw.busy = true;
+        for (const args of [["status"], ["connections"], ["logs"], ["status-auth"], ["set-enabled", "on"],
+                            ["set-zone", "home"], ["add-port", "80", "tcp"], ["remove-rule", "x"],
+                            ["set-policy", "incoming", "deny"], ["save-permanent"]]) {
+            fw.pendingRequest = args;
+            asked[args[0]] = [fw.authorizing, win.firewallAuthorizing, win.otherServicesWorking, win.firewallWorking];
+        }
+        const plainReads = ["status", "connections", "logs"].every(name =>
+            same(asked[name], [false, false, false, true]));
+        const askingRequests = ["status-auth", "set-enabled", "set-zone", "add-port", "remove-rule", "set-policy",
+                                "save-permanent"].every(name => same(asked[name], [true, true, true, true]));
+        fw.busy = false;
+        // Nothing runs: whatever the request left behind asks for nothing.
+        const idleAsks = fw.authorizing || win.firewallAuthorizing || win.otherServicesWorking;
+        fw.pendingRequest = [];
+        check("firewall_reads_do_not_hold_the_prompt", plainReads && askingRequests && !idleAsks);
         // Each tab of the firewall says it is one, and which one is selected. The first two read
         // nothing when chosen.
         const fwTabsAnnounced = selected => ["rules", "zones", "connections", "logs"].every((id, index) => {
@@ -957,7 +1154,7 @@ ShellRoot {
         win.open = true;
         win.page = "booleans";
         queue = [booleansList, booleansFrame, booleansTab, booleansConfirm, booleansCancelled, booleansApply,
-                 booleansPageChange];
+                 booleansPageChange, readRevealOpen, readRevealArm, readRevealCheck, readRevealClosed];
         stepTimer.start();
     }
 
@@ -1133,6 +1330,74 @@ ShellRoot {
         body.scrollBeforeConfirmation = 7;
         body.selinuxPage.confirmationClosed(true);
         check("enforcing_started_stays_top", scroller.contentY === 0 && body.scrollBeforeConfirmation === -1);
+        later();
+    }
+
+    // The confirmation of the read of the permissive domains lies under the status card and the button
+    // that returns to Enforcing: in a low window it has to be scrolled into view, not left below the fold.
+    property var lowBody: null
+    // Where the page was left when the confirmation closed before its deferred reveal.
+    property real earlyCloseY: -1
+    function readRevealOpen() {
+        win.page = "selinux";
+        lowBody = bodyFactory.createObject(stage, {width: 1280, height: 300});
+        later();
+    }
+
+    function readRevealArm() {
+        // The read that opening the page started has ended: the state shown is the one given here.
+        sel.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive", policy: "targeted",
+                                              configMode: "permissive", messageKey: ""}));
+        const view = lowBody.selinuxPage;
+        const scroller = lowBody.scrollerItem;
+        check("readreveal_low", view.status === "ok" && view.mode === "permissive" && scroller.height > 0
+            && scroller.height < 300 && scroller.contentY === 0);
+        view.readConfirming = true;
+        check("readreveal_armed", view.readConfirming && lowBody.scrollBeforeConfirmation === 0);
+        later();
+    }
+
+    function readRevealCheck() {
+        const view = lowBody.selinuxPage;
+        const scroller = lowBody.scrollerItem;
+        const card = view.readConfirmationCard;
+        const top = card.mapToItem(scroller.contentItem, 0, 0).y;
+        check("readreveal_card", card.visible && card === named(lowBody, "selinuxPermissiveConfirmation"));
+        // Without the scroll the card would stay out of sight (so this is a test of the scroll).
+        check("readreveal_needs_scroll", top + card.height > scroller.height);
+        // The card is in view (or, if it is taller than the page, its start is).
+        const shownCard = card.height >= scroller.height
+            ? Math.abs(card.mapToItem(scroller, 0, 0).y) <= Theme.spacing + 0.5 : viewport(card, scroller);
+        check("readreveal_in_view", scroller.contentY > 0 && shownCard);
+        // Cancelling gives back the position it came from (the top, here), then the focus returns to the
+        // read button and the page shows it: with the keyboard on that button it is in view (the low
+        // window has it below the fold), otherwise nothing moves the page and it is at the top.
+        view.cancelRead();
+        check("readreveal_cancel", !view.readConfirming && !card.visible
+            && lowBody.scrollBeforeConfirmation === -1 && readFocusShown());
+        // A confirmation that closed before the deferred reveal ran leaves the page where it is.
+        view.readConfirming = true;
+        view.cancelRead();
+        earlyCloseY = scroller.contentY;
+        later();
+    }
+
+    // The page is at the top, or the read button holds the focus and is fully in view.
+    function readFocusShown() {
+        const button = named(lowBody, "selinuxPermissiveLoad");
+        const scroller = lowBody.scrollerItem;
+        if (!button)
+            return false;
+        return button.activeFocus ? viewport(button, scroller) : scroller.contentY === 0;
+    }
+
+    function readRevealClosed() {
+        const view = lowBody.selinuxPage;
+        // The deferred reveal found the confirmation closed: it did not move the page to show the card.
+        check("readreveal_closed_early", !view.readConfirming && !view.readConfirmationCard.visible
+            && lowBody.scrollBeforeConfirmation === -1 && earlyCloseY >= 0
+            && lowBody.scrollerItem.contentY === earlyCloseY && readFocusShown());
+        lowBody.destroy();
         finish();
     }
 
@@ -1329,6 +1594,9 @@ ShellRoot {
     SelinuxService { id: svcF; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: svcG; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: svcH; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcI; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcJ; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcK; interpreter: %(python)s; helper: %(helper)s }
 
     Window {
         visible: true
@@ -1345,6 +1613,9 @@ ShellRoot {
             SelinuxBooleansView { id: viewF; width: parent.width; selinux: svcF }
             SelinuxBooleansView { id: viewG; width: parent.width; selinux: svcG }
             SelinuxBooleansView { id: viewH; width: parent.width; selinux: svcH }
+            SelinuxBooleansView { id: viewI; width: parent.width; selinux: svcI }
+            SelinuxBooleansView { id: viewJ; width: parent.width; selinux: svcJ }
+            SelinuxBooleansView { id: viewK; width: parent.width; selinux: svcK }
         }
     }
 
@@ -1360,11 +1631,33 @@ ShellRoot {
         panel.confirmPending();
     }
     function stopAll() {
-        for (const service of [idle, svc, svcB, svcC, svcD, svcE, svcF, svcG, svcH]) {
+        for (const service of [idle, svc, svcB, svcC, svcD, svcE, svcF, svcG, svcH, svcI, svcJ, svcK]) {
             service.stopApply();
             service.stopBooleans();
             service.clearPreview();
+            service.stopLocalBooleans();
+            service.clearLocalBooleansPreview();
         }
+    }
+
+    // The read of the booleans with a saved change (#465). The command that was previewed and confirmed:
+    readonly property string localCommand: "/usr/bin/pkexec /usr/sbin/semanage boolean -l -C"
+    function localGood(command, names) {
+        return JSON.stringify({ok: true, messageKey: "", command: command, names: names});
+    }
+    // A read in progress with the command that was confirmed: only its answer is under test.
+    function localAnswer(service, text, code, exitStatus) {
+        service.localBooleansCommand = root.localCommand;
+        service.localBooleansLoading = true;
+        service.completeLocalBooleans(code === undefined ? 0 : code,
+            exitStatus === undefined ? 0 : exitStatus, text);
+    }
+    // A preview in progress: only its answer is under test.
+    function localPreviewAnswer(service, text, code) {
+        service.localBooleansPreviewRestart = false;
+        service.localBooleansPreviewStarting = false;
+        service.localBooleansPreviewLoading = true;
+        service.completeLocalBooleansPreview(code === undefined ? 0 : code, 0, text);
     }
 
     function listOutput(names) {
@@ -1407,7 +1700,13 @@ ShellRoot {
             && row(net).switchInteractive && shown(view, "selinuxBooleansSearch")
             && shown(view, "selinuxBooleansFilters") && !shown(view, "selinuxBooleansConfirmation")
             && !shown(view, "selinuxBooleansMessage"));
-        check("row_names", row(net).label === net && row(net).switchVisible);
+        // #465: the title of a row is the plain-language text of the boolean (its technical name when
+        // the catalog has none, then it is not repeated), and the technical name stays in the line
+        // under a described one.
+        check("row_names", row(net).label === I18n.t("selinux.booldesc_" + net)
+            && row(net).label !== net && row(net).detail.indexOf(net) >= 0
+            && row("zzz_other").label === "zzz_other" && row("zzz_other").detail.indexOf("zzz_other") < 0
+            && row(net).switchVisible);
 
         // 3. Pressing the switch opens the confirmation and asks for the preview; it changes nothing.
         row(net).switchRequested();
@@ -1709,6 +2008,312 @@ ShellRoot {
         check("disabled", named(viewF, "selinuxBooleansMessage").text === I18n.t("selinux.booleans_disabled")
             && !viewF.canChange);
 
+        // 11. While the read of the permissive domains waits for its authorization (or its stopped
+        // process has not ended) the service refuses a change: the page arms none, confirms none and
+        // an armed one is cancelled, so "Confirm" is never enabled for a click that would do nothing.
+        // The window sets the flag.
+        svcF.applyBooleansOutput(0, 0, listOutput([[net, "off"], ["ssh_keysign", "on"]]));
+        check("permissive_free", !viewF.permissiveBusy && !viewF.busy && viewF.canChange);
+        viewF.permissiveBusy = true;
+        check("permissive_wait", viewF.busy && !viewF.canChange
+            && !named(viewF, "selinuxBoolean_" + net).switchInteractive);
+        viewF.armChange(net, "on", "session");
+        check("permissive_no_arm", !viewF.confirming && viewF.pendingConfirmation === null && svcF.previewName === "");
+        viewF.permissiveBusy = false;
+        viewF.armChange(net, "on", "session");
+        preview(svcF, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        check("permissive_armed", viewF.confirming && viewF.canConfirmPending);
+        viewF.permissiveBusy = true;
+        check("permissive_cancels", !viewF.confirming && !viewF.canConfirmPending && svcF.previewName === "");
+        viewF.confirmPending();
+        check("permissive_no_confirm", !svcF.applying && !svcF.terminalStarting && !svcF.terminalRunning);
+        // The service itself refuses a change meanwhile (the page never reaches it).
+        viewF.permissiveBusy = false;
+        // 11b. The same holds while ANOTHER service of the window holds an authorization prompt (the
+        // contexts, the firewall, the terminal that installs a package): the window sets `windowWorking`.
+        viewF.armChange(net, "on", "session");
+        preview(svcF, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        check("window_armed", viewF.confirming && viewF.canConfirmPending);
+        viewF.windowWorking = true;
+        check("window_wait", viewF.busy && !viewF.canChange && !viewF.confirming && !viewF.canConfirmPending
+            && !named(viewF, "selinuxBoolean_" + net).switchInteractive);
+        viewF.confirmPending();
+        viewF.armChange(net, "on", "session");
+        check("window_no_confirm", !svcF.applying && !svcF.terminalStarting && !svcF.terminalRunning
+            && !viewF.confirming && svcF.previewName === "");
+        // The reload of the list asks for no authorization: what other services or the read of the
+        // permissive domains hold does not lock it, only this page's own service does.
+        const reloadFree = named(viewF, "selinuxBooleansReload");
+        check("window_reload", viewF.windowWorking && !viewF.ownBusy && viewF.canReload && reloadFree.interactive);
+        viewF.permissiveBusy = true;
+        check("permissive_reload", viewF.permissiveBusy && viewF.canReload && reloadFree.interactive);
+        viewF.permissiveBusy = false;
+        svcF.applying = true;
+        check("own_reload_locked", viewF.ownBusy && viewF.busy && !viewF.canReload && !reloadFree.interactive);
+        svcF.applying = false;
+        check("own_reload_free", !viewF.ownBusy && viewF.canReload && reloadFree.interactive);
+        viewF.windowWorking = false;
+        check("window_free", !viewF.busy && viewF.canChange);
+        viewF.armChange(net, "on", "session");
+        preview(svcF, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        const armedReady = viewF.canConfirmPending;
+        svcF.permissiveLoading = true;
+        check("permissive_service_refuses", armedReady && !svcF.applyBoolean(net, "on", "session") && !svcF.applying);
+        svcF.permissiveLoading = false;
+        viewF.cancelConfirmation();
+
+        // 12. #465: the booleans that have a saved change. Nothing is said before the read; a good
+        // read marks the rows and says how many are in the list; whatever else comes back is an
+        // error, never "none"; what was read is forgotten with its card. Each answer is handed to
+        // the service's own parser.
+        const cmd = root.localCommand;
+        const listed = [[net, "off"], ["ssh_keysign", "on"], ["zzz_other", "off"]];
+        const markedText = I18n.t("selinux.bool_modified");
+        const plainText = I18n.t("selinux.bool_default");
+        const rowI = name => named(viewI, "selinuxBoolean_" + name);
+        const markI = name => {
+            const parts = rowI(name).detail.split(" · ");
+            return parts[parts.length - 1];
+        };
+        const noteI = () => named(viewI, "selinuxBooleansLocalNote").text;
+        const chipI = () => named(viewI, "selinuxBooleansFilter_modified").label;
+        const messageI = () => named(viewI, "selinuxBooleansMessage").text;
+        const noMarksI = () => rowI(net) !== null && markI(net) !== markedText && markI(net) !== plainText;
+        svcI.applyBooleansOutput(0, 0, listOutput(listed));
+        check("lb_unread", !viewI.localLoaded && viewI.localNames === null
+            && svcI.localBooleansStatus === "" && !/[0-9]/.test(chipI())
+            && chipI() === I18n.t("selinux.cat_modified")
+            && noteI() === I18n.t("selinux.booleans_local_note_unread") && noMarksI()
+            && shown(viewI, "selinuxBooleansLocalLoad"));
+        viewI.category = "modified";
+        check("lb_unread_message", viewI.shown.length === 0 && shown(viewI, "selinuxBooleansMessage")
+            && messageI() === I18n.t("selinux.booleans_modified_unread")
+            && messageI() !== I18n.t("selinux.booleans_local_none"));
+
+        // A good answer: marks, count and filter come from the names that are in the list.
+        localAnswer(svcI, root.localGood(cmd, [net, "gone_x", "zzz_other"]));
+        check("lb_loaded", svcI.localBooleansStatus === "ok" && viewI.localLoaded
+            && viewI.localNames.length === 3 && viewI.filtered.length === 2
+            && rowI(net) !== null && rowI("zzz_other") !== null
+            && rowI("ssh_keysign") === null && !shown(viewI, "selinuxBooleansMessage")
+            && chipI() === I18n.t("selinux.cat_modified") + " 2"
+            && noteI() === I18n.t("selinux.booleans_local_note_loaded", {count: 2})
+            && !shown(viewI, "selinuxBooleansLocalLoad"));
+        viewI.category = "all";
+        check("lb_marks", markI(net) === markedText && markI("zzz_other") === markedText
+            && markI("ssh_keysign") === plainText);
+        // The temporary changes are not part of what the note counts, and the texts say it.
+        check("lb_note_says_temporary", I18n.t("selinux.booleans_local_note_loaded", {count: 2}).indexOf(
+            I18n.t("selinux.scope_session")) >= 0
+            && I18n.t("selinux.booleans_local_none").indexOf(I18n.t("selinux.scope_session")) >= 0);
+
+        // An empty and good answer says that none has a saved change; so does a list of names the page
+        // does not have (the note and the filter count the same booleans).
+        viewI.category = "modified";
+        localAnswer(svcI, root.localGood(cmd, []));
+        check("lb_none", svcI.localBooleansStatus === "ok" && viewI.localLoaded
+            && viewI.filtered.length === 0 && messageI() === I18n.t("selinux.booleans_local_none")
+            && noteI() === I18n.t("selinux.booleans_local_note_loaded", {count: 0})
+            && chipI() === I18n.t("selinux.cat_modified") + " 0");
+        localAnswer(svcI, root.localGood(cmd, ["gone_x"]));
+        check("lb_none_unknown_names", viewI.localLoaded && viewI.localNames.length === 1
+            && viewI.filtered.length === 0 && messageI() === I18n.t("selinux.booleans_local_none")
+            && noteI() === I18n.t("selinux.booleans_local_note_loaded", {count: 0}));
+
+        // A read that failed says why, drops the marks and is never "none".
+        const failedRead = key => svcI.localBooleansStatus === "error" && svcI.localBooleanNames === null
+            && svcI.localBooleansMessageKey === key && !svcI.localBooleansLoading && !viewI.localLoaded
+            && viewI.filtered.length === 0 && messageI() === I18n.t(key) && noteI() === I18n.t(key)
+            && messageI() !== I18n.t("selinux.booleans_local_none") && !/[0-9]/.test(chipI());
+        const otherCommand = "/usr/bin/pkexec /usr/sbin/semanage permissive -a evil_t";
+        const tooMany = [];
+        for (let i = 0; i < 2049; i++)
+            tooMany.push("b" + i);
+        const goodFull = root.localGood(cmd, [net]);
+        const badReads = [
+            ["lb_other_command", root.localGood(otherCommand, [net]), 0, 0],
+            ["lb_chained_command", root.localGood(cmd + "; reboot", [net]), 0, 0],
+            ["lb_no_command", JSON.stringify({ok: true, messageKey: "", names: [net]}), 0, 0],
+            ["lb_empty_command", root.localGood("", [net]), 0, 0],
+            ["lb_html_name", root.localGood(cmd, ["<b>x</b>"]), 0, 0],
+            ["lb_digit_name", root.localGood(cmd, ["1x"]), 0, 0],
+            ["lb_long_name", root.localGood(cmd, ["a".repeat(129)]), 0, 0],
+            ["lb_too_many", root.localGood(cmd, tooMany), 0, 0],
+            ["lb_names_text", root.localGood(cmd, "none"), 0, 0],
+            ["lb_no_names", JSON.stringify({ok: true, messageKey: "", command: cmd}), 0, 0],
+            ["lb_key_with_ok", JSON.stringify({ok: true, messageKey: "selinux.timeout", command: cmd,
+                                               names: [net]}), 0, 0],
+            ["lb_no_ok", JSON.stringify({messageKey: "", command: cmd, names: [net]}), 0, 0],
+            ["lb_ok_text", JSON.stringify({ok: "true", messageKey: "", command: cmd, names: [net]}), 0, 0],
+            ["lb_exit_code", goodFull, 3, 0],
+            ["lb_exit_status", goodFull, 0, 1],
+            ["lb_garbage", "not json", 0, 0],
+            ["lb_empty", "", 0, 0],
+            ["lb_array", "[]", 0, 0],
+            ["lb_null", "null", 0, 0],
+            ["lb_oversized", "x".repeat(262145), 0, 0],
+            ["lb_oversized_good", goodFull + " ".repeat(262145), 0, 0],
+            ["lb_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0, 0],
+            ["lb_failed_no_key", JSON.stringify({ok: false}), 0, 0],
+        ];
+        for (const [name, text, code, exitStatus] of badReads) {
+            localAnswer(svcI, goodFull);
+            const before = svcI.localBooleansStatus === "ok" && viewI.localLoaded
+                && viewI.filtered.length === 1;
+            localAnswer(svcI, text, code, exitStatus);
+            check(name, before && failedRead("selinux.boolean_local_read_failed"));
+        }
+        // Only the causes the user can act on keep their own text.
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable",
+                           "selinux.timeout", "selinux.output_too_large"]) {
+            localAnswer(svcI, goodFull);
+            localAnswer(svcI, JSON.stringify({ok: false, messageKey: key}));
+            check("lb_failed_key_" + key, failedRead(key));
+            localAnswer(svcI, goodFull);
+            svcI.failLocalBooleans(key);
+            check("lb_fail_direct_kept_" + key, failedRead(key));
+        }
+        // Any other failure of the helper is the failure of this read, never another text.
+        for (const key of ["selinux.read_failed", "selinux.apply_failed", "selinux.interrupted"]) {
+            localAnswer(svcI, goodFull);
+            localAnswer(svcI, JSON.stringify({ok: false, messageKey: key}));
+            check("lb_read_key_" + key, failedRead("selinux.boolean_local_read_failed"));
+            localAnswer(svcI, goodFull);
+            svcI.failLocalBooleans(key);
+            check("lb_fail_direct_" + key, failedRead("selinux.boolean_local_read_failed"));
+        }
+        // The time limit of a read that is still waiting.
+        localAnswer(svcI, goodFull);
+        svcI.localBooleansCommand = cmd;
+        svcI.localBooleansLoading = true;
+        svcI.expireLocalBooleans();
+        check("lb_time_limit", failedRead("selinux.timeout") && !svcI.localBooleansDiscarded);
+        // An answer that arrives when no read is waiting for it changes nothing.
+        localAnswer(svcI, root.localGood(cmd, []));
+        svcI.localBooleansLoading = false;
+        svcI.completeLocalBooleans(0, 0, root.localGood(cmd, [net]));
+        check("lb_late", svcI.localBooleansStatus === "ok" && viewI.localNames.length === 0);
+
+        // What was read is forgotten: no names, no command, no marks, no number, the old text again.
+        const forgottenI = () => svcI.localBooleansStatus === "" && svcI.localBooleanNames === null
+            && svcI.localBooleansMessageKey === "" && svcI.localBooleansCommand === ""
+            && !svcI.localBooleansLoading && !svcI.localBooleansPreviewLoading
+            && svcI.localBooleansPreviewCommand === "" && !viewI.localLoaded && !viewI.localReadConfirming
+            && noteI() === I18n.t("selinux.booleans_local_note_unread") && !/[0-9]/.test(chipI())
+            && messageI() === I18n.t("selinux.booleans_modified_unread")
+            && shown(viewI, "selinuxBooleansLocalLoad");
+        localAnswer(svcI, goodFull);
+        svcI.forgetLocalBooleans();
+        check("lb_forgotten", forgottenI());
+        localAnswer(svcI, "not json");
+        svcI.forgetLocalBooleans();
+        check("lb_forgotten_error", forgottenI());
+        viewI.category = "all";
+        check("lb_forgotten_marks", noMarksI());
+
+        // The command to confirm is only the one the helper may show: nothing else can be read with it.
+        const previews = [
+            ["lbp_other_command", JSON.stringify({ok: true, messageKey: "", command: otherCommand}), 0],
+            ["lbp_chained", JSON.stringify({ok: true, messageKey: "", command: cmd + "; reboot"}), 0],
+            ["lbp_no_pkexec", JSON.stringify({ok: true, messageKey: "",
+                command: "semanage boolean -l -C"}), 0],
+            ["lbp_no_option", JSON.stringify({ok: true, messageKey: "",
+                command: "/usr/bin/pkexec /usr/sbin/semanage boolean -l"}), 0],
+            ["lbp_no_command", JSON.stringify({ok: true, messageKey: ""}), 0],
+            ["lbp_exit_code", JSON.stringify({ok: true, messageKey: "", command: cmd}), 3],
+            ["lbp_garbage", "not json", 0],
+            ["lbp_array", "[]", 0],
+            ["lbp_oversized", "x".repeat(65537), 0],
+            ["lbp_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0],
+        ];
+        for (const [name, text, code] of previews) {
+            localPreviewAnswer(svcI, text, code);
+            check(name, svcI.localBooleansPreviewFailed && !svcI.localBooleansPreviewReady
+                && svcI.localBooleansPreviewCommand === "" && !svcI.localBooleansPreviewLoading
+                && svcI.localBooleansPreviewMessageKey === "selinux.boolean_local_read_failed"
+                && svcI.loadLocalBooleans() === false && !svcI.localBooleansLoading
+                && !svcI.localBooleansStarting && !svcI.localBooleansRunning);
+        }
+        localPreviewAnswer(svcI,
+            JSON.stringify({ok: false, messageKey: "selinux.privilege_unavailable"}), 0);
+        check("lbp_kept_key", svcI.localBooleansPreviewFailed
+            && svcI.localBooleansPreviewMessageKey === "selinux.privilege_unavailable");
+
+        // Forgetting also takes the card of the read off the screen (the signal of the service).
+        viewI.category = "modified";
+        viewI.armLocalRead();
+        check("lb_card_armed", viewI.localReadConfirming && svcI.localBooleansPreviewLoading
+            && shown(viewI, "selinuxBooleansLocalConfirmation"));
+        localPreviewAnswer(svcI, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        check("lb_card_previewed", svcI.localBooleansPreviewReady && viewI.localReadConfirming);
+        svcI.forgetLocalBooleans();
+        check("lb_forget_closes_card", !viewI.localReadConfirming && svcI.localBooleansPreviewCommand === ""
+            && !shown(viewI, "selinuxBooleansLocalConfirmation"));
+
+        // The choice of the group asks for the read, shows the command and reads nothing; while that
+        // card is open no change can be armed (two confirmations would be on screen) and no switch works.
+        svcJ.applyBooleansOutput(0, 0, listOutput(listed));
+        check("lb_choose_free", viewJ.canChange);
+        viewJ.chooseCategory("modified");
+        check("lb_choose_asks", viewJ.localReadConfirming && viewJ.category === "modified"
+            && svcJ.localBooleansPreviewLoading && !svcJ.localBooleansLoading && !svcJ.localBooleansRunning
+            && shown(viewJ, "selinuxBooleansLocalConfirmation"));
+        localPreviewAnswer(svcJ, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        const cardJ = named(viewJ, "selinuxBooleansLocalConfirmation");
+        check("lb_card_command", cardJ.steps.length === 1 && cardJ.steps[0].command === cmd
+            && cardJ.canConfirm && !svcJ.localBooleansLoading);
+        check("lb_no_change_while_reading_card", !viewJ.canChange && viewJ.localReadConfirming);
+        viewJ.armChange(net, "on", "session");
+        check("lb_no_arm_while_reading_card", !viewJ.confirming && viewJ.pendingConfirmation === null
+            && svcJ.previewName === "" && viewJ.localReadConfirming);
+        viewJ.category = "all";
+        check("lb_switch_off_while_reading_card", named(viewJ, "selinuxBoolean_" + net) !== null
+            && !named(viewJ, "selinuxBoolean_" + net).switchInteractive);
+        // The change is not armed either by the switch itself.
+        named(viewJ, "selinuxBoolean_" + net).switchRequested();
+        check("lb_switch_no_arm", !viewJ.confirming && svcJ.previewName === "");
+        // Cancelling the card brings the switches back and reads nothing.
+        viewJ.cancelLocalRead();
+        check("lb_card_cancelled", !viewJ.localReadConfirming && viewJ.canChange
+            && !svcJ.localBooleansLoading && svcJ.localBooleansPreviewCommand === ""
+            && named(viewJ, "selinuxBoolean_" + net).switchInteractive);
+        // A change that is armed keeps the read from being asked for.
+        viewJ.armChange(net, "on", "session");
+        viewJ.armLocalRead();
+        check("lb_read_not_armed_while_change", viewJ.confirming && !viewJ.localReadConfirming
+            && !svcJ.localBooleansPreviewLoading);
+        viewJ.cancelConfirmation();
+        // Confirming the card starts exactly the previewed read, and the card closes.
+        viewJ.armLocalRead();
+        localPreviewAnswer(svcJ, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        named(viewJ, "selinuxBooleansLocalConfirmation").confirmed();
+        check("lb_confirmed", !viewJ.localReadConfirming && svcJ.localBooleansLoading
+            && svcJ.localBooleansCommand === cmd && viewJ.localReading && !viewJ.canChange
+            && !viewJ.canReload && svcJ.localBooleansPreviewCommand === ""
+            && named(viewJ, "selinuxBooleansLocalNote").text === I18n.t("selinux.booleans_local_loading"));
+        svcJ.completeLocalBooleans(0, 0, root.localGood(cmd, [net]));
+        check("lb_confirmed_read", svcJ.localBooleansStatus === "ok" && viewJ.localLoaded
+            && named(viewJ, "selinuxBoolean_" + net).detail.split(" · ").pop() === markedText);
+
+        // A read that is dropped while it waits (the list is reloaded, the window closes) is not taken
+        // when it ends, and the time limit that follows it is silent.
+        svcK.applyBooleansOutput(0, 0, listOutput(listed));
+        viewK.armLocalRead();
+        localPreviewAnswer(svcK, JSON.stringify({ok: true, messageKey: "", command: cmd}), 0);
+        named(viewK, "selinuxBooleansLocalConfirmation").confirmed();
+        check("lb_dropping_reads", svcK.localBooleansLoading && svcK.localBooleansCommand === cmd);
+        svcK.forgetLocalBooleans();
+        check("lb_dropped", svcK.localBooleansDiscarded && !svcK.localBooleansLoading && !viewK.localLoaded
+            && svcK.localBooleansStatus === "" && !viewK.localReadConfirming);
+        svcK.completeLocalBooleans(0, 0, root.localGood(cmd, [net]));
+        check("lb_dropped_answer_not_taken", !svcK.localBooleansDiscarded && svcK.localBooleansStatus === ""
+            && svcK.localBooleanNames === null && !viewK.localLoaded);
+        svcK.localBooleansDiscarded = true;
+        svcK.expireLocalBooleans();
+        check("lb_dropped_time_limit_silent", !svcK.localBooleansDiscarded
+            && svcK.localBooleansStatus === "" && svcK.localBooleansMessageKey === ""
+            && !viewK.localLoaded);
+
         stopAll();
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {
@@ -1873,6 +2478,29 @@ ShellRoot {
             && !shown(idleView, "selinuxCtxConfirmation") && !shown(idleView, "selinuxCtxResult")
             && !shown(idleView, "selinuxCtxWorking"));
 
+        // 1b. While the read of the permissive domains waits for its authorization (or its stopped process
+        // has not ended) nothing that asks for one starts: no review, no read of the rules of the ports, no
+        // confirmation. The reads that run as the user are not held back. The window sets the flag.
+        idleView.permissiveBusy = true;
+        idleView.loadPorts();
+        idleView.review(idleView.fileRequest);
+        check("permissive_wait", !idleView.idle && idleView.readIdle && !idleView.confirming
+            && idleView.pendingConfirmation === null && !idleView.canConfirmPending && !idle.previewLoading
+            && idle.previewRequest === null);
+        idleView.permissiveBusy = false;
+        check("permissive_free", idleView.idle && idleView.readIdle);
+
+        // 1c. The same while ANOTHER service of the window holds an authorization prompt (the SELinux
+        // service, the firewall, the terminal that installs a package): the window sets `windowWorking`.
+        idleView.windowWorking = true;
+        idleView.loadPorts();
+        idleView.review(idleView.fileRequest);
+        check("window_wait", !idleView.idle && idleView.readIdle && !idleView.confirming
+            && idleView.pendingConfirmation === null && !idleView.canConfirmPending && !idle.previewLoading
+            && idle.previewRequest === null);
+        idleView.windowWorking = false;
+        check("window_free", idleView.idle && idleView.readIdle);
+
         // 2. The two tabs: files first, then ports.
         check("tab_files", idleView.tab === "files" && shown(idleView, "selinuxCtxFileAddCard")
             && shown(idleView, "selinuxCtxFileRemoveCard") && shown(idleView, "selinuxCtxRelabelCard")
@@ -1978,7 +2606,7 @@ ShellRoot {
         check("relabel_valid", idleView.relabelValid && named(idleView, "selinuxCtxRelabelReview").interactive);
         idleView.relabelPath = "";
         idleView.removePattern = "";
-        // A service type never opens a whole home or a hidden folder of one, and the field says why.
+        // A whole home or a hidden folder of one is refused (service type here), and the field says why.
         for (const bad of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
             idleView.filePath = bad;
             check("home_refused_" + bad, !idleView.fileValid && !named(idleView, "selinuxCtxFileReview").interactive
@@ -1986,7 +2614,7 @@ ShellRoot {
         }
         idleView.filePath = "/home/ana/web";
         check("home_folder_valid", idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive);
-        // The same with the suffix typed: the rule is the typed path as it is, still refused for a service type,
+        // The same with the suffix typed: the rule is the typed path as it is, still refused,
         // with the reason under the field and the option fixed with its note (the path itself is valid).
         for (const bad of ["/home/ana(/.*)?", "/home/ana/.ssh(/.*)?", "/home/ana/docs/.git(/.*)?"]) {
             idleView.filePath = bad;
@@ -2001,20 +2629,15 @@ ShellRoot {
         idleView.filePath = "/home/ana/web(/.*)?";
         check("home_folder_typed_suffix_valid", idleView.fileValid && !idleView.fileHomeRefused
             && named(idleView, "selinuxCtxFileReview").interactive);
+        // user_home_t is refused over a whole home too (the restorecon that follows would replace
+        // ssh_home_t and gpg_secret_t), and over something hidden: like any other type.
         idleView.fileType = "user_home_t";
-        idleView.filePath = "/home/ana(/.*)?";
-        check("home_label_typed_suffix", idleView.fileValid && !idleView.fileHomeRefused
-            && named(idleView, "selinuxCtxFilePath").description === ""
-            && idleView.summaryFor(idleView.fileRequest)
-                .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
-        // user_home_t is admitted there, and the confirmation warns that it can open protected files.
-        idleView.fileType = "user_home_t";
-        for (const home of ["/home/ana", "/home/ana/.ssh", "/home/ana/docs/.git"]) {
-            idleView.filePath = home;
-            check("home_label_" + home, idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive
-                && named(idleView, "selinuxCtxFilePath").description === ""
-                && idleView.summaryFor(idleView.fileRequest)
-                    .endsWith("\n" + I18n.t("selinux.ctx_access_user_home_t_over_home")));
+        for (const hidden of ["/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/docs/.git",
+                              "/home/ana/.ssh(/.*)?", "/home/ana/.gnupg(/.*)?"]) {
+            idleView.filePath = hidden;
+            check("home_label_hidden_refused_" + hidden, !idleView.fileValid && idleView.fileHomeRefused
+                && !named(idleView, "selinuxCtxFileReview").interactive
+                && named(idleView, "selinuxCtxFilePath").description === I18n.t("selinux.home_type_refused"));
         }
         idleView.filePath = "/home/ana/web";
         check("home_label_plain", idleView.summaryFor(idleView.fileRequest)
@@ -3687,6 +4310,7 @@ ShellRoot {
 
 
 READ_COMMAND = "/usr/bin/sealert -l '*'"
+PERMISSIVE_COMMAND = "/usr/bin/pkexec /usr/sbin/semanage permissive -l"
 INSTALL_ALERTS = "sudo dnf install setroubleshoot-server"
 HOSTILE = "<b>hostile</b>"
 
@@ -3738,6 +4362,15 @@ ShellRoot {
     SelinuxService { id: mode; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: permissive; interpreter: %(python)s; helper: %(helper)s }
     SelinuxService { id: enforcing; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: listing; interpreter: %(python)s; helper: %(helper)s }
+    // The helper of `closing` ends by itself after 0.8 s with a valid answer: a read that is dropped is
+    // not killed (its prompt of Polkit would stay open) and its late answer says nothing.
+    SelinuxService { id: closing; interpreter: %(python)s; helper: %(brief)s }
+    SelinuxService { id: timing; interpreter: %(python)s; helper: %(helper)s; permissiveTimeoutMs: 250 }
+    // A dropped read whose helper hangs is killed at the time limit, silently.
+    SelinuxService { id: dropping; interpreter: %(python)s; helper: %(helper)s; permissiveTimeoutMs: 600 }
+    SelinuxService { id: reloaded; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: guarded; interpreter: %(python)s; helper: %(helper)s }
     SelinuxContextsService { id: ctx; interpreter: %(python)s; helper: %(helper)s }
     QtObject {
         id: installer
@@ -3762,6 +4395,13 @@ ShellRoot {
             SelinuxAlertsView { id: modeView; width: parent.width; selinux: mode; contexts: ctx }
             SelinuxSummaryView { id: permissiveView; width: parent.width; selinux: permissive }
             SelinuxSummaryView { id: enforcingView; width: parent.width; selinux: enforcing }
+            SelinuxSummaryView { id: bareView; width: parent.width }
+            SelinuxSummaryView { id: listingView; width: parent.width; selinux: listing }
+            SelinuxSummaryView { id: closingView; width: parent.width; selinux: closing }
+            SelinuxSummaryView { id: droppingView; width: parent.width; selinux: dropping }
+            SelinuxSummaryView { id: timingView; width: parent.width; selinux: timing }
+            SelinuxSummaryView { id: reloadedView; width: parent.width; selinux: reloaded }
+            SelinuxSummaryView { id: guardedView; width: parent.width; selinux: guarded }
         }
     }
 
@@ -3829,6 +4469,22 @@ ShellRoot {
             && shown(view, "missingPackageOpenTerminal") && shown(view, "selinuxAlertsRead"));
         named(card, "missingPackageOpenTerminal").clicked();
         check("missing_terminal", same(installer.asked, ["%(install)s"]) && !sel.alertsLoading);
+        // The terminal asks for the sudo password: it waits while another service of the window holds an
+        // authorization prompt or the read of the permissive domains does (one prompt at a time).
+        const openButton = named(card, "missingPackageOpenTerminal");
+        // The person sees the reason once: the page notice and the card's would say the same thing twice.
+        const notices = () => findAll(view, i => i.visible && i.text === I18n.t("security.authorization_wait"), []).length;
+        const noticeIdle = notices() === 0;
+        view.windowWorking = true;
+        const waitsForWindow = !openButton.interactive && card.terminalBlocked && notices() === 1;
+        openButton.clicked();
+        view.windowWorking = false;
+        view.permissiveBusy = true;
+        const waitsForRead = !openButton.interactive && card.terminalBlocked && notices() === 1;
+        openButton.clicked();
+        view.permissiveBusy = false;
+        check("missing_terminal_waits", waitsForWindow && waitsForRead && openButton.interactive && noticeIdle
+            && notices() === 0 && same(installer.asked, ["%(install)s"]));
         sel.applyAlertsParsed({ok: false, messageKey: "selinux.read_failed"});
         check("error", !shown(view, "selinuxAlertsMissing") && shown(view, "selinuxAlertsRead")
             && named(view, "selinuxAlertsMessage").text === I18n.t("selinux.read_failed"));
@@ -3978,11 +4634,9 @@ ShellRoot {
         labelled.alerts[0].suggestions[0].fields = {operation: "fcontext", pattern: "/home/ana(/.*)?",
             type: "user_home_t"};
         sel.applyAlertsParsed(labelled);
-        named(view, "selinuxSuggestionApply_0_0").clicked();
-        check("fix_over_home", named(view, "selinuxAlertsConfirmationText").text
-            === I18n.t("selinux.alerts_fix_confirm", {source: view.alerts[0].source})
-                + "\n" + I18n.t("selinux.ctx_access_user_home_t_over_home"));
-        view.cancelConfirmation();
+        // user_home_t over a whole home would make restorecon replace ssh_home_t and gpg_secret_t.
+        check("home_label_not_offered", named(view, "selinuxSuggestionApply_0_0") === null
+            && sel.alerts[0].suggestions[0].reason === "selinux.alert.reason_home");
         sel.applyAlertsParsed(page);
     }
 
@@ -4082,7 +4736,7 @@ ShellRoot {
     function followingAccess() {
         for (const [pattern, type, key] of [
                 ["/srv/web(/.*)?", "httpd_sys_content_t", "selinux.ctx_access_httpd_sys_content_t"],
-                ["/home/ana(/.*)?", "user_home_t", "selinux.ctx_access_user_home_t_over_home"]]) {
+                ["/home/ana/web(/.*)?", "user_home_t", "selinux.ctx_access_user_home_t"]]) {
             againView.armFollow({action: "set-context", pattern: pattern, type: type, relabelPath: null}, false);
             check("follow_access_" + type, againView.confirming
                 && named(againView, "selinuxAlertsConfirmationText").text
@@ -4133,6 +4787,27 @@ ShellRoot {
         mode.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
         mode.completeAction(0, 0, JSON.stringify({ok: true, messageKey: "selinux.enforcing_applied"}));
         check("mode_hidden", !shown(modeView, "selinuxAlertsResult"));
+        check("mode_result_plain", mode.actionOk && mode.actionMessageKey === "selinux.enforcing_applied");
+        // `setenforce 1` lasts until the next restart: with the boot configuration in permissive mode the
+        // result says so (and only that result: any other key goes through as it came).
+        mode.configMode = "permissive";
+        mode.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        mode.completeAction(0, 0, JSON.stringify({ok: true, messageKey: "selinux.enforcing_applied"}));
+        check("mode_result_until_restart", mode.actionOk
+            && mode.actionMessageKey === "selinux.enforcing_applied_until_restart");
+        check("mode_other_key_plain", mode.appliedMessageKey("selinux.boolean_applied") === "selinux.boolean_applied");
+        // Boot configuration disabled: the result says the computer will start with SELinux turned off.
+        mode.configMode = "disabled";
+        mode.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        mode.completeAction(0, 0, JSON.stringify({ok: true, messageKey: "selinux.enforcing_applied"}));
+        check("mode_result_disabled", mode.actionOk
+            && mode.actionMessageKey === "selinux.enforcing_applied_disabled");
+        check("mode_other_key_plain_disabled",
+            mode.appliedMessageKey("selinux.boolean_applied") === "selinux.boolean_applied");
+        check("mode_notice_keys", mode.enforcingConfirmNoticeKey() === "selinux.enforcing_confirm_disabled");
+        mode.configMode = "enforcing";
+        check("mode_notice_none", mode.enforcingConfirmNoticeKey() === ""
+            && mode.appliedMessageKey("selinux.enforcing_applied") === "selinux.enforcing_applied");
     }
 
     function returning() {
@@ -4151,6 +4826,28 @@ ShellRoot {
             && !permissive.actionApplying);
         permissiveView.cancelConfirmation();
         check("enforcing_cancel", !permissiveView.confirming && permissive.actionRequest === null);
+        // Without the service (it defaults to null) the notice is empty and nothing throws.
+        check("enforcing_notice_without_service", bareView.selinux === null && bareView.enforcingNoticeKey === "");
+        check("enforcing_confirm_plain", named(permissiveView, "selinuxEnforcingConfirmationText").text
+            === I18n.t("selinux.enforcing_confirm"));
+        // With the boot configuration in permissive mode the confirmation says it lasts until the restart.
+        permissive.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive",
+                                                     policy: "targeted", configMode: "permissive", messageKey: ""}));
+        button.clicked();
+        check("enforcing_confirm_restart", permissiveView.confirming
+            && named(permissiveView, "selinuxEnforcingConfirmationText").text
+                === I18n.t("selinux.enforcing_confirm") + "\n" + I18n.t("selinux.enforcing_confirm_restart"));
+        permissiveView.cancelConfirmation();
+        // With the boot configuration disabled the confirmation says the computer will start with SELinux off.
+        permissive.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive",
+                                                     policy: "targeted", configMode: "disabled", messageKey: ""}));
+        button.clicked();
+        check("enforcing_confirm_disabled", permissiveView.confirming
+            && named(permissiveView, "selinuxEnforcingConfirmationText").text
+                === I18n.t("selinux.enforcing_confirm") + "\n" + I18n.t("selinux.enforcing_confirm_disabled")
+            && I18n.t("selinux.enforcing_confirm_disabled") !== "selinux.enforcing_confirm_disabled");
+        permissiveView.cancelConfirmation();
+        permissive.applyOutput(0, 0, summary("permissive"));
         button.clicked();
         permissive.actionPreviewRestart = false;
         permissive.completeActionPreview(0, 0, JSON.stringify({ok: true, messageKey: "",
@@ -4161,16 +4858,525 @@ ShellRoot {
             && permissive.lastAction.action === "set-enforcing");
     }
 
+    // ---- The permissive domains of the summary page -----------------------------------------------
+
+    readonly property string listCommand: "%(permissive)s"
+    readonly property var goodDomains: [{name: "smokeping_t", kind: "builtin"}, {name: "my_app_t", kind: "custom"}]
+
+    function okSummary(service) {
+        service.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "enforcing", policy: "targeted",
+                                                  configMode: "enforcing", messageKey: ""}));
+    }
+    function listAnswer(domains, command) {
+        return JSON.stringify({ok: true, messageKey: "", command: command, domains: domains});
+    }
+    // A read in progress with the command that was confirmed: only its answer is under test.
+    function answer(service, text, code, exitStatus) {
+        service.permissiveCommand = root.listCommand;
+        service.permissiveLoading = true;
+        service.completePermissive(code === undefined ? 0 : code, exitStatus === undefined ? 0 : exitStatus, text);
+    }
+    // A preview in progress: only its answer is under test.
+    function previewAnswer(service, text, code) {
+        service.permissivePreviewRestart = false;
+        service.permissivePreviewStarting = false;
+        service.permissivePreviewLoading = true;
+        service.completePermissivePreview(code === undefined ? 0 : code, 0, text);
+    }
+    // The rows that exist now. A ListView creates its delegates at its next layout, not when the model
+    // changes, and the ones it drops are destroyed later, so they could still be found: the layout is
+    // forced (twice: the first one changes the height of the list, which asks for the second) and only
+    // the live rows are counted, the ones that are still children of the content of a visible list.
+    function rows(view) {
+        const list = named(view, "selinuxPermissiveDomains");
+        if (list === null || !list.visible || list.count === 0) return [];
+        list.forceLayout();
+        list.forceLayout();
+        return findAll(list, i => i.objectName === "selinuxPermissiveDomain" && i.parent === list.contentItem
+            && i.visible, []);
+    }
+    function statusText(view) { return named(view, "selinuxPermissiveStatus").text; }
+    // A read that failed: an error with its own text and no list, and never "none".
+    function failedRead(service, view, key) {
+        return service.permissiveStatus === "error" && service.permissiveDomains.length === 0
+            && service.permissiveMessageKey === key && !service.permissiveLoading
+            && statusText(view) === I18n.t(key) && statusText(view) !== I18n.t("selinux.permissive_none")
+            && rows(view).length === 0;
+    }
+    // Nothing of an earlier read is left: not read, no list, no command, no preview.
+    // `key` is what the view says: "not read", or "finishing" while the process of a dropped read still runs.
+    function forgotten(service, view, key) {
+        return service.permissiveStatus === "" && service.permissiveDomains.length === 0
+            && service.permissiveMessageKey === "" && service.permissiveCommand === ""
+            && !service.permissiveLoading && !service.permissivePreviewLoading
+            && service.permissivePreviewCommand === ""
+            && statusText(view) === I18n.t(key || "selinux.permissive_not_read") && rows(view).length === 0
+            && !shown(view, "selinuxPermissiveCommand");
+    }
+    // A preview that was refused: no command to confirm and nothing that could be read with it.
+    function failedPreview(service, key) {
+        return service.permissivePreviewFailed && !service.permissivePreviewReady
+            && service.permissivePreviewCommand === "" && service.permissivePreviewMessageKey === key
+            && service.loadPermissive() === false && !service.permissiveLoading && !service.permissiveStarting
+            && !service.permissiveRunning;
+    }
+    // From the button to the start of the read, through the preview and its confirmation.
+    function startRead(service, view) {
+        okSummary(service);
+        named(view, "selinuxPermissiveLoad").clicked();
+        const card = named(view, "selinuxPermissiveConfirmation");
+        const armed = view.readConfirming && service.permissivePreviewLoading && card.visible
+            && !card.canConfirm && !service.permissiveLoading;
+        service.completePermissivePreview(0, 0, JSON.stringify({ok: true, messageKey: "",
+                                                                command: root.listCommand}));
+        const previewed = card.steps.length === 1 && card.steps[0].command === root.listCommand
+            && card.canConfirm && !service.permissiveLoading;
+        card.confirmed();
+        return armed && previewed && !view.readConfirming && service.permissiveLoading
+            && service.permissiveCommand === root.listCommand && !service.permissivePreviewReady
+            && statusText(view) === I18n.t("selinux.permissive_loading");
+    }
+
+    function permissiveDomains() {
+        const cmd = root.listCommand;
+        const good = root.goodDomains;
+        const goodText = listAnswer(good, cmd);
+        okSummary(listing);
+        check("pd_start", forgotten(listing, listingView) && shown(listingView, "selinuxPermissiveLoad")
+            && !listing.permissiveRunning);
+
+        // Nothing is read without the confirmation of the previewed command.
+        listingView.confirmRead();
+        check("pd_no_read", listing.loadPermissive() === false && !listing.permissiveLoading
+            && !listing.permissiveStarting && !listing.permissiveRunning);
+
+        // The list is checked entry by entry: exactly a name and a known section.
+        const many = [];
+        for (let i = 0; i <= %(max_domains)d; i++) many.push({name: "d" + i + "_t", kind: "custom"});
+        const edge = [{name: "a".repeat(128), kind: "builtin"}, {name: "x.y-z_1", kind: "custom"}];
+        const invalid = [null, undefined, "x", 5, {}, [null], ["x"], [[]], [5],
+                         [{name: "a_t"}], [{kind: "builtin"}], [{name: "a_t", kind: "builtin", extra: 1}],
+                         [{name: "a_t", kind: "other"}], [{name: "a_t", kind: null}],
+                         [{name: "1a_t", kind: "builtin"}], [{name: "a t", kind: "custom"}],
+                         [{name: "a_t;rm", kind: "custom"}], [{name: 5, kind: "custom"}],
+                         [{name: "", kind: "custom"}], [{name: "a".repeat(129), kind: "custom"}],
+                         [{name: "<b>x</b>", kind: "builtin"}], [{name: "a_t", kind: "builtin"}, "x"], many];
+        let validOk = same(listing.validPermissiveDomains(good), good)
+            && same(listing.validPermissiveDomains([]), [])
+            && same(listing.validPermissiveDomains(edge), edge)
+            && same(listing.validPermissiveDomains(many.slice(0, %(max_domains)d)),
+                 many.slice(0, %(max_domains)d));
+        for (const entry of invalid)
+            validOk = validOk && listing.validPermissiveDomains(entry) === null;
+        check("pd_validation", validOk);
+
+        // A good answer: the list, how many, and the command that was run.
+        answer(listing, goodText);
+        const expected = good.map(d => I18n.t("selinux.permissive_domain",
+            {name: d.name, kind: I18n.t("selinux.permissive_kind_" + d.kind)})).sort();
+        check("pd_good", listing.permissiveStatus === "ok" && same(listing.permissiveDomains, good)
+            && listing.permissiveMessageKey === "" && !listing.permissiveLoading
+            && statusText(listingView) === I18n.t("selinux.permissive_warning", {count: 2})
+            && same(rows(listingView).map(r => r.text).sort(), expected)
+            && shown(listingView, "selinuxPermissiveCommand")
+            && named(listingView, "selinuxPermissiveCommand").text === cmd);
+        // The most the helper may answer does not create one row each: the list has its own maximum
+        // height and scrolls, and the last domain is still reachable.
+        const big = many.slice(0, %(max_domains)d);
+        answer(listing, listAnswer(big, cmd));
+        const bigList = named(listingView, "selinuxPermissiveDomains");
+        check("pd_big_list", listing.permissiveStatus === "ok" && bigList !== null && bigList.clip
+            && bigList.count === big.length && rows(listingView).length < big.length
+            && bigList.contentHeight > bigList.height);
+        bigList.positionViewAtEnd();
+        const lastText = I18n.t("selinux.permissive_domain",
+            {name: big[big.length - 1].name, kind: I18n.t("selinux.permissive_kind_" + big[big.length - 1].kind)});
+        check("pd_big_list_end", rows(listingView).some(r => r.text === lastText));
+        // Only a good and empty answer says that none is permissive.
+        answer(listing, listAnswer([], cmd));
+        check("pd_none", listing.permissiveStatus === "ok" && listing.permissiveDomains.length === 0
+            && statusText(listingView) === I18n.t("selinux.permissive_none") && rows(listingView).length === 0);
+        // An answer that arrives when no read is waiting for it changes nothing.
+        listing.permissiveLoading = false;
+        listing.completePermissive(0, 0, goodText);
+        check("pd_late", listing.permissiveStatus === "ok" && listing.permissiveDomains.length === 0);
+
+        // Whatever else comes back is an error, and no error is "none": each one follows a good list
+        // that must not stay on screen.
+        const other = "/usr/bin/pkexec /usr/sbin/semanage permissive -a evil_t";
+        const bad = [
+            ["pd_other_command", listAnswer(good, other), 0, 0],
+            ["pd_chained_command", listAnswer(good, cmd + "; reboot"), 0, 0],
+            ["pd_no_command", listAnswer(good, undefined), 0, 0],
+            ["pd_empty_command", listAnswer(good, ""), 0, 0],
+            ["pd_bad_list", listAnswer([{name: "x_t", kind: "other"}], cmd), 0, 0],
+            ["pd_html_name", listAnswer([{name: "<b>x</b>", kind: "builtin"}], cmd), 0, 0],
+            ["pd_list_text", listAnswer("none", cmd), 0, 0],
+            ["pd_no_list", JSON.stringify({ok: true, messageKey: "", command: cmd}), 0, 0],
+            ["pd_key_with_ok", JSON.stringify({ok: true, messageKey: "selinux.timeout", command: cmd,
+                                               domains: good}), 0, 0],
+            ["pd_no_ok", JSON.stringify({messageKey: "", command: cmd, domains: good}), 0, 0],
+            ["pd_ok_text", JSON.stringify({ok: "true", messageKey: "", command: cmd, domains: good}), 0, 0],
+            ["pd_exit_code", goodText, 3, 0],
+            ["pd_exit_status", goodText, 0, 1],
+            ["pd_garbage", "not json", 0, 0],
+            ["pd_empty", "", 0, 0],
+            ["pd_array", "[]", 0, 0],
+            ["pd_null", "null", 0, 0],
+            ["pd_oversized", "x".repeat(262145), 0, 0],
+            ["pd_oversized_good", goodText + " ".repeat(262145), 0, 0],
+            ["pd_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0, 0],
+            ["pd_failed_no_key", JSON.stringify({ok: false}), 0, 0],
+        ];
+        for (const [name, text, code, exitStatus] of bad) {
+            answer(listing, goodText);
+            const shownBefore = listing.permissiveStatus === "ok" && rows(listingView).length === 2;
+            answer(listing, text, code, exitStatus);
+            check(name, shownBefore && failedRead(listing, listingView, "selinux.permissive_read_failed"));
+        }
+        // Only the causes the user can act on keep their own text: not root, no way to ask for
+        // authorization, a time limit and a too large output.
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable",
+                           "selinux.timeout", "selinux.output_too_large"]) {
+            answer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pd_failed_key_" + key, failedRead(listing, listingView, key));
+            listing.failPermissive(key);
+            check("pd_fail_direct_kept_" + key, failedRead(listing, listingView, key));
+        }
+        // Any other failure of the helper is the failure of the read, never another text.
+        for (const key of ["selinux.read_failed", "selinux.apply_failed", "selinux.interrupted"]) {
+            answer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pd_read_key_" + key, failedRead(listing, listingView, "selinux.permissive_read_failed")
+                && statusText(listingView) !== I18n.t(key));
+            listing.failPermissive(key);
+            check("pd_fail_direct_" + key, failedRead(listing, listingView, "selinux.permissive_read_failed"));
+        }
+        answer(listing, JSON.stringify({ok: false, messageKey: "selinux.permissive_read_failed"}));
+        check("pd_failed_own_key", failedRead(listing, listingView, "selinux.permissive_read_failed"));
+
+        // What was read is forgotten: no list, no command, no old text.
+        answer(listing, goodText);
+        listing.forgetPermissive();
+        check("pd_forgotten", forgotten(listing, listingView));
+        answer(listing, goodText);
+        answer(listing, "not json");
+        listing.forgetPermissive();
+        check("pd_forgotten_error", forgotten(listing, listingView));
+
+        // The command to confirm is only the one the helper may show: nothing else can be read with it.
+        const previews = [
+            ["pv_other_command", JSON.stringify({ok: true, messageKey: "", command: other}), 0],
+            ["pv_chained", JSON.stringify({ok: true, messageKey: "", command: cmd + "; reboot"}), 0],
+            ["pv_no_pkexec", JSON.stringify({ok: true, messageKey: "", command: "semanage permissive -l"}), 0],
+            ["pv_double_space", JSON.stringify({ok: true, messageKey: "",
+                                                command: "/usr/bin/pkexec /usr/sbin/semanage  permissive -l"}), 0],
+            ["pv_other_directory", JSON.stringify({ok: true, messageKey: "",
+                                                   command: "/tmp/pkexec /usr/sbin/semanage permissive -l"}), 0],
+            ["pv_other_program", JSON.stringify({ok: true, messageKey: "",
+                                                 command: "/usr/bin/pkexec /usr/sbin/setenforce 0"}), 0],
+            ["pv_no_command", JSON.stringify({ok: true, messageKey: ""}), 0],
+            ["pv_number", JSON.stringify({ok: true, messageKey: "", command: 5}), 0],
+            ["pv_not_ok", JSON.stringify({messageKey: "", command: cmd}), 0],
+            ["pv_exit_code", JSON.stringify({ok: true, messageKey: "", command: cmd}), 2],
+            ["pv_garbage", "not json", 0],
+            ["pv_empty", "", 0],
+            ["pv_array", "[]", 0],
+            ["pv_oversized", "x".repeat(65537), 0],
+            ["pv_unknown_key", JSON.stringify({ok: false, messageKey: "<b>hostile</b>"}), 0],
+        ];
+        for (const [name, text, code] of previews) {
+            previewAnswer(listing, text, code);
+            check(name, failedPreview(listing, "selinux.permissive_read_failed"));
+        }
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable",
+                           "selinux.timeout", "selinux.output_too_large"]) {
+            previewAnswer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pv_failed_key_" + key, failedPreview(listing, key));
+            listing.failPermissivePreview(key);
+            check("pv_fail_direct_kept_" + key, failedPreview(listing, key));
+        }
+        // The preview of a read changes nothing either: any other failure of the helper is the failure
+        // of the read, never another text.
+        for (const key of ["selinux.read_failed", "selinux.apply_failed", "selinux.interrupted"]) {
+            previewAnswer(listing, JSON.stringify({ok: false, messageKey: key}));
+            check("pv_read_key_" + key, failedPreview(listing, "selinux.permissive_read_failed"));
+            listing.failPermissivePreview(key);
+            check("pv_fail_direct_" + key, failedPreview(listing, "selinux.permissive_read_failed"));
+        }
+        previewAnswer(listing, JSON.stringify({ok: true, messageKey: "", command: cmd}));
+        check("pv_good", listing.permissivePreviewReady && listing.permissivePreviewCommand === cmd
+            && !listing.permissivePreviewFailed
+            && same(listing.permissivePreviewSteps, [{type: "argv", command: cmd, copyable: true}]));
+        listing.clearPermissivePreview();
+        check("pv_cleared", !listing.permissivePreviewReady && listing.permissivePreviewSteps.length === 0);
+
+        // The button, the previewed command and its confirmation; the read then waits for its answer.
+        readBeganMs = Date.now();
+        check("pc_started", startRead(closing, closingView));
+        check("pt_started", startRead(timing, timingView));
+        check("pd_started", startRead(dropping, droppingView));
+
+        // Reloading the page forgets the list: it is not shown again as the current one.
+        okSummary(reloaded);
+        answer(reloaded, goodText);
+        check("pr_shown", reloaded.permissiveStatus === "ok" && rows(reloadedView).length === 2);
+        const reload = named(reloadedView, "selinuxReload");
+        check("pr_can_reload", reload.interactive);
+        reload.clicked();
+        check("pr_reload", reloaded.loading && forgotten(reloaded, reloadedView));
+
+        // Whoever else forgets the domains (the window reading the summary again) also closes the
+        // confirmation of their read: it is not left open over a preview that no longer exists.
+        okSummary(listing);
+        named(listingView, "selinuxPermissiveLoad").clicked();
+        const openCard = named(listingView, "selinuxPermissiveConfirmation");
+        const armedOutside = listingView.readConfirming && listing.permissivePreviewLoading && openCard.visible;
+        listing.forgetPermissive();
+        check("pf_outside_forget", armedOutside && !listingView.readConfirming && !openCard.visible
+            && forgotten(listing, listingView));
+
+        // The return to enforcing reads the summary again when its confirmation closes: the list read
+        // before is forgotten first, as with Actualizar, so it never sits next to the new summary.
+        okSummary(enforcing);
+        answer(enforcing, goodText);
+        const listedBefore = enforcing.permissiveStatus === "ok" && rows(enforcingView).length === 2;
+        enforcing.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        enforcing.afterAction();
+        check("pa_after_enforcing", listedBefore && enforcing.loading && forgotten(enforcing, enforcingView));
+
+        // Asking for the summary is what forgets the list, whoever asks: even a request that has to wait for
+        // the read in progress (it is refused) leaves no list of an earlier moment.
+        answer(enforcing, goodText);
+        const listedAgain = enforcing.permissiveStatus === "ok" && rows(enforcingView).length === 2;
+        const accepted = enforcing.refresh();
+        check("pa_refresh_forgets", listedAgain && !accepted && enforcing.loading
+            && forgotten(enforcing, enforcingView));
+
+        // The read asks for its own authorization: while it waits, nothing else that asks for one (the return
+        // to Enforcing) or that ends the read (reading the summary again) starts, and the other way round.
+        guarded.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive", policy: "targeted",
+                                                  configMode: "permissive", messageKey: ""}));
+        const returnButton = named(guardedView, "selinuxReturnEnforcing");
+        const guardReload = named(guardedView, "selinuxReload");
+        check("pg_idle", shown(guardedView, "selinuxReturnEnforcing") && returnButton.interactive
+            && guardReload.interactive && !guardedView.permissiveBusy);
+        guarded.permissiveCommand = root.listCommand;
+        guarded.permissiveLoading = true;
+        check("pg_busy", guardedView.permissiveBusy && !returnButton.interactive && !guardReload.interactive);
+        returnButton.clicked();
+        guardedView.armEnforcing();
+        check("pg_no_arm", !guardedView.confirming && !guarded.actionPreviewLoading);
+        guardReload.clicked();
+        guardedView.reload();
+        check("pg_no_reload", !guarded.loading && guarded.permissiveLoading
+            && guarded.permissiveCommand === root.listCommand);
+        // A confirmation that was already open cannot start the change either.
+        guardedView.confirming = true;
+        guardedView.confirmEnforcing();
+        check("pg_no_confirm", guardedView.confirming && !guarded.actionApplying);
+        guardedView.confirming = false;
+        guarded.permissiveLoading = false;
+        check("pg_free", !guardedView.permissiveBusy && returnButton.interactive && guardReload.interactive);
+        // And no read starts, or is even previewed, while the change runs.
+        guarded.actionApplying = true;
+        guardedView.armPermissive();
+        check("pg_no_preview", !guardedView.readConfirming && !guarded.permissivePreviewLoading
+            && guarded.requestPermissivePreview() === false && !guarded.permissivePreviewLoading);
+        guarded.permissivePreviewCommand = root.listCommand;
+        check("pg_no_read", guarded.loadPermissive() === false && !guarded.permissiveLoading
+            && !guarded.permissiveStarting);
+        guarded.clearPermissivePreview();
+        guarded.actionApplying = false;
+
+        // The other pages of the window ask for authorization too (contexts, ports and the fixes of the
+        // alerts, the firewall): while they apply a change, whether the window was closed and shown again
+        // or not, the window tells the summary, and neither the read nor the return to Enforcing starts.
+        const loadButton = named(guardedView, "selinuxPermissiveLoad");
+        check("pw_idle", !guardedView.windowWorking && loadButton.interactive && returnButton.interactive);
+        guardedView.windowWorking = true;
+        check("pw_buttons", !loadButton.interactive && !returnButton.interactive && !guardedView.permissiveBusy);
+        loadButton.clicked();
+        returnButton.clicked();
+        guardedView.armPermissive();
+        guardedView.armEnforcing();
+        check("pw_no_arm", !guardedView.readConfirming && !guardedView.confirming
+            && !guarded.permissivePreviewLoading && !guarded.actionPreviewLoading);
+        // Reading the summary again is not an authorization: the page still reloads.
+        check("pw_reload", guardReload.interactive && guardedView.canReload);
+        // A confirmation that was open when the other change started cannot start its own either.
+        guardedView.confirming = true;
+        guardedView.confirmEnforcing();
+        check("pw_no_enforcing", guardedView.confirming && !guarded.actionApplying);
+        guardedView.confirming = false;
+        guardedView.readConfirming = true;
+        guarded.permissivePreviewCommand = root.listCommand;
+        guardedView.confirmRead();
+        check("pw_no_read", guardedView.readConfirming && !guarded.permissiveLoading && !guarded.permissiveStarting
+            && !named(guardedView, "selinuxPermissiveConfirmation").canConfirm);
+        guardedView.readConfirming = false;
+        guarded.clearPermissivePreview();
+        guardedView.windowWorking = false;
+        check("pw_free", loadButton.interactive && returnButton.interactive);
+
+        // The service of this page is itself busy with something that is not the return to Enforcing (a
+        // boolean or a fix of the alerts applying, or their terminal): the window may have been closed and
+        // shown again on this page, and the buttons that wait must say why, once (#150).
+        const waitNotices = () => findAll(guardedView,
+            i => i.visible && i.text === I18n.t("security.authorization_wait"), []).length;
+        check("po_idle", !guardedView.busy && !guardedView.otherOperation && waitNotices() === 0
+            && !shown(guardedView, "securityAuthorizationNotice"));
+        guarded.applying = true;
+        check("po_boolean", guardedView.busy && !guardedView.changedMode && !loadButton.interactive
+            && !returnButton.interactive && waitNotices() === 1
+            && shown(guardedView, "securityAuthorizationNotice"));
+        // Another service of the window at the same time: still one notice, never two equal ones.
+        guardedView.windowWorking = true;
+        check("po_both", waitNotices() === 1);
+        guardedView.windowWorking = false;
+        // The return to Enforcing itself says that it applies, in its own line: no second text for it.
+        guarded.applying = false;
+        guarded.lastAction = {action: "set-enforcing", fields: {operation: "enforcing"}, revert: null};
+        guarded.actionApplying = true;
+        check("po_own_change", guardedView.changedMode && guardedView.busy && !guardedView.otherOperation
+            && waitNotices() === 0 && !loadButton.interactive && !returnButton.interactive
+            && named(guardedView, "selinuxEnforcingResult").visible
+            && named(guardedView, "selinuxEnforcingResult").text === I18n.t("selinux.enforcing_applying"));
+        guarded.actionApplying = false;
+        // An old result of the return to Enforcing next to a change of another page that applies: that
+        // result says nothing about the change that runs, so the notice is there.
+        guarded.applying = true;
+        check("po_stale_result", guardedView.changedMode && guardedView.otherOperation && waitNotices() === 1
+            && !loadButton.interactive);
+        guarded.applying = false;
+        guarded.lastAction = null;
+        check("po_free", !guardedView.busy && waitNotices() === 0 && loadButton.interactive
+            && returnButton.interactive);
+
+        // The read holds the authorization too: the fixes of the alerts wait for it (the contexts page and
+        // the firewall page are held back by their own views, tested with them).
+        idleView.permissiveBusy = true;
+        check("pw_alerts_wait", idleView.busy);
+        idleView.permissiveBusy = false;
+        check("pw_alerts_free", !idleView.busy);
+    }
+
+    // What needs the real processes to start, to be stopped and to end (the helper sleeps).
+    property int stage: 1
+    property int ticks: 0
+    property double readBeganMs: 0
+
+    function advance() {
+        if (stage === 1 && closing.permissiveRunning && !closing.permissiveStarting
+                && dropping.permissiveRunning && !dropping.permissiveStarting) {
+            // The window closes while the read runs: its answer and preview go, and so does the wait for
+            // its answer; the process is not killed (its prompt of Polkit would stay open) and the
+            // service stays busy until the helper has ended by itself.
+            closing.forgetPermissive();
+            dropping.forgetPermissive();
+            check("pc_forgotten", forgotten(closing, closingView, "selinux.permissive_finishing"));
+            check("pd_forgotten", forgotten(dropping, droppingView, "selinux.permissive_finishing"));
+            check("pc_dropped_not_killed", closing.permissiveDiscarded && closing.permissiveRunning
+                && !closing.permissiveLoading && !closing.permissiveStarting);
+            // And opens again at once, before the process of the dropped read has ended: nothing starts,
+            // and the end of the old process is not taken for the new read.
+            check("pc_still_alive", closing.permissiveRunning);
+            check("pc_preview_waits", closing.requestPermissivePreview() === false
+                && !closing.permissivePreviewLoading && !closing.permissivePreviewStarting);
+            closing.permissivePreviewCommand = root.listCommand;
+            check("pc_read_waits", closing.loadPermissive() === false && !closing.permissiveLoading
+                && !closing.permissiveStarting);
+            closing.clearPermissivePreview();
+            // Its authorization prompt may still be open: no change asks for another one meanwhile, not
+            // even one whose preview is on screen, nor a retry in a terminal (the helper would refuse an
+            // unknown boolean anyway).
+            closing.previewResult = {name: "swayshell_test_unknown", value: "on", scope: "session", command: ""};
+            check("pc_preview_ready", closing.previewReady && !closing.permissiveLoading);
+            check("pc_change_waits", closing.applyBoolean("swayshell_test_unknown", "on", "session") === false
+                && !closing.applying && !closing.applyStarting);
+            closing.lastRequest = {name: "swayshell_test_unknown", value: "on", scope: "session"};
+            closing.applyMessageKey = "selinux.apply_failed";
+            check("pc_retry_waits", !closing.canRetryInTerminal
+                && closing.retryInTerminal("swayshell_test_unknown", "on", "session") === false
+                && !closing.terminalStarting);
+            closing.applyMessageKey = "";
+            closing.lastRequest = null;
+            closing.previewResult = null;
+            // The button does not look active while the dropped read's process is still alive.
+            check("pc_button_inactive", closingView.permissiveRunning
+                && !named(closingView, "selinuxPermissiveLoad").interactive);
+            named(closingView, "selinuxPermissiveLoad").clicked();
+            check("pc_button_waits", !closingView.readConfirming && !closing.permissivePreviewLoading);
+            // And the text says why the button waits (an earlier read is still ending), not "not read". The
+            // summary itself can be read again meanwhile (that opens no prompt: only a read in flight, that
+            // the window waits for, locks it), and a confirmation left open cannot start the read.
+            check("pc_text_finishing", closingView.permissiveRunning && !closingView.permissiveReading
+                && named(closingView, "selinuxPermissiveStatus").text === I18n.t("selinux.permissive_finishing")
+                && closingView.canReload === (!closing.loading && !closing.running));
+            closingView.readConfirming = true;
+            check("pc_read_card_waits", !named(closingView, "selinuxPermissiveConfirmation").canConfirm);
+            closingView.readConfirming = false;
+            stage = 2;
+        } else if (stage === 2 && !closing.permissiveRunning) {
+            // The helper slept 0.8 s and then answered with a list: it ended by itself (a kill would have
+            // ended it at once), and its answer was not taken.
+            check("pc_ended_by_itself", Date.now() - readBeganMs >= 700);
+            check("pc_button_active", !closingView.permissiveRunning
+                && named(closingView, "selinuxPermissiveLoad").interactive && !closing.permissiveDiscarded);
+            check("pc_old_end_ignored", forgotten(closing, closingView));
+            check("pc_again", closing.requestPermissivePreview() === true && closing.permissivePreviewLoading);
+            closing.clearPermissivePreview();
+            stage = 3;
+        } else if (stage === 3 && timing.permissiveStatus === "error") {
+            // The time limit ends the read: an error with its own text, never an empty list.
+            check("pt_timeout", failedRead(timing, timingView, "selinux.timeout")
+                && !timing.permissiveStarting);
+            stage = 4;
+        } else if (stage === 4 && !timing.permissiveRunning) {
+            check("pt_stays_error", failedRead(timing, timingView, "selinux.timeout"));
+            stage = 5;
+        } else if (stage === 5 && !dropping.permissiveRunning) {
+            // A dropped read whose helper hangs is killed at the time limit (not before), and says nothing:
+            // no error for a read nobody waits for. The service is free again.
+            check("pd_killed_at_the_limit", Date.now() - readBeganMs >= 500);
+            check("pd_silent", forgotten(dropping, droppingView) && !dropping.permissiveDiscarded
+                && !dropping.permissiveStarting && named(droppingView, "selinuxPermissiveLoad").interactive);
+            stage = 9;
+        }
+    }
+
+    function tick() {
+        ticks++;
+        try {
+            advance();
+        } catch (error) {
+            check("advance " + stage + " " + error, false);
+            stage = 9;
+        }
+        if (stage !== 9 && ticks > 160)
+            check("permissive_stage_" + stage, false);
+        if (stage === 9 || ticks > 160) {
+            ticker.stop();
+            finish();
+        }
+    }
+
+    Timer { id: ticker; interval: 25; repeat: true; onTriggered: root.tick() }
+
     function run() {
         for (const step of [nothingAtOpen, reading, missingAndError, list, cardFocus, fixing, undoing,
-                            retrying, portsAndMode, returning]) {
+                            retrying, portsAndMode, returning, permissiveDomains]) {
             try {
                 step();
             } catch (error) {
                 check(step.name + " " + error, false);
             }
         }
-        for (const service of [idle, sel, undo, again, ports, mode, permissive, enforcing]) {
+        ticker.start();
+    }
+
+    function finish() {
+        for (const service of [idle, sel, undo, again, ports, mode, permissive, enforcing, listing, closing,
+                               timing, dropping, reloaded]) {
             service.stopAlerts();
             service.stopAction();
             service.stopApply();
@@ -4178,6 +5384,9 @@ ShellRoot {
             service.stopProcess();
             service.clearPreview();
             service.clearActionPreview();
+            service.forgetPermissive();
+            // Forgetting leaves a running read alone: the test ends it.
+            service.stopPermissive();
         }
         ctx.clearPreview();
         const bad = Object.keys(results).filter(key => !results[key]);
@@ -5787,18 +6996,31 @@ class SelinuxQmlTests(QuickshellCase):
         def build(base):
             script = base / "sleeping_helper.py"
             script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            # Ends by itself with a valid list: what a read dropped by the closing window may still say.
+            brief = base / "brief_helper.py"
+            brief.write_text("import json, time\ntime.sleep(0.8)\nprint(json.dumps({\n"
+                             f'    "ok": True, "messageKey": "", "command": {PERMISSIVE_COMMAND!r},\n'
+                             '    "domains": [{"name": "late_t", "kind": "builtin"}]}))\n',
+                             encoding="utf-8")
             return ALERTS_VIEW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
-                "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND, "install": INSTALL_ALERTS,
-                "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND, "hostile": HOSTILE,
+                "brief": json.dumps(str(brief)), "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND,
+                "permissive": PERMISSIVE_COMMAND, "max_domains": selinux_lib.MAX_PERMISSIVE_DOMAINS,
+                "install": INSTALL_ALERTS, "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND,
+                "hostile": HOSTILE,
             }
 
-        # The clipboard of the test keeps what was copied instead of the one of the session.
+        # The clipboard of the test keeps what was copied instead of the one of the session. Nothing here
+        # may open a terminal on the real machine even if a guard is broken (the retry of a boolean and of
+        # a context goes through systemd-run, and the helper of the test only sleeps: it never reaches
+        # pkexec), so both terminals are swapped for /usr/bin/true.
+        no_terminal = ('terminal.command = ["/usr/bin/systemd-run", "--user"',
+                       'terminal.command = ["/usr/bin/true", "--user"')
         recorded = {"Clipboard.qml": [
             ("    function copy(text: string): void {\n        Quickshell.clipboardText = text;",
-             "    property var copied: []\n    function copy(text: string): void {\n"
-             "        copied = copied.concat([text]);"),
-        ]}
+             ("    property var copied: []\n    function copy(text: string): void {\n"
+              "        copied = copied.concat([text]);")),
+        ], "SelinuxService.qml": [no_terminal], "SelinuxContextsService.qml": [no_terminal]}
         self.run_qml(build, "ALERTS_VIEW_QML_OK", patches=recorded)
 
     def test_alerts_page_keeps_its_result_and_focus_and_runs_the_package_terminal_safely(self):
@@ -5808,15 +7030,15 @@ class SelinuxQmlTests(QuickshellCase):
             # Ends as the prompt of the terminal does when the installation is cancelled.
             cancelled = base / "cancelled.sh"
             prompt = runpy.run_path(str(CORE / "terminal_prompt.py"))
-            cancelled.write_text("#!/bin/sh\nexit %d\n" % prompt["CANCELLED"], encoding="utf-8")
+            cancelled.write_text(f"#!/bin/sh\nexit {prompt['CANCELLED']}\n", encoding="utf-8")
             cancelled.chmod(0o700)
             # And as it does when the installation itself is stopped.
             interrupted = base / "interrupted.sh"
-            interrupted.write_text("#!/bin/sh\nexit %d\n" % prompt["INTERRUPTED"], encoding="utf-8")
+            interrupted.write_text(f"#!/bin/sh\nexit {prompt['INTERRUPTED']}\n", encoding="utf-8")
             interrupted.chmod(0o700)
             # And as foot does when it had to kill that program.
             killed = base / "killed.sh"
-            killed.write_text("#!/bin/sh\nexit %d\n" % prompt["KILLED"], encoding="utf-8")
+            killed.write_text(f"#!/bin/sh\nexit {prompt['KILLED']}\n", encoding="utf-8")
             killed.chmod(0o700)
             return ALERTS_FOLLOW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
@@ -5846,17 +7068,17 @@ class SelinuxQmlTests(QuickshellCase):
             "FirewallService.qml": [
                 ("readonly property string helper:", "property string helper:"),
                 unkillable("function previewStop(): void {\n        if (previewProcess.running", "previewProcess"),
-                ("if (!action || !active", 'if (action && action.kind === "test")\n            return ["test"];\n'
-                 "        if (!action || !active"),
+                ("if (!action || !active", ('if (action && action.kind === "test")\n            return ["test"];\n'
+                                            "        if (!action || !active")),
                 ("interval: 10000", "interval: 1500"),
             ],
             "SpeedTest.qml": [
                 ("    function stopProcess(proc) {\n        if (!proc || !proc.running)",
-                 "    property bool testUnkillable: false\n"
-                 "    function testProcesses() { return [mainProbe]; }\n"
-                 "    function testProbe(command) { mainProbe.command = command; mainProbe.running = true; }\n"
-                 "    function testKill() { stopProcess(mainProbe); }\n"
-                 "    function stopProcess(proc) {\n        if (!proc || !proc.running || testUnkillable)"),
+                 ("    property bool testUnkillable: false\n"
+                  "    function testProcesses() { return [mainProbe]; }\n"
+                  "    function testProbe(command) { mainProbe.command = command; mainProbe.running = true; }\n"
+                  "    function testKill() { stopProcess(mainProbe); }\n"
+                  "    function stopProcess(proc) {\n        if (!proc || !proc.running || testUnkillable)")),
             ],
         }
         self.run_qml(build, "STUCK_QML_OK", patches=patches)
@@ -6028,8 +7250,8 @@ class SelinuxQmlTests(QuickshellCase):
             # Every command of the firewall goes through run(): the counter proves that a link that
             # only prefills a form never reaches it.
             ("    function run(args: var, privileged: bool): bool {\n        if (busy || process.running)",
-             "    property int runCalls: 0\n    function run(args: var, privileged: bool): bool {\n"
-             "        runCalls++;\n        if (busy || process.running)"),
+             ("    property int runCalls: 0\n    function run(args: var, privileged: bool): bool {\n"
+              "        runCalls++;\n        if (busy || process.running)")),
         ]}
         self.run_qml(BODY_QML, "BODY_QML_OK", patches=stub)
 
@@ -6146,7 +7368,9 @@ ShellRoot {
     property var steps: [
         () => {
             svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "deny",
-                outgoing: "allow", canMutate: true, rulesLoaded: true, rules: [22, 80, 443, 8080].map(port => (
+                // Not port 22: removing the way in through ssh asks for an acknowledgement first, which is not
+                // what this test is about.
+                outgoing: "allow", canMutate: true, rulesLoaded: true, rules: [2222, 80, 443, 8080].map(port => (
                     {id: "ufw:" + port, kind: "port", target: port + "/tcp", protocol: "tcp", action: "allow",
                         direction: "in", from: "Anywhere", families: "IPv4", removable: true}))});
             view.advancedOpen = true;
@@ -6303,6 +7527,8 @@ ShellRoot {
     FirewallService {
         id: svc
         property var calls: []
+        // The target of each zone as firewalld reports it; {} is a reading that could not tell.
+        property var targets: ({home: "default", public: "default", work: "default", trusted: "ACCEPT"})
         function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
         function previewStart() {
             previewStarting = false;
@@ -6313,7 +7539,7 @@ ShellRoot {
         function answer(zoneNames, zoneOfWifi) {
             busy = false;
             applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
-                zones: zoneNames, ruleZones: ["public"], canMutate: true, canSetZone: true,
+                zones: zoneNames, zoneTargets: targets, ruleZones: ["public"], canMutate: true, canSetZone: true,
                 canSavePermanent: true, rulesLoaded: true, rules: [], interfaces: [
                     {name: "enp1s0", zone: "public", assigned: true},
                     {name: "wlp2s0", zone: zoneOfWifi, assigned: zoneOfWifi !== "public"}]});
@@ -6406,7 +7632,15 @@ ShellRoot {
         // Conflicting bindings leave the zone undetermined, and the window says so.
         () => svc.answer(zoneNames.slice(), ""),
         () => {},
-        () => { seen.push("unknown=" + stateIs("firewall.interface_unknown", "wlp2s0", "")); }
+        () => { seen.push("unknown=" + stateIs("firewall.interface_unknown", "wlp2s0", "")); },
+        // A reading without the target of the zones (the user cannot read /etc/firewalld): none of them can be
+        // chosen, because any may accept everything (#467). The window lists them and arms nothing.
+        () => { svc.targets = ({}); svc.answer(zoneNames.slice(), "public"); },
+        () => assign("home"),
+        () => { seen.push("noTarget=" + !view.confirming + ","
+            + (view.unknownTargetNotice === I18n.t("firewall.warn_unknown_zone", {zone: "home, public, work"}))
+            + "," + !named("firewallInterfaceZone_home").interactive); },
+        () => {}
     ]
     property int step: 0
 
@@ -6429,7 +7663,7 @@ ShellRoot {
      "permanent=set-interface wlp2s0 home --permanent | "
      "confirmed=firewallInterfaceZone_home,set-interface wlp2s0 home --permanent | "
      "refreshed=firewallInterfaceZone_home,true | again=true | kept=firewallInterfaceZone_home | "
-     "rebuilt=firewallReload | unknown=true")
+     "rebuilt=firewallReload | unknown=true | noTarget=true,true,true")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la zona trusted")
     def test_the_trusted_zone_needs_a_warning_and_an_explicit_acknowledgement(self):
@@ -6444,6 +7678,8 @@ ShellRoot {
     FirewallService {
         id: svc
         property var calls: []
+        // The target of each zone as firewalld reports it; {} is a reading that could not tell.
+        property var targets: ({home: "default", public: "default", work: "default", trusted: "ACCEPT"})
         function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
         function previewStart() {
             previewStarting = false;
@@ -6454,7 +7690,7 @@ ShellRoot {
         function answer(zoneNames, zoneOfWifi) {
             busy = false;
             applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
-                zones: zoneNames, ruleZones: ["public"], canMutate: true, canSetZone: true,
+                zones: zoneNames, zoneTargets: targets, ruleZones: ["public"], canMutate: true, canSetZone: true,
                 canSavePermanent: true, rulesLoaded: true, rules: [], interfaces: [
                     {name: "enp1s0", zone: "public", assigned: true},
                     {name: "wlp2s0", zone: zoneOfWifi, assigned: zoneOfWifi !== "public"}]});
@@ -6510,37 +7746,34 @@ ShellRoot {
             + (view.confirmationText === I18n.t("firewall.confirm_interface", {name: "wlp2s0", zone: "home"}))); },
         () => answerButton("common.cancel"),
         () => {},
-        // The trusted zone accepts everything: the danger is in the question and Confirm waits.
+        // The trusted zone accepts everything: it is not offered (#467) and nothing arms it.
+        () => { seen.push("hidden=" + !named("firewallInterfaceZone_trusted").visible + ","
+            + named("firewallInterfaceZone_home").visible + "," + named("firewallInterfaceZone_public").visible
+            + "," + !named("firewallInterfaceZone_trusted").interactive); },
         () => assign("trusted"),
-        () => { seen.push("warned=" + (view.confirmationText
-            === I18n.t("firewall.confirm_interface", {name: "wlp2s0", zone: "trusted"}) + " "
-            + I18n.t("firewall.warn_trusted_interface", {name: "wlp2s0"})) + "," + ack().visible
-            + "," + ack().checked + "," + view.canConfirmPending); },
-        () => answerButton("common.confirm"),
-        () => {},
-        () => { seen.push("blocked=" + view.confirming + "," + svc.calls.length); },
-        () => press(ack()),
-        // Changing the duration keeps the acknowledgement: it is for this interface and zone.
-        () => permanent(),
-        () => { seen.push("acknowledged=" + ack().checked + "," + view.canConfirmPending + ","
-            + svc.previewArgs.join(" ")); },
-        () => answerButton("common.confirm"),
-        () => {},
-        () => { seen.push("confirmed=" + view.confirming + "," + svc.calls.map(args => args.join(" ")).join(";")); },
-        // The default zone has its own warning.
+        () => { seen.push("refused=" + !view.confirming + "," + svc.calls.length); },
+        () => { view.armConfirmation({kind: "interface", name: "wlp2s0", zone: "trusted"}); },
+        () => { seen.push("notArmed=" + !view.confirming + "," + svc.calls.length + ","
+            + (view.riskKey === "")); },
+        () => { view.armConfirmation({kind: "zone", zone: "trusted"}); },
+        () => { seen.push("zoneNotArmed=" + !view.confirming + "," + svc.calls.length); },
+        // Nothing in the window says the zone is open while no interface or default zone uses it.
+        () => { seen.push("quiet=" + (view.openStateWarnings.length === 0) + "," + !named("firewallOpenState").visible); },
+        // One that is already assigned (set outside this window) is shown, with a warning, and cannot be chosen again.
         () => svc.answer(["home", "public", "trusted"], "trusted"),
-        () => { view.armConfirmation({kind: "zone", zone: "trusted"}); },
-        () => { seen.push("zone=" + (view.confirmationText
-            === I18n.t("firewall.confirm_zone", {zone: "trusted"}) + " " + I18n.t("firewall.warn_trusted_zone"))
-            + "," + ack().visible + "," + ack().checked + "," + view.canConfirmPending); },
-        // Cancelling forgets it: the next time asks again.
-        () => press(ack()),
-        () => answerButton("common.cancel"),
         () => {},
-        () => { view.armConfirmation({kind: "zone", zone: "trusted"}); },
-        () => { seen.push("again=" + ack().visible + "," + ack().checked + "," + view.canConfirmPending); },
-        () => answerButton("common.cancel"),
-        () => {}
+        () => { seen.push("current=" + named("firewallInterfaceZone_trusted").visible + ","
+            + named("firewallInterfaceZone_trusted").highlighted + ","
+            + view.openStateWarnings.join("|").includes("wlp2s0") + "," + named("firewallOpenState").visible
+            + "," + (named("firewallOpenState").text === I18n.t("firewall.warn_open_interface_state",
+                {name: "wlp2s0", zone: "trusted"}))); },
+        () => assign("trusted"),
+        () => { seen.push("currentNotArmed=" + !view.confirming + "," + svc.calls.length); },
+        // The default zone says it too.
+        () => { svc.zone = "trusted"; },
+        () => { seen.push("defaultZone=" + (view.openStateWarnings[0]
+            === I18n.t("firewall.warn_open_default_zone", {zone: "trusted"}))); },
+        () => { svc.zone = "public"; }
     ]
     property int step: 0
 
@@ -6558,10 +7791,289 @@ ShellRoot {
         }
     }
 }
-""", "TRUSTED plain=true,true,true | warned=true,true,false,false | blocked=true,0 | "
-     "acknowledged=true,true,set-interface wlp2s0 trusted --permanent | "
-     "confirmed=false,set-interface wlp2s0 trusted --permanent | "
-     "zone=true,true,false,false | again=true,false,false")
+""", "TRUSTED plain=true,true,true | hidden=true,true,true,true | refused=true,0 | notArmed=true,0,true | "
+     "zoneNotArmed=true,0 | quiet=true,true | current=true,true,true,true,true | currentNotArmed=true,0 | "
+     "defaultZone=true")
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los avisos de riesgo del cortafuegos")
+    def test_zones_that_open_or_close_everything_outgoing_blocks_and_ssh_removal_need_an_acknowledgement(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var added: []
+        function addPort(port, protocol, permanent) { added.push(String(port).trim() + "/" + protocol); return true; }
+        function run(args, privileged) { busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function ack() { return find(view, item => item.objectName === "firewallRiskAcknowledge"); }
+    // What the confirmation of this action shows: its risk key, whether the box is there, and whether
+    // Confirm already works (it must not, until the box is ticked).
+    function risk(action) {
+        view.cancelConfirmation();
+        view.armConfirmation(action);
+        return view.riskKey + "," + ack().visible + "," + view.canConfirmPending;
+    }
+
+    property var seen: []
+    property var steps: [
+        () => {
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["public", "work", "drop", "block", "lab", "walled", "trusted"],
+                zoneTargets: {public: "default", work: "default", lab: "ACCEPT", walled: "%%REJECT%%",
+                    drop: "DROP", block: "%%REJECT%%"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                rulesLoaded: true, rules: [], interfaces: [{name: "wlp2s0", zone: "public", assigned: false}]});
+            view.currentTab = 1;
+        },
+        () => {
+            seen.push("work=" + risk({kind: "zone", zone: "work"}));
+            seen.push("lab=" + risk({kind: "zone", zone: "lab"}));
+            seen.push("drop=" + risk({kind: "zone", zone: "drop"}));
+            seen.push("block=" + risk({kind: "zone", zone: "block"}));
+            seen.push("walled=" + risk({kind: "zone", zone: "walled"}));
+            seen.push("ifLab=" + risk({kind: "interface", name: "wlp2s0", zone: "lab"}));
+            seen.push("ifDrop=" + risk({kind: "interface", name: "wlp2s0", zone: "drop"}));
+            seen.push("ifWork=" + risk({kind: "interface", name: "wlp2s0", zone: "work"}));
+            // The target of this zone could not be read: it may accept everything, so it is never armed.
+            seen.push("mystery=" + risk({kind: "zone", zone: "mystery"}));
+            seen.push("ifMystery=" + risk({kind: "interface", name: "wlp2s0", zone: "mystery"}));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "mystery"});
+            seen.push("mysteryText=" + !view.confirming);
+            view.armConfirmation({kind: "interface", name: "wlp2s0", zone: "mystery"});
+            seen.push("ifMysteryText=" + !view.confirming);
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "work"});
+            seen.push("workText=" + (view.confirmationText === I18n.t("firewall.confirm_zone", {zone: "work"})));
+        },
+        () => {
+            view.cancelConfirmation();
+            // A zone whose target accepts everything is never armed (#467): there is nothing to ask.
+            view.armConfirmation({kind: "zone", zone: "lab"});
+            seen.push("labText=" + !view.confirming);
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "drop"});
+            seen.push("dropText=" + (view.confirmationText === I18n.t("firewall.confirm_zone", {zone: "drop"}) + " "
+                + I18n.t("firewall.warn_closed_zone", {zone: "drop"})));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "interface", name: "wlp2s0", zone: "lab"});
+            seen.push("ifLabText=" + !view.confirming);
+        },
+        () => {
+            // A zone armed while its target was known stops being confirmable when a later reading says it
+            // accepts everything, or does not say what it does (the request that runs checks it again).
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "zone", zone: "work"});
+            const before = view.canConfirmPending;
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["public", "work"], zoneTargets: {public: "default", work: "ACCEPT"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                rulesLoaded: true, rules: [], interfaces: []});
+            const accepts = view.canConfirmPending;
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["public", "work"], zoneTargets: {public: "default"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                rulesLoaded: true, rules: [], interfaces: []});
+            seen.push("flip=" + before + "," + accepts + "," + view.canConfirmPending);
+            view.cancelConfirmation();
+            // Saving the running configuration is not offered while the default zone accepts everything.
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "lab",
+                zones: ["lab", "public"], zoneTargets: {lab: "ACCEPT", public: "default"},
+                ruleZones: ["lab"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                rulesLoaded: true, rules: [], interfaces: []});
+            const open = view.openStateWarnings.length > 0;
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "save-permanent"});
+            const saveOpen = view.canConfirmPending;
+            view.cancelConfirmation();
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["lab", "public"], zoneTargets: {lab: "ACCEPT", public: "default"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                rulesLoaded: true, rules: [], interfaces: []});
+            view.armConfirmation({kind: "save-permanent"});
+            seen.push("saveOpen=" + saveOpen + "," + view.canConfirmPending);
+            if (!open) seen.push("saveOpenWarned=false");
+            view.cancelConfirmation();
+            // A zone with target ACCEPT and a final reject read in execution (nm-shared, libvirt) filters: it is
+            // not told as open and does not stop the save. One active zone that is not verified (lab), or whose
+            // target is not known (mystery), is told by name, and the save waits for them.
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["lab", "public", "shared"], zoneTargets: {lab: "ACCEPT", public: "default", shared: "ACCEPT"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                activeZones: ["public", "shared"], rejectingZones: ["shared"],
+                rulesLoaded: true, rules: [], interfaces: []});
+            view.armConfirmation({kind: "save-permanent"});
+            const sharedOnly = view.openStateWarnings.length + "," + view.canConfirmPending;
+            view.cancelConfirmation();
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["lab", "public", "shared"], zoneTargets: {lab: "ACCEPT", public: "default", shared: "ACCEPT"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                activeZones: ["public", "shared", "lab", "mystery"], rejectingZones: ["shared"],
+                rulesLoaded: true, rules: [], interfaces: []});
+            view.armConfirmation({kind: "save-permanent"});
+            seen.push("shared=" + sharedOnly + "," + view.openStateWarnings.length + ","
+                + (view.openStateWarnings[0] === I18n.t("firewall.warn_open_active_zone", {zone: "lab"})) + ","
+                + (view.openStateWarnings[1] === I18n.t("firewall.warn_unknown_state_zone", {zone: "mystery"})) + ","
+                + view.canConfirmPending);
+            view.cancelConfirmation();
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["public"], zoneTargets: {public: "default"}, ruleZones: ["public"], canMutate: true,
+                canSetZone: true, canSavePermanent: true, activeZones: [], rejectingZones: [],
+                rulesLoaded: true, rules: [], interfaces: []});
+        },
+        () => {
+            seen.push("ssh=" + risk({kind: "toggle", service: "ssh", allowed: false, label: "SSH 22/tcp"}));
+            seen.push("sshOn=" + risk({kind: "toggle", service: "ssh", allowed: true, label: "SSH 22/tcp"}));
+            seen.push("httpsOff=" + risk({kind: "toggle", service: "https", allowed: false, label: "HTTPS"}));
+            seen.push("rmService=" + risk({kind: "remove", rule: {kind: "service", target: "ssh",
+                action: "allow", direction: "in"}}));
+            seen.push("rmPort=" + risk({kind: "remove", rule: {kind: "port", target: "22/tcp (v6)",
+                action: "allow", direction: "in"}}));
+            seen.push("rmOther=" + risk({kind: "remove", rule: {kind: "port", target: "2222/tcp",
+                action: "allow", direction: "in"}}));
+            seen.push("rmDeny=" + risk({kind: "remove", rule: {kind: "port", target: "22/tcp",
+                action: "deny", direction: "in"}}));
+            // A range or a list of ufw that holds 22/tcp, and the rich rules of firewalld that accept ssh.
+            for (const [name, target] of [["rmRange", "20:25/tcp"], ["rmRangeV6", "20:25/tcp (v6)"],
+                    ["rmList", "22,80/tcp"], ["rmBare", "20:25"], ["rmDash", "20-25/tcp"],
+                    ["rmBelow", "20:21/tcp"], ["rmUdp", "20:25/udp"], ["rmNext", "23:25/tcp"]])
+                seen.push(name + "=" + risk({kind: "remove", rule: {kind: "port", target: target,
+                    action: "allow", direction: "in"}}));
+            for (const [name, target] of [
+                    ["rmRichService", 'rule family="ipv4" service name="ssh" accept'],
+                    ["rmRichPort", 'rule port port="22" protocol="tcp" accept'],
+                    ["rmRichRange", 'rule family="ipv6" port port="20-25" protocol="tcp" accept'],
+                    ["rmRichReject", 'rule service name="ssh" reject'],
+                    ["rmRichPrefix", 'rule service name="https" log prefix="accept ssh" drop'],
+                    ["rmRichUdp", 'rule port port="22" protocol="udp" accept'],
+                    ["rmRichSource", 'rule source-port port="22" protocol="tcp" accept'],
+                    ["rmRichOther", 'rule family="ipv4" source address="10.0.0.0/8" accept']])
+                seen.push(name + "=" + risk({kind: "remove", rule: {kind: "rich", target: target,
+                    action: "rule", direction: ""}}));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "remove", rule: {kind: "port", target: "22/tcp",
+                action: "allow", direction: "in"}});
+            seen.push("rmText=" + view.confirmationText.endsWith(I18n.t("firewall.warn_remove_ssh")));
+            // A range of more than 1024 ports (#471) asks for the reinforced confirmation; 1024 or fewer do not.
+            for (const [name, port, proto] of [["wide", "1-65535", "tcp"], ["wideColon", "1:65535", "udp"],
+                    ["wideFrom2", "2-65535", "tcp"], ["wide1025", "1-1025", "tcp"],
+                    ["wideSpaces", " 100-5000 ", "udp"], ["limit", "1-1024", "tcp"],
+                    ["limitHigh", "64512-65535", "tcp"], ["mid", "8000-8100", "tcp"], ["one", "22", "tcp"]])
+                seen.push(name + "=" + risk({kind: "port", port: port, protocol: proto,
+                    label: port.trim() + "/" + proto}));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "port", port: "1-65535", protocol: "tcp", label: "1-65535/tcp"});
+            seen.push("wideText=" + view.confirmationText.endsWith(
+                I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp", count: 65535})));
+            // The warning says how many ports the range opens, and the rule without the spaces typed around it.
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "port", port: " 100-5000 ", protocol: "udp", label: " 100-5000 /udp"});
+            seen.push("wideSpacesText=" + view.confirmationText.endsWith(
+                I18n.t("firewall.warn_wide_port_range", {rule: "100-5000/udp", count: 4901})));
+            view.cancelConfirmation();
+        },
+        // The way the window arms a port: through submitPort, with the text as typed (spaces included).
+        () => {
+            view.portText = " 1-65535 ";
+            view.protocol = "tcp";
+            view.submitPort();
+            seen.push("submit=" + view.riskKey + "," + view.confirming + "," + ack().visible + ","
+                + view.canConfirmPending + "," + view.confirmationText.endsWith(
+                    I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp", count: 65535})));
+            // The action and the question carry the port without the spaces typed around it.
+            seen.push("submitTrim=" + view.pendingConfirmation.port + "," + view.pendingConfirmation.label + ","
+                + view.confirmationText.startsWith(I18n.t("firewall.confirm_open", {rule: "1-65535/tcp"})));
+        },
+        // Without the mark nothing runs, even if Confirm is asked for directly.
+        () => {
+            view.confirmPending();
+            seen.push("noMark=" + svc.added.length + "," + view.confirming);
+        },
+        // With the mark of this very action Confirm works and the range is added once.
+        () => {
+            view.acknowledgedRisk = view.riskKey;
+            seen.push("marked=" + view.riskAcknowledged + "," + view.canConfirmPending);
+            view.confirmPending();
+            seen.push("added=" + svc.added.join(";") + "," + view.confirming);
+        },
+        () => view.cancelConfirmation(),
+        () => {}
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("RISKS " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "RISKS work=,false,true | lab=,false,false | drop=zone:closed:drop,true,false | "
+     "block=zone:closed:block,true,false | walled=zone:closed:walled,true,false | "
+     "ifLab=,false,false | ifDrop=interface:wlp2s0:closed:drop,true,false | "
+     "ifWork=,false,true | mystery=,false,false | ifMystery=,false,false | mysteryText=true | "
+     "ifMysteryText=true | workText=true | labText=true | dropText=true | ifLabText=true | "
+     "flip=true,false,false | saveOpen=false,true | shared=0,true,2,true,true,false | "
+     "ssh=remove:ssh,true,false | sshOn=,false,true | httpsOff=,false,true | "
+     "rmService=remove:ssh,true,false | rmPort=remove:ssh,true,false | rmOther=,false,true | "
+     "rmDeny=,false,true | rmRange=remove:ssh,true,false | rmRangeV6=remove:ssh,true,false | "
+     "rmList=remove:ssh,true,false | rmBare=remove:ssh,true,false | rmDash=remove:ssh,true,false | "
+     "rmBelow=,false,true | rmUdp=,false,true | rmNext=,false,true | "
+     "rmRichService=remove:ssh,true,false | rmRichPort=remove:ssh,true,false | "
+     "rmRichRange=remove:ssh,true,false | rmRichReject=,false,true | rmRichPrefix=,false,true | "
+     "rmRichUdp=,false,true | rmRichSource=,false,true | rmRichOther=,false,true | rmText=true | "
+     "wide=port:wide:1-65535/tcp,true,false | wideColon=port:wide:1:65535/udp,true,false | "
+     "wideFrom2=port:wide:2-65535/tcp,true,false | wide1025=port:wide:1-1025/tcp,true,false | "
+     "wideSpaces=port:wide:100-5000/udp,true,false | limit=,false,true | limitHigh=,false,true | "
+     "mid=,false,true | one=,false,true | wideText=true | wideSpacesText=true | "
+     "submit=port:wide:1-65535/tcp,true,true,false,true | "
+     "submitTrim=1-65535,1-65535/tcp,true | noMark=0,true | marked=true,true | "
+     "added=1-65535/tcp,false")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
     def test_the_acknowledgement_is_reached_and_ticked_with_the_keyboard_and_only_where_asked(self):
@@ -6651,8 +8163,9 @@ ShellRoot {
             view.advancedOpen = true;
             window.requestActivate();
         },
-        // Allowing everything incoming: the box is in the Tab cycle and Space ticks it.
-        () => ask("firewallPolicy_incoming_allow"),
+        // Blocking everything outgoing (allowing everything incoming is no longer offered, #467):
+        // the box is in the Tab cycle and Space ticks it.
+        () => ask("firewallPolicy_outgoing_deny"),
         () => { cancelFocused(); },
         () => { seen.push("start=" + (at() === button("common.cancel").label) + "," + ack().visible); tab(); },
         () => { seen.push("tab1=" + (at() === button("common.confirm").label)); tab(); },
@@ -6680,12 +8193,12 @@ ShellRoot {
         () => {},
         () => { seen.push("confirmed=" + view.confirming + "," + JSON.stringify(svc.calls)); },
         // Up reaches the box from the buttons, Down goes back to them.
-        () => { svc.busy = false; ask("firewallPolicy_incoming_allow"); },
+        () => { svc.busy = false; ask("firewallPolicy_outgoing_deny"); },
         () => { cancelFocused(); events.keyClick(Qt.Key_Up, Qt.NoModifier, 0); },
         () => { seen.push("up=" + at()); events.keyClick(Qt.Key_Down, Qt.NoModifier, 0); },
         () => { seen.push("down=" + (at() === button("common.cancel").label)); events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0); },
         () => { seen.push("escape=" + view.confirming); },
-        // Changes that filter, and every outgoing policy, show no box and keep the two buttons.
+        // Changes that filter, and the outgoing policies that let traffic out, show no box and keep the two buttons.
         () => { svc.busy = false; ask("firewallPolicy_incoming_reject"); },
         () => { seen.push("reject=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
         () => { button("common.cancel").clicked(); },
@@ -6699,6 +8212,10 @@ ShellRoot {
             outgoing: "allow", canMutate: true, rulesLoaded: true, rules: []}); },
         () => { svc.busy = false; ask("firewallPolicy_incoming_deny"); },
         () => { seen.push("inDeny=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending + "," + ring()); },
+        () => { button("common.cancel").clicked(); },
+        // Blocking everything outgoing is a danger too, whether it denies or rejects.
+        () => { svc.busy = false; ask("firewallPolicy_outgoing_reject"); },
+        () => { seen.push("outReject=" + ack().visible + "," + view.riskKey + "," + view.canConfirmPending); },
         () => { button("common.cancel").clicked(); },
         () => {}
     ]
@@ -6720,22 +8237,35 @@ ShellRoot {
 }
 """, "ACKKEYS start=true,true | tab1=true | tab2=firewallRiskAcknowledge | space=true,true,0 | "
      "tab3=true | back1=firewallRiskAcknowledge | untick=false,false | retick=true,true | held=true,true | pressed=false | again=true,true | padOff=false,false | padOn=true,true | retOff=false,false | retOn=true,true,0 | back2=true | "
-     "confirmed=false,[[\"set-policy\",\"incoming\",\"allow\"]] | up=firewallRiskAcknowledge | down=true | "
+     "confirmed=false,[[\"set-policy\",\"outgoing\",\"deny\"]] | up=firewallRiskAcknowledge | down=true | "
      "escape=false | "
      "reject=false,,true,confirm>cancel>confirm>cancel | "
-     "outAllow=false,,true,confirm>cancel>confirm>cancel | outDeny=false,,true | "
-     "inDeny=false,,true,confirm>cancel>confirm>cancel")
+     "outAllow=false,,true,confirm>cancel>confirm>cancel | outDeny=true,policy:outgoing:block,false | "
+     "inDeny=false,,true,confirm>cancel>confirm>cancel | outReject=true,policy:outgoing:block,false")
 
     def test_dangerous_firewall_changes_are_gated_in_the_view(self):
         view = (CORE / "FirewallView.qml").read_text(encoding="utf-8")
-        # Both dangers (incoming "allow" policy, trusted zone) are recognized in one place,
-        # and Confirm cannot work until the acknowledgement of this very action is given.
-        self.assertRegex(view, r'action\.policy === "allow"')
-        self.assertRegex(view, r'action\.zone === "trusted"')
+        # What leaves the computer without incoming filtering (incoming "allow" policy, trusted zone, a zone
+        # whose target is ACCEPT) is never offered nor armed (#467), and it is recognized in one place each.
+        self.assertRegex(view, r'direction === "incoming" && policy === "allow"')
+        self.assertRegex(view, r'zone === "trusted"')
+        self.assertRegex(view, r'toUpperCase\(\) === "ACCEPT"')
+        self.assertRegex(view, r"if \(!readyToMutate \|\| !action \|\| opensEverything\(action\) \|\| hasUnknownTarget\(action\)\)\s+return;")
+        # The state that already is so is shown with a warning.
+        self.assertIn('objectName: "firewallOpenState"', view)
+        # The dangers that still ask: blocking everything outgoing, removing the way in through ssh, and moving
+        # to a zone that drops everything. Confirm cannot work until the acknowledgement of this very action.
+        self.assertRegex(view, r'action\.direction === "outgoing"')
+        self.assertIn("isSshRemoval(action)", view)
+        self.assertRegex(view, r'zone === "drop" \|\| zone === "block"')
         self.assertRegex(view, r"if \(!confirming \|\| !canMutateNow \|\| !riskAcknowledged\)")
         self.assertIn('objectName: "firewallRiskAcknowledge"', view)
-        for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
-                    "firewall.warn_trusted_interface", "firewall.risk_acknowledge"):
+        for key in ("firewall.warn_open_policy", "firewall.warn_open_default_zone",
+                    "firewall.warn_open_interface_state", "firewall.risk_acknowledge",
+                    "firewall.warn_block_outgoing", "firewall.warn_remove_ssh",
+                    "firewall.warn_wide_port_range",
+                    "firewall.warn_closed_zone", "firewall.warn_closed_interface",
+                    "firewall.warn_open_active_zone", "firewall.warn_unknown_state_zone"):
             with self.subTest(key=key):
                 self.assertIn(key, view)
                 for language in ("es", "en"):
@@ -6743,12 +8273,33 @@ ShellRoot {
                     self.assertIn(key, messages)
         for language, word in (("es", "PELIGRO"), ("en", "DANGER")):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
-            for key in ("firewall.warn_allow_incoming", "firewall.warn_trusted_zone",
-                        "firewall.warn_trusted_interface"):
+            for key in ("firewall.warn_open_policy", "firewall.warn_open_default_zone",
+                        "firewall.warn_open_interface_state", "firewall.warn_block_outgoing",
+                        "firewall.warn_remove_ssh", "firewall.warn_closed_zone",
+                        "firewall.warn_closed_interface", "firewall.warn_wide_port_range"):
                 with self.subTest(language=language, key=key):
                     self.assertTrue(messages[key].startswith(word))
-            self.assertIn("{name}", messages["firewall.warn_trusted_interface"])
-            self.assertIn("trusted", messages["firewall.warn_trusted_zone"])
+            self.assertIn("{rule}", messages["firewall.warn_wide_port_range"])
+            self.assertIn("{count}", messages["firewall.warn_wide_port_range"])
+            for key in ("firewall.warn_open_interface_state", "firewall.warn_closed_interface"):
+                self.assertIn("{name}", messages[key])
+                self.assertIn("{zone}", messages[key])
+            for key in ("firewall.warn_open_default_zone", "firewall.warn_closed_zone",
+                        "firewall.warn_open_active_zone", "firewall.warn_unknown_state_zone",
+                        "firewall.save_open_refused", "firewall.save_unknown_refused"):
+                self.assertIn("{zone}", messages[key])
+            self.assertTrue(messages["firewall.warn_open_active_zone"].startswith(word))
+            # The backend refuses what the window does not offer, each with its own message.
+            for key in ("firewall.policy_open_refused", "firewall.zone_open_refused",
+                        "firewall.zone_target_unknown", "firewall.save_open_refused",
+                        "firewall.save_unknown_refused"):
+                self.assertIn(key, messages)
+            self.assertIn("{zone}", messages["firewall.warn_unknown_zone"])
+        # The target is checked again when confirming, and a zone whose target is not known is never armed.
+        self.assertRegex(view, r"opensEverything\(pendingConfirmation\) \|\| hasUnknownTarget\(pendingConfirmation\)")
+        self.assertRegex(view, r'zoneRisk\(action\.zone\) === "unknown"')
+        # Saving writes what runs now: not while the default zone or an interface zone accepts everything.
+        self.assertRegex(view, r"firewall\.canSavePermanent !== false && openStateWarnings\.length === 0")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el aviso de arranque")
     def test_activating_warns_when_the_firewall_does_not_start_at_boot(self):
@@ -7159,7 +8710,7 @@ ShellRoot {
 
     def test_the_service_names_every_uncertain_key_of_the_helper(self):
         service = (CORE / "FirewallService.qml").read_text(encoding="utf-8")
-        declared = re.search(r"readonly property var uncertainKeys: \[(.*?)\]", service, re.S)
+        declared = re.search(r"readonly property var uncertainKeys: \[(.*?)\]", service, re.DOTALL)
         self.assertIsNotNone(declared)
         self.assertEqual(set(re.findall(r'"([^"]+)"', declared.group(1))), set(self.KEYS))
         self.assertIn("uncertainKeys.includes(parsed.messageKey)", service)
@@ -7171,6 +8722,17 @@ ShellRoot {
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
         return (ROOT / relative).read_text(encoding="utf-8")
+
+    def test_the_permissive_list_checks_of_the_service_repeat_the_limits_of_the_helper(self):
+        # The service checks the answer again with its own copy of the limit and of the name pattern:
+        # they must be the ones the helper enforces, or one side would refuse what the other accepts.
+        source = self.read("shell/core/SelinuxService.qml")
+        start = source.index("function validPermissiveDomains(")
+        body = source[start:source.index("\n    }\n", start)]
+        limits = re.findall(r"list\.length > (\d+)\)", body)
+        patterns = re.findall(r"/\^(.+?)\$/\.test\(entry\.name\)", body)
+        self.assertEqual(limits, [str(selinux_lib.MAX_PERMISSIVE_DOMAINS)])
+        self.assertEqual(patterns, [selinux_lib.PERMISSIVE_NAME_RE.pattern])
 
     def test_files_are_registered_and_the_old_window_is_gone(self):
         qmldir = self.read("shell/core/qmldir")
@@ -7237,13 +8799,31 @@ class SecurityWindowSourceTests(unittest.TestCase):
             ("alertsProcess.running = true", "function loadAlerts()", '[interpreter, "-B", helper, "alerts"]'),
             ("actionPreviewProcess.running = true", "function actionPreviewStart()", '"preview-apply-alert-fix"'),
             ("actionProcess.running = true", "function applyActionRequest(", "request.action, ...request.arguments,"),
+            ("permissivePreviewProcess.running = true", "function permissivePreviewStart()",
+             '[interpreter, "-B", helper, "preview-list-permissive"]'),
+            ("permissiveProcess.running = true", "function loadPermissive()",
+             '[interpreter, "-B", helper, "list-permissive"]'),
+            # #465: the read of the booleans with a saved change is one more explicit, previewed and
+            # confirmed read.
+            ("localBooleansPreviewProcess.running = true", "function localBooleansPreviewStart()",
+             '[interpreter, "-B", helper, "preview-list-local-booleans"]'),
+            ("localBooleansProcess.running = true", "function loadLocalBooleans()",
+             '[interpreter, "-B", helper, "list-local-booleans"]'),
         ):
             self.assertEqual(source.count(needle), 1, needle)
             start = source.index(function)
             body = source[start:source.index("\n    }\n", start)]
             self.assertIn(needle, body, function)
             self.assertIn(argv, body, function)
-        self.assertEqual(source.count(".running = true"), 8)
+        self.assertEqual(source.count(".running = true"), 12)
+        # The booleans with a saved change are read only after the previewed command was confirmed.
+        local_function = source[source.index("function loadLocalBooleans()"):]
+        self.assertLess(local_function.index("localBooleansPreviewReady"),
+                        local_function.index("localBooleansProcess.running = true"))
+        # The permissive domains are read only after the previewed command was confirmed.
+        permissive_function = source[source.index("function loadPermissive()"):]
+        self.assertLess(permissive_function.index("permissivePreviewReady"),
+                        permissive_function.index("permissiveProcess.running = true"))
         # The alerts are read only when asked: no function of the service asks by itself.
         self.assertEqual(source.count("loadAlerts("), 1)
         action_function = source[source.index("function applyActionRequest("):]
@@ -7348,8 +8928,12 @@ class SecurityWindowSourceTests(unittest.TestCase):
         for name, condition in (("SelinuxSummaryView.qml", "view.reading && view.loaded"),
                                 ("SelinuxBooleansView.qml", "view.reading && view.all.length > 0")):
             source = self.read("shell/core/" + name)
-            self.assertIn(f"color: {condition} ? Qt.alpha(Theme.surface, Theme.panelAlpha * "
-                          "Theme.disabledControlOpacity) : Theme.surfaceGlass", source, name)
+            # The expression may continue on the next lines (QML lines stay within 120 characters): only the line
+            # breaks and the indentation between its tokens are free; the condition and both colours are exact.
+            expected = (f"color: {condition} ? Qt.alpha(Theme.surface, Theme.panelAlpha * "
+                        "Theme.disabledControlOpacity) : Theme.surfaceGlass")
+            self.assertRegex(source, r"(?<![\w.])" + r"\s+".join(re.escape(token) for token in expected.split())
+                             + r"(?![\w.])", name)
             self.assertNotRegex(source, r"opacity:\s*view\.reading", name)
 
     def test_start_menu_opens_the_selinux_page(self):
@@ -7374,6 +8958,14 @@ class SecurityWindowSourceTests(unittest.TestCase):
                        "cancelConfirmation()", "required property var controller"):
             self.assertIn(needle, body)
         self.assertNotIn("PanelWindow {", body)
+        # The card that confirms the read of the permissive domains lies under the status card: it is brought
+        # into view with the same reveal as the focus (SelinuxQmlTests checks it in a low window), not by
+        # going to the top of the page.
+        handler = body[body.index("onReadConfirmingChanged"):]
+        handler = handler[:handler.index("onConfirmationClosed")]
+        self.assertIn("revealReadLater.restart()", handler)
+        self.assertNotIn("contentY = 0", handler)
+        self.assertIn("revealItem(selinuxView.readConfirmationCard)", body)
         # A page that is not the firewall one never depends on the state of the firewall.
         self.assertIn('page === "firewall"', window)
         self.assertNotRegex(window, r"keyboardFocus:\s*visible\s*&&\s*!overlay\.firewall")
@@ -7395,12 +8987,16 @@ class SecurityWindowSourceTests(unittest.TestCase):
         service = self.read("shell/core/SelinuxService.qml")
         self.assertNotRegex(service, r"\b(setenforce|sudo|execDetached|selinux/config|semanage)\b")
         view = self.read("shell/core/SelinuxSummaryView.qml")
-        # The reload button reads, one button only asks the window to show the booleans page and the
-        # last one arms the return to Enforcing, which the confirmation card starts.
-        self.assertEqual(view.count("IconButton {"), 3)
-        self.assertIn("onClicked: view.selinux.refresh()", view)
+        # The reload button reads, one button only asks the window to show the booleans page, one arms the
+        # return to Enforcing, which the confirmation card starts, and the last one only arms the read of
+        # the permissive domains, which its own confirmation card starts.
+        self.assertEqual(view.count("IconButton {"), 4)
+        self.assertIn("onClicked: view.reload()", view)
+        self.assertEqual(view.count("selinux.refresh()"), 1)
         self.assertIn("onClicked: view.booleansRequested()", view)
+        self.assertIn("onClicked: if (interactive) view.armPermissive()", view)
         self.assertIn("onConfirmed: view.confirmEnforcing()", view)
+        self.assertIn("onConfirmed: view.confirmRead()", view)
         self.assertEqual(view.count("applyEnforcing("), 1)
         self.assertNotRegex(view, r"selinux\.(applyBoolean|requestPreview|loadBooleans|retryInTerminal|applyFix)")
 
@@ -7436,10 +9032,16 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertIn("selinux.previewMatches(", view)
         self.assertIn("steps: view.selinux && view.selinux.previewSteps", view)
         # Keyboard: the confirmation takes the keys like the firewall one, and Esc cancels it.
-        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []", view)
+        # (#465: the read of the booleans with a saved change has its own card, which takes the keys
+        # the same way and is cancelled with Esc too, as in the summary page.)
+        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton]\n"
+                      "        : localReadConfirming ? [localCard.focusedButton] : []", view)
         self.assertIn("Keys.onEscapePressed", view)
-        # No persistence label is invented and the removed filter does not exist.
-        self.assertNotRegex(view, r"semanage|modified|\"Modificados\"")
+        self.assertIn("event.accepted = confirming || localReadConfirming;", view)
+        # No persistence label is invented and no text is written in the view: the group of the booleans
+        # with a saved change (#465) is named by its i18n key and filled by the confirmed read of the
+        # service.
+        self.assertNotRegex(view, r"semanage|\"Modificados\"")
 
     def test_contexts_service_and_view_run_only_what_was_previewed(self):
         service = self.read("shell/core/SelinuxContextsService.qml")
@@ -7652,7 +9254,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
                 self.assertIsNone(banned.search(table[key]), (lang, key))
             self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["es"][key])),
                              set(re.findall(r"\{(\w+)\}", tables["en"][key])), key)
-        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml","SecurityWindowBody.qml", "SelinuxService.qml",
+        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml", "SecurityWindowBody.qml", "SelinuxService.qml",
                      "SelinuxBooleansView.qml", "SelinuxContextsView.qml", "SelinuxContextsService.qml",
                      "SelinuxAlertsView.qml", "SelinuxPackageTerminal.qml"):
             source = self.read("shell/core/" + name)
@@ -7802,8 +9404,13 @@ class SecurityWindowSourceTests(unittest.TestCase):
         bridge = design[design.index("- **Nuevo `shell/core/selinux_cli.py`**"):]
         bridge = bridge[:bridge.index("- **Modificación")]
         for action in ("preview-list-local-ports", "list-local-ports", "preview-list-policy-ports",
-                       "list-policy-ports", "list-file-rules", "check-label"):
+                       "list-policy-ports", "preview-list-permissive", "list-permissive",
+                       "list-file-rules", "check-label"):
             self.assertIn(f"`{action}`", bridge)
+        summary = design[design.index("### 2.1 Pantalla: SELinux"):]
+        summary = " ".join(summary[:summary.index("```text")].split())
+        for text in ("list-permissive", "se olvida", "Dominios permisivos"):
+            self.assertIn(text, summary)
 
     def test_design_line_references_point_at_the_code_they_name(self):
         # #349: the cited ranges of the design document drifted from the code they name.
@@ -7824,34 +9431,45 @@ class SecurityWindowSourceTests(unittest.TestCase):
         backend_unsupported = 'raise FirewallError("firewall.backend_unsupported")'
         # (file, citation) -> (first line starts with, last line starts with, text held by the range)
         expected = {
-            (fw, "42-43"): ("SS_PATHS = ", "JOURNALCTL_PATHS = ", ('"/usr/sbin/ss"', '"/usr/bin/journalctl"')),
-            (fw, "51"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
-            (fw, "401-409"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
-            (fw, "412-416"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
-            (fw, "426-465"): ("def argv_add_port", backend_unsupported,
+            (fw, "42"): ('ENV_PATH = "/usr/bin/env"', None, ()),
+            (fw, "42-45"): ("ENV_PATH = ", "LANGUAGE_ENV = ", ('"LC_ALL=C"', '"LANG=C"', '"LANGUAGE="')),
+            (fw, "47-48"): ("SS_PATHS = ", "JOURNALCTL_PATHS = ", ('"/usr/sbin/ss"', '"/usr/bin/journalctl"')),
+            (fw, "56"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
+            (fw, "527-535"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
+            (fw, "538-542"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
+            (fw, "552-594"): ("def argv_add_port", backend_unsupported,
                               ("def argv_remove_port", "def argv_add_service", '"delete", "allow"', '"allow", spec')),
-            (fw, "478-484"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
+            (fw, "607-613"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
                               ()),
-            (fw, "487-496"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
-            (fw, "499-505"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
+            (fw, "616-625"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
+            (fw, "628-638"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
                               ('"--permanent"',)),
-            (fw, "508-511"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
+            (fw, "641-644"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
                               ()),
-            (fw, "539-569"): ("def wrap_privileged_argv", "]", ("*argv,",)),
-            (fw, "572-588"): ("def _run_privileged", "return result", ("stop_argv",)),
-            (fw, "1321-1336"): ("def read_activity", "return payload",
+            (fw, "672-703"): ("def wrap_privileged_argv", "]", ("*argv,",)),
+            (fw, "672-688"): ("def wrap_privileged_argv", "env_flags.extend(", ("LANGUAGE_ENV",)),
+            (fw, "681"): ("return [ENV_PATH, *LANGUAGE_ENV, *argv]", None, ()),
+            (fw, "706-722"): ("def _run_privileged", "return result", ("stop_argv",)),
+            (fw, "1003-1032"): ("def _firewalld_zone_targets", "return targets", ("known", "_firewalld_zone_file_target(")),
+            (fw, "1538-1553"): ("def read_activity", "return payload",
                                 ("SS_PATHS", "JOURNALCTL_PATHS", "first_executable(paths, exists)")),
-            (fw, "1408-1413"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
+            (fw, "1625-1630"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
                                                                       '"is-active", "ufw.service"')),
-            (fw, "1422-1455"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
+            (fw, "1639-1672"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
                                 ()),
-            (fw, "1769"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
-            (fw, "1993"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
-            (fw, "2025-2029"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
+            (fw, "1992-2014"): ("for zone in zones:", "raise", ('if error.kind in ("denied", "timeout")',
+                                                                  "_SKIP_PERMANENT_READ", "break")),
+            (fw, "2028-2045"): ("def _read_firewalld(", "return result",
+                                ('"inactive"', "_read_firewalld_cmd(", '"unavailable": "firewall.unavailable"')),
+            (fw, "2054"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
+            (fw, "2099-2100"): ('result = _run_privileged(runner, [bins["pkexec"]',
+                                "timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)", ("*argv",)),
+            (fw, "2290"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
+            (fw, "2322-2326"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
                                 ()),
-            (fw, "2209"): ('if action == "set-enabled"', None, ()),
-            (fw, "2277"): ('if action == "set-enabled"', None, ()),
-            (fw, "2336"): ('elif action == "set-enabled"', None, ()),
+            (fw, "2532"): ('if action == "set-enabled"', None, ()),
+            (fw, "2615"): ('if action == "set-enabled"', None, ()),
+            (fw, "2718"): ('elif action == "set-enabled"', None, ()),
             (db, "18"): ("GDBUS_PATHS = (", None, ()),
             (db, "24-47"): ("METHODS = {", '"setDefaultZone", "StartUnit", "changeZoneOfInterface"})',
                             ("WRITE_METHODS = ",)),
@@ -7875,8 +9493,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1146-1153"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
-            (service, "199-203"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
+            (view, "1416-1423"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (service, "215-219"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
             ("shell/core/Icons.qml", "92"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
@@ -7900,7 +9518,10 @@ class SecurityWindowSourceTests(unittest.TestCase):
             for needle in needles:
                 self.assertIn(needle, text, where)
         # The ranges that used to be cited for the same code must not come back.
-        for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060"):
+        for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060",
+                      "FirewallView.qml:1241-1248", "FirewallView.qml:1245-1252",
+                      "FirewallView.qml:1261-1268", "FirewallView.qml:1297-1304",
+                      "FirewallView.qml:1389-1396", "FirewallView.qml:1411-1418"):
             self.assertNotIn(stale, design)
 
     @staticmethod
@@ -7939,6 +9560,69 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.design_line_citations("one\n\n\ntwo `a.py:1` and\n\n\n`:4`\n", paths)
         with self.assertRaises(AssertionError):
             self.design_line_citations("`:4`\n", paths)
+
+    def test_selinux_guide_line_references_point_at_the_code_they_name(self):
+        # The cited ranges of docs/SELINUX.md drifted from the code they name (#150): each one is
+        # checked, and each needs an entry here, so none can be added without checking where it points.
+        selinux = "lib/swayshell/selinux.py"
+        expected = {
+            (selinux, "269-272"): ("env=dict(COMMAND_ENV if env is None else env)",
+                                   "preexec_fn=die_with_parent()",
+                                   ("shell=False", "close_fds=True")),
+        }
+        cited = self.design_line_citations(self.read("docs/SELINUX.md"),
+                                           {Path(path).name: path for path, _ in expected})
+        self.assertEqual(sorted({key for _, key in cited}), sorted(expected))
+        for line_number, (path, item) in cited:
+            first, _, last = item.partition("-")
+            first, last = int(first), int(last or first)
+            lines = self.read(path).splitlines()
+            where = f"{path}:{item} (docs/SELINUX.md:{line_number})"
+            self.assertLessEqual(last, len(lines), where)
+            starts, ends, needles = expected[(path, item)]
+            self.assertTrue(lines[first - 1].strip().startswith(starts), f"{where}: starts at {lines[first - 1]!r}")
+            self.assertTrue(lines[last - 1].strip().startswith(ends), f"{where}: ends at {lines[last - 1]!r}")
+            text = "\n".join(lines[first - 1:last])
+            for needle in needles:
+                self.assertIn(needle, text, where)
+        self.assertNotIn("selinux.py:227-230", self.read("docs/SELINUX.md"))
+
+    def test_every_page_says_why_its_controls_wait_for_another_authorization(self):
+        # Controls that another service disables (`windowWorking`, `permissiveBusy`) are never left
+        # disabled with no reason on screen (#150): each page and the missing-package card show one notice.
+        notice = self.read("shell/core/AuthorizationNotice.qml")
+        self.assertIn('I18n.t("security.authorization_wait")', notice)
+        self.assertIn("visible: waiting", notice)
+        self.assertIn("textFormat: Text.PlainText", notice)
+        self.assertRegex(self.read("shell/core/qmldir"), r"(?m)^AuthorizationNotice 1\.0 AuthorizationNotice\.qml$")
+        for lang in ("es", "en"):
+            text = json.loads(self.read(f"i18n/{lang}.json"))["security.authorization_wait"]
+            self.assertTrue(text.strip(), lang)
+            self.assertNotRegex(text, r"(?i)\bsudo\b", lang)
+        # What each page waits for: the same terms as the gate that disables its controls.
+        waits = {"SelinuxSummaryView.qml": "waiting: view.windowWorking || view.otherOperation",
+                 "SelinuxBooleansView.qml": "waiting: view.permissiveBusy || view.windowWorking",
+                 "SelinuxAlertsView.qml": "waiting: view.permissiveBusy || view.windowWorking",
+                 "SelinuxContextsView.qml": "waiting: view.permissiveBusy || view.windowWorking",
+                 "FirewallView.qml": "waiting: view.permissiveBusy || view.windowWorking"}
+        for name, binding in waits.items():
+            source = self.read("shell/core/" + name)
+            self.assertEqual(source.count("AuthorizationNotice {"), 1, name)
+            self.assertIn(binding, source, name)
+            self.assertNotRegex(source, r"(?i)\bsudo\b", name)
+        # The summary also waits while its own service applies something other than the return to
+        # Enforcing (that one says so in its own line): the notice and the gates use the same `busy`.
+        summary = self.read("shell/core/SelinuxSummaryView.qml")
+        self.assertIn("readonly property bool otherOperation: busy && !(changedMode && Boolean(selinux.actionApplying))",
+                      summary)
+        card = self.read("shell/core/MissingPackageCard.qml")
+        self.assertIn("waiting: card.canOpenTerminal && card.terminalBlocked && !card.pageNoticeShown", card)
+        self.assertNotRegex(card, r"(?i)\bsudo\b")
+        # With the page notice on screen the card does not repeat it: one reason, not two (#150).
+        for name in ("FirewallView.qml", "SelinuxAlertsView.qml"):
+            source = self.read("shell/core/" + name)
+            self.assertIn("id: pageNotice", source, name)
+            self.assertEqual(source.count("pageNoticeShown: pageNotice.visible"), 1, name)
 
     def test_documentation_tables_are_not_split(self):
         # A paragraph in the middle of a table leaves the rows after it as plain text.

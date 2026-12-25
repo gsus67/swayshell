@@ -2,21 +2,48 @@
 
 import json
 import os
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
-from swayshell.i18n import LANGUAGES, t, using_language
-from swayshell.selinux import (
-    SelinuxError, apply_alert_fix, check_label, decode_local_ports, detect_binaries, error_key, list_alerts,
-    list_file_rules, list_local_ports, list_policy_ports, preview_alert_fix, preview_boolean, preview_context,
-    preview_list_local_ports, preview_list_policy_ports, preview_port, preview_relabel, preview_remove_context,
-    preview_remove_port, preview_set_enforcing, read_booleans, read_summary, relabel, remove_context,
-    remove_port, set_boolean, set_context, set_enforcing, set_port,
+from swayshell.i18n import LANGUAGES, t, using_language  # noqa: E402
+from swayshell.selinux import (  # noqa: E402
+    SelinuxError,
+    apply_alert_fix,
+    check_label,
+    decode_local_ports,
+    detect_binaries,
+    error_key,
+    list_alerts,
+    list_file_rules,
+    list_local_booleans,
+    list_local_ports,
+    list_permissive,
+    list_policy_ports,
+    preview_alert_fix,
+    preview_boolean,
+    preview_context,
+    preview_list_local_booleans,
+    preview_list_local_ports,
+    preview_list_permissive,
+    preview_list_policy_ports,
+    preview_port,
+    preview_relabel,
+    preview_remove_context,
+    preview_remove_port,
+    preview_set_enforcing,
+    read_booleans,
+    read_summary,
+    relabel,
+    remove_context,
+    remove_port,
+    set_boolean,
+    set_context,
+    set_enforcing,
+    set_port,
 )
 
 # `alerts` runs `sealert` as the user, only when asked.
@@ -42,15 +69,20 @@ ALERT_ACTIONS = {
 #   preview-remove-port / remove-port        <tcp|udp> <port or range> [<local rules JSON>]
 #   preview-list-local-ports / list-local-ports   (no arguments)
 #   preview-list-policy-ports / list-policy-ports (no arguments)
+#   preview-list-permissive / list-permissive     (no arguments)
+#   preview-list-local-booleans / list-local-booleans (no arguments)
 #   list-file-rules                          (no arguments)
 #   check-label                              <path>
 # The preview ones show the exact commands and run nothing with privileges; the others ask Polkit.
-# `list-local-ports` and `list-policy-ports` are the only reads that ask Polkit (the policy store is
-# root-only): their rules come back as the JSON arguments of the port actions, checked by
-# `decode_local_ports` (removing takes the local ones; adding takes both, the policy ones at least
-# those that share a port with the new one, which the interface cuts to 256). The preflight refuses a
-# change without them. `list-file-rules` (the file `file_contexts.local`) and `check-label`
-# (`matchpathcon`) read as the user, with no privilege and no preview, and never change anything.
+# `list-local-ports`, `list-policy-ports`, `list-permissive` and `list-local-booleans` are the only
+# reads that ask Polkit (the policy store is root-only): the rules of the first two come back as the
+# JSON arguments of the port actions, checked by `decode_local_ports` (removing takes the local ones;
+# adding takes both, the policy ones at least those that share a port with the new one, which the
+# interface cuts to 256).
+# The preflight refuses a change without them. The domains of `list-permissive` and the names of
+# `list-local-booleans` are only shown.
+# `list-file-rules` (the file `file_contexts.local`) and `check-label` (`matchpathcon`) read as the
+# user, with no privilege and no preview, and never change anything.
 CONTEXT_ACTIONS = {
     "preview-context": (preview_context, 2, 3),
     "set-context": (set_context, 2, 3),
@@ -66,6 +98,10 @@ CONTEXT_ACTIONS = {
     "list-local-ports": (list_local_ports, 0, 0),
     "preview-list-policy-ports": (preview_list_policy_ports, 0, 0),
     "list-policy-ports": (list_policy_ports, 0, 0),
+    "preview-list-permissive": (preview_list_permissive, 0, 0),
+    "list-permissive": (list_permissive, 0, 0),
+    "preview-list-local-booleans": (preview_list_local_booleans, 0, 0),
+    "list-local-booleans": (list_local_booleans, 0, 0),
     "list-file-rules": (list_file_rules, 0, 0),
     "check-label": (check_label, 1, 1),
 }
@@ -123,7 +159,7 @@ def main(arguments, **options):
         return result
     except SelinuxError as error:
         return {"ok": False, "messageKey": error_key(str(error))}
-    except Exception:
+    except Exception:  # noqa: BLE001 - whatever breaks, the shell gets a closed key and no detail.
         # A change that broke here may already have been made: it is not a failed read.
         changing = bool(arguments) and arguments[0] in (*TERMINAL_ACTIONS, "apply-alert-fix", "set-enforcing")
         return {"ok": False, "messageKey": "selinux.interrupted" if changing else "selinux.read_failed"}

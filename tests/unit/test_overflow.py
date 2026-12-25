@@ -1,15 +1,15 @@
 """Bar modules moved behind the tray chevron: configuration, command line, bar and panel."""
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,10 +22,11 @@ CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["publish"].__globals__
 ConfigError = CLI["ConfigError"]
 validate_config = CLI["validate_config"]
+from tests.unit.probe_process import run_in_group
+
 from swayshell.config import remove_module_references
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
 
 
 def defaults():

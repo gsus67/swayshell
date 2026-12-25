@@ -1,12 +1,12 @@
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -47,9 +47,9 @@ class ShellSourceTests(unittest.TestCase):
     def test_local_runner_probe_does_not_start_by_itself(self):
         # Regla 2: la comprobación de existencia no arranca al crear el componente.
         source = strip_qml_comments((ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8"))
-        probe = re.search(r"Process\s*\{\s*id:\s*probe\b.*?\n    \}", source, re.S).group(0)
+        probe = re.search(r"Process\s*\{\s*id:\s*probe\b.*?\n    \}", source, re.DOTALL).group(0)
         self.assertNotRegex(probe, r"\brunning\s*:\s*true")
-        deadline = re.search(r"Timer\s*\{\s*id:\s*probeDeadline\b.*?\n    \}", source, re.S).group(0)
+        deadline = re.search(r"Timer\s*\{\s*id:\s*probeDeadline\b.*?\n    \}", source, re.DOTALL).group(0)
         self.assertNotRegex(deadline, r"\brunning\s*:\s*true")
         # Solo la arrancan check() y, antes del primer run(), el propio run() a través de check().
         self.assertEqual(re.findall(r"\bprobe\.running\s*=\s*true", source), ["probe.running = true"])
@@ -72,6 +72,23 @@ class ShellSourceTests(unittest.TestCase):
                 continue
             if "onCheckedChanged" in source:
                 self.assertRegex(source, r"\bcheck\(\)", str(path.relative_to(ROOT)))
+
+    def test_consumers_that_wait_for_checked_also_hear_that_the_check_decided_nothing(self):
+        # A check that outlasts its deadline (or is ended by a signal) leaves `checked` false for good:
+        # whoever keeps a wait flag until `checked` changes must drop it on probeEnded.
+        runner = strip_qml_comments((ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8"))
+        self.assertRegex(runner, r"signal probeEnded\(\)")
+        self.assertEqual(len(re.findall(r"\bprobeEnded\(\)", runner)), 2)  # the signal and its one emission
+        for path, flag in (("shell/modules/quicksettings/GammaProbe.qml", r"probe\.waiting\s*=\s*false"),
+                           ("shell/core/KeybindingsService.qml", r"service\.waitingForReader\s*=\s*false"),
+                           ("shell/core/NightlightService.qml", r"startPending\s*=\s*false"),
+                           ("shell/core/PowerProfilesService.qml", r"onProbeEnded\s*:\s*service\.failPoll\(\)")):
+            source = strip_qml_comments((ROOT / path).read_text(encoding="utf-8"))
+            self.assertRegex(source, r"onProbeEnded\s*:", path)
+            self.assertRegex(source, flag, path)
+        keys = strip_qml_comments((ROOT / "shell/core/KeybindingsService.qml").read_text(encoding="utf-8"))
+        handler = re.search(r"onProbeEnded\s*:.*?\n        \}", keys, re.DOTALL).group(0)
+        self.assertIn('service.message("about.keys.unavailable")', handler)
 
     def test_services_look_for_nothing_and_start_nothing_at_startup(self):
         # Regla 2: ni `test -x`, ni bluetoothctl, ni brightnessctl, ni sondeo periódico al arrancar.
@@ -151,7 +168,7 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(bluetooth, r"running:\s*service\.watching \|\| service\.viewers > 0 \|\| \(service\.failed && !runner\.missing\)\s*\n\s*repeat:\s*true;\s*triggeredOnStart:\s*true")
         self.assertRegex(controls, r"BluetoothService\s*\{[\s\S]{0,80}?watching:\s*controls\.openPanels\s*>\s*0")
         shell = source_of("shell/shell.qml")
-        self.assertNotIn("watching", re.search(r"id: bluetoothLoader.*?\n    \}", shell, re.S).group(0))
+        self.assertNotIn("watching", re.search(r"id: bluetoothLoader.*?\n    \}", shell, re.DOTALL).group(0))
         # La luz nocturna: el gamma espera a que los dos sondeos hayan terminado.
         self.assertRegex(nightlight, r"readonly property bool checked:\s*wlsunset\.checked && gammastep\.checked")
         self.assertRegex(controls, r"nightlight\?\.checked !== true \|\| nightlight\?\.available !== true")
@@ -168,14 +185,14 @@ class ShellSourceTests(unittest.TestCase):
     def test_script_process_reports_signal_deaths_and_stops_with_its_owner(self):
         source = strip_qml_comments((ROOT / "shell/core/ScriptProcess.qml").read_text(encoding="utf-8"))
         # Listas completas: ningún otro manejador puede emitir el código sin mirar el estado.
-        self.assertEqual(re.findall(r"\bonExited:\s*(.+?)\s*$", source, re.M),
+        self.assertEqual(re.findall(r"\bonExited:\s*(.+?)\s*$", source, re.MULTILINE),
                          ["(code, status) => root.exited(status === 0 ? code : -1)"])
         # Sin comentarios, «exited» aparece solo dos veces: la declaración de la señal y la
         # emisión de onExited. Cualquier otra mención (sin «root.», con «.call» o entre
         # corchetes) falla; un nombre compuesto en tiempo de ejecución no se detecta.
         self.assertEqual(len(re.findall(r"\bexited\b", source)), 2)
-        self.assertEqual(re.findall(r"\bstdinEnabled:\s*(.+?)\s*$", source, re.M), ["false"])
-        self.assertEqual(re.findall(r"\bComponent\.onDestruction:\s*(.+?)\s*$", source, re.M),
+        self.assertEqual(re.findall(r"\bstdinEnabled:\s*(.+?)\s*$", source, re.MULTILINE), ["false"])
+        self.assertEqual(re.findall(r"\bComponent\.onDestruction:\s*(.+?)\s*$", source, re.MULTILINE),
                          ["process.running = false"])
         # El lanzamiento aparte no depende del hijo que se detiene al destruir.
         self.assertRegex(source, r"function startDetached\(\): void \{\s*"
@@ -192,9 +209,9 @@ class ShellSourceTests(unittest.TestCase):
         # Cerrar o cambiar de catálogo detiene la lectura obsoleta y la invalida.
         self.assertRegex(source, r"function stopReader\(\): void \{\s*readerCatalog = \"\";\s*"
                                  r"reader\.running = false;\s*\}")
-        self.assertEqual(re.findall(r"\bonVisibleChanged:\s*(.+?)\s*$", source, re.M),
+        self.assertEqual(re.findall(r"\bonVisibleChanged:\s*(.+?)\s*$", source, re.MULTILINE),
                          ["if (!visible) stopReader()"])
-        self.assertEqual(re.findall(r"\bonCatalogChanged:\s*(.+?)\s*$", source, re.M),
+        self.assertEqual(re.findall(r"\bonCatalogChanged:\s*(.+?)\s*$", source, re.MULTILINE),
                          ["if (readerCatalog !== catalog) stopReader()"])
         # Un resultado de otro catálogo se ignora y se relanza la lectura vigente.
         self.assertRegex(source, r"if \(window\.readerCatalog !== window\.catalog\) \{\s*"
@@ -226,12 +243,12 @@ class ShellSourceTests(unittest.TestCase):
         wallpaper = strip_qml_comments((ROOT / "shell/core/WallpaperService.qml").read_text(encoding="utf-8"))
         power = strip_qml_comments((ROOT / "shell/core/PowerService.qml").read_text(encoding="utf-8"))
         # El sondeo solo arranca si probeLock lo permite; por defecto se mantiene el comportamiento.
-        self.assertEqual(re.findall(r"\bproperty bool probeLock:\s*(.+?)\s*$", wallpaper, re.M), ["true"])
-        probe = re.search(r"Process \{\s*id: probe\b(.*?)\n    \}", wallpaper, re.S)
+        self.assertEqual(re.findall(r"\bproperty bool probeLock:\s*(.+?)\s*$", wallpaper, re.MULTILINE), ["true"])
+        probe = re.search(r"Process \{\s*id: probe\b(.*?)\n    \}", wallpaper, re.DOTALL)
         self.assertIsNotNone(probe)
-        self.assertEqual(re.findall(r"\brunning:\s*(.+?)\s*$", probe.group(1), re.M), ["service.probeLock"])
+        self.assertEqual(re.findall(r"\brunning:\s*(.+?)\s*$", probe.group(1), re.MULTILINE), ["service.probeLock"])
         # Con pantalla de bloqueo propia, PowerService ignora ese resultado: no se lanza.
-        self.assertEqual(re.findall(r"\bprobeLock:\s*(.+?)\s*$", power, re.M), ["!service.lockScreen"])
+        self.assertEqual(re.findall(r"\bprobeLock:\s*(.+?)\s*$", power, re.MULTILINE), ["!service.lockScreen"])
         self.assertIn('lockScreen ? "" : background.lockReason', power)
 
     def test_configuration_writer_only_forwards_defined_environment_variables(self):
@@ -279,7 +296,7 @@ class ShellSourceTests(unittest.TestCase):
         # (audio, battery), one that dims a single case (power) or one that stays full while the
         # button is not usable (bar layout chips) leaves a dead button looking alive.
         def property_value(block, name):
-            found = re.search(r"(?:^|;)\s*" + name + r":([^\n;]*(?:\n\s+[?:|&][^\n;]*)*)", block, re.M)
+            found = re.search(r"(?:^|;)\s*" + name + r":([^\n;]*(?:\n\s+[?:|&][^\n;]*)*)", block, re.MULTILINE)
             return " ".join(found.group(1).split()) if found else None
 
         # What may keep an opacity of its own, and why.
@@ -369,8 +386,9 @@ class ShellSourceTests(unittest.TestCase):
     def test_group_choice_marks_the_options_of_a_group_and_never_a_box_or_a_switch(self):
         # #366: the exception that keeps the current option full is only for the options of a group.
         # The risk box, the new-rule switch, the advanced switch and the adaptive-sync box of a
-        # screen (#214) are checkable alone and dim.
-        alone = {"view.riskAcknowledged", "view.editorOpen", "view.advancedOpen", "entry.modelData.vrr === true"}
+        # screen (#214) and the scenes drop-down of the display panel (#214) are checkable alone and dim.
+        alone = {"view.riskAcknowledged", "view.editorOpen", "view.advancedOpen", "entry.modelData.vrr === true",
+                 "panel.scenesOpen"}
         found_alone = set()
         groups = 0
         for path in sorted((ROOT / "shell").rglob("*.qml")):
@@ -412,7 +430,7 @@ class ShellSourceTests(unittest.TestCase):
 
     def test_risk_acknowledgement_shows_an_empty_or_ticked_box(self):
         source = strip_qml_comments((ROOT / "shell/core/FirewallView.qml").read_text(encoding="utf-8"))
-        block = re.search(r"id: riskAcknowledge\b.*?\n            \}", source, re.S).group(0)
+        block = re.search(r"id: riskAcknowledge\b.*?\n            \}", source, re.DOTALL).group(0)
         self.assertRegex(block, r'icon:\s*Icons\.glyph\(view\.riskAcknowledged \? "checkbox-on" : "checkbox-off"\)')
 
     def test_thumbnails_use_the_shared_icon_slot_and_keep_the_glyph_fallback(self):
@@ -467,7 +485,7 @@ class ShellSourceTests(unittest.TestCase):
             with self.subTest(widget=widget.relative_to(ROOT)):
                 if widget.parent.name in percent_widgets:
                     self.assertNotRegex(source, r"\b(?:Text|Label)\s*\{|\blabel\s*:")
-                    bindings = re.findall(r"^\s*text\s*:\s*(.+)$", source, re.M)
+                    bindings = re.findall(r"^\s*text\s*:\s*(.+)$", source, re.MULTILINE)
                     self.assertEqual(len(bindings), 1)
                     self.assertRegex(
                         bindings[0],
@@ -487,7 +505,7 @@ class ShellSourceTests(unittest.TestCase):
         sources["core/SpeedTestWindow.qml"] = 1
         sources["modules/clock/ElevenNotifications.qml"] = 1
         sources["modules/settings/SwayPage.qml"] = 1
-        views_pattern = re.compile(r"^([ ]*)(?:Flickable|ListView)\s*\{\n(.*?)^\1\}", re.M | re.S)
+        views_pattern = re.compile(r"^([ ]*)(?:Flickable|ListView)\s*\{\n(.*?)^\1\}", re.MULTILINE | re.DOTALL)
         for path, expected_count in sources.items():
             with self.subTest(path=path):
                 source = (ROOT / "shell" / path).read_text(encoding="utf-8")
@@ -495,8 +513,8 @@ class ShellSourceTests(unittest.TestCase):
                 self.assertEqual(len(views), expected_count)
                 for indent, view in views:
                     attachment = rf"^{indent}    (?:\w+\.)?ScrollBar\.vertical:\s*(\w+(?:\.\w+)?)\s*\{{"
-                    self.assertEqual(re.findall(attachment, view, re.M), ["ThemedScrollBar"])
-                    self.assertLessEqual(len(re.findall(rf"^{indent}    WheelHandler\s*\{{", view, re.M)), 1)
+                    self.assertEqual(re.findall(attachment, view, re.MULTILINE), ["ThemedScrollBar"])
+                    self.assertLessEqual(len(re.findall(rf"^{indent}    WheelHandler\s*\{{", view, re.MULTILINE)), 1)
 
     def test_themed_scrollbar_is_registered(self):
         ui = ROOT / "shell/ui"
@@ -540,14 +558,14 @@ class ShellUiTests(unittest.TestCase):
             (about / "Panel.qml").symlink_to(ROOT / "shell/modules/about/Panel.qml")
             (root / "swayshell").mkdir()
             (root / "swayshell/keybindings.conf").touch()
-            config = "\n".join((
-                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu",
-                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu",
-                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files",
-                "bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager",
-                "set $custom custom-tool",
-                "bindsym F6 exec $custom",
-            ))
+            config = (
+                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
+                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
+                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files\n"
+                "bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager\n"
+                "set $custom custom-tool\n"
+                "bindsym F6 exec $custom"
+            )
             payload = json.dumps({"managed": True, "config": config})
             (about / "read_sway_config.py").write_text(f"print({payload!r})\n", encoding="utf-8")
             (shell / "shell.qml").write_text('''
@@ -921,7 +939,15 @@ ShellRoot {
             service = (ROOT / "shell/core/PowerService.qml").read_text(encoding="utf-8")
             service = service.replace('"HardwareModel.js"', '"core/HardwareModel.js"')
             service = service.replace("LocalRunner {", "ProbeRunner {")
+            # Hibernating locks first (#406): the session is already locked here, so it goes straight on.
+            self.assertIn("property var lockScreen: null", service)
+            service = service.replace("property var lockScreen: null", "property var lockScreen: lockedScreen")
             (root / "ProbePower.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject {
+        id: lockedScreen
+        readonly property bool secure: true
+        function lock() { throw new Error("the session was already locked"); }
+    }
     property var executions: []
     property string hibernateReply: 's "na"'
     component ProbeRunner: Item {

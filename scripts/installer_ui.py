@@ -10,6 +10,7 @@ import re
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,15 +21,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
-    ConfigError, atomic_json, canonical_theme_name, configured_language, discover_themes, load_json,
-    load_theme_strict, xdg_dir,
+    RETIRED_MODULES, TEXT_SCALE_CHOICES, ConfigError, atomic_json, canonical_theme_name, configured_language,
+    discover_themes, load_json, load_theme_strict, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, t
 
 QML = ROOT / "shell/installer/installer.qml"
+# install.log grows with every run; past this size the next run starts a new one (the old is kept as .1).
+LOG_LIMIT = 1 << 20
 STEPS = ("assistant", "dependencies", "optional", "files", "service")
 # Modules the shell cannot be used without; they are not offered as optional.
-ESSENTIAL_MODULES = ("settings", "workspaces")
+# Retired modules (RETIRED_MODULES, e.g. settings) are filtered separately.
+ESSENTIAL_MODULES = ("workspaces",)
 DEMO_OPTIONAL = (
     "btop|btop|install.optional_btop",
     "mousepad|mousepad:Mousepad|install.optional_mousepad",
@@ -75,12 +79,6 @@ def module_enabled(manifest, overrides, bundled):
     return manifest.get("defaultEnabled") is True
 
 
-def system_language():
-    """The language code of the first of LC_ALL, LC_MESSAGES and LANG with a value, as install.sh does."""
-    value = next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), "")
-    return re.split(r"[_@.-]", value, maxsplit=1)[0]
-
-
 def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     """What the window offers: everything read-only from the current configuration."""
     bundled = read_object(ROOT / "config/config.default.json")
@@ -90,13 +88,15 @@ def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     themes = []
     for identifier in discover_themes(config_dir):
         palette = load_theme_strict(identifier, config_dir)
-        # CSS #RRGGBBAA is read by QML as #AARRGGBB, so only the colour is kept.
-        themes.append({"id": identifier, **{key: str(palette[key])[:7] for key in
+        # A theme colour is #RRGGBB or #AARRGGBB (base only): the window is opaque, so the alpha
+        # is dropped and the last six digits are kept (case included).
+        themes.append({"id": identifier, **{key: "#" + str(palette[key])[-6:] for key in
                       ("base", "surface", "text", "muted", "accent", "critical") if key in palette}})
     modules = []
     for path in sorted((ROOT / "shell/modules").glob("*/module.json")):
         manifest = load_json(path)
-        if manifest["id"] not in ESSENTIAL_MODULES:
+        # A retired module keeps its folder but `swayshellctl enable` rejects it: it is never offered (#469).
+        if manifest["id"] not in ESSENTIAL_MODULES and manifest["id"] not in RETIRED_MODULES:
             modules.append({"id": manifest["id"], "nameKey": manifest["nameKey"],
                             "enabled": module_enabled(manifest, raw.get("modules"), bundled["modules"])})
     packages = []
@@ -106,8 +106,14 @@ def build_catalog(config_dir, optional=(), tty_login=False, required=()):
         packages.append({"id": keys, "name": label, "reason": reason})
     # Informative only: these are installed when the user presses Install, so the window shows them first.
     needed = [{"id": key, "name": name} for key, name in (spec.split("|", 1) for spec in required if "|" in spec)]
+    # The interface text size of config.json: before the setting exists (a first install, an older
+    # configuration) or when it is not one of the choices, the window keeps its size of always (100).
+    text_scale = raw.get("textScale")
+    if type(text_scale) is not int or text_scale not in TEXT_SCALE_CHOICES:
+        text_scale = 100
     return {
-        "lang": configured_language(Path(config_dir), fallback=system_language()),
+        "lang": configured_language(Path(config_dir)),
+        "textScale": text_scale,
         "theme": canonical_theme_name(name) if isinstance(name, str) else "",
         "themes": themes, "modules": modules, "optional": packages,
         "required": needed, "ttyLogin": bool(tty_login),
@@ -167,18 +173,43 @@ def wait_answers(directory, catalog, alive, timeout):
         time.sleep(0.1)
 
 
-def open_log(log_path):
-    """The private log file, or None if it cannot be used: the installation does not depend on it."""
+def rotate_log(log_path):
+    """Move a log past LOG_LIMIT to install.log.1, replacing the older one; never follows a link."""
     try:
-        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        info = os.lstat(log_path)
+        if stat.S_ISREG(info.st_mode) and info.st_size > LOG_LIMIT:
+            os.replace(log_path, f"{log_path}.1")
+    except OSError:
+        pass  # Missing, or nothing that can be moved: the log is then used as it is.
+
+
+def open_log(log_path):
+    """The private log file, or None if it cannot be used: the installation does not depend on it.
+
+    A run adds to what earlier runs wrote, behind a header of its own, so the log of a failed or
+    interrupted installation is still there after the retry.
+    """
+    rotate_log(log_path)
+    try:
+        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     except OSError:
         return None  # A link, a read-only disk...
     try:
         os.fchmod(descriptor, 0o600)  # An existing log may have had other permissions.
-        return os.fdopen(descriptor, "wb")
+        # Blank line first when an earlier run left something behind.
+        separator = "\n" if os.fstat(descriptor).st_size else ""
+        stream = os.fdopen(descriptor, "ab")
     except OSError:
         os.close(descriptor)
         return None
+    try:
+        header = separator + t("install.log_header", date=time.strftime("%Y-%m-%d %H:%M:%S")) + "\n"
+        stream.write(header.encode("utf-8"))
+        stream.flush()
+    except (OSError, ValueError):
+        stream.close()
+        return None
+    return stream
 
 
 def relay(directory, log_path, source=0, output=1):

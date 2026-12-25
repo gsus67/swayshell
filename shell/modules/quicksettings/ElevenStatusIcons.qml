@@ -12,6 +12,9 @@ Grid {
     required property var controls
     property bool vertical: false
     property bool showPercent: false
+    // The loose modules whose icon this shows: null is all of them (Eleven and Crystal turn the loose ones
+    // off), a list is only those this button stands in for, so that no icon shows twice on the bar.
+    property var only: null
     // As on the loose button, a vertical bar has no room for the number.
     readonly property bool percentShown: showPercent && !vertical && statusBattery.text !== ""
 
@@ -25,13 +28,18 @@ Grid {
     // Counted from the glyphs: visibility is effective and would depend on this count.
     readonly property int count: [statusNetwork.text, statusBluetooth.text, statusVolume.text, statusBattery.text]
         .filter(glyph => glyph !== "").length
-    // The loose modules whose icon is on this button.
-    readonly property var modules: [statusNetwork.text !== "" ? "network" : "",
-        statusBluetooth.text !== "" ? "bluetooth" : "", statusVolume.text !== "" ? "audio" : "",
-        statusBattery.text !== "" ? "battery" : ""].filter(id => id !== "")
+    // The glyph of each loose module whenever it has one, whatever `only` says: what this button could show.
+    readonly property string networkGlyph: controls.network?.available ? controls.network.icon ?? "" : ""
+    readonly property string bluetoothGlyph: controls.bluetooth?.available ? Icons.glyph("bluetooth") : ""
+    readonly property string volumeGlyph: controls.audio?.available ? controls.audio.icon ?? "" : ""
+    readonly property string batteryGlyph: battery?.available ? Icons.batteryIcon(battery.percent, plugged, batteryStatus) : ""
+    // The loose modules with a glyph, in the order of the bar. It never reads `only`: the bar derives that
+    // from what the button declares out of this, and a dependency back would be a binding loop.
+    readonly property var present: [networkGlyph !== "" ? "network" : "", bluetoothGlyph !== "" ? "bluetooth" : "",
+        volumeGlyph !== "" ? "audio" : "", batteryGlyph !== "" ? "battery" : ""].filter(id => id !== "")
     // Crystal uses the sizes of the other compact bar icons.
     readonly property int iconSize: Theme.crystal ? Theme.barIconCanvas
-        : Math.max(12, Math.min(24, Theme.controlHeight - 8))
+        : Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8)))
     readonly property int iconInk: Theme.crystal ? Theme.barIconInk : Math.round(iconSize * 5 / 6)
     readonly property string summary: {
         const parts = [];
@@ -50,6 +58,10 @@ Grid {
         return parts.join(", ");
     }
 
+    function wants(id: string): bool {
+        return only === null || only.includes(id);
+    }
+
     // A fixed column count would leave gaps for the hidden icons.
     columns: vertical ? 1 : Math.max(1, count + Number(percentShown))
     spacing: Math.round(Theme.barPadding / 2)
@@ -65,7 +77,7 @@ Grid {
     StatusGlyph {
         id: statusNetwork
         objectName: "statusNetwork"
-        text: strip.controls.network?.available ? strip.controls.network.icon ?? "" : ""
+        text: strip.wants("network") ? strip.networkGlyph : ""
         // The warning of the hidden network button stays visible here.
         color: strip.controls.network?.error ? Theme.critical : Theme.barForeground
     }
@@ -73,19 +85,18 @@ Grid {
         id: statusBluetooth
         objectName: "statusBluetooth"
         // The condition of the loose Bluetooth module; the service is the one the controls already load.
-        text: strip.controls.bluetooth?.available ? Icons.glyph("bluetooth") : ""
+        text: strip.wants("bluetooth") ? strip.bluetoothGlyph : ""
     }
     StatusGlyph {
         id: statusVolume
         objectName: "statusVolume"
         // The condition and the icon of the loose audio module.
-        text: strip.controls.audio?.available ? strip.controls.audio.icon ?? "" : ""
+        text: strip.wants("audio") ? strip.volumeGlyph : ""
     }
     StatusGlyph {
         id: statusBattery
         objectName: "statusBattery"
-        text: strip.battery?.available
-            ? Icons.batteryIcon(strip.battery.percent, strip.plugged, strip.batteryStatus) : ""
+        text: strip.wants("battery") ? strip.batteryGlyph : ""
         color: Hardware.batteryCritical(strip.battery?.percent, strip.batteryStatus, strip.plugged)
             ? Theme.critical : Theme.barForeground
     }
@@ -98,6 +109,7 @@ Grid {
         textFormat: Text.PlainText
         color: statusBattery.color
         font.family: Theme.barFontFamily
-        font.pixelSize: Theme.labelFontSize
+        // Sized from the bar, not the text scale: the bar and its slot keep their size.
+        font.pixelSize: Theme.barFontSize
     }
 }

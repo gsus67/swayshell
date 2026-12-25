@@ -1,9 +1,9 @@
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -14,7 +14,8 @@ NODE = shutil.which("node")
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el validador usado por QML")
 class ResolvedTests(unittest.TestCase):
-    def sanitize(self, value, validator="sanitize"):
+    def sanitize(self, value, validator="sanitize", warnings=None):
+        """The validator's result; the warning keys it raised are appended to `warnings` when given."""
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local validation script
             [NODE, "-e", """
                 const fs = require('fs');
@@ -23,15 +24,20 @@ class ResolvedTests(unittest.TestCase):
                 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
                 const value = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const accents = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).namedAccents;
-                console.log(JSON.stringify(context[process.argv[2]](value, () => {}, accents)));
+                const warned = [];
+                const result = context[process.argv[2]](value, key => warned.push(key), accents);
+                console.log(JSON.stringify({result, warned}));
             """, str(ROOT / "shell/core/Resolved.js"), validator, str(ROOT / "themes/retro-terminal.json")],
             input=json.dumps(value), text=True, capture_output=True, check=True, timeout=60,
         )
-        return json.loads(result.stdout)
+        output = json.loads(result.stdout)
+        if warnings is not None:
+            warnings.extend(output["warned"])
+        return output["result"]
 
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {}, "lang": "es",
-                "panels": {"background": {"mode": "auto"}}, "font": "",
+                "panels": {"background": {"mode": "auto"}}, "font": "", "textScale": 100,
                 "dock": {"enabled": False, "position": "bottom", "autohide": False},
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
@@ -119,6 +125,84 @@ class ResolvedTests(unittest.TestCase):
         self.assertEqual(self.sanitize(value), value)
         self.assertIsNone(self.sanitize({**value, "font": "<b>Bad</b>"}))
         self.assertIsNone(self.sanitize({**value, "panels": {"background": {"mode": "blur"}}}))
+
+    def test_text_scale_survives_and_is_null_when_config_json_does_not_declare_it(self):
+        value = self.candidate()
+        for scale in (100, 115, 130, 150):
+            warned = []
+            self.assertEqual(self.sanitize({**value, "textScale": scale}, warnings=warned)["textScale"], scale)
+            self.assertEqual(warned, [])
+        for undeclared in ("null", "missing"):
+            with self.subTest(textScale=undeclared):
+                candidate = dict(value)
+                del candidate["textScale"]
+                if undeclared == "null":
+                    candidate["textScale"] = None
+                warned = []
+                result = self.sanitize(candidate, warnings=warned)
+                self.assertEqual(result, {**value, "textScale": None})
+                self.assertEqual(warned, [])
+
+    def scaled_bar_height(self, height, text_scale):
+        """What the shell gives Theme.barHeight and the bar window: Resolved.scaledBarHeight()."""
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local validation script
+            [NODE, "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const context = vm.createContext({});
+                vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+                const [height, textScale] = JSON.parse(process.argv[2]);
+                console.log(JSON.stringify(context.scaledBarHeight(height, textScale)));
+            """, str(ROOT / "shell/core/Resolved.js"), json.dumps([height, text_scale])],
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        return json.loads(result.stdout)
+
+    def test_the_drawn_bar_grows_with_the_text_scale_up_to_ninety_six_and_is_unchanged_without_it(self):
+        for height, scale, grown in ((26, 100, 26), (26, 115, 30), (26, 130, 34), (26, 150, 39),
+                                     (40, 150, 60), (64, 150, 96), (96, 130, 96), (24, 115, 28),
+                                     (26, None, 26), (96, None, 96)):
+            with self.subTest(height=height, textScale=scale):
+                self.assertEqual(self.scaled_bar_height(height, scale), grown)
+
+    def test_the_runtime_and_the_layout_state_keep_the_configured_bar_height_whatever_the_text_scale(self):
+        value = self.candidate()
+        for scale in (None, 100, 115, 130, 150):
+            with self.subTest(textScale=scale):
+                value["textScale"] = scale
+                runtime = self.sanitize(value)
+                self.assertEqual(runtime["bar"]["height"], 26)
+                self.assertEqual(self.sanitize(runtime, "layoutState")["bar"]["height"], 26)
+
+    def test_changing_only_the_text_scale_does_not_change_the_layout_state_so_settings_stays_open(self):
+        # shell.qml compares this state with JSON.stringify and unloads the open panel when it differs: a text
+        # size chosen in Settings must not look like a layout change.
+        value = self.candidate()
+        states = []
+        for scale in (100, 115, 130, 150, None):
+            value["textScale"] = scale
+            states.append(json.dumps(self.sanitize(self.sanitize(value), "layoutState"), sort_keys=True))
+        self.assertEqual(len(set(states)), 1)
+        # A real bar change still differs.
+        value["bar"]["height"] = 40
+        self.assertNotIn(json.dumps(self.sanitize(self.sanitize(value), "layoutState"), sort_keys=True), states)
+
+    def test_the_raw_bar_height_is_validated_before_it_is_scaled(self):
+        value = self.candidate()
+        value["textScale"] = 150
+        for height in (23, 97, 26.5, "26"):
+            with self.subTest(height=height):
+                value["bar"]["height"] = height
+                self.assertIsNone(self.sanitize(value))
+
+    def test_an_invalid_text_scale_falls_back_with_a_warning_and_keeps_the_rest_of_the_runtime(self):
+        value = self.candidate()
+        for bad in (0, 99, 120, 151, "130", 1.15, 130.5, True, [], {}):
+            with self.subTest(scale=bad):
+                warned = []
+                result = self.sanitize({**value, "textScale": bad}, warnings=warned)
+                self.assertEqual(result, {**value, "textScale": None})
+                self.assertEqual(warned, ["config.text_scale_fallback"])
 
     def test_panel_animation_survives_and_requires_a_boolean(self):
         value = self.candidate()

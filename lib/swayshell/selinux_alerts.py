@@ -1,6 +1,8 @@
 """SELinux denial alerts: a defensive parser of `sealert -l '*'` and the suggestion adapter.
 
-Everything here is pure: no input or output, no subprocess, no clock, no environment, no file.
+Everything here is pure: no input or output, no subprocess, no clock, no environment, no file
+(the order of the alerts only reads the zone names and the rules of the local time zone, through
+`time.tzname` and `time.mktime`: `TZ` or `/etc/localtime`, to tell summer from winter).
 The text of `sealert` is third-party text and is never trusted: control characters, ANSI
 sequences and invisible formatting characters are removed from what is displayed and marked inside
 commands, every field has a length limit, the number of alerts and of suggestions is bounded and
@@ -17,12 +19,19 @@ validators of `selinux.py` (the single grammar of every write), so a field the a
 the validator rejects is also read-only. The reasons and the normalisations are i18n keys only.
 """
 
+import datetime
+import heapq
 import re
+import time
 
 from . import selinux as se
 
 # Limits of the parser.
-MAX_INPUT_CHARS = 1024 * 1024
+# Linear: lines are read one at a time and only the 200 newest alerts stay. The worst parse of 4 MiB
+# (lines of `a\n`, empty or continued ones) takes about 3.8 s here, which keeps the whole listing
+# (60 s of sealert, this, 10 s of getsebool) inside the 90 s window of the shell.
+MAX_INPUT_CHARS = 4 * 1024 * 1024
+_UNREADABLE = float("-inf")  # the sort key of a date that is missing or not real
 MAX_ALERTS = 200
 MAX_SUGGESTIONS = 20
 MAX_BLOCKS = 16
@@ -56,15 +65,18 @@ REASON_REJECTED = "selinux.alert.reason_rejected"
 REASON_DISCARDED = "selinux.alert.reason_discarded"
 REASON_SESSION_ONLY = "selinux.alert.reason_session_only"
 REASON_HOME = "selinux.alert.reason_home"
+REASON_HOME_SCAN = "selinux.alert.reason_home_scan"
 REASON_KEYS = frozenset({
     REASON_INVALID, REASON_CONTROL, REASON_TOO_LONG, REASON_SYNTAX, REASON_SHELL, REASON_QUOTES,
     REASON_PROGRAM, REASON_ARGUMENTS, REASON_VALUE, REASON_PLACEHOLDER, REASON_COMPANION,
     REASON_BOOLEAN_UNKNOWN, REASON_REJECTED, REASON_DISCARDED, REASON_SESSION_ONLY, REASON_HOME,
+    REASON_HOME_SCAN,
 })
 # The errors of the validators of `selinux.py` that have a reason of their own.
 VALIDATOR_REASONS = {
     "selinux.boolean_unknown": REASON_BOOLEAN_UNKNOWN,
     "selinux.home_type_refused": REASON_HOME,
+    "selinux.home_scan_refused": REASON_HOME_SCAN,
 }
 
 NORM_PREFIX = "selinux.alert.norm_prefix"
@@ -124,6 +136,7 @@ PLACEHOLDER_RE = re.compile(r"[A-Z][A-Z0-9_]*", re.ASCII)
 HEADER_PREFIX = "SELinux is preventing "
 INFO_TITLE = "Additional Information"
 RAW_TITLE = "Raw Audit Messages"
+DATED_KEYS = frozenset({"Alert Count", "Count", "First Seen", "Last Seen"})
 
 QUOTES = frozenset("'\"")
 SAFE_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/@+:=-")
@@ -169,28 +182,71 @@ def _marked(line):
     return UNSAFE_CHARS_RE.sub("\ufffd", ANSI_RE.sub("\ufffd", line))
 
 
+_WORD_MASKS = {}  # word -> (masks, complete): the few words that are looked for, built once
+
+
+def _word_masks(word):
+    """Bit i of the mask of a letter stands for the first i + 1 letters of `word`, and the last
+    bit for the whole word."""
+    if word not in _WORD_MASKS:
+        masks = {}
+        for position, letter in enumerate(word):
+            masks[letter] = masks.get(letter, 0) | 1 << position
+        _WORD_MASKS[word] = (masks, 1 << (len(word) - 1))
+    return _WORD_MASKS[word]
+
+
+class _Spotter:
+    """Looks for `word` in the compact form of a text that comes in pieces: only ASCII letters and
+    digits, case folded, as it came (before any cleaning). An escape sequence can have letters and
+    digits of its own, so after an ESC or C1 character any of them may be skipped, whatever the
+    sequence is. It keeps no piece, only the few letters a word split between two pieces needs, so
+    a chain of continued lines of any length takes the same memory."""
+
+    def __init__(self, word):
+        self.word = word
+        self.masks, self.complete = _word_masks(word)
+        self.reset()
+
+    def reset(self):
+        """Start a new text."""
+        self.found = self.escaped = False
+        self.tail = ""  # the last letters, while no escape was seen
+        self.matched = self.waiting = 0  # `matched` ends at the last letter, `waiting` after an escape
+
+    def feed(self, text):
+        """The next piece of the text; `found` says whether the word is in what came so far."""
+        if self.found:
+            return
+        compact = _NOT_COMPACT_RE.sub("", text.casefold())
+        if not self.escaped:
+            if not _ESCAPE_RE.search(compact):
+                joined = self.tail + compact
+                self.found = self.word in joined
+                self.tail = joined[1 - len(self.word):] if len(self.word) > 1 else ""
+                return
+            # From the first escape on, the search is bit-parallel; the letters before it, which
+            # are all of the partial matches that can go on, start it.
+            self.escaped = True
+            compact = self.tail + compact
+        matched, waiting = self.matched, self.waiting
+        for character in compact:
+            if character.isalnum():
+                matched = ((matched | waiting) << 1 | 1) & self.masks.get(character, 0)
+                if matched & self.complete:
+                    self.found = True
+                    break
+            else:
+                matched, waiting = 0, waiting | matched
+        self.matched, self.waiting = matched, waiting
+
+
 def _mentions(word, text):
-    """Whether the compact form of `text` (as it came, before any cleaning) has `word`: only ASCII
-    letters and digits, case folded. An escape sequence can have letters and digits of its own, so
-    after an ESC or C1 character any of them may be skipped, whatever the sequence is."""
-    compact = _NOT_COMPACT_RE.sub("", text.casefold())
-    if not _ESCAPE_RE.search(compact):
-        return word in compact
-    # Bit-parallel search: bit i stands for the first i + 1 letters of `word`. `matched` ends at
-    # the current character; `waiting` was followed by an escape, so it may go on anywhere later.
-    masks = {}
-    for position, letter in enumerate(word):
-        masks[letter] = masks.get(letter, 0) | 1 << position
-    complete = 1 << (len(word) - 1)
-    matched = waiting = 0
-    for character in compact:
-        if character.isalnum():
-            matched = ((matched | waiting) << 1 | 1) & masks.get(character, 0)
-            if matched & complete:
-                return True
-        else:
-            matched, waiting = 0, waiting | matched
-    return False
+    """Whether the compact form of `text` (as it came, before any cleaning) has `word`; see
+    `_Spotter`."""
+    spotter = _Spotter(word)
+    spotter.feed(text)
+    return spotter.found
 
 
 def _field(text, limit):
@@ -385,10 +441,17 @@ def _known_names(validators):
     return known if isinstance(known, (list, tuple, set, frozenset)) else ()
 
 
-def _validated(result, known_names):
+def _accounts(validators):
+    """The accounts the caller shares between the suggestions of one call, or None (the real ones)."""
+    accounts = validators.get("accounts") if isinstance(validators, dict) else None
+    return accounts if isinstance(accounts, se.AccountsSnapshot) else None
+
+
+def _validated(result, known_names, accounts=None):
     """`result` (a `safe` one) when the validators of `selinux.py` accept its fields, else the
     read-only version of the same suggestion. Saving a boolean value that may only last until the
-    next boot is not even copyable."""
+    next boot is not even copyable. `accounts` is the snapshot of the accounts of the whole call, so
+    that the homes are worked out once and not once per suggestion."""
     fields = result["fields"]
     try:
         operation = fields["operation"]
@@ -400,6 +463,7 @@ def _validated(result, known_names):
             se.validate_relabel(fields["path"], fields["recursive"])
         elif operation == "fcontext":
             se.validate_file_context(fields["pattern"], fields["type"])
+            se.refuse_account_homes(fields["pattern"], accounts)
         else:
             se.validate_port(fields["protocol"], fields["port"], fields["type"])
     except se.SelinuxError as error:
@@ -413,7 +477,9 @@ def classify_alert_suggestions(alert, validators=None):
 
     Each goes through `adapt_suggestion` and then through the pure validator of `selinux.py` that
     corresponds to its operation. `validators` is a dict whose `known_names` is the list of
-    booleans of `getsebool -a` of the same query (without it no boolean is accepted). What the
+    booleans of `getsebool -a` of the same query (without it no boolean is accepted) and whose
+    `accounts` (optional, a `selinux.AccountsSnapshot`) is shared by the calls of one listing, so
+    the homes of the machine are worked out once; without it the real ones are asked. What the
     adapter accepts and the validator rejects stays `advanced` (read-only). A `restorecon` of an
     alert that mentions `fcontext` (`labelRule` of the parser, or any of its suggestions, however
     badly written or beyond the limit) is never `safe` (rule 6): it is `advanced` with the reason
@@ -424,7 +490,7 @@ def classify_alert_suggestions(alert, validators=None):
     suggestions = alert.get("suggestions") if isinstance(alert, dict) else None
     if not isinstance(suggestions, (list, tuple)):
         return []
-    known_names = _known_names(validators)
+    known_names, accounts = _known_names(validators), _accounts(validators)
     label_rule = alert.get("labelRule") is True or any(
         type(line) is str and _mentions("fcontext", line) for line in suggestions)
     classified = []
@@ -434,7 +500,7 @@ def classify_alert_suggestions(alert, validators=None):
             if label_rule and result["fields"]["operation"] == "restorecon":
                 result = _advanced(REASON_COMPANION, result["original"], result["copyable"])
             else:
-                result = _validated(result, known_names)
+                result = _validated(result, known_names, accounts)
         classified.append(result)
     return classified
 
@@ -510,29 +576,34 @@ class _Alert:
         self.block = None
         self.after_marker = False
         self.info = {}
+        self.dated = {}  # the last line of each of DATED_KEYS after `Additional Information`
+        self.dated_before_raw = None  # `dated` as it was at the last `Raw Audit Messages` title
+        self.in_info = False
         self.pending = None  # (text, body, source, overlong) of a line that ends with a backslash
         self.label_rule = False
-        self.chain = []  # the lines continued so far, as they came, to find a split `fcontext`
+        self.chain = _Spotter("fcontext")  # the lines continued so far, as they came, for a split `fcontext`
         self.omitted = False  # something of this alert is not in the answer
 
     def look_for_label_rule(self, line, continued):
-        """Keep the whole `line` until its chain of continued lines ends, whatever is shown of
-        them. Only up to `Additional Information`: after it the word is part of a path or of an
-        audit record."""
+        """Look in the whole `line`, whatever is shown of it, and go on in the next one while the
+        chain of continued lines lasts; no line is kept. Only up to `Additional Information`:
+        after it the word is part of a path or of an audit record."""
         if self.label_rule or self.section not in ("head", "plugin"):
             return
-        self.chain.append(line)
+        self.chain.feed(line)
         if not continued:
             self.check_chain()
 
     def check_chain(self):
-        """Look for `fcontext` in the joined chain, as it came."""
-        self.label_rule = self.label_rule or _mentions("fcontext", "".join(self.chain))
-        self.chain = []
+        """Take what was found in the chain, as it came, and start a new one."""
+        self.label_rule = self.label_rule or self.chain.found
+        self.chain.reset()
 
     def feed(self, raw, text, overlong, continued):
         """One line: `raw` is at most MAX_LINE_CHARS characters, `text` is how it is displayed
         (stripped) and `continued` tells whether the whole line ends with a backslash."""
+        if self.in_info:
+            self._dated_line(text)
         plugin = _parse_plugin(text)
         if plugin is not None:
             self.flush()
@@ -546,10 +617,12 @@ class _Alert:
                 self.omitted = True
         elif text.rstrip(":") == INFO_TITLE:
             self.flush()
-            self.section, self.block = "info", None
+            self.section, self.block, self.in_info = "info", None, True
         elif text.startswith(RAW_TITLE):
             self.flush()
             self.section, self.block = "raw", None
+            if self.in_info:  # a title before the information ends nothing of it
+                self.dated_before_raw = dict(self.dated)
         elif self.section == "plugin" and self.block is not None:
             if text:
                 self._join(text, raw, overlong, continued)
@@ -594,14 +667,17 @@ class _Alert:
                 return
             if overlong:  # a command cut in the middle would be misleading to copy
                 self.omitted = True
-            else:
+            elif body not in block["commands"] and len(block["commands"]) <= MAX_SUGGESTIONS:
+                # The first MAX_SUGGESTIONS + 1 different ones of the block are all that `finish`
+                # can use (it takes MAX_SUGGESTIONS and says that there are more).
                 block["commands"].append(body)
             return
         if text == "Do" or text.endswith(("execute:", "executing:", "run:")):
             block["marker"], self.after_marker = True, True
             if text == "Do":
                 return
-        if not block["marker"] and not discarded:
+        if not block["marker"] and not discarded and len(block["advice"]) < MAX_ADVICE_CHARS:
+            # Each line has a character at least: this many lines are all that the advice shows.
             block["advice"].append(text)
 
     def _info_line(self, text):
@@ -609,8 +685,21 @@ class _Alert:
         if cut <= 0:
             return
         key, value = text[:cut].strip(), text[cut:].strip()
-        if value:
+        if value and key == "Target Objects":  # the only one that is read: nothing else is kept
             self.info.setdefault(key, value)
+
+    def _dated_line(self, text):
+        """Keep the last line of each key of DATED_KEYS, whatever the section: they come last in the
+        information, after the fields that carry text of the system (a path with a line break could
+        otherwise put its own `Last Seen` line, or a title that ends the section, in front of the
+        real one). `finish` only takes what was kept up to the LAST `Raw Audit Messages` title: the
+        raw messages are not information, and a fake title put earlier does not hide the real
+        lines."""
+        cut = text.find("  ")
+        if cut > 0:
+            key, value = text[:cut].strip(), text[cut:].strip()
+            if key in DATED_KEYS and value:
+                self.dated[key] = value
 
     def finish(self):
         self.flush()
@@ -618,13 +707,14 @@ class _Alert:
         fields, info = dict(self.fields), self.info
         if not fields["target"] and info.get("Target Objects"):
             fields["target"] = _field(info["Target Objects"].split(" [")[0], FIELD_LIMITS["target"])
-        count = info.get("Alert Count", info.get("Count", ""))
+        dated = self.dated if self.dated_before_raw is None else self.dated_before_raw
+        count = dated.get("Alert Count", dated.get("Count", ""))
         if count.isascii() and count.isdigit():
             fields["count"] = MAX_COUNT if len(count) > 9 else min(int(count), MAX_COUNT)
         else:
             fields["count"] = None
         for key, name in (("firstSeen", "First Seen"), ("lastSeen", "Last Seen")):
-            fields[key] = _field(info[name], FIELD_LIMITS["seen"]) if info.get(name) else None
+            fields[key] = _field(dated[name], FIELD_LIMITS["seen"]) if dated.get(name) else None
         best = None
         for block in self.blocks:
             if best is None or (block["confidence"] if block["confidence"] is not None else -1) > (
@@ -647,6 +737,40 @@ class _Alert:
         return fields
 
 
+_SEEN_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\s+(\S+))?", re.ASCII)
+
+
+def _seen_key(seen):
+    """The sort key of a `Last Seen` text: its moment in seconds. `sealert` prints the local time
+    and the zone name after it tells summer time from winter time, so the repeated hour of the
+    autumn keeps its order. A date that is missing or not real (`2026-99-99 99:99:99`) is
+    unreadable: older than any date."""
+    match = _SEEN_DATE.match(seen) if isinstance(seen, str) else None
+    if match is None:
+        return _UNREADABLE
+    *parts, zone = match.groups()
+    numbers = tuple(map(int, parts))
+    try:
+        datetime.datetime(*numbers)
+        std, dst = time.tzname
+        return time.mktime((*numbers, 0, 0, 1 if zone == dst != std else 0 if zone == std else -1))
+    except (ValueError, OverflowError, OSError):
+        return _UNREADABLE
+
+
+def _lines(text):
+    """The lines of `text`, which end only at LF, one at a time: the same as splitting it at every LF
+    (the empty one after a last LF included) without a list of all of them."""
+    start = 0
+    while True:
+        end = text.find("\n", start)
+        if end < 0:
+            yield text[start:]
+            return
+        yield text[start:end]
+        start = end + 1
+
+
 def _failure(message_key):
     return {"ok": False, "status": "error", "messageKey": message_key, "alerts": [], "total": 0,
             "truncated": False}
@@ -661,14 +785,20 @@ def parse_sealert_output(text, cut=False):
     it are kept and `truncated` is set with `selinux.alert.more_alerts`. If no complete alert is
     left, that is `selinux.alert.input_too_large`.
 
-    Defensive and pure: the input must be a `str` of at most 1 MiB (otherwise `ok` is false with
+    Defensive and pure: the input must be a `str` of at most 4 MiB (otherwise `ok` is false with
     `selinux.alert.input_invalid` or `selinux.alert.input_too_large`); a non-empty output without
     any readable `SELinux is preventing …` line is `selinux.alert.output_unrecognized`; an empty one
     is no alerts. Lines end only at LF: the caller decodes the output without translating the CR.
-    Every such line closes the alert before it, also when it cannot be read. At most 200 alerts are
-    read and at most 20 suggestions per alert; `truncated` says that something is missing, with
-    `selinux.alert.more_alerts` (alerts) or `selinux.alert.more_suggestions` (suggestions or
-    plugins of an alert, or a command or continued line that is too long).
+    Every such line closes the alert before it, also when it cannot be read. The alerts come newest
+    first by `lastSeen` (its `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS` start, in the local
+    time, with its zone name to tell summer from winter time by the rules of `TZ` or
+    `/etc/localtime`; an alert whose date is missing or not real goes last; equal dates keep the
+    order of `sealert`), and past 200 the oldest of what was read are dropped. The count and
+    the dates are the last lines of their name after `Additional Information`, so a path with a line
+    break cannot put its own in front of the real ones. At most 20 suggestions per alert are read;
+    `truncated` says that something is missing, with `selinux.alert.more_alerts` (alerts) or
+    `selinux.alert.more_suggestions` (suggestions or plugins of an alert, or a command or continued
+    line that is too long).
 
     Each alert is `{id, source, permission, class, target, count, firstSeen, lastSeen, plugin,
     confidence, advice, suggestions, labelRule}`: `id` is the index in this answer, `count` an int
@@ -687,38 +817,56 @@ def parse_sealert_output(text, cut=False):
         return _failure(INPUT_INVALID)
     if len(text) > MAX_INPUT_CHARS:
         return _failure(INPUT_TOO_LARGE)
-    alerts, current, unread, content = [], None, False, False
-    for line in text.split("\n"):
+    # Only the MAX_ALERTS newest alerts stay (a heap of `(moment, -position, fields, omitted)`; the
+    # smallest is the oldest and, among equal moments, the last one of sealert), so the memory does
+    # not grow with the number of alerts; the lines are read one at a time, and each alert is
+    # finished when the next header closes it.
+    kept, read, current, unread, content = [], 0, None, False, False
+
+    def keep(alert):
+        nonlocal read, unread
+        fields = alert.finish()
+        entry = (_seen_key(fields["lastSeen"]), -read, fields, alert.omitted)
+        read += 1
+        if len(kept) < MAX_ALERTS:
+            heapq.heappush(kept, entry)
+        else:
+            unread = True
+            heapq.heappushpop(kept, entry)
+
+    for line in _lines(text):
         overlong = len(line) > MAX_LINE_CHARS
         raw = line[:MAX_LINE_CHARS]
         stripped = _visible(raw).strip()
         content = content or bool(stripped)
         if stripped.startswith(HEADER_PREFIX):
+            if current is not None:
+                keep(current)
             current = None
             header = _parse_header(stripped)
             if header is None:
                 unread = True
                 continue
-            if len(alerts) >= MAX_ALERTS:
-                unread = True
-                break
-            current = _Alert(len(alerts), header)
-            alerts.append(current)
+            current = _Alert(read, header)
         elif current is not None:
             # The whole line: what is cut off still counts for the label rule and the backslash.
             continued = _visible(line).rstrip().endswith("\\")
             current.look_for_label_rule(line, continued)
             current.feed(raw, stripped, overlong, continued)
     if cut:
-        unread = True
-        if current is not None:
-            alerts.pop()  # the last header was readable and its alert may be missing lines
-        if not alerts:
-            return _failure(INPUT_TOO_LARGE)
-    if not alerts and content:
+        unread = True  # the last header was readable and its alert may be missing lines: it is dropped
+    elif current is not None:
+        keep(current)
+    if cut and not read:
+        return _failure(INPUT_TOO_LARGE)
+    if not read and content:
         return _failure(OUTPUT_UNRECOGNIZED)
-    built = [alert.finish() for alert in alerts]
-    omitted = any(alert.omitted for alert in alerts)
+    # Newest first; equal or unreadable dates keep the order of sealert. `id` is the index in this answer.
+    ordered = sorted(kept, reverse=True)
+    built = [entry[2] for entry in ordered]
+    for index, fields in enumerate(built):
+        fields["id"] = index
+    omitted = any(entry[3] for entry in ordered)
     message_key = MORE_ALERTS if unread else MORE_SUGGESTIONS if omitted else ""
     return {"ok": True, "status": "ok", "messageKey": message_key, "alerts": built, "total": len(built),
             "truncated": unread or omitted}

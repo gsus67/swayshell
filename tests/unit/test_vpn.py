@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import stat
@@ -8,22 +7,23 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
-
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
 sys.path.insert(0, str(ROOT / "lib"))
+
+from tests.unit.probe_process import run_in_group
 
 from swayshell import vpn
 from swayshell.config import load_json, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
-
 
 UUID = "01234567-89ab-cdef-0123-456789abcdef"
 OTHER_UUID = "fedcba98-7654-3210-fedc-ba9876543210"
@@ -165,10 +165,10 @@ class VpnTests(unittest.TestCase):
             ])
 
     def test_failed_action_is_not_remembered(self):
-        with patch.object(vpn, "_run_nmcli",
-                          side_effect=captured(["wireguard\n", vpn.VpnError("vpn.action_failed")])) as command:
-            with self.assertRaisesRegex(vpn.VpnError, "vpn.action_failed"):
-                vpn.set_connection("up", "Office")
+        with (patch.object(vpn, "_run_nmcli",
+                           side_effect=captured(["wireguard\n", vpn.VpnError("vpn.action_failed")])) as command,
+              self.assertRaisesRegex(vpn.VpnError, "vpn.action_failed")):
+            vpn.set_connection("up", "Office")
         self.assertEqual(command.call_count, 2)
 
     def test_turning_off_an_inactive_tunnel_is_remembered(self):
@@ -189,17 +189,17 @@ class VpnTests(unittest.TestCase):
                 self.assertEqual(command.call_args_list[-1].args, modify)
 
     def test_failed_reread_keeps_the_error_of_a_failed_turn_off(self):
-        with patch.object(vpn, "list_connections", side_effect=vpn.VpnError("vpn.list_failed")), \
-                patch.object(vpn, "_run_nmcli", side_effect=captured([
-                    "wireguard\n", vpn.VpnError("vpn.action_failed"), None,
-                ])):
-            with self.assertRaisesRegex(vpn.VpnError, "vpn.action_failed"):
-                vpn.set_connection("down", "Office")
+        with (patch.object(vpn, "list_connections", side_effect=vpn.VpnError("vpn.list_failed")),
+              patch.object(vpn, "_run_nmcli", side_effect=captured([
+                  "wireguard\n", vpn.VpnError("vpn.action_failed"), None,
+              ])),
+              self.assertRaisesRegex(vpn.VpnError, "vpn.action_failed")):
+            vpn.set_connection("down", "Office")
 
     def test_failed_save_is_reported_as_such(self):
         # The last case: "down" fails and saving the choice fails too.
         for action, down_code in (("up", 0), ("down", 0), ("down", 1)):
-            def nmcli(*arguments, capture=False, **_):
+            def nmcli(*arguments, capture=False, down_code=down_code, **_):
                 code = 0
                 if arguments[:2] == ("connection", "modify"):
                     code = 1
@@ -207,10 +207,10 @@ class VpnTests(unittest.TestCase):
                     code = down_code
                 return subprocess.CompletedProcess(arguments, code, "wireguard\n" if capture else None)
 
-            with self.subTest(action=action, down_code=down_code), \
-                    patch.object(vpn, "_nmcli", side_effect=nmcli):
-                with self.assertRaisesRegex(vpn.VpnError, "vpn.remember_failed"):
-                    vpn.set_connection(action, "Office")
+            with (self.subTest(action=action, down_code=down_code),
+                  patch.object(vpn, "_nmcli", side_effect=nmcli),
+                  self.assertRaisesRegex(vpn.VpnError, "vpn.remember_failed")):
+                vpn.set_connection(action, "Office")
 
     def test_failed_reread_after_an_action_hides_the_stale_state(self):
         old = [{"name": "Office", "active": True, "connected": True, "actionable": True}]
@@ -243,7 +243,8 @@ class VpnTests(unittest.TestCase):
         ):
             commands = []
 
-            def nmcli(*arguments, capture=False, **_):
+            def nmcli(*arguments, capture=False, commands=commands, modify_code=modify_code,
+                      down_code=down_code, **_):
                 commands.append(arguments)
                 output, code = "", 0
                 if arguments[:2] == ("connection", "import"):
@@ -260,7 +261,7 @@ class VpnTests(unittest.TestCase):
                     output = f"wg0:wireguard:{'' if down else 'wg0'}\n" if imported else ""
                 return subprocess.CompletedProcess(arguments, code, output if capture else None)
 
-            def shrunk(descriptor, size, alias):
+            def shrunk(descriptor, size, alias, *, missing=missing):
                 return import_descriptor(descriptor, size + missing, alias)
 
             with self.subTest(modify_code=modify_code, down_code=down_code, missing=missing), \
@@ -293,7 +294,7 @@ class VpnTests(unittest.TestCase):
             (True, 0, 0, "vpn.action_failed"), (False, 0, 0, ""),
             (False, 1, 0, "vpn.action_failed"), (True, 0, 1, "vpn.import_failed"),
         ):
-            def nmcli(*arguments, capture=False, **_):
+            def nmcli(*arguments, capture=False, active=active, read_code=read_code, **_):
                 output, code = "", 0
                 if arguments[:2] == ("connection", "import"):
                     Path(arguments[-1]).read_bytes()
@@ -306,7 +307,7 @@ class VpnTests(unittest.TestCase):
                     output = f"wg0:wireguard:{'wg0' if active else ''}\n"
                 return subprocess.CompletedProcess(arguments, code, output if capture else None)
 
-            def shrunk(descriptor, size, alias):
+            def shrunk(descriptor, size, alias, *, missing=missing):
                 return import_descriptor(descriptor, size + missing, alias)
 
             with self.subTest(active=active, read_code=read_code, missing=missing), \
@@ -441,10 +442,10 @@ class VpnTests(unittest.TestCase):
         ):
             # An unreadable list proves nothing: the failure of the deletion stands.
             for reread in (remaining, subprocess.CompletedProcess([], 8, "")):
-                with self.subTest(message=message, reread=reread.returncode), \
-                        patch.object(vpn, "_nmcli", side_effect=captured([*shown, outcome, reread])):
-                    with self.assertRaisesRegex(vpn.VpnError, message):
-                        vpn.set_connection("delete", "Office")
+                with (self.subTest(message=message, reread=reread.returncode),
+                      patch.object(vpn, "_nmcli", side_effect=captured([*shown, outcome, reread])),
+                      self.assertRaisesRegex(vpn.VpnError, message)):
+                    vpn.set_connection("delete", "Office")
 
     def test_delete_succeeds_when_the_profile_is_gone_despite_the_failure(self):
         for outcome in (subprocess.CompletedProcess([], 1), subprocess.TimeoutExpired("nmcli", 18)):

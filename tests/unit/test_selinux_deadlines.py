@@ -26,11 +26,39 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+# isort: split
+from tests.unit import fake_accounts
+from tests.unit.test_selinux import (
+    ALERT_BINARIES,
+    BASE,
+    FILE_RULES,
+    GETENFORCE,
+    GETSEBOOL,
+    HTTPD,
+    PATTERN,
+    POLICY_FILES,
+    SYSTEMD_RUN,
+    USER,
+    done,
+    readers,
+)
+
 from swayshell import privileged_unit
 from swayshell import selinux as se
-from tests.unit.test_selinux import (
-    ALERT_BINARIES, BASE, FILE_RULES, GETENFORCE, GETSEBOOL, HTTPD, PATTERN, POLICY_FILES, SYSTEMD_RUN, USER,
-    done, readers)
+
+_accounts_patch = None
+
+
+def setUpModule():
+    # The rules are judged over a made-up machine without accounts, never over the real one.
+    global _accounts_patch
+    _accounts_patch = fake_accounts.use()
+
+
+def tearDownModule():
+    _accounts_patch.stop()
+
 
 BINARIES = {**ALERT_BINARIES, "systemd_run": SYSTEMD_RUN}
 BUS = {"XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
@@ -94,10 +122,9 @@ def worst_case(action, steps, **tape_options):
         tape = Tape(hang_at, **tape_options)
         action(tape)
         worst = max(worst, tape.seconds)
-        if hang_at == steps - 1:
-            # The path that reaches its last step is the one that adds up every command of the request.
-            if tape.privileged != steps:
-                raise AssertionError((tape.privileged, steps))
+        # The path that reaches its last step is the one that adds up every command of the request.
+        if hang_at == steps - 1 and tape.privileged != steps:
+            raise AssertionError((tape.privileged, steps))
     return worst
 
 
@@ -185,10 +212,20 @@ class DeadlineTests(unittest.TestCase):
         for (name, _, steps, action, options), allowed in zip(cases, seconds):
             self.check("alert: " + name, worst_case(action, steps, **options), allowed * 1000 + margin)
 
+    def test_the_interface_waits_for_the_read_of_the_permissive_domains(self):
+        worst = worst_case(lambda run: se.list_permissive(run=run, **OPTIONS), 1)
+        self.check("list-permissive", worst, self.margin("SelinuxService.qml", "permissiveTimeoutMs"))
+
+    def test_the_interface_waits_for_the_read_of_the_booleans_with_a_saved_change(self):
+        worst = worst_case(lambda run: se.list_local_booleans(run=run, **OPTIONS), 1)
+        self.check("list-local-booleans", worst,
+                   self.margin("SelinuxService.qml", "localBooleansTimeoutMs"))
+
     def test_the_interface_waits_for_a_boolean_of_its_own_page(self):
         for name, scope, prop in (("until restart", "session", "applySessionTimeoutMs"),
                                   ("permanent", "permanent", "applyPermanentTimeoutMs")):
-            worst = worst_case(lambda run: se.set_boolean("virt_use_usb", "on", scope, run=run, **OPTIONS), 1)
+            worst = worst_case(
+                lambda run, *, scope=scope: se.set_boolean("virt_use_usb", "on", scope, run=run, **OPTIONS), 1)
             self.check("boolean, " + name, worst, self.margin("SelinuxService.qml", prop))
 
 

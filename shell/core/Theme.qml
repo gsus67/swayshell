@@ -102,15 +102,18 @@ Singleton {
     readonly property int barBorderWidth: flatBar ? 0 : borderWidth
     readonly property color barBorder: accent
     property int barHeight: 26
-    readonly property int controlHeight: swayLook ? barHeight : Math.max(16, barHeight - 4)
-    readonly property int barPadding: swayLook ? 8 : Math.max(2, Math.round(spacing / 2))
+    readonly property int controlHeight: swayLook ? barHeight : Math.max(16, barHeight - scaled(4))
+    readonly property int barPadding: swayLook ? scaled(8) : Math.max(2, scaled(spacing / 2))
     readonly property real barControlSpacing: swayLook ? 0 : Math.max(1, barPadding / 2)
-    // Eleven's taller bar grows the fixed SwaySH sizes and keeps its text moderate.
-    // Catppuccin already derives text and icons from the height, so both stay in step.
-    readonly property real barScale: eleven ? Math.max(1, barHeight / 32) : 1
+    // The fixed SwaySH sizes grow with the interface text size (textScale), like the bar height does.
+    // Eleven's taller bar also grows them with its height, which already includes the text size
+    // (Resolved.scaledBarHeight), so the larger of the two applies: never both multiplied.
+    // The bar padding follows the text size only (never barScale), so Eleven's taller bar leaves it as it was.
+    // Catppuccin derives text and icons from the height; its padding also follows the text size.
+    readonly property real barScale: Math.max(textScale / 100, eleven ? barHeight / 32 : 1)
     readonly property int barFontSize: eleven && swayLook ? Math.max(12, Math.round(barHeight * 0.32))
         : Math.max(10, Math.round(barHeight * 0.48))
-    readonly property int barIconSlot: swayLook ? Math.round(27 * barScale) : Math.max(12, controlHeight - 4)
+    readonly property int barIconSlot: swayLook ? Math.round(27 * barScale) : Math.max(12, controlHeight - scaled(4))
     readonly property int barIconCanvas: swayLook ? Math.round(16 * barScale) : barIconSlot
     readonly property int barIconInk: swayLook ? Math.round(13 * barScale) : Math.max(10, Math.round(barIconSlot * 0.78))
     readonly property int barStatusSlot: swayLook ? Math.round(21 * barScale) : controlHeight
@@ -289,26 +292,31 @@ Singleton {
     readonly property string rowStyle: shape.rowStyle
     readonly property int spacing: livePalette.spacing ?? palette.spacing ?? selectedTheme.spacing ?? bundled.spacing ?? 8
     readonly property string fontFamily: configuredFont || livePalette.font || palette.font || selectedTheme.font || "JetBrainsMono Nerd Font"
-    readonly property int bodyFontSize: 13
-    readonly property int labelFontSize: 11
+    // Interface text size in percent (appearance textScale); the panels are sized from the body font.
+    property int textScale: 100
+    readonly property int bodyFontSize: Math.round(13 * textScale / 100)
+    readonly property int labelFontSize: Math.round(11 * textScale / 100)
+    // A size in pixels for the base text, grown with it: panels whose size is not derived from the text use this.
+    function scaled(size: real): int { return Math.round(size * textScale / 100); }
     readonly property int glyphMeasureSize: 64
     readonly property int rowHeight: 28
     // With a notification centre the clock panel also holds the history.
-    readonly property int clockPanelWidth: notificationCenter ? 340 : 280
-    readonly property int notificationListMaxHeight: 220
-    readonly property int audioPanelWidth: 360
-    readonly property int audioPanelMaxHeight: 540
-    readonly property int powerPanelWidth: 360
-    readonly property int quickSettingsWidth: 390
-    readonly property int quickSettingsMaxHeight: 440
-    readonly property int networkPanelWidth: 380
-    readonly property int networkPanelMaxHeight: 540
+    // The widths and the maximum heights of the panels grow with the interface text size.
+    readonly property int clockPanelWidth: scaled(notificationCenter ? 340 : 280)
+    readonly property int notificationListMaxHeight: scaled(220)
+    readonly property int audioPanelWidth: scaled(360)
+    readonly property int audioPanelMaxHeight: scaled(540)
+    readonly property int powerPanelWidth: scaled(360)
+    readonly property int quickSettingsWidth: scaled(390)
+    readonly property int quickSettingsMaxHeight: scaled(440)
+    readonly property int networkPanelWidth: scaled(380)
+    readonly property int networkPanelMaxHeight: scaled(540)
     readonly property int audioMarkerSize: 12
     readonly property int sliderHeight: 24
     readonly property int sliderTrackHeight: 3
     readonly property int sliderHandleSize: 11
     readonly property real disabledControlOpacity: 0.55
-    readonly property int fieldWidth: 200
+    readonly property int fieldWidth: scaled(200)
     readonly property int lockBoxWidth: Math.round(bodyFontSize * 20)
     // Start menu dimensions follow the body font and the theme's spacing.
     readonly property int menuTextLimit: 160
@@ -434,7 +442,7 @@ Singleton {
         if (!swayLook)
             return Math.max(controlHeight, contentWidth + 2 * barPadding);
         if (workspace)
-            return Math.max(workspaceSlot, contentWidth + 4);
+            return Math.max(workspaceSlot, contentWidth + scaled(4));
         if (hasIcon && !hasLabel)
             return barStatusSlot;
         return Math.max(hasIcon ? barIconSlot : 0, contentWidth + barPadding);

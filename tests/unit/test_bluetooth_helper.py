@@ -1,16 +1,15 @@
 """Bluetooth search and pairing helper, with a simulated BlueZ: no bus, no radio."""
 
-from contextlib import redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import sys
-from types import ModuleType, SimpleNamespace
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest import mock
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -150,7 +149,7 @@ class BlueZ:
         def run():
             try:
                 script(self)
-            except BaseException as error:  # `main` would turn a failed assertion into an event.
+            except BaseException as error:  # noqa: BLE001 - `run` is the fake MainLoop.run, called synchronously: it collects any failure, assertions included, so the test fails; `main` would turn it into an event.
                 failures.append(error)
 
         def watch(descriptor, _priority, _condition, callback, *extra):

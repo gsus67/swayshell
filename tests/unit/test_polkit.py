@@ -2,7 +2,6 @@
 import contextlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -12,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -20,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import popen_in_group, read_until_closed, run_in_group
 from tests.unit.qml_source import deferred_handler
+
 CORE = ROOT / "shell" / "core"
 PROMPT = CORE / "PolkitPrompt.qml"
 WINDOW = CORE / "PolkitPromptWindow.qml"
@@ -177,7 +177,7 @@ class PolkitChannelTests(unittest.TestCase):
         self.assertIn("/swayshell-polkit.sock", controller)
         self.assertIn('startsWith("/")', controller)
         # No timer may do work per tick other than writing to the open socket or retrying a closed one.
-        timers = re.findall(r"Timer \{(.*?)\n    \}", controller, re.S)
+        timers = re.findall(r"Timer \{(.*?)\n    \}", controller, re.DOTALL)
         self.assertEqual(len(timers), 2)
         heartbeat, retry = timers
         self.assertIn("interval: 1000", heartbeat)

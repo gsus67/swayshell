@@ -1,12 +1,11 @@
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -48,7 +47,7 @@ class NotificationTests(unittest.TestCase):
         self.assertNotIn("slice(-service.maximumVisible)", self.service)
 
     def test_enforce_limit_never_dismisses_critical_notifications(self):
-        body = re.search(r"function enforceLimit\(\): void \{(.*?)\n    \}", self.service, re.S)
+        body = re.search(r"function enforceLimit\(\): void \{(.*?)\n    \}", self.service, re.DOTALL)
         self.assertIsNotNone(body)
         self.assertIn("const visible = visibleNotifications();", body.group(1))
         self.assertRegex(body.group(1),
@@ -79,9 +78,8 @@ class NotificationTests(unittest.TestCase):
                          "onClicked: card.modelData.dismiss()"):
             self.assertIn(fragment, self.popups)
 
-    @unittest.skipUnless(QS, "quickshell requerido")
-    def test_popup_position_and_shadow_per_theme_in_qml(self):
-        """Runs the popups in a fake window: PanelWindow needs a Wayland compositor."""
+    def run_popups_in_fake_window(self, qml):
+        """Runs `qml` (a shell.qml) with the popups in a fake window: PanelWindow needs a Wayland compositor."""
         source = self.popups
         for old, new in (("PanelWindow {", "FakeWindow {"),
                          ("    anchors {", "    edges {"),
@@ -101,7 +99,7 @@ class NotificationTests(unittest.TestCase):
             (shell / "core/FakeWindow.qml").write_text(FAKE_WINDOW)
             with (shell / "core/qmldir").open("a") as registry:
                 registry.write("FakeWindow 1.0 FakeWindow.qml\n")
-            (shell / "shell.qml").write_text(QML_POSITION)
+            (shell / "shell.qml").write_text(qml)
             env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
@@ -115,6 +113,23 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, output)
         for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
             self.assertNotIn(error, output)
+        return output
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_resident_notification_stays_after_its_action_and_icon_paths_are_encoded(self):
+        # Quickshell closes a non-resident notification when its action is invoked; the popup must not
+        # close the resident one (a player keeps its controls), and must not close the others itself.
+        output = self.run_popups_in_fake_window(QML_ACTIONS)
+        report = json.loads(re.search(r"ACTIONS (.*)", output).group(1))
+        self.assertEqual(report["resident"], {"invoked": 1, "dismissed": 0})
+        self.assertEqual(report["plain"], {"invoked": 1, "dismissed": 0})
+        # A `#` or `?` in a local path is part of the path, not the fragment or the query of the URL.
+        self.assertEqual(report["icon"], "file:///tmp/a%23b%3Fc%20d.png")
+        self.assertEqual(report["plainIcon"], "file:///usr/share/pixmaps/x.png")
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_popup_position_and_shadow_per_theme_in_qml(self):
+        output = self.run_popups_in_fake_window(QML_POSITION)
         reports = {}
         for line in output.splitlines():
             if "POPUPS " in line:
@@ -144,12 +159,15 @@ class NotificationTests(unittest.TestCase):
                 self.assertFalse(report["masked"])
 
     def test_untrusted_text_and_icons_cannot_fetch_remote_content(self):
-        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', self.popups, re.S)
+        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', self.popups, re.DOTALL)
         self.assertEqual(len(texts), 2)
         for text in texts:
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertIn("bodyMarkupSupported: false", self.service)
         self.assertIn("bodyHyperlinksSupported: false", self.service)
+        self.assertIn('"file://" + icon.split("/").map(encodeURIComponent).join("/")', self.popups)
+        self.assertNotIn('"file://" + icon;', self.popups)
+        self.assertIn("onClicked: modelData.invoke()", self.popups)
         self.assertIn('icon.startsWith("file:///")', self.popups)
         self.assertIn('/^[a-zA-Z0-9_.-]+$/.test(icon)', self.popups)
         self.assertIn("PackagedIcons.resolve([icon])", self.popups)
@@ -174,7 +192,7 @@ class NotificationTests(unittest.TestCase):
             self.assertNotIn(forbidden, self.service)
 
     def test_do_not_disturb_filters_only_the_popups(self):
-        body = re.search(r"function visibleNotifications\(\): var \{(.*?)\n    \}", self.service, re.S)
+        body = re.search(r"function visibleNotifications\(\): var \{(.*?)\n    \}", self.service, re.DOTALL)
         self.assertIsNotNone(body)
         self.assertNotIn("silenced", body.group(1))
         self.assertIn(".filter(notification => !service.silenced || service.isCritical(notification))",
@@ -195,7 +213,7 @@ class NotificationTests(unittest.TestCase):
 
     def test_history_view_is_plain_text_and_translated(self):
         view = (ROOT / "shell/modules/clock/ElevenNotifications.qml").read_text()
-        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', view, re.S)
+        texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', view, re.DOTALL)
         self.assertEqual(len(texts), 7)
         for text in texts:
             self.assertIn("textFormat: Text.PlainText", text)
@@ -225,9 +243,9 @@ class NotificationTests(unittest.TestCase):
             for old, new in (("import Quickshell.Services.Notifications\n", ""),
                              ("NotificationUrgency.Critical", "2"),
                              ("notification.id", "notification.serial"),
-                             ("    id: service\n", "    id: service\n"
-                              "    readonly property var testServer: server\n"
-                              "    readonly property var testPopups: popups\n")):
+                             ("    id: service\n", ("    id: service\n"
+                                                    "    readonly property var testServer: server\n"
+                                                    "    readonly property var testPopups: popups\n"))):
                 self.assertIn(old, source)
                 source = source.replace(old, new)
             (core / "NotificationService.qml").write_text(source)
@@ -355,6 +373,55 @@ ShellRoot {
             measure(name);
             ticks = 0;
             step++;
+        }
+    }
+}
+'''
+
+QML_ACTIONS = r'''
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var counts: ({resident: {invoked: 0, dismissed: 0}, plain: {invoked: 0, dismissed: 0}})
+    function walk(item, visit) {
+        visit(item);
+        for (let index = 0; index < item.children.length; index++)
+            walk(item.children[index], visit);
+    }
+    function press(label) {
+        walk(popups, item => { if (item.label === label) item.clicked(); });
+    }
+    function make(name, resident, icon) {
+        return {summary: name, body: "", appIcon: icon, resident: resident,
+                actions: [{text: name + "Action", invoke: () => root.counts[name].invoked++}],
+                dismiss: () => root.counts[name].dismissed++};
+    }
+
+    FloatingWindow {
+        implicitWidth: 800
+        implicitHeight: 600
+
+        NotificationPopups {
+            id: popups
+            notifications: [root.make("resident", true, "/tmp/a#b?c d.png"),
+                            root.make("plain", false, "/usr/share/pixmaps/x.png")]
+        }
+    }
+
+    Timer {
+        interval: 300
+        running: true
+        onTriggered: {
+            root.press("residentAction");
+            root.press("plainAction");
+            console.log("ACTIONS " + JSON.stringify({
+                resident: root.counts.resident, plain: root.counts.plain,
+                icon: popups.iconSource("/tmp/a#b?c d.png"),
+                plainIcon: popups.iconSource("/usr/share/pixmaps/x.png")}));
+            Qt.quit();
         }
     }
 }

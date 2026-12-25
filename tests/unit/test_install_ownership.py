@@ -1,14 +1,13 @@
 """Exercise installer ownership guards with isolated files and a fake manager."""
 import hashlib
 import os
-from pathlib import Path
 import re
 import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -17,7 +16,6 @@ from tests.unit.profile_env import isolated_environment
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import units
 from swayshell.foot_theme import stub_ini, theme_ini
-
 
 # The unit as published in c7dad4c: it loads the app like the legacy one and nobody edited it.
 RENAMED_UNIT = b"""[Unit]
@@ -51,6 +49,68 @@ UMask=0077
 [Install]
 WantedBy=sway-session.target
 """
+# The two versions of sway-bar.service that a git checkout of 2026-12-10 installed (86c46fac and
+# f5274728), byte for byte. They load %E/sway-bar/app, so the check for the swayshell paths misses them.
+OLD_BAR_UNIT_FIRST = b"""[Unit]
+Description=sway-bar (Quickshell)
+PartOf=sway-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%E/sway-bar/app
+ExecStartPre=%E/sway-bar/app/bin/sway-barctl apply --if-missing
+ExecStart=quickshell --no-color -p %E/sway-bar/app/shell/shell.qml
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+StateDirectory=sway-bar
+StateDirectoryMode=0700
+CacheDirectory=quickshell
+CacheDirectoryMode=0700
+# Quickshell IPC/logs and Qt caches, plus the state prepared above.
+ReadWritePaths=%t %S/sway-bar %C/quickshell
+UMask=0077
+
+[Install]
+WantedBy=sway-session.target
+"""
+OLD_BAR_UNIT_SECOND = b"""[Unit]
+Description=sway-bar (Quickshell)
+PartOf=sway-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%E/sway-bar/app
+ExecStartPre=%E/sway-bar/app/bin/sway-barctl apply --if-missing
+ExecStart=quickshell --no-color -p %E/sway-bar/app/shell/shell.qml
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+StateDirectory=sway-bar
+StateDirectoryMode=0700
+CacheDirectory=quickshell
+CacheDirectoryMode=0700
+# Quickshell IPC/logs and Qt caches, plus the state prepared above. The config
+# directory is writable only so the bar can persist a drag-and-drop reorder by
+# running `sway-barctl move`; the app and installed modules stay read-only.
+ReadWritePaths=%t %S/sway-bar %C/quickshell -%E/sway-bar
+ReadOnlyPaths=-%E/sway-bar/app -%E/sway-bar/modules
+UMask=0077
+
+[Install]
+WantedBy=sway-session.target
+"""
+OLD_BAR_UNITS = (OLD_BAR_UNIT_FIRST, OLD_BAR_UNIT_SECOND)
 LEGACY_FUNCTIONS = ("fail", "exists", "owns_unit", "matches_previous_unit", "known_unit", "edited_unit", "same_copy",
                     "existing_copy", "backup_edited_unit")
 
@@ -104,11 +164,12 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
             "fail", "exists", "stub_body", "owns_foot_theme", "owns_foot_stub", "foot_include_present",
             "foot_link_keeps_include", "drop_foot_include",
         ))
-        # The slice stops before the `fi` that closes the enclosing `if ! $blocks_kept` of install.sh,
-        # ahead of the Windows-program step. A foot.ini that cannot be edited does not fail there but
+        # The slice stops before the portal configuration step, which follows the foot one inside the
+        # `if ! $blocks_kept` of install.sh (test_install.py covers it end to end), so it needs neither
+        # its functions nor its variables here. A foot.ini that cannot be edited does not fail there but
         # at the end, where install.sh exits 1 on `foot_failed`: both lines are taken from the source.
         start = self.source.index("        foot_removed=false")
-        branch = self.source[start:self.source.index("    fi\n    # The launcher is recognised by its mark", start)]
+        branch = self.source[start:self.source.index("        # The install publishes it for every Sway session", start)]
         initial = re.search(r"^    foot_failed=false$", self.source, re.MULTILINE)
         final = re.search(r"^    if \$foot_failed; then exit 1; fi$", self.source, re.MULTILINE)
         self.assertTrue(initial and final and initial.start() < start < final.start())
@@ -290,6 +351,8 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
     def test_legacy_migration_only_disables_and_removes_owned_units(self):
         functions = "\n".join(self.function(name) for name in LEGACY_FUNCTIONS)
         self.assertIn(hashlib.sha256(RENAMED_UNIT).hexdigest(), units.SHIPPED[units.MAIN_UNIT])
+        for content in OLD_BAR_UNITS:
+            self.assertIn(hashlib.sha256(content).hexdigest(), units.SHIPPED[units.LEGACY_UNIT])
         branch = self.source[self.source.index("old_path=$unit_dir/$legacy_unit"):self.source.index('if ! cmp -s -- "$root/systemd/$unit"')]
         old = self.unit_dir / "sway-bar.service"
         wants = self.unit_dir / "sway-session.target.wants"
@@ -298,8 +361,12 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         enabled.symlink_to(old)
         generated = (ROOT / "systemd/swayshell.service").read_bytes()
         edited = generated + b"Environment=MINE=1\n"
+        edited_bar = OLD_BAR_UNIT_SECOND + b"Environment=MINE=1\n"
         backup = self.unit_dir / "sway-bar.service.swayshell.bak"
-        for content in (b"[Service]\nExecStart=/usr/bin/sleep infinity\n", None, generated, RENAMED_UNIT, edited):
+        # The real old sway-bar.service bytes are ours and pristine: retired without a copy. Edited,
+        # they are retired after a copy. Only a unit that is not ours stays.
+        retired = (generated, RENAMED_UNIT, *OLD_BAR_UNITS, edited, edited_bar)
+        for content in (b"[Service]\nExecStart=/usr/bin/sleep infinity\n", None, *retired):
             with self.subTest(content=content):
                 backup.unlink(missing_ok=True)
                 old.unlink(missing_ok=True)
@@ -312,10 +379,10 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
                     old.write_bytes(content)
                 result = self.run_shell(functions + "\n" + branch)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(backup.exists(), content == edited)
-                if content == edited:
-                    self.assertEqual(backup.read_bytes(), edited)
-                if content in (generated, RENAMED_UNIT, edited) or content is None:
+                self.assertEqual(backup.exists(), content in (edited, edited_bar))
+                if content in (edited, edited_bar):
+                    self.assertEqual(backup.read_bytes(), content)
+                if content in retired or content is None:
                     self.assertFalse(old.is_symlink())
                     self.assertFalse(old.exists())
                     self.assertFalse(enabled.is_symlink())
@@ -383,6 +450,18 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         result = self.run_shell(self.function("matches_previous_unit") +
                                 '\nmatches_previous_unit "$unit_dir/$legacy_unit"')
         self.assertEqual(result.returncode, 0, result.stderr)
+        # The units written when the project was still called sway-bar load %E/sway-bar/app.
+        for content in OLD_BAR_UNITS:
+            old.write_bytes(content)
+            result = self.run_shell(self.function("matches_previous_unit") +
+                                    '\nmatches_previous_unit "$unit_dir/$legacy_unit"')
+            self.assertEqual(result.returncode, 0, result.stderr)
+        # A working directory of one name with the program of the other is not any of ours.
+        old.write_text("WorkingDirectory=%E/sway-bar/app\n"
+                       "ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml\n")
+        result = self.run_shell(self.function("matches_previous_unit") +
+                                '\nmatches_previous_unit "$unit_dir/$legacy_unit"')
+        self.assertEqual(result.returncode, 1, result.stderr)
 
         unrelated = self.unit_dir / "unrelated.service"
         unrelated.write_text("[Service]\nExecStart=/usr/bin/sleep infinity\n")

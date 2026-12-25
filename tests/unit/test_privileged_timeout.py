@@ -9,15 +9,16 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,8 +30,7 @@ from tests.unit.probe_process import run_in_group
 
 import security
 from swayshell import firewall as fw
-from swayshell import firewalld_dbus
-from swayshell import privileged_unit
+from swayshell import firewalld_dbus, privileged_unit
 from swayshell import selinux as se
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
@@ -86,7 +86,17 @@ class FirewallTimeoutTests(UnitAssertions):
 
         client = Mock()
         client.get_default_zone.return_value = "public"
-        client.get_active_zones.side_effect = fw.FirewalldDBusError("unavailable")
+        reads = []
+
+        def active_zones():
+            # The zones in use are read once before a save; the read-back afterwards finds the bus gone.
+            if action == "save-permanent" and not reads:
+                reads.append(1)
+                return {}
+            raise fw.FirewalldDBusError("unavailable")
+
+        client.get_active_zones.side_effect = active_zones
+        client.get_zone_settings.return_value = {"target": "default"}
         # Some read-back paths build their own client: it must never reach the real system bus.
         with patch.object(fw, "FirewalldClient", return_value=client):
             state = fw.perform_action(action, args, binaries=BINS, runner=runner, dbus_client=client)
@@ -159,8 +169,8 @@ class FirewallTimeoutTests(UnitAssertions):
         for name in ("SIGHUP", "SIGINT", "SIGKILL"):
             with self.subTest(signal=name):
                 result = fw.run_argv([sys.executable, "-I", "-c",
-                                      "import os, signal; signal.signal(signal.SIGINT, signal.SIG_DFL); "
-                                      f"os.kill(os.getpid(), signal.{name})"])
+                                      ("import os, signal; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                                       f"os.kill(os.getpid(), signal.{name})")])
                 self.assertEqual((result.returncode, result.interrupted, result.os_error), (-1, True, False))
         cut = fw.CommandResult(-1, interrupted=True)
         self.assertEqual(fw._classify_write_failure(cut), "firewall.change_uncertain")
@@ -226,6 +236,16 @@ class FirewallTimeoutTests(UnitAssertions):
         self.assertEqual((done.returncode, done.stdout, done.stderr, done.os_error), (3, "C\n", "bad\n", False))
         slow = fw.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(20)"], timeout=0.2)
         self.assertEqual((slow.returncode, slow.stderr, slow.os_error), (-1, "timeout", False))
+
+    def test_run_argv_empties_language_which_gettext_reads_before_lc_all(self):
+        # ufw is Python: gettext.find looks at LANGUAGE before LC_ALL, so LANGUAGE=es keeps it in Spanish (#409).
+        script = "import os; print(repr(os.environ.get('LANGUAGE'))); print(os.environ['LC_ALL'], os.environ['LANG'])"
+        with patch.dict(os.environ, {"LANGUAGE": "es", "LC_ALL": "es_ES.UTF-8", "LANG": "es_ES.UTF-8"}):
+            result = fw.run_argv([sys.executable, "-I", "-c", script])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["''", "C C"])
+
+    def test_run_argv_failure_modes_are_not_a_deadline(self):
         # A program that cannot be executed is a failure, not a deadline.
         refused = PermissionError(13, "Permission denied", PKEXEC)
         with patch.object(fw.subprocess, "Popen", side_effect=refused):
@@ -234,8 +254,12 @@ class FirewallTimeoutTests(UnitAssertions):
 
 
 class SelinuxTimeoutTests(UnitAssertions):
-    BINARIES = {"pkexec": PKEXEC, "setenforce": "/usr/sbin/setenforce", "systemd_run": SYSTEMD_RUN}
-    BUS = {"XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
+    BINARIES: ClassVar[dict[str, str]] = {
+        "pkexec": PKEXEC, "setenforce": "/usr/sbin/setenforce", "systemd_run": SYSTEMD_RUN,
+    }
+    BUS: ClassVar[dict[str, str]] = {
+        "XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+    }
 
     def run_launch(self, outcome, binaries=None):
         calls, options = [], []
@@ -277,7 +301,7 @@ class SelinuxTimeoutTests(UnitAssertions):
 
 
 class AutologinTimeoutTests(UnitAssertions):
-    STATE = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
+    STATE: ClassVar[dict[str, object]] = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
 
     def test_a_timeout_stops_the_unit_and_reports_an_uncertain_result(self):
         calls = []
@@ -306,7 +330,7 @@ class AutologinTimeoutTests(UnitAssertions):
 
     def test_a_stop_that_fails_does_not_hide_the_uncertain_result(self):
         for error in (OSError("missing"), subprocess.TimeoutExpired("systemctl", 10)):
-            def runner(args, **kwargs):
+            def runner(args, *, error=error, **kwargs):
                 if args[0] == SYSTEMD_RUN:
                     raise subprocess.TimeoutExpired(args, kwargs["timeout"])
                 raise error
@@ -439,7 +463,7 @@ class StopFailureTests(unittest.TestCase):
                 (fw.CommandResult(-1, "", "Hangup"), "exit status -1"),
                 (fw.CommandResult(-1, interrupted=True), "interrupted"),
                 (fw.CommandResult(-2, "", "missing", os_error=True), "could not run")):
-            def runner(argv, timeout=15):
+            def runner(argv, timeout=15, *, stopped=stopped):
                 return (fw.CommandResult(-1, "", "timeout", timed_out=True) if argv[0] == SYSTEMD_RUN
                         else stopped)
 
@@ -459,7 +483,7 @@ class StopFailureTests(unittest.TestCase):
                 (se.CommandResult(-2, os_error=True), "could not run"),
                 # It ran and wrote too much: it did not fail to start.
                 (se.CommandResult(-1, truncated=True), "output truncated")):
-            def run(argv, **kwargs):
+            def run(argv, *, stopped=stopped, **kwargs):
                 return se.CommandResult(-1, timed_out=True) if argv[0] == SYSTEMD_RUN else stopped
 
             with self.subTest(reason=reason):
@@ -469,7 +493,7 @@ class StopFailureTests(unittest.TestCase):
 
     def test_autologin_names_the_unit_and_the_reason(self):
         for returncode, reason in ((0, None), (5, None), (1, "exit status 1")):
-            def runner(args, **kwargs):
+            def runner(args, *, returncode=returncode, **kwargs):
                 if args[0] == SYSTEMD_RUN:
                     raise subprocess.TimeoutExpired(args, kwargs["timeout"])
                 return SimpleNamespace(returncode=returncode)
@@ -507,7 +531,7 @@ class UiDeadlineTests(unittest.TestCase):
     def test_the_documented_margin_is_the_real_one(self):
         # The docs must not promise less than the helper may take after its deadline.
         selinux = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
-        self.assertIn("incluidos los %d s que puede tardar" % (self.SELINUX_STOP_MS // 1000), selinux)
+        self.assertIn(f"incluidos los {self.SELINUX_STOP_MS // 1000} s que puede tardar", selinux)
 
 
 STUB_HELPER = '''import json, os, sys

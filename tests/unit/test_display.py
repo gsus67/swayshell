@@ -1,14 +1,8 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
-from functools import partial
-from importlib.util import module_from_spec, spec_from_file_location
-from io import StringIO
 import itertools
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -20,8 +14,14 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from functools import partial
+from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+from pathlib import Path
+from typing import ClassVar
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
@@ -29,10 +29,15 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import (
+    ending_groups_on_stop,
+    lock_within,
+    quiet_since_last_mark,
+    run_in_group,
+)
+from tests.unit.qml_source import deferred_handler
 
 from swayshell.manifest import validate_manifest
-from tests.unit.probe_process import ending_groups_on_stop, lock_within, run_in_group
-from tests.unit.qml_source import deferred_handler
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -51,7 +56,7 @@ OUTPUTS = [
             {"width": 12, "height": 720, "refresh": 60000},
         ],
     },
-    {"name": "HDMI-A-1", "make": "Dell‮\n", "model": "U2720Q", "serial": "AB\n12", "active": True,
+    {"name": "HDMI-A-1", "make": "Dell\u202e\n", "model": "U2720Q", "serial": "AB\n12", "active": True,
      "scale": 1.5, "rect": {"x": -1440, "y": 120, "width": 1440, "height": 2560}, "transform": "90",
      "current_mode": {"width": 3840, "height": 2160, "refresh": 0},
      "modes": [{"width": 3840, "height": 2160, "refresh": 0}]},
@@ -241,6 +246,18 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(data["defaultSection"], "right")
         self.assertIs(data["network"], False)
         self.assertEqual(manifest["id"], "display")
+        # El módulo declara los programas del brillo (regla 2: la configuración declara lo que hay).
+        self.assertEqual(manifest["packages"], {"optional": ["brightnessctl", "ddcutil"]})
+
+    def test_restart_after_installing_ddcutil_is_said_in_both_languages_and_in_the_docs(self):
+        for lang, word in (("es", "reinicia"), ("en", "restart")):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
+            for key in ("display.brightness_denied", "display.brightness_no_bus"):
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn(word, catalog[key])
+        for name in ("docs/MODULOS.md", "docs/INSTALACION.md"):
+            with self.subTest(name=name):
+                self.assertIn("reinicia", (ROOT / name).read_text(encoding="utf-8").lower())
 
     def test_new_catalog_keys_cover_cli_errors_and_qml(self):
         catalogs = {lang: json.loads((ROOT / f"i18n/{lang}.json").read_text()) for lang in ("es", "en")}
@@ -261,7 +278,7 @@ class ManifestTests(unittest.TestCase):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertNotRegex(panel, r"\b(?:ListView|ScrollView)\b|\{\s*\.\.\.")
         self.assertIn("ScriptProcess", panel)
-        for text in re.findall(r"^\s*Text\s*\{(.*?)^\s*\}\s*$", panel, re.M | re.S):
+        for text in re.findall(r"^\s*Text\s*\{(.*?)^\s*\}\s*$", panel, re.MULTILINE | re.DOTALL):
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertIn('"display"', (ROOT / "shell/core/PanelHost.qml").read_text())
 
@@ -371,7 +388,8 @@ class ManifestTests(unittest.TestCase):
         widget = (MODULE_DIR / "Widget.qml").read_text()
         events = (ROOT / "shell/core/DisplayEvents.qml").read_text()
         self.assertIn("readonly property string error: writeError || readError", panel)
-        self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.readError = "";')
+        self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.outputsRead = true;\s*'
+                                r'panel\.readError = "";')
         self.assertIn("Component.onCompleted: refresh()", panel)
         self.assertRegex(panel, r"DisplayEvents \{\s*onChanged: panel\.refresh\(\)")
         # El único temporizador que espera es la cuenta atrás de la reversión; los demás son disparos
@@ -428,6 +446,120 @@ def store(state):
     os.replace(temporary, fixture / "state.json")
 
 
+def brightness_state():
+    """El brillo del caso: lo escrito por el propio CLI falso o, la primera vez, lo del caso."""
+    for path in (fixture / "brightness.json", fixture / "state.json"):
+        for _ in range(100):
+            try:
+                return json.loads(path.read_text())
+            except FileNotFoundError:
+                break
+            except ValueError:
+                time.sleep(0.02)
+    return {}
+
+
+def brightness_log(line):
+    with (fixture / "brightness-io.log").open("a") as log:
+        log.write(line + "\\n")
+
+
+# Cada orden anota que ha arrancado: la prueba mide así si el caso avanza (display_progress), y una
+# máquina cargada que tarda en lanzar el intérprete no se confunde con un caso parado.
+with (fixture / "activity.log").open("a") as log:
+    log.write("start\\n")
+
+
+# El brillo no es de la disposición: ni consume el guion ni consta como escritura de la disposición.
+# Fuera del cerrojo, para que una lectura y una escritura puedan solaparse si el panel las lanza a la vez;
+# «brightness_delay» las alarga y «brightness-io.log» anota cuándo empieza y acaba cada una.
+if args == ["brightness"]:
+    snapshot = brightness_state()
+    with (fixture / "brightness.log").open("a") as log:
+        log.write("read\\n")
+    brightness_log("read-start")
+    time.sleep(snapshot.get("brightness_delay", 0))
+    brightness_log("read-end")
+    # «brightness_read_error»: la lectura falla (no es que los monitores no tengan control).
+    if snapshot.get("brightness_read_error"):
+        print("no es JSON")
+        sys.exit(1)
+    print(json.dumps({"ok": True, "brightness": snapshot.get("brightness", [])}))
+    sys.exit(0)
+if args[:1] == ["brightness-set"]:
+    snapshot = brightness_state()
+    failure = snapshot.get("brightness_error")
+    with (fixture / "writes.log").open("a") as log:
+        log.write(json.dumps(args) + "\\n")
+    brightness_log("write-start")
+    time.sleep(snapshot.get("brightness_delay", 0))
+    if not failure:
+        for item in snapshot.get("brightness", []):
+            if item["ref"] == args[2]:
+                item["percent"] = int(args[3])
+        temporary = fixture / f"brightness.json.{os.getpid()}"
+        temporary.write_text(json.dumps(snapshot))
+        os.replace(temporary, fixture / "brightness.json")
+    brightness_log("write-end")
+    print(json.dumps({"ok": False, "error": failure} if failure else {"ok": True, "percent": int(args[3])}))
+    sys.exit(1 if failure else 0)
+
+# Las escenas guardadas del caso («scenes»): leerlas no consume el guion ni consta como escritura.
+if args == ["scenes"]:
+    # Como el CLI real, lee las pantallas (y con ellas calcula la lista) al empezar: una lectura retenida
+    # devuelve lo que había cuando se lanzó, aunque las pantallas cambien mientras espera. El caso reescribe
+    # «state.json» a la vez: si se lee a medias se reintenta.
+    snapshot = None
+    for _ in range(100):
+        try:
+            snapshot = json.loads((fixture / "state.json").read_text())
+            break
+        except ValueError:
+            time.sleep(0.02)
+    if snapshot is None:
+        print(json.dumps({"ok": False, "error": "state.json no se pudo interpretar en 100 intentos"}))
+        sys.exit(1)
+    # Una lectura ya empezada (con sus pantallas leídas) consta en el registro: el guion espera a ella.
+    with (fixture / "scene-reads.log").open("a") as log:
+        log.write("scenes\\n")
+    # «hold-scenes»: cada lectura espera a que exista «release-scenes» (la prueba decide cuándo termina; solo
+    # hay un tope de unos 10 s para que una prueba que falla no deje la lectura colgada). Cada lectura soltada
+    # consume «release-scenes»: la siguiente vuelve a quedar retenida.
+    for _ in range(500):
+        if not (fixture / "hold-scenes").exists():
+            break
+        if (fixture / "release-scenes").exists():
+            (fixture / "release-scenes").unlink(missing_ok=True)
+            break
+        time.sleep(0.02)
+    # También devuelve las identidades de los monitores con las que calculó la lista, las mismas que da
+    # «status»; «scenes_monitors» en el estado las sustituye (null: el CLI no pudo leer las pantallas).
+    monitors = [{key: output.get(key) for key in ("name", "make", "model", "serial")} for output in snapshot["outputs"]]
+    print(json.dumps({"ok": True, "scenes": snapshot.get("scenes", []),
+                      "monitors": snapshot["scenes_monitors"] if "scenes_monitors" in snapshot else monitors}))
+    sys.exit(0)
+
+# «hold_status» (en el estado del caso) o el archivo «hold-status»: la lectura de las pantallas espera a que
+# exista «release-status» (que no se consume: las siguientes ya no esperan), con el mismo tope de unos 10 s.
+def status_held():
+    if (fixture / "hold-status").exists():
+        return True
+    try:
+        return bool(json.loads((fixture / "state.json").read_text()).get("hold_status"))
+    except ValueError:  # el caso lo reescribe a la vez
+        return False
+
+if args == ["status"]:
+    # Las lecturas de las pantallas que han empezado, retenidas o no.
+    with (fixture / "status-asks.log").open("a") as log:
+        log.write("status\\n")
+
+if args == ["status"] and status_held():
+    for _ in range(500):
+        if (fixture / "release-status").exists():
+            break
+        time.sleep(0.02)
+
 with (fixture / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((fixture / "state.json").read_text())
@@ -470,6 +602,15 @@ with (fixture / "lock").open("w") as lock:
         elif args[0] in ("apply", "restore", "apply-save"):
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
+        # Como el CLI real, guardar añade la escena (con los monitores encendidos) y borrar la quita.
+        if args[0] == "scene-save" and behaviour in ("ok", "warn", "slow"):
+            kept = [scene for scene in state.get("scenes", []) if scene["name"] != args[1]]
+            kept.append({"name": args[1], "missing": False, "lit": [
+                {key: output.get(key, "") for key in ("name", "make", "model", "serial")}
+                for output in state["outputs"] if output.get("active", True)]})
+            state["scenes"] = kept
+        elif args[0] == "scene-delete" and behaviour in ("ok", "warn", "slow"):
+            state["scenes"] = [scene for scene in state.get("scenes", []) if scene["name"] != args[1]]
         # Las órdenes de una pantalla llevan al final qué monitor se mostraba.
         if args[0] in ("mode", "scale", "rotate", "position", "move", "vrr", "enable", "disable"):
             entries[0].update(json.loads(args[-1]))
@@ -488,6 +629,9 @@ with (fixture / "lock").open("w") as lock:
     elif state.pop("blind", False):
         behaviour = "blind"
         store(state)
+    elif state.get("status_error"):
+        # «status_error» (en el estado del caso): la lectura de las pantallas falla siempre.
+        behaviour = "blind"
 deadline = time.monotonic() + 10
 while gated and not (fixture / "go").exists() and time.monotonic() < deadline:
     time.sleep(0.02)
@@ -591,6 +735,25 @@ ShellRoot {
         return request.responseText.split("\\n").length - 1;
     }
 
+    // Las líneas de un registro del caso (las lecturas que ha empezado el CLI de pruebas).
+    function lines(name: string): int {
+        const request = new XMLHttpRequest();
+        request.open("GET", "file://" + Quickshell.env("DISPLAY_FIXTURE") + "/" + name, false);
+        request.send();
+        return request.responseText.split("\\n").length - 1;
+    }
+
+    // Antes del «Loader» y no después: window_driver envuelve en una ventana lo que hay entre el «Loader» y
+    // el «Timer», y `mark` y el arranque tienen que seguir siendo del «ShellRoot» (el «Timer» llama a driver.mark).
+    // Marca en el directorio del caso cada paso que se da (empieza con el arranque): la prueba mide así
+    // si el caso avanza (display_progress) y no le pone un plazo fijo a un paso, que con la máquina
+    // cargada tarda más sin estar parado.
+    function mark(name: string): void {
+        Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/step-" + name]);
+    }
+
+    Component.onCompleted: mark("begin")
+
     Loader {
         id: loader
         sourceComponent: Component {
@@ -609,10 +772,20 @@ ShellRoot {
         repeat: true
         running: true
         property int grace: 0
-        // Cuándo empezó el paso en curso.
-        property real since: Date.now()
+        // Desde cuándo espera el paso en curso (ms); solo sirve para dejar dicho, una vez, cuál espera. Es tiempo
+        // y no vueltas del «Timer»: con la máquina cargada las vueltas se alargan y el aviso llegaría tarde.
+        property double since: Date.now()
+        property bool told: false
 
-        // Sin esto, un paso que lanza o que no se cumple se repite hasta el límite del caso.
+        // Toda espera de un paso que aún no se cumple pasa por aquí: el aviso sale una vez, pasados 5 s, y dice cuál.
+        function waiting(): void {
+            if (!told && Date.now() - since > 5000) {
+                told = true;
+                console.info("DISPLAY_WAITING " + driver.steps[0]);
+            }
+        }
+
+        // Sin esto, un paso que lanza se repite hasta el límite del caso.
         function fail(reason: string): void {
             console.info("DISPLAY_FAILED " + driver.steps[0] + ": " + reason);
             stop();
@@ -635,20 +808,28 @@ ShellRoot {
                 }
                 return;
             }
-            if (Date.now() - since > 8000) {
-                fail("no se cumple");
-                return;
-            }
+            // Un paso que no se cumple no acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
+            // «wait» espera por diseño sus vueltas: no es un atasco y no cuenta.
             const [verb, value] = driver.steps[0].split(":");
             const panel = loader.item;
-            if (verb === "idle" && (panel.busy || panel.outputs.length === 0)) return;
-            if (verb === "confirm" && (!panel.confirming || panel.stale)) return;
-            if (verb === "writes" && driver.writes() < Number(value)) return;
-            if (verb === "outputs" && panel.outputs.length < Number(value)) return;
-            if (verb === "gone" && panel.outputs.length > Number(value)) return;
-            if (verb === "calm" && panel.identifying) return;
-            if (verb === "layout" && panel.keyboard?.active !== value) return;
-            if (verb === "serial" && panel.outputs[1]?.serial !== value) return;
+            // Si el paso aún no se cumple (el aviso sale solo entonces: uno que se cumple en esta vuelta no espera).
+            const unmet = (verb === "idle" && (panel.busy || panel.outputs.length === 0))
+                || (verb === "confirm" && (!panel.confirming || panel.stale))
+                || (verb === "writes" && driver.writes() < Number(value))
+                || (verb === "outputs" && panel.outputs.length < Number(value))
+                || (verb === "gone" && panel.outputs.length > Number(value))
+                || (verb === "calm" && panel.identifying)
+                || (verb === "layout" && panel.keyboard?.active !== value)
+                || (verb === "serial" && panel.outputs[1]?.serial !== value)
+                || (verb === "lit" && panel.brightness.length === 0)
+                // La segunda pantalla aún anuncia más modos que esos.
+                || (verb === "modes" && panel.outputs[1]?.modes.length > Number(value));
+            if (verb === "wait") {
+                since = Date.now();
+                told = false;
+            }
+            else if (unmet) waiting();
+            if (unmet) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
             driver.waited = 0;
             if (verb === "ready") {
@@ -702,7 +883,10 @@ ShellRoot {
                 if (/^display(Scale|Mode|Resolution|Angle|Vrr|Power)/.test(name)) panel.tab = 1;
                 else if (name !== "displayConfirm") panel.tab = 0;
                 const control = findAll(panel, name)[0];
-                if (!control) return;
+                if (!control) {
+                    waiting();
+                    return;
+                }
                 control.forceActiveFocus(Qt.TabFocusReason);
                 if (verb === "press" && name === "displayCanvas") panel.moveTo(output, 3840, 0);
                 else if (verb === "press") control.clicked();
@@ -794,11 +978,36 @@ ShellRoot {
             else if (verb === "places")
                 console.info("DISPLAY_PLACES " + panel.outputs.map(output => output.name + ":" + output.x + "," + output.y).join(" "));
             else if (verb === "next") panel.apply(["layout-next"]);
-            // La segunda pantalla ya anuncia como mucho esos modos.
-            else if (verb === "modes" && panel.outputs[1]?.modes.length > Number(value)) return;
+            // «modes:N» espera (arriba) a que la segunda pantalla anuncie como mucho N modos, y «lit» a la
+            // lectura del brillo; ninguno hace nada más. «bright» dice cómo se ve su control en la pestaña de
+            // ajustes del monitor elegido; «slide:N» lo mueve a N y lo suelta.
+            else if (verb === "modes" || verb === "lit") {}
+            // «names»: el texto que se ve con el nombre de cada monitor de la lista.
+            else if (verb === "names")
+                console.info("DISPLAY_NAMES " + JSON.stringify(findAll(panel, "displayOutputName").map(item => item.text)));
+            else if (verb === "bright") {
+                const slider = find(panel, "displayBrightness");
+                console.info("DISPLAY_BRIGHT " + (slider ? slider.enabled + " " + slider.value : "none") + " | "
+                    + (find(panel, "displayBrightnessNote")?.text || "-") + " | "
+                    + (find(panel, "displayBrightnessError")?.text || "-"));
+            }
+            // «errors»: cuántos controles de brillo se ven y el texto de cada aviso de fallo que se ve.
+            else if (verb === "errors")
+                console.info("DISPLAY_BRIGHT_ERRORS " + JSON.stringify({
+                    sliders: findAll(panel, "displayBrightness").length,
+                    errors: findAll(panel, "displayBrightnessError").map(item => item.text)}));
+            // «reread»: pide leer el brillo otra vez, como cuando cambian las pantallas encendidas.
+            else if (verb === "reread") panel.readBrightness();
+            else if (verb === "slide") {
+                const slider = find(panel, "displayBrightness");
+                slider.value = Number(value);
+                slider.commit();
+            }
             else if (verb === "close") loader.active = false;
             driver.steps.shift();
             since = Date.now();
+            told = false;
+            driver.mark(String(driver.steps.length));
         }
     }
 }
@@ -813,25 +1022,41 @@ import qs.core
 import "modules/display" as Display
 
 ShellRoot {
+    // Cada texto que se anota deja una marca en el directorio del caso: la prueba mide así si avanza
+    // (display_progress) y no le pone un plazo fijo, que con la máquina cargada tarda más sin estar parado.
+    property int marks: 0
+
     Display.Widget {
         id: widget
         settings: ({})
         services: ({})
         screen: null
         // El texto sin distribución no cuenta: también cambia al cargarse el catálogo.
-        onTooltipChanged: if (tooltip !== I18n.t("display.open_unread")) console.info("DISPLAY_TOOLTIP " + tooltip)
+        onTooltipChanged: {
+            if (tooltip === I18n.t("display.open_unread"))
+                return;
+            console.info("DISPLAY_TOOLTIP " + tooltip);
+            Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/step-" + (++marks)]);
+            // El texto avanza: el aviso cuenta desde este cambio y puede salir otra vez si se queda en el siguiente.
+            waiter.since = Date.now();
+            waiter.told = false;
+        }
     }
 
     Timer {
+        id: waiter
         interval: 40
         repeat: true
         running: true
-        property real since: Date.now()
+        // Desde el último cambio de texto (ms); solo sirve para dejar dicho, una vez, qué texto tenía.
+        property double since: Date.now()
+        property bool told: false
         onTriggered: {
             if (widget.tooltip.indexOf("German") < 0) {
-                if (Date.now() - since > 8000) {
-                    console.info("DISPLAY_FAILED sin la última distribución: " + widget.tooltip);
-                    Qt.quit();
+                // No acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
+                if (!told && Date.now() - since > 5000) {
+                    told = true;
+                    console.info("DISPLAY_WAITING sin la última distribución: " + widget.tooltip);
                 }
                 return;
             }
@@ -1046,8 +1271,54 @@ def cli_running(root):
     return False
 
 
+def display_progress(root, sway):
+    """Progreso de un caso para `run_in_group` y para esperar a sus restauraciones: crece con todo lo que hace.
+
+    Cada orden del CLI falso que arranca, cada lectura y escritura que anota, cada paso del guion del
+    panel o texto de ayuda del botón de la barra (Display.Widget) y cada petición al servidor de Sway.
+    Con la máquina cargada cada una tarda más, y un plazo fijo para todo el caso lo vencía sin que
+    estuviese parado: solo lo corta pasar el plazo sin que nada de esto cambie (un paso que no se
+    cumple, una orden colgada).
+    """
+    def seen():
+        sizes = []
+        for name in ("activity.log", "reads.log", "writes.log", "brightness-io.log"):
+            try:
+                sizes.append((root / name).stat().st_size)
+            except FileNotFoundError:
+                sizes.append(0)
+        return (*sizes, sum(1 for _ in root.glob("step-*")), len(sway.requests))
+    return seen
+
+
 # Casos a la vez: casi todo su tiempo es esperar, pero hay pasos con margen fijo, así que no más que CPU.
 WORKERS = min(8, os.cpu_count() or 1)
+
+
+class DisplayProgressTests(unittest.TestCase):
+    def test_each_thing_a_case_does_changes_its_progress(self):
+        # Si una fuente dejase de contar, un caso que avanza pero despacio se cortaría como si estuviese parado.
+        sway = Mock(requests=[])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seen = display_progress(root, sway)
+            first = seen()
+            self.assertEqual(seen(), first)  # sin novedad no cambia
+            values = [first]
+            for name in ("activity.log", "reads.log", "writes.log", "brightness-io.log"):
+                with (root / name).open("a", encoding="utf-8") as log:
+                    log.write("x\n")
+                values.append(seen())
+                with (root / name).open("a", encoding="utf-8") as log:
+                    log.write("x\n")
+                values.append(seen())
+            # La marca del arranque («begin») y las de los pasos, que se numeran (0, 1, ...).
+            for name in ("step-begin", "step-0", "step-1"):
+                (root / name).touch()
+                values.append(seen())
+            sway.requests.append(("conexión", ["output"]))
+            values.append(seen())
+        self.assertEqual(len(set(values)), len(values), values)
 
 
 class FakeCliHangTests(unittest.TestCase):
@@ -1098,22 +1369,22 @@ class FakeCliStateTests(unittest.TestCase):
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
 class PanelRestoreTests(unittest.TestCase):
-    A = ["mode", "eDP-1", "a2"]
-    A_AGAIN = ["mode", "eDP-1", "a3"]
+    A: ClassVar[list[str]] = ["mode", "eDP-1", "a2"]
+    A_AGAIN: ClassVar[list[str]] = ["mode", "eDP-1", "a3"]
     BACK_A = back({"mode": "a1"}, {})
-    B = ["mode", "HDMI-A-1", "b2"]
+    B: ClassVar[list[str]] = ["mode", "HDMI-A-1", "b2"]
     BACK_B = back({}, {"mode": "b1"})
-    SCALE = ["scale", "eDP-1", "1.2"]
+    SCALE: ClassVar[list[str]] = ["scale", "eDP-1", "1.2"]
     SCALE_BACK = back({"scale": 1}, {})
-    CHANGE = ["idle", "change:0", "confirm"]
+    CHANGE: ClassVar[list[str]] = ["idle", "change:0", "confirm"]
     FAILED_REVERT = CHANGE + ["revert", "idle"]
-    RETRY = ["retry", "idle"]
-    CHANGE_B = ["change:1", "confirm"]
-    SAVE = ["save"]
-    ROTATE = ["rotate", "eDP-1", "90"]
-    PLACE = ["move", "eDP-1", "3840", "0"]
+    RETRY: ClassVar[list[str]] = ["retry", "idle"]
+    CHANGE_B: ClassVar[list[str]] = ["change:1", "confirm"]
+    SAVE: ClassVar[list[str]] = ["save"]
+    ROTATE: ClassVar[list[str]] = ["rotate", "eDP-1", "90"]
+    PLACE: ClassVar[list[str]] = ["move", "eDP-1", "3840", "0"]
     LAYOUT_BACK = back({}, {})
-    TURN = ["idle", "rotate:0", "confirm"]
+    TURN: ClassVar[list[str]] = ["idle", "rotate:0", "confirm"]
 
     def at_once(self, cases):
         """Ejecuta a la vez los casos {clave: llamada}; llamar a cada resultado relanza su fallo en su subTest."""
@@ -1125,10 +1396,18 @@ class PanelRestoreTests(unittest.TestCase):
         try:
             try:
                 # La restauración se lanza separada: puede acabar después que el shell, también si
-                # la prueba falla. Sin ninguna viva, lo escrito ya es todo: no se espera más.
-                deadline = time.monotonic() + 15
+                # la prueba falla. Sin ninguna viva, lo escrito ya es todo: no se espera más. Se espera
+                # mientras alguna avance (cada una anota su arranque y su escritura), no un tiempo fijo,
+                # con un techo total de seis veces el plazo como el de `run_in_group`.
+                progress = display_progress(root, sway)
+                last = progress()
+                started = time.monotonic()
+                deadline = started + 15
+                ceiling = started + 6 * 15
                 while cli_running(root):
-                    if time.monotonic() > deadline:
+                    if (seen := progress()) != last:
+                        last, deadline = seen, time.monotonic() + 15
+                    if time.monotonic() > min(deadline, ceiling):
                         raise AssertionError("Un display_cli.py separado sigue vivo")
                     time.sleep(0.02)
             finally:
@@ -1140,7 +1419,8 @@ class PanelRestoreTests(unittest.TestCase):
             # Queda primero el fallo del sondeo; este otro se informa aparte al acabar la prueba.
             self.addCleanup(self.fail, f"Además: {error}")
 
-    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None, more=(), fields=None):
+    def run_panel(self, plan, steps, react=None, driver=DRIVER, view="Panel.qml", files=None, more=(), fields=None,
+                  extra=None):
         """`files` sustituye archivos del módulo (nombre: texto) o los añade; `more`, pantallas
         además de las dos de siempre, como (nombre, modos, x); `fields`, campos de más que lee
         cada pantalla (nombre: campos)."""
@@ -1189,12 +1469,14 @@ class PanelRestoreTests(unittest.TestCase):
                                               ("HDMI-A-1", ["b1", "b2"], 1920), *more)]
             for output in outputs:
                 output.update((fields or {}).get(output["name"], {}))
-            state = {"plan": plan, "outputs": outputs}
+            state = {"plan": plan, "outputs": outputs, **(extra or {})}
             (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
             log = root / "writes.log"
             log.touch()
             reads = root / "reads.log"
             reads.touch()
+            (root / "scene-reads.log").touch()
+            (root / "status-asks.log").touch()
             # El socket siempre es el del caso: la prueba no puede hablar con un Sway real.
             sway = FakeSwayIpc(root / "sway.sock", lambda emit: react(root, emit) if react else None)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
@@ -1207,19 +1489,58 @@ class PanelRestoreTests(unittest.TestCase):
             try:
                 result = run_in_group(
                     [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                    timeout=20,
+                    # Los 20 s son sin avanzar el caso, no de todo él: con otros casos y otras pruebas a la
+                    # vez cada paso tarda más, y solo lo corta que ninguno se dé en ese tiempo.
+                    timeout=20, progress=display_progress(root, sway),
                 )
                 output = result.stdout + result.stderr
                 self.assertIn("DISPLAY_DONE", output)
                 failed = False
             except subprocess.TimeoutExpired as error:
-                self.fail(log.read_text() + error.stdout[-2500:])
+                # Las dos salidas: DISPLAY_WAITING dice qué paso esperaba y sale por la que use Quickshell. Sus
+                # líneas se sacan de toda la salida: con mucho texto detrás, la cola de 2500 caracteres no las trae.
+                whole = (error.stdout or "") + (error.stderr or "")
+                waiting = "\n".join(line for line in whole.splitlines() if "DISPLAY_WAITING" in line)
+                # El tiempo desde la última marca y el total viajan con el fallo: la prueba comprueba así que
+                # el corte vino de no avanzar y no de un límite de reloj que la carga mueve.
+                failure = AssertionError(
+                    "El caso se cortó sin cumplir un paso:\n" + log.read_text() + (error.stdout or "")[-2500:]
+                    + (error.stderr or "")[-2500:] + "\n" + waiting)
+                failure.spent = error.timeout
+                failure.quiet = quiet_since_last_mark(
+                    root, ("activity.log", "reads.log", "writes.log", "brightness-io.log", "step-*"), error.timeout)
+                raise failure from None
             finally:
                 self.settle(root, sway, failed)
             self.reads = len(reads.read_text().splitlines())
+            # Lecturas de las escenas lanzadas (`scenes` del CLI de pruebas).
+            self.scene_reads = len((root / "scene-reads.log").read_text().splitlines())
+            self.brightness_reads = len((root / "brightness.log").read_text().splitlines()) \
+                if (root / "brightness.log").exists() else 0
+            # Cuándo empieza y acaba cada lectura y escritura del brillo, en orden.
+            self.brightness_io = (root / "brightness-io.log").read_text().split() \
+                if (root / "brightness-io.log").exists() else []
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests
             return [json.loads(line) for line in log.read_text().splitlines()], output
+
+    def test_steps_that_are_never_met_end_the_case_saying_which_one_waited(self):
+        # El caso no vence por tiempo en un paso: se corta al pasar 20 s sin avanzar, y el fallo dice qué paso
+        # esperaba. «confirm» no se cumple nunca (no hay ningún cambio por confirmar), «modes:0» tampoco (la
+        # segunda pantalla anuncia modos) y «press» sin el control a la vista tampoco avanza. Se lanzan a la vez.
+        steps = ["confirm", "modes:0", "press:displayNoExiste/0"]
+        done = self.at_once({step: partial(self.run_panel, [], ["idle", step]) for step in steps})
+        for step, result in done.items():
+            with self.subTest(step=step):
+                with self.assertRaises(AssertionError) as caught:
+                    result()
+                self.assertIn("El caso se cortó sin cumplir un paso", str(caught.exception))
+                self.assertIn("DISPLAY_WAITING " + step, str(caught.exception))
+                # El corte llega unos 20 s después de la última marca del caso, no por un límite de reloj de
+                # toda la prueba (que con carga se alarga), y antes del techo del caso (120 s).
+                self.assertGreaterEqual(caught.exception.quiet, 19)
+                self.assertLess(caught.exception.quiet, 20 + 40)
+                self.assertLess(caught.exception.spent, 120)
 
     def test_reads_once_on_open_when_sway_announces_nothing(self):
         # La respuesta a la suscripción llega por el mismo socket, pero no es un evento.
@@ -1227,7 +1548,177 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual((writes, self.reads), ([], 1))
         self.assertIn("output", self.subscriptions)
 
-    def announce(self, kind, change, update, until):
+    LAPTOP: ClassVar[dict[str, object]] = {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"}
+
+    def bright(self, output):
+        """Lo que mostró cada «bright»: (activado y valor, nota, error)."""
+        return [tuple(part.strip() for part in line.split(" | ")) for line in self.logged(output, "DISPLAY_BRIGHT")]
+
+    @staticmethod
+    def texts(key, **values):
+        """El texto de la clave en cada idioma del catálogo."""
+        return {json.loads((ROOT / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))[key].format(**values)
+                for lang in ("es", "en")}
+
+    def test_brightness_is_read_on_open_and_not_after_a_successful_write_and_a_laptop_slider_writes_the_device(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "bright", "slide:25", "writes:1", "wait:5", "bright", "wait:25", "close"],
+            extra={"brightness": [self.LAPTOP]})
+        self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"]])
+        # La escritura devuelve el porcentaje real: se muestra sin repetir la lectura (que incluye ddcutil detect).
+        self.assertEqual(self.bright(output), [("true 40", "-", "-"), ("true 25", "-", "-")])
+        self.assertEqual(self.brightness_reads, 1)
+        self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end"])
+
+    SLOW: ClassVar[dict[str, object]] = {"brightness": [LAPTOP], "brightness_delay": 0.6}
+    READ_WRITE_READ: ClassVar[list[str]] = ["read-start", "read-end", "write-start", "write-end", "read-start", "read-end"]
+
+    def test_moving_the_slider_during_a_write_queues_only_the_last_value(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "slide:60", "slide:80", "writes:2", "wait:60",
+                 "bright", "close"], extra=self.SLOW)
+        self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"],
+                                  ["brightness-set", "backlight", "intel_backlight", "80"]])
+        self.assertEqual(self.bright(output), [("true 80", "-", "-")])
+        # Nunca dos a la vez, y sin releer tras las escrituras que salen bien.
+        self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end",
+                                              "write-start", "write-end"])
+
+    def test_an_older_reading_that_ends_after_a_change_does_not_overwrite_it(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "reread", "slide:25", "writes:1", "wait:60", "bright", "close"],
+            extra=self.SLOW)
+        self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"]])
+        self.assertEqual(self.bright(output), [("true 25", "-", "-")])
+        # La escritura espera a que acabe la lectura en marcha; nunca se solapan.
+        self.assertEqual(self.brightness_io, ["read-start", "read-end", "read-start", "read-end", "write-start",
+                                              "write-end"])
+
+    def test_a_reading_requested_during_a_write_waits_for_it_and_is_done_once(self):
+        _, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "reread", "wait:60", "bright", "close"],
+            extra=self.SLOW)
+        self.assertEqual(self.brightness_io, self.READ_WRITE_READ)
+        self.assertEqual(self.brightness_reads, 2)
+        self.assertEqual(self.bright(output), [("true 25", "-", "-")])
+
+    def test_brightness_is_read_again_only_when_the_lit_monitors_change(self):
+        lit = {"name": "DP-2", "make": "", "model": "", "serial": "", "active": True, "scale": 1, "exact_scale": 1,
+               "mode": "c1", "modes": ["c1"], "x": 3840, "y": 0, "width": 1920, "height": 1080,
+               "transform": "normal"}
+
+        def swap(state):
+            state["outputs"][1]["serial"] = "otro"
+
+        def change_mode(state):
+            state["outputs"][1]["mode"] = "b2"
+
+        # nombre: (tipo de evento, cambio, qué ocurre en el estado, paso de espera, lecturas del brillo)
+        cases = {
+            "an input event": (IPC_EVENT_INPUT, "xkb_layout", lambda state: None, "wait:40", 1),
+            "an output event that changes nothing lit": (
+                IPC_EVENT_OUTPUT, "unspecified", change_mode, "wait:40", 1),
+            "an added monitor that is off": (
+                IPC_EVENT_OUTPUT, "unspecified",
+                lambda state: state["outputs"].append({**lit, "active": False}), "outputs:3", 1),
+            "an added monitor that is lit": (
+                IPC_EVENT_OUTPUT, "unspecified", lambda state: state["outputs"].append(lit), "outputs:3", 2),
+            "another monitor on the same connector": (
+                IPC_EVENT_OUTPUT, "unspecified", swap, "serial:otro", 2),
+        }
+        for name, (kind, change, update, until, reads) in cases.items():
+            with self.subTest(name):
+                self.announce(kind, change, update, until, extra={"brightness": [self.LAPTOP]})
+                self.assertEqual(self.brightness_reads, reads)
+
+    def test_the_brightness_key_includes_the_identity_of_each_lit_monitor(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn("[output.name, output.make, output.model, output.serial]", panel)
+
+    def test_the_list_leaves_out_the_unknown_make_and_model_but_keeps_the_identity(self):
+        fields = {"eDP-1": {"make": "Unknown", "model": "Unknown"},
+                  "HDMI-A-1": {"make": "Dell", "model": "Unknown", "serial": "S1"}}
+        # La lista enseña los ajustes de un monitor cada vez: se elige uno y luego el otro.
+        writes, output = self.run_panel(
+            [], ["idle", "tab:1", "choose:0", "names", "choose:1", "names", "close"], fields=fields)
+        names = [json.loads(line) for line in self.logged(output, "DISPLAY_NAMES")]
+        self.assertEqual(names, [["eDP-1"], ["HDMI-A-1 Dell"]])
+        self.assertEqual(writes, [])
+        # Lo que se envía sigue llevando la identidad tal como la escribe Sway.
+        writes, _ = self.run_panel(
+            [], ["idle", "press:displayVrr/0", "close"], fields={"eDP-1": {**fields["eDP-1"], "vrr": False}})
+        self.assertEqual(
+            writes[0], ["vrr", "eDP-1", "on", '{"make":"Unknown","model":"Unknown","serial":""}'])
+
+    def test_an_external_monitor_without_access_shows_the_control_disabled_with_the_reason(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "denied", "percent": None, "ref": ""}
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "choose:1", "tab:1", "bright", "slide:50", "wait:10", "close"],
+            extra={"brightness": [self.LAPTOP, external]})
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((writes, slider, error), ([], "false 1", "-"))
+        self.assertIn(note, self.texts("display.brightness_denied"))
+
+    def test_a_missing_tool_names_it_and_an_unanswered_monitor_says_it_has_no_control(self):
+        absent = {"name": "HDMI-A-1", "kind": "ddc", "state": "missing", "percent": None, "ref": ""}
+        _, output = self.run_panel(
+            [], ["idle", "lit", "choose:1", "tab:1", "bright", "close"], extra={"brightness": [self.LAPTOP, absent]})
+        self.assertIn(self.bright(output)[0][1], self.texts("display.brightness_missing", tool="ddcutil"))
+        _, output = self.run_panel([], ["idle", "wait:25", "choose:1", "tab:1", "bright", "close"])
+        self.assertIn(self.bright(output)[0][1], self.texts("display.brightness_unsupported"))
+
+    def test_a_monitor_whose_reading_failed_says_so_and_is_not_said_to_lack_control(self):
+        failed = {"name": "HDMI-A-1", "kind": "ddc", "state": "error", "percent": None, "ref": ""}
+        _, output = self.run_panel(
+            [], ["idle", "lit", "choose:1", "tab:1", "bright", "close"], extra={"brightness": [self.LAPTOP, failed]})
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((slider, error), ("false 1", "-"))
+        self.assertIn(note, self.texts("display.brightness_read_error"))
+        self.assertNotIn(note, self.texts("display.brightness_unsupported"))
+
+    def test_a_refused_write_shows_the_error_and_restores_the_reading(self):
+        _, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "wait:5", "bright", "close"],
+            extra={"brightness": [self.LAPTOP], "brightness_error": "display.error_brightness_denied"})
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((slider, note), ("true 40", "-"))
+        self.assertIn(error, self.texts("display.error_brightness_denied"))
+        # Tras el fallo se lee otra vez lo que el monitor tiene de verdad.
+        self.assertEqual(self.brightness_reads, 2)
+
+    def test_a_brightness_error_shows_only_under_the_monitor_it_belongs_to(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        _, output = self.run_panel(
+            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "wait:5", "errors",
+                 "choose:1", "errors", "choose:0", "errors", "close"],
+            extra={"brightness": [self.LAPTOP, external], "brightness_error": "display.error_brightness_denied"})
+        # El panel solo enseña los ajustes del monitor elegido: un control de brillo cada vez.
+        affected, other, back = [json.loads(line) for line in self.logged(output, "DISPLAY_BRIGHT_ERRORS")]
+        self.assertEqual((affected["sliders"], other["sliders"], back["sliders"]), (1, 1, 1))
+        # El fallo del portátil sale bajo el portátil, no bajo el otro monitor, y vuelve al elegirlo de nuevo.
+        [error] = affected["errors"]
+        self.assertIn(error, self.texts("display.error_brightness_denied"))
+        self.assertEqual(other["errors"], [])
+        self.assertEqual(back["errors"], [error])
+
+    def test_a_failed_brightness_read_is_not_blamed_on_the_monitors(self):
+        _, output = self.run_panel(
+            [], ["idle", "wait:25", "choose:1", "tab:1", "bright", "close"],
+            extra={"brightness": [self.LAPTOP], "brightness_read_error": True})
+        self.assertEqual(self.brightness_reads, 1)
+        [(slider, note, error)] = self.bright(output)
+        self.assertEqual((slider, error), ("false 1", "-"))
+        self.assertIn(note, self.texts("display.brightness_read_error"))
+        self.assertNotIn(note, self.texts("display.brightness_unsupported"))
+
+    def test_the_brightness_read_error_is_in_both_languages(self):
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
+            self.assertTrue(catalog["display.brightness_read_error"].strip(), lang)
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn("display.brightness_read_error", panel)
+
+    def announce(self, kind, change, update, until, extra=None):
         """Con el panel ya en reposo, cambia el estado y anuncia un evento.
 
         Devuelve la salida del shell y las lecturas hechas antes del evento.
@@ -1247,7 +1738,7 @@ class PanelRestoreTests(unittest.TestCase):
             emit(kind, {"change": change})
 
         steps = ["idle", "wait:25", "ready", until, "wait:25", "report", "close"]
-        writes, output = self.run_panel([], steps, react=react)
+        writes, output = self.run_panel([], steps, react=react, extra=extra)
         self.assertEqual(writes, [])
         return output, earlier
 
@@ -1356,7 +1847,7 @@ class PanelRestoreTests(unittest.TestCase):
         return [line.split(label + " ", 1)[1] for line in output.splitlines() if label + " " in line]
 
     # La orden, la lectura que la sigue (y falla) y margen; con la lectura sin hacer no hay «idle».
-    UNREAD = ["idle", "change:1", "writes:1", "wait:25"]
+    UNREAD: ClassVar[list[str]] = ["idle", "change:1", "writes:1", "wait:25"]
 
     def test_a_failed_read_after_a_failed_restore_offers_to_read_again_and_keeps_what_was_confirmed(self):
         # Lo leído es de antes de la orden: ni se ofrece otro cambio ni se olvida lo confirmado.
@@ -1537,8 +2028,9 @@ class PanelRestoreTests(unittest.TestCase):
 
     # HDMI-A-1 vuelve durante la cuenta atrás de otro cambio: al conservarlo hay que reponerlo
     # antes de guardar. Los pasos llegan hasta esa reposición, incluida.
-    RETURNED = ["idle", "rotate:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle", "scale",
-                "writes:3", "outputs:2", "confirm", "keep", "writes:4"]
+    RETURNED: ClassVar[list[str]] = [
+        "idle", "rotate:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle", "scale",
+        "writes:3", "outputs:2", "confirm", "keep", "writes:4"]
     TURN_HDMI_BACK = applied({"name": "HDMI-A-1", "transform": "normal"})
 
     def returned_writes(self):
@@ -1546,7 +2038,7 @@ class PanelRestoreTests(unittest.TestCase):
                 self.SCALE, self.TURN_HDMI_BACK]
 
     # La pantalla vuelve girada, o ya como se confirmó y sin más que hacer que recolocarla.
-    RETURNS = {"turned": None, "already as confirmed": {"transform": "normal"}}
+    RETURNS: ClassVar[dict[str, object]] = {"turned": None, "already as confirmed": {"transform": "normal"}}
 
     def test_closing_while_restoring_before_a_save_restores_and_saves_in_one_process(self):
         # Separadas, `save` podía adelantarse a la reposición o guardar aunque fallase.
@@ -1594,8 +2086,9 @@ class PanelRestoreTests(unittest.TestCase):
 
     # HDMI-A-1 pasa a b2, se desconecta hasta que expira y vuelve durante la cuenta atrás de otro
     # cambio. Los pasos llegan hasta conservar ese otro cambio.
-    MODE_CHANGE_UNPLUGGED = ["idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle",
-                             "scale", "writes:3", "outputs:2", "confirm", "keep"]
+    MODE_CHANGE_UNPLUGGED: ClassVar[list[str]] = [
+        "idle", "change:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle",
+        "scale", "writes:3", "outputs:2", "confirm", "keep"]
 
     def unplugged_mode_writes(self):
         return [self.B, applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}), self.SCALE]
@@ -1725,7 +2218,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     EDP_BACK = applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"})
     HDMI_BACK = applied({"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal", "mode": "b1"})
-    OTHER = {"serial": "otro"}
+    OTHER: ClassVar[dict[str, str]] = {"serial": "otro"}
 
     def test_the_original_back_before_the_order_ends_is_still_undone(self):
         # Otro monitor pasa por el conector con la orden en marcha: no se pregunta y se deshace.
@@ -1972,7 +2465,7 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertIn("DISPLAY_STATE  []", output)
 
     # Una tercera pantalla, a la derecha de las dos de siempre.
-    THIRD = [("DP-1", ["c1"], 3840)]
+    THIRD: ClassVar[list[tuple[str, list[str], int]]] = [("DP-1", ["c1"], 3840)]
 
     # Estas pruebas usan el panel real, pero no pueden enviar eventos del sistema (el arnés no tiene
     # ventana ni compositor): el guion llama a los manejadores de verdad del lienzo (`key`, y del
@@ -2052,23 +2545,23 @@ class PanelRestoreTests(unittest.TestCase):
     # Los controles que cuenta el paso «look», sin el prefijo «display» ni el asterisco.
     LOOKED = ("Canvas", "Identify", "Choose", "Power", "Angle", "Resolution", "Mode", "Scale", "Vrr", "LastOutput",
               "VrrNote", "Confirm")
-    SWITCH_OFF = ["disable", "HDMI-A-1"]
-    SWITCH_ON = ["enable", "HDMI-A-1"]
+    SWITCH_OFF: ClassVar[list[str]] = ["disable", "HDMI-A-1"]
+    SWITCH_ON: ClassVar[list[str]] = ["enable", "HDMI-A-1"]
     # Lo que repone un apagado: HDMI-A-1 encendido con lo que tenía; y un encendido: apagado otra vez.
     SWITCH_OFF_BACK = applied(
         {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"},
         {"name": "HDMI-A-1", "active": True, "x": 1920, "y": 0, "transform": "normal", "mode": "b1", "scale": 1})
     SWITCH_ON_BACK = applied(
         {"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}, {"name": "HDMI-A-1", "active": False})
-    OFF = ["idle", "press:displayPower/1", "confirm"]
+    OFF: ClassVar[list[str]] = ["idle", "press:displayPower/1", "confirm"]
     # Un apagado confirmado y guardado, para probar lo que viene después con HDMI-A-1 apagado.
     OFF_KEPT = OFF + ["keep", "idle"]
-    VRR_ON = ["vrr", "eDP-1", "on"]
+    VRR_ON: ClassVar[list[str]] = ["vrr", "eDP-1", "on"]
     VRR_BACK = back({"vrr": False}, {})
-    ASKS_VRR = ["idle", "press:displayVrr/0"]
+    ASKS_VRR: ClassVar[list[str]] = ["idle", "press:displayVrr/0"]
     # HDMI-A-1 con resoluciones y frecuencias de verdad.
-    RATES = {"HDMI-A-1": {"mode": "1920x1080@60Hz",
-                          "modes": ["1920x1080@60Hz", "1920x1080@50Hz", "1280x720@60Hz"]}}
+    RATES: ClassVar[dict[str, dict[str, object]]] = {
+        "HDMI-A-1": {"mode": "1920x1080@60Hz", "modes": ["1920x1080@60Hz", "1920x1080@50Hz", "1280x720@60Hz"]}}
 
     def looks(self, output):
         """Lo que cuenta cada «look»: {control: cuántos se ven}."""
@@ -2630,9 +3123,9 @@ class CommandTests(unittest.TestCase):
                        subprocess.CompletedProcess([], 0, stdout=b"\xff", stderr=None),
                        subprocess.CompletedProcess([], 0, stdout="ñ".encode() * (CLI.MAX_OUTPUT_BYTES // 2 + 1),
                                                    stderr=None)):
-            with patch.object(CLI.subprocess, "run", return_value=failed):
-                with self.assertRaises(CLI.DisplayError):
-                    CLI.default_executor([CLI.SWAYMSG])
+            with (patch.object(CLI.subprocess, "run", return_value=failed),
+                  self.assertRaises(CLI.DisplayError)):
+                CLI.default_executor([CLI.SWAYMSG])
 
     def test_tests_never_run_the_real_swaymsg(self):
         with patch.object(CLI.subprocess, "run", side_effect=AssertionError("swaymsg real")):
@@ -2651,6 +3144,488 @@ def screen(name, x=0, y=0, width=1920, height=1080, transform="normal", active=T
     return {"name": name, "active": active, "scale": scale, "transform": transform,
             "modes": modes, "current_mode": modes[0],
             "rect": {"x": x, "y": y, "width": width, "height": height}}
+
+
+DETECT = """Display 1
+   I2C bus:  /dev/i2c-5
+   DRM_connector:           card1-HDMI-A-1
+   Monitor:                 DEL:DELL U2720Q:ABC
+
+Invalid display
+   I2C bus:  /dev/i2c-9
+   DRM_connector:           card1-DP-2
+
+Display 2
+   I2C bus:  /dev/i2c-7
+   DRM connector:           card1-DP-1
+"""
+
+
+def vcp_text(current, maximum):
+    """Lo que `ddcutil getvcp 10` (sin --brief) escribe para el brillo."""
+    return (f"VCP code 0x10 (Brightness                    ): "
+            f"current value = {current:5d}, max value = {maximum:5d}\n")
+
+
+DEFAULT_VCP = vcp_text(30, 100)
+
+
+class FakeTools:
+    """Sustituye a brightnessctl y ddcutil: registra los argv y responde con lo que se le da."""
+
+    def __init__(self, backlight="intel_backlight,backlight,400,40%,1000\n", detect=DETECT,
+                 vcp=DEFAULT_VCP, set_ok=True):
+        self.calls = []
+        self.unsupported_ok = []
+        self.backlight, self.detect, self.vcp, self.set_ok = backlight, detect, vcp, set_ok
+
+    def __call__(self, argv, timeout, unsupported_ok=False):
+        self.calls.append((list(argv), timeout))
+        self.unsupported_ok.append(unsupported_ok)
+        if argv[0] == CLI.BRIGHTNESSCTL:
+            return self.backlight if "set" not in argv else (
+                "intel_backlight,backlight,250,25%,1000\n" if self.set_ok else None)
+        if argv[1:] == ["detect"]:
+            return self.detect
+        if "setvcp" in argv:
+            return "" if self.set_ok else None
+        return self.vcp
+
+    @property
+    def argvs(self):
+        return [argv for argv, _ in self.calls]
+
+
+def run_brightness(argv, tools, sway=None, i2c="ok", present=(CLI.BRIGHTNESSCTL, CLI.DDCUTIL), owned=None,
+                   openable=lambda bus: True, video=lambda sys_dir, name: True, backlights=True):
+    with patch.object(CLI, "i2c_state", return_value=i2c), \
+            patch.object(CLI, "backlight_present", return_value=backlights), \
+            patch.object(CLI, "bus_openable", side_effect=openable), \
+            patch.object(CLI, "video_bus", side_effect=video), \
+            patch.object(CLI, "backlight_connectors", return_value=owned or {}), \
+            patch.object(CLI, "installed", side_effect=lambda path: path in present):
+        out = StringIO()
+        with patch.object(CLI.os, "geteuid", return_value=1000):
+            code = CLI.main(argv, executor=sway or FakeSway(), stdout=out, tool=tools)
+        return code, json.loads(out.getvalue())
+
+
+class BrightnessTests(unittest.TestCase):
+    def test_a_laptop_and_an_external_monitor_report_their_percentages_and_references(self):
+        tools = FakeTools()
+        code, result = run_brightness(["brightness"], tools)
+        self.assertEqual((code, result["ok"]), (0, True))
+        self.assertEqual(result["brightness"], [
+            {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"},
+            {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 30, "ref": "5"},
+        ])
+        self.assertEqual(tools.argvs, [
+            [CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "info"],
+            [CLI.DDCUTIL, "detect"],
+            [CLI.DDCUTIL, "--bus", "5", "getvcp", "10"],
+        ])
+        self.assertTrue(all(isinstance(timeout, int) and 0 < timeout <= 20 for _, timeout in tools.calls))
+
+    def test_only_the_brightness_reading_accepts_an_unsupported_answer(self):
+        tools = FakeTools()
+        self.assertEqual(CLI.vcp_text(tools, "5"), tools.vcp)
+        self.assertEqual(tools.argvs, [[CLI.DDCUTIL, "--bus", "5", "getvcp", "10"]])
+        self.assertEqual(tools.unsupported_ok, [True])
+        # Ninguna otra orden (backlight, detect, setvcp) lo pide.
+        for argv in (["brightness"], ["brightness-set", "ddc", "5", "50"],
+                     ["brightness-set", "backlight", "intel_backlight", "25"]):
+            with self.subTest(argv=argv):
+                tools = FakeTools()
+                run_brightness(argv, tools)
+                self.assertTrue(tools.calls)
+                for call, flag in zip(tools.argvs, tools.unsupported_ok):
+                    self.assertEqual(flag, call[-2:] == ["getvcp", "10"], call)
+
+    def test_ddcutil_does_not_run_without_external_monitors(self):
+        only_laptop = FakeSway(outputs=OUTPUTS[:1])
+        tools = FakeTools()
+        run_brightness(["brightness"], tools, sway=only_laptop)
+        self.assertEqual([argv[0] for argv in tools.argvs], [CLI.BRIGHTNESSCTL])
+
+    def test_off_outputs_have_no_brightness(self):
+        _, result = run_brightness(["brightness"], FakeTools())
+        self.assertEqual([entry["name"] for entry in result["brightness"]], ["eDP-1", "HDMI-A-1"])
+
+    def test_the_reason_for_a_disabled_control_is_reported_without_running_ddcutil(self):
+        for kwargs, state in (({"i2c": "denied"}, "denied"), ({"i2c": "none"}, "no_bus"),
+                              ({"present": (CLI.BRIGHTNESSCTL,)}, "missing")):
+            with self.subTest(state=state):
+                tools = FakeTools()
+                _, result = run_brightness(["brightness"], tools, **kwargs)
+                self.assertEqual(result["brightness"][1]["state"], state)
+                self.assertEqual(result["brightness"][1]["percent"], None)
+                self.assertEqual(result["brightness"][0]["state"], "ok")
+                self.assertNotIn(CLI.DDCUTIL, [argv[0] for argv in tools.argvs])
+
+    def test_a_monitor_whose_own_bus_is_denied_is_denied_not_unsupported(self):
+        # i2c_state da «ok» porque otro bus de vídeo se abre: solo el bus 5 de este monitor está denegado.
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, openable=lambda bus: bus != "5")
+        self.assertEqual(result["brightness"][1], {"name": "HDMI-A-1", "kind": "ddc", "state": "denied",
+                                                   "percent": None, "ref": ""})
+        self.assertNotIn("getvcp", [part for argv in tools.argvs for part in argv])
+        # ddcutil lo da por «Invalid display» cuando no puede abrir el bus: también es «denied».
+        invalid = DETECT.replace("Display 1\n   I2C bus:  /dev/i2c-5", "Invalid display\n   I2C bus:  /dev/i2c-5")
+        self.assertNotEqual(invalid, DETECT)
+        _, result = run_brightness(["brightness"], FakeTools(detect=invalid), openable=lambda bus: bus != "5")
+        self.assertEqual(result["brightness"][1]["state"], "denied")
+        _, result = run_brightness(["brightness"], FakeTools(detect=invalid))
+        self.assertEqual(result["brightness"][1]["state"], "unsupported")
+
+    def test_writing_to_a_denied_bus_reports_the_denied_error_without_running_ddcutil(self):
+        tools = FakeTools()
+        code, result = run_brightness(["brightness-set", "ddc", "5", "50"], tools, openable=lambda bus: False)
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_brightness_denied"}))
+        self.assertEqual(tools.argvs, [])
+
+    def test_bus_openable_checks_the_permissions_of_that_bus_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dev = Path(folder)
+            (dev / "i2c-5").touch(mode=0o600)
+            (dev / "i2c-7").touch(mode=0o600)
+            (dev / "i2c-7").chmod(0o000)
+            self.assertTrue(CLI.bus_openable("5", dev))
+            if os.access(dev / "i2c-7", os.R_OK | os.W_OK):  # root ignora los permisos
+                self.skipTest("los permisos no se aplican a este usuario")
+            self.assertFalse(CLI.bus_openable("7", dev))
+            self.assertFalse(CLI.bus_openable("8", dev))
+            self.assertFalse(CLI.bus_openable("../5", dev))
+
+    def test_a_missing_brightnessctl_or_an_unmatched_monitor_is_unsupported_or_missing(self):
+        _, result = run_brightness(["brightness"], FakeTools(), present=(CLI.DDCUTIL,))
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["missing", "ok"])
+        _, result = run_brightness(["brightness"], FakeTools(detect=""))
+        self.assertEqual(result["brightness"][1]["state"], "unsupported")
+
+    def test_a_response_that_is_not_a_valid_reading_is_an_error_and_not_unsupported(self):
+        for vcp in ("garbage", vcp_text(300, 100), vcp_text(0, 0), "VCP 10 ERR\n"):
+            with self.subTest(vcp=vcp):
+                _, result = run_brightness(["brightness"], FakeTools(vcp=vcp))
+                self.assertEqual(result["brightness"][1]["state"], "error")
+
+    def test_the_getvcp_reading_gives_the_current_and_maximum_values(self):
+        self.assertEqual(CLI.parse_vcp(vcp_text(30, 100)), (30, 100))
+        self.assertEqual(CLI.parse_vcp("VCP code 0x10: current value = 7, max value = 9"), (7, 9))
+        for text in (None, "", "VCP 10 C 30 100", "VCP 10 ERR", "current value = 5, max value = 0"):
+            with self.subTest(text=text):
+                self.assertIsNone(CLI.parse_vcp(text))
+
+    def test_detect_output_only_gives_valid_displays_by_connector(self):
+        self.assertEqual(CLI.parse_detect(DETECT), {"HDMI-A-1": "5", "DP-1": "7"})
+        self.assertEqual(CLI.parse_detect(None), {})
+        self.assertEqual(CLI.parse_detect("Display 1\n   I2C bus:  /dev/i2c-5; reboot\n"), {})
+
+    def test_backlight_output_is_validated(self):
+        self.assertEqual(CLI.parse_backlight("a,backlight,1,1%,3\n"), {"device": "a", "percent": 33})
+        for text in (None, "", "a,backlight,1,1%", "a,leds,1,1%,3", "../x,backlight,1,1%,3", "a,backlight,5,1%,3",
+                     "a,backlight,x,1%,3", "a,backlight,1,1%,0"):
+            with self.subTest(text=text):
+                self.assertIsNone(CLI.parse_backlight(text))
+
+    def test_setting_the_laptop_runs_brightnessctl_with_separate_arguments(self):
+        tools = FakeTools()
+        code, result = run_brightness(["brightness-set", "backlight", "intel_backlight", "25"], tools)
+        self.assertEqual((code, result), (0, {"ok": True, "percent": 25}))
+        self.assertEqual(tools.argvs, [[CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "--device",
+                                        "intel_backlight", "--min-value=1", "set", "25%"]])
+
+    def test_setting_an_external_monitor_scales_to_its_maximum(self):
+        tools = FakeTools(vcp=vcp_text(30, 200))
+        code, result = run_brightness(["brightness-set", "ddc", "5", "50"], tools)
+        self.assertEqual((code, result), (0, {"ok": True, "percent": 50}))
+        self.assertEqual(tools.argvs, [[CLI.DDCUTIL, "--bus", "5", "getvcp", "10"],
+                                       [CLI.DDCUTIL, "--bus", "5", "setvcp", "10", "100"]])
+
+    def test_the_lowest_percentage_never_writes_zero_to_a_monitor_with_a_small_maximum(self):
+        for maximum, percent, wanted, shown in ((30, "1", "1", 3), (10, "4", "1", 10), (100, "1", "1", 1),
+                                                (200, "1", "2", 1), (49, "1", "1", 2)):
+            with self.subTest(maximum=maximum, percent=percent):
+                tools = FakeTools(vcp=vcp_text(5, maximum))
+                code, result = run_brightness(["brightness-set", "ddc", "5", percent], tools)
+                self.assertEqual((code, result), (0, {"ok": True, "percent": shown}))
+                self.assertEqual(tools.argvs[-1], [CLI.DDCUTIL, "--bus", "5", "setvcp", "10", wanted])
+
+    def test_a_system_with_only_non_video_i2c_buses_reports_the_monitor_as_unsupported(self):
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, i2c="no_video")
+        self.assertEqual(result["brightness"][1]["state"], "unsupported")
+        self.assertNotIn(CLI.DDCUTIL, [argv[0] for argv in tools.argvs])
+        code, result = run_brightness(["brightness-set", "ddc", "5", "50"], FakeTools(), i2c="no_video")
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_brightness"}))
+
+    def test_each_internal_panel_reads_its_own_backlight_and_one_without_its_own_has_no_control(self):
+        two_panels = [dict(OUTPUTS[0]), {**OUTPUTS[0], "name": "eDP-2"}]
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, sway=FakeSway(outputs=two_panels),
+                                   owned={"eDP-1": "intel_backlight"})
+        self.assertEqual(result["brightness"], [
+            {"name": "eDP-1", "kind": "backlight", "state": "ok", "percent": 40, "ref": "intel_backlight"},
+            {"name": "eDP-2", "kind": "backlight", "state": "unsupported", "percent": None, "ref": ""},
+        ])
+        self.assertEqual(tools.argvs, [[CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight",
+                                        "--device", "intel_backlight", "info"]])
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, sway=FakeSway(outputs=two_panels),
+                                   owned={"eDP-1": "a_bl", "eDP-2": "b_bl"})
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["ok", "ok"])
+        self.assertEqual([argv[4] for argv in tools.argvs], ["a_bl", "b_bl"])
+
+    def test_a_single_internal_panel_with_no_connector_bound_backlight_uses_the_default_device(self):
+        tools = FakeTools()
+        run_brightness(["brightness"], tools, sway=FakeSway(outputs=OUTPUTS[:1]), owned={})
+        self.assertEqual(tools.argvs, [[CLI.BRIGHTNESSCTL, "--machine-readable", "--class=backlight", "info"]])
+
+    def test_the_default_backlight_is_not_used_when_another_connector_owns_one(self):
+        # El único panel encendido (DSI-1) no tiene la suya, pero eDP-2 (apagado) sí: la predeterminada
+        # podría ser la de eDP-2 y moverla cambiaría la luz de otro panel.
+        panel = {**OUTPUTS[0], "name": "DSI-1"}
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, sway=FakeSway(outputs=[panel]),
+                                   owned={"eDP-2": "other_bl"})
+        self.assertEqual(result["brightness"], [
+            {"name": "DSI-1", "kind": "backlight", "state": "unsupported", "percent": None, "ref": ""}])
+        self.assertEqual(tools.argvs, [])
+
+    def test_a_failed_tool_is_an_error_and_not_a_monitor_without_control(self):
+        # detect falla o agota su plazo (None): ningún monitor externo sale como «unsupported».
+        tools = FakeTools(detect=None)
+        _, result = run_brightness(["brightness"], tools)
+        self.assertEqual(result["brightness"][1],
+                         {"name": "HDMI-A-1", "kind": "ddc", "state": "error", "percent": None, "ref": ""})
+        self.assertEqual(result["brightness"][0]["state"], "ok")
+        self.assertEqual(tools.argvs[-1], [CLI.DDCUTIL, "detect"])
+        # getvcp falla (None) con el monitor ya encontrado.
+        tools = FakeTools(vcp=None)
+        _, result = run_brightness(["brightness"], tools)
+        self.assertEqual(result["brightness"][1]["state"], "error")
+        self.assertEqual(result["brightness"][1]["percent"], None)
+        # brightnessctl falla en el portátil.
+        _, result = run_brightness(["brightness"], FakeTools(backlight=None))
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["error", "ok"])
+        # Una respuesta que sí llega pero no es una lectura: «unsupported» en el portátil; en el monitor
+        # solo «Unsupported feature code» lo es (el resto, un error).
+        _, result = run_brightness(["brightness"], FakeTools(vcp="garbage", backlight="garbage"))
+        self.assertEqual([entry["state"] for entry in result["brightness"]], ["unsupported", "error"])
+
+    def test_a_panel_without_any_backlight_in_sysfs_is_unsupported_without_running_brightnessctl(self):
+        # brightnessctl sale con código 1 sin dispositivos: no debe quedar en «error».
+        tools = FakeTools(backlight=None)
+        _, result = run_brightness(["brightness"], tools, sway=FakeSway(outputs=OUTPUTS[:1]), backlights=False)
+        self.assertEqual(result["brightness"], [
+            {"name": "eDP-1", "kind": "backlight", "state": "unsupported", "percent": None, "ref": ""}])
+        self.assertEqual(tools.argvs, [])
+
+    def test_backlight_present_only_checks_that_sysfs_lists_a_device(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "empty").mkdir()
+            (root / "full").mkdir()
+            (root / "full" / "intel_backlight").mkdir()
+            self.assertFalse(CLI.backlight_present(root / "empty"))
+            self.assertFalse(CLI.backlight_present(root / "none"))
+            self.assertTrue(CLI.backlight_present(root / "full"))
+
+    def test_a_monitor_that_reports_no_brightness_feature_is_unsupported_and_not_an_error(self):
+        for vcp in ("VCP code 0x10 (Brightness): Unsupported feature code\n",
+                    "Unsupported feature code\n"):
+            with self.subTest(vcp=vcp):
+                _, result = run_brightness(["brightness"], FakeTools(vcp=vcp))
+                self.assertEqual(result["brightness"][1]["state"], "unsupported")
+
+    def test_a_monitor_on_a_non_video_bus_is_unsupported_without_running_getvcp(self):
+        tools = FakeTools()
+        _, result = run_brightness(["brightness"], tools, video=lambda sys_dir, name: name != "i2c-5")
+        self.assertEqual(result["brightness"][1],
+                         {"name": "HDMI-A-1", "kind": "ddc", "state": "unsupported", "percent": None, "ref": ""})
+        self.assertNotIn("getvcp", [part for argv in tools.argvs for part in argv])
+
+    def test_the_panel_shows_the_error_state_with_the_read_error_text(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertRegex(panel, r'error:\s*I18n\.t\("display\.brightness_read_error"\)')
+
+    def test_writing_to_a_bus_that_is_not_the_video_cards_is_refused_without_running_ddcutil(self):
+        tools = FakeTools()
+        seen = []
+
+        def video(sys_dir, name):
+            seen.append((sys_dir, name))
+            return name == "i2c-5"
+
+        code, result = run_brightness(["brightness-set", "ddc", "0", "50"], tools, video=video)
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_brightness"}))
+        self.assertEqual((tools.argvs, seen), ([], [(CLI.I2C_SYS_DIR, "i2c-0")]))
+        code, result = run_brightness(["brightness-set", "ddc", "5", "50"], tools, video=video)
+        self.assertEqual((code, result), (0, {"ok": True, "percent": 50}))
+
+    def test_backlights_are_matched_to_their_connector_by_sysfs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for connector, device in (("card1-eDP-1", "intel_backlight"), ("card1-eDP-2", "second_bl")):
+                (root / "devices" / connector / device).mkdir(parents=True)
+            (root / "devices" / "platform" / "acpi_video0").mkdir(parents=True)
+            (root / "class" / "backlight").mkdir(parents=True)
+            for name, target in (("intel_backlight", "card1-eDP-1/intel_backlight"),
+                                 ("second_bl", "card1-eDP-2/second_bl"),
+                                 ("acpi_video0", "platform/acpi_video0"), ("broken", "missing")):
+                (root / "class" / "backlight" / name).symlink_to(root / "devices" / target)
+            self.assertEqual(CLI.backlight_connectors(root / "class" / "backlight"),
+                             {"eDP-1": "intel_backlight", "eDP-2": "second_bl"})
+            self.assertEqual(CLI.backlight_connectors(root / "none"), {})
+
+    def test_i2c_state_only_counts_the_video_card_buses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dev, sysfs = root / "dev", root / "sys" / "class" / "i2c-dev"
+            dev.mkdir()
+            sysfs.mkdir(parents=True)
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "none")
+
+            def bus(number, parent, cls):
+                # Como sysfs: el bus de vídeo cuelga de la tarjeta PCI, que lleva la clase, a varios niveles.
+                folder = root / "sys" / "devices" / parent
+                (folder / "drm" / "card1" / f"i2c-{number}").mkdir(parents=True)
+                if cls is not None:
+                    (folder / "class").write_text(cls + "\n")
+                (sysfs / f"i2c-{number}").symlink_to(folder / "drm" / "card1" / f"i2c-{number}")
+                node = dev / f"i2c-{number}"
+                node.touch()
+                return node
+
+            smbus = bus(0, "0000:00:1f.4", "0x0c0500")
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "no_video")
+            video = bus(7, "0000:00:02.0", "0x030000")
+            video.chmod(0o000)
+            if os.access(video, os.R_OK | os.W_OK):  # root ignora los permisos
+                self.skipTest("los permisos no se aplican a este usuario")
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "denied")
+            self.assertTrue(os.access(smbus, os.R_OK | os.W_OK))
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "denied", "un SMBus abierto no vale")
+            video.chmod(0o600)
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "ok")
+            bus(9, "0000:01:00.0", None)
+            (dev / "i2c-x").touch()
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "ok")
+
+    def test_i2c_state_accepts_only_the_display_controller_classes_of_the_udev_rule(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dev, sysfs = root / "dev", root / "sys"
+            dev.mkdir()
+            sysfs.mkdir()
+            (root / "pci" / "i2c-3").mkdir(parents=True)
+            (root / "pci" / "class").write_text("0x020000\n")
+            (sysfs / "i2c-3").symlink_to(root / "pci" / "i2c-3")
+            (dev / "i2c-3").touch(mode=0o600)
+            # Una tarjeta de red no es de vídeo.
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "no_video")
+            (root / "pci" / "class").write_text("0x030000junk")
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "no_video")
+            # La regla udev es ATTRS{class}=="0x03*": vale cualquier subclase e interfaz (prog-if).
+            for value in ("0x030000", "0x038000\n", "0x030001", "0x030200\n", "0x0380ff"):
+                (root / "pci" / "class").write_text(value)
+                self.assertEqual(CLI.i2c_state(dev, sysfs), "ok", value)
+
+    def test_a_video_class_on_any_ancestor_counts_even_if_a_closer_one_does_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dev, sysfs = root / "dev", root / "sys"
+            dev.mkdir()
+            sysfs.mkdir()
+            (root / "pci" / "port" / "i2c-3").mkdir(parents=True)
+            (root / "pci" / "class").write_text("0x030000\n")
+            (root / "pci" / "port" / "class").write_text("0x060400\n")
+            (sysfs / "i2c-3").symlink_to(root / "pci" / "port" / "i2c-3")
+            (dev / "i2c-3").touch(mode=0o600)
+            self.assertEqual(CLI.i2c_state(dev, sysfs), "ok")
+
+    def test_invalid_brightness_arguments_never_reach_a_program(self):
+        cases = [
+            ["brightness-set", "backlight", "intel_backlight", "0"],
+            ["brightness-set", "backlight", "intel_backlight", "101"],
+            ["brightness-set", "backlight", "intel_backlight", "5%"],
+            ["brightness-set", "backlight", "intel_backlight", "-5"],
+            ["brightness-set", "backlight", "../x", "50"],
+            ["brightness-set", "backlight", "a b", "50"],
+            ["brightness-set", "backlight", "-d", "50"],
+            ["brightness-set", "ddc", "5;reboot", "50"],
+            ["brightness-set", "ddc", "", "50"],
+            ["brightness-set", "ddc", "1000", "50"],
+            ["brightness-set", "other", "5", "50"],
+            ["brightness-set", "ddc", "5"],
+            ["brightness", "extra"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                tools = FakeTools()
+                code, result = run_brightness(argv, tools)
+                self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_usage"}))
+                self.assertEqual(tools.calls, [])
+
+    def test_failures_are_reported_with_their_own_key(self):
+        cases = [
+            (["brightness-set", "backlight", "x", "50"], {"present": (CLI.DDCUTIL,)}, {},
+             "display.error_brightness_missing"),
+            (["brightness-set", "ddc", "5", "50"], {"present": (CLI.BRIGHTNESSCTL,)}, {},
+             "display.error_brightness_missing"),
+            (["brightness-set", "ddc", "5", "50"], {"i2c": "denied"}, {}, "display.error_brightness_denied"),
+            (["brightness-set", "ddc", "5", "50"], {"i2c": "none"}, {}, "display.error_brightness"),
+            (["brightness-set", "ddc", "5", "50"], {}, {"set_ok": False}, "display.error_brightness"),
+            (["brightness-set", "ddc", "5", "50"], {}, {"vcp": ""}, "display.error_brightness"),
+            (["brightness-set", "backlight", "x", "50"], {}, {"set_ok": False}, "display.error_brightness"),
+        ]
+        for argv, options, tool_options, key in cases:
+            with self.subTest(argv=argv, key=key, options=options):
+                code, result = run_brightness(argv, FakeTools(**tool_options), **options)
+                self.assertEqual((code, result), (1, {"ok": False, "error": key}))
+
+    def test_brightness_refuses_to_run_as_root(self):
+        with patch.object(CLI.os, "geteuid", return_value=0):
+            out = StringIO()
+            tools = FakeTools()
+            code = CLI.main(["brightness"], executor=FakeSway(), stdout=out, tool=tools)
+        self.assertEqual((code, json.loads(out.getvalue())["error"]), (1, "display.error_root"))
+        self.assertEqual(tools.calls, [])
+
+    def test_the_real_tool_runner_returns_none_on_failure_and_on_timeout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "tool"
+            script.write_text("#!/bin/sh\nif [ \"$1\" = hang ]; then exec sleep 30; fi\n"
+                              "if [ \"$1\" = fail ]; then exit 3; fi\n"
+                              "if [ \"$1\" = nofeature ]; then echo 'VCP 10 ERR'; exit 1; fi\n"
+                              "if [ \"$1\" = nofeature_err ]; then echo 'Unsupported feature code' >&2; exit 1; fi\n"
+                              "echo ok\n", encoding="utf-8")
+            script.chmod(0o700)
+            self.assertEqual(CLI.default_tool([str(script), "fine"], 5), "ok\n")
+            self.assertIsNone(CLI.default_tool([str(script), "fail"], 5))
+            # El monitor sin control de brillo responde con error a la lectura (`unsupported_ok`): se conserva.
+            self.assertEqual(CLI.default_tool([str(script), "nofeature_err"], 5, unsupported_ok=True),
+                             "Unsupported feature code\n")
+            # Cualquier otro fallo de la lectura (también el «VCP 10 ERR» de --brief) no es una respuesta...
+            self.assertIsNone(CLI.default_tool([str(script), "nofeature"], 5, unsupported_ok=True))
+            self.assertIsNone(CLI.default_tool([str(script), "fail"], 5, unsupported_ok=True))
+            # ... ni lo es ninguna salida con error si quien llama no lo pide, aunque lleve ese texto y
+            # sea un `getvcp 10`: un `setvcp` que falla no cuenta como escrito.
+            for argv in (["getvcp", "10"], ["setvcp", "10", "5"], ["detect"], []):
+                with self.subTest(argv=argv):
+                    self.assertIsNone(CLI.default_tool([str(script), "nofeature_err", *argv], 5))
+                    self.assertIsNone(CLI.default_tool([str(script), "nofeature_err", *argv], 5,
+                                                       unsupported_ok=False))
+            started = time.monotonic()
+            self.assertIsNone(CLI.default_tool([str(script), "hang"], 1))
+            self.assertLess(time.monotonic() - started, 10)
+        self.assertIsNone(CLI.default_tool(["/nonexistent/tool"], 1))
+
+    def test_the_brightness_commands_are_documented(self):
+        docs = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
+        section = docs.split("### Pantallas y teclado", 1)[1].split("\n### ", 1)[0]
+        for name in ("brightness", "brightness-set"):
+            with self.subTest(name=name):
+                self.assertIn(f"| `{name}", section)
 
 
 class ArrangeTests(unittest.TestCase):
@@ -2865,7 +3840,7 @@ class ArrangeTests(unittest.TestCase):
         self.assertEqual(sway.state()["DP-1"]["transform"], "normal")
         self.assertFalse([call for call in sway.commands if "mode" in call])
 
-    IDENTITY = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+    IDENTITY: ClassVar[dict[str, str]] = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
 
     def test_restore_leaves_out_a_different_monitor_on_the_same_connector(self):
         for field in ("make", "model", "serial"):
@@ -3064,7 +4039,7 @@ class WriteTests(unittest.TestCase):
         self.assertNotIn(["output", "eDP-1", "disable"], self.words(sway))
         self.assertTrue(sway.state()["eDP-1"]["active"])
 
-    IDENTITY = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+    IDENTITY: ClassVar[dict[str, str]] = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
 
     def synced(self, state="disabled", **extra):
         """Dos pantallas encendidas; DP-1 informa de su sincronización adaptable."""

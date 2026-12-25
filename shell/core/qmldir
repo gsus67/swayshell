@@ -23,6 +23,7 @@ SpeedTestWindow 1.0 SpeedTestWindow.qml
 SecurityCard 1.0 SecurityCard.qml
 CommandConfirmationCard 1.0 CommandConfirmationCard.qml
 MissingPackageCard 1.0 MissingPackageCard.qml
+AuthorizationNotice 1.0 AuthorizationNotice.qml
 FirewallService 1.0 FirewallService.qml
 FirewallView 1.0 FirewallView.qml
 SelinuxAlertsView 1.0 SelinuxAlertsView.qml
@@ -59,6 +60,7 @@ ConfigurationService 1.0 ConfigurationService.qml
 ConfigurationWriterService 1.0 ConfigurationWriterService.qml
 MaintenanceService 1.0 MaintenanceService.qml
 WindowsVmState 1.0 WindowsVmState.qml
+LayoutCopy 1.0 LayoutCopy.qml
 PackageWindow 1.0 PackageWindow.qml
 ExeSavesWindow 1.0 ExeSavesWindow.qml
 KeybindingsService 1.0 KeybindingsService.qml

@@ -1,30 +1,54 @@
 #!/usr/bin/bash
 # swayshell run-exe launcher
 
-# Same choice as scripts/sway-keys.sh: the configured language, else the locale.
+# Same choice as scripts/sway-keys.sh: the configured language, else the installer's rule for the system language.
 notification_language() {
-    local language=${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}
     python3 -I -B -c '
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[3] / "lib"))
 from swayshell.config import configured_language
-print(configured_language(fallback="es" if sys.argv[2].startswith("es") else "en"))
-' "$0" "$language" 2>/dev/null || printf '%s\n' "$language"
+print(configured_language())
+' "$0" 2>/dev/null && return
+    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) printf 'en\n' ;;
+        *) printf 'es\n' ;;
+    esac
+}
+
+# Same rule as display_name in cleanup.py: whatever is not printable, or is of the
+# format category (Cf: U+202E, U+200B...), becomes U+FFFD. That covers the control
+# characters, the C1 ones, U+2028/2029 and undecodable bytes; nothing is cut.
+# The result never holds a newline. Without python3 every byte outside printable
+# ASCII is replaced, which is stricter.
+printable_text() {
+    python3 -I -B -c '
+import sys
+import unicodedata
+sys.stdout.buffer.write("".join(
+    char if char.isprintable() and unicodedata.category(char) != "Cf" else "\ufffd" for char in sys.argv[1]
+).encode("utf-8"))
+' "$1" 2>/dev/null && return
+    local LC_ALL=C text=$1
+    printf '%s' "${text//[^ -~]/�}"
 }
 
 # Usage: notify_failure SPANISH_BODY ENGLISH_BODY
+# The caller passes the text that comes from outside (file name, log path) already
+# through printable_text; the translated text of the program is never altered.
 notify_failure() {
     local body
     command -v notify-send >/dev/null || return 0
     case $(notification_language) in
-        es*) body=$1 ;;
-        *) body=$2 ;;
+        en) body=$2 ;;
+        *) body=$1 ;;
     esac
+    # The notification server shows plain text (bodyMarkupSupported: false), so
+    # there is no HTML escaping. The file name is untrusted: the callers clean it
+    # with printable_text, the rule of display_name in cleanup.py.
+    # notify-send does interpret backslash escapes in the body (\n, \\), so each
+    # backslash is doubled: the user sees it once.
     body=${body//\\/\\\\}
-    body=${body//&/'&amp;'}
-    body=${body//</'&lt;'}
-    body=${body//>/'&gt;'}
     notify-send -- 'swayshell · Proton' "$body" || :
 }
 
@@ -99,7 +123,8 @@ if ! command -v "$umu" >/dev/null; then
     umu=/usr/local/bin/umu-run
     if [[ ! -f $umu || ! -x $umu ]]; then
         printf '%s\n' 'umu-run is missing.' >&"$log_fd"
-        notify_failure "Falta umu-run. Registro: $log" "umu-run is missing. Log: $log"
+        log_text=$(printable_text "$log")
+        notify_failure "Falta umu-run. Registro: $log_text" "umu-run is missing. Log: $log_text"
         exit 127
     fi
 fi
@@ -107,7 +132,9 @@ fi
 (cd -- "${file%/*}/" && "$umu" "${args[@]}") >&"$log_fd" 2>&1
 result=$?
 if ((result != 0)); then
-    notify_failure "No se pudo abrir $file (código $result). Registro: $log" \
-        "Could not open $file (exit $result). Log: $log"
+    file_text=$(printable_text "$file")
+    log_text=$(printable_text "$log")
+    notify_failure "No se pudo abrir $file_text (código $result). Registro: $log_text" \
+        "Could not open $file_text (exit $result). Log: $log_text"
 fi
 exit "$result"

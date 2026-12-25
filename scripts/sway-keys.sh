@@ -112,17 +112,31 @@ else
 fi
 saved=true
 if command -v notify-send >/dev/null 2>&1; then
-    locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}
+    # The configured language, else the installer's rule for the system language (scripts/install.sh).
     language=$(python3 -I -B -c '
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[1] / "lib"))
 from swayshell.config import configured_language
-print(configured_language(fallback="es" if sys.argv[2].startswith("es") else "en"))
-' "$0" "$locale" 2>/dev/null) || language=$locale
-    case $language in
-        es*) title='Captura guardada' ;;
-        *) title='Screenshot saved' ;;
+print(configured_language())
+' "$0" 2>/dev/null) || case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) language=en ;;
+        *) language=es ;;
     esac
-    notify-send -- "$title" "$file" || :
+    case $language in
+        en) title='Screenshot saved' ;;
+        *) title='Captura guardada' ;;
+    esac
+    # notify-send interprets backslash escapes (\n, \\) in the body; double each
+    # backslash so a path that contains one is shown as written.
+    bs=\\
+    body=
+    rest=$file
+    while :; do
+        case $rest in
+            *"$bs"*) body=$body${rest%%"$bs"*}$bs$bs; rest=${rest#*"$bs"} ;;
+            *) body=$body$rest; break ;;
+        esac
+    done
+    notify-send -- "$title" "$body" || :
 fi

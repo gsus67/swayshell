@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -8,7 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
+from itertools import pairwise
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -16,11 +16,21 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import (
-    ConfigError, DEFAULT_THEME, THEME_MAX_BYTES, discover_themes, find_theme_path,
-    load_json, load_theme, load_theme_strict, valid_theme_name, validate_config, validate_theme,
-)
 from tests.unit.probe_process import run_in_group
+
+from swayshell.config import (
+    DEFAULT_THEME,
+    THEME_MAX_BYTES,
+    ConfigError,
+    discover_themes,
+    find_theme_path,
+    load_json,
+    load_theme,
+    load_theme_strict,
+    valid_theme_name,
+    validate_config,
+    validate_theme,
+)
 
 
 class ThemeTests(unittest.TestCase):
@@ -136,7 +146,7 @@ console.log(JSON.stringify({
 }));
 """
         result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
-            [node, "-e", script, str(source)], capture_output=True, text=True, timeout=10,
+            [node, "-e", script, str(source)], capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = json.loads(result.stdout)
@@ -146,7 +156,7 @@ console.log(JSON.stringify({
         self.assertEqual(program, "/usr/bin/foot")
         self.assertEqual(args[:6], ["-a", "swayshell-system-information", "-T", "System information",
                                     "-f", "DejaVu Sans Mono:pixelsize=14"])
-        overrides = {value for flag, value in zip(args, args[1:]) if flag == "-o"}
+        overrides = {value for flag, value in pairwise(args) if flag == "-o"}
         self.assertTrue({"locked-title=yes", "csd.preferred=client", "csd.size=28", "csd.button-width=28",
                          "csd.hide-when-maximized=no", "csd.color=ff202830", "csd.button-color=fff4f2ed",
                          "csd.button-close-color=ff101820", "pad=7x7",
@@ -155,7 +165,8 @@ console.log(JSON.stringify({
         foot = shutil.which("foot")
         if foot:
             checked = subprocess.run(  # noqa: S603 - resolved foot, validating the generated argv only
-                [foot, "--check-config", "--config=/dev/null", *args], capture_output=True, text=True, timeout=10,
+                [foot, "--check-config", "--config=/dev/null", *args],
+                capture_output=True, text=True, timeout=10, check=False,
             )
             self.assertEqual(checked.returncode, 0, checked.stderr)
 
@@ -1021,7 +1032,7 @@ ShellRoot {
         result = subprocess.run(  # noqa: S603 - resolved node, local Resolved.js validation
             [shutil.which("node"), "-e", script],
             input=str(ROOT / "shell/core/Resolved.js"),
-            text=True, capture_output=True, timeout=10,
+            text=True, capture_output=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1365,6 +1376,82 @@ ShellRoot {
             self.assertEqual(sizes["eleven-catppuccin"], [True, 23, 40, 40, 31, 44, 44, 0])
             self.assertEqual((report["family"], report["chosen"]), ("sans-serif", "DejaVu Serif"))
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar las medidas de la barra")
+    def test_quickshell_swayshell_bar_sizes_follow_the_text_scale_without_scaling_twice(self):
+        """#461: the fixed SwaySH sizes grow with textScale in every theme; at 100 % nothing changes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            const sizes = {};
+            const measure = () => [Theme.barPadding, Theme.barIconSlot, Theme.barIconCanvas, Theme.barIconInk,
+                Theme.barStatusSlot, Theme.workspaceSlot, Theme.workspaceMarkerSize];
+            // The shell gives Theme.barHeight the configured height scaled by the text size (Resolved.scaledBarHeight).
+            const cases = [["retro-terminal", 26, 100], ["retro-terminal", 26, 150], ["cielo", 26, 130],
+                ["eleven", 24, 100], ["eleven", 24, 150], ["eleven", 48, 100], ["eleven", 48, 150]];
+            for (const [name, height, scale] of cases) {
+                Theme.themeName = name;
+                Theme.textScale = scale;
+                Theme.barHeight = Math.min(96, Math.round(height * scale / 100));
+                sizes[name + "-" + height + "-" + scale] = measure();
+            }
+            Theme.barLook = "catppuccin";
+            for (const scale of [100, 150]) {
+                Theme.themeName = "retro-terminal";
+                Theme.textScale = scale;
+                Theme.barHeight = Math.round(26 * scale / 100);
+                sizes["catppuccin-" + scale] = measure().concat([Theme.barControlSpacing]);
+            }
+            console.log("BAR_SCALE " + JSON.stringify(sizes));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            sizes = json.loads(next(line.split("BAR_SCALE ", 1)[1]
+                                    for line in output.splitlines() if "BAR_SCALE " in line))
+            # [padding, icon slot, icon canvas, icon ink, status slot, workspace slot, workspace marker]
+            self.assertEqual(sizes["retro-terminal-26-100"], [8, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["retro-terminal-26-150"], [12, 41, 24, 20, 32, 29, 15])
+            self.assertEqual(sizes["cielo-26-130"], [10, 35, 21, 17, 27, 25, 13])
+            # Eleven below 32 px is not enlarged at 100 % but follows the text size above it.
+            self.assertEqual(sizes["eleven-24-100"], [8, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["eleven-24-150"], [12, 41, 24, 20, 32, 29, 15])
+            # From the height it already grows with: the text size is counted once, not twice (72 / 32).
+            # The padding follows only the text size, so the taller bar leaves it at 8 (12 = 8 * 1.5).
+            self.assertEqual(sizes["eleven-48-100"], [8, 41, 24, 20, 32, 29, 15])
+            self.assertEqual(sizes["eleven-48-150"], [12, 61, 36, 29, 47, 43, 23])
+            # The other look derives its slots from the bar height, which is already scaled,
+            # and scales its padding, the spacing between controls and the 4 px margin of the controls
+            # and their icons with the text size (the control is 39 - 6 = 33 px, its icon 33 - 6 = 27 px).
+            self.assertEqual(sizes["catppuccin-100"], [4, 18, 18, 14, 22, 22, 0, 2])
+            self.assertEqual(sizes["catppuccin-150"], [6, 27, 27, 21, 33, 33, 0, 3])
+
     @unittest.skipUnless(shutil.which("node"), "node requerido")
     def test_proportional_theme_font_keeps_terminals_monospaced(self):
         theme_ini = runpy.run_path(str(ROOT / "lib/swayshell/foot_theme.py"))["theme_ini"]
@@ -1382,7 +1469,7 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
 """
         result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
             [shutil.which("node"), "-e", script, str(ROOT / "shell/core/ThemedTerminal.js")],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
@@ -2258,7 +2345,7 @@ ShellRoot {
              str(ROOT / "shell/core/Resolved.js"),
              str(ROOT / "themes/cielo.json"),
              str(ROOT / "themes/retro-terminal.json")],
-            text=True, capture_output=True, timeout=10,
+            text=True, capture_output=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -2428,7 +2515,7 @@ ShellRoot {
         pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
         seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan
         teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen
-    """.split())
+    """.split())  # noqa: SIM905 - keep the multi-line literal, easier to review than one huge list
     NUMBER_LITERAL = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
     QUOTED_NAME = re.compile(r"""(["'])([A-Za-z]+)\1""")
 
@@ -2709,7 +2796,7 @@ ShellRoot {
         # Security UI, so it stays outside this glob on purpose.
         pattern = re.compile(r"security|firewall|selinux", re.IGNORECASE)
         # Shared Security components whose names do not match the glob.
-        components = {"CommandConfirmationCard.qml", "MissingPackageCard.qml"}
+        components = {"CommandConfirmationCard.qml", "MissingPackageCard.qml", "AuthorizationNotice.qml"}
         paths = sorted(path for path in (ROOT / "shell").rglob("*.qml")
                        if pattern.search(str(path.relative_to(ROOT / "shell"))) or path.name in components)
         names = {path.name for path in paths}

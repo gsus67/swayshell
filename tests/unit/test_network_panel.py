@@ -1,12 +1,12 @@
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
@@ -14,27 +14,44 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
+
 UUID = "aabbccdd-1111-2222-3333-444444444444"
+
+
+def logged_runs(log):
+    """Progress for run_in_group: it grows with every run that the fake nmcli writes to `log`.
+
+    The probes cannot be given a fixed time: every run of the fake takes longer on a loaded machine.
+    They are stopped when no run has been logged for the timeout (a hang), or by the ceiling.
+    """
+    def size():
+        try:
+            return log.stat().st_size
+        except FileNotFoundError:
+            return 0
+    return size
+
+
 # "nmcli --terse --escape yes ... device show" prints in multiline mode, where values are
 # never escaped ("--escape" only applies to terse tabular output).
-DEVICE_SHOW = "\n".join([
-    "GENERAL.DEVICE:wlan0",
-    "IP4.ADDRESS[1]:192.168.1.20/24",
-    "IP4.GATEWAY:192.168.1.1",
-    "IP4.ROUTE[1]:dst = 192.168.1.0/24, nh = 0.0.0.0, mt = 600",
-    "IP4.DNS[1]:192.168.1.1",
-    "IP6.ADDRESS[1]:2001:db8::20/64",
-    "IP6.ADDRESS[2]:fe80::a8bb:ccff:fedd:eeff/64",
-    "IP6.GATEWAY:fe80::1",
-    "IP6.ROUTE[1]:dst = fe80::/64, nh = ::, mt = 1024",
-    "IP6.DNS[1]:2001:db8::53",
-    "IP6.DNS[2]:fe80::1",
-    "",
-    "GENERAL.DEVICE:eth0",
-    "IP4.GATEWAY:",
-    "IP6.ADDRESS[1]:fe80::2/64",
-    "IP6.GATEWAY:",
-]) + "\n"
+DEVICE_SHOW = (
+    "GENERAL.DEVICE:wlan0\n"
+    "IP4.ADDRESS[1]:192.168.1.20/24\n"
+    "IP4.GATEWAY:192.168.1.1\n"
+    "IP4.ROUTE[1]:dst = 192.168.1.0/24, nh = 0.0.0.0, mt = 600\n"
+    "IP4.DNS[1]:192.168.1.1\n"
+    "IP6.ADDRESS[1]:2001:db8::20/64\n"
+    "IP6.ADDRESS[2]:fe80::a8bb:ccff:fedd:eeff/64\n"
+    "IP6.GATEWAY:fe80::1\n"
+    "IP6.ROUTE[1]:dst = fe80::/64, nh = ::, mt = 1024\n"
+    "IP6.DNS[1]:2001:db8::53\n"
+    "IP6.DNS[2]:fe80::1\n"
+    "\n"
+    "GENERAL.DEVICE:eth0\n"
+    "IP4.GATEWAY:\n"
+    "IP6.ADDRESS[1]:fe80::2/64\n"
+    "IP6.GATEWAY:\n"
+)
 
 
 @unittest.skipUnless(NODE, "node requerido para probar NetworkModel.js")
@@ -387,7 +404,7 @@ class NetworkPanelModelTests(unittest.TestCase):
     def test_global_dns_plan_excludes_swayshell_hotspot(self):
         hotspot_uuid = "bbbbbbbb-1111-2222-3333-444444444444"
         wired_uuid = "eeeeeeee-1111-2222-3333-444444444444"
-        active = "\n".join([UUID, hotspot_uuid]) + "\n"
+        active = f"{UUID}\n{hotspot_uuid}\n"
         mixed = [
             {"name": "swayshell-hotspot", "uuid": hotspot_uuid},
             {"name": "bad", "uuid": "--ask"},
@@ -547,9 +564,10 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
+            # Every nmcli run is logged in `argv`: the probe ends when none has run for 20 s.
             result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                timeout=10,
+                timeout=20, progress=logged_runs(root / "argv"),
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -708,8 +726,10 @@ class NetworkServiceTests(unittest.TestCase):
         environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                        "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
         environment.pop("WAYLAND_DISPLAY", None)
+        # The fake logs every nmcli run in `argv`: the probe is stopped when none has run for 20 s.
         result = run_in_group(
             [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=20,
+            progress=logged_runs(root / "argv"),
         )
         return root, result
 
@@ -743,8 +763,11 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
+            # The probe bounds itself (it waits while the panel keeps building, 60 s of clock at most):
+            # this is only the ceiling above that, with room for the start and the end of the process,
+            # for a probe that dies without ending.
             result = run_in_group(
-                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=15,
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=100,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -777,8 +800,10 @@ class NetworkServiceTests(unittest.TestCase):
                                "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory,
                                "XDG_CACHE_HOME": directory}
                 environment.pop("WAYLAND_DISPLAY", None)
+                # Every nmcli run is logged in `argv`: the probe is stopped when none has run for 20 s.
                 result = run_in_group(
-                    [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=15,
+                    [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment, timeout=20,
+                    progress=logged_runs(root / "argv"),
                 )
                 output = result.stdout + result.stderr
                 self.assertEqual(result.returncode, 0, output)
@@ -812,9 +837,10 @@ class NetworkServiceTests(unittest.TestCase):
             environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                            "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
             environment.pop("WAYLAND_DISPLAY", None)
+            # Every nmcli run is logged in `argv`: the probe ends when none has run for 20 s.
             result = run_in_group(
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                timeout=10,
+                timeout=20, progress=logged_runs(root / "argv"),
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -1020,6 +1046,9 @@ active = root / "active"
 client = root / "client"
 sample = "sample input"
 assert not any(sample in argument or argument.startswith("WIFI:") for argument in args)
+# The test's progress: no secret reaches here (checked above), and it stays apart from `calls`.
+with (root / "argv").open("a") as log:
+    print(name, *args, file=log)
 
 def called(action):
     with (root / "calls").open("a") as log:
@@ -1128,9 +1157,18 @@ ShellRoot {
         interval: 40
         property int step: 0
         property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
 
         onTriggered: {
-            if (++waitTicks > 125) {
+            // It waits for a service that is stuck, not for a slow one: each nmcli run it starts (all
+            // take longer on a loaded machine) begins the wait again. The total is a bound for a probe
+            // that keeps moving, under the ceiling of the process that runs it.
+            if (network.task !== lastTask) {
+                lastTask = network.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
                 console.error("Network test timed out at step", step, network.task, network.errorKey);
                 Qt.exit(1);
                 return;
@@ -1207,6 +1245,7 @@ ShellRoot {
                 break;
             }
             step++;
+            waitTicks = 0;
         }
     }
 }
@@ -1359,6 +1398,7 @@ import qs.ui
 import qs.modules.network as Network
 
 ShellRoot {
+    id: probe
     TestNetwork { id: service; moduleEnabled: true }
     Window {
         visible: true
@@ -1390,14 +1430,28 @@ ShellRoot {
         interval: 40
         property int step: 0
         property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
 
         onTriggered: {
-            if (++waitTicks > 250) {
+            // It waits for a service that is stuck, not for a slow one: every nmcli run it starts
+            // (each takes longer on a loaded machine) begins the wait again. The total is a bound
+            // for a probe that keeps moving, under the ceiling of the process that runs it.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
                 console.error("Join probe timed out at step", step, service.task, service.errorKey);
                 Qt.exit(1);
                 return;
             }
-            if (service.busy || service.joining || !service.available) return;
+            // The IPv4 form of the saved profile reads it from a timer of its own (every 250 ms until it
+            // has) and every key event of this probe lets the event loop run: a read that starts halfway
+            // makes the service busy, and the Enter that follows only gets the «busy» notice. The keys
+            // are sent once that read is done, which stops the timer.
+            if (service.busy || service.joining || !service.available
+                    || (tab.uuid !== "" && service.needsIpv4(tab.uuid))) return;
             switch (step) {
             case 0: {
                 if (!row("Casa ñ")) return;
@@ -1431,7 +1485,10 @@ ShellRoot {
             case 1: {
                 const input = one("wifiJoinPassword").textInput;
                 const notice = I18n.t("network.join_busy");
-                require(one("wifiJoinStatus").text === "", "the notice goes away with the work");
+                // The form drops the notice from a zero-length Timer after busy falls, and only once
+                // the service is idle again (a read of the IPv4 form may start first): this tick can
+                // come before that. Wait for it; a notice that never goes ends in the probe's timeout.
+                if (one("wifiJoinStatus").text !== "") return;
                 input.forceActiveFocus();
                 service.task = "action";
                 // The button that shows the password is the stop between the field and Connect.
@@ -1444,8 +1501,12 @@ ShellRoot {
                 press(Qt.Key_Space);
                 require(!service.joining && one("wifiJoinStatus").text === notice, "and it says so too");
                 service.task = "";
-                input.forceActiveFocus();
-                press(Qt.Key_Return);
+                // The service is free again but the form has not heard yet (its Timer has not run): the
+                // notice is still up when this attempt is accepted, so it is sent now by the button's
+                // clicked(), not by a key (a key lets the event loop run first). Enter in the field is
+                // covered by step 2 (Key_Enter) and by JOIN_BUSY_PROBE (Key_Return).
+                require(one("wifiJoinStatus").text === notice, "the notice outlives the busy service for an instant");
+                one("wifiJoinConnect").clicked();
                 require(service.joiningSsid === "Casa ñ" && input.text === "", "joining, field cleared");
                 require(row("Casa ñ").Accessible.description === I18n.t("network.join_connecting"),
                         "a screen reader hears that it is connecting");
@@ -1457,7 +1518,12 @@ ShellRoot {
                 require(service.wifiProfiles.length === 1, "no broken profile is left");
                 require(input.activeFocus && input.text === "", "the password can be typed again");
                 const status = one("wifiJoinStatus");
-                require(status.text !== "" && status.Accessible.name === status.text
+                // The attempt answered the earlier «busy» notice: its error replaces it, also at the instant
+                // the service fell idle (before the form's Timer could have dropped the notice).
+                const wrong = I18n.t("network.join_wrong_password");
+                require(probe.statusWhenIdle === "" || probe.statusWhenIdle === wrong,
+                        "the error, not the old busy notice, when the service falls idle: " + probe.statusWhenIdle);
+                require(status.text === wrong && status.Accessible.name === status.text
                         && status.Accessible.role === Accessible.AlertMessage, "the error is announced");
                 require(input.Accessible.description === status.text, "the error describes the field");
                 type("good pass1");
@@ -1505,6 +1571,17 @@ ShellRoot {
             waitTicks = 0;
         }
     }
+    // What the join form says the moment the service falls idle after the attempt failed.
+    property string statusWhenIdle: ""
+    // Read at the fall itself: the form clears its «busy» notice from a Timer that has not run yet.
+    Connections {
+        target: service
+        function onBusyChanged(): void {
+            if (!service.busy && !service.joining && service.errorKey === "network.join_wrong_password"
+                    && statusWhenIdle === "")
+                statusWhenIdle = one("wifiJoinStatus").text;
+        }
+    }
 }
 """
 
@@ -1515,14 +1592,23 @@ JOIN_NOTICE_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
         interval: 40
         property int step: 0
         property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
 
         onTriggered: {
-            if (++waitTicks > 200) {
+            // See JOIN_PROBE: only a service that stops moving ends the wait.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
                 console.error("Join probe timed out at step", step, service.task, service.errorKey);
                 Qt.exit(1);
                 return;
             }
-            if (service.busy || service.joining || !service.available) return;
+            // See JOIN_PROBE: the keys wait for the read of the IPv4 form, which would make the service busy.
+            if (service.busy || service.joining || !service.available
+                    || (tab.uuid !== "" && service.needsIpv4(tab.uuid))) return;
             switch (step) {
 STEPS
             }
@@ -1540,11 +1626,18 @@ JOIN_BUSY_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
         interval: 40
         property bool sent: false
         property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
         property int busyTicks: 0
         property int settleTicks: 0
 
         onTriggered: {
-            if (++waitTicks > 250) {
+            // See JOIN_PROBE: only a service that stops moving ends the wait.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
                 console.error("Join probe timed out", sent, service.task, service.errorKey);
                 Qt.exit(1);
                 return;
@@ -1738,12 +1831,30 @@ ShellRoot {
 
     Timer {
         running: true
-        interval: 300
+        repeat: true
+        interval: 40
+        property int waitTicks: 0
+        property double started: Date.now()
+        property int loaded: -1
+
         onTriggered: {
             const panel = panelLoader.item;
             const rows = root.findAll(panel, item => item.objectName === "newNetwork", []);
             const body = root.findAll(panel, item => item.flickableDirection !== undefined, [])[0];
-            root.require(rows.length === 30 && body && body.contentY === 0, "rows below the fold");
+            // The panel takes longer to load on a loaded machine: it is waited for while it keeps
+            // building (a new row is progress) and only a load that stops, or the total (60 s by the
+            // clock, not by ticks, which a loaded machine stretches), is an error.
+            if (rows.length !== loaded) {
+                loaded = rows.length;
+                waitTicks = 0;
+            }
+            if (rows.length !== 30 || !body || !(body.height > 0)) {
+                if (++waitTicks > 250 || Date.now() - started > 60000)
+                    root.require(false, "the panel did not load: " + rows.length + " rows");
+                return;
+            }
+            running = false;
+            root.require(body.contentY === 0, "rows below the fold");
             const inside = item => {
                 const top = item.mapToItem(body, 0, 0).y;
                 return top > -1 && top + item.height < body.height + 1;
@@ -1769,7 +1880,6 @@ ShellRoot {
             Qt.quit();
         }
     }
-    Timer { running: true; interval: 9000; onTriggered: { console.error("Panel probe timed out"); Qt.exit(1); } }
 }
 """
 
@@ -1792,12 +1902,27 @@ ShellRoot {
         running: true
         repeat: true
         interval: 40
+        property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
+
         onTriggered: {
+            // The service's own deadline (3 s here) ends the attempt, and every step of it takes longer
+            // on a loaded machine: the wait begins again with each task, and only one that is stuck, or
+            // the total, ends the probe.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
+                console.error("Join probe timed out", probe.started, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
             if (!probe.started && service.available && !service.busy)
                 probe.started = service.joinNetwork("Libre", "", "");
         }
     }
-    Timer { running: true; interval: 9000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
 }
 """
 
@@ -1816,9 +1941,23 @@ ShellRoot {
         running: true
         repeat: true
         interval: 40
+        property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
+
         onTriggered: {
             const service = loader.item;
             if (!service) return;
+            // See JOIN_DEADLINE_PROBE: only a service that is stuck, or the total, ends the probe.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
+                console.error("Join probe timed out", probe.started, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
             if (!probe.started && service.available && !service.busy)
                 probe.started = service.joinNetwork("Libre", "", "");
             else if (probe.started && service.output.includes("created")) {
@@ -1828,7 +1967,6 @@ ShellRoot {
         }
     }
     Timer { id: quit; interval: 500; onTriggered: Qt.quit() }
-    Timer { running: true; interval: 9000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
 }
 """
 
@@ -1843,15 +1981,21 @@ ShellRoot {
         running: true
         repeat: true
         interval: 40
+        property int busyTicks: 0
+
         onTriggered: {
-            if (service.busy) return;
+            if (service.busy) {
+                // A service that stays busy is the problem to report, well before its own deadline
+                // (15 s) would hide it as a timeout. It is not a fixed time from the start: a loaded
+                // machine delays the first tick, not the count of ticks the service stays busy.
+                if (++busyTicks > 125) { console.error("Join probe timed out", service.task); Qt.exit(1); }
+                return;
+            }
             if (!service.available && service.statusKey === "network.unavailable"
                     && service.errorKey === "network.nmcli_unavailable") Qt.quit();
             else { console.error("Join probe:", service.statusKey, service.errorKey); Qt.exit(1); }
         }
     }
-    // Well before the deadline of the service, which would hide the problem as a timeout.
-    Timer { running: true; interval: 5000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
 }
 """
 
@@ -1879,7 +2023,19 @@ ShellRoot {
         running: true
         repeat: true
         interval: 40
+        property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
+
         onTriggered: {
+            // See JOIN_PROBE: the wait begins again with each task of the service (each takes longer on
+            // a loaded machine); only one that is stuck, or the total, ends the probe.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500)
+                require(false, "timed out");
             if (service.busy) return;
             if (!probe.started) {
                 if (service.available) probe.started = service.joinNetwork("Casa ñ", "WPA2", "good pass1");
@@ -1895,7 +2051,6 @@ ShellRoot {
             Qt.quit();
         }
     }
-    Timer { running: true; interval: 9000; onTriggered: { require(false, "timed out"); } }
 }
 """
 
@@ -1904,6 +2059,9 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[0]).parent
+# The test's progress: every run is logged, apart from `calls`.
+with (root / "argv").open("a") as log:
+    print(*sys.argv[1:], file=log)
 args = sys.argv[1:][7:]
 path = "/org/freedesktop/NetworkManager/ActiveConnection/3"
 client_id = "aabbccdd-1111-2222-3333-444444444444"
@@ -2029,10 +2187,17 @@ ShellRoot {
         interval: 40
         property int step: 0
         property int waitTicks: 0
+        property int totalTicks: 0
+        property string lastTask: ""
         property int changesBeforeReread: 0
 
         onTriggered: {
-            if (++waitTicks > 125) {
+            // See NETWORK_PROBE: only a service that stops moving ends the wait.
+            if (service.task !== lastTask) {
+                lastTask = service.task;
+                waitTicks = 0;
+            }
+            if (++waitTicks > 250 || ++totalTicks > 1500) {
                 console.error("IPv4 edge test timed out at step", step, service.task, service.errorKey);
                 Qt.exit(1);
                 return;
@@ -2127,6 +2292,7 @@ ShellRoot {
                 break;
             }
             step++;
+            waitTicks = 0;
         }
     }
 }

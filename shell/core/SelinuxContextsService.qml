@@ -35,12 +35,13 @@ Scope {
         "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
         "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
         "selinux.path_invalid", "selinux.type_invalid",
-        "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
+        "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
         "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-        "selinux.mode_failed", "selinux.interrupted"]
+        "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed",
+        "selinux.boolean_local_read_failed"]
     // A change that ends with one of these may have been made (UNCERTAIN_KEYS in the helper).
     readonly property var uncertainKeys: ["selinux.timeout", "selinux.interrupted"]
     // What a finished action answers with, per action. The reads of the port rules have no key of

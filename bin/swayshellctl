@@ -28,7 +28,7 @@ from swayshell import shell_update, system_information, units
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
-    discover_themes, first_steps_dismissed, identifier,
+    default_settings, discover_themes, first_steps_dismissed, identifier,
     load_json, load_theme, load_theme_strict, migrate_config, remove_module_references, retire_bar_modules,
     sync_directory, validate_config, validate_layout, valid_theme_name, xdg_dir,
 )
@@ -269,7 +269,10 @@ def valid_runtime(path, modules_dir):
             raise ConfigError(t("cli.runtime_structure"))
         if retire_bar_modules(data) is not data:
             return False
-        if not {"panels", "font", "dock"} <= data.keys():
+        if not {"panels", "font", "textScale", "dock"} <= data.keys():
+            return False
+        # validate_config accepts a missing or invalid lang now: a published one must be es or en to be kept.
+        if data.get("lang") not in LANGUAGES:
             return False
         bar = data["bar"]
         if not {"height", "margin", "position"} <= bar.keys():
@@ -277,6 +280,9 @@ def valid_runtime(path, modules_dir):
         config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar,
                   "layout": data["layout"], "panels": data["panels"], "font": data["font"],
                   "dock": data["dock"]}
+        # null: config.json does not declare it, and the published file says so.
+        if data["textScale"] is not None:
+            config["textScale"] = data["textScale"]
         theme_obj = {}
         if "themeSource" in data and data["themeSource"] != "":
             theme_obj["source"] = data["themeSource"]
@@ -1281,7 +1287,7 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
         config_path = config_dir / "config.json"
         state_path = state_dir / "resolved.json"
         bundled = load_json(ROOT / "config/config.default.json")
-        defaults = validate_config(bundled)
+        defaults = default_settings(bundled)
         fresh = {key: bundled[key] for key in ("layout", "modules")}
         fresh["bar"] = {"background": bundled["bar"]["background"]}
         has_config = config_path.exists() or config_path.is_symlink()
@@ -1630,7 +1636,7 @@ def execute(args, config_dir):
     state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
     config_path = config_dir / "config.json"
     bundled = load_json(ROOT / "config/config.default.json")
-    defaults = validate_config(bundled)
+    defaults = default_settings(bundled)
     # Only a missing config receives the new layout, enabled modules and background.
     fresh = {key: bundled[key] for key in ("layout", "modules")}
     fresh["bar"] = {"background": bundled["bar"]["background"]}
@@ -1653,7 +1659,7 @@ def execute(args, config_dir):
             print(json.dumps({"bar": runtime["bar"], "barStyleChoice": raw.get("bar", {}).get("style", "auto"),
                               "barLayout": runtime["barLayout"],
                               "panels": runtime["panels"], "font": runtime["font"],
-                              "idle": runtime["idle"], "dock": runtime["dock"],
+                              "textScale": runtime["textScale"] or 100, "idle": runtime["idle"], "dock": runtime["dock"],
                               "themeSource": runtime["themeSource"],
                               "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
                               "elevenLayoutUndo": has_undo_copy(state_dir, "eleven-layout"),
@@ -1729,7 +1735,9 @@ def execute(args, config_dir):
             if not prepare:
                 raise
             print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
-            runtime, report, changed = configuration(fresh, defaults, config_dir, args.action, safe=True)
+            # The language config.json still fixes, else the system's (as in the installer), not the default's.
+            runtime, report, changed = configuration({**fresh, "lang": configured_language(config_dir)}, defaults,
+                                                     config_dir, args.action, safe=True)
         undo = None
         spent, restored = [], []
         theme = None
@@ -1774,7 +1782,7 @@ def execute(args, config_dir):
         for copy in restored:
             report_restored_tiles(copy)
         sway_colors = changed is None or any(
-            key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
+            key in {"theme", "theme.source", "accent", "panelMode", "font", "textScale"} for key, _ in appearance
         )
         if args.action in {"apply", "appearance"} and not prepare and sway_colors:
             try:

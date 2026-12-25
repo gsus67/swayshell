@@ -413,22 +413,21 @@ CLI fallan hasta que borres la clave `dock` de `config.json`.
 
 ## Panel de Ajustes
 
-El módulo `settings` viene activado y abre el panel desde el engranaje de la
-barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
-`swayshellctl enable settings`.
+`settings` ya no es un módulo de la barra (está retirado y no se puede
+activar): Ajustes es una página del menú de inicio. Se abre desde **Inicio →
+Sistema → Ajustes**, desde **Ajustes** en el menú del sistema de CrystalShell o
+buscando «ajustes», «tamaño del texto», «apagar pantalla» o «recargar Sway» en
+el buscador de Inicio. La página se crea al abrirla, no al arrancar el shell.
+Tiene dos pestañas:
 
-- **Módulos** muestra el estado configurado de cada módulo, incluidos los
-  desactivados. Si falta un paquete requerido o hay un error de configuración,
-  la fila muestra el motivo aunque el interruptor esté activo.
 - **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
-  que no se apague nunca.
-- **Zona horaria** permite buscar en la lista de `timedatectl list-timezones`.
-  La confirmación y la autenticación se hacen en el mismo terminal flotante
-  que usa Actualizar → Zona horaria en el menú de inicio.
+  que no se apague nunca, y el tamaño del texto de la interfaz (100 %, 115 %,
+  130 % o 150 %; véase `docs/TEMAS.md`, «Tamaño del texto»). Elegir un tamaño
+  no cierra el panel.
 - **Sway** tiene el botón **Recargar configuración de Sway**. Antes de recargar
   comprueba con `sway --validate` los archivos que leería la recarga, como se
   explica en
-  [Acerca de y atajos](#acerca-de-y-atajos-opcional-about). Si hay errores no
+  [Acerca de y atajos](#acerca-de-y-atajos). Si hay errores no
   recarga y muestra las líneas que Sway rechaza (como máximo 20). Si Sway no
   puede arrancar para comprobarlos, recarga sin validar y lo avisa. La recarga
   solo se hace al pulsar el botón: cambiar un archivo no recarga nada. Cerrar el
@@ -438,11 +437,16 @@ barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
   y las notificaciones están activas. Reiniciar el shell sí corta una recarga en
   curso, y puede no saberse si Sway llegó a recargar; también borra el resultado.
 
-**Aplicar** guarda los cambios pendientes de Módulos. **Inicio → Módulos**
-usa el mismo servicio. La lectura usa `swayshellctl list --settings` y el
-guardado ejecuta `swayshellctl apply` con las opciones `--enable` y `--disable`
-en una unidad transitoria de systemd del usuario. La CLI valida la configuración,
-conserva los demás ajustes y publica el nuevo estado de la barra.
+La lista de módulos y la zona horaria no se repiten aquí porque Inicio ya las
+tiene: **Inicio → Módulos** muestra el estado configurado de cada módulo,
+incluidos los desactivados (si falta un paquete requerido o hay un error de
+configuración, la fila muestra el motivo aunque el interruptor esté activo), y
+**Inicio → Actualizar → Zona horaria** busca en la lista de
+`timedatectl list-timezones` y hace la confirmación y la autenticación en un
+terminal flotante. **Inicio → Módulos** lee con `swayshellctl list --settings`
+y guarda ejecutando `swayshellctl apply` con las opciones `--enable` y
+`--disable` en una unidad transitoria de systemd del usuario. La CLI valida la
+configuración, conserva los demás ajustes y publica el nuevo estado de la barra.
 
 Los ajustes de paleta, acento, estilo y transparencia están en
 [Inicio → Apariencia](STARTMENU.md#apariencia).
@@ -518,14 +522,17 @@ usa una celda de 27 px para iconos con texto cuando la barra mide 26 px.
 Un nombre de apariencia desconocido usa `swayshell`.
 
 `bar.height` tiene un valor inicial de 26 px (rango 24–96), y `bar.margin`
-de 4 px (rango 0–48). En Catppuccin las medidas de los controles se derivan
-de `bar.height` (`h`): botones de `max(16, h-4)` px, celda
-de icono 4 px más pequeña que el botón (`max(12, botón-4)`), tinta del glifo al
-78 % de esa celda (mínimo 10 px), texto de `max(10, 0,48·h)` px, relleno de
-control `spacing/2` y esquinas cuadradas. Con la altura
-por defecto (26 px) salen botones de 22 px, celdas de 18 px e iconos de 14 px;
-con otra altura las cifras cambian en proporción. Los paneles conservan sus
-controles de 28 px (iconos de 16 px en una celda de 20 px).
+de 4 px (rango 0–48). La altura con la que se dibuja la barra es `bar.height`
+multiplicada por el tamaño del texto de la interfaz (`textScale`, 100 % por
+defecto; con 150 % una barra de 26 px mide 39 px), con 96 px como máximo.
+En Catppuccin las medidas de los controles se derivan de esa altura (`h`):
+botones de `max(16, h-4)` px, celda de icono 4 px más pequeña que el botón
+(`max(12, botón-4)`), tinta del glifo al 78 % de esa celda (mínimo 10 px),
+texto de `max(10, 0,48·h)` px, relleno de control `spacing/2` y esquinas
+cuadradas. Con la altura por defecto (26 px, con el texto al 100 %) salen
+botones de 22 px, celdas de 18 px e iconos de 14 px; con otra altura las cifras
+cambian en proporción. Los paneles conservan sus controles de 28 px (iconos de
+16 px en una celda de 20 px).
 La excepción es el tema Eleven con `swayshell`, que escala letra e iconos de la
 barra con su altura (ver [Tema `eleven`](TEMAS.md#tema-eleven)).
 
@@ -555,7 +562,8 @@ el foco el texto toma la tinta normal de la barra si su tinta no se lee sobre
 ese relleno. Una tinta transparente (`Theme.clear`, la del glifo genérico que
 oculta Ajustes rápidos al mostrar sus iconos de estado) no tiene nada que leer:
 se conserva transparente bajo el puntero y el foco. Cada línea de la marca mide
-1 px de grosor y el punto 3×3 px; queda dentro del botón y bajo el texto y el
+1 px de grosor y el punto 3×3 px a 100 % del tamaño del texto
+(2 px y 5×5 px con 150 %); queda dentro del botón y bajo el texto y el
 icono (pegada al borde inferior en la barra más baja). En los controles de
 panel, un chip con relleno de acento (el editor de la disposición de la barra)
 dibuja el foco con un borde del color de su tinta (`focusRing`), para
@@ -574,8 +582,12 @@ Las configuraciones anteriores siguen aceptando `style: "flat"` y
 
 ## Iconos y fuentes en Fedora
 
-`JetBrainsMono Nerd Font` es la fuente de texto predeterminada. Puedes elegir
-otra en **Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
+`JetBrainsMono Nerd Font` es la fuente de texto predeterminada de los temas
+`retro-terminal` y `cielo`, pero ningún paquete de los repositorios oficiales de
+Fedora la proporciona y el instalador no la ofrece. Si no la instalas por tu
+cuenta, el texto se dibuja con otra fuente del sistema. Para usar la que ofrece
+el instalador, elige la familia NF de `cascadia-mono-nf-fonts` (`Cascadia Mono NF`;
+`fc-list : family` muestra el nombre exacto) en **Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
 queda vacío al elegir **Auto**, que recupera la fuente del tema.
 
 `bar.iconSet` admite `"auto"` (valor por defecto), `"unicode"` y `"nerd"`.
@@ -647,7 +659,7 @@ esté activado. La [disposición Crystal](TEMAS.md#disposición-crystal) lo
 enciende, o se activa con `bin/swayshellctl enable systemmenu`. Contiene:
 
 - **Acerca de este equipo**: la información del equipo, dentro del mismo panel;
-- **Ajustes**: abre Inicio en su página **Sistema** (se oculta si `startmenu`
+- **Ajustes**: abre Inicio en su página **Ajustes** (se oculta si `startmenu`
   está apagado);
 - **Administrador de tareas**: abre el monitor del sistema, como en Inicio;
 - las acciones de sesión y energía del módulo `power`, con las mismas
@@ -658,15 +670,15 @@ menú, y durante una confirmación, que la cancela.
 
 ### Monitorización (opcional)
 
-`cpu`, `memory`, `gpu` y `temperature` están desactivados por defecto. Cada
-uno se habilita por separado, se añade a la sección derecha y abre su propio
-panel al hacer clic:
+`cpu` y `memory` vienen activados en `config.default.json` y ocupan la sección
+derecha de una instalación nueva. `gpu` y `temperature` están desactivados por
+defecto. Cada uno se habilita o se desactiva por separado, se añade a la sección
+derecha y abre su propio panel al hacer clic:
 
 ```sh
-bin/swayshellctl enable cpu
-bin/swayshellctl enable memory
 bin/swayshellctl enable gpu
 bin/swayshellctl enable temperature
+bin/swayshellctl disable cpu         # memory se quita igual
 ```
 
 Los cuatro aceptan `interval`: segundos enteros entre 1 y 10, con defecto 2.
@@ -773,8 +785,9 @@ pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/u
 
 ### Batería, brillo, Bluetooth, luz nocturna y energía (opcionales)
 
-`battery`, `brightness`, `bluetooth`, `nightlight` y `power` están desactivados
-por defecto y se añaden a la derecha al habilitarlos. Sus servicios se comparten
+`battery`, `brightness`, `bluetooth` y `nightlight` vienen activados en
+`config.default.json`; `power` está desactivado por defecto y se añade a la
+derecha al habilitarlo. Sus servicios se comparten
 entre pantallas y los widgets se ocultan con `available=false` si falta su
 herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
@@ -965,9 +978,19 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
-vez por vida del servicio. Las operaciones cortas cierran stdin, descartan
-stderr, limitan la salida total a 64 KiB conservadores y tienen un tiempo límite de
-15 segundos mediante `Timer`; no se solapan. El proceso persistente de luz
+vez por vida del servicio, salvo que la comprobación tarde más de 1,5 segundos
+(el sistema muy cargado) o la maten con una señal: eso no decide nada, la orden
+en curso termina con error, quien solo espera la comprobación recibe la señal
+`probeEnded()` (y deja de esperar: Luz nocturna descarta el arranque pendiente,
+la lectura de atajos avisa de que no está disponible y el sondeo de gamma libera
+los controles) y se vuelve a comprobar la próxima vez, en vez de dar el
+ejecutable por ausente hasta reiniciar el shell. Una orden pedida mientras la
+comprobación vencida aún se cierra espera una comprobación nueva. El servicio de
+perfiles de energía también oye `probeEnded()` (`failPoll()`): el panel muestra
+«no disponible» en vez de dejar los botones desactivados sin mensaje. Las
+operaciones cortas cierran stdin, descartan stderr, limitan la salida total a
+64 KiB conservadores y tienen un tiempo límite de 15 segundos mediante `Timer`;
+no se solapan. El proceso persistente de luz
 nocturna limita su salida a 16 KiB y termina si supera ese presupuesto.
 Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
@@ -1050,12 +1073,55 @@ deshacer y guardar):
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
+| `scenes` | Escenas guardadas: `{"ok": true, "scenes": [{"name", "missing", "lit"}], "monitors": [...]}`. `scenes` va por orden alfabético. `monitors` son las identidades (`name`, `make`, `model`, `serial`, saneadas igual que las de `status` y en el mismo orden) de las pantallas con las que se calculó la lista, y `null` sin Sway: el panel compara ese conjunto con el suyo para saber si lo leído vale para ahora. `missing` es verdadero si falta alguno de sus monitores encendidos y `null` si no se pudo consultar a Sway (la lista y el borrado siguen funcionando sin él). `lit` son los monitores (`name` con el conector de ahora, `make`, `model`, `serial`) que la escena deja encendidos, y también `null` sin Sway: el panel pregunta por uno de ellos y no recupera la escena sin esa lista; sin ella lo avisa bajo la fila (`display.scene_unknown_note`). |
+| `scene-save NOMBRE [replace]` | Guarda la disposición actual (monitores encendidos y apagados, con modo, escala, giro, posición y sincronización adaptable) con ese nombre; si ya existía (se comprueba en el archivo, con el cerrojo de pantallas tomado) falla con `display.error_scene_exists` y no toca nada, salvo que se añada `replace`, que la sustituye. Como `save`, no guarda si una pantalla encendida no da imagen (`display.error_no_image`). |
+| `scene-delete NOMBRE` | Borra la escena; si no existe, responde `display.error_scene_unknown`. |
+| `scene-apply NOMBRE` | Aplica la escena con la misma validación, comprobación y vuelta atrás que `apply`, solo en las pantallas que difieren; un monitor encendido que no es de la escena se apaga (así no queda encima de otro); si ya está todo igual responde `{"ok": true, "unchanged": true}`. Si falta algún monitor encendido de la escena responde `display.error_scene_missing` sin ordenar nada. |
+| `brightness` | Brillo de cada pantalla encendida: `{"ok": true, "brightness": [{"name", "kind", "state", "percent", "ref"}]}`. `kind` es `backlight` (portátil, `brightnessctl`) o `ddc` (externa, `ddcutil`); `state` es `ok`, `missing` (falta la herramienta), `denied` (el usuario no puede abrir los `/dev/i2c-*` de la tarjeta de vídeo, los únicos para los que `ddcutil` instala permiso —los de cualquier ancestro PCI de clase `0x03*`, como su regla `udev`—, o no puede abrir el bus concreto de ese monitor, comprobado tras `ddcutil detect`), `no_bus` (el equipo no tiene ningún `/dev/i2c-*`), `unsupported` (hay buses i2c pero ninguno de vídeo, el bus del monitor no es de vídeo, `ddcutil` no encuentra la pantalla, esta no da el brillo por DDC/CI —`getvcp 10` responde `Unsupported feature code`—, o es un panel interno sin retroiluminación propia o sin ninguna en `/sys/class/backlight`) o `error` (la herramienta falló o agotó su plazo: `ddcutil detect`, `ddcutil getvcp` o `brightnessctl`; un fallo pasajero de DDC/CI no es que el monitor carezca de control, y el panel lo dice con `display.brightness_read_error`); `percent` es `null` salvo en `ok`; `ref` es el dispositivo o el bus que luego recibe `brightness-set`. |
+| `brightness-set backlight\|ddc REF PORCENTAJE` | Fija el brillo (1 a 100) con el `ref` leído por `brightness`, validado antes de lanzar el programa. En `ddc` exige además que el bus sea de la tarjeta de vídeo (la misma comprobación de sysfs que `brightness`) y lo rechaza con `display.error_brightness` si no lo es, para que un usuario con acceso a todos los `/dev/i2c-*` no haga escribir a `ddcutil` en un bus SMBus; relee el máximo de la pantalla y escribe la proporción (nunca 0: el mínimo es 1). Responde `{"ok": true, "percent": N}`. |
 
 `mode`, `scale`, `position`, `move`, `rotate`, `enable`, `disable` y `vrr` admiten un último argumento opcional con el
 monitor que se mostraba, tal como lo da `status`
 (`{"make":"…","model":"…","serial":"…"}`, con los tres campos). El panel lo manda
 siempre: si en el conector hay ya otro monitor, la orden responde
 `display.error_unknown_output` y no cambia nada.
+
+El brillo se consulta solo cuando el panel recibe las pantallas por primera
+vez y cuando cambia el conjunto de pantallas encendidas, nunca al arrancar la
+shell ni en cada evento de Sway. `brightnessctl` y `ddcutil` (paquetes de
+Fedora; `ddcutil` es opcional en el instalador) se ejecutan sin shell, con
+plazo y sin permisos de administrador: la shell no cambia grupos ni reglas
+`udev`. Si el usuario no puede acceder a los `/dev/i2c-*` de la tarjeta de vídeo
+o falta una herramienta, el control de brillo de esa pantalla se muestra
+desactivado con la razón. Tras instalar `ddcutil` hay que reiniciar el equipo: su
+`modules-load.d` (`i2c-dev`) y su regla `udev` de `uaccess` solo se aplican al
+reiniciar. Cada panel interno (eDP, LVDS, DSI) usa la retroiluminación que el
+núcleo cuelga de su conector (`/sys/class/backlight`); solo con un único panel
+y ninguna retroiluminación ligada a un conector (a ninguno, ni siquiera al de
+una pantalla apagada) vale la predeterminada de `brightnessctl`. Si alguna está
+ligada a otro conector, o hay varios paneles, el que no tiene la suya queda sin
+control (`unsupported`), nunca comparte la de otro. Si `/sys/class/backlight` está
+vacío, los paneles internos quedan en `unsupported` sin ejecutar `brightnessctl`
+(que sin dispositivo sale con error). Las lecturas y las escrituras no se
+solapan en el mismo bus: una escritura pedida durante una lectura espera a que
+acabe. Una escritura correcta no repite la lectura (la lectura incluye
+`ddcutil detect`, que puede tardar hasta 20 s, y retrasaría los ajustes
+seguidos): el panel muestra el porcentaje real que la propia escritura
+devuelve. Solo se vuelve a leer si la escritura falla o si se pidió una lectura
+mientras se escribía. Las escrituras del control son de una en una: si se mueve
+mientras se escribe, solo se envía el último valor. La lectura se repite si
+cambia el conjunto de pantallas encendidas o el monitor (fabricante, modelo o
+serie) de un conector. Si la propia lectura falla (código de salida distinto de
+0 o respuesta que no es JSON), el panel dice que no pudo leer el brillo
+(`display.brightness_read_error`) en vez de afirmar que el monitor no tiene
+control. Lo mismo ocurre monitor a monitor con el estado `error`: si
+`ddcutil detect` falla o agota sus 20 s, o falla `ddcutil getvcp` (o
+`brightnessctl`), ese monitor no sale como `unsupported`; solo sale así si
+`getvcp 10` (sin `--brief`, que escribe `VCP 10 ERR` ante cualquier error)
+responde `Unsupported feature code`, y cualquier otra respuesta que no sea una
+lectura es `error`. `brightness-set` da por fallida toda escritura (`setvcp`)
+que sale con error, diga lo que diga. El fallo de una
+escritura sale solo bajo el monitor afectado, no bajo los demás.
 
 Sway solo admite posiciones `X Y` absolutas, así que `move` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
@@ -1210,7 +1276,76 @@ cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
 devuelve algo que no es JSON, el CLI imprime
 `{"ok": false, "error": "display.error_*"}` y sale con código distinto de cero;
 el panel muestra el texto traducido de esa clave. No usa red ni registra nada, y
-solo `save` y `apply-save` escriben un archivo.
+solo `save` y `apply-save` (outputs.conf) y `scene-save` y `scene-delete` (el archivo de
+escenas) escriben un archivo.
+
+#### Escenas
+
+`scene-save` guarda en `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/display-scenes.json`
+(permisos `0600`, escritura atómica, como máximo 16 escenas y 64 KiB) la disposición
+de todas las pantallas. Cada monitor se identifica por marca, modelo y serie, y por
+el nombre del conector solo si la serie no sirve (como en `outputs.conf`), de modo
+que la escena sigue valiendo si el monitor cambia de puerto. El nombre tiene de 1 a
+40 caracteres, empieza por letra o dígito y solo admite letras (categorías Unicode L),
+dígitos decimales (Nd, no «½», «①» ni «²»), espacios y `. ( ) + -`, más las marcas
+combinantes (categoría M) que van detrás de una letra o un dígito («हिन्दी»; nunca al
+principio ni tras un espacio o un signo) y los unidores de ancho cero U+200C y U+200D
+solo entre dos letras o dígitos (con sus marcas: «می‌خواهم», «क्‍ष»), nunca al principio, al
+final ni dobles; las letras y marcas sin glifo (los rellenos Hangul U+115F, U+1160, U+3164 y
+U+FFA0, U+034F, los selectores de variación, el relleno khitan U+16FE4…) no cuentan, así que un nombre
+siempre tiene una letra o un dígito visible: nunca es una ruta ni lleva «_». Como mucho van 4 marcas
+combinantes seguidas por letra o dígito (caben el vietnamita, el tailandés, el hebreo con puntos o el
+hindi; el texto «zalgo» no), las que envuelven (categoría Me) cuentan igual, y el único espacio es el
+ASCII, suelto: ni dos seguidos ni al final, y los signos son solo `. ( ) + -` ASCII (no los
+de ancho completo ni otras rayas). Se normaliza a NFC antes de validarlo y compararlo, de
+modo que «Café» escrito con la «é» compuesta (é) o con la tilde combinante (e + ◌́) es la misma escena (un archivo con
+un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
+(JSON mal formado, claves repetidas, valores fuera de rango, una pantalla sin `active`
+booleano, una escena sin ninguna pantalla encendida, un enlace simbólico), todas las órdenes responden
+`display.error_scenes_file` y no lo tocan. Un modo que la pantalla no anuncia no
+se guarda. Al desinstalar no se toca: el desinstalador no conoce `display-scenes.json`
+(solo retira lo que instaló: bloques, enlaces, unidades, el tema de Foot y el
+controlador de programas de Windows), así que las escenas se conservan, igual que `outputs.conf`.
+
+`scene-apply` reconoce los monitores de la escena aunque cambien de conector. Si
+la clave guardada ya no aparece (pasa al conectar o desconectar un gemelo idéntico, con la
+misma marca, modelo y serie, que cambia la clave de ambos), reconoce el monitor por su mismo
+conector o por su marca, modelo y serie si solo hay un candidato; entre candidatos ambiguos
+no elige ni asigna un monitor a dos entradas, y lo da por ausente. Si
+falta alguno que estaba encendido, no ordena nada; uno apagado en la escena que no
+está conectado no cuenta. Si todos están, aplica como `apply` solo en las pantallas
+que difieren y apaga los monitores encendidos que no son de la escena (si ya está todo
+como la escena, responde `unchanged` sin ordenar nada),
+de modo que se comprueba que quede alguna pantalla encendida y con imagen y, si algo
+falla, se repone lo anterior. El panel (pestaña de uso diario) tiene una sección
+«Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la actual
+con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s y vuelta
+atrás que el resto de cambios de disposición, y con el guardado de `outputs.conf` si se
+conserva) y borrarla. El botón de recuperar sale desactivado cuando falta un monitor de la escena
+(aviso `display.scene_missing_note` bajo la fila) y cuando no se pudieron leer las
+pantallas (si el CLI sí las leyó y vio que faltaba un monitor, el aviso de monitor
+ausente; si no, `display.scene_unknown_note`). El verbo `scenes` devuelve, junto a la
+lista, los monitores con los que la calculó (`monitors`: conector, marca, modelo y serie,
+saneados igual que los de `status`, o `null` si no pudo leer las pantallas). Mientras esos
+monitores no son los que tiene el panel, el botón espera desactivado, conservando el
+teclado y sin mostrar aviso, y el panel vuelve a leer las escenas cuando recibe las
+pantallas. La pregunta de la cuenta atrás va por un monitor que la
+escena deja encendido, no por uno que apague. El campo del nombre no limita la longitud: el CLI
+cuenta los 40 caracteres (puntos de código tras NFC) y su error se muestra. Borrar pide confirmación («¿Borrar la escena…?»)
+y guardar con un nombre que ya existe pregunta antes de sustituirla: no lo decide la
+lista del panel, que puede estar desfasada, sino el CLI, que responde
+`display.error_scene_exists` si el nombre existe en el archivo; el panel pregunta al
+recibir ese error (y relee la lista) y, si el usuario confirma, repite con `replace`. Si
+mientras se guarda se escribe otro nombre, el campo no se vacía ni se pregunta por el
+anterior. Solo las lee al
+desplegar la sección, cada vez que cambia lo leído de las pantallas con ella desplegada
+y tras guardar o borrar: al abrir el panel no lanza ninguna orden más. Si la lectura
+falla se muestra el error (no «No hay escenas guardadas»): el del CLI si trae clave, y
+`display.error_scenes_read` si su salida no se interpreta. «No hay escenas guardadas» solo
+sale tras una lectura terminada, no mientras corre la primera; igual que «No se encontraron
+pantallas» solo sale tras una lectura buena de las pantallas. La lista
+solo se rehace si ha cambiado, para que los botones no pierdan el foco del teclado, y
+si se rehace con la pregunta de borrar abierta, el teclado vuelve a su «Cancelar».
 
 #### Guardar la disposición
 
@@ -1428,10 +1563,11 @@ guardados vuelven a verse en la barra sin borrar la lista. Los que no tienen
 posición explícita quedan antes del cheurón, que cierra su sección seguido solo
 de los ajustes rápidos.
 
-### Acerca de y atajos (opcional, `about`)
+### Acerca de y atajos
 
-Actívalo con `swayshellctl enable about`. Se abre desde su icono o desde
-**Información** en el menú de inicio.
+`about` ya no es un módulo de la barra (está retirado y no se puede activar).
+Su panel se abre desde **Inicio → Sistema → Atajos** y desde **Acerca de este
+equipo** en el menú del sistema de CrystalShell.
 
 - **Información del sistema** muestra sistema operativo, kernel, host, tiempo
   encendido, CPU, GPU, memoria, disco raíz, resolución, intérprete de comandos,
@@ -1506,12 +1642,12 @@ líneas que se señalen.
 
 ### Audio y red (opcionales)
 
-`audio` y `network` vienen desactivados tanto en sus manifiestos como en
-`config.default.json`. Se incorporan a la sección derecha al activarlos:
+`audio` y `network` vienen activados en `config.default.json` y ocupan la
+sección derecha de una instalación nueva. Se quitan y se vuelven a poner así:
 
 ```sh
-bin/swayshellctl enable audio network
 bin/swayshellctl disable audio network
+bin/swayshellctl enable audio network
 ```
 
 Ambos usan el mismo contrato `BarModule`/`PanelHost` que `clock`: clic en el

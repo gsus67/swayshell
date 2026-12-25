@@ -1,7 +1,6 @@
 """Installer window: file protocol, text fallback of install.sh and a QML probe."""
 import json
 import os
-from pathlib import Path
 import pty
 import re
 import runpy
@@ -14,8 +13,8 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -24,6 +23,7 @@ from tests.unit.profile_env import isolate_profile, isolated_environment
 sys.path.insert(0, str(ROOT / "lib"))
 HELPER = runpy.run_path(str(ROOT / "scripts/installer_ui.py"))
 from tests.unit.probe_process import popen_in_group, run_in_group
+
 CATALOG = {
     "lang": "es", "theme": "eleven", "ttyLogin": True,
     "themes": [{"id": "eleven"}, {"id": "other"}],
@@ -142,7 +142,43 @@ class InstallerProtocolTests(unittest.TestCase):
         os.close(sink)
         HELPER["relay"](self.directory, log, source=again, output=output)
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
-        self.assertEqual(log.read_bytes(), b"three\n")
+        # Each run adds a header and its output after the earlier ones: a failed install is not lost.
+        content = log.read_bytes().decode("utf-8")
+        headers = re.findall(r"^=== [^\n]+ ===\n", content, re.MULTILINE)
+        self.assertEqual(len(headers), 2, content)
+        self.assertEqual(content, f"{headers[0]}one\n\x1b[1mtwo\x1b[0m\r\n\n{headers[1]}three\n")
+
+    def test_relay_log_keeps_the_previous_run_when_it_grows_too_big(self):
+        log = self.directory / "install.log"
+        old = b"x" * (HELPER["LOG_LIMIT"] + 1)
+        log.write_bytes(old)
+        source, sink = os.pipe()
+        copy, output = os.pipe()
+        for descriptor in (source, copy, output):
+            self.addCleanup(os.close, descriptor)
+        os.write(sink, b"new run\n")
+        os.close(sink)
+        HELPER["relay"](self.directory, log, source=source, output=output)
+        self.assertEqual((self.directory / "install.log.1").read_bytes(), old)
+        self.assertRegex(log.read_text(encoding="utf-8"), r"\A=== [^\n]+ ===\nnew run\n\Z")
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+
+    def test_relay_log_never_follows_a_link_when_rotating_or_appending(self):
+        target = self.directory / "target"
+        target.write_bytes(b"x" * (HELPER["LOG_LIMIT"] + 1))
+        log = self.directory / "install.log"
+        log.symlink_to(target)
+        source, sink = os.pipe()
+        copy, output = os.pipe()
+        for descriptor in (source, copy, output):
+            self.addCleanup(os.close, descriptor)
+        os.write(sink, b"still copied\n")
+        os.close(sink)
+        HELPER["relay"](self.directory, log, source=source, output=output)
+        self.assertTrue(log.is_symlink())
+        self.assertEqual(target.read_bytes(), b"x" * (HELPER["LOG_LIMIT"] + 1))
+        self.assertFalse((self.directory / "install.log.1").exists())
+        self.assertEqual(os.read(copy, 4096), b"still copied\n")
 
     def test_relay_goes_on_when_the_log_cannot_be_used(self):
         log = self.directory / "install.log"
@@ -168,6 +204,35 @@ class InstallerProtocolTests(unittest.TestCase):
                          [{"id": "gvfs thunar", "name": "Thunar + GVfs", "reason": "install.optional_thunar"}])
         self.assertEqual(catalog["required"], [])
 
+    def test_catalog_does_not_offer_retired_modules(self):
+        # A retired module (about) keeps its folder; if the window offered it and it were ticked,
+        # `swayshellctl enable` would reject the whole list (#469).
+        from swayshell.config import RETIRED_MODULES
+        ids = [item["id"] for item in HELPER["build_catalog"](self.directory)["modules"]]
+        self.assertTrue(ids)
+        self.assertEqual(set(ids) & RETIRED_MODULES, set())
+        self.assertNotIn("about", ids)
+
+    def test_catalog_drops_the_alpha_of_a_theme_base_and_keeps_its_rgb(self):
+        # A theme base may be #RRGGBB or #AARRGGBB (docs/TEMAS.md); the window needs #RRGGBB, so the
+        # alpha is dropped, not read as part of the colour (#e6000000 must not come out red).
+        catalog = HELPER["build_catalog"](self.directory)
+        themes = {item["id"]: item for item in catalog["themes"]}
+        bundled = json.loads((ROOT / "themes/retro-terminal.json").read_text(encoding="utf-8"))
+        self.assertEqual(bundled["base"], "#e6000000")
+        self.assertEqual(themes["retro-terminal"]["base"], "#000000")
+        for item in catalog["themes"]:
+            for key in ("base", "surface", "text", "muted", "accent", "critical"):
+                self.assertRegex(item[key], r"^#[0-9a-fA-F]{6}$", (item["id"], key))
+        plain = {**bundled, "base": "#123abc"}
+        alpha = {**plain, "base": "#80123ABC"}
+        (self.directory / "themes").mkdir()
+        for name, data in (("plain-base", plain), ("alpha-base", alpha)):
+            (self.directory / "themes" / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+        themes = {item["id"]: item for item in HELPER["build_catalog"](self.directory)["themes"]}
+        self.assertEqual(themes["plain-base"]["base"], "#123abc")
+        self.assertEqual(themes["alpha-base"]["base"], "#123ABC")
+
     def test_window_language_follows_the_same_priority_as_the_installer(self):
         # LC_ALL > LC_MESSAGES > LANG, an empty value counts as unset, as in install.sh (system_language).
         cases = (({"LC_ALL": "en", "LANG": "es_ES.UTF-8"}, "en"),
@@ -188,6 +253,39 @@ class InstallerProtocolTests(unittest.TestCase):
         (self.directory / "config.json").write_text('{"lang": "es"}', encoding="utf-8")
         with mock.patch.dict(os.environ, {"LC_ALL": "en", "LANG": "en_US.UTF-8"}):
             self.assertEqual(HELPER["build_catalog"](self.directory)["lang"], "es")
+
+    def test_window_text_scale_is_read_from_config_json_and_is_one_hundred_before_it_exists(self):
+        # No config.json (a first install), or one that does not declare it: the window looks as it always did.
+        self.assertEqual(HELPER["build_catalog"](self.directory)["textScale"], 100)
+        config = self.directory / "config.json"
+        for raw, expected in (('{"lang": "es"}', 100), ('{"textScale": null}', 100), ('{"textScale": 99}', 100),
+                              ('{"textScale": "130"}', 100), ('{"textScale": true}', 100),
+                              ('{"textScale": 130.0}', 100), ('{"textScale": 115}', 115),
+                              ('{"textScale": 130}', 130), ('{"textScale": 150}', 150)):
+            with self.subTest(config=raw):
+                config.write_text(raw, encoding="utf-8")
+                self.assertEqual(HELPER["build_catalog"](self.directory)["textScale"], expected)
+
+    def test_window_scales_its_sizes_from_the_catalog_and_keeps_none_fixed(self):
+        source = (ROOT / "shell/installer/installer.qml").read_text(encoding="utf-8")
+        self.assertIn("catalog.textScale", source)
+        self.assertIn("function sz(", source)
+        # Every font and the window itself go through the scale: no literal pixel size is left.
+        self.assertEqual(re.findall(r"font\.pixelSize:\s*\d", source), [])
+        self.assertIn("implicitWidth: root.fit(720,", source)
+        self.assertIn("implicitHeight: root.fit(520,", source)
+        # The theme card, its miniature, the switch and the heading spacing grow with the text as well, so the
+        # label that grows to 18 px at 150 % is not elided, and the progress shine uses the real bar width.
+        self.assertIn("width: root.sz(148)", source)
+        self.assertIn("height: Math.max(root.sz(92), root.sz(68) + themeLabel.implicitHeight + 8)", source)
+        self.assertIn("width: root.sz(34)", source)
+        self.assertIn("height: root.sz(18)", source)
+        self.assertIn("topPadding: root.sz(6)", source)
+        self.assertIn("to: progressTrack.width", source)
+        self.assertIn("y: (track.height - height) / 2", source)
+        self.assertNotIn("root.sz(680)", source)
+        self.assertNotIn("width: 148", source)
+        self.assertNotIn("width: 34\n", source)
 
     def test_catalog_lists_the_required_packages_without_making_them_selectable(self):
         catalog = HELPER["build_catalog"](self.directory, required=["papirus|papirus-icon-theme", "foot|foot", "bad"])
@@ -377,18 +475,30 @@ class InstallScriptWindowTests(unittest.TestCase):
     def fake_os_release(self, content):
         """Make the installer's Python read `content` (bytes), or find no file when None, as os-release.
 
-        A sitecustomize in the test's own directory points the standard platform reader at a file, so
-        the installer and the maintenance module run unchanged and no production variable exists for it.
+        The installer runs Python in isolated mode (-I), which ignores PYTHONPATH and the user's site, so
+        the interpreter in front of the PATH is a virtual environment of the test's own: its site-packages
+        holds a sitecustomize that points the standard platform reader at a file. The system packages stay
+        visible (the maintenance module imports gi), so the module loads and decides from that file. The
+        installer and the maintenance module run unchanged, and no production variable exists for it.
         """
         release = self.home / "os-release" if content is not None else self.home / "no-such-os-release"
         if content is not None:
             release.write_bytes(content)
-        site = self.home / "site"
-        site.mkdir(exist_ok=True)
+        environment = self.home / "python-environment"
+        executable = Path(os.path.realpath(sys.executable))
+        site = (environment / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+                / "site-packages")
+        site.mkdir(parents=True, exist_ok=True)
+        (environment / "bin").mkdir(exist_ok=True)
+        (environment / "bin/python3").unlink(missing_ok=True)
+        (environment / "bin/python3").symlink_to(executable)
+        (environment / "pyvenv.cfg").write_text(
+            f"home = {executable.parent}\ninclude-system-site-packages = true\n", encoding="utf-8")
         (site / "sitecustomize.py").write_text(
             f"import platform\nplatform._os_release_candidates = ({str(release)!r},)\n"
             "platform._os_release_cache = None\n", encoding="utf-8")
-        self.env["PYTHONPATH"] = str(site)
+        if str(environment / "bin") not in self.env["PATH"]:
+            self.env["PATH"] = f"{environment / 'bin'}{os.pathsep}{self.env['PATH']}"
 
     def required_package_checks(self, os_release):
         """Names pacman was asked about while the installer listed the required packages."""
@@ -519,11 +629,50 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
         self.assertEqual(list(self.runtime.iterdir()), [])
 
+    def test_a_second_install_from_the_window_keeps_the_log_of_the_first(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})
+        log = self.home / "state/swayshell/install.log"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b"output of the failed install\n")
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 0, output)
+        content = log.read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("output of the failed install\n"), content)
+        self.assertGreater(len(content), len("output of the failed install\n"))
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+
+    def test_the_window_offers_the_console_login_only_for_a_shell_with_a_login_profile(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        # No display manager is active: the console login is a candidate.
+        self.executable("systemctl", 'case "$*" in "is-active --quiet display-manager.service"|'
+                        '"--user is-active"*) exit 3 ;; esac\n')
+        for shell, offered in (("/bin/bash", True), ("/usr/bin/zsh", True), ("/usr/bin/dash", True),
+                               ("/usr/bin/ksh", True), ("/usr/bin/fish", False), ("/usr/bin/tcsh", False),
+                               ("/usr/bin/nu", False)):
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = shell
+                self.window({"action": "cancel"})
+                (self.home / "catalog.json").unlink(missing_ok=True)
+                self.install_in_terminal()
+                catalog = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))
+                self.assertIs(catalog["ttyLogin"], offered)
+
 
 @unittest.skipUnless(shutil.which("quickshell"), "quickshell is not installed")
 class InstallerWindowProbe(unittest.TestCase):
     def test_preview_walks_through_the_steps_without_qml_errors(self):
+        self.walk_through_the_steps(None)
+
+    def test_preview_with_a_declared_text_scale_walks_through_the_steps_without_qml_errors(self):
+        self.walk_through_the_steps(150)
+
+    def walk_through_the_steps(self, text_scale):
         with tempfile.TemporaryDirectory() as directory:
+            if text_scale is not None:
+                config = Path(directory) / "config" / "swayshell"
+                config.mkdir(parents=True)
+                (config / "config.json").write_text(json.dumps({"textScale": text_scale}), encoding="utf-8")
             env = {
                 **isolated_environment(directory, directory),
                 "XDG_CONFIG_HOME": str(Path(directory) / "config"), "SWAYSHELL_INSTALLER_AUTO": "1",
@@ -536,6 +685,16 @@ class InstallerWindowProbe(unittest.TestCase):
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("INSTALLER questions ", output)
         self.assertIn("INSTALLER done 100 en Done ", output)
+        # The window asked for 720x520 at 100 %, grown with the text but never past the smallest screen minus 32
+        # (and never under its 100 % size): the same rule as fit() in the QML, checked against the real screens.
+        found = re.search(r"INSTALLER window (\d+) (\d+)x(\d+) (\d+)x(\d+)", output)
+        self.assertIsNotNone(found, output)
+        scale, width, height, screen_width, screen_height = (int(value) for value in found.groups())
+        self.assertEqual(scale, text_scale or 100)
+        self.assertEqual(width, max(720, min(round(720 * scale / 100), screen_width - 32)))
+        self.assertEqual(height, max(520, min(round(520 * scale / 100), screen_height - 32)))
+        if scale == 100:
+            self.assertEqual((width, height), (720, 520))
         for problem in ("WARN scene", "ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
             self.assertNotIn(problem, output)
 

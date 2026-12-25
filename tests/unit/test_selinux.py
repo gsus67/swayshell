@@ -5,17 +5,18 @@ import io
 import itertools
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import types
 import unittest
+from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -23,13 +24,16 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
+from tests.unit import fake_accounts
+from tests.unit.fake_accounts import FakeAccounts
+from tests.unit.probe_process import popen_in_group
+
 from swayshell import selinux as se
 from swayshell import selinux_preflight as preflight
-from tests.unit.probe_process import popen_in_group
 
 BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
             "getsebool": "/usr/sbin/getsebool"}
-USER = dict(euid=lambda: 1000)
+USER = {"euid": lambda: 1000}
 
 SESTATUS_ENFORCING = """SELinux status:                 enabled
 SELinuxfs mount:                /sys/fs/selinux
@@ -50,6 +54,19 @@ SESTATUS_PERMISSIVE = SESTATUS_ENFORCING.replace("Current mode:                 
 SESTATUS_DISABLED = "SELinux status:                 disabled\n"
 GETSEBOOL_NORMAL = ("virt_use_usb --> on\nhttpd_can_network_connect --> on\n"
                     "abrt_anon_write --> off\nssh_sysadm_login --> off\n")
+
+
+_accounts_patch = None
+
+
+def setUpModule():
+    # The tests judge rules over a made-up machine without accounts, never over the real one.
+    global _accounts_patch
+    _accounts_patch = fake_accounts.use()
+
+
+def tearDownModule():
+    _accounts_patch.stop()
 
 
 def done(stdout="", returncode=0, **flags):
@@ -420,11 +437,11 @@ class RunArgvTests(unittest.TestCase):
                 def poll(self):
                     return None
 
-                def kill(self):
+                def kill(self, *, events=events, error=error):
                     events.append("kill")
                     raise error
 
-                def wait(self, timeout=None):
+                def wait(self, timeout=None, *, events=events):
                     events.append(("wait", timeout))
                     if timeout is None:
                         raise AssertionError("unbounded wait on a child that may survive")
@@ -656,8 +673,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.output_too_large", "selinux.action_invalid", "selinux.boolean_invalid",
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
                 "selinux.boolean_unchanged", "selinux.boolean_session_only", "selinux.path_invalid", "selinux.type_invalid",
-                "selinux.port_invalid", "selinux.home_type_refused", "selinux.context_failed",
-                "selinux.relabel_failed",
+                "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused",
+                "selinux.context_failed", "selinux.relabel_failed",
                 "selinux.port_failed", "selinux.path_symlink", "selinux.preflight.symlink",
                 "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
@@ -665,7 +682,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
                 "selinux.alerts_missing", "selinux.alerts_unreadable",
                 "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed",
-                "selinux.interrupted"}
+                "selinux.interrupted", "selinux.permissive_read_failed",
+                "selinux.boolean_local_read_failed"}
         self.assertEqual(set(se.ERROR_KEYS), keys)
         self.assertEqual({key for key in keys if key.startswith("selinux.preflight.")},
                          set(preflight.PREFLIGHT_KEYS))
@@ -692,7 +710,8 @@ class BridgeTests(unittest.TestCase):
         # A reader that reports a failure with a key outside the list is sanitised too.
         for value in ("selinux.nonsense", "selinux.title", None, 7):
             with self.subTest(reported=value), patch.dict(
-                    self.cli.READERS, {"summary": lambda **options: {"ok": False, "messageKey": value}}):
+                    self.cli.READERS,
+                    {"summary": lambda *, value=value, **options: {"ok": False, "messageKey": value}}):
                 self.assertEqual(self.call(["summary"]), {"ok": False, "messageKey": "selinux.read_failed"})
 
     def test_every_file_type_says_who_gains_access_in_both_catalogs(self):
@@ -702,40 +721,35 @@ class BridgeTests(unittest.TestCase):
                 with self.subTest(language=language, file_type=name):
                     self.assertTrue(catalog.get("selinux.ctx_access_" + name, "").strip())
             with self.subTest(language=language, over="home"):
-                self.assertTrue(catalog.get("selinux.ctx_access_user_home_t_over_home", "").strip())
+                # A whole home is refused with any type, so no warning is left for it.
+                self.assertNotIn("selinux.ctx_access_user_home_t_over_home", catalog)
 
     def test_the_access_warning_of_user_home_t_says_what_each_service_needs_and_can_do(self):
         # httpd_read_user_content is enough for the web server to read home files, and Samba with its
         # own boolean also changes and deletes them. Whole clauses: the names alone would also be
         # there in a text that asked for both web booleans.
         clauses = {
-            "es": ("el servidor web, que lee con httpd_read_user_content aunque httpd_enable_homedirs "
-                   "esté desactivado",
+            "es": (("el servidor web, que lee con httpd_read_user_content aunque httpd_enable_homedirs "
+                    "esté desactivado"),
                    "Samba, que con samba_enable_home_dirs puede leer, cambiar y borrar"),
-            "en": ("the web server, which reads with httpd_read_user_content even when "
-                   "httpd_enable_homedirs is off",
+            "en": (("the web server, which reads with httpd_read_user_content even when "
+                    "httpd_enable_homedirs is off"),
                    "Samba, which with samba_enable_home_dirs can read, change and delete"),
         }
         for language, needed_clauses in clauses.items():
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
-            for key in ("selinux.ctx_access_user_home_t", "selinux.ctx_access_user_home_t_over_home"):
-                for needed in needed_clauses:
-                    with self.subTest(language=language, key=key, needed=needed):
-                        self.assertIn(needed, catalog[key])
-                with self.subTest(language=language, key=key, claim="both web booleans"):
-                    self.assertNotRegex(catalog[key], r"a la vez|\bboth\b")
+            key = "selinux.ctx_access_user_home_t"
+            for needed in needed_clauses:
+                with self.subTest(language=language, key=key, needed=needed):
+                    self.assertIn(needed, catalog[key])
+            with self.subTest(language=language, key=key, claim="both web booleans"):
+                self.assertNotRegex(catalog[key], r"a la vez|\bboth\b")
 
-    def test_the_warning_over_a_home_does_not_claim_that_the_key_labels_kept_services_out(self):
+    def test_the_texts_on_homes_do_not_claim_that_the_key_labels_kept_services_out(self):
         # ssh_home_t and gpg_secret_t are home content too: the same booleans already let the web
         # server and Samba in, so no text may say the keys were protected before or that
         # relabelling widens who reaches them.
-        clauses = {"es": "con los mismos booleanos los servicios ya podían llegar a ellas",
-                   "en": "the same booleans already let services reach them"}
         texts = {}
-        for language, clause in clauses.items():
-            texts[language] = json.loads((ROOT / f"i18n/{language}.json").read_text())[
-                "selinux.ctx_access_user_home_t_over_home"]
-            self.assertIn(clause, texts[language])
         guide = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
         start = guide.index("- **Carpetas personales:**")
         texts["SELINUX.md"] = guide[start:guide.index("\n- **", start + 1)]
@@ -750,7 +764,8 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertNotRegex(flat, "más restrictivas|more restrictive")
                 self.assertNotRegex(flat, "estaban protegid|were protected|ampliar quién|widen who|"
-                                          "ampliarse quién|no des por hecho|do not assume")
+                                          "ampliarse quién|no des por hecho|do not assume|"
+                                          "etiqueta anterior|previous label")
 
     def test_the_access_warning_of_the_web_content_type_says_it_can_also_change_and_delete(self):
         # Checked with sesearch on the targeted policy: CGI scripts (httpd_sys_script_t) read, write
@@ -781,6 +796,21 @@ class BridgeTests(unittest.TestCase):
         for where, text in texts.items():
             with self.subTest(where=where):
                 self.assertIn(".netrc", text)
+
+    def test_the_texts_on_returning_to_enforcing_say_it_lasts_until_the_restart(self):
+        # `setenforce 1` is not written to the boot configuration: with SELINUX=permissive in it the
+        # computer comes back as permissive, and both the confirmation and the result must say so.
+        for language, word in (("es", "reiniciar"), ("en", "restart")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            for key in ("selinux.enforcing_confirm_restart", "selinux.enforcing_applied_until_restart"):
+                with self.subTest(language=language, key=key):
+                    self.assertIn(word, catalog[key])
+                    self.assertIn("permissive", catalog[key])
+            # With SELINUX=disabled in the boot configuration the computer starts with SELinux off.
+            for key in ("selinux.enforcing_confirm_disabled", "selinux.enforcing_applied_disabled"):
+                with self.subTest(language=language, key=key):
+                    self.assertIn(word, catalog[key])
+                    self.assertIn("disabled", catalog[key])
 
     def test_the_document_names_every_error_the_bridge_may_answer(self):
         text = (ROOT / "docs/SELINUX.md").read_text(encoding="utf-8")
@@ -996,7 +1026,7 @@ counted = runner  # records the argv of every call and answers by program path
 
 
 class BooleanBackendTests(unittest.TestCase):
-    OUTPUTS = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
+    OUTPUTS: ClassVar[dict[str, object]] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
 
     def run_action(self, function, name, value, scope, outputs=None, **options):
         run = counted(outputs or self.OUTPUTS)
@@ -1029,7 +1059,7 @@ class BooleanBackendTests(unittest.TestCase):
         for scope, seconds in (("session", 75), ("permanent", 160)):
             calls = []
 
-            def spy(argv, **options):
+            def spy(argv, *, calls=calls, **options):
                 calls.append((list(argv), options))
                 return done(GETSEBOOL_NORMAL if argv[-1] == "-a" else "")
 
@@ -1064,7 +1094,7 @@ class BooleanBackendTests(unittest.TestCase):
                 self.assertEqual(result["command"], shlex.join(validated))
                 for flag in ("--user", "--wait", "--pipe", "--collect", "--expand-environment=no",
                              "--setenv=WAYLAND_DISPLAY=wayland-1", "--setenv=SWAYSOCK=/run/user/1000/sway-ipc.sock",
-                             "--setenv=LC_ALL=C"):
+                             "--setenv=LC_ALL=C", "--setenv=LANG=C", "--setenv=LANGUAGE="):
                     self.assertIn(flag, wrapped[:separator])
                 self.assertFalse([part for part in wrapped[:separator] if "OTHER" in part])
                 # Only the wrapped command carries the environment; the read keeps the minimal one.
@@ -1252,8 +1282,8 @@ class BooleanBackendTests(unittest.TestCase):
                              (done("", returncode=1), "selinux.apply_failed"),
                              (done("", returncode=-2, os_error=True), "selinux.apply_failed"),
                              (done("", returncode=-1, timed_out=True), "selinux.timeout")):
-            result, run = self.run_action(se.set_boolean, "virt_use_usb", "off", "session",
-                                          {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: outcome})
+            result, _ = self.run_action(se.set_boolean, "virt_use_usb", "off", "session",
+                                        {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: outcome})
             with self.subTest(key=key, returncode=outcome.returncode):
                 self.assertEqual(result, {"ok": False, "messageKey": key, "previousValue": "on",
                                           "command": f"{PKEXEC} {SETSEBOOL} virt_use_usb off"})
@@ -1313,7 +1343,7 @@ class BooleanBridgeTests(unittest.TestCase):
         cls.cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.cli)
 
-    OUTPUTS = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
+    OUTPUTS: ClassVar[dict[str, object]] = {BINARIES["getsebool"]: done(GETSEBOOL_NORMAL), PKEXEC: done("")}
 
     def call(self, arguments, outputs=None, run=None, **options):
         options.setdefault("euid", lambda: 1000)
@@ -1388,7 +1418,8 @@ class BooleanBridgeTests(unittest.TestCase):
                          (False, "selinux.apply_failed", "on"))
         for value in ("selinux.nonsense", "selinux.title", None, 7):
             with self.subTest(reported=value), patch.dict(
-                    self.cli.BOOLEAN_ACTIONS, {"set-boolean": lambda *args, **options: {"ok": False, "messageKey": value}}):
+                    self.cli.BOOLEAN_ACTIONS,
+                    {"set-boolean": lambda *args, value=value, **options: {"ok": False, "messageKey": value}}):
                 result, _ = self.call(["set-boolean", "virt_use_usb", "off", "session"], run=no_run)
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.BOOLEAN_ACTIONS, {"set-boolean": lambda *args, **options: 1 / 0}):
@@ -1477,7 +1508,7 @@ class BooleanBridgeTests(unittest.TestCase):
             seen = []
             message = "selinux.boolean_applied" if ok else "selinux.apply_failed"
 
-            def fake_main(arguments, **options):
+            def fake_main(arguments, *, seen=seen, message=message, ok=ok, **options):
                 seen.append((arguments, sorted(options)))
                 # The terminal helper must keep the controlling terminal for pkexec: no systemd-run.
                 self.assertEqual(options["binaries"], {**WRITE_BINARIES, "systemd_run": ""})
@@ -1659,23 +1690,25 @@ class PureContextTests(NoIOTestCase):
         self.assertGreater(len(too_long), se.PATH_MAX_LENGTH)
 
     # A whole home, and hidden folders of a home with whatever they hold.
-    EXPOSING_HOMES = ("/home/ana", "/home/ana(/.*)?", "/home/ana/.ssh", "/home/ana/.ssh(/.*)?",
-                      "/home/ana/.config/app(/.*)?", "/home/ana/docs/.git(/.*)?", "/home/.snapshots/x")
+    WHOLE_HOMES = ("/home/ana", "/home/ana(/.*)?")
+    HIDDEN_IN_HOMES = ("/home/ana/.ssh", "/home/ana/.ssh(/.*)?", "/home/ana/.gnupg(/.*)?",
+                       "/home/ana/.config/app(/.*)?", "/home/ana/docs/.git(/.*)?", "/home/.snapshots/x")
+    EXPOSING_HOMES = WHOLE_HOMES + HIDDEN_IN_HOMES
     OPEN_PATTERNS = ("/home/ana/web", "/home/ana/web(/.*)?", "/home/ana/www/site.example.com(/.*)?",
                      "/srv/.hidden(/.*)?", "/srv/ana", "/var/www/.well-known(/.*)?", "/mnt/disk")
 
-    def test_a_service_type_never_opens_a_whole_home_or_a_hidden_folder_of_one(self):
-        service_types = [name for name in se.FILE_CONTEXT_TYPES if name != "user_home_t"]
-        self.assertEqual(len(service_types), len(se.FILE_CONTEXT_TYPES) - 1)
+    def test_no_type_ever_covers_a_whole_home_or_a_hidden_folder_of_one(self):
+        # user_home_t too: over /home/ana(/.*)? the restorecon -R that follows would replace
+        # ssh_home_t of .ssh and gpg_secret_t of .gnupg with it.
+        self.assertIn("user_home_t", se.FILE_CONTEXT_TYPES)
         for pattern in self.EXPOSING_HOMES:
-            for file_type in service_types:
+            for file_type in se.FILE_CONTEXT_TYPES:
                 with self.subTest(pattern=pattern, file_type=file_type):
                     self.reject("selinux.home_type_refused", se.validate_file_context, pattern, file_type)
                     self.reject("selinux.home_type_refused", se.build_set_file_context, pattern, file_type,
                                 CONTEXT_BINARIES)
-            # The ordinary label of a home opens nothing, and a rule already there can still be removed.
+            # A rule already there can still be removed, whatever its type was.
             with self.subTest(pattern=pattern):
-                self.assertEqual(se.validate_file_context(pattern, "user_home_t"), (pattern, "user_home_t"))
                 self.assertEqual(se.validate_remove_file_context(pattern), pattern)
         for pattern in self.OPEN_PATTERNS:
             for file_type in se.FILE_CONTEXT_TYPES:
@@ -1843,7 +1876,7 @@ class PureContextTests(NoIOTestCase):
                                       (se.build_remove_file_context, (PATTERN,)),
                                       (se.build_set_port, ("tcp", "80", "http_port_t")),
                                       (se.build_remove_port, ("tcp", "80")),
-                                      (lambda *args: se.build_list_local_ports(args[-1]), (None,))):
+                                      (lambda *given: se.build_list_local_ports(given[-1]), (None,))):
                     if binaries and binaries.get("semanage") == SEMANAGE and binaries.get("pkexec") == PKEXEC:
                         continue
                     self.reject("selinux.privilege_unavailable", builder, *args, binaries)
@@ -1894,6 +1927,490 @@ class PureContextTests(NoIOTestCase):
         biggest = "[" + ",".join([one] * se.MAX_LOCAL_PORTS) + "]"
         self.assertLessEqual(len(biggest), se.LOCAL_PORTS_ARGUMENT_LIMIT)
         self.assertEqual(len(se.decode_local_ports(biggest)), se.MAX_LOCAL_PORTS)
+
+
+class AccountHomeTests(unittest.TestCase):
+    """A rule over the home of any real account, nested or not, or over something hidden in it."""
+
+    @staticmethod
+    def judge(accounts, pattern, file_type):
+        """What the plan of an action does with a rule: the pure validator, then the accounts."""
+        se.validate_file_context(pattern, file_type)
+        se.refuse_account_homes(pattern, accounts)
+
+    def refused(self, accounts, pattern, key="selinux.home_type_refused"):
+        for file_type in se.FILE_CONTEXT_TYPES:
+            with self.subTest(pattern=pattern, file_type=file_type), self.assertRaises(se.SelinuxError) as raised:
+                self.judge(accounts, pattern, file_type)
+            self.assertEqual(str(raised.exception), key)
+
+    def accepted(self, accounts, pattern):
+        for file_type in se.FILE_CONTEXT_TYPES:
+            with self.subTest(pattern=pattern, file_type=file_type):
+                self.judge(accounts, pattern, file_type)
+
+    def test_the_nested_home_of_a_listed_account_is_refused_with_any_type(self):
+        accounts = FakeAccounts(listed=["/home/dominio/ana"])
+        for pattern in ("/home/dominio/ana", "/home/dominio/ana(/.*)?", "/home/dominio/ana/.ssh(/.*)?",
+                        "/home/dominio/ana/docs/.git"):
+            self.refused(accounts, pattern)
+        # A visible folder inside it, and a folder that is not a home, stay open.
+        for pattern in ("/home/dominio/ana/web", "/home/dominio/ana/web(/.*)?", "/home/dominio/equipo",
+                        "/home/dominio/equipo(/.*)?", "/home/dominio/anita", "/home/dominio/an"):
+            self.accepted(accounts, pattern)
+
+    def test_the_home_of_a_real_account_outside_home_is_refused_too(self):
+        accounts = FakeAccounts(listed=["/srv/ana", "/media/usuarios/luis", "/srv/grupo/bea"])
+        for pattern in ("/srv/ana", "/srv/ana(/.*)?", "/srv/ana/.ssh", "/srv/ana/.config/app(/.*)?",
+                        "/media/usuarios/luis", "/media/usuarios/luis(/.*)?", "/srv/grupo/bea(/.*)?"):
+            self.refused(accounts, pattern)
+        for pattern in ("/srv/ana/web", "/srv/ana/web(/.*)?", "/srv/anaa", "/srv/an", "/media/usuarios/otro",
+                        "/media/usuarios/luis/fotos(/.*)?", "/srv/web", "/srv/web(/.*)?"):
+            self.accepted(accounts, pattern)
+
+    def test_a_folder_with_the_suffix_that_holds_a_home_is_refused_without_it_stays_open(self):
+        accounts = FakeAccounts(listed=["/srv/grupo/bea", "/home/dominio/ana"])
+        self.refused(accounts, "/srv/grupo(/.*)?")
+        self.accepted(accounts, "/srv/grupo")
+        self.accepted(accounts, "/srv/grupo/compartida(/.*)?")
+        self.accepted(accounts, "/srv/grupo2(/.*)?")
+
+    def test_an_account_the_database_does_not_list_is_found_by_the_name_its_folder_suggests(self):
+        for names in ({"ana": "/home/dominio/ana"}, {"ana@dominio": "/home/dominio/ana"},
+                      {"dominio\\ana": "/home/dominio/ana"}):
+            accounts = FakeAccounts(names=names)
+            for pattern in ("/home/dominio/ana", "/home/dominio/ana(/.*)?"):
+                self.refused(accounts, pattern)
+            self.accepted(accounts, "/home/dominio/ana/web")
+        # The same name with another home is another account: this folder is not its home.
+        self.accepted(FakeAccounts(names={"ana": "/home/otro/ana"}), "/home/dominio/ana")
+        # And so is a name outside /home.
+        self.refused(FakeAccounts(names={"bea": "/srv/grupo/bea"}), "/srv/grupo/bea")
+        self.accepted(FakeAccounts(names={"bea": "/srv/grupo/bea"}), "/srv/grupo/otra")
+
+    def test_an_account_the_database_does_not_list_is_found_by_the_owner_of_its_folder(self):
+        accounts = FakeAccounts(owners={"/home/dominio/ana": "/home/dominio/ana", "/srv/web": "/home/luis"})
+        self.refused(accounts, "/home/dominio/ana(/.*)?")
+        self.refused(accounts, "/home/dominio/ana")
+        # The owner of /srv/web has its home elsewhere: the folder is not a home.
+        self.accepted(accounts, "/srv/web")
+
+    def test_the_accounts_are_read_only_when_the_rule_is_judged_and_never_for_the_path_alone(self):
+        accounts = FakeAccounts()
+        with patch.object(se, "_ACCOUNTS", accounts):
+            for call in (lambda: se.validate_file_pattern("/srv/web(/.*)?"),
+                         lambda: se.validate_remove_file_context("/home/dominio/ana"),
+                         lambda: se.validate_file_context("/home/dominio/ana(/.*)?", "user_home_t"),
+                         lambda: se.build_set_file_context("/home/dominio/ana", "user_home_t", CONTEXT_BINARIES),
+                         lambda: se.pattern_base("/srv/web(/.*)?"),
+                         lambda: se.fcontext_regex("/srv/a.b")):
+                call()
+            self.assertEqual(accounts.asked, [])
+            with self.assertRaises(se.SelinuxError):
+                se.validate_file_context("/home/ana", "user_home_t")
+            with self.assertRaises(se.SelinuxError):
+                se.validate_file_context("/home/ana/.ssh", "user_home_t")
+            self.assertEqual(accounts.asked, [])
+            # Judged as an action, the accounts are asked: the listed ones, and each folder of the path.
+            se.refuse_account_homes("/srv/web")
+            self.assertEqual(accounts.asked, ["homes", ("named", "web"), ("named", "web@srv"),
+                                              ("named", "srv\\web"), ("owner", "/srv/web")])
+
+    def test_the_removal_of_a_rule_is_never_limited_by_the_accounts(self):
+        accounts = FakeAccounts(listed=["/home/dominio/ana"])
+        with patch.object(se, "_ACCOUNTS", accounts):
+            self.assertEqual(se.validate_remove_file_context("/home/dominio/ana(/.*)?"),
+                             "/home/dominio/ana(/.*)?")
+            argv = se.build_remove_file_context("/home/dominio/ana(/.*)?", CONTEXT_BINARIES)
+        self.assertEqual(argv, [PKEXEC, SEMANAGE, "fcontext", "-d", "/home/dominio/ana(/.*)?"])
+        self.assertEqual(accounts.asked, [])
+
+    def test_a_folder_with_the_suffix_is_refused_when_a_home_is_found_below_it_even_if_unlisted(self):
+        # SSSD does not enumerate: the walk of the folders below the base finds the home by its owner.
+        accounts = FakeAccounts(below={"/srv/grupo": ["/srv/grupo/ana"], "/home/a/b": ["/home/a/b/ana"]})
+        self.refused(accounts, "/srv/grupo(/.*)?")
+        self.refused(accounts, "/home/a/b(/.*)?")
+        # Without the suffix nothing below is walked, and a base with no home below stays open.
+        self.accepted(accounts, "/srv/grupo")
+        self.accepted(accounts, "/srv/otro(/.*)?")
+
+    def test_the_walk_is_only_made_with_the_suffix_and_on_the_base_of_the_rule(self):
+        accounts = FakeAccounts()
+        se.refuse_account_homes("/srv/web", accounts)
+        self.assertNotIn(("below", "/srv/web"), accounts.asked)
+        se.refuse_account_homes("/srv/web(/.*)?", accounts)
+        self.assertEqual(accounts.asked.count(("below", "/srv/web")), 1)
+
+    def test_a_walk_that_cannot_finish_refuses_the_rule(self):
+        accounts = FakeAccounts(below={"/srv/web": se.HomeScanRefused()})
+        # The refusal says that the folders could not be checked, not that the path is a home.
+        self.refused(accounts, "/srv/web(/.*)?", "selinux.home_scan_refused")
+        # Without the suffix the walk is not needed, so its failure does not matter.
+        self.accepted(accounts, "/srv/web")
+        # A home found by the path or by the accounts keeps its own reason, walk or no walk.
+        broken = FakeAccounts(listed=["/srv/git"], below={"/srv/git": se.HomeScanRefused()})
+        self.refused(broken, "/srv/git(/.*)?")
+
+    def test_the_pattern_of_a_removal_is_never_judged_by_the_walk(self):
+        accounts = FakeAccounts(below={"/srv/web": se.HomeScanRefused()})
+        with patch.object(se, "_ACCOUNTS", accounts):
+            self.assertEqual(se.validate_remove_file_context("/srv/web(/.*)?"), "/srv/web(/.*)?")
+        self.assertEqual(accounts.asked, [])
+
+    def test_the_links_of_the_path_and_of_the_homes_are_resolved_when_the_rule_is_judged(self):
+        # /home is a link to /var/home: the database says /var/home/dominio/ana, the rule says /home/...
+        accounts = FakeAccounts(listed=["/var/home/dominio/ana"], links={"/home": "/var/home"})
+        for pattern in ("/home/dominio/ana", "/home/dominio/ana(/.*)?", "/home/dominio/ana/.cache"):
+            self.refused(accounts, pattern)
+        self.accepted(accounts, "/home/dominio/ana/web")
+        self.accepted(accounts, "/home/dominio/equipo(/.*)?")
+        # The database keeps the name with the link and the rule too: still the same home.
+        accounts = FakeAccounts(listed=["/home/dominio/ana"], links={"/home": "/var/home"})
+        self.refused(accounts, "/home/dominio/ana")
+        self.refused(accounts, "/home/dominio/ana(/.*)?")
+        # A folder that is a link to a home outside /home.
+        accounts = FakeAccounts(listed=["/mnt/datos/bea"], links={"/srv": "/mnt/datos"})
+        self.refused(accounts, "/srv/bea(/.*)?")
+        self.refused(accounts, "/srv/bea/.ssh")
+        self.accepted(accounts, "/srv/bea/web")
+        self.accepted(accounts, "/srv/otra(/.*)?")
+
+    def test_a_link_to_a_home_is_refused_even_when_the_account_is_not_known(self):
+        accounts = FakeAccounts(links={"/srv/enlace": "/home/ana"})
+        self.refused(accounts, "/srv/enlace")
+        self.refused(accounts, "/srv/enlace(/.*)?")
+        self.refused(accounts, "/srv/enlace/.config")
+        self.accepted(accounts, "/srv/enlace/web")
+
+    def test_the_resolved_path_is_not_asked_for_when_there_is_no_link(self):
+        accounts = FakeAccounts()
+        se.refuse_account_homes("/srv/web", accounts)
+        self.assertEqual(accounts.asked, ["homes", ("named", "web"), ("named", "web@srv"),
+                                          ("named", "srv\\web"), ("owner", "/srv/web")])
+
+    def test_the_snapshot_asks_each_question_once_and_keeps_a_refusal(self):
+        accounts = FakeAccounts(listed=["/srv/grupo/bea"], below={"/srv/roto": se.HomeScanRefused()})
+        snapshot = se.AccountsSnapshot(accounts)
+        for pattern in ("/srv/web(/.*)?", "/srv/web(/.*)?", "/srv/web", "/srv/roto(/.*)?", "/srv/roto(/.*)?"):
+            try:
+                se.refuse_account_homes(pattern, snapshot)
+            except se.SelinuxError:
+                self.assertTrue(pattern.startswith("/srv/roto"))
+        self.assertEqual(accounts.asked.count("homes"), 1)
+        self.assertEqual(accounts.asked.count(("below", "/srv/web")), 1)
+        self.assertEqual(accounts.asked.count(("below", "/srv/roto")), 1)
+        self.assertEqual(accounts.asked.count(("owner", "/srv/web")), 1)
+
+    def test_the_default_snapshot_wraps_the_accounts_of_the_machine_and_asks_nothing_at_creation(self):
+        accounts = FakeAccounts()
+        with patch.object(se, "_ACCOUNTS", accounts):
+            snapshot = se.AccountsSnapshot()
+            self.assertEqual(accounts.asked, [])
+            snapshot.homes()
+            snapshot.homes()
+        self.assertEqual(accounts.asked, ["homes"])
+
+    def test_the_home_of_a_service_account_is_protected_like_a_persons_whatever_its_id(self):
+        # An account below the first uid of the people (a service such as git, with /srv/git and its
+        # own .ssh) counts as much as any other: only the reserved ids at the top have no home.
+        def entry(uid, home):
+            return types.SimpleNamespace(pw_uid=uid, pw_dir=home)
+
+        entries = {"root": entry(0, "/root"), "git": entry(499, "/srv/git"), "ftp": entry(14, "/var/ftp"),
+                   "ana": entry(1000, "/home/ana"), "nobody": entry(65534, "/srv/nadie")}
+        by_uid = {item.pw_uid: item for item in entries.values()}
+        fake = types.SimpleNamespace(getpwall=lambda: list(entries.values()), getpwnam=lambda name: entries[name],
+                                     getpwuid=lambda uid: by_uid[uid])
+        accounts = se.SystemAccounts()
+        with patch.object(se, "pwd", fake):
+            self.assertEqual(accounts.homes(), [("root",), ("srv", "git"), ("var", "ftp"), ("home", "ana")])
+            self.assertEqual(accounts.named("git"), ("srv", "git"))
+            self.assertIsNone(accounts.named("nobody"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=499)):
+                self.assertEqual(accounts.owner("/srv/git"), ("srv", "git"))
+        # Through the rule: the whole home of the service and what it hides are refused with any type,
+        # also when it is outside /home (the path alone cannot say it), and a visible folder is not.
+        listed = FakeAccounts(listed=["/srv/git"])
+        self.refused(listed, "/srv/git")
+        self.refused(listed, "/srv/git(/.*)?")
+        self.refused(listed, "/srv/git/.ssh(/.*)?")
+        # A root itself is never a valid base (the path is refused before any account is asked), so a
+        # folder below it that holds the home of a service is what the suffix reaches.
+        self.refused(listed, "/srv(/.*)?", "selinux.path_invalid")
+        self.refused(FakeAccounts(listed=["/srv/datos/git"]), "/srv/datos(/.*)?")
+        self.accepted(listed, "/srv/git/repos(/.*)?")
+        self.accepted(listed, "/srv/otro(/.*)?")
+        # The same through the accounts the database does not list: by the name and by the owner.
+        self.refused(FakeAccounts(names={"git": "/srv/git"}), "/srv/git/.ssh")
+        self.refused(FakeAccounts(owners={"/srv/git": "/srv/git"}), "/srv/git/.ssh")
+
+    def test_the_accounts_are_not_judged_by_any_file_but_their_database(self):
+        # Nothing is read to know what an account is (no login.defs, no threshold): a read of any file
+        # during the questions fails the test, and the answers cannot change halfway through.
+        def entry(uid, home):
+            return types.SimpleNamespace(pw_uid=uid, pw_dir=home)
+
+        entries = [entry(499, "/srv/git"), entry(1000, "/home/ana")]
+        by_uid = {item.pw_uid: item for item in entries}
+        fake = types.SimpleNamespace(getpwall=lambda: entries, getpwnam=lambda name: entries[0],
+                                     getpwuid=lambda uid: by_uid[uid])
+        accounts = se.SystemAccounts()
+        self.assertFalse(hasattr(se, "_first_real_uid") or hasattr(se, "LOGIN_DEFS"))
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError(f"a file was read: {args}")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            os.makedirs(os.path.join(base, "grupo", "ana"))
+            with patch.object(se, "pwd", fake), patch("builtins.open", forbidden), patch("io.open", forbidden):
+                self.assertEqual(len(accounts.homes()), 2)
+                self.assertEqual(accounts.named("git"), ("srv", "git"))
+                with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=1000)):
+                    self.assertEqual(accounts.owner("/home/ana"), ("home", "ana"))
+                accounts.homes_below(base)
+
+    def test_the_system_accounts_resolve_links_and_walk_the_folders_below_a_base(self):
+        class Entry:
+            def __init__(self, uid, home):
+                self.pw_uid, self.pw_dir = uid, home
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            for name in ("grupo/ana/web", "grupo/otro/dominio/luis", "grupo/vacia", "plano"):
+                os.makedirs(os.path.join(base, name))
+            open(os.path.join(base, "grupo", "fichero"), "w").close()
+            os.symlink(os.path.join(base, "grupo", "ana"), os.path.join(base, "grupo", "enlace"))
+            homes = {"ana": os.path.join(base, "grupo", "ana"), "luis": os.path.join(base, "grupo", "otro", "dominio", "luis"),
+                     "nadie": "/home/nadie"}
+            accounts = se.SystemAccounts()
+            # Every folder is owned by the user that runs the test: that uid is the account chosen.
+            for owner, home in homes.items():
+                fake = types.SimpleNamespace(getpwuid=lambda value, home=home: Entry(value, home))
+                with self.subTest(owner=owner), patch.object(se, "pwd", fake):
+                    found = accounts.homes_below(os.path.join(base, "grupo"))
+                    wanted = [] if owner == "nadie" else [tuple(home.strip("/").split("/"))]
+                    self.assertEqual(found, wanted)
+            # A base that does not exist, or is a file, has nothing below it.
+            fake = types.SimpleNamespace(getpwuid=lambda value: Entry(value, homes["ana"]))
+            with patch.object(se, "pwd", fake):
+                self.assertEqual(accounts.homes_below(os.path.join(base, "no-existe")), [])
+                self.assertEqual(accounts.homes_below(os.path.join(base, "grupo", "fichero")), [])
+                # A link to the base is resolved first; below, a link is not entered.
+                os.symlink(os.path.join(base, "grupo"), os.path.join(base, "plano", "lazo"))
+                self.assertEqual(accounts.homes_below(os.path.join(base, "plano", "lazo")),
+                                 [tuple(homes["ana"].strip("/").split("/"))])
+                self.assertEqual(accounts.homes_below(os.path.join(base, "plano")), [])
+            self.assertEqual(accounts.resolve(os.path.join(base, "plano", "lazo", "ana")),
+                             tuple(homes["ana"].strip("/").split("/")))
+            self.assertEqual(accounts.resolve(os.path.join(base, "nada", "aun")),
+                             tuple(os.path.join(base, "nada", "aun").strip("/").split("/")))
+            self.assertIsNone(accounts.resolve("/"))
+
+    def test_the_walk_fails_closed_when_it_cannot_read_or_the_tree_is_over_the_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            for name in ("a/b/c", "a/d"):
+                os.makedirs(os.path.join(base, name))
+            accounts = se.SystemAccounts()
+            fake = types.SimpleNamespace(getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
+            with patch.object(se, "pwd", fake):
+                self.assertEqual(accounts.homes_below(base), [])
+                with patch.object(se, "MAX_SCAN_ENTRIES", 3), self.assertRaises(se.HomeScanRefused):
+                    accounts.homes_below(base)
+                with patch.object(se, "MAX_SCAN_ENTRIES", 4):
+                    self.assertEqual(accounts.homes_below(base), [])
+                with patch.object(se, "MAX_SCAN_DEPTH", 2), self.assertRaises(se.HomeScanRefused):
+                    accounts.homes_below(base)
+                with patch.object(se, "MAX_SCAN_DEPTH", 3):
+                    self.assertEqual(accounts.homes_below(base), [])
+                real_scandir = os.scandir
+
+                def unreadable(path):
+                    if str(path).endswith(os.path.join("a", "b")):
+                        raise PermissionError(13, "denied")
+                    return real_scandir(path)
+
+                with patch.object(se.os, "scandir", unreadable), self.assertRaises(se.HomeScanRefused):
+                    accounts.homes_below(base)
+
+                def vanishes(path):
+                    if str(path).endswith(os.path.join("a", "d")):
+                        raise FileNotFoundError(2, "gone")
+                    return real_scandir(path)
+
+                with patch.object(se.os, "scandir", vanishes), self.assertRaises(se.HomeScanRefused):
+                    accounts.homes_below(base)
+
+    def test_only_the_base_of_the_walk_may_be_missing_what_vanishes_after_it_began_refuses_the_rule(self):
+        # A folder of the first level that disappears between being listed and being looked at (its
+        # owner is read after the listing) is not "no homes below": the walk could not finish.
+        class Listing:
+            def __init__(self, entries):
+                self.entries = entries
+
+            def __enter__(self):
+                return iter(self.entries)
+
+            def __exit__(self, *arguments):
+                return False
+
+        class Gone:
+            name = "gone"
+
+            def __init__(self, base, vanishes):
+                self.path, self.vanishes = os.path.join(base, "gone"), vanishes
+
+            def is_dir(self, follow_symlinks=True):
+                if self.vanishes == "is_dir":
+                    raise FileNotFoundError(2, "gone")
+                return True
+
+            def stat(self, follow_symlinks=True):
+                raise FileNotFoundError(2, "gone")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            os.makedirs(os.path.join(base, "a", "b"))
+            accounts = se.SystemAccounts()
+            fake = types.SimpleNamespace(getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
+            real_scandir = os.scandir
+            with patch.object(se, "pwd", fake):
+                for vanishes in ("stat", "is_dir"):
+                    def listed(path, vanishes=vanishes):
+                        return Listing([Gone(base, vanishes)]) if str(path) == base else real_scandir(path)
+
+                    with self.subTest(vanishes=vanishes), patch.object(se.os, "scandir", listed), \
+                            self.assertRaises(se.HomeScanRefused):
+                        accounts.homes_below(base)
+                # The base itself missing, or not a folder, still has nothing below it.
+                self.assertEqual(accounts.homes_below(os.path.join(base, "no-existe")), [])
+                # What disappears on the first level is refused through the rule too: never accepted.
+                database = types.SimpleNamespace(
+                    getpwall=list, getpwnam=lambda name: (_ for _ in ()).throw(KeyError(name)),
+                    getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
+                snapshot = se.AccountsSnapshot(accounts)
+                # The rule must be a valid one (a base strictly below an allowed root) to reach the
+                # walk, so the folder that holds the temporary one is allowed for this check only.
+                parent = tuple(os.path.dirname(base).strip("/").split("/"))
+                with patch.object(se, "pwd", database), \
+                        patch.object(se, "ALLOWED_ROOTS", se.ALLOWED_ROOTS + (parent,)), \
+                        patch.object(se, "CRITICAL_FIRST_COMPONENTS", ()), \
+                        patch.object(se.os, "scandir", lambda path: Listing([Gone(base, "stat")])
+                                     if str(path) == base else real_scandir(path)), \
+                        self.assertRaises(se.SelinuxError) as raised:
+                    se.refuse_account_homes(base + "(/.*)?", snapshot)
+                self.assertEqual(str(raised.exception), "selinux.home_scan_refused")
+
+    def test_the_walk_counts_only_folders_so_a_tree_of_web_files_is_not_refused_for_its_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            os.makedirs(os.path.join(base, "html", "modulos", "uno"))
+            for number in range(30):
+                open(os.path.join(base, "html", f"pagina{number}.html"), "w").close()
+                open(os.path.join(base, "html", "modulos", f"codigo{number}.js"), "w").close()
+            accounts = se.SystemAccounts()
+            fake = types.SimpleNamespace(getpwuid=lambda value: (_ for _ in ()).throw(KeyError(value)))
+            with patch.object(se, "pwd", fake):
+                # Three folders (html, modulos, uno) and 60 files: only the folders count.
+                with patch.object(se, "MAX_SCAN_ENTRIES", 3):
+                    self.assertEqual(accounts.homes_below(base), [])
+                with patch.object(se, "MAX_SCAN_ENTRIES", 2), self.assertRaises(se.HomeScanRefused):
+                    accounts.homes_below(base)
+        self.assertEqual(se.MAX_SCAN_ENTRIES, 20000)
+        self.assertEqual(se.MAX_SCAN_DEPTH, 16)
+
+    def test_the_trees_owned_by_root_or_a_web_server_are_not_homes_even_with_service_accounts_counted(self):
+        # root (/root) and apache (/usr/share/httpd) are accounts with a home like any other, and a
+        # web tree that they own is not refused: no folder of it is the home of its owner.
+        class Entry:
+            def __init__(self, uid, home):
+                self.pw_uid, self.pw_dir = uid, home
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            for name in ("www/html/sitio/.git", "www/html/sitio/uploads", "www/html/node_modules/x/y"):
+                os.makedirs(os.path.join(base, name))
+            accounts = se.SystemAccounts()
+            for owner, home in (("root", "/root"), ("apache", "/usr/share/httpd")):
+                fake = types.SimpleNamespace(getpwuid=lambda value, home=home: Entry(value, home))
+                with self.subTest(owner=owner), patch.object(se, "pwd", fake):
+                    self.assertEqual(accounts.homes_below(os.path.join(base, "www")), [])
+            # While a folder that is the home of a service, owned by it, is found.
+            fake = types.SimpleNamespace(
+                getpwuid=lambda value: Entry(value, os.path.join(base, "www", "html", "sitio")))
+            with patch.object(se, "pwd", fake):
+                self.assertEqual(accounts.homes_below(os.path.join(base, "www")),
+                                 [tuple(os.path.join(base, "www", "html", "sitio").strip("/").split("/"))])
+
+    def test_the_walk_stops_at_the_first_home_it_finds(self):
+        class Entry:
+            def __init__(self, uid, home):
+                self.pw_uid, self.pw_dir = uid, home
+
+        class Sorted:
+            """The listing of a folder in alphabetical order, to know which folder comes first."""
+            def __init__(self, path):
+                self.entries = sorted(real_scandir(path), key=lambda entry: entry.name)
+
+            def __enter__(self):
+                return iter(self.entries)
+
+            def __exit__(self, *arguments):
+                return False
+
+        real_scandir = os.scandir
+        with tempfile.TemporaryDirectory() as directory:
+            base = os.path.realpath(directory)
+            for name in ("a-home", "b/c/d", "e/f"):
+                os.makedirs(os.path.join(base, name))
+            home = os.path.join(base, "a-home")
+            fake = types.SimpleNamespace(getpwuid=lambda value: Entry(value, home))
+            opened = []
+
+            def listing(path):
+                opened.append(str(path))
+                return Sorted(path)
+
+            with patch.object(se, "pwd", fake), patch.object(se.os, "scandir", listing):
+                found = se.SystemAccounts().homes_below(base)
+            self.assertEqual(found, [tuple(home.strip("/").split("/"))])
+            # Only the base was listed: nothing below it was entered once the home was found.
+            self.assertEqual(opened, [base])
+
+    def test_the_system_accounts_keep_only_the_ones_with_a_plain_absolute_home_and_a_real_id(self):
+        def entry(uid, home):
+            return types.SimpleNamespace(pw_uid=uid, pw_dir=home)
+
+        entries = [entry(0, "/root"), entry(999, "/srv/ftp"), entry(1000, "/home/ana"),
+                   entry(1001, "//home//dominio/./luis/"), entry(1002, "relative/home"), entry(1003, "/"),
+                   entry(1004, "/home/../etc"), entry(1005, ""), entry(1006, None), entry(65534, "/srv/nadie"),
+                   entry(4294967294, "/srv/nfs"), entry(60001, "/home/homed")]
+        fake = types.SimpleNamespace(
+            getpwall=lambda: entries,
+            getpwnam=lambda name: {"ana": entries[2], "ftp": entries[1], "ghost": entry(1007, "/home/x")}[name],
+            getpwuid=lambda uid: {1000: entries[2], 999: entries[1]}[uid])
+        accounts = se.SystemAccounts()
+        # Every account counts, a service's and root's too; only the reserved ids (nobody, unassigned)
+        # and a home that is not a plain absolute path are left out.
+        with patch.object(se, "pwd", fake):
+            self.assertEqual(accounts.homes(), [("root",), ("srv", "ftp"), ("home", "ana"),
+                                                ("home", "dominio", "luis"), ("home", "homed")])
+            self.assertEqual(accounts.named("ana"), ("home", "ana"))
+            self.assertEqual(accounts.named("ftp"), ("srv", "ftp"))
+            self.assertIsNone(accounts.named("nobody-here"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=1000)):
+                self.assertEqual(accounts.owner("/home/ana"), ("home", "ana"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=999)):
+                self.assertEqual(accounts.owner("/srv/ftp"), ("srv", "ftp"))
+            with patch.object(se.os, "lstat", return_value=types.SimpleNamespace(st_uid=4242)):
+                self.assertIsNone(accounts.owner("/srv/x"))
+            with patch.object(se.os, "lstat", side_effect=FileNotFoundError):
+                self.assertIsNone(accounts.owner("/srv/missing"))
+        broken = types.SimpleNamespace(getpwall=lambda: (_ for _ in ()).throw(OSError("nss")))
+        with patch.object(se, "pwd", broken):
+            self.assertEqual(accounts.homes(), [])
+
 
 
 class ContextBackendTests(unittest.TestCase):
@@ -1956,7 +2473,7 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual(preview["revert"], {"action": "remove-context", "pattern": pattern})
         self.assertEqual(preview["revertCommands"], [shlex.join(remove), shlex.join(relabel)])
         self.assertEqual(run.privileged(), [])
-        result, run = self.plan(se.set_context, pattern, HTTPD, base)
+        _, run = self.plan(se.set_context, pattern, HTTPD, base)
         self.assertEqual(run.privileged(), [add, relabel])
         # The rule the machine has is the escaped one: `remove-context` finds it from the literal
         # pattern, and the reversion it offers puts the literal pattern back.
@@ -1967,7 +2484,7 @@ class ContextBackendTests(unittest.TestCase):
         self.assertEqual(preview["revert"], {"action": "set-context", "pattern": pattern, "type": HTTPD,
                                              "relabelPath": base})
         self.assertEqual(preview["revertCommands"], [shlex.join(add), shlex.join(relabel)])
-        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        _, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
         self.assertEqual(run.privileged(), [remove, relabel])
         # A rule written with a bare dot (by hand) is another expression: it is not this pattern's.
         bare = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
@@ -2132,8 +2649,8 @@ class ContextBackendTests(unittest.TestCase):
             self.assertEqual(str(raised.exception), "selinux.root_unsupported")
 
     OTHER = "/srv/other(/.*)?"
-    OTHER_REMOVAL = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
-    OTHER_RELABEL = [PKEXEC, RESTORECON, "-R", "/srv/other"]
+    OTHER_REMOVAL: ClassVar[list[str]] = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
+    OTHER_RELABEL: ClassVar[list[str]] = [PKEXEC, RESTORECON, "-R", "/srv/other"]
 
     def test_removing_a_rule_relabels_in_the_same_card_and_offers_to_put_it_back(self):
         # `-d` does not relabel: the restorecon is the second step of the same action, not a follow-up.
@@ -2158,11 +2675,57 @@ class ContextBackendTests(unittest.TestCase):
         self.assertNotIn("followUp", result)
         self.assertEqual({call[0] for call in run.calls}, {GETENFORCE, PKEXEC})
 
-    def test_a_service_type_over_a_hidden_folder_of_a_home_is_never_run(self):
-        for function in (se.preview_context, se.set_context):
-            with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
-                self.plan(function, "/home/ana/.ssh(/.*)?", HTTPD, run=no_run)
-            self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+    def test_a_rule_over_a_whole_home_or_a_hidden_folder_of_one_is_never_run(self):
+        for pattern, file_type in (("/home/ana/.ssh(/.*)?", HTTPD), ("/home/ana(/.*)?", "user_home_t"),
+                                   ("/home/ana", "user_home_t"), ("/home/ana(/.*)?", HTTPD)):
+            for function in (se.preview_context, se.set_context):
+                with self.subTest(function=function.__name__, pattern=pattern, file_type=file_type), \
+                        self.assertRaises(se.SelinuxError) as raised:
+                    self.plan(function, pattern, file_type, run=no_run)
+                self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+
+    def test_an_old_user_home_rule_over_a_whole_home_is_removed_and_not_offered_back(self):
+        # Putting it back would make restorecon -R replace ssh_home_t and gpg_secret_t again.
+        pattern = "/home/ana(/.*)?"
+        local = POLICY_FILES + "file_contexts.local"
+        files = {**FILE_RULES, local: FILE_RULES[local] + f"{pattern}\tsystem_u:object_r:user_home_t:s0\n"}
+        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual((result["ok"], result["revert"]), (True, None))
+        self.assertEqual(run.privileged()[0], [PKEXEC, SEMANAGE, "fcontext", "-d", pattern])
+
+    def test_a_rule_over_the_nested_home_of_an_account_is_never_run(self):
+        accounts = FakeAccounts(listed=["/home/dominio/ana", "/srv/bea"])
+        for pattern in ("/home/dominio/ana(/.*)?", "/home/dominio/ana", "/srv/bea(/.*)?"):
+            for function in (se.preview_context, se.set_context):
+                with self.subTest(function=function.__name__, pattern=pattern), \
+                        patch.object(se, "_ACCOUNTS", accounts), self.assertRaises(se.SelinuxError) as raised:
+                    self.plan(function, pattern, "user_home_t", run=no_run)
+                self.assertEqual(str(raised.exception), "selinux.home_type_refused")
+
+    def test_an_old_rule_over_the_nested_home_of_an_account_is_removed_and_not_offered_back(self):
+        pattern = "/home/dominio/ana(/.*)?"
+        local = POLICY_FILES + "file_contexts.local"
+        files = {**FILE_RULES, local: FILE_RULES[local] + f"{pattern}\tsystem_u:object_r:user_home_t:s0\n"}
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(listed=["/home/dominio/ana"])):
+            result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual((result["ok"], result["revert"]), (True, None))
+        self.assertEqual(run.privileged()[0], [PKEXEC, SEMANAGE, "fcontext", "-d", pattern])
+        # Where no account has that home the same removal still offers the rule back.
+        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual(result["revert"]["action"], "set-context")
+
+    def test_an_old_rule_whose_folders_cannot_be_walked_is_removed_and_not_offered_back(self):
+        # The walk that fails closed refuses a new rule; it never stops the removal of an old one.
+        pattern = "/srv/web(/.*)?"
+        local = POLICY_FILES + "file_contexts.local"
+        files = {**FILE_RULES, local: FILE_RULES[local] + f"{pattern}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/web": se.HomeScanRefused()})):
+            result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+            with self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.preview_context, pattern, HTTPD, run=no_run)
+        self.assertEqual((result["ok"], result["revert"]), (True, None))
+        self.assertEqual(run.privileged()[0], [PKEXEC, SEMANAGE, "fcontext", "-d", pattern])
+        self.assertEqual(str(raised.exception), "selinux.home_scan_refused")
 
     def test_an_old_rule_over_a_hidden_home_folder_is_removed_and_not_offered_back(self):
         pattern = "/home/ana/.ssh(/.*)?"
@@ -2421,7 +2984,7 @@ class ContextBackendTests(unittest.TestCase):
                              (done("http_port_t tcp\n"), "selinux.preflight.read_failed"),
                              (done("http_port_t tcp 99999\n"), "selinux.preflight.read_failed"),
                              (done("bad type tcp 80\n"), "selinux.preflight.read_failed")):
-            result, run = self.plan(se.list_local_ports, run=ScriptedRun(writes=[outcome]))
+            result, _ = self.plan(se.list_local_ports, run=ScriptedRun(writes=[outcome]))
             with self.subTest(key=key, returncode=outcome.returncode):
                 self.assertEqual(result, {"ok": False, "messageKey": key, "command": command})
                 self.assertIn(key, se.ERROR_KEYS)
@@ -2594,7 +3157,7 @@ class ContextBackendTests(unittest.TestCase):
                                (se.relabel, (BASE, "recursive"))):
             script = ScriptedRun()
 
-            def run(argv, **options):
+            def run(argv, *, script=script, **options):
                 if argv[0] == GETENFORCE:
                     return script(argv, **options)
                 return se.run_argv(argv, **options)
@@ -2968,13 +3531,13 @@ class ReadOnlyContextTests(NoIOTestCase):
                 ("", f"{BASE} verified.\n"), (LABEL_EXPECTED + "\nextra\n", f"{BASE} verified.\n"),
                 ("not a context\n", f"{BASE} verified.\n"), ("system_u:object_r\n", f"{BASE} verified.\n"),
                 (LABEL_EXPECTED + "\n", ""), (LABEL_EXPECTED + "\n", f"{BASE} verified.\nsecond line\n"),
-                (LABEL_EXPECTED + "\n", f"/srv/other verified.\n"),
+                (LABEL_EXPECTED + "\n", "/srv/other verified.\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} verified. and more\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} has context {LABEL_ACTUAL} should be {LABEL_EXPECTED}\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} has context bad context, should be {LABEL_EXPECTED}\n"),
                 (LABEL_EXPECTED + "\n", f"{BASE} has context {LABEL_ACTUAL}, should be nonsense\n"),
                 (LABEL_EXPECTED + "\n", f"actual context unknown: , should be {LABEL_EXPECTED}\n"),
-                (LABEL_EXPECTED + "\n", f"actual context unknown: boom, should be nonsense\n"),
+                (LABEL_EXPECTED + "\n", "actual context unknown: boom, should be nonsense\n"),
                 (LABEL_EXPECTED + "\n", "something unexpected\n")):
             with self.subTest(expected=expected, verification=verification), self.assertRaises(se.SelinuxError) as raised:
                 se.check_label(BASE, binaries=LABEL_BINARIES, run=label_answers(verification, expected), **USER)
@@ -3049,6 +3612,8 @@ class ContextBridgeTests(unittest.TestCase):
             "remove-context": (1, 1), "preview-remove-port": (2, 3), "remove-port": (2, 3),
             "preview-list-local-ports": (0, 0), "list-local-ports": (0, 0),
             "preview-list-policy-ports": (0, 0), "list-policy-ports": (0, 0),
+            "preview-list-permissive": (0, 0), "list-permissive": (0, 0),
+            "preview-list-local-booleans": (0, 0), "list-local-booleans": (0, 0),
             "list-file-rules": (0, 0), "check-label": (1, 1)})
         both = ("local_ports", "policy_ports")
         self.assertEqual(self.cli.PORT_LISTS_ACTIONS, {
@@ -3117,9 +3682,9 @@ class ContextBridgeTests(unittest.TestCase):
         self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
 
     def test_listing_the_file_rules_reads_the_file_as_the_user_and_runs_nothing(self):
-        files = {**FILE_RULES, LOCAL_FILE: "\n".join((
-            "# local rules", "/srv/other(/.*)?\tsystem_u:object_r:samba_share_t:s0",
-            "/srv/dir(/.*)?\t-d\tsystem_u:object_r:etc_t:s0")) + "\n"}
+        files = {**FILE_RULES, LOCAL_FILE: (
+            "# local rules\n/srv/other(/.*)?\tsystem_u:object_r:samba_share_t:s0\n"
+            "/srv/dir(/.*)?\t-d\tsystem_u:object_r:etc_t:s0\n")}
         result, run = self.call(["list-file-rules"], readers=readers(files=files))
         self.assertEqual(result, {"ok": True, "messageKey": "", "rules": LOCAL_FILE_RULES})
         self.assertEqual(run.calls, [])
@@ -3163,8 +3728,10 @@ class ContextBridgeTests(unittest.TestCase):
         self.assertEqual(result, {"ok": False, "messageKey": "selinux.unavailable"})
 
     def test_the_new_reads_are_never_run_by_the_terminal_helper(self):
-        self.assertTrue({"list-policy-ports", "preview-list-policy-ports", "list-file-rules",
-                         "check-label"}.isdisjoint(self.cli.TERMINAL_ACTIONS))
+        self.assertTrue({"list-policy-ports", "preview-list-policy-ports", "list-permissive",
+                         "preview-list-permissive", "list-local-booleans",
+                         "preview-list-local-booleans", "list-file-rules", "check-label"}
+                        .isdisjoint(self.cli.TERMINAL_ACTIONS))
 
     def test_the_rules_of_the_json_argument_reach_the_preflight(self):
         for arguments, key in ((["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON, "[]"],
@@ -3199,7 +3766,7 @@ class ContextBridgeTests(unittest.TestCase):
                               ["set-port", "tcp", "80", "http_port_t", "[]", bad],
                               ["apply-alert-fix", "false", PORT_FIX, "[]", bad]):
                 with self.subTest(arguments=arguments[:1], bad=bad[:30]):
-                    result, run = self.call(arguments, run=no_run)
+                    result, _ = self.call(arguments, run=no_run)
                     self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
 
     def test_a_refused_request_leaves_with_a_listed_key_and_runs_nothing(self):
@@ -3245,7 +3812,7 @@ class ContextBridgeTests(unittest.TestCase):
         for value in ("selinux.nonsense", "selinux.title", "selinux.context_applied", None, 7):
             with self.subTest(reported=value), patch.dict(
                     self.cli.CONTEXT_ACTIONS,
-                    {"set-port": (lambda *args, **options: {"ok": False, "messageKey": value}, 3, 3)}):
+                    {"set-port": (lambda *args, value=value, **options: {"ok": False, "messageKey": value}, 3, 3)}):
                 result, _ = self.call(["set-port", "tcp", "80", "http_port_t"], run=no_run)
                 self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
         with patch.dict(self.cli.CONTEXT_ACTIONS, {"set-port": (lambda *args, **options: 1 / 0, 3, 3)}):
@@ -3293,6 +3860,8 @@ class ContextBridgeTests(unittest.TestCase):
                     ["en", "preview-relabel", BASE, "single"], ["en", "preview-remove-port", "tcp", "80"],
                     ["en", "list-local-ports"], ["en", "preview-list-local-ports"],
                     ["en", "list-policy-ports"], ["en", "preview-list-policy-ports"],
+                    ["en", "list-permissive"], ["en", "preview-list-permissive"],
+                    ["en", "list-local-booleans"], ["en", "preview-list-local-booleans"],
                     ["en", "list-file-rules"], ["en", "check-label", BASE],
                     ["en", "set-port", "tcp", "80", "http_port_t", self.RULES_JSON, "[]", "x"],
                     ["en", "summary"], ["en", "booleans"], ["en", "setenforce", "0"],
@@ -3450,6 +4019,28 @@ class AlertListTests(unittest.TestCase):
         self.assertEqual((result["ok"], result["messageKey"], result["total"], len(result["alerts"]),
                           result["truncated"]), (True, "selinux.alert.more_alerts", 200, 200, True))
         # The booleans are read once for all of them.
+        self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
+
+    def test_the_alerts_come_newest_first_with_their_own_suggestions_and_a_renumbered_id(self):
+        # sealert lists them oldest first; each one has its own boolean, so that a suggestion that
+        # stayed with the wrong alert after the sort would show.
+        def dated(name, boolean, seen):
+            text = alert_output(f"# setsebool -P {boolean} 1").replace("httpd", name)
+            return text + f"Last Seen                     {seen}\n\n"
+
+        output = (dated("old", "abrt_anon_write", "2026-01-01 00:00:00 CET")
+                  + dated("new", "virt_use_usb", "2026-12-21 08:15:00 CET")
+                  + dated("mid", "ssh_sysadm_login", "2026-06-01 12:00:00 CEST"))
+        result, run = self.listed(output)
+        self.assertEqual((result["ok"], result["total"], result["truncated"]), (True, 3, False))
+        self.assertEqual([alert["id"] for alert in result["alerts"]], [0, 1, 2])
+        self.assertEqual([alert["source"] for alert in result["alerts"]],
+                         ["/usr/sbin/new", "/usr/sbin/mid", "/usr/sbin/old"])
+        self.assertEqual([alert["lastSeen"][:10] for alert in result["alerts"]],
+                         ["2026-12-21", "2026-06-01", "2026-01-01"])
+        self.assertEqual([alert["suggestions"][0]["fields"]["name"] for alert in result["alerts"]],
+                         ["virt_use_usb", "ssh_sysadm_login", "abrt_anon_write"])
+        self.assertEqual([alert["suggestions"][0]["kind"] for alert in result["alerts"]], ["safe"] * 3)
         self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
 
 
@@ -3718,13 +4309,14 @@ class DelicateBooleanTests(unittest.TestCase):
                                "selinuxuser_execheap", "selinuxuser_execmod", "selinuxuser_execstack",
                                "deny_ptrace", "mmap_low_allowed", "ssh_sysadm_login", "xdm_sysadm_login")
     # The warning each one carries: the closed list is exactly this.
-    WARNINGS = {"secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
-                "secure_mode": "selinux.warn.secure_mode", "deny_execmem": "selinux.warn.deny_execmem",
-                "domain_kernel_load_modules": "selinux.warn.kernel_modules",
-                "selinuxuser_execheap": "selinux.warn.exec_heap", "selinuxuser_execmod": "selinux.warn.exec_memory",
-                "selinuxuser_execstack": "selinux.warn.exec_memory", "deny_ptrace": "selinux.warn.ptrace",
-                "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
-                "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"}
+    WARNINGS: ClassVar[dict[str, str]] = {
+        "secure_mode_policyload": "selinux.warn.policyload", "secure_mode_insmod": "selinux.warn.insmod",
+        "secure_mode": "selinux.warn.secure_mode", "deny_execmem": "selinux.warn.deny_execmem",
+        "domain_kernel_load_modules": "selinux.warn.kernel_modules",
+        "selinuxuser_execheap": "selinux.warn.exec_heap", "selinuxuser_execmod": "selinux.warn.exec_memory",
+        "selinuxuser_execstack": "selinux.warn.exec_memory", "deny_ptrace": "selinux.warn.ptrace",
+        "mmap_low_allowed": "selinux.warn.mmap_low", "ssh_sysadm_login": "selinux.warn.ssh_sysadm_login",
+        "xdm_sysadm_login": "selinux.warn.xdm_sysadm_login"}
 
     def test_the_closed_list_is_exactly_the_documented_one(self):
         self.assertEqual({name: key for name, (key, _) in se.DELICATE_BOOLEANS.items()}, self.WARNINGS)

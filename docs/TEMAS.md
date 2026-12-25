@@ -82,8 +82,9 @@ Inicio muestra búsqueda redondeada, aplicaciones ancladas en páginas de tres
 filas, recomendaciones en dos columnas con subtítulo, las categorías plegadas en
 «Más opciones» y un pie con avatar de inicial y menú de energía. El detalle
 está en [Menú de inicio](STARTMENU.md#diseño-eleven).
-El botón de la barra usa el acento y reserva al menos 44 px de ancho para el clic
-(en barras verticales esa dimensión sigue el eje de la barra).
+El botón de la barra usa el acento y reserva al menos 44 px de ancho para el
+clic (44 px a 100 %, y crece con el tamaño del texto; en barras verticales esa
+dimensión sigue el eje de la barra).
 
 ## Esquema completo
 
@@ -131,7 +132,7 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
 
 | Clave | Tipo / rango | Efecto |
 | --- | --- | --- |
-| `font` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia de texto. `JetBrainsMono Nerd Font` es el valor predeterminado y `font` en `config.json` tiene prioridad |
+| `font` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia de texto. `JetBrainsMono Nerd Font` es el valor predeterminado (no está en los repositorios oficiales de Fedora: sin ella se usa otra fuente del sistema, véase [Iconos y fuentes en Fedora](MODULOS.md#iconos-y-fuentes-en-fedora)) y `font` en `config.json` tiene prioridad |
 | `iconFont` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia Nerd para iconos (`""` = detección automática; `bar.iconFont` tiene prioridad) |
 | `radius` | Entero `0`–`48` px | Radio general por defecto |
 | `spacing` | Entero `2`–`24` px | Espaciado base de paneles y controles |
@@ -217,6 +218,75 @@ swayshellctl appearance panels.animation false   # o true
 Una versión anterior rechaza este campo: borra `panels.animation` de
 `config.json` antes de volver atrás.
 
+## Tamaño del texto
+
+Inicio → Sistema → Ajustes → Pantalla → «Tamaño del texto de la interfaz» (o
+`swayshellctl appearance textScale 130`) escala el texto de swayshell al 100 % (por defecto),
+115 %, 130 % o 150 %. Los paneles y los menús se dimensionan desde el texto,
+así que crecen con él. La barra también crece: su altura es `bar.height` al
+100 % y, con más texto, `bar.height` multiplicada por el porcentaje (con 96
+como máximo), y el texto de la barra sigue a esa altura, así que no se corta.
+`bar.height` en `config.json` no cambia: solo cambia la altura con la que se
+dibuja la barra, y por eso elegir un tamaño en Ajustes no cierra el panel de Inicio. El
+cambio se aplica al instante, sin reiniciar, en todos los temas, y «Por defecto»
+(`100`) lo restaura. Con `bar.look: "swayshell"` (el predeterminado), los
+tamaños fijos de la barra crecen con el mismo porcentaje en todos los temas:
+los huecos y los iconos de los controles, la marca y el hueco de los espacios
+de trabajo y el relleno de la barra (con 150 %, un espacio de trabajo pasa de
+19 a 29 px de paso). En todos los aspectos crecen además los anchos mínimos de
+los botones de Inicio (con Eleven y Crystal), del menú del sistema (con
+Crystal) y de Ajustes rápidos, la marca de estado de los botones (1 px de
+grosor a 100 %; véase [Estilo de barra](MODULOS.md#estilo-de-barra)) y el
+hueco mínimo entre las secciones de la barra (`spacing`). En Eleven los huecos
+y los iconos de los controles crecen también con su altura, que ya incluye el
+porcentaje: se aplica el mayor de los dos factores, nunca los dos
+multiplicados; el relleno de la barra y la píldora y los márgenes de la barra
+de tareas siguen solo el tamaño del texto. A 100 % no cambia ninguna medida,
+con ninguna altura de barra. Con `catppuccin` el texto y los iconos se derivan
+de la altura de la barra, que ya crece, y el relleno (la mitad de `spacing`,
+4 px en los temas incluidos, y nunca menos de 2 px), el espaciado entre
+controles (la mitad del relleno, 2 px en los temas incluidos) y el margen
+vertical de los controles y de sus iconos (4 px) siguen el tamaño del texto
+(6 px, 3 px y 6 px con 150 %). También crece el texto de las terminales
+flotantes temáticas (el administrador de tareas y la información del sistema,
+entre otras): usan
+`Theme.bodyFontSize` como `pixelsize` de `foot`, de 13 a 20 píxeles. El
+porcentaje de batería de la barra de Eleven y Crystal sigue a la altura de la
+barra, que sí crece.
+
+La terminal que se abre con el atajo del compositor (`foot`, véase «Terminal
+`foot`») y la ventana del instalador siguen el mismo valor: `foot` pasa de 14 a
+16, 18 y 21 píxeles con 115, 130 y 150 %, y el instalador, que lee `textScale`
+de `config.json`, escala sus textos, botones y tamaño de ventana (sin pasar del
+tamaño de la pantalla más pequeña). Si `config.json` no declara `textScale`
+(una primera instalación, por ejemplo), `foot` conserva `pixelsize=14` y el
+instalador se ve como siempre.
+
+Con el mismo valor se fija el factor de texto de las aplicaciones GTK
+(`text-scaling-factor` de `org.gnome.desktop.interface`, con el mismo mecanismo
+que el tema GTK), pero solo mientras `config.json` declara `textScale`: la
+primera vez que lo cambias (también con «Por defecto», que escribe 100 y deja el
+factor en 1.00) o si ya lo escribiste a mano. Mientras `config.json` no lo
+declara, swayshell no toca ese ajuste y conserva el valor de accesibilidad que
+ya tuvieras en `gsettings`. No hay un mecanismo equivalente para las
+aplicaciones Qt: las aplicaciones Qt conservan su tamaño. No se añade ninguna
+comprobación al arrancar. Se guarda en `textScale` (entero; una versión anterior
+rechaza este campo: bórralo de `config.json` antes de volver atrás). Un valor no
+válido en `resolved.json` se ignora con un aviso y se usa 100, sin descartar el
+resto.
+
+La ventana de autenticación de Polkit (`swayshell-polkit.service`) es un proceso
+aparte, con su propio canal de seguridad que no lee la configuración de la
+interfaz: conserva siempre el tamaño del 100 %.
+
+**Desinstalación**: `scripts/install.sh --uninstall` no toca `gsettings`, así que
+el `text-scaling-factor` que fijó swayshell (por ejemplo 1.50) se queda como
+estaba. Para llevarlo a 1.00 o al valor del sistema (no al que tenías antes de
+usar esta función), elige «Por defecto» antes de desinstalar (fija 1.00) o,
+después, ejecuta
+`gsettings reset org.gnome.desktop.interface text-scaling-factor` (valor por
+defecto del esquema).
+
 ## Vista de tareas
 
 Solo en `eleven` y `crystalshell`, `swayshellctl task-view` (o **Super+Tab**, si
@@ -230,13 +300,13 @@ enfocar y Escape para cerrar. Repetir la orden también lo cierra.
 
 La terminal que se abre con el atajo del compositor (`set $term foot`) sigue el
 tema activo igual que las terminales flotantes internas. Al aplicar un tema
-(`swayshellctl apply`, `swayshellctl appearance theme …`, o al cambiar el acento,
-el modo de panel o la fuente) se regeneran, con el mismo mecanismo que los
-colores de Sway, estos archivos:
+(`swayshellctl apply`, `swayshellctl appearance theme …`, o al cambiar el
+acento, el modo de panel, la fuente o el tamaño del texto) se regeneran, con el
+mismo mecanismo que los colores de Sway, estos archivos:
 
 | Archivo | Contenido |
 | --- | --- |
-| `~/.config/foot/swayshell-theme.ini` | Fragmento generado con la familia de la `font` configurada (Ajustes, `config.json`) si existe, y si no la del tema —igual que `configuredFont` en `shell/core/Theme.qml`—, a `pixelsize=14`, un punto por encima de los `13` de `Theme.bodyFontSize` que usan las terminales flotantes temáticas y el texto de la interfaz; `pad` igual al `spacing` del tema, `alpha=1.0` (fondo opaco), cursor con la tinta contrastante sobre el acento y los 16 colores ANSI derivados de la paleta |
+| `~/.config/foot/swayshell-theme.ini` | Fragmento generado con la familia de la `font` configurada (Ajustes, `config.json`) si existe, y si no la del tema —igual que `configuredFont` en `shell/core/Theme.qml`—, a `pixelsize=14`, un punto por encima de los `13` de `Theme.bodyFontSize` (al 100 %; con el tamaño del texto de la interfaz llega a `20` con 150 %) que usan las terminales flotantes temáticas y el texto de la interfaz; con `textScale` declarado en `config.json` el tamaño sigue al texto (`16`, `18` y `21` con 115, 130 y 150 %) y sin declararlo se queda en `14`; `pad` igual al `spacing` del tema, `alpha=1.0` (fondo opaco), cursor con la tinta contrastante sobre el acento y los 16 colores ANSI derivados de la paleta |
 | `~/.config/foot/foot.ini` | Solo se crea si no existe: el *stub* generado (dos comentarios, uno de ellos el de cabecera `# Generated by swayshell...`, y una línea `include=` con la **ruta absoluta** del fragmento). Lo que escribas debajo del `include` manda sobre el tema |
 
 Los 16 colores ANSI usan la misma asignación que las terminales temáticas de
@@ -322,9 +392,11 @@ bajo la misma licencia del proyecto (archivo `LICENSE`); su procedencia consta e
 Solo con Eleven, con cualquier `bar.look`:
 
 - la [barra de tareas](MODULOS.md#barra-de-tareas-integrada) muestra iconos de
-  hasta 24 px; la ventana activa tiene un fondo suave y neutro y una pastilla de
-  16x3 px en el color de acento (de aviso si es urgente), y las demás ventanas
-  abiertas una de 6x3 px;
+  hasta 24 px (a 100 % del tamaño del texto; el tope crece con él); la ventana
+  activa tiene un fondo suave y neutro y una pastilla de 16x3 px en el color de
+  acento (de aviso si es urgente), y las demás ventanas abiertas una de 6x3 px
+  (medidas a 100 %:
+  los márgenes del fondo y la pastilla crecen solo con el tamaño del texto);
 - esos iconos no miden lo mismo que los demás iconos de la barra: con
   `swayshell` son de 24 px frente a 20 con una barra de 48, y de 18 frente a 13
   con una de 26; con `catppuccin`, de 24 frente a 31 a 48, y de 14 (igual) a 26;
@@ -436,7 +508,10 @@ cual sea, también el `enabled: false` explícito, y quita el `enabled` de los q
 lo tenían. Si la copia ya recuerda un módulo, `tiles` no lo vuelve a anotar, así que
 repetirlo no toma por original el `enabled: false` que escribió una ejecución
 anterior. Falla sin cambiar nada si no hay una disposición aplicada. Para volver a
-verlos en la barra: `swayshellctl enable <módulo>`.
+verlos: `swayshellctl enable <módulo>` los activa de nuevo, pero mientras el botón de
+Ajustes rápidos sustituya a uno, la barra no lo dibuja (su icono está en el botón; ver
+[Sin iconos repetidos](#sin-iconos-repetidos)). La barra solo lo recupera cuando ese botón
+deja de sustituirlo (otro tema, o `quicksettings` quitado o guardado en la flecha).
 
 Una copia guardada por una versión que no registraba esos interruptores se completa
 con `tiles` a partir de la configuración actual: lo que tengan ahí (`true` o
@@ -540,13 +615,39 @@ cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría e
 (por ejemplo, en una sección central porque otra ganaría sitio) o está guardado en
 la flecha de la bandeja, no se oculta nada.
 
+- Con otro tema, el botón dibuja la tira de iconos solo mientras declara algún módulo
+  como suyo, y solo con los iconos de esos módulos: los demás siguen en la barra y no
+  se repiten. Sin ninguno, vuelve el icono genérico. Lo declarado sale solo del estado
+  del propio botón (la bandeja y la disposición), nunca de lo que la barra le asigna:
+  así su ancho no depende de la respuesta de la barra y no puede entrar en un bucle de
+  quitar y devolver módulos. Son dos casos: un módulo guardado en la flecha de la
+  bandeja y un módulo suelto (`network`, `bluetooth`, `audio` o `battery`) que apagó
+  la disposición. El segundo es el de la disposición Eleven o Crystal aplicada desde
+  la terminal con otro tema (por ejemplo `swayshellctl eleven-layout apply` o
+  `crystal-layout apply` con `cielo` o `retro-terminal` en uso): apaga `network`,
+  `bluetooth` y `audio`, que no están en la barra ni en la bandeja, y el botón
+  conserva su estado (red, Bluetooth y volumen) en lugar de quedarse con el icono
+  genérico. Para saber qué apagó la disposición, el shell lee la copia que esta guarda
+  para deshacerla (`eleven-layout.json` o `crystal-layout.json` en
+  `~/.local/state/swayshell/`): un módulo suelto que apagaste tú antes de aplicar la
+  disposición (por ejemplo la batería) no reaparece como icono, ni siquiera con otro
+  tema. La copia solo guarda su estado en ese momento: uno que reactivas después y
+  vuelves a apagar sí se muestra, como uno que apagó la disposición. Un módulo
+  suelto que sigue encendido conserva su botón y no se repite aquí. Con el módulo
+  apagado por la disposición pero sin nada que mostrar (sin servicio de red, sin
+  adaptador Bluetooth, sin servicio de audio), tampoco se declara y vuelve el icono
+  genérico; el audio, en cambio, se muestra aunque no haya dispositivo de salida
+  (con el icono de salida ausente) cuando lo apagó la disposición o lo lleva el botón.
 - Los paneles de los módulos sin botón propio en la barra (ocultos por este o
   recortados por falta de sitio) siguen abriéndose con sus atajos y órdenes,
   anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.
 - El panel de Ajustes rápidos tiene una fila **Red** (punto de acceso, cable y
   DNS) y la fila de la batería (perfiles de energía) abre su panel, ambas solo
   mientras el módulo no tiene botón propio en la barra de esa pantalla y este
-  botón está en ella.
+  botón está en ella. Con el Bluetooth en ese caso (suelto y activado, pero sin botón
+  en la barra porque este lo sustituye) el panel muestra la lista de dispositivos y
+  la gestión (olvidar, buscar y emparejar), como con el módulo suelto apagado; si el
+  módulo conserva su botón, no se repiten.
 - La rueda y el clic central sobre el botón cambian y silencian el volumen.
 - El porcentaje de batería se escribe en el botón, junto a su icono, mientras el
   ajuste «Mostrar % en la barra» (`show-percent`) del módulo `battery` está

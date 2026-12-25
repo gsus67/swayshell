@@ -2,7 +2,6 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shlex
@@ -14,17 +13,18 @@ import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import run_in_group
+
 from swayshell import shell_update, units
 from swayshell.config import ConfigError
 from swayshell.i18n import using_language
-from tests.unit.probe_process import run_in_group
 
 
 @unittest.skipUnless(Path("/usr/bin/git").is_file(), "Git is required")
@@ -415,9 +415,9 @@ class ShellUpdateTests(unittest.TestCase):
             self.assertEqual(status, 1, output)
             self.assertIn("Git checkout", output)
             prompt.assert_not_called()
-        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 120)):
-            with self.assertRaisesRegex(shell_update.UpdateError, "startmenu.shell_update_git_failed"):
-                shell_update.run_git(shell_update.git_args("status"))
+        with (patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 120)),
+              self.assertRaisesRegex(shell_update.UpdateError, "startmenu.shell_update_git_failed")):
+            shell_update.run_git(shell_update.git_args("status"))
 
     def test_branch_must_be_attached_and_track_official_origin(self):
         for mode in ("detached", "no upstream", "different remote"):
@@ -800,16 +800,15 @@ class ShellUpdateTests(unittest.TestCase):
         directory = self.root / "state/swayshell"
         directory.mkdir(parents=True)
         owner = directory.stat().st_uid
-        with patch.object(shell_update.os, "getuid", return_value=owner + 1):
-            with self.assertRaisesRegex(shell_update.UpdateError, "state_unsafe"):
-                with shell_update.update_lock():
-                    self.fail("foreign directory accepted")
+        with (patch.object(shell_update.os, "getuid", return_value=owner + 1),
+              self.assertRaisesRegex(shell_update.UpdateError, "state_unsafe"),
+              shell_update.update_lock()):
+            self.fail("foreign directory accepted")
         self.assertFalse((directory / "update.lock").exists())
         directory.rmdir()
         directory.symlink_to(self.clone, target_is_directory=True)
-        with self.assertRaises(OSError):
-            with shell_update.update_lock():
-                self.fail("symlink accepted")
+        with self.assertRaises(OSError), shell_update.update_lock():
+            self.fail("symlink accepted")
 
     def test_index_flags_that_hide_changes_are_rejected(self):
         for flag in ("skip-worktree", "assume-unchanged"):
@@ -1566,7 +1565,6 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertFalse(any("fetch" in args for args in self.calls))
 
     def test_checkpoint_is_atomic_private_and_manual_rollback_preserves_config(self):
-        import json
         import stat
         directory = self.root / "state/swayshell"
         directory.mkdir(parents=True)

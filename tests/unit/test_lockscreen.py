@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -8,8 +7,8 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -18,10 +17,12 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
 
+from tests.unit.probe_process import popen_in_group, run_in_group
+
 from swayshell import wallpapers as bg
 from swayshell.config import ConfigError, configured_lock_backend, validate_config
+
 from shell.modules.startmenu import wallpapers as wallpaper_cli
-from tests.unit.probe_process import popen_in_group, run_in_group
 
 
 def locker_call():
@@ -290,7 +291,7 @@ class LockIntegrationTests(unittest.TestCase):
             with self.subTest(missing=missing), \
                     patch.dict(os.environ, environment, clear=True), \
                     patch("swayshell.wallpapers.configured_lock_backend", return_value="swaylock"), \
-                    patch("swayshell.wallpapers.executable", side_effect=lambda name: (
+                    patch("swayshell.wallpapers.executable", side_effect=lambda name, *, missing=missing: (
                         None if name == missing else f"/usr/bin/{name}")), \
                     patch("swayshell.wallpapers.shell_available", return_value=True), \
                     patch("swayshell.wallpapers.run_command", return_value=True) as run, \
@@ -310,7 +311,7 @@ class LockIntegrationTests(unittest.TestCase):
             with self.subTest(missing=missing), \
                     patch.dict(os.environ, environment, clear=True), \
                     patch("swayshell.wallpapers.configured_lock_backend", return_value="swaylock"), \
-                    patch("swayshell.wallpapers.executable", side_effect=lambda name: (
+                    patch("swayshell.wallpapers.executable", side_effect=lambda name, *, missing=missing: (
                         None if name == missing else f"/usr/bin/{name}")), \
                     patch("swayshell.wallpapers.shell_available", return_value=False), \
                     patch("swayshell.wallpapers.ipc_lock_command", return_value=None):
@@ -372,6 +373,8 @@ class LockIntegrationTests(unittest.TestCase):
                 "WAYLAND_DISPLAY": "wayland-1",
                 "SWAYSOCK": "/run/user/1000/sway.sock",
                 "PATH": str(tools),
+                # Sin config.json manda el idioma del sistema (#397): el mensaje esperado es el español.
+                "LC_ALL": "es_ES.UTF-8",
             }
             result = subprocess.run(  # noqa: S603 - fixed local CLI and test environment
                 [sys.executable, str(ROOT / "bin/swayshellctl"), "lock"],

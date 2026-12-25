@@ -1,14 +1,13 @@
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -18,12 +17,13 @@ MODULE = ROOT / "shell/modules/startmenu"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(MODULE))
+from tests.unit.probe_process import probe_clock, run_in_group, with_probe_clock
+from tests.unit.test_panelhost import probe_host
+
 import windows_vm
 from swayshell.config import validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
-from tests.unit.test_panelhost import probe_host
 
 
 class ManifestTests(unittest.TestCase):
@@ -340,7 +340,7 @@ class LaunchTests(unittest.TestCase):
                     out.write.assert_not_called()
 
 
-CATALOGUE_PROBE = """
+CATALOGUE_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -429,12 +429,18 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int step: -1
-        property int ticks: 0
+        // PROBE_CLOCK
         property int quiet: 0
         property int before: 0
         property int seen: -1
         onTriggered: {
-            if (++ticks > 600) { console.error("CATALOGUE_TIMEOUT", step); Qt.exit(1); return; }
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("CATALOGUE_TIMEOUT", step, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
             const count = root.scans();
             const panel = host.panelItem;
             const busy = taskbar.item?.busy() === true || panel?.applications.busy() === true
@@ -465,12 +471,12 @@ ShellRoot {
         }
     }
 }
-"""
+""", "CATALOGUE")
 
 
 # The deadline gives up on a held run of apps.py, and the list is asked for before its killed process has gone:
 # both happen in one turn, so the exit cannot have been handled in between.
-ABANDONED_SCAN_PROBE = """
+ABANDONED_SCAN_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -490,10 +496,16 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        property int ticks: 0
+        // PROBE_CLOCK
         property var report: ({})
         onTriggered: {
-            if (++ticks > 300) { console.error("ABANDONED_TIMEOUT", phase); Qt.exit(1); return; }
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("ABANDONED_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
             try {
                 if (phase === 0) {
                     gate.setText("hold");
@@ -521,13 +533,13 @@ ShellRoot {
         }
     }
 }
-"""
+""", "ABANDONED")
 
 
 # The guide opens and nothing reads the application list; choosing the step of the Windows machine, when the
 # probe finds somebody else's file under the name of its shortcut, makes the list the only thing that can say
 # what that file is: it is read then, and the step goes on when it ends.
-GUIDE_STEP_PROBE = """
+GUIDE_STEP_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -562,12 +574,18 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        property int ticks: 0
+        // PROBE_CLOCK
         property int quiet: 0
         property int seen: -1
         property var report: ({})
         onTriggered: {
-            if (++ticks > 300) { console.error("GUIDE_TIMEOUT", phase); Qt.exit(1); return; }
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("GUIDE_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
             try {
                 if (phase === 0) {
                     if (root.shared && taskbar.item?.loading !== false)
@@ -619,12 +637,12 @@ ShellRoot {
         }
     }
 }
-"""
+""", "GUIDE")
 
 
 # Leaving the guide while apps.py runs (held by the gate), after something was installed: without a taskbar the
 # list is still unread; with one, the list in hand predates the install.
-PENDING_LIST_PROBE = """
+PENDING_LIST_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -695,10 +713,16 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        property int ticks: 0
+        // PROBE_CLOCK
         property var report: ({})
         onTriggered: {
-            if (++ticks > 600) { console.error("PENDING_TIMEOUT", phase); Qt.exit(1); return; }
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("PENDING_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
             const panel = host.panelItem;
             try {
                 if (phase === 0 && (!root.shared || taskbar.item?.loading === false)) {
@@ -734,11 +758,11 @@ ShellRoot {
         }
     }
 }
-"""
+""", "PENDING")
 
 
 # What the Windows rows offer before the first answer of the probe, once it answers and while it runs again.
-WINDOWS_PROBE = """
+WINDOWS_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import qs.core
@@ -792,10 +816,16 @@ ShellRoot {
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
-        property int ticks: 0
+        // PROBE_CLOCK
         property var report: ({})
         onTriggered: {
-            if (++ticks > 600) { console.error("WINDOWS_TIMEOUT", phase); Qt.exit(1); return; }
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("WINDOWS_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
             const panel = host.panelItem;
             try {
                 if (phase === 0 && (!root.shared || taskbar.item?.loading === false)) {
@@ -825,12 +855,16 @@ ShellRoot {
         }
     }
 }
-"""
+""", "WINDOWS")
 
 
 @unittest.skipUnless(QS, "Quickshell requerido")
 class CatalogueScanTests(unittest.TestCase):
     """Runs of apps.py per opening of the Start menu, hosted by PanelHost (hidden until the panel loads)."""
+
+    # Seconds. The probes give up at the limit, counted from the launch of qs, before the test is killed.
+    PROBE_LIMIT = 75
+    PROBE_TIMEOUT = 90
 
     def session(self, probe, with_taskbar, windows="complete", listed=(), later=None):
         """Runs probe over a private copy of the menu. windows: "complete" (installed), "kept" (removed, data
@@ -923,9 +957,11 @@ class CatalogueScanTests(unittest.TestCase):
                    "XDG_CONFIG_HOME": str(root / "config-home"), "XDG_STATE_HOME": str(root / "state"),
                    "XDG_DATA_HOME": str(root / "data"), "SCAN_MARKER": str(marker), "SCAN_GATE": str(gate),
                    "WITH_TASKBAR": "1" if with_taskbar else "", "SCAN_FOUND": str(found),
-                   "SCAN_LATER": catalogue(listed if later is None else later)}
+                   "SCAN_LATER": catalogue(listed if later is None else later),
+                   **probe_clock(self.PROBE_LIMIT, self.PROBE_TIMEOUT)}
             env.pop("WAYLAND_DISPLAY", None)
-            result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], timeout=90, env=env)
+            result = run_in_group(
+                [QS, "-p", str(session / "shell.qml"), "--no-color"], timeout=self.PROBE_TIMEOUT, env=env)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             for error in ("TypeError", "ReferenceError", "Binding loop", "invalid context"):
@@ -1078,6 +1114,10 @@ class CatalogueScanTests(unittest.TestCase):
 
 
 class DesktopEntryTests(unittest.TestCase):
+    # Seconds. The keyboard probe gives up at the limit, counted from the launch of qs, before the test is killed.
+    PROBE_LIMIT = 100
+    PROBE_TIMEOUT = 120
+
     @classmethod
     def setUpClass(cls):
         try:
@@ -1213,6 +1253,14 @@ class DesktopEntryTests(unittest.TestCase):
 
     @unittest.skipUnless(QS and Path("/usr/bin/gio").is_file(), "Quickshell y GIO requeridos")
     def test_popup_keyboard_launch_and_reopen(self):
+        self.run_keyboard_probe(with_clock=True)
+
+    @unittest.skipUnless(QS and Path("/usr/bin/gio").is_file(), "Quickshell y GIO requeridos")
+    def test_the_keyboard_probe_without_its_clock_fails_at_once_with_its_name(self):
+        # The real probe, whose call to clockMissing() is inside verify(), under the guard and the try/finally (#441).
+        self.run_keyboard_probe(with_clock=False)
+
+    def run_keyboard_probe(self, with_clock):
         data_home = self.root / "xdg with spaces"
         user = data_home / "applications"
         marker = self.root / "injected"
@@ -1226,6 +1274,8 @@ class DesktopEntryTests(unittest.TestCase):
         # Copy, not link: the probe exposes the shortcuts editor state.
         about = menu.parent / "about"
         shutil.copytree(MODULE.parent / "about", about, ignore=shutil.ignore_patterns("__pycache__"))
+        # Start imports the settings panel ("../settings"): the partial copy must carry that directory too.
+        (menu.parent / "settings").symlink_to(MODULE.parent / "settings", target_is_directory=True)
         about_panel = about / "Panel.qml"
         about_source = about_panel.read_text(encoding="utf-8")
         about_marker = "    KeybindingsService {\n        id: keys\n    }"
@@ -1442,17 +1492,26 @@ class DesktopEntryTests(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root),
             "XDG_DATA_DIRS": str(self.root / "empty"), "XDG_DATA_HOME": str(data_home),
             "PATH": f"{self.root}{os.pathsep}{os.defpath}",
+            # The probe counts its 100 s from here, not from its first tick: qs may take long to start.
+            **(probe_clock(self.PROBE_LIMIT, self.PROBE_TIMEOUT) if with_clock else {}),
         }
+        for variable in () if with_clock else ("PROBE_LAUNCHED_AT", "PROBE_LIMIT_MS"):
+            environment.pop(variable, None)
         environment.pop("WAYLAND_DISPLAY", None)
         try:
             result = run_in_group(
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
                 # About 24 s on an idle computer, its own inner waits included; a loaded one has gone past 45 s.
-                env=environment, timeout=120,
+                env=environment, timeout=self.PROBE_TIMEOUT,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")
         output = result.stdout + result.stderr
+        if not with_clock:
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn("STARTMENU_NOCLOCK", output)
+            self.assertNotIn("STARTMENU_FAILED", output)
+            return
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("STARTMENU_PASSED lock,suspend,hibernate,logout,reboot,poweroff true", output)
         cleanup = json.loads((self.root / "cleanup.args.json").read_text(encoding="utf-8"))
@@ -1547,7 +1606,7 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn("JetBrainsMono Nerd Font:pixelsize=13", command)
 
 
-QML_PROBE = """
+QML_PROBE = with_probe_clock("""
 import QtQuick
 import Quickshell
 import qs.core
@@ -2180,6 +2239,9 @@ ShellRoot {
         running: true
         property int phase: 0
         property int ticks: 0
+        property int lastPhase: -1
+        // PROBE_CLOCK
+        property double phaseSince: 0
         property int actionIndex: 1
         property double nextAt: 0
         property bool verifying: false
@@ -2218,9 +2280,32 @@ ShellRoot {
 
         function verify() {
             const panel = host.panelItem;
-            if (++ticks > 450)
-                throw new Error("timed out, menu " + host.isOpen + ", catalog " + catalog.visible
-                    + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + ")");
+            // The limits are in time, not in ticks (#418): a tick lasts at least 35 ms but as long as the probe
+            // work in it, so a count of ticks measured how fast this computer spawns the helpers of each reopening
+            // (apps.py, the maintenance probe), not whether a condition ever arrives. A phase that does not move
+            // in 30 s waits for something that never comes (the slowest legitimate wait is the 10 s launch deadline
+            // of shell/core/ApplicationService.qml plus up to 5 s of the fake systemd-run of this test); the
+            // whole run, counted from the launch of qs (the test passes it in PROBE_LAUNCHED_AT) and not from the
+            // first tick, gets less than the 120 s of the outer timeout, so that the failure is this one, with its
+            // state, and not a bare kill. clockMissing() ends with a synchronous Qt.exit(1), unlike the error path
+            // below (stop() + Qt.callLater), which has nested QtTest event loops to leave: it fails on the first
+            // tick, before any key event is sent, so there is no nested loop yet.
+            if (clockMissing())
+                return;
+            const now = Date.now();
+            ++ticks;
+            if (phase !== lastPhase) {
+                lastPhase = phase;
+                phaseSince = now;
+            }
+            if (now - phaseSince > 30000 || now - launchedAt > limit) {
+                throw new Error("timed out after " + (now - launchedAt) + " ms and " + ticks + " ticks, "
+                    + (now - phaseSince) + " ms in this phase; menu " + host.isOpen + ", catalog " + catalog.visible
+                    + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + "), "
+                    + "maintenance loading " + panel?.testMaintenance.loading
+                    + ", applications loading " + panel?.apps.loading + " loaded " + panel?.apps.loaded
+                    + " failed " + panel?.apps.failed);
+            }
             // Catalog rows offer nothing until apps.py has answered once.
             if (host.isOpen && panel && panel.apps.loading && !panel.apps.loaded)
                 return;
@@ -2287,6 +2372,30 @@ ShellRoot {
                             panel.back();
                             root.require(panel.page === "system", "Search result lost the System parent");
                         }
+                    }
+                    for (const query of ["puertos", "ports"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        for (const id of ["selinux", "firewall"]) {
+                            const results = panel.matches.filter(entry => entry.id === id);
+                            root.require(results.length === 1 && results[0].page === "security",
+                                "Global search must find " + id + " once by ports: " + language + " " + query);
+                        }
+                    }
+                    for (const query of ["puerto", "port"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        const results = panel.matches.filter(entry => entry.id === "firewall");
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find Firewall once by a port substring: " + language + " " + query);
+                    }
+                    for (const query of ["booleanos", "booleans", "contextos", "contexts",
+                                         "avisos", "alerts", "setroubleshoot"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        const results = panel.matches.filter(entry => entry.id === "selinux");
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find SELinux by what its window shows: " + language + " " + query);
                     }
                     for (const query of ["Security", "Seguridad"]) {
                         panel.setPage("root");
@@ -2463,7 +2572,7 @@ ShellRoot {
                 panel.testMaintenance.data = originalDiskData;
                 panel.testMaintenance.loading = diskProbe;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
-                    "task-manager,system-information,cleanup,shortcuts,defaults,ssh-server,exe-saves,security",
+                    "task-manager,system-information,settings,cleanup,shortcuts,defaults,ssh-server,exe-saves,security",
                     "wrong Spanish System order");
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
@@ -2529,9 +2638,14 @@ ShellRoot {
                 root.require(steps.selected, "pointer did not take over again after moving");
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
-                root.require(panel.matches.length === 3
+                // Settings is found by its «Tamaño del texto» search words. Search is by substring, so «contextos»
+                // (SELinux) also contains «texto»: it scores lower than Settings, which has «texto» as a word, and comes last.
+                root.require(panel.matches.length === 5
                     && panel.matches.filter(match => match.parentLabel === "Aplicaciones").length === 2
                     && panel.matches.some(match => match.parentLabel === "Sistema › Predeterminadas")
+                    && panel.matches.filter(match => match.id === "settings").length === 1
+                    && panel.matches.filter(match => match.id === "selinux").length === 1
+                    && panel.matches[4].id === "selinux"
                     && panel.implicitHeight === normalHeight, "root search missed apps or changed the menu height");
                 host.press(Qt.Key_Escape);
                 root.require(host.isOpen && !panel.filtering && panel.implicitHeight === normalHeight,
@@ -4035,4 +4149,4 @@ ShellRoot {
         }
     }
 }
-"""
+""", "STARTMENU")

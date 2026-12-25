@@ -15,8 +15,8 @@ centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, audio (salida y entrada con elección de dispositivo y puerto físico, también las que requieren cambiar el perfil de la tarjeta, y fuentes por aplicación hasta 150 %), brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
 | Bandeja del sistema (`tray`, desactivada por defecto) | Iconos de las aplicaciones en un panel desplegable, con sus acciones y menús. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
-| Ajustes (`settings`) | Módulos, Pantalla, Zona horaria y Sway desde el engranaje de la barra. |
-| Controles individuales | Audio (`audio`, con secciones Salida y Entrada, donde se elige dispositivo y puerto físico, y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. El panel de Bluetooth busca equipos solo cuando se pide, los empareja con confirmación de código y los olvida previa confirmación. |
+| Ajustes (página de Inicio → Sistema; el módulo `settings` está retirado) | Apagado de pantalla, tamaño del texto y recarga validada de la configuración de Sway. |
+| Controles individuales | Audio (`audio`, con secciones Salida y Entrada, donde se elige dispositivo y puerto físico, y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto; guarda, recupera y borra escenas de pantallas; borrar una y sustituir una existente piden confirmación, y recuperar una usa la cuenta atrás de 15 s con vuelta atrás). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. El panel de Bluetooth busca equipos solo cuando se pide, los empareja con confirmación de código y los olvida previa confirmación. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`; las lecturas de NVIDIA requieren [declararla](MODULOS.md#monitorización-opcional)) y temperatura de CPU (`temperature`). |
 | Temas | Retro terminal (predeterminado), Cielo, [CrystalShell](TEMAS.md#tema-crystalshell) y [Eleven](TEMAS.md#tema-eleven), que añade paneles flotantes, mosaicos de Ajustes rápidos, calendario e historial de notificaciones. |
 | Dock (opcional, apagado por defecto) | Aplicaciones ancladas y abiertas en una franja que se coloca en cualquier borde, con ocultación automática opcional ([Dock](MODULOS.md#dock)). |
@@ -30,9 +30,10 @@ servidor, se describe en [Audio y red](MODULOS.md#audio-y-red-opcionales).
 
 ## Menú de inicio
 
-La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
-Para añadir el menú de inicio y los ajustes rápidos, ejecuta
-`swayshellctl enable startmenu quicksettings` después de instalar.
+La configuración predeterminada ya activa el menú de inicio, los espacios de
+trabajo, el brillo, la luz nocturna, el reloj, CPU, memoria, Bluetooth, red,
+audio y batería. Para añadir los ajustes rápidos, ejecuta
+`swayshellctl enable quicksettings` después de instalar.
 
 El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
 del sistema o Atajos de teclado. Las listas largas se desplazan dentro del

@@ -1,12 +1,12 @@
 import json
 import os
 import runpy
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,10 +14,11 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit.probe_process import run_in_group
+
 from swayshell.config import ConfigError, change_appearance, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
-from tests.unit.probe_process import run_in_group
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 
@@ -77,7 +78,7 @@ class TaskbarTests(unittest.TestCase):
     def test_javascript_model(self):
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local test script
             [shutil.which("node"), str(ROOT / "tests/unit/taskbar.test.js")],
-            text=True, capture_output=True, timeout=10)
+            text=True, capture_output=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_grouping_configuration(self):
@@ -669,9 +670,24 @@ ShellRoot {
     function state() {
         return [[0, 1, 2, 3, 4].map(drawn), image(find(dock, "dockItem-2")).sourceSize.width];
     }
-    // Longer than the zoom transition.
+    // The transition starts on the first animation tick after the change, which
+    // a loaded machine can delay well past any fixed wait. So each phase polls
+    // until the zoom has reached its target. After 1500 ms of wall-clock time
+    // (Date.now(), not timer ticks, which a loaded machine also delays) it
+    // reads the state anyway, so a zoom that never settles fails the assertions
+    // instead of hanging the run.
+    // Only "bottom" and "left" animate (crystal theme with panel animation on),
+    // 2 steps x 2 phases, so 4 phases wait for the animation; steps without
+    // animation settle on the first tick. The wait limits add up to
+    // 4 x 1500 ms = 6 s, well below probe()'s 15 s timeout, leaving margin for
+    // startup and delayed timer ticks on loaded machines.
+    property double phaseStart: 0
+    // Same target as the zoom binding in shell/modules/tasks/Dock.qml:37.
+    function settled() {
+        return dock.zoom === (dock.magnify && dock.pointing ? 1 : 0);
+    }
     Timer {
-        interval: 300; running: true; repeat: true
+        interval: 50; running: true; repeat: true
         onTriggered: {
             if (root.step === root.steps.length) {
                 console.log("TASKBAR " + JSON.stringify(root.report));
@@ -686,9 +702,13 @@ ShellRoot {
                 // Centre of the third slot.
                 dock.pointerAt = 2.5 * dock.slotSize;
                 dock.pointing = true;
+                root.phaseStart = Date.now();
                 root.phase = 1;
                 return;
             }
+            if (!root.settled() && Date.now() - root.phaseStart < 1500)
+                return;
+            root.phaseStart = Date.now();
             if (root.phase === 1) {
                 root.report[name] = {over: root.state()};
                 dock.pointing = false;

@@ -20,6 +20,8 @@ ShellRoot {
     })
     readonly property var overflowEntries: Resolved.overflowEntries(root.runtime)
     property string loadedRevision: ""
+    // Whether config.json declares textScale: only then does swayshell write GTK's text-scaling-factor.
+    property bool textScaleDeclared: false
     property string startMenuPosition: "button"
     property var dock: ({enabled: false, position: "bottom", autohide: false})
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
@@ -41,6 +43,7 @@ ShellRoot {
                                       openTaskManager: () => root.openTaskManager(),
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
                                       overflow: root.overflowEntries,
+                                      layoutOff: elevenCopy.turnedOff.concat(crystalCopy.turnedOff),
                                       openStartPage: (page, output) => root.openStartPage(page, output)})
     signal panelRequested(string moduleId, string output)
 
@@ -175,6 +178,11 @@ ShellRoot {
         }
     }
 
+    // Which loose modules an applied arrangement turned off: its undo copy is the only record of it.
+    LayoutCopy { id: elevenCopy; name: "eleven-layout" }
+
+    LayoutCopy { id: crystalCopy; name: "crystal-layout" }
+
     ConfigurationWriterService { id: appearanceWriter }
 
     ConfigurationWriterService { id: settingsWriter }
@@ -191,6 +199,11 @@ ShellRoot {
             accent: "#" + String(Theme.accent).slice(-6),
             accent_text: "#" + String(Theme.accentText).slice(-6)
         }) : ""
+        // GTK's text-scaling-factor follows the interface text size, but only once config.json declares it
+        // (or the user changes it): a value the user already had in gsettings is not overwritten.
+        readonly property string textScale: root.loadedRevision && root.textScaleDeclared
+            ? (Theme.textScale / 100).toFixed(2) : ""
+        onTextScaleChanged: gtkRefresh.restart()
         onModeChanged: gtkRefresh.restart()
         onWindowOpacityChanged: gtkRefresh.restart()
         onPaletteChanged: gtkRefresh.restart()
@@ -220,7 +233,8 @@ ShellRoot {
                 "--expand-environment=no", "-p", "NoNewPrivileges=yes",
                 ...envArgs,
                 "--", "/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"),
-                "theme", gtkTheme.palette, gtkTheme.mode, gtkTheme.windowOpacity];
+                "theme", gtkTheme.palette, gtkTheme.mode, gtkTheme.windowOpacity,
+                ...(gtkTheme.textScale ? [gtkTheme.textScale] : [])];
             gtkTheme.running = true;
         }
     }
@@ -269,10 +283,12 @@ ShellRoot {
                 Theme.themeName = candidate.themeName !== undefined ? candidate.themeName : "retro-terminal";
                 Theme.barLook = candidate.bar.look;
                 Theme.barStyle = candidate.bar.style;
-                Theme.barHeight = candidate.bar.height;
+                Theme.barHeight = Resolved.scaledBarHeight(candidate.bar.height, candidate.textScale);
                 Theme.iconSet = candidate.bar.iconSet;
                 Theme.configuredIconFont = candidate.bar.iconFont;
                 Theme.configuredFont = candidate.font;
+                Theme.textScale = candidate.textScale ?? 100;
+                root.textScaleDeclared = candidate.textScale !== null;
                 Theme.barOpacity = candidate.bar.opacity;
                 Theme.panelOpacity = candidate.bar.panelOpacity;
                 Theme.barColor = candidate.bar.color;
@@ -553,7 +569,7 @@ ShellRoot {
                         return host.entry.id;
                     }));
                 }
-                return DragModel.fittedBar(groups, widths, {width: bar.length, spacing: Theme.spacing,
+                return DragModel.fittedBar(groups, widths, {width: bar.length, spacing: Theme.scaled(Theme.spacing),
                     padding: Theme.barPadding, controlSpacing: Theme.barControlSpacing,
                     islandSpacing: Theme.flatBar ? 0 : Theme.barPadding});
             }
@@ -593,8 +609,9 @@ ShellRoot {
                 left: bar.anchors.left ? bar.outerMargin : 0
                 right: bar.anchors.right ? bar.outerMargin : 0
             }
-            implicitWidth: vertical ? options.height : 0
-            implicitHeight: vertical ? 0 : options.height
+            // The configured height scaled by the text size; the runtime keeps the unscaled one.
+            implicitWidth: vertical ? Theme.barHeight : 0
+            implicitHeight: vertical ? 0 : Theme.barHeight
             // Keep an alpha-capable Wayland surface across live style and opacity changes.
             surfaceFormat.opaque: false
             color: Theme.clear
@@ -612,7 +629,7 @@ ShellRoot {
             Section {
                 id: leftSection
 
-                maxLength: DragModel.sideLimit(bar.length, Theme.spacing)
+                maxLength: DragModel.sideLimit(bar.length, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout.left
                 output: bar.modelData
                 barWindow: bar
@@ -624,7 +641,7 @@ ShellRoot {
 
                 readonly property real gap: centerSection.start - leftSection.length
                 start: leftSection.length + (gap - length) / 2
-                maxLength: DragModel.innerLimit(gap, Theme.spacing)
+                maxLength: DragModel.innerLimit(gap, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout["center-left"]
                 output: bar.modelData
                 barWindow: bar
@@ -636,7 +653,7 @@ ShellRoot {
 
                 start: (bar.length - length) / 2
                 // Keep the centred group inside the gap left by the wider side section.
-                maxLength: DragModel.centerLimit(bar.length, leftSection.length, rightSection.length, Theme.spacing)
+                maxLength: DragModel.centerLimit(bar.length, leftSection.length, rightSection.length, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout.center
                 output: bar.modelData
                 barWindow: bar
@@ -649,7 +666,7 @@ ShellRoot {
                 readonly property real centerEnd: centerSection.start + centerSection.length
                 readonly property real gap: rightSection.start - centerEnd
                 start: centerEnd + (gap - length) / 2
-                maxLength: DragModel.innerLimit(gap, Theme.spacing)
+                maxLength: DragModel.innerLimit(gap, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout["center-right"]
                 output: bar.modelData
                 barWindow: bar
@@ -660,7 +677,7 @@ ShellRoot {
                 id: rightSection
 
                 start: bar.length - length
-                maxLength: DragModel.sideLimit(bar.length, Theme.spacing)
+                maxLength: DragModel.sideLimit(bar.length, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout.right
                 output: bar.modelData
                 barWindow: bar

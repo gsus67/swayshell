@@ -200,11 +200,53 @@ primera de estas variables que tenga valor: `LC_ALL`, `LC_MESSAGES` y `LANG`
 ninguna está definida, habla español. `LANGUAGE` se ignora.
 
 Con Python 3.11 la regla es la misma, de modo que los mensajes no cambian de
-idioma cuando Python pasa a estar disponible: el `lang` de `config.json` del
-usuario manda siempre, y solo si ese archivo no existe o no fija `es` ni `en`
-se usa el idioma del sistema descrito arriba. La ventana del instalador sigue
-esta misma regla para el idioma que marca de entrada, que es el primero que se
-guarda si no se elige otro.
+idioma cuando Python pasa a estar disponible: manda el `lang` de `config.json` si
+fija `es` o `en`, y en cualquier otro caso (el archivo no existe, no se puede leer,
+está dañado o `lang` falta o tiene otro valor, como `fr`) se usa el idioma del
+sistema descrito arriba. Es la única regla de idioma para todo lo que se ejecuta
+sin una configuración legible: instalador, ventana, `swayshellctl`, `sway-barctl`,
+herramientas de la shell, aviso de modo seguro y notificaciones de la captura de
+pantalla, del lanzador de programas `.exe` (`run-exe.sh`) y del manejador de `.exe`.
+`scripts/bootstrap.sh` aplica la misma regla, incluido `en@modificador`.
+
+**`config.json` dañado** significa que no se puede usar como configuración: no es
+un archivo regular (un directorio, un enlace roto), no es JSON válido ni UTF-8, no
+es un objeto, es demasiado profundo, repite una clave o contiene un número fuera de
+rango (por ejemplo `1e999`). Estos dos últimos casos son JSON sintácticamente
+válido, pero se descarta el archivo entero, también su `lang`. Un archivo que sí es
+un objeto JSON legible con otros campos incorrectos no se considera dañado para el
+idioma: si fija `es` o `en`, ese idioma se usa. Pero `swayshellctl` se niega a
+modificarlo, así que las opciones de idioma, tema y módulos de la ventana no se
+aplican, el instalador avisa («No se pudo aplicar una de las opciones elegidas») y
+el archivo se conserva tal cual. Corrígelo y cambia esas opciones después en Ajustes.
+
+Con `config.json` dañado el instalador no lo repara ni lo sustituye, y lo trata
+como si no fijara idioma:
+
+- Sin ventana, los mensajes y la siembra de las aplicaciones predeterminadas usan
+  el idioma del sistema.
+- Con ventana, los mensajes parten del idioma del sistema, que la ventana marca de
+  entrada. La siembra usa el idioma elegido en la ventana, aunque
+  `swayshellctl set lang` falle y no quede guardado.
+- La shell (barra, paneles y ajustes) usa el `lang` del `resolved.json` vigente,
+  que no se toca mientras sea válido.
+- Si hay que reconstruir `resolved.json` y `config.json` sigue dañado, la shell
+  arranca en modo seguro (véase «Recuperación de la configuración»). Su aviso de
+  arranque y sus textos usan el `lang` que fije un `config.json` que sea JSON
+  válido, o el idioma del sistema si no hay ninguno.
+- `swayshellctl`, `sway-barctl` y las herramientas de la shell usan la misma
+  regla. La excepción es `swayshellctl set lang X`: escribe todos sus mensajes,
+  errores incluidos, en `X`, que es el idioma que el instalador le pasa con el
+  elegido en la ventana.
+
+La shell en ejecución sigue la misma regla cuando `config.json` no existe o es
+un objeto válido sin `lang`: al escribir `resolved.json` (`swayshellctl apply`)
+se guarda el idioma del sistema, no el `es` de `config/config.default.json`, que
+ya no decide. Un `lang` inválido en `config.json` (por ejemplo `fr`) cuenta
+igual que si faltara: también da el idioma del sistema, no `es`, tanto al
+validar como al resolver la configuración. Se calcula solo al aplicar la
+configuración, leyendo las variables de entorno; no hay sondeos al arrancar.
+Para fijar un idioma, `swayshellctl set lang es` o `swayshellctl set lang en`.
 
 El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 `wrestool`) en la confirmación general de dependencias. Se usan para extraer
@@ -216,9 +258,16 @@ En esa misma confirmación van los iconos Papirus (`papirus-icon-theme`) y
 de los grupos opcionales. Si un repositorio no los tiene, el instalador avisa y
 continúa.
 
-El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
-y `google-noto-sans-symbols-2-fonts` en Fedora). Para los símbolos Unicode,
-cualquiera de `Noto Sans Symbols 2`, `Symbola` o `DejaVu Sans` cubre el requisito.
+El instalador ofrece por separado las fuentes (`cascadia-mono-nf-fonts`,
+`google-noto-sans-symbols-2-fonts` y `google-noto-color-emoji-fonts` en Fedora).
+Para los símbolos Unicode, cualquiera de `Noto Sans Symbols 2`, `Symbola` o
+`DejaVu Sans` cubre el requisito. La fuente de texto predeterminada de los temas
+`retro-terminal` y `cielo` (`JetBrainsMono Nerd Font`) no está en los repositorios oficiales de Fedora y el
+instalador no la ofrece: si no la instalas tú, el texto usa otra fuente del
+sistema y los iconos usan la familia Nerd que haya, por ejemplo la
+familia NF de `cascadia-mono-nf-fonts` (`Cascadia Mono NF`; `fc-list : family`
+muestra el nombre exacto). Para fijar esa familia como
+texto, elígela en **Inicio → Apariencia → Fuentes**.
 También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar y GVfs,
@@ -248,11 +297,15 @@ son los de Fedora y Arch):
 | VPN | `wireguard-tools` | WireGuard |
 | Cortafuegos | `firewalld`, `iproute` (Fedora) o `iproute2` (Arch) | Panel del cortafuegos (en Arch también vale `ufw`) y lista de conexiones (`ss`) |
 | Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |
-| Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl` | Perfiles de energía y brillo |
+| Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl`, `ddcutil` | Perfiles de energía y brillo; `ddcutil` da el brillo de los monitores externos (DDC/CI) en el panel de pantallas; tras instalarlo, reinicia el equipo (el módulo `i2c-dev` y el permiso sobre los buses de la tarjeta de vídeo se aplican al reiniciar) |
 | Audio | `pipewire`, `wireplumber`, `pulseaudio-utils` (Fedora) o `libpulse` (Arch) | Volumen, dispositivos y puertos (`pactl`) |
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
-| Escritorio | `libnotify`, `glib2`, `desktop-file-utils` | Notificaciones y lanzamiento de aplicaciones |
+| Máquina virtual de Windows | `podman` | Necesario para la máquina virtual de Windows; el instalador no descarga la imagen ni crea la máquina |
+| Capturas | `grim`, `slurp` | Capturas de pantalla completa y de regiones |
+| Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
+| Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
+| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico
 
@@ -271,10 +324,20 @@ errores conectadas a una terminal, sin `--yes`, `--dry-run` ni `--uninstall`.
 4. Idioma, tema y módulos se aplican al final con `swayshellctl set lang`,
    `appearance theme`, `enable` y `disable`.
 
+La ventana sigue el tamaño del texto de la interfaz (`textScale`, véase
+`docs/TEMAS.md`, «Tamaño del texto»): lo lee del `config.json` que ya exista
+(solo lectura, sin sondeos) y escala sus textos, botones y tamaño, sin pasar de
+la pantalla más pequeña. En una primera instalación, o si `config.json` no lo
+declara, se ve como siempre (100 %).
+
 La comunicación es por archivos (`state.json`, `answers.json`) en un directorio
 privado bajo `XDG_RUNTIME_DIR`, que se borra al terminar; no hay sockets ni red.
 La salida queda además en
 `${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/install.log` (permisos 0600).
+El registro no se trunca: cada instalación añade al final una cabecera con la
+fecha y su salida, así que conservas la de las ejecuciones anteriores. Si pasa
+de 1 MiB, la siguiente ejecución lo mueve a `install.log.1` (sustituye al que
+hubiera) y empieza uno nuevo; si `install.log` es un enlace, no se sigue.
 `swayshellctl installer-preview` abre la ventana con datos de demostración.
 
 ### Backend de bloqueo
@@ -458,6 +521,12 @@ dash y ksh. En `tty1`, si no hay una sesión Wayland ni X11, exporta
 `XDG_CURRENT_DESKTOP=sway` y ejecuta `exec sway`. La opción usa la consola
 del sistema y prescinde de un gestor gráfico.
 
+Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
+(fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana
+gráfica no muestra la opción y, en la terminal, lo dice con un aviso que nombra
+tu shell y sigue sin tocar ningún perfil. En ese caso, añade tú el arranque de
+Sway al archivo de entrada de tu shell.
+
 ### Migrar desde `include /etc/sway/config`
 
 Si tu configuración dependía de esa inclusión, revisa `/etc/sway/config` y
@@ -477,7 +546,10 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
   incluidos los enlaces de módulos. Si el `config.json` antiguo apunta a un
   destino inexistente, corrige el enlace y vuelve a ejecutar el instalador.
 - El instalador retira `sway-bar.service`. Si la habías editado, o es un enlace
-  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Si detecta
+  roto, guarda antes una copia en `sway-bar.service.swayshell.bak`. Reconoce
+  también las unidades que publicaron las versiones antiguas de `sway-bar`
+  (rutas `%E/sway-bar/app`): si siguen intactas, las retira sin copia; si las
+  editaste, guarda la copia como en los demás casos. Si detecta
   `sway-bar.service.d/`, avisa y conserva los archivos. Revisa qué ajustes
   necesitas trasladar con `systemctl --user edit swayshell.service`.
 - El cambio de destino IPC de `swaybar` a `swayshell` es incompatible.
@@ -493,7 +565,9 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
 Al arrancar, la unidad ejecuta `swayshellctl apply --if-missing`. Conserva un
 `resolved.json` válido, o lo reconstruye desde `config.json` si falta o está
 dañado. Si tampoco puede validar `config.json`, arranca en modo seguro con
-los valores por defecto y los módulos integrados. El archivo del usuario se
+los valores por defecto y los módulos integrados. El idioma es el `es` o `en` que
+fije un `config.json` que sea JSON válido o, si no fija ninguno, el del sistema (la
+regla de la sección de instalación de arriba). El archivo del usuario se
 conserva. Corrígelo y ejecuta `swayshellctl apply` en la sesión para cargarlo.
 
 Si cancelas una aplicación en curso con Ctrl+C, la CLI restaura los archivos
@@ -548,6 +622,24 @@ estado y las copias de seguridad. Entre ellas pueden quedar
 si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
 añadido si ya existía una distinta) en `~/.config/systemd/user`, con los cambios que
 hubieras hecho a cada unidad; bórralas si no las necesitas.
+
+La instalación crea `~/.config/xdg-desktop-portal/sway-portals.conf` (la
+configuración de portales para Sway). La desinstalación lo borra solo si es un
+archivo normal idéntico byte a byte a `config/sway-portals.conf` de este
+repositorio y el enlace `app` no apunta a otra copia (es de este repositorio o
+no existe); si lo editaste o lo sustituiste por un enlace, lo conserva y lo
+avisa con su ruta. Si `app` existe y no es el enlace de este repositorio (otra
+copia, un archivo o directorio normal o un enlace roto), lo conserva y lo
+incluye en el aviso general de lo que se conserva, sin su ruta.
+La carpeta `xdg-desktop-portal` no se borra, y la previsualización indica si
+quitaría el archivo o lo conservaría.
+
+La desinstalación no toca `gsettings`: si cambiaste el tamaño del texto (Inicio →
+Sistema → Ajustes → Pantalla), el `text-scaling-factor` de GTK que fijó swayshell se queda como estaba.
+Para llevarlo a 1.00 o al valor del sistema (no al que tenías antes), elige «Por
+defecto» antes de desinstalar (fija 1.00) o ejecuta después
+`gsettings reset org.gnome.desktop.interface text-scaling-factor` (véase
+`docs/TEMAS.md`, «Tamaño del texto»).
 
 La desinstalación también retira el controlador de programas de Windows. Es el
 último paso, antes del aviso final: si uno anterior detiene la desinstalación,

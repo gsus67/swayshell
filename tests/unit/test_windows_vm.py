@@ -1,13 +1,14 @@
 import io
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -169,7 +170,8 @@ class PreflightTests(unittest.TestCase):
 
     def test_messages_exist_with_the_same_placeholders_in_both_catalogs(self):
         catalogs = {name: json.loads((ROOT / f"i18n/{name}.json").read_text()) for name in ("es", "en")}
-        problems = [*sum(self.check(total=4, free=10), []), *sum(self.check(available=3, free=50), []),
+        problems = [*(item for group in self.check(total=4, free=10) for item in group),
+                    *(item for group in self.check(available=3, free=50) for item in group),
                     ("startmenu.windows_vm_port_busy", {"port": 1}),
                     ("startmenu.windows_vm_arch", {}), ("startmenu.windows_vm_kvm", {})]
         for key, params in problems:
@@ -177,7 +179,7 @@ class PreflightTests(unittest.TestCase):
                 with self.subTest(key=key, language=name):
                     self.assertIn(key, messages)
                     for param in params:
-                        self.assertIn("{%s}" % param, messages[key])
+                        self.assertIn(f"{{{param}}}", messages[key])
                     self.assertEqual(messages[key].count("{"), len(params))
 
 
@@ -393,7 +395,7 @@ class FlowCase(unittest.TestCase):
 
 
 class FlowTests(FlowCase):
-    CREATE = ["secret create", "volume create", "pull", "run", "viewer"]
+    CREATE: ClassVar[list[str]] = ["secret create", "volume create", "pull", "run", "viewer"]
 
     def stop(self):
         with patch("sys.stdout", new_callable=io.StringIO):

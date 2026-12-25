@@ -1,7 +1,8 @@
 # Menú de inicio
 
-Actívalo con `swayshellctl enable startmenu`. El icono aparece a la derecha de
-forma predeterminada. Si la CLI indica que falta una dependencia, instala
+Viene activado en la configuración predeterminada, a la izquierda de la barra;
+si lo has desactivado, vuelve a activarlo con `swayshellctl enable startmenu`.
+Si la CLI indica que falta una dependencia, instala
 `python3`, `python3-gobject-base` y `glib2` desde los repositorios oficiales de
 Fedora (en Arch son `python`, `python-gobject` y `glib2`, desde sus repositorios
 oficiales).
@@ -243,10 +244,12 @@ Solo con `theme.name: "crystalshell"`, la primera pantalla de Inicio mide
 720×600 (o lo que permita la pantalla) y se organiza así:
 
 1. **Buscador**, arriba.
-2. **Anclados**: rejilla de seis columnas en páginas de tres filas (dos si la
-   pantalla es baja, como 1024×600), con el botón **Todas las aplicaciones** en
-   la cabecera. Los puntos, AvPág y RePág cambian de página; el clic derecho
-   ancla o desancla.
+2. **Anclados**: rejilla de seis columnas en páginas de tres filas (dos si el
+   alto del menú no basta para las tres: una pantalla baja, como 1024×600, o
+   una fuente de línea más alta o un tamaño del texto mayor (ver
+   docs/TEMAS.md), que también pueden reducirlas a dos en 1366×768),
+   con el botón **Todas las aplicaciones** en la cabecera. Los puntos, AvPág y
+   RePág cambian de página; el clic derecho ancla o desancla.
 3. **Recientes**: una fila con las últimas aplicaciones abiertas que no estén
    ancladas.
 4. **Categorías** con icono en una tira inferior que no se desplaza. La última,
@@ -268,8 +271,10 @@ Eleven y la barra de tareas.
   que aparece. Las opciones automáticas de estilo, color y fondo usan el tema
   activo.
 - **Fuentes** permite elegir la familia de texto de la interfaz. Con **Auto** se
-  usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd
-  Font`.
+  usa la fuente del tema. La familia predeterminada de `retro-terminal` y `cielo` es `JetBrainsMono Nerd
+  Font`, que no está en los repositorios oficiales de Fedora ni la ofrece el
+  instalador: sin ella el texto usa otra fuente del sistema (véase
+  [Iconos y fuentes en Fedora](MODULOS.md#iconos-y-fuentes-en-fedora)).
 - **Posición del menú de inicio** elige entre abrirlo junto al botón (valor
   predeterminado) o centrarlo en la pantalla desde la que se abre con el botón o
   con la tecla Super. También con los temas Eleven y CrystalShell, la opción
@@ -375,6 +380,18 @@ genera un perfil temporal privado que usa la paleta activa para bordes,
 selección y gráficas. El fondo toma la opacidad del tema del panel. El perfil se
 elimina al cerrar el monitor y la configuración habitual de `btop` queda
 intacta.
+
+**Sistema → Ajustes** abre el panel del módulo `settings`, que está retirado de la
+barra. También se abre desde **Ajustes** en el menú del sistema de CrystalShell o
+buscando «ajustes», «tamaño del texto», «apagar pantalla» o «recargar Sway» en el
+buscador de Inicio. La pestaña **Pantalla** elige tras cuánto tiempo
+de inactividad se apaga la pantalla y el tamaño del texto de la interfaz; la
+pestaña **Sway** tiene el botón para recargar la configuración de Sway, que
+antes la valida. Se maneja con el teclado: **Tab** y **Mayús+Tab** mueven el foco
+por las pestañas y los botones, **Intro** o **Espacio** pulsan el botón con foco
+y **Esc** vuelve a Sistema. La lista de módulos y la zona horaria no se repiten
+porque Inicio ya tiene sus propias páginas. Los detalles están en
+[Panel de Ajustes](MODULOS.md#panel-de-ajustes).
 
 **Sistema → Guardados de .exe** abre la ventana para crear y restaurar copias de
 las partidas de juegos ejecutados como `.exe`.
@@ -604,7 +621,15 @@ ejecutar `swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`).
 Si falta tanto el shell como la alternativa, selecciona la fila atenuada para
 ver el motivo. Fondos y el instalador gestionan el listener de `swayidle` que
 arranca con Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de
-logind. Las demás acciones muestran Confirmar y Cancelar dentro del menú.
+logind y antes de suspender, hibernar o cerrar la tapa (`before-sleep`): logind
+espera a que la sesión esté bloqueada antes de dormir el equipo, con el límite de
+`InhibitDelayMaxSec` (5 s por defecto): si el bloqueo tarda más, logind duerme sin
+esperar. Si usas tu propio listener de `swayidle`, añádele `before-sleep` con tu
+comando de bloqueo. Suspender e Hibernar de este menú no dependen del listener
+(es opcional, y puede faltar `swayidle`): bloquean la sesión primero y solo duermen
+el equipo cuando consta bloqueada; si en 15 s no se confirma, no lo duermen y lo
+avisan.
+Las demás acciones muestran Confirmar y Cancelar dentro del menú.
 Cancelar recibe el foco inicial. Con Tab o las flechas puedes seleccionar
 Confirmar y pulsar Intro. También puedes hacer clic en Confirmar. La
 confirmación se acepta desde los 400 ms hasta antes de los 5 s. Esc cancela y
@@ -1335,7 +1360,14 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   ofrece quitarla mientras sigue registrada).
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
-  errores se notifican. Se exige un archivo real con ruta absoluta y extensión
+  errores se notifican como texto plano (el servidor de notificaciones del
+  proyecto no interpreta marcado: un nombre como `Tom & Jerry` se muestra tal
+  cual, sin entidades HTML; lo mismo vale para el resultado de la limpieza del
+  menú; ambos sustituyen por `�` los caracteres no imprimibles y de formato de los
+  nombres, como la inversión de sentido U+202E). Las
+  barras invertidas se duplican a propósito, porque `notify-send` interpreta
+  las secuencias con barra invertida (`\n`, `\\`): así el usuario las ve una
+  sola vez. Se exige un archivo real con ruta absoluta y extensión
   admitida; se rechazan enlaces simbólicos en el archivo o sus directorios. El
   lanzamiento usa una unidad de usuario mediante `systemd-run`, fuera del
   servicio de la barra, sin alterar su protección `NoNewPrivileges`.

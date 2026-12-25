@@ -1,9 +1,6 @@
 """Unit tests for swayshellctl module commands and the taskbar example."""
-from contextlib import chdir, redirect_stdout
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
@@ -12,8 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -24,7 +23,11 @@ GLOBALS = CLI["main"].__globals__
 from swayshell.config import ConfigError, load_json
 from swayshell.i18n import using_language
 from swayshell.manifest import (
-    authorize_module, discover, install_module_tree, module_fingerprint, validate_module_source,
+    authorize_module,
+    discover,
+    install_module_tree,
+    module_fingerprint,
+    validate_module_source,
 )
 
 
@@ -275,7 +278,7 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(record.read_bytes(), original)
 
     def test_transient_io_errors_preserve_trust_even_during_apply(self):
-        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        make_module(self.modules_dir / "demo", self.base_manifest())
         self.run_cli("module", "trust", "demo", answer="demo")
         record = self.state_dir / "module-trust/demo.json"
         original = record.read_bytes()
@@ -721,7 +724,7 @@ class ModuleCliTests(unittest.TestCase):
             env.pop(key, None)
         proc = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
             [sys.executable, str(ROOT / "bin/swayshellctl"), "module", "install", str(source)],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, env=env, check=False,
         )
         self.assertEqual(proc.returncode, 1)
         self.assertFalse((self.modules_dir / "confirm-mod").exists())

@@ -54,46 +54,121 @@ Item {
     property var pendingConfirmation: null
 
     readonly property bool confirming: pendingConfirmation !== null
-    // Changes that leave a network without incoming filtering (default policy "allow" for incoming
-    // traffic, or the "trusted" zone, which accepts everything). They name the danger in the
-    // confirmation and need an explicit acknowledgement before Confirm works. The key leaves out
-    // the duration, so changing it does not undo the acknowledgement; another target does.
+    // Blocking all outgoing traffic (ufw), removing the way in through ssh, opening a range of more than
+    // widePortRangeLimit ports (#471: whatever listens on them becomes reachable from the network), and moving a
+    // zone or an interface to a zone that drops everything (drop, block or a DROP/REJECT target) name the danger in
+    // the confirmation and need an explicit acknowledgement before Confirm works. The key leaves out the duration,
+    // so changing it does not undo the acknowledgement; another target does. What leaves a network without incoming
+    // filtering (the policy "allow" for incoming traffic, the "trusted" zone or a zone with the ACCEPT target) is
+    // never offered nor armed (opensEverything, #467).
+    readonly property int widePortRangeLimit: 1024
     readonly property string riskKey: {
         const action = pendingConfirmation;
         if (!action)
             return "";
-        if (action.kind === "policy" && action.direction === "incoming" && action.policy === "allow")
-            return "policy:incoming:allow";
-        if (action.kind === "zone" && action.zone === "trusted")
-            return "zone:trusted";
-        if (action.kind === "interface" && action.zone === "trusted")
-            return "interface:" + action.name + ":trusted";
+        if (opensWidePortRange(action))
+            return "port:wide:" + String(action.port).trim() + "/" + action.protocol;
+        if (action.kind === "policy" && action.direction === "outgoing"
+                && (action.policy === "deny" || action.policy === "reject"))
+            return "policy:outgoing:block";
+        if (isSshRemoval(action))
+            return "remove:ssh";
+        if (action.kind === "zone" || action.kind === "interface") {
+            const prefix = action.kind === "zone" ? "zone:" : "interface:" + action.name + ":";
+            if (zoneRisk(action.zone) === "closed")
+                return prefix + "closed:" + action.zone;
+        }
         return "";
     }
+    // The zones whose target could not be read (no permission, D-Bus failure, denial, timeout): they may accept
+    // everything and the window cannot tell, so they are not offered nor armed and the backend refuses them too.
+    // Reading the rules with authorization (or firewall-cmd --list-all-zones) states their target.
+    readonly property var unknownTargetZones: ((firewall && firewall.zones) || []).filter(
+        zone => !zoneAcceptsAll(zone) && zoneRisk(zone) === "unknown")
+    readonly property string unknownTargetNotice: unknownTargetZones.length === 0 ? ""
+        : I18n.t("firewall.warn_unknown_zone", {zone: unknownTargetZones.map(zone => Theme.plainText(zone, 32)).join(", ")})
     readonly property string riskWarning: {
         const action = pendingConfirmation;
         if (riskKey === "")
             return "";
         if (action.kind === "policy")
-            return I18n.t("firewall.warn_allow_incoming");
+            return I18n.t("firewall.warn_block_outgoing");
+        if (action.kind === "port")
+            return I18n.t("firewall.warn_wide_port_range", {
+                rule: Theme.plainText(String(action.port).trim() + "/" + action.protocol, 40),
+                count: portRangeSize(action)});
+        if (riskKey === "remove:ssh")
+            return I18n.t("firewall.warn_remove_ssh");
         if (action.kind === "interface")
-            return I18n.t("firewall.warn_trusted_interface", {name: action.name});
-        return I18n.t("firewall.warn_trusted_zone");
+            return I18n.t("firewall.warn_closed_interface", {name: action.name, zone: action.zone});
+        return I18n.t("firewall.warn_closed_zone", {zone: action.zone});
+    }
+    // What is already set and leaves the computer without incoming filtering (set outside this window): told, one
+    // line each. The names come from the system, so each one is cleaned before it goes into the text.
+    readonly property var openStateWarnings: {
+        const state = firewall;
+        const lines = [];
+        if (!state || !state.available)
+            return lines;
+        if (state.backend === "ufw" && policyOpens("incoming", state.incoming))
+            lines.push(I18n.t("firewall.warn_open_policy"));
+        if (state.backend === "firewalld" && state.active) {
+            // The same zones the backend checks before saving: the default zone and every active one (also a zone
+            // bound to a source, which has no interface), not only the ones an interface was assigned to here.
+            const told = [];
+            const tell = (zone, open, key, params) => {
+                if (!zone || told.includes(zone))
+                    return;
+                if (open) {
+                    told.push(zone);
+                    lines.push(I18n.t(key, params));
+                } else if (zoneRisk(zone) === "unknown") {
+                    told.push(zone);
+                    lines.push(I18n.t("firewall.warn_unknown_state_zone", {zone: Theme.plainText(zone, 32)}));
+                }
+            };
+            tell(state.zone, zoneAcceptsAll(state.zone), "firewall.warn_open_default_zone",
+                {zone: Theme.plainText(state.zone, 32)});
+            for (const item of state.interfaces || []) {
+                // An interface without a zone of its own is the default zone, already told above.
+                if (item.assigned && item.zone)
+                    tell(item.zone, zoneAcceptsAll(item.zone), "firewall.warn_open_interface_state",
+                        {name: Theme.plainText(item.name, 32), zone: Theme.plainText(item.zone, 32)});
+            }
+            for (const zone of state.activeZones || [])
+                tell(zone, zoneAcceptsAll(zone), "firewall.warn_open_active_zone", {zone: Theme.plainText(zone, 32)});
+        }
+        return lines;
     }
     property string acknowledgedRisk: ""
     readonly property bool riskAcknowledged: riskKey === "" || acknowledgedRisk === riskKey
     readonly property bool portValid: Boolean(firewall && firewall.validPortInput(portText))
+    // The read of the permissive domains of SELinux waits for its authorization (or its stopped process has
+    // not ended): no change of the firewall asks for a second prompt of Polkit meanwhile. The window sets it.
+    property bool permissiveBusy: false
+    // Another service of the window (SELinux, the contexts, the install terminal of the alerts) holds an
+    // authorization prompt: no change of the firewall asks for a second one meanwhile. The window sets it.
+    property bool windowWorking: false
     readonly property bool canMutateNow: Boolean(firewall && firewall.available && firewall.canMutate && !firewall.busy)
+        && !permissiveBusy && !windowWorking
+    // The terminal that installs the firewall asks for the administrator password: like any other prompt, it waits
+    // for the ones that are open (its own too: a change, or the terminal of an authorization).
+    readonly property bool terminalBlocked: permissiveBusy || windowWorking
+        || Boolean(firewall && (firewall.authorizing || firewall.terminalRunning))
     readonly property bool readyToMutate: canMutateNow && !confirming
     readonly property bool rulesEditable: Boolean(readyToMutate && firewall.active)
     readonly property bool canConfirmPending: {
         if (!confirming || !canMutateNow || !riskAcknowledged)
             return false;
+        // The zone targets may be read again between arming and confirming: check the change once more.
+        if (opensEverything(pendingConfirmation) || hasUnknownTarget(pendingConfirmation))
+            return false;
         if (pendingConfirmation.permanent && firewall.canSavePermanent === false)
             return false;
+        // Saving writes what runs now: not while the default zone or an interface zone accepts everything.
         if (pendingConfirmation.kind === "save-permanent")
             return Boolean(firewall && firewall.backend === "firewalld" && firewall.active
-                && firewall.canSavePermanent !== false);
+                && firewall.canSavePermanent !== false && openStateWarnings.length === 0);
         if (pendingConfirmation.kind === "policy")
             return Boolean(firewall && firewall.backend === "ufw");
         if (["zone", "interface"].includes(pendingConfirmation.kind))
@@ -152,8 +227,10 @@ Item {
                 {name: pendingConfirmation.name, zone: pendingConfirmation.zone}));
         }
         if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
-            return I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label});
-        if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
+            return withWarning(I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label}));
+        if (pendingConfirmation.kind === "port")
+            return withWarning(I18n.t("firewall.confirm_open", {rule: pendingConfirmation.label}));
+        if (["service", "toggle"].includes(pendingConfirmation.kind))
             return I18n.t("firewall.confirm_open", {rule: pendingConfirmation.label});
         if (pendingConfirmation.kind === "policy") {
             const directionLabel = pendingConfirmation.direction === "outgoing"
@@ -164,9 +241,9 @@ Item {
             }));
         }
         if (pendingConfirmation.kind === "remove")
-            return I18n.t("firewall.confirm_remove", {
+            return withWarning(I18n.t("firewall.confirm_remove", {
                 rule: Theme.plainText(pendingConfirmation.rule ? (pendingConfirmation.rule.target || "") : "", 80)
-            });
+            }));
         return "";
     }
     // The interface whose zone is shown; the first one while none was chosen or it is gone.
@@ -180,7 +257,10 @@ Item {
             return "";
         if (firewall.loading)
             return I18n.t("firewall.loading");
-        return I18n.t(firewall.needsAuth ? "firewall.authorization_required" : "firewall.rules_unavailable");
+        // "Load rules" only exists with permission to change; without it the text must not ask to press it.
+        if (firewall.needsAuth)
+            return I18n.t(firewall.canMutate ? "firewall.authorization_required" : "firewall.authorization_unavailable");
+        return I18n.t("firewall.rules_unavailable");
     }
     readonly property string subtitleText: {
         if (!firewall)
@@ -190,7 +270,8 @@ Item {
         if (firewall.busy)
             return I18n.t("firewall.working");
         if (firewall.messageKey)
-            return I18n.t(firewall.messageKey);
+            return I18n.t(firewall.messageKey, firewall.messageZone
+                ? {zone: Theme.plainText(firewall.messageZone, 32)} : {});
         if (firewall.backend === "none")
             return I18n.t("firewall.none_short");
         if (firewall.available)
@@ -222,9 +303,116 @@ Item {
             cancelConfirmation();
     }
 
+    // How many ports the port or range of a new rule holds. The ends are those the backend validates (1-65535, "-"
+    // or ":"); a text that is not a valid range is never armed, so it counts as every port here (fail closed).
+    function portRangeSize(action: var): int {
+        const match = /^([0-9]+)(?:[-:]([0-9]+))?$/.exec(String(action.port).trim());
+        if (!match)
+            return 65535;
+        return match[2] === undefined ? 1 : Number(match[2]) - Number(match[1]) + 1;
+    }
+
+    // Whether the port or range of a new rule holds more than widePortRangeLimit ports (#471).
+    function opensWidePortRange(action: var): bool {
+        return Boolean(action) && action.kind === "port" && portRangeSize(action) > widePortRangeLimit;
+    }
+
+    // Whether a change would leave a network without incoming filtering: the policy "allow" for incoming traffic
+    // (ufw), or the zone "trusted" or a zone with the ACCEPT target (firewalld). They are never offered, never armed
+    // and the backend refuses them too (#150, #467). A policy or a zone that is already so is shown with a warning.
+    function opensEverything(action: var): bool {
+        if (!action)
+            return false;
+        if (action.kind === "policy")
+            return policyOpens(action.direction, action.policy);
+        return (action.kind === "zone" || action.kind === "interface") && zoneAcceptsAll(action.zone);
+    }
+
+    // Whether the zone of a change has a target that could not be read: the backend refuses it (fail closed).
+    function hasUnknownTarget(action: var): bool {
+        return Boolean(action) && (action.kind === "zone" || action.kind === "interface")
+            && zoneRisk(action.zone) === "unknown";
+    }
+
+    function policyOpens(direction: string, policy: string): bool {
+        return direction === "incoming" && policy === "allow";
+    }
+
+    // zoneTargets is the target in execution (see zoneRisk); a target that could not be read is not known to accept.
+    // A zone with the ACCEPT target that ends in an unconditional reject/drop rule (nm-shared, libvirt) does filter:
+    // the backend lists it in rejectingZones only after checking the rules in execution. Until they are read (they
+    // need the authorization), such a zone counts as open: fail closed.
+    function zoneAcceptsAll(zone: string): bool {
+        if ((((firewall && firewall.rejectingZones) || []).includes(zone)))
+            return false;
+        return zone === "trusted" || String(((firewall && firewall.zoneTargets) || {})[zone] || "").toUpperCase() === "ACCEPT";
+    }
+
+    // "closed" (drop, block, or target DROP/REJECT), "unknown" (the target could not be checked: no permission,
+    // D-Bus failure, denial, timeout or invalid XML) or "" for a zone.
+    // zoneTargets is the target in execution: with "Permanent" the saved target can be another one if the
+    // configuration was not reloaded, and the risk is decided with the one in execution (the saved one is root-only
+    // and reading it would need a second authorization). Documented in docs/FIREWALL.md, "Límite conocido del
+    // guardado permanente".
+    function zoneRisk(zone: string): string {
+        const target = String(((firewall && firewall.zoneTargets) || {})[zone] || "").toUpperCase();
+        if (zone === "drop" || zone === "block" || target === "DROP" || target === "%%REJECT%%")
+            return "closed";
+        return target === "" ? "unknown" : "";
+    }
+
+    // Whether a list of ports ("22", "20:25", "20-25", "22,80") holds the port 22. ufw writes a range with ":"
+    // and several ports with ","; firewalld writes a range with "-".
+    function portsInclude22(ports: string): bool {
+        return ports.split(",").some(item => {
+            const range = /^([0-9]+)[:-]([0-9]+)$/.exec(item);
+            if (range)
+                return Number(range[1]) <= 22 && 22 <= Number(range[2]);
+            return /^[0-9]+$/.test(item) && Number(item) === 22;
+        });
+    }
+
+    // Whether a rich rule of firewalld accepts ssh: its service, or a port (also a range) that holds 22 over tcp.
+    // The quoted values are taken out first, so a log prefix cannot pass for the action.
+    function richRuleAllowsSsh(text: string): bool {
+        const unquoted = text.replace(/"[^"]*"/g, "\"\"");
+        if (!/\baccept\b/.test(unquoted) || /\b(reject|drop|mark)\b/.test(unquoted))
+            return false;
+        const service = /(?:^|\s)service\s+name="([^"]*)"/.exec(text);
+        if (service && service[1].toLowerCase() === "ssh")
+            return true;
+        const port = /(?:^|\s)port\s+port="([^"]*)"\s+protocol="([^"]*)"/.exec(text);
+        return Boolean(port) && port[2].toLowerCase() === "tcp" && portsInclude22(port[1]);
+    }
+
+    // Whether the action removes the rule that lets ssh in (the ssh service, a rich rule that accepts it, or a
+    // port or range of ports that holds 22/tcp), or switches that service off. The (v6) mark of a ufw rule is
+    // not part of its target. The branch of the rich rules is preventive: they are listed as not removable and
+    // the window has no command to remove one, so today it is never reached; it holds for the day there is one.
+    function isSshRemoval(action): bool {
+        if (action.kind === "toggle")
+            return action.service === "ssh" && action.allowed === false;
+        if (action.kind !== "remove" || !action.rule)
+            return false;
+        const rule = action.rule;
+        if (rule.kind === "rich")
+            return richRuleAllowsSsh(String(rule.target || ""));
+        if (rule.action !== "allow" && rule.action !== "limit")
+            return false;
+        if (rule.direction !== "in" && rule.direction !== "")
+            return false;
+        const target = String(rule.target || "").replace(/ \(v6\)$/, "").toLowerCase();
+        if (["ssh", "openssh"].includes(target))
+            return true;
+        const parts = target.split("/");
+        if (parts.length > 2 || (parts.length === 2 && parts[1] !== "tcp"))
+            return false;
+        return portsInclude22(parts[0]);
+    }
+
     // The question followed by the danger it carries, when the change has one.
     function withWarning(question: string): string {
-        return riskWarning ? question + " " + riskWarning : question;
+        return [question, riskWarning].filter(Boolean).join(" ");
     }
 
     function policyLabel(policy: string): string {
@@ -274,8 +462,11 @@ Item {
     }
 
     function submitPort(): void {
-        if (rulesEditable && portValid)
-            armConfirmation({kind: "port", port: portText, protocol: protocol, label: portText + "/" + protocol});
+        if (!rulesEditable || !portValid)
+            return;
+        // The port is trimmed once: the action, its preview and its label all carry the same text.
+        const port = portText.trim();
+        armConfirmation({kind: "port", port: port, protocol: protocol, label: port + "/" + protocol});
     }
 
     Connections {
@@ -288,7 +479,7 @@ Item {
     }
 
     function armConfirmation(action: var): void {
-        if (!readyToMutate || !action)
+        if (!readyToMutate || !action || opensEverything(action) || hasUnknownTarget(action))
             return;
         const active = view.Window.activeFocusItem;
         focusWasInside = Boolean(active) && isAncestor(view, active);
@@ -463,6 +654,8 @@ Item {
                     checkable: true
                     checked: highlighted
                     groupChoice: true
+                    // Allowing all incoming traffic is never offered (#467); it shows only when it is already set.
+                    visible: !view.policyOpens(policyRow.direction, modelData) || policyRow.currentPolicy === modelData
                     Accessible.role: Accessible.RadioButton
                     onClicked: if (policyButton.interactive) {
                         view.armConfirmation({
@@ -483,6 +676,13 @@ Item {
         anchors.top: parent.top
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
+
+        // The changes below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            id: pageNotice
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
 
         // Header: icon, title, backend tag, status line, and action buttons.
         Item {
@@ -765,7 +965,9 @@ Item {
             description: I18n.t("firewall.none_description")
             command: view.firewall ? view.firewall.installHint : ""
             canOpenTerminal: Boolean(view.firewall && view.firewall.canOpenTerminal)
-            onOpenTerminalRequested: view.firewall.openTerminal()
+            terminalBlocked: view.terminalBlocked
+            pageNoticeShown: pageNotice.visible
+            onOpenTerminalRequested: if (!view.terminalBlocked) view.firewall.openTerminal()
         }
 
         Row {
@@ -796,6 +998,42 @@ Item {
                             font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize; bold: true }
                         }
                     }
+                }
+            }
+        }
+
+        // Prompt to authorize listing rules when rootless read cannot access them (e.g. UFW).
+        // It sits under the Incoming/Outgoing boxes that ask for it, so it is seen without scrolling.
+        Card {
+            objectName: "firewallAuthPrompt"
+            width: parent.width
+            visible: Boolean(view.firewall && view.firewall.available && view.firewall.needsAuth)
+            implicitHeight: authColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: authColumn
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
+                spacing: Theme.menuRowSpacing
+
+                Text {
+                    width: parent.width
+                    text: I18n.t(view.firewall && view.firewall.canMutate ? "firewall.rules_auth_hint" : "firewall.rules_auth_hint_unavailable")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                IconButton {
+                    objectName: "firewallLoadRules"
+                    icon: Icons.glyph("locked")
+                    label: I18n.t("firewall.load_rules")
+                    visible: Boolean(view.firewall && view.firewall.canMutate)
+                    interactive: view.readyToMutate
+                    highlighted: interactive
+                    color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                    onClicked: if (interactive) view.firewall.refreshPrivileged()
                 }
             }
         }
@@ -831,6 +1069,19 @@ Item {
                 id: zoneColumn
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
                 spacing: Theme.spacing
+                // What is already set and leaves the computer without incoming filtering: it is shown, never offered.
+                Text {
+                    objectName: "firewallOpenState"
+                    width: parent.width
+                    visible: view.openStateWarnings.length > 0
+                    text: view.openStateWarnings.join("\n")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.statusWarn
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
                 // UFW default incoming / outgoing policies.
                 Column {
                     width: parent.width
@@ -879,6 +1130,8 @@ Item {
                             model: view.firewall ? view.firewall.zones : []
                             IconButton {
                                 required property string modelData
+                                // A zone that accepts everything is never offered (#467); it shows only as the current one.
+                                visible: !view.zoneAcceptsAll(modelData) || view.firewall.zone === modelData
                                 label: Theme.plainText(modelData, 32)
                                 labelFontSize: Theme.labelFontSize
                                 highlighted: view.firewall && view.firewall.zone === modelData
@@ -886,10 +1139,22 @@ Item {
                                 checked: highlighted
                                 groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                                // A zone whose target could not be read is not chosen either (see unknownTargetZones).
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false && !highlighted
+                                    && view.zoneRisk(modelData) !== "unknown"
                                 onClicked: view.armConfirmation({kind: "zone", zone: modelData})
                             }
                         }
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: view.unknownTargetNotice !== ""
+                        text: view.unknownTargetNotice
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.muted
+                        font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
                     }
                 }
 
@@ -961,6 +1226,9 @@ Item {
                             IconButton {
                                 required property string modelData
                                 objectName: "firewallInterfaceZone_" + modelData
+                                // A zone that accepts everything is never offered (#467); it shows only as the current one.
+                                visible: !view.zoneAcceptsAll(modelData)
+                                    || Boolean(view.currentInterface && view.currentInterface.zone === modelData)
                                 label: Theme.plainText(modelData, 32)
                                 description: view.currentInterface ? I18n.t("firewall.interface_assign",
                                     {name: view.currentInterface.name, zone: modelData}) : ""
@@ -974,11 +1242,13 @@ Item {
                                 // The current zone stays available: after a partial change it
                                 // is the only way to retry saving it from here.
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false
+                                    && !view.zoneAcceptsAll(modelData) && view.zoneRisk(modelData) !== "unknown"
                                 onClicked: if (interactive && view.currentInterface) view.armConfirmation(
                                     {kind: "interface", name: view.currentInterface.name, zone: modelData})
                             }
                         }
                     }
+                    // The notice of the zones whose target is unknown is shown once, under the default zone.
                 }
             }
         }
@@ -1270,7 +1540,7 @@ Item {
                                     model: view.firewall ? view.firewall.commonServices : []
                                     IconButton {
                                         required property var modelData
-                                        label: Theme.plainText(modelData.label + " (" + modelData.port + ")", 40)
+                                        label: Theme.plainText(modelData.label + " (" + modelData.port + ")", 80)
                                         labelFontSize: Theme.labelFontSize
                                         highlighted: view.selectedService === modelData.id
                                         checkable: true
@@ -1360,9 +1630,11 @@ Item {
                     visible: Boolean(view.firewall && view.firewall.backend === "firewalld" && view.firewall.active)
                     icon: Icons.glyph("apply")
                     label: I18n.t("firewall.save_permanent")
+                    // Saving writes what runs now: not while a zone in use accepts everything (openStateWarnings tells it).
                     interactive: view.readyToMutate && view.firewall.canSavePermanent !== false
+                        && view.openStateWarnings.length === 0
                     color: Theme.surfaceGlass
-                    onClicked: view.armConfirmation({kind: "save-permanent"})
+                    onClicked: if (interactive) view.armConfirmation({kind: "save-permanent"})
                 }
                 Repeater {
                     model: view.firewall ? view.firewall.serviceRules || [] : []
@@ -1396,10 +1668,13 @@ Item {
             }
         }
 
-        // Open rules / services / ports list card.
+        // Open rules / services / ports list card. With the rules unreadable (needsAuth) it opens
+        // by itself only when there are rows to show (the policy rows UFW still returns); the
+        // "Load rules" prompt lives in its own card above the tabs.
         Card {
             width: parent.width
-            visible: view.currentTab === 0 && Boolean(view.firewall && view.firewall.available && (view.advancedOpen || view.firewall.needsAuth))
+            visible: view.currentTab === 0 && Boolean(view.firewall && view.firewall.available
+                && (view.advancedOpen || (view.firewall.needsAuth && rulesColumn.shownRules.length > 0)))
             implicitHeight: rulesColumn.implicitHeight + 2 * Theme.spacing
 
             Column {
@@ -1435,34 +1710,6 @@ Item {
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.labelFontSize
-                    }
-                }
-
-                // Prompt to authorize listing rules when rootless read cannot access them (e.g. UFW).
-                Column {
-                    width: parent.width
-                    visible: Boolean(view.firewall && view.firewall.needsAuth)
-                    spacing: Theme.menuRowSpacing
-
-                    Text {
-                        width: parent.width
-                        text: I18n.t("firewall.rules_auth_hint")
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WordWrap
-                        color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.labelFontSize
-                    }
-
-                    IconButton {
-                        objectName: "firewallLoadRules"
-                        icon: Icons.glyph("locked")
-                        label: I18n.t("firewall.load_rules")
-                        visible: Boolean(view.firewall && view.firewall.canMutate)
-                        interactive: view.readyToMutate
-                        highlighted: interactive
-                        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                        onClicked: view.firewall.refreshPrivileged()
                     }
                 }
 

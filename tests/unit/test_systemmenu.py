@@ -1,11 +1,11 @@
 """CrystalShell's compact system menu, next to Start."""
 
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell")
@@ -131,7 +131,7 @@ ShellRoot {
                     };
                     press("systemmenu-settings");
                     press("systemmenu-task-manager");
-                    root.check(root.calls.join() === "start:system:OUT,monitor", "Shared actions: " + root.calls);
+                    root.check(root.calls.join() === "start:settings:OUT,monitor", "Shared actions: " + root.calls);
                     root.startMenu = false;
                     root.check(!root.find(panel, "systemmenu-settings").visible, "No Settings without Start");
                     root.startMenu = true;

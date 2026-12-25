@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.qml_source import bare, block_end, code, deferred_handler
+
 SHELL = ROOT / "shell"
 NODE = shutil.which("node")
 
@@ -60,13 +61,14 @@ DEFERRED_TIMERS = {
     "core/NotificationService.qml": {"limitLater": ["service.enforceLimit()"]},
     "core/PolkitPrompt.qml": {"focusLater": ["prompt.focusInput()"]},
     "core/PolkitPromptWindow.qml": {"focusLater": ["prompt.focusInput()"]},
-    "core/SecurityWindowBody.qml": {"focusPageLater": ["rootItem.focusCurrentPage()"]},
+    "core/SecurityWindowBody.qml": {"focusPageLater": ["rootItem.focusCurrentPage()"],
+                                    "revealReadLater": ["rootItem.revealReadConfirmation()"]},
     "core/SelinuxAlertsView.qml": {"restoreFocusLater": ["view.restoreLostFocus()"]},
     "core/SelinuxSummaryView.qml": {"keepFocusLater": ["view.keepFocus()"]},
     "core/SysfsService.qml": {"updateLater": ["service.updateEntries()"]},
     "core/SystemInfoService.qml": {"writeDefaultLater": [
-        "{ if (!info.configReady) fastfetchFile.setText(About.fastfetchConfig({ accent: String(Theme.accent), "
-        "text: String(Theme.text), muted: String(Theme.muted) })); }"]},
+        ("{ if (!info.configReady) fastfetchFile.setText(About.fastfetchConfig({ accent: String(Theme.accent), "
+         "text: String(Theme.text), muted: String(Theme.muted) })); }")]},
     "modules/clock/ElevenNotifications.qml": {"syncLater": ["center.sync()"]},
     "modules/display/Panel.qml": {"recheckLater": ["panel.refresh()"], "revealFocusLater": ["panel.revealFocus()"],
                                   "revealConfirmationLater": ["panel.revealConfirmation()"],
@@ -74,10 +76,10 @@ DEFERRED_TIMERS = {
     "modules/network/Panel.qml": {"unloadLater": ["panel.unloadSpeedOverlay()"]},
     "modules/quicksettings/Backlight.qml": {"writeLater": ["backlight.writePending()"]},
     "modules/quicksettings/Panel.qml": {"settleLater": [
-        "{ const lost = wifiRepeater.focusedSsid !== \"\"; wifiRepeater.focusedSsid = \"\"; "
-        "panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason); }",
-        "{ const lost = bluetoothRepeater.focusedAddress !== \"\"; bluetoothRepeater.focusedAddress = \"\"; "
-        "panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason); }"]},
+        ("{ const lost = wifiRepeater.focusedSsid !== \"\"; wifiRepeater.focusedSsid = \"\"; "
+         "panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason); }"),
+        ("{ const lost = bluetoothRepeater.focusedAddress !== \"\"; bluetoothRepeater.focusedAddress = \"\"; "
+         "panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason); }")]},
     "modules/startmenu/Panel.qml": {
         "searchFocusLater": ["search.forceActiveFocus()"],
         "catalogueTimer": ["panel.requestCatalogue()"],
@@ -132,7 +134,7 @@ class DeferredCallTests(unittest.TestCase):
         self.assertEqual(len(names), PROCESS_LIFETIME["shell.qml"])
         for name in names:
             with self.subTest(function=name):
-                body = re.search(rf"^    function {name}\([^)]*\) \{{$(.*?)^    \}}$", shell, re.M | re.S)
+                body = re.search(rf"^    function {name}\([^)]*\) \{{$(.*?)^    \}}$", shell, re.MULTILINE | re.DOTALL)
                 self.assertIsNotNone(body)
                 self.assertEqual(len(re.findall(r"\bcallLater\b", body.group(1))), 1)
 
@@ -195,7 +197,7 @@ class DeferredCallTests(unittest.TestCase):
 
     @unittest.skipUnless(NODE, "node requerido para ejecutar la función de la captura")
     def test_an_image_grabbed_for_a_drag_checks_that_the_drag_still_exists(self):
-        found = re.search(r"\.grabToImage\((result => \{.*?\})\);", code(SHELL / "core/BarDrag.qml"), re.S)
+        found = re.search(r"\.grabToImage\((result => \{.*?\})\);", code(SHELL / "core/BarDrag.qml"), re.DOTALL)
         self.assertIsNotNone(found)
         callback = found.group(1)
         unguarded = callback.replace("drag?.", "drag.")
