@@ -505,6 +505,9 @@ if args == ["scenes"]:
             break
         except ValueError:
             time.sleep(0.02)
+    if snapshot is None:
+        print(json.dumps({"ok": False, "error": "state.json no se pudo interpretar en 100 intentos"}))
+        sys.exit(1)
     # Una lectura ya empezada (con sus pantallas leídas) consta en el registro: el guion espera a ella.
     with (fixture / "scene-reads.log").open("a") as log:
         log.write("scenes\\n")

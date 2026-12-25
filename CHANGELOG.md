@@ -59,8 +59,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **El botón de recuperar una escena ya se puede pulsar (#448).** Salía desactivado aunque estuvieran todos
   los monitores de la escena. Ahora se puede pulsar, y cuando no, bajo la fila sale el motivo: el aviso de
   monitor ausente o el de «no se pudo comprobar» (es/en). Este último sale si no se pueden leer las
-  pantallas (el CLI o el propio panel) o si la escena no dice qué monitores enciende ni hay ninguno conectado
-  que coincida, de modo que el botón desactivado nunca queda sin explicación. El verbo `scenes` del CLI de
+  pantallas (el CLI o el propio panel), si la escena no dice qué monitores enciende o si ninguno de los
+  monitores que la escena deja encendidos está conectado (también cuando no hay ningún monitor), de modo que el botón desactivado nunca queda sin explicación. El verbo `scenes` del CLI de
   pantallas devuelve, junto a la lista, los monitores con los que la calculó (conector, marca, modelo y
   serie, saneados igual que los de `status`; `null` si no pudo leer las pantallas). El panel solo se fía
   de lo leído (avisos y botón) si esos monitores son los que tiene ahora; si no, no dice nada y deja el
