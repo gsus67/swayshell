@@ -382,7 +382,7 @@ elimina al cerrar el monitor y la configuración habitual de `btop` queda
 intacta.
 
 **Sistema → Ajustes** abre el panel del módulo `settings`, que está retirado de la
-barra y solo se alcanza desde aquí (también desde **Ajustes** en el menú del
+barra; se abre desde aquí, desde **Ajustes** en el menú del
 sistema de CrystalShell o buscando «ajustes», «tamaño del texto», «apagar
 pantalla» o «recargar Sway»). La pestaña **Pantalla** elige tras cuánto tiempo
 de inactividad se apaga la pantalla y el tamaño del texto de la interfaz; la
