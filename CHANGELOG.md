@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
+  `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
+  a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se
+  quita el canal alfa y se conserva el color (`#000000`); los `#RRGGBB` quedan igual. El resto de
+  usos del color de un tema (barra, `foot`, GTK, terminales de la interfaz) ya tomaba los últimos
+  seis dígitos. No hay sondeos al arrancar ni nuevo texto de interfaz.
 - **El tamaño del texto también escala la barra, el terminal `foot` y el instalador (#214).** El
   ajuste «tamaño del texto» (`textScale`, 100, 115, 130 o 150 %) dejaba fuera estos tres. Ahora la
   altura de la barra crece en proporción (`bar.height` × porcentaje, 96 como máximo), y como el texto
