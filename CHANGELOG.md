@@ -24,9 +24,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   los iconos se derivan de la altura, y el relleno (la mitad de `spacing`, 4 px en los temas
   incluidos, con un mínimo de 2 px) y el espaciado entre controles (la mitad del relleno, 2 px en
   los temas incluidos) siguen el tamaño del texto (6 y 3 px con 150 %). Sin `swayshell`, el margen
-  vertical de los controles y de sus iconos (4 px) y la marca de estado de los botones (1 px de
-  grosor) también lo siguen, y el hueco mínimo entre las secciones de la barra sigue el tamaño del
-  texto. A 100 % no cambia ninguna medida, con ninguna altura de barra.
+  vertical de los controles y de sus iconos (4 px) también lo sigue. En todos los aspectos, la marca
+  de estado de los botones (1 px de grosor) y el hueco mínimo entre las secciones de la barra siguen
+  el tamaño del texto. A 100 % no cambia ninguna medida, con ninguna altura de barra.
   `docs/TEMAS.md` («Tamaño del texto») lo describe.
 - **El tamaño del texto también escala la barra, el terminal `foot` y el instalador (#214).** El
   ajuste «tamaño del texto» (`textScale`, 100, 115, 130 o 150 %) dejaba fuera estos tres. Ahora la

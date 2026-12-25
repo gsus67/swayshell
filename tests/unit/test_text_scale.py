@@ -65,7 +65,7 @@ class BarAndPanelScalingTests(unittest.TestCase):
         """#461: the larger of the text scale and Eleven's height factor, never both multiplied."""
         theme = code(SHELL / "core/Theme.qml")
         self.assertIn("readonly property real barScale: Math.max(textScale / 100, eleven ? barHeight / 32 : 1)", theme)
-        self.assertIn("barPadding: swayLook ? Math.round(8 * textScale / 100) : Math.max(2, scaled(spacing / 2))", theme)
+        self.assertIn("barPadding: swayLook ? scaled(8) : Math.max(2, scaled(spacing / 2))", theme)
         self.assertIn("return Math.max(workspaceSlot, contentWidth + scaled(4));", theme)
         for name, size in (("barIconSlot", 27), ("barIconCanvas", 16), ("barIconInk", 13), ("barStatusSlot", 21),
                            ("workspaceSlot", 19), ("workspaceMarkerSize", 10)):

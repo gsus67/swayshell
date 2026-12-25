@@ -232,16 +232,21 @@ cambio se aplica al instante, sin reiniciar, en todos los temas, y «Por defecto
 (`100`) lo restaura. Con `bar.look: "swayshell"` (el predeterminado), los
 tamaños fijos de la barra crecen con el mismo porcentaje en todos los temas:
 los huecos y los iconos de los controles, la marca y el hueco de los espacios
-de trabajo, el relleno de la barra y los anchos mínimos de los botones (con
-150 %, un espacio de trabajo pasa de 19 a 29 px de paso). En Eleven los huecos
+de trabajo y el relleno de la barra (con 150 %, un espacio de trabajo pasa de
+19 a 29 px de paso). En todos los aspectos crecen además los anchos mínimos de
+los botones de Inicio, del menú del sistema y de Ajustes rápidos, la marca de
+estado de los botones (1 px de grosor a 100 %; véase
+[Estilo de barra](MODULOS.md#estilo-de-barra)) y el hueco mínimo entre las
+secciones de la barra (`spacing`). En Eleven los huecos
 y los iconos crecen también con su altura, que ya incluye el porcentaje: se
 aplica el mayor de los dos factores, nunca los dos multiplicados; el relleno de
 la barra y la píldora y los márgenes de la barra de tareas siguen solo el
 tamaño del texto. A 100 % no cambia ninguna medida, con ninguna altura de
 barra. Con `catppuccin` el texto y los iconos se derivan de la altura de la
 barra, que ya crece, y el relleno (la mitad de `spacing`, 4 px en los temas incluidos,
-y nunca menos de 2 px) y el espaciado entre controles (la mitad del relleno, 2 px en
-los temas incluidos) siguen el tamaño del texto (6 y 3 px con 150 %). También crece el texto de las
+y nunca menos de 2 px), el espaciado entre controles (la mitad del relleno, 2 px en
+los temas incluidos) y el margen vertical de los controles y de sus iconos (4 px)
+siguen el tamaño del texto (6 px, 3 px y 6 px con 150 %). También crece el texto de las
 terminales flotantes temáticas (el administrador de tareas y la información del
 sistema, entre otras): usan
 `Theme.bodyFontSize` como `pixelsize` de `foot`, de 13 a 20 píxeles. El

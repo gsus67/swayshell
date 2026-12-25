@@ -135,7 +135,7 @@ BarModule {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Theme.scaled(button.highlighted ? (Theme.eleven ? 16 : 12) : 6)
                     height: Theme.scaled(Theme.eleven ? 3 : 2)
-                    radius: (Theme.eleven ? 1.5 : 1) * Theme.textScale / 100
+                    radius: Math.min(height / 2, (Theme.eleven ? 1.5 : 1) * Theme.textScale / 100)
                     visible: !!button.modelData.window
                     color: button.urgent ? Theme.warning : button.highlighted ? Theme.barAccent : Theme.muted
                 }
