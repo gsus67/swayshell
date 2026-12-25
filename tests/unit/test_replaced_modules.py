@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -241,21 +242,24 @@ ShellRoot {
         repeat: true
         property int step: 0
         property var results: ({})
-        // Vueltas del paso en curso sin cumplirse: solo sirve para dejar dicho, una vez y antes de que venza
-        // el plazo de fuera, qué paso espera y qué módulos siguen cargando.
+        // Turns of the current step without it being met: it only serves to say, once and before the outer
+        // limit runs out, which step is waiting and which modules are still loading.
         property int stalled: 0
         onTriggered: {
             if (!root.settled()) {
                 if (++stalled === 60)
-                    console.log("REPLACED_WAITING paso " + step + ": cargando "
+                    console.log("REPLACED_WAITING step " + step + ": loading "
                                 + root.hosts().filter(host => host.loading).map(host => host.entry.id).join(",")
-                                + (shownLater.running || replacedLater.running ? " (llamadas diferidas de la barra)" : ""));
+                                + (shownLater.running || replacedLater.running ? " (deferred calls of the bar)" : ""));
                 return;
             }
             stalled = 0;
             const steps = [%STEPS%];
             steps[step](results);
             step++;
+            // One mark per step met: what the test counts as progress, so that a loaded machine that is still
+            // moving is not cut off and only a step that is never met ends the run.
+            Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("REPLACED_FIXTURE") + "/step-" + step]);
             if (step === steps.length) {
                 console.log("RESULT " + JSON.stringify(results));
                 Qt.quit();
@@ -298,9 +302,17 @@ ShellRoot {
             (root / "shell.qml").write_text(fixture, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "REPLACED_FIXTURE": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20)
+            try:
+                # The 20 s are without a step being met, not for the whole run: with other tests at the same
+                # time each step takes longer, and only one that never comes ends it (ceiling: 120 s).
+                result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20,
+                                      progress=lambda: len(list(Path(directory).glob("step-*"))))
+            except subprocess.TimeoutExpired as error:
+                # The exception carries the output: REPLACED_WAITING says which step waited and what was loading.
+                self.fail(f"The probe was cut off without meeting a step:\n{error.stdout or ''}{error.stderr or ''}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         # The last three are what Qt and the bar say when a module does not load: the width then measured is

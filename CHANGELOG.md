@@ -22,7 +22,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   asíncrona, existiese (0 en lugar de 44 o más): los pasos de las sondas de módulos
   sustituidos esperan ahora a que todos estén cargados y a que la barra haya acabado sus
   llamadas diferidas, en lugar de a un número fijo de vueltas, y si no se cumple dejan dicho
-  (`REPLACED_WAITING`) el paso y los módulos que siguen cargando. Solo cambian las pruebas.
+  (`REPLACED_WAITING`) el paso y los módulos que siguen cargando. Esas sondas tampoco tienen ya
+  20 s fijos para todo el caso: solo se cortan si pasan 20 s sin cumplir un paso (cada paso
+  cumplido deja una marca de fichero, con un techo de 120 s para todo el caso), y al cortarse
+  el fallo incluye la salida de la sonda, con ese aviso. Solo cambian las pruebas.
 
 - **Seguridad: la ventana de SELinux muestra los dominios en modo permisivo (refs #150).**
   Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing,
