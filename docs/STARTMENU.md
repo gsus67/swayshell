@@ -382,9 +382,9 @@ elimina al cerrar el monitor y la configuración habitual de `btop` queda
 intacta.
 
 **Sistema → Ajustes** abre el panel del módulo `settings`, que está retirado de la
-barra; se abre desde aquí, desde **Ajustes** en el menú del
-sistema de CrystalShell o buscando «ajustes», «tamaño del texto», «apagar
-pantalla» o «recargar Sway»). La pestaña **Pantalla** elige tras cuánto tiempo
+barra. También se abre desde **Ajustes** en el menú del sistema de CrystalShell o
+buscando «ajustes», «tamaño del texto», «apagar pantalla» o «recargar Sway» en el
+buscador de Inicio. La pestaña **Pantalla** elige tras cuánto tiempo
 de inactividad se apaga la pantalla y el tamaño del texto de la interfaz; la
 pestaña **Sway** tiene el botón para recargar la configuración de Sway, que
 antes la valida. Se maneja con el teclado: **Tab** y **Mayús+Tab** mueven el foco
