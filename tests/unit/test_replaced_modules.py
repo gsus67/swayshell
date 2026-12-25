@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import quiet_since_last_mark, run_in_group
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 
@@ -203,6 +204,12 @@ ShellRoot {
     function covered() {
         return root.standsInFor("quicksettings", "TEST").sort();
     }
+    // Whether what the last step set going is over: every widget is created (a module loads asynchronously
+    // and has no width until it has) and the bar has run its own deferred calls. A step reads the bar only
+    // then, not after a wait that a loaded machine overruns.
+    function settled() {
+        return root.hosts().every(host => !host.loading) && !shownLater.running && !replacedLater.running;
+    }
 %STANDS_IN%
 %MOCKS%
     QtObject {
@@ -227,6 +234,8 @@ ShellRoot {
         Theme.barLook = "catppuccin";
         root.widths = %WIDTHS%;
         root.setLayout(%LAYOUT%);
+        // The first mark: the shell is up and the modules start loading.
+        Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("REPLACED_FIXTURE") + "/step-begin"]);
     }
 
     Timer {
@@ -235,10 +244,44 @@ ShellRoot {
         repeat: true
         property int step: 0
         property var results: ({})
+        // Since when the current step waits (ms): it only serves to say, once and before the outer limit runs
+        // out, which step is waiting and which modules are still loading. Time and not turns of the timer:
+        // on a loaded machine the turns stretch and the notice would come late.
+        property double since: Date.now()
+        property bool told: false
+        // How many modules were loading at the last turn: each new number is one mark of progress, so that
+        // the first step (start and load of the modules) is not cut off at a fixed time while it moves. The
+        // marks are named by the step and the number (loading-STEP-N, N from 0 to the number of modules), so
+        // that a reload in a later step, with a number already seen in an earlier one, is progress too. A
+        // step adds at most one more than the hosts, and a case that hangs adds no more.
+        property int loadingSeen: -1
         onTriggered: {
+            const loading = root.hosts().filter(host => host.loading);
+            if (loading.length !== loadingSeen) {
+                loadingSeen = loading.length;
+                Quickshell.execDetached(["/usr/bin/touch",
+                                         Quickshell.env("REPLACED_FIXTURE") + "/loading-" + step + "-" + loadingSeen]);
+            }
+            if (!root.settled()) {
+                if (!told && Date.now() - since > 5000) {
+                    told = true;
+                    const missing = [];
+                    if (loading.length > 0)
+                        missing.push("loading " + loading.map(host => host.entry.id).join(","));
+                    if (shownLater.running || replacedLater.running)
+                        missing.push("deferred calls of the bar");
+                    console.log("REPLACED_WAITING step " + step + ": " + missing.join("; "));
+                }
+                return;
+            }
+            since = Date.now();
+            told = false;
             const steps = [%STEPS%];
             steps[step](results);
             step++;
+            // One mark per step met: what the test counts as progress, so that a loaded machine that is still
+            // moving is not cut off and only a step that is never met ends the run.
+            Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("REPLACED_FIXTURE") + "/step-" + step]);
             if (step === steps.length) {
                 console.log("RESULT " + JSON.stringify(results));
                 Qt.quit();
@@ -281,9 +324,28 @@ ShellRoot {
             (root / "shell.qml").write_text(fixture, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "REPLACED_FIXTURE": directory}
             env.pop("WAYLAND_DISPLAY", None)
-            result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20)
+            try:
+                # The 20 s are without progress, not for the whole run: with other tests at the same time each
+                # step takes longer, and only a run that stops ends it (ceiling: 120 s). Progress is the start
+                # (step-begin), each new number of modules loading (loading-STEP-N, so a reload in a later
+                # step counts) and each step met (step-N): the first step, the load of the modules, leaves marks too.
+                result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20,
+                                      progress=lambda: len(list(Path(directory).glob("step-*")))
+                                      + len(list(Path(directory).glob("loading-*"))))
+            except subprocess.TimeoutExpired as error:
+                # The exception carries the output: REPLACED_WAITING says which step waited and what was missing.
+                # Its lines are taken from the whole output, so they show even if it is long.
+                whole = f"{error.stdout or ''}{error.stderr or ''}"
+                waiting = "\n".join(line for line in whole.splitlines() if "REPLACED_WAITING" in line)
+                # The time since the last mark and the whole run travel with the failure: a test can then check
+                # that the cut came from not progressing, not from a clock limit that a loaded machine moves.
+                failure = AssertionError(f"The probe was cut off without meeting a step:\n{whole}\n{waiting}")
+                failure.spent = error.timeout
+                failure.quiet = quiet_since_last_mark(directory, ("step-*", "loading-*"), error.timeout)
+                raise failure from None
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         # The last three are what Qt and the bar say when a module does not load: the width then measured is
@@ -321,6 +383,22 @@ ShellRoot {
         self.assertEqual(results["partial"]["shown"], ["battery", "clock", "network", "quicksettings"])
         self.assertEqual(results["again"], results["hidden"])
         self.assertEqual(results["without"]["shown"], ["audio", "battery", "clock", "network"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_step_that_is_never_met_ends_the_probe_saying_what_it_waited_for(self):
+        # The probe is cut off after 20 s without progress, and the failure says which step waited and what was
+        # missing. Here a deferred call of the bar never ends, so the next step is never met. The cut is checked
+        # from the last mark of the run (a step-* or loading-* file), not from a clock limit of the whole test:
+        # on a loaded machine the start takes as long as it takes, but the cut still comes about 20 s after
+        # the last thing the probe did, and before the ceiling of the run (120 s).
+        with self.assertRaises(AssertionError) as caught:
+            self.probe("r => { shownLater.interval = 600000; shownLater.restart(); }, r => {}")
+        message = str(caught.exception)
+        self.assertIn("The probe was cut off without meeting a step", message)
+        self.assertIn("REPLACED_WAITING step 1: deferred calls of the bar", message)
+        self.assertGreaterEqual(caught.exception.quiet, 19)
+        self.assertLess(caught.exception.quiet, 20 + 40)
+        self.assertLess(caught.exception.spent, 120)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_replaces_that_is_not_a_list_hides_nothing_and_the_bar_keeps_working(self):

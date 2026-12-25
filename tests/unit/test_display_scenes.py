@@ -1192,14 +1192,19 @@ def scene_driver(window=False):
                   '        function onScenesFreshChanged() { driver.flips += 1; }\n'
                   '    }\n\n' + counting
     ).replace(
-        waiting, '            if (verb === "drawn" && findAll(panel, value).length === 0) return;\n'
-                 '            if (verb === "fresh" && !panel.scenesFresh) return;\n'
-                 '            if (verb === "read" && !panel.scenesRead) return;\n'
-                 '            if (verb === "rows" && findAll(panel, "displayScene").length !== Number(value)) return;\n'
-                 '            if (verb === "chained" && panel.scenesAgain) return;\n'
-                 '            if (verb === "started" && driver.lines("scene-reads.log") < Number(value)) return;\n'
-                 '            if (verb === "asked" && driver.lines("status-asks.log") < Number(value)) return;\n'
-                 '            if (verb === "moved" && panel.outputs[1]?.x !== Number(value)) return;\n' + waiting
+        waiting, '            // Como los pasos del guion base: si no se cumple, deja dicho cuál espera (waiting()).\n'
+                 '            if (verb === "drawn" && findAll(panel, value).length === 0) { waiting(); return; }\n'
+                 '            if (verb === "fresh" && !panel.scenesFresh) { waiting(); return; }\n'
+                 '            if (verb === "read" && !panel.scenesRead) { waiting(); return; }\n'
+                 '            if (verb === "rows" && findAll(panel, "displayScene").length !== Number(value))\n'
+                 '                { waiting(); return; }\n'
+                 '            if (verb === "chained" && panel.scenesAgain) { waiting(); return; }\n'
+                 '            if (verb === "started" && driver.lines("scene-reads.log") < Number(value))\n'
+                 '                { waiting(); return; }\n'
+                 '            if (verb === "asked" && driver.lines("status-asks.log") < Number(value))\n'
+                 '                { waiting(); return; }\n'
+                 '            if (verb === "moved" && panel.outputs[1]?.x !== Number(value)) { waiting(); return; }\n'
+                 + waiting
     ).replace(
         chain, '            else if (verb === "scenes") panel.toggleScenes();\n'
                '            else if (verb === "savescene") {\n'
@@ -1248,6 +1253,18 @@ class SceneRowDrawnTests(unittest.TestCase):
         # Con el botón activo no hay aviso de «no se pudo comprobar» (findAll solo devuelve lo visible).
         self.assertEqual(self.logged(output, "DISPLAY_NOTE"), ["-"])
         self.assertEqual(writes[:1], [["scene-apply", NAME]])
+
+    def test_a_scene_step_that_is_never_met_ends_the_case_saying_which_one_waited(self):
+        # Los pasos de las escenas avisan como los del guion base: «rows:99» (solo hay una escena) no se
+        # cumple nunca y el fallo dice cuál esperaba, con el corte unos 20 s tras la última marca.
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS}
+        with self.assertRaises(AssertionError) as caught:
+            self.run_panel([], ["idle", "scenes", "rows:99"], driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertIn("El caso se cortó sin cumplir un paso", str(caught.exception))
+        self.assertIn("DISPLAY_WAITING rows:99", str(caught.exception))
+        self.assertGreaterEqual(caught.exception.quiet, 19)
+        self.assertLess(caught.exception.quiet, 20 + 40)
+        self.assertLess(caught.exception.spent, 120)
 
     def test_a_scene_whose_monitors_do_not_match_any_connected_one_stays_off_and_says_why(self):
         # missing false, pero su monitor encendido no coincide con ninguna salida: sin por quién preguntar.
