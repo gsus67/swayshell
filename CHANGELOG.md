@@ -9,6 +9,24 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: los avisos salen del más reciente al más antiguo y el recorte descarta los más
+  antiguos (#466).** El lector de `sealert -l '*'` conservaba el orden de `sealert` y, con más de
+  200 avisos, se quedaba con los primeros, así que podían perderse los más recientes. Ahora se leen
+  todos los de la salida, se ordenan por `lastSeen` (de más reciente a más antiguo; con el nombre de
+  la zona se distingue la hora de verano de la de invierno según las reglas de `TZ` o
+  `/etc/localtime`, un aviso con fecha ausente o imposible como `2026-99-99 99:99:99` va al final y
+  con fechas iguales se conserva el orden de `sealert`) y se guardan los 200 más recientes; `id` es
+  el índice en la respuesta ordenada y `truncated` sigue indicando que falta algo. El tope de
+  lectura sube de 1 a 4 MiB (unos 2 900 avisos reales) y el analizador recorre la salida línea a
+  línea, sin construir la lista de líneas, y solo guarda los 200 más recientes (también la búsqueda
+  de `fcontext` en líneas continuadas con barra invertida usa memoria constante). El peor análisis,
+  4 MiB de líneas de un carácter, tarda unos 3,8 s, y con 60 s de `sealert` y hasta 10 s de
+  `getsebool` la consulta queda en unos 75 s, dentro del plazo de 90 s de la interfaz; unas
+  pruebas acotan tiempo y memoria. Si la salida aún pasa del tope, solo se ordena lo leído.
+  `Alert Count`, `First Seen` y `Last Seen` son la última línea con ese nombre, así que un campo
+  con un salto de línea (una ruta) no puede falsear el orden. No hay sondeos al arrancar ni nuevo
+  texto de interfaz.
+
 - **Ajustes vuelve a abrirse: es una página de Inicio (#464).** El módulo `settings` está retirado
   (`RETIRED_MODULES`) y su `Panel.qml` ya no se podía abrir desde ningún sitio, ni con la entrada
   «Ajustes» del menú del sistema. Ahora Inicio incorpora ese panel como la página **Ajustes**
