@@ -3191,6 +3191,9 @@ ShellRoot {
         property bool needsAuth: false
         property bool canMutate: true
         property var commonServices: [{id: "ssh", label: "SSH", port: "22/tcp"}]
+        // The real service derives these rows from commonServices; the mock has none unless a check
+        // sets them, so the service rows of the view are only instantiated when a check needs them.
+        property var serviceRules: []
         property string installHint: ""
         property bool canOpenTerminal: false
         property bool loading: false
@@ -3609,7 +3612,13 @@ ShellRoot {
                 const incomingBox = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming");
                 const loadLabel = I18n.t("firewall.load_rules");
                 const unavailableHint = root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint_unavailable"));
-                const noButtonNothingToPress = Boolean(incomingBox && unavailableHint)
+                // The mock has no service rows of its own: give it one so the view instantiates a real
+                // "firewallService_ssh" row, and read its detail (the unreadable-rules text) from it.
+                mockSvc.serviceRules = [{id: "ssh", label: "SSH", port: "22/tcp", allowed: false, editable: true}];
+                const serviceRow = root.findBy(confirmView, item => item.objectName === "firewallService_ssh");
+                const noButtonNothingToPress = Boolean(incomingBox && unavailableHint && serviceRow)
+                    && serviceRow.detail === I18n.t("firewall.authorization_unavailable")
+                    && !serviceRow.detail.includes(loadLabel)
                     && authPrompt.visible && unavailableHint.visible
                     && policyBox.text === I18n.t("firewall.authorization_unavailable")
                     && incomingBox.text === policyBox.text
@@ -3617,7 +3626,9 @@ ShellRoot {
                     && !root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint"));
                 mockSvc.canMutate = true;
                 const pressTextBack = policyBox.text === I18n.t("firewall.authorization_required")
-                    && policyBox.text.includes(loadLabel);
+                    && policyBox.text.includes(loadLabel)
+                    && serviceRow.detail === I18n.t("firewall.authorization_required");
+                mockSvc.serviceRules = [];
                 confirmView.armConfirmation({kind: "zone", zone: "home"});
                 const loadsWhileConfirming = mockSvc.privilegedLoads;
                 loadRules.clicked();

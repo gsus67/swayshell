@@ -15,9 +15,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   hay permiso), los recuadros «Entrada» y «Salida» y las filas de reglas decían «Requiere autorización
   (pulsa Cargar reglas)», pero el botón «Cargar reglas» no sale sin ese permiso, y la tarjeta de ayuda
   solo explicaba que hace falta autorización. Ahora, en ese caso, los recuadros y las filas dicen
-  «Requiere autorización de administrador; desde aquí no se puede cargar» (`firewall.authorization_unavailable`)
-  y la tarjeta explica que no se puede pedir porque no se encontró `pkexec`
-  (`firewall.rules_auth_hint_unavailable`), en español e inglés. Con permiso para cambiar todo sigue igual.
+  «Requiere autorización de administrador; desde aquí no se pueden cargar las reglas» (`firewall.authorization_unavailable`)
+  y la tarjeta explica que no se puede pedir desde aquí, sin repetir el aviso «No se encontró pkexec»
+  que ya sale en la vista (`firewall.rules_auth_hint_unavailable`), en español e inglés. Con permiso para cambiar todo sigue igual.
   La prueba de QML del cortafuegos comprueba ambos textos con y sin permiso para cambiar y que sin él
   ninguno nombra «Cargar reglas».
 

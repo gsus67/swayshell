@@ -9004,19 +9004,19 @@ class SecurityWindowSourceTests(unittest.TestCase):
                                                                       '"is-active", "ufw.service"')),
             (fw, "1509-1542"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
                                 ()),
-            (fw, "1846-1865"): ("for zone in zones:", "raise", ('if error.kind in ("denied", "timeout")',
+            (fw, "1848-1867"): ("for zone in zones:", "raise", ('if error.kind in ("denied", "timeout")',
                                                                   "_SKIP_PERMANENT_READ", "break")),
-            (fw, "1879-1896"): ("def _read_firewalld(", "return result",
+            (fw, "1881-1898"): ("def _read_firewalld(", "return result",
                                 ('"inactive"', "_read_firewalld_cmd(", '"unavailable": "firewall.unavailable"')),
-            (fw, "1905"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
-            (fw, "1949-1950"): ('result = _run_privileged(runner, [bins["pkexec"]',
+            (fw, "1907"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
+            (fw, "1951-1952"): ('result = _run_privileged(runner, [bins["pkexec"]',
                                 "timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)", ("*argv",)),
-            (fw, "2138"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
-            (fw, "2170-2174"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
+            (fw, "2140"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
+            (fw, "2172-2176"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
                                 ()),
-            (fw, "2354"): ('if action == "set-enabled"', None, ()),
-            (fw, "2422"): ('if action == "set-enabled"', None, ()),
-            (fw, "2481"): ('elif action == "set-enabled"', None, ()),
+            (fw, "2356"): ('if action == "set-enabled"', None, ()),
+            (fw, "2424"): ('if action == "set-enabled"', None, ()),
+            (fw, "2483"): ('elif action == "set-enabled"', None, ()),
             (db, "18"): ("GDBUS_PATHS = (", None, ()),
             (db, "24-47"): ("METHODS = {", '"setDefaultZone", "StartUnit", "changeZoneOfInterface"})',
                             ("WRITE_METHODS = ",)),
@@ -9040,7 +9040,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1297-1304"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1300-1307"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "208-212"):("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -9067,7 +9067,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # The ranges that used to be cited for the same code must not come back.
         for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060",
                       "FirewallView.qml:1241-1248", "FirewallView.qml:1245-1252",
-                      "FirewallView.qml:1261-1268"):
+                      "FirewallView.qml:1261-1268", "FirewallView.qml:1297-1304"):
             self.assertNotIn(stale, design)
 
     @staticmethod
