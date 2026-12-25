@@ -375,6 +375,14 @@ ShellRoot {
         self.assertEqual(results["without"]["shown"], ["audio", "battery", "clock", "network"])
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_step_that_is_never_met_ends_the_probe_saying_what_it_waited_for(self):
+        # The probe is cut off after 20 s without progress (about 20 s of test), and the failure says which step
+        # waited and what was missing. Here a deferred call of the bar never ends, so the next step is never met.
+        with self.assertRaises(AssertionError) as caught:
+            self.probe("r => { shownLater.interval = 600000; shownLater.restart(); }, r => {}")
+        self.assertIn("REPLACED_WAITING step 1: deferred calls of the bar", str(caught.exception))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_replaces_that_is_not_a_list_hides_nothing_and_the_bar_keeps_working(self):
         # An external module can declare anything in replaces: the bar must go on deciding.
         for value in ('"audio"', "null", "5", "true", "({length: 1})"):

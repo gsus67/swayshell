@@ -722,24 +722,26 @@ ShellRoot {
             // Un paso que no se cumple no acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
             // «wait» espera por diseño sus vueltas: no es un atasco y no cuenta.
             const [verb, value] = driver.steps[0].split(":");
+            const panel = loader.item;
+            // Si el paso aún no se cumple (el aviso sale solo entonces: uno que se cumple en esta vuelta no espera).
+            const unmet = (verb === "idle" && (panel.busy || panel.outputs.length === 0))
+                || (verb === "confirm" && (!panel.confirming || panel.stale))
+                || (verb === "writes" && driver.writes() < Number(value))
+                || (verb === "outputs" && panel.outputs.length < Number(value))
+                || (verb === "gone" && panel.outputs.length > Number(value))
+                || (verb === "calm" && panel.identifying)
+                || (verb === "layout" && panel.keyboard?.active !== value)
+                || (verb === "serial" && panel.outputs[1]?.serial !== value)
+                || (verb === "lit" && panel.brightness.length === 0);
             if (verb === "wait") {
                 since = Date.now();
                 told = false;
             }
-            else if (!told && Date.now() - since > 5000) {
+            else if (unmet && !told && Date.now() - since > 5000) {
                 told = true;
                 console.info("DISPLAY_WAITING " + driver.steps[0]);
             }
-            const panel = loader.item;
-            if (verb === "idle" && (panel.busy || panel.outputs.length === 0)) return;
-            if (verb === "confirm" && (!panel.confirming || panel.stale)) return;
-            if (verb === "writes" && driver.writes() < Number(value)) return;
-            if (verb === "outputs" && panel.outputs.length < Number(value)) return;
-            if (verb === "gone" && panel.outputs.length > Number(value)) return;
-            if (verb === "calm" && panel.identifying) return;
-            if (verb === "layout" && panel.keyboard?.active !== value) return;
-            if (verb === "serial" && panel.outputs[1]?.serial !== value) return;
-            if (verb === "lit" && panel.brightness.length === 0) return;
+            if (unmet) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
             driver.waited = 0;
             if (verb === "ready") {
@@ -1195,6 +1197,32 @@ def display_progress(root, sway):
 WORKERS = min(8, os.cpu_count() or 1)
 
 
+class DisplayProgressTests(unittest.TestCase):
+    def test_each_thing_a_case_does_changes_its_progress(self):
+        # Si una fuente dejase de contar, un caso que avanza pero despacio se cortaría como si estuviese parado.
+        sway = Mock(requests=[])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seen = display_progress(root, sway)
+            first = seen()
+            self.assertEqual(seen(), first)  # sin novedad no cambia
+            values = [first]
+            for name in ("activity.log", "reads.log", "writes.log", "brightness-io.log"):
+                with (root / name).open("a", encoding="utf-8") as log:
+                    log.write("x\n")
+                values.append(seen())
+                with (root / name).open("a", encoding="utf-8") as log:
+                    log.write("x\n")
+                values.append(seen())
+            # La marca del arranque, la de un paso con nombre y la de un paso con número.
+            for name in ("step-begin", "step-ready", "step-1"):
+                (root / name).touch()
+                values.append(seen())
+            sway.requests.append(("conexión", ["output"]))
+            values.append(seen())
+        self.assertEqual(len(set(values)), len(values), values)
+
+
 class FakeCliHangTests(unittest.TestCase):
     def test_a_hanging_command_does_not_end_by_itself(self):
         # Con un plazo fijo, una máquina cargada lo acababa antes de que la prueba cerrase el panel
@@ -1369,7 +1397,8 @@ class PanelRestoreTests(unittest.TestCase):
                 self.assertIn("DISPLAY_DONE", output)
                 failed = False
             except subprocess.TimeoutExpired as error:
-                self.fail(log.read_text() + error.stdout[-2500:])
+                # Las dos salidas: DISPLAY_WAITING dice qué paso esperaba y sale por la que use Quickshell.
+                self.fail(log.read_text() + error.stdout[-2500:] + error.stderr[-2500:])
             finally:
                 self.settle(root, sway, failed)
             self.reads = len(reads.read_text().splitlines())
@@ -1381,6 +1410,13 @@ class PanelRestoreTests(unittest.TestCase):
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests
             return [json.loads(line) for line in log.read_text().splitlines()], output
+
+    def test_a_step_that_is_never_met_ends_the_case_saying_which_one_waited(self):
+        # El caso no vence por tiempo en un paso: se corta al pasar 20 s sin avanzar (unos 20 s de prueba), y el
+        # fallo dice qué paso esperaba. Aquí «confirm» no se cumple nunca: no hay ningún cambio por confirmar.
+        with self.assertRaises(AssertionError) as caught:
+            self.run_panel([], ["idle", "confirm"])
+        self.assertIn("DISPLAY_WAITING confirm", str(caught.exception))
 
     def test_reads_once_on_open_when_sway_announces_nothing(self):
         # La respuesta a la suscripción llega por el mismo socket, pero no es un evento.
