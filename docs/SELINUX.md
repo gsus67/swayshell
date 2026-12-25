@@ -136,9 +136,9 @@ permanente con `selinux.boolean_session_only`, así que no llega a `set-boolean`
 terminal: guardados, el arranque siguiente quedaría sin poder cargar política (ni cambiar
 booleanos o el modo) o sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco
 ofrece como reversión de un cambio permanente el regreso a uno de esos valores, ni ninguna
-reversión tras activar `secure_mode_policyload` (bloquea los booleanos hasta reiniciar);
-`set-boolean` marca esos casos con `canRevert: false` y la página de booleanos no ofrece
-«Revertir».
+reversión tras activar `secure_mode_policyload` (bloquea los booleanos y no se puede
+desactivar sin reiniciar); `set-boolean` marca esos casos con `canRevert: false` y la página
+de booleanos no ofrece «Revertir».
 
 Acciones del puente (`selinux_cli.py`), con lista blanca estricta de acción y número de
 argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux.root_unsupported`):
@@ -162,8 +162,8 @@ propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey
 arriba) y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` (y en
 `apply-alert-fix`, que pasa por él) cuando la reversión no se puede ofrecer (la vuelta al
 valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
-`secure_mode_policyload` bloquea los booleanos hasta reiniciar). Solo la página de
-booleanos lo lee: entonces descarta `previousValue` y no muestra «Revertir». La página de
+`secure_mode_policyload` bloquea los booleanos y no se puede desactivar sin reiniciar). Solo la
+página de booleanos lo lee: entonces descarta `previousValue` y no muestra «Revertir». La página de
 avisos no lee `canRevert`: omite «Revertir» porque `preview-apply-alert-fix` ya devuelve
 `revert: null` según `can_revert_boolean`. En los demás cambios «Revertir» se ofrece con
 `previousValue`.
@@ -214,7 +214,7 @@ Tres detalles de ejecución:
   puente (la interfaz lo mata al vencer su plazo, que es más largo, o se cierra el shell),
   nadie pide la parada y solo queda `RuntimeMaxSec` como tope de la unidad; además el cliente
   `systemd-run` envuelto no se ata al puente (lleva el entorno propio, sin `die_with_parent`,
-  `lib/swayshell/selinux.py:262-265`) y sobrevive a su muerte. Si la parada falla, la unidad y
+  `lib/swayshell/selinux.py:269-272`) y sobrevive a su muerte. Si la parada falla, la unidad y
   el motivo quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
   la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
   pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
@@ -310,10 +310,11 @@ prueba por separado.
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
   `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), la de los
-  dominios permisivos (`selinux.permissive_read_failed`), las de las alertas y el modo
+  dominios permisivos (`selinux.permissive_read_failed`), la de los cambios guardados de
+  los booleanos (`selinux.boolean_local_read_failed`), las de las alertas y el modo
   (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
-  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 36 del `ERROR_KEYS` del
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 37 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
   lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
@@ -379,8 +380,14 @@ filas.
   solo «Confirmar» ejecuta el mismo cambio con `--terminal`, y únicamente si la vista
   previa coincide con el cambio.
 - No se infiere si un valor es persistente: la lista solo sabe el valor en ejecución, y una
-  nota lo dice. No hay filtro «Modificados» ni `semanage` en esta etapa, y no hay un
-  catálogo de descripciones (la etiqueta es el nombre técnico).
+  nota lo dice. El filtro «Cambios guardados», las marcas «Cambio guardado»/«Sin cambio
+  guardado» y la lectura con `semanage` se describen en «Cambios guardados de los booleanos
+  (`list-local-booleans`)».
+  Cada booleano conocido muestra una descripción en lenguaje claro
+  (`selinux.booldesc_<nombre>`, lista cerrada en `SelinuxBooleans.js` con los mismos
+  nombres en `i18n/es.json` e `i18n/en.json`) y su nombre técnico como detalle; uno sin
+  descripción muestra solo el nombre técnico. El buscador mira ambos textos, sin
+  distinguir mayúsculas ni acentos.
 - Teclado y accesibilidad: cada interruptor es una fila enfocable con el nombre del
   booleano; la confirmación recibe el foco al abrirse y Esc la cancela antes de cerrar la
   ventana. El marco de la ventana no pasa de 760 px (ni del 85 % de la altura) y el
@@ -546,14 +553,15 @@ elude a Polkit.
 | `list-local-ports` | `semanage port -l -C` (lectura privilegiada explícita) |
 | `list-policy-ports` | `semanage port -l` (lectura privilegiada explícita) |
 | `list-permissive` | `semanage permissive -l` (lectura privilegiada explícita) |
+| `list-local-booleans` | `semanage boolean -l -C` (lectura privilegiada explícita) |
 
 `REGEX` es el patrón con cada `.` escapado como `\.` (`fcontext_regex` en
 `lib/swayshell/selinux.py`); el resto, incluido el sufijo `(/.*)?`, va tal cual.
 
 Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
 `preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`,
-`preview-list-policy-ports`, `preview-list-permissive`) no ejecutan nada con
-privilegios y devuelven `command` (los pasos, uno por línea, con `shlex.join`),
+`preview-list-policy-ports`, `preview-list-permissive`, `preview-list-local-booleans`) no
+ejecutan nada con privilegios y devuelven `command` (los pasos, uno por línea, con `shlex.join`),
 `commands`, y los datos para revertir (`revert`, `revertCommands`). La orden de la
 vista previa es exactamente la que se ejecuta. El resultado de un cambio trae la
 misma forma más la clave de resultado: `selinux.context_applied`,
@@ -764,7 +772,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 36 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 37 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -1023,6 +1031,47 @@ interfaz no añade ni quita nunca un dominio permisivo.
   propios.
 - No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py` y las
   pruebas QML de `tests/unit/test_security_window.py` (traducción de claves, lista y vista previa).
+
+### Cambios guardados de los booleanos (`list-local-booleans`)
+
+`semanage boolean -l -C` lee el almacén de la política, que solo puede leer root, así que usa
+el mismo patrón explícito que los dominios permisivos: `preview-list-local-booleans` muestra la
+orden exacta, el usuario la confirma en la página «Booleanos» (la tarjeta se abre con el botón
+«Cargar personalizaciones completas (Polkit)» o con el filtro «Cambios guardados» si aún no se
+leyó; en ambos casos hace falta pulsar «Confirmar») y solo entonces se ejecuta
+`pkexec semanage boolean -l -C` con Polkit. Nada lo lee al abrir ni por sondeo, y la interfaz
+no cambia ningún booleano con esta lectura.
+
+- El resultado es la lista ordenada de nombres (`names`) de los booleanos con una personalización
+  guardada en el almacén de la política (`setsebool -P` o `semanage boolean -m`; también sale
+  la guardada con el mismo valor que el de serie). Hasta 2048; más es
+  `selinux.output_too_large`. Un nombre que no cumple el formato de un booleano hace fallar toda
+  la lectura (`selinux.boolean_local_read_failed`).
+- `semanage boolean -l -C` solo lista los cambios guardados en el almacén de la política (los hechos
+  con `-P`, «Permanente»). Un cambio temporal («Hasta reiniciar», `setsebool` sin `-P`) no aparece:
+  por eso las marcas se llaman «Cambio guardado» y «Sin cambio guardado» (nunca «Por defecto») y la
+  nota, la confirmación y el mensaje de lista vacía dicen que los cambios temporales no se incluyen.
+- Tras la lectura, cada fila añade junto al nombre técnico «Cambio guardado» o «Sin cambio
+  guardado», el filtro «Cambios guardados» muestra solo los de la lista y una nota dice cuántos hay;
+  la nota y la píldora cuentan los mismos: los nombres de la lectura que están en la lista. Antes de
+  la lectura el filtro no afirma nada: ni «0» ni una lista vacía, solo que no se ha consultado. Una
+  lista vacía y correcta dice que ninguno tiene un cambio guardado (`selinux.booleans_local_none`).
+- Mientras la tarjeta de confirmación de la lectura está abierta no se puede armar un cambio de
+  booleano (`canChange`, `arm()`): habría dos tarjetas a la vez.
+- Una lectura que falla, se interrumpe o cuya salida no se entiende es
+  `selinux.boolean_local_read_failed` y nunca se muestra como «ninguno». La interfaz
+  (`localBooleansReadFailureKey`) deja pasar tal cual `selinux.root_unsupported`,
+  `selinux.privilege_unavailable`, `selinux.timeout` y `selinux.output_too_large`; cualquier otra
+  clave se muestra como `selinux.boolean_local_read_failed`. Lo mismo vale para la vista previa.
+- Las marcas se descartan al volver a cargar los booleanos, al refrescar el resumen y al cerrar la
+  ventana (`forgetLocalBooleans`), y la tarjeta de confirmación se cancela al salir de la página,
+  con Esc o si cambia el estado. Una lectura descartada no se mata: el servicio sigue ocupado hasta
+  que su proceso termina.
+- Un solo aviso de Polkit a la vez: esta lectura espera mientras un cambio, una acción, la terminal
+  o la lectura de dominios permisivos tienen el suyo, y todos ellos esperan mientras esta lo tiene
+  (`localBooleansLoading`, `localBooleansRunning`, incluidos en `permissiveBusy` de la ventana).
+- Plazo de 75 s en el puente y 105 s en la interfaz (`localBooleansTimeoutMs`); la vista previa, 30 s.
+- No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_local_booleans.py`.
 
 ### Plazos de la interfaz
 

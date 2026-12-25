@@ -133,6 +133,8 @@ FocusScope {
             alertsView.cancelConfirmation();
         else if (controller.page === "firewall" && firewallView.confirming)
             firewallView.cancelConfirmation();
+        else if (controller.page === "booleans" && booleansView.localReadConfirming)
+            booleansView.cancelLocalRead();
         else if (controller.page === "booleans" && booleansView.confirming)
             booleansView.cancelConfirmation();
         else if (controller.page === "contexts" && contextsView.confirming)
@@ -179,8 +181,10 @@ FocusScope {
                 alertsView.cancelConfirmation();
             if (rootItem.controller.page !== "firewall")
                 firewallView.cancelConfirmation();
-            if (rootItem.controller.page !== "booleans")
+            if (rootItem.controller.page !== "booleans") {
                 booleansView.cancelConfirmation();
+                booleansView.cancelLocalRead();
+            }
             if (rootItem.controller.page !== "contexts")
                 contextsView.cancelConfirmation();
         }
@@ -459,7 +463,8 @@ FocusScope {
                     : firewallView.implicitHeight
 
                 // The card grows when its preview arrives: its buttons must stay in view.
-                onHeightChanged: if (booleansView.confirming || contextsView.confirming || alertsView.confirming
+                onHeightChanged: if (booleansView.confirming || booleansView.localReadConfirming
+                        || contextsView.confirming || alertsView.confirming
                         || selinuxView.confirming || selinuxView.readConfirming) rootItem.revealFocused()
 
                 SelinuxSummaryView {
@@ -528,9 +533,16 @@ FocusScope {
                     permissiveBusy: rootItem.controller.permissiveBusy
                     windowWorking: rootItem.controller.otherServicesWorking
                     // The card opens at the top; whatever ends it, the page goes back to where it was
-                    // (once the view has laid the page out without the card).
+                    // (once the view has laid the page out without the card). The card of the read of
+                    // the booleans with a saved change has the same contract.
                     onConfirmingChanged: {
                         if (confirming) {
+                            rootItem.scrollBeforeConfirmation = scroller.contentY;
+                            scroller.contentY = 0;
+                        }
+                    }
+                    onLocalReadConfirmingChanged: {
+                        if (localReadConfirming) {
                             rootItem.scrollBeforeConfirmation = scroller.contentY;
                             scroller.contentY = 0;
                         }
