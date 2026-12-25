@@ -204,6 +204,15 @@ class InstallerProtocolTests(unittest.TestCase):
                          [{"id": "gvfs thunar", "name": "Thunar + GVfs", "reason": "install.optional_thunar"}])
         self.assertEqual(catalog["required"], [])
 
+    def test_catalog_does_not_offer_retired_modules(self):
+        # A retired module (about) keeps its folder; if the window offered it and it were ticked,
+        # `swayshellctl enable` would reject the whole list (#469).
+        from swayshell.config import RETIRED_MODULES
+        ids = [item["id"] for item in HELPER["build_catalog"](self.directory)["modules"]]
+        self.assertTrue(ids)
+        self.assertEqual(set(ids) & RETIRED_MODULES, set())
+        self.assertNotIn("about", ids)
+
     def test_catalog_drops_the_alpha_of_a_theme_base_and_keeps_its_rgb(self):
         # A theme base may be #RRGGBB or #AARRGGBB (docs/TEMAS.md); the window needs #RRGGBB, so the
         # alpha is dropped, not read as part of the colour (#e6000000 must not come out red).
