@@ -13,8 +13,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   sigue existiendo, así que el catálogo del instalador lo listaba como módulo opcional; si el usuario
   lo marcaba, `swayshellctl enable` rechazaba la lista entera y no se activaba ninguno. Ahora el
   catálogo descarta los módulos de `RETIRED_MODULES` (la misma lista que usan el manifiesto y la
-  configuración), de modo que no se puede marcar un módulo que no se puede activar. Prueba nueva:
-  `build_catalog` no devuelve ningún identificador retirado.
+  configuración), de modo que no se puede marcar un módulo que no se puede activar. El filtro cubre
+  todos los módulos retirados (también `settings`), y `ESSENTIAL_MODULES` queda solo con
+  `workspaces`. Con una configuración heredada con `modules.about.enabled=true`, desmarcarlo en el
+  instalador hacía fallar `swayshellctl disable` y quedaban sin desactivar los demás módulos. Prueba
+  nueva: `build_catalog` no devuelve ningún identificador retirado.
 
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor

@@ -31,7 +31,8 @@ QML = ROOT / "shell/installer/installer.qml"
 LOG_LIMIT = 1 << 20
 STEPS = ("assistant", "dependencies", "optional", "files", "service")
 # Modules the shell cannot be used without; they are not offered as optional.
-ESSENTIAL_MODULES = ("settings", "workspaces")
+# Retired modules (RETIRED_MODULES, e.g. settings) are filtered separately.
+ESSENTIAL_MODULES = ("workspaces",)
 DEMO_OPTIONAL = (
     "btop|btop|install.optional_btop",
     "mousepad|mousepad:Mousepad|install.optional_mousepad",
