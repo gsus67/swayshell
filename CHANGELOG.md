@@ -13,10 +13,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `1-65535` (o `2-65535`, `1:65535` en `ufw`) abría miles de puertos de un protocolo con la
   confirmación de un puerto cualquiera. Ahora la vista de Cortafuegos lo trata como los demás
   peligros: la pregunta termina con un aviso «PELIGRO» que dice cuántos puertos abre y que cualquier
-  servicio que escuche en ellos quedará accesible desde la red (`firewall.warn_wide_port_range`) y `Confirmar` no funciona hasta marcar «Entiendo el
-  riesgo y quiero continuar». Vale para `firewalld` y `ufw`, en ejecución y permanente; un rango de
-  1024 puertos o menos y un puerto suelto siguen como antes. Límite: la orden admite un solo rango y
-  nada impide abrir varios rangos de ≤1024 puertos en órdenes sucesivas, cada una confirmada.
+  servicio que escuche en ellos quedará accesible desde la red (`firewall.warn_wide_port_range`), y
+  `Confirmar` no funciona hasta marcar «Entiendo el riesgo y quiero continuar». Vale para
+  `firewalld` y `ufw`, en ejecución y permanente; un rango de 1024 puertos o menos y un puerto
+  suelto siguen como antes. Límite: la orden admite un solo rango y nada impide abrir varios
+  rangos de ≤1024 puertos en órdenes sucesivas, cada una confirmada.
 
 - **El cortafuegos ya no ofrece ni acepta lo que lo apaga (#467).** La política de entrada «Permitir»
   de `ufw` y la zona `trusted` o cualquier zona con destino `ACCEPT` de firewalld dejan el equipo

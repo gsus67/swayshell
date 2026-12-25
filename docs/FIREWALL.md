@@ -197,7 +197,8 @@ Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no
 de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona
 que lo cierra todo (`drop`, `block`, destino `DROP` o `REJECT`). También la pide abrir un rango
 de más de 1024 puertos (`1-65535`, `1-1025`, `8000-9100`…): el aviso dice cuántos puertos abre
-y que cualquier servicio que escuche en ellos quedará accesible desde la red (#471); un puerto suelto o un rango de 1024 o menos no. El límite es `widePortRangeLimit` de
+y que cualquier servicio que escuche en ellos quedará accesible desde la red (#471); un puerto
+suelto o un rango de 1024 o menos no. El límite es `widePortRangeLimit` de
 `shell/core/FirewallView.qml`. Vale para `firewalld` y `ufw`, en ejecución y permanente; la orden
 admite un solo rango, pero nada impide abrir varios rangos pequeños en órdenes sucesivas (cada una
 se confirma). Esa confirmación:

@@ -462,8 +462,11 @@ Item {
     }
 
     function submitPort(): void {
-        if (rulesEditable && portValid)
-            armConfirmation({kind: "port", port: portText, protocol: protocol, label: portText + "/" + protocol});
+        if (!rulesEditable || !portValid)
+            return;
+        // The port is trimmed once: the action, its preview and its label all carry the same text.
+        const port = portText.trim();
+        armConfirmation({kind: "port", port: port, protocol: protocol, label: port + "/" + protocol});
     }
 
     Connections {

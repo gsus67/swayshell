@@ -8018,6 +8018,9 @@ ShellRoot {
             seen.push("submit=" + view.riskKey + "," + view.confirming + "," + ack().visible + ","
                 + view.canConfirmPending + "," + view.confirmationText.endsWith(
                     I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp", count: 65535})));
+            // The action and the question carry the port without the spaces typed around it.
+            seen.push("submitTrim=" + view.pendingConfirmation.port + "," + view.pendingConfirmation.label + ","
+                + view.confirmationText.startsWith(I18n.t("firewall.confirm_open", {rule: "1-65535/tcp"})));
         },
         // Without the mark nothing runs, even if Confirm is asked for directly.
         () => {
@@ -8068,7 +8071,8 @@ ShellRoot {
      "wideFrom2=port:wide:2-65535/tcp,true,false | wide1025=port:wide:1-1025/tcp,true,false | "
      "wideSpaces=port:wide:100-5000/udp,true,false | limit=,false,true | limitHigh=,false,true | "
      "mid=,false,true | one=,false,true | wideText=true | wideSpacesText=true | "
-     "submit=port:wide:1-65535/tcp,true,true,false,true | noMark=0,true | marked=true,true | "
+     "submit=port:wide:1-65535/tcp,true,true,false,true | "
+     "submitTrim=1-65535,1-65535/tcp,true | noMark=0,true | marked=true,true | "
      "added=1-65535/tcp,false")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
@@ -9489,7 +9493,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1413-1420"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1416-1423"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "215-219"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
