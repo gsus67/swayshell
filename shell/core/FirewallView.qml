@@ -54,16 +54,20 @@ Item {
     property var pendingConfirmation: null
 
     readonly property bool confirming: pendingConfirmation !== null
-    // Blocking all outgoing traffic (ufw), removing the way in through ssh, and moving a zone or an interface to a
-    // zone that drops everything (drop, block or a DROP/REJECT target) name the danger in the confirmation and
-    // need an explicit acknowledgement before Confirm works. The key leaves out the duration, so changing it does
+    // Blocking all outgoing traffic (ufw), removing the way in through ssh, opening a range of more than
+    // widePortRangeLimit ports (#471: 1-65535 opens almost all the incoming traffic of a protocol), and moving a
+    // zone or an interface to a zone that drops everything (drop, block or a DROP/REJECT target) name the danger in
+    // the confirmation and need an explicit acknowledgement before Confirm works. The key leaves out the duration, so changing it does
     // not undo the acknowledgement; another target does. What leaves a network without incoming filtering (the
     // policy "allow" for incoming traffic, the "trusted" zone or a zone with the ACCEPT target) is never offered
     // nor armed (opensEverything, #467).
+    readonly property int widePortRangeLimit: 1024
     readonly property string riskKey: {
         const action = pendingConfirmation;
         if (!action)
             return "";
+        if (opensWidePortRange(action))
+            return "port:wide:" + String(action.port).trim() + "/" + action.protocol;
         if (action.kind === "policy" && action.direction === "outgoing"
                 && (action.policy === "deny" || action.policy === "reject"))
             return "policy:outgoing:block";
@@ -89,6 +93,8 @@ Item {
             return "";
         if (action.kind === "policy")
             return I18n.t("firewall.warn_block_outgoing");
+        if (action.kind === "port")
+            return I18n.t("firewall.warn_wide_port_range", {rule: Theme.plainText(action.label || "", 40)});
         if (riskKey === "remove:ssh")
             return I18n.t("firewall.warn_remove_ssh");
         if (action.kind === "interface")
@@ -220,7 +226,9 @@ Item {
         }
         if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
             return withWarning(I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label}));
-        if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
+        if (pendingConfirmation.kind === "port")
+            return withWarning(I18n.t("firewall.confirm_open", {rule: pendingConfirmation.label}));
+        if (["service", "toggle"].includes(pendingConfirmation.kind))
             return I18n.t("firewall.confirm_open", {rule: pendingConfirmation.label});
         if (pendingConfirmation.kind === "policy") {
             const directionLabel = pendingConfirmation.direction === "outgoing"
@@ -291,6 +299,20 @@ Item {
         event.accepted = confirming;
         if (event.accepted && !event.isAutoRepeat)
             cancelConfirmation();
+    }
+
+    // Whether the port or range of a new rule holds more than widePortRangeLimit ports (a range such as 1-65535
+    // opens almost all the incoming traffic of the protocol). The ends are those the backend validates (1-65535,
+    // "-" or ":"); a text that is not a valid range is never armed, so it counts as wide here (fail closed).
+    function opensWidePortRange(action: var): bool {
+        if (!action || action.kind !== "port")
+            return false;
+        const match = /^([0-9]+)(?:[-:]([0-9]+))?$/.exec(String(action.port).trim());
+        if (!match)
+            return true;
+        if (match[2] === undefined)
+            return false;
+        return Number(match[2]) - Number(match[1]) + 1 > widePortRangeLimit;
     }
 
     // Whether a change would leave a network without incoming filtering: the policy "allow" for incoming traffic
