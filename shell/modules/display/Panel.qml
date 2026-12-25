@@ -1118,12 +1118,15 @@ Item {
             }
             // Escenas. Mientras la orden estaba en marcha se pudo escribir otro nombre: el campo se vacía
             // solo si sigue con el nombre guardado, y la pregunta de sustituir solo se hace por el nombre
-            // que sigue escrito. Si el nombre ya existía, la lista que se tenía estaba desfasada: se relee.
+            // que sigue escrito. Si la orden falla, la lista que se tenía pudo quedar desfasada: se relee.
             if (asks)
                 panel.sceneAsk = {kind: "replace", name: command[1]};
             if (ok && command[0] === "scene-save" && panel.sceneFieldIs(command[1]))
                 panel.sceneName = "";
-            if (exists || (ok && ["scene-save", "scene-delete"].includes(command[0])))
+            // También si falla cualquier orden de escenas (no existe, falta un monitor, el archivo cambió o no
+            // se lee): lo que se tenía en la lista ya no es lo que hay, y el error mostrado no se toca.
+            const sceneCommand = String(command[0]).startsWith("scene-");
+            if (sceneCommand && (!ok || ["scene-save", "scene-delete"].includes(command[0])))
                 panel.readScenes();
             // Reversión o reintento logrado: la pantalla ya está en lo confirmado y puede
             // hacerse el guardado que esperaba.

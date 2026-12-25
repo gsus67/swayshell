@@ -781,9 +781,28 @@ class ScenePanelTests(unittest.TestCase):
         self.assertIn('if (asks)\n                panel.sceneAsk = {kind: "replace", name: command[1]};', body)
         # Con la pregunta, ese rechazo no es un error que mostrar, y la lista desfasada se relee.
         self.assertIn('panel.writeError = asks ? "" : panel.errorKey(result.error ?? "");', body)
-        self.assertIn("if (exists || (ok && [", body)
+        self.assertIn('if (sceneCommand && (!ok || ["scene-save", "scene-delete"].includes(command[0])))', body)
         # Confirmada la pregunta se repite pidiendo sustituir.
         self.assertIn('["scene-save", asked.name, "replace"]', self.function("confirmScene"))
+
+    def test_a_failed_scene_command_rereads_the_list_and_keeps_its_error(self):
+        # Otro proceso borró o cambió el archivo: scene-delete/scene-apply fallan con scene_unknown,
+        # scene_missing o scenes_file y la fila vieja no puede quedarse; el error mostrado no se borra.
+        body = self.writer()
+        self.assertIn('const sceneCommand = String(command[0]).startsWith("scene-");', body)
+        condition = 'if (sceneCommand && (!ok || ["scene-save", "scene-delete"].includes(command[0])))'
+        self.assertEqual(body.count("panel.readScenes();"), 1)
+        reread = body.index(condition)
+        self.assertEqual(body[reread:].split("\n")[1].strip(), "panel.readScenes();")
+        # La relectura no toca writeError: ni la función ni el lector lo escriben.
+        self.assertNotIn("writeError", self.function("readScenes"))
+        self.assertNotIn("writeError", self.reader())
+        # Va tras el catch: se relee tanto si no hay JSON como si el CLI trae la clave del fallo.
+        self.assertLess(body.index("} catch (failure) {"), reread)
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("display.error_scene_unknown", "display.error_scene_missing", "display.error_scenes_file"):
+                self.assertIn(key, messages, language)
 
     def test_the_name_field_is_only_cleared_if_it_still_holds_the_saved_name(self):
         body = self.writer()
