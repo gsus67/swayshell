@@ -462,7 +462,7 @@ def validate_filtering_zone(zone, target, rejects_rest=False):
     one (it could not be read or is something else) is refused too.
     """
     zone = validate_not_open_zone(zone)
-    value =target.strip().upper() if isinstance(target, str) else ""
+    value = target.strip().upper() if isinstance(target, str) else ""
     if value == "ACCEPT":
         if rejects_rest is not True:
             raise FirewallError("firewall.zone_open_refused")
