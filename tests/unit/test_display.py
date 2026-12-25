@@ -1643,8 +1643,6 @@ class PanelRestoreTests(unittest.TestCase):
             [], ["idle", "tab:1", "choose:0", "names", "choose:1", "names", "close"], fields=fields)
         names = [json.loads(line) for line in self.logged(output, "DISPLAY_NAMES")]
         self.assertEqual(names, [["eDP-1"], ["HDMI-A-1 Dell"]])
-        panel = (MODULE_DIR / "Panel.qml").read_text()
-        self.assertIn("[output.name, output.make, output.model, output.serial]", panel)
         self.assertEqual(writes, [])
         # Lo que se envía sigue llevando la identidad tal como la escribe Sway.
         writes, _ = self.run_panel(

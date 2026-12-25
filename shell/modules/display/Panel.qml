@@ -2064,10 +2064,11 @@ Item {
                     objectName: "displayOutputName"
                     width: parent.width
                     visible: entry.listed
-                    text: panel.deviceName(entry.modelData)
+                    readonly property string device: panel.deviceName(entry.modelData)
+                    text: device
                         ? I18n.t("display.output_name", {
                             name: entry.modelData.name,
-                            device: panel.deviceName(entry.modelData)
+                            device: device
                         })
                         : entry.modelData.name
                     textFormat: Text.PlainText
