@@ -696,6 +696,14 @@ ShellRoot {
         property double since: Date.now()
         property bool told: false
 
+        // Toda espera de un paso que aún no se cumple pasa por aquí: el aviso sale una vez, pasados 5 s, y dice cuál.
+        function waiting(): void {
+            if (!told && Date.now() - since > 5000) {
+                told = true;
+                console.info("DISPLAY_WAITING " + driver.steps[0]);
+            }
+        }
+
         // Sin esto, un paso que lanza se repite hasta el límite del caso.
         function fail(reason: string): void {
             console.info("DISPLAY_FAILED " + driver.steps[0] + ": " + reason);
@@ -732,15 +740,14 @@ ShellRoot {
                 || (verb === "calm" && panel.identifying)
                 || (verb === "layout" && panel.keyboard?.active !== value)
                 || (verb === "serial" && panel.outputs[1]?.serial !== value)
-                || (verb === "lit" && panel.brightness.length === 0);
+                || (verb === "lit" && panel.brightness.length === 0)
+                // La segunda pantalla aún anuncia más modos que esos.
+                || (verb === "modes" && panel.outputs[1]?.modes.length > Number(value));
             if (verb === "wait") {
                 since = Date.now();
                 told = false;
             }
-            else if (unmet && !told && Date.now() - since > 5000) {
-                told = true;
-                console.info("DISPLAY_WAITING " + driver.steps[0]);
-            }
+            else if (unmet) waiting();
             if (unmet) return;
             if (verb === "wait" && ++driver.waited < Number(value)) return;
             driver.waited = 0;
@@ -795,7 +802,10 @@ ShellRoot {
                 if (/^display(Scale|Mode|Resolution|Angle|Vrr|Power)/.test(name)) panel.tab = 1;
                 else if (name !== "displayConfirm") panel.tab = 0;
                 const control = findAll(panel, name)[0];
-                if (!control) return;
+                if (!control) {
+                    waiting();
+                    return;
+                }
                 control.forceActiveFocus(Qt.TabFocusReason);
                 if (verb === "press" && name === "displayCanvas") panel.moveTo(output, 3840, 0);
                 else if (verb === "press") control.clicked();
@@ -887,11 +897,10 @@ ShellRoot {
             else if (verb === "places")
                 console.info("DISPLAY_PLACES " + panel.outputs.map(output => output.name + ":" + output.x + "," + output.y).join(" "));
             else if (verb === "next") panel.apply(["layout-next"]);
-            // La segunda pantalla ya anuncia como mucho esos modos.
-            else if (verb === "modes" && panel.outputs[1]?.modes.length > Number(value)) return;
-            // «lit» espera a la lectura del brillo; «bright» dice cómo se ve su control en la pestaña de
+            // «modes:N» espera (arriba) a que la segunda pantalla anuncie como mucho N modos, y «lit» a la
+            // lectura del brillo; ninguno hace nada más. «bright» dice cómo se ve su control en la pestaña de
             // ajustes del monitor elegido; «slide:N» lo mueve a N y lo suelta.
-            else if (verb === "lit") {}
+            else if (verb === "modes" || verb === "lit") {}
             else if (verb === "bright") {
                 const slider = find(panel, "displayBrightness");
                 console.info("DISPLAY_BRIGHT " + (slider ? slider.enabled + " " + slider.value : "none") + " | "
@@ -1421,6 +1430,18 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertIn("DISPLAY_WAITING confirm", str(caught.exception))
         # Se corta por no avanzar, no por agotar el techo del caso (120 s).
         self.assertLess(elapsed, 60)
+
+    def test_modes_that_are_never_met_ends_the_case_saying_which_one_waited(self):
+        # «modes:0» no se cumple nunca (la segunda pantalla anuncia modos): también este paso avisa de que espera.
+        with self.assertRaises(AssertionError) as caught:
+            self.run_panel([], ["idle", "modes:0"])
+        self.assertIn("DISPLAY_WAITING modes:0", str(caught.exception))
+
+    def test_a_control_that_never_shows_ends_the_case_saying_which_one_waited(self):
+        # «press» sin el control a la vista tampoco avanza: el aviso dice qué paso espera.
+        with self.assertRaises(AssertionError) as caught:
+            self.run_panel([], ["idle", "press:displayNoExiste/0"])
+        self.assertIn("DISPLAY_WAITING press:displayNoExiste/0", str(caught.exception))
 
     def test_reads_once_on_open_when_sway_announces_nothing(self):
         # La respuesta a la suscripción llega por el mismo socket, pero no es un evento.
