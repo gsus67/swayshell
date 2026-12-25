@@ -718,9 +718,12 @@ ShellRoot {
                 return;
             }
             // Un paso que no se cumple no acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
-            if (++stalled === 250)
-                console.info("DISPLAY_WAITING " + driver.steps[0]);
+            // «wait» espera por diseño sus vueltas: no es un atasco y no cuenta.
             const [verb, value] = driver.steps[0].split(":");
+            if (verb === "wait")
+                stalled = 0;
+            else if (++stalled === 250)
+                console.info("DISPLAY_WAITING " + driver.steps[0]);
             const panel = loader.item;
             if (verb === "idle" && (panel.busy || panel.outputs.length === 0)) return;
             if (verb === "confirm" && (!panel.confirming || panel.stale)) return;
@@ -1258,14 +1261,17 @@ class PanelRestoreTests(unittest.TestCase):
             try:
                 # La restauración se lanza separada: puede acabar después que el shell, también si
                 # la prueba falla. Sin ninguna viva, lo escrito ya es todo: no se espera más. Se espera
-                # mientras alguna avance (cada una anota su arranque y su escritura), no un tiempo fijo.
+                # mientras alguna avance (cada una anota su arranque y su escritura), no un tiempo fijo,
+                # con un techo total de seis veces el plazo como el de `run_in_group`.
                 progress = display_progress(root, sway)
                 last = progress()
-                deadline = time.monotonic() + 15
+                started = time.monotonic()
+                deadline = started + 15
+                ceiling = started + 6 * 15
                 while cli_running(root):
                     if (seen := progress()) != last:
                         last, deadline = seen, time.monotonic() + 15
-                    if time.monotonic() > deadline:
+                    if time.monotonic() > min(deadline, ceiling):
                         raise AssertionError("Un display_cli.py separado sigue vivo")
                     time.sleep(0.02)
             finally:

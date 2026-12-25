@@ -241,9 +241,18 @@ ShellRoot {
         repeat: true
         property int step: 0
         property var results: ({})
+        // Vueltas del paso en curso sin cumplirse: solo sirve para dejar dicho, una vez y antes de que venza
+        // el plazo de fuera, qué paso espera y qué módulos siguen cargando.
+        property int stalled: 0
         onTriggered: {
-            if (!root.settled())
+            if (!root.settled()) {
+                if (++stalled === 60)
+                    console.log("REPLACED_WAITING paso " + step + ": cargando "
+                                + root.hosts().filter(host => host.loading).map(host => host.entry.id).join(",")
+                                + (shownLater.running || replacedLater.running ? " (llamadas diferidas de la barra)" : ""));
                 return;
+            }
+            stalled = 0;
             const steps = [%STEPS%];
             steps[step](results);
             step++;
