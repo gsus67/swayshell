@@ -19,6 +19,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instalador hacía fallar `swayshellctl disable` y quedaban sin desactivar los demás módulos. Prueba
   nueva: `build_catalog` no devuelve ningún identificador retirado.
 
+- **El tamaño del texto escala también los tamaños fijos de la barra (#461).** Con `textScale` a
+  150 %, la altura y la letra de la barra crecían, pero con `bar.look: "swayshell"` los huecos y los
+  iconos de los controles, el hueco y la marca de los espacios de trabajo y el relleno de la barra
+  (19, 27, 16, 13, 21, 10 y 8 px) seguían fijos: el relleno de 8 px lo era siempre, también en
+  Eleven, y los demás tamaños solo crecían en Eleven con una barra de más de 32 px. Ahora los escala
+  el mismo porcentaje en todos los temas (el espacio de trabajo pasa de 19 a 29 px con 150 %). En
+  Eleven se aplica el mayor entre el porcentaje y su altura, que ya lo incluye, así que no se cuenta
+  dos veces, y también crece con una altura de barra menor de 32 px; los iconos y los huecos usan
+  ese factor mayor, pero el relleno de la barra y la píldora y los márgenes de la barra de tareas
+  siguen solo el tamaño del texto. Los anchos mínimos de los botones de Inicio (con Eleven y
+  Crystal), del menú del sistema (con Crystal) y de Ajustes rápidos, el margen de los espacios de
+  trabajo con nombre, el tope de 24 px, el mínimo de 12 px y el margen de 8 px de los iconos de
+  Eleven crecen igual que el texto. Con `catppuccin` el texto y los iconos se derivan de la altura,
+  y el relleno (la mitad de `spacing`, 4 px en los temas incluidos, con un mínimo de 2 px) y el
+  espaciado entre controles (la mitad del relleno, 2 px en los temas incluidos) siguen el tamaño del
+  texto (6 y 3 px con 150 %). Sin `swayshell`, el margen vertical de los controles y de sus iconos
+  (4 px) también lo sigue. En todos los aspectos, la marca de estado de los botones (1 px de grosor)
+  y el hueco mínimo entre las secciones de la barra siguen el tamaño del texto. A 100 % no cambia
+  ninguna medida, con ninguna altura de barra. `docs/TEMAS.md` («Tamaño del texto») lo describe.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se
