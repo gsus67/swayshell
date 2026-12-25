@@ -27,7 +27,10 @@ import time
 from . import selinux as se
 
 # Limits of the parser.
-MAX_INPUT_CHARS = 16 * 1024 * 1024  # linear: lines are read one at a time, only the 200 newest alerts stay
+# Linear: lines are read one at a time and only the 200 newest alerts stay. The worst parse of 4 MiB
+# (lines of `a\n`, empty or continued ones) takes about 3.8 s here, which keeps the whole listing
+# (60 s of sealert, this, 10 s of getsebool) inside the 90 s window of the shell.
+MAX_INPUT_CHARS = 4 * 1024 * 1024
 _UNREADABLE = float("-inf")  # the sort key of a date that is missing or not real
 MAX_ALERTS = 200
 MAX_SUGGESTIONS = 20
@@ -782,14 +785,15 @@ def parse_sealert_output(text, cut=False):
     it are kept and `truncated` is set with `selinux.alert.more_alerts`. If no complete alert is
     left, that is `selinux.alert.input_too_large`.
 
-    Defensive and pure: the input must be a `str` of at most 16 MiB (otherwise `ok` is false with
+    Defensive and pure: the input must be a `str` of at most 4 MiB (otherwise `ok` is false with
     `selinux.alert.input_invalid` or `selinux.alert.input_too_large`); a non-empty output without
     any readable `SELinux is preventing …` line is `selinux.alert.output_unrecognized`; an empty one
     is no alerts. Lines end only at LF: the caller decodes the output without translating the CR.
     Every such line closes the alert before it, also when it cannot be read. The alerts come newest
-    first by `lastSeen` (its `YYYY-MM-DD HH:MM:SS` start, in the local time, with its zone name to
-    tell summer from winter time; an alert whose date is missing or not real goes last; equal dates
-    keep the order of `sealert`), and past 200 the oldest of what was read are dropped. The count and
+    first by `lastSeen` (its `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS` start, in the local
+    time, with its zone name to tell summer from winter time by the rules of `TZ` or
+    `/etc/localtime`; an alert whose date is missing or not real goes last; equal dates keep the
+    order of `sealert`), and past 200 the oldest of what was read are dropped. The count and
     the dates are the last lines of their name after `Additional Information`, so a path with a line
     break cannot put its own in front of the real ones. At most 20 suggestions per alert are read;
     `truncated` says that something is missing, with `selinux.alert.more_alerts` (alerts) or

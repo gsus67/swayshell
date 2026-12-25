@@ -1048,24 +1048,23 @@ de `selinux.py` (`validate_boolean`, `validate_relabel`, `validate_file_context`
 ### API
 
 - `parse_sealert_output(text)` → `{ok, status, messageKey, alerts, total, truncated}`.
-  Entrada que no es `str` (`selinux.alert.input_invalid`), de más de 16 MiB
+  Entrada que no es `str` (`selinux.alert.input_invalid`), de más de 4 MiB
   (`input_too_large`) o sin ninguna cabecera reconocible (`output_unrecognized`) da
   `ok: false`. Texto vacío da `ok: true` y cero avisos. Los avisos salen del más reciente al
-  más antiguo por `lastSeen` (su inicio `AAAA-MM-DD HH:MM:SS` o `AAAA-MM-DDTHH:MM:SS` en hora local,
-  con el nombre de la zona para distinguir la hora de verano de la de invierno, también en la hora
-  repetida de otoño; el orden usa las reglas de la zona horaria del sistema, `TZ` o
-  `/etc/localtime`, no solo los nombres de zona; un aviso
-  cuya fecha falta o no es real, como `2026-99-99 99:99:99`, va al final; con fechas iguales se conserva
-  el orden de `sealert`); pasados 200 se descartan los más antiguos **de lo leído** (si la salida se
-  cortó en el límite, los posteriores al corte no se ven), y `id` es el índice en esa respuesta ya
-  ordenada. `count`, `firstSeen` y `lastSeen` son la última línea con ese nombre tras
-  `Additional Information`, así que un campo con un salto de línea no puede anteponer las suyas a
-  las reales. Máximo 200 avisos, 16
-  bloques de complemento y 20 sugerencias por aviso. `truncated: true` indica que falta algo:
-  `more_alerts` (hay más avisos, o una cabecera que no se ha podido leer) o
-  `more_suggestions` (sugerencias o bloques de más, o una orden o línea continuada
-  demasiado larga). `parse_sealert_output(text, cut=True)` es para una salida que se leyó
-  solo hasta el límite de 16 MiB: descarta el aviso que quedó abierto al final, conserva los
+  más antiguo por `lastSeen` (su inicio `AAAA-MM-DD HH:MM:SS` o `AAAA-MM-DDTHH:MM:SS` en hora
+  local, con el nombre de la zona para distinguir la hora de verano de la de invierno, también en
+  la hora repetida de otoño; el orden usa las reglas de la zona horaria del sistema, `TZ` o
+  `/etc/localtime`, no solo los nombres de zona; un aviso cuya fecha falta o no es real, como
+  `2026-99-99 99:99:99`, va al final; con fechas iguales se conserva el orden de `sealert`);
+  pasados 200 se descartan los más antiguos **de lo leído** (si la salida se cortó en el límite,
+  los posteriores al corte no se ven), y `id` es el índice en esa respuesta ya ordenada. `count`,
+  `firstSeen` y `lastSeen` son la última línea con ese nombre tras `Additional Information`, así
+  que un campo con un salto de línea no puede anteponer las suyas a las reales. Máximo 200
+  avisos, 16 bloques de complemento y 20 sugerencias por aviso. `truncated: true` indica que
+  falta algo: `more_alerts` (hay más avisos, o una cabecera que no se ha podido leer) o
+  `more_suggestions` (sugerencias o bloques de más, o una orden o línea continuada demasiado
+  larga). `parse_sealert_output(text, cut=True)` es para una salida que se leyó
+  solo hasta el límite de 4 MiB: descarta el aviso que quedó abierto al final, conserva los
   completos y devuelve `truncated: true` con `more_alerts`; sin ningún aviso completo da
   `input_too_large`.
 - Cada aviso trae `id`, `source`, `permission`, `class`, `target`, `count`, `firstSeen`,
@@ -1167,15 +1166,21 @@ una sugerencia de puerto los necesita.
 
 - Nada lee avisos al arrancar ni al abrir la ventana: `loadAlerts()` solo se llama tras
   una confirmación explícita.
-- `sealert` se ejecuta sin shell ni pty, con 60 s de límite y 16 MiB de salida. La salida
-  no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto. Si
-  pasa de 16 MiB, se detiene `sealert`, se conservan los avisos completos de lo leído, ordenados
+- `sealert` se ejecuta sin shell ni pty, con 60 s de límite y 4 MiB de salida (unos 2 900
+  avisos reales). La salida no traduce los finales de línea: una orden con CR queda como
+  `advanced`, solo texto. Si pasa de 4 MiB, se detiene `sealert`, se conservan los avisos completos de lo leído, ordenados
   del más reciente al más antiguo (los posteriores al corte no se ven) y se marca `truncated`
   (el aviso cortado en el límite se descarta). El analizador recorre la salida línea a línea (sin
   construir la lista de líneas) y solo guarda los 200 más recientes: además del texto de la salida,
   la memoria que usa no crece con el número de líneas ni de avisos, solo con lo que cada aviso en
   curso guarda de sí mismo (campos, consejos y órdenes de ese aviso). Una prueba acota el tiempo y la
   memoria con una salida de líneas muy cortas y con líneas continuadas con barra invertida.
+  El peor tiempo de análisis es el de 4 MiB de líneas de un carácter (`a`, vacías o continuadas),
+  unos 3,8 s en la máquina de desarrollo, y una prueba lo acota. El peor caso de la consulta suma
+  60 s de `sealert`, esos 3,8 s, hasta 10 s de `getsebool` (`TIMEOUT_SECONDS`) y la clasificación,
+  unos 75 s, dentro de los 90 s del plazo de `SelinuxService.qml` (`alertsTimeoutMs`); con el
+  tope anterior de 16 MiB el análisis llegaba a 15 s y el total a unos 85 s, sin margen en un
+  equipo más lento.
 - Solo si hay avisos se ejecuta después `getsebool -a`, también sin privilegios, para saber
   qué booleanos existen.
 - `sealert` muere con el puente que lo lanzó (señal de muerte del padre del núcleo): cancelar

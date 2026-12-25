@@ -732,7 +732,8 @@ class ParserTests(unittest.TestCase):
         head = "SELinux is preventing /usr/bin/x from read access on the file /srv/a.\n\n"
         plugin = "*****  Plugin catchall (1.0 confidence) suggests   **********\n\n"
         # Lines that are very short, empty or continued by a backslash, before and inside a plugin
-        # block: nothing may be kept per line (a list of the lines of 400 000 of them takes 20 MiB or more).
+        # block: nothing may be kept per line (a list of 400 000 lines takes 3 MiB even when they are all
+        # empty, and 20 MiB or more when they have text; the peak of this parser is about 0.1 to 0.3 MiB).
         shapes = {"empty": (head, "\n"), "short": (head, "ab\n"), "continued": (head, "x\\\n"),
                   "continued_in_plugin": (head + plugin, "x\\\n"), "short_in_plugin": (head + plugin, "ab\n")}
         for name, (start, line) in shapes.items():
@@ -748,7 +749,18 @@ class ParserTests(unittest.TestCase):
                     peak = tracemalloc.get_traced_memory()[1]
                 finally:
                     tracemalloc.stop()
-                self.assertLess(peak, 8 * 1024 * 1024)
+                self.assertLess(peak, 1024 * 1024)
+
+    def test_the_longest_output_is_read_inside_the_budget_of_the_listing(self):
+        # The worst parse is the maximum of the shortest lines (about 3.8 s here). With 60 s of
+        # `sealert` and up to 10 s of `getsebool` it stays far from the 90 s window of the shell.
+        head = "SELinux is preventing /usr/bin/x from read access on the file /srv/a.\n\n"
+        text = head + "a\n" * ((sa.MAX_INPUT_CHARS - len(head)) // 2)
+        self.assertLessEqual(len(text), sa.MAX_INPUT_CHARS)
+        began = time.perf_counter()
+        result = sa.parse_sealert_output(text)
+        self.assertLess(time.perf_counter() - began, 15)
+        self.assertEqual((result["ok"], result["total"]), (True, 1))
 
     def test_the_lines_and_the_search_of_a_split_word_do_not_depend_on_how_the_text_is_cut(self):
         for text in ("", "\n", "a", "a\n", "\na", "a\n\nb\n", "a\r\nb", "\n\n"):
@@ -771,7 +783,7 @@ class ParserTests(unittest.TestCase):
                     matched, waiting = 0, waiting | matched
             return False
 
-        rng = random.Random(466)
+        rng = random.Random(466)  # noqa: S311 - fixed seed, deterministic test
         noise = ["\x1b[1;2m", "\x9b3", "zz", " ", "\\", "-", "\x1b", "FC", "t", "f", "Ext"]
         found = 0
         for _ in range(4000):
@@ -820,10 +832,15 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(at_limit["messageKey"], sa.OUTPUT_UNRECOGNIZED)
         huge = sa.parse_sealert_output(SEALERT_THREE * (sa.MAX_INPUT_CHARS // len(SEALERT_THREE) + 1))
         self.assertEqual((huge["ok"], huge["messageKey"]), (False, sa.INPUT_TOO_LARGE))
-        # What was above 1 MiB is read now: the newest alerts after that point are not lost.
-        self.assertEqual(sa.MAX_INPUT_CHARS, 16 * 1024 * 1024)
-        many = sa.parse_sealert_output(SEALERT_THREE * (3 * 1024 * 1024 // len(SEALERT_THREE)))
+        # What was above 1 MiB and within the limit is read: the newest alerts after that point are not
+        # lost. Above the limit nothing is read (`input_too_large`; the caller that cuts the output of
+        # `sealert` there keeps the complete alerts it got, see `cut`).
+        self.assertEqual(sa.MAX_INPUT_CHARS, 4 * 1024 * 1024)
+        old = self.seen_alert("old", "2026-01-01 00:00:00 CET")
+        newest = self.seen_alert("new", "2026-12-31 00:00:00 CET")
+        many = sa.parse_sealert_output(old * (3 * 1024 * 1024 // len(old)) + newest)
         self.assertEqual((many["ok"], many["total"], many["truncated"]), (True, sa.MAX_ALERTS, True))
+        self.assertEqual(self.sources(many)[:2], ["new", "old"])
 
     def test_empty_output_is_no_alerts_and_unknown_output_is_an_error(self):
         for text in ("", "\n\n", "   \t\n", "\x1b[0m"):
@@ -1429,8 +1446,8 @@ class ReviewRegressionTests(unittest.TestCase):
                 self.assertEqual(result["fields"]["path"], f"/srv/a{character}b")
 
     def test_14_the_limits_are_these_numbers(self):
-        self.assertEqual(sa.parse_sealert_output("x" * 16777217)["messageKey"], sa.INPUT_TOO_LARGE)
-        self.assertEqual(sa.parse_sealert_output("x" * 16777216)["messageKey"], sa.OUTPUT_UNRECOGNIZED)
+        self.assertEqual(sa.parse_sealert_output("x" * 4194305)["messageKey"], sa.INPUT_TOO_LARGE)
+        self.assertEqual(sa.parse_sealert_output("x" * 4194304)["messageKey"], sa.OUTPUT_UNRECOGNIZED)
         seventeen = "".join(block(f"p{number}") + f"# restorecon /srv/b{number}\n" for number in range(17))
         self.assertEqual(len(parse(seventeen)["alerts"][0]["suggestions"]), 16)
         many = block() + "".join(f"# restorecon /srv/w{number}\n" for number in range(21))

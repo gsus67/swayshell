@@ -785,7 +785,7 @@ lectura, con el motivo en «Ver detalles técnicos»):
    lista cerrada ni cumplen la gramática de puerto.
 8. **Límites**: como máximo 20 sugerencias por aviso y 200 avisos por consulta;
    los avisos van del más reciente al más antiguo por `lastSeen` y el resto (los más
-   antiguos **de lo leído**; la salida de `sealert` se lee hasta 16 MiB y lo posterior al
+   antiguos **de lo leído**; la salida de `sealert` se lee hasta 4 MiB y lo posterior al
    corte no se ve) se ignora y se indica «hay más avisos» sin ejecutarlos.
 9. **Rechazo por defecto**: lo que no coincide con ninguna de las cuatro formas
    anteriores (incluido todo `setenforce`, `semodule`, `audit2allow`,
