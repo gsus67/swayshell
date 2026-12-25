@@ -1841,6 +1841,35 @@ ShellRoot {
         check("disabled", named(viewF, "selinuxBooleansMessage").text === I18n.t("selinux.booleans_disabled")
             && !viewF.canChange);
 
+        // 11. While the read of the permissive domains waits for its authorization (or its stopped
+        // process has not ended) the service refuses a change: the page arms none, confirms none and
+        // an armed one is cancelled, so "Confirm" is never enabled for a click that would do nothing.
+        // The window sets the flag.
+        svcF.applyBooleansOutput(0, 0, listOutput([[net, "off"], ["ssh_keysign", "on"]]));
+        check("permissive_free", !viewF.permissiveBusy && !viewF.busy && viewF.canChange);
+        viewF.permissiveBusy = true;
+        check("permissive_wait", viewF.busy && !viewF.canChange
+            && !named(viewF, "selinuxBoolean_" + net).switchInteractive);
+        viewF.armChange(net, "on", "session");
+        check("permissive_no_arm", !viewF.confirming && viewF.pendingConfirmation === null && svcF.previewName === "");
+        viewF.permissiveBusy = false;
+        viewF.armChange(net, "on", "session");
+        preview(svcF, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        check("permissive_armed", viewF.confirming && viewF.canConfirmPending);
+        viewF.permissiveBusy = true;
+        check("permissive_cancels", !viewF.confirming && !viewF.canConfirmPending && svcF.previewName === "");
+        viewF.confirmPending();
+        check("permissive_no_confirm", !svcF.applying && !svcF.terminalStarting && !svcF.terminalRunning);
+        // The service itself refuses a change meanwhile (the page never reaches it).
+        viewF.permissiveBusy = false;
+        viewF.armChange(net, "on", "session");
+        preview(svcF, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        const armedReady = viewF.canConfirmPending;
+        svcF.permissiveLoading = true;
+        check("permissive_service_refuses", armedReady && !svcF.applyBoolean(net, "on", "session") && !svcF.applying);
+        svcF.permissiveLoading = false;
+        viewF.cancelConfirmation();
+
         stopAll();
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {

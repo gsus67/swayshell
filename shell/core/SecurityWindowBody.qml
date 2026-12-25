@@ -506,6 +506,7 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "booleans"
                     selinux: rootItem.controller.selinux
+                    permissiveBusy: rootItem.controller.permissiveBusy
                     // The card opens at the top; whatever ends it, the page goes back to where it was
                     // (once the view has laid the page out without the card).
                     onConfirmingChanged: {

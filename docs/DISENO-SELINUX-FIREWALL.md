@@ -201,7 +201,7 @@ hay que volver a comprobar y no se enseña un resultado antiguo sin edad;
 mientras el proceso de una lectura anterior siga vivo no se acepta otra. Cerrar la ventana
 no mata la lectura (su aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
 proceso no detiene): descarta su respuesta y el servicio sigue ocupado hasta que el proceso
-termina solo (75 s como máximo; a los 105 s la interfaz lo corta sin avisar).
+termina solo (95 s como máximo: 75 s de la orden más la parada de su unidad; a los 105 s la interfaz lo corta sin avisar).
 
 La lectura pide un aviso de Polkit y la ventana nunca abre dos a la vez. Mientras se lee (o
 el proceso de una lectura descartada no ha terminado): la página «Resumen» queda bloqueada

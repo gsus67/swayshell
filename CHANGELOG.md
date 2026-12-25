@@ -22,7 +22,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   La lista se olvida al cerrar la ventana, al actualizar, al volver a Enforcing y cada vez que se vuelve
   a leer el resumen; leerla otra vez pide de nuevo la autorización. Cerrar la ventana no mata una
   lectura en curso (su aviso de Polkit seguiría abierto sin que nadie lo contara): descarta su
-  respuesta y la ventana la sigue contando como ocupada hasta que termina sola (75 s como máximo).
+  respuesta y la ventana la sigue contando como ocupada hasta que termina sola (95 s como máximo: 75 s de la orden más la parada de su unidad).
   Mientras se lee, la página queda
   bloqueada (no se cambia de página), la ventana cede el teclado a Polkit y «Volver a Enforcing»,
   «Actualizar» y los demás cambios de la ventana (contextos, puertos, soluciones de Avisos y

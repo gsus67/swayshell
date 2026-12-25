@@ -40,7 +40,11 @@ Item {
     readonly property var categories: Booleans.available(all)
     readonly property var categoryCounts: Booleans.counts(all)
     readonly property bool reading: Boolean(selinux && selinux.booleansLoading)
+    // The read of the permissive domains waits for its authorization (or its stopped process has not
+    // ended): the service refuses a change meanwhile, so none is armed or confirmed. The window sets it.
+    property bool permissiveBusy: false
     readonly property bool busy: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
+        || permissiveBusy
     // A switch can ask for a change only while the list is the one SELinux reported, and nothing else
     // is decided or running.
     readonly property bool canChange: Boolean(selinux) && status === "ok" && !reading && !busy && !confirming

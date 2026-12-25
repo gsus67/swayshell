@@ -280,8 +280,9 @@ class PermissiveInterfaceTests(unittest.TestCase):
         self.assertIn("selinux.permissiveLoading || selinux.permissiveRunning", window)
         body = self.read("shell/core/SecurityWindowBody.qml")
         self.assertIn("windowWorking: rootItem.controller.otherServicesWorking", body)
-        self.assertEqual(body.count("permissiveBusy: rootItem.controller.permissiveBusy"), 3)
+        self.assertEqual(body.count("permissiveBusy: rootItem.controller.permissiveBusy"), 4)
         for relative, gate in (("shell/core/FirewallView.qml", "&& !permissiveBusy"),
+                               ("shell/core/SelinuxBooleansView.qml", "|| permissiveBusy"),
                                ("shell/core/SelinuxContextsView.qml", "readonly property bool idle: quiet && !permissiveBusy"),
                                ("shell/core/SelinuxAlertsView.qml", "|| permissiveBusy")):
             source = self.read(relative)

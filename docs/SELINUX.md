@@ -927,7 +927,7 @@ interfaz no añade ni quita nunca un dominio permisivo.
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata la
   lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado hasta
-  que el proceso termina solo (75 s como máximo en el puente; a los 105 s la interfaz lo corta
+  que el proceso termina solo (95 s como máximo en el puente: 75 s de la orden más la parada de su unidad; a los 105 s la interfaz lo corta
   sin avisar). El aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
   proceso no detiene, y si se soltara antes la ventana reabierta podría abrir un segundo aviso.
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de

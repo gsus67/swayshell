@@ -219,7 +219,7 @@ Scope {
     // of the old process is never taken for the new read. A read that was dropped (the window closed,
     // the summary was read again) is not killed: its authorization prompt lives in a transient unit
     // that only the helper stops, so the process runs until the helper ends it by itself (its own
-    // limit of 75 s) and its answer is thrown away. The preview process has its own restart.
+    // limit of 75 s plus the stop of its unit: 95 s at most) and its answer is thrown away. The preview process has its own restart.
     readonly property bool permissiveRunning: permissiveProcess.running
     // The read in flight was dropped: it keeps the service busy (permissiveRunning) but says nothing.
     property bool permissiveDiscarded: false
