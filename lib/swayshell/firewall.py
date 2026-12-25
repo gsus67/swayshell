@@ -1582,6 +1582,8 @@ def _base_payload(backend, binaries, exists=available):
         "permanentRules": [],
         "permanentLoaded": False,
         "needsAuth": False,
+        # The UI deduces "pkexec is missing" from canMutate=false (FirewallView shows firewall.pkexec_missing
+        # and the authorization card hint relies on it); there is no separate flag, keep both in step.
         "canMutate": backend == "firewalld" or bool(binaries.get("pkexec")),
         "canSetZone": backend == "firewalld",
         "canSetEnabled": backend == "firewalld" or bool(binaries.get("pkexec")),
