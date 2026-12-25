@@ -26,7 +26,6 @@ previewed one after `--`.
 """
 
 import contextlib
-from dataclasses import dataclass
 import json
 import os
 import pwd
@@ -35,6 +34,7 @@ import selectors
 import shlex
 import subprocess
 import time
+from dataclasses import dataclass
 
 from swayshell import privileged_unit
 from swayshell.child_process import die_with_parent
@@ -1262,7 +1262,7 @@ def set_boolean(name, value, scope, *, binaries=None, run=None, euid=None, env=N
 
 def _preflight():
     """The preflight module, imported when first needed (it imports this one for its errors)."""
-    from . import selinux_preflight  # noqa: PLC0415 - circular at import time otherwise
+    from . import selinux_preflight  # circular at import time otherwise
     return selinux_preflight
 
 
@@ -1752,7 +1752,7 @@ def relabel(path, scope, *, binaries=None, run=None, euid=None, env=None, reader
 
 def _alerts_module():
     """The parser and adapter of `sealert`, imported when first needed (it imports this one)."""
-    from . import selinux_alerts  # noqa: PLC0415 - circular at import time otherwise
+    from . import selinux_alerts  # circular at import time otherwise
     return selinux_alerts
 
 

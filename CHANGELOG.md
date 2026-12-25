@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Sin avisos de ruff en `selinux.py` y `selinux_cli.py` (refs #447).** Se ordenan las importaciones
+  (primero `import …` y luego `from … import …`, una por línea en la lista larga), se quitan los
+  `noqa: PLC0415` que ruff marcaba como no usados; los `noqa: E402` siguen a la línea que añade la
+  biblioteca a `sys.path`, y el `noqa: BLE001` lleva su motivo (el puente devuelve una clave cerrada ante
+  cualquier fallo). No cambia el comportamiento.
+
 - **Seguridad: la ventana de SELinux muestra los dominios en modo permisivo (refs #150).**
   Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing,
   y la ventana no lo mostraba. Ahora el botón «Comprobar dominios permisivos (autorización)»
