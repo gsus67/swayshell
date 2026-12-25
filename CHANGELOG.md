@@ -31,13 +31,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   número nuevo de módulos cargando en cada paso y cada paso cumplido dejan una marca de
   fichero, con un techo de 120 s para todo el caso; así el primer paso, la carga de los
   módulos, tampoco tiene un plazo fijo, y uno colgado no genera marcas sin fin), y al cortarse
-  el fallo incluye la salida de la sonda, con ese aviso. Tres pruebas nuevas lo comprueban: que
+  el fallo incluye la salida de la sonda, con ese aviso. Siete pruebas nuevas lo comprueban: que
+  la medida del tiempo sin avanzar parte de la última marca (`quiet_since_last_mark`, tres
+  pruebas, también con varios patrones y sin marcas); que
   cada fuente de avance del panel de pantallas cambia su medida; que tres pasos que nunca se
   cumplen en el panel (`confirm`, `modes:0` y `press` sobre un control que no llega a verse,
   lanzados a la vez) cortan el caso unos 20 s después de su última marca, no en el techo de
   120 s ni por un límite de reloj de toda la prueba, con el fallo diciendo que se cortó sin
-  cumplir un paso y cuál (`DISPLAY_WAITING`); y que un paso que nunca se cumple en las sondas
-  de módulos sustituidos hace lo mismo con `REPLACED_WAITING`. Solo cambian las pruebas.
+  cumplir un paso y cuál (`DISPLAY_WAITING`); que un paso de las escenas que nunca se cumple
+  (`rows:99`) hace lo mismo, ya que sus verbos de espera también avisan; y que un paso que
+  nunca se cumple en las sondas de módulos sustituidos hace lo mismo con `REPLACED_WAITING`.
+  Solo cambian las pruebas.
 
 - **Sin avisos de ruff en `selinux.py` y `selinux_cli.py` (refs #447).** Se ordenan las importaciones
   (primero `import …` y luego `from … import …`, una por línea en la lista larga), se quitan los
