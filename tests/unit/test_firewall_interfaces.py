@@ -39,12 +39,14 @@ def setUpModule():
 class FakeFirewalld:
     """A runner that keeps the interface bindings, as firewalld and pkexec would answer."""
 
-    def __init__(self, bound=None, *, write_error="", permanent_code=0, apply=True, targets=None, unreadable=()):
+    def __init__(self, bound=None, *, write_error="", permanent_code=0, apply=True, targets=None, unreadable=(),
+                 rules=None):
         self.bound = dict({"enp1s0": "public"} if bound is None else bound)
         self.zones = ["home", "public", "work"]
-        # The target firewalld reports for a zone in execution (a zone not listed has "default"), and the zones
-        # whose settings cannot be read.
+        # The target firewalld reports for a zone in execution (a zone not listed has "default"), its rich rules
+        # (none when not listed), and the zones whose settings cannot be read.
         self.targets = dict(targets or {})
+        self.rules = dict(rules or {})
         self.unreadable = tuple(unreadable)
         self.write_error = write_error
         self.permanent_code = permanent_code
@@ -79,7 +81,8 @@ class FakeFirewalld:
             zone = argv[-1].strip("'")
             if zone in self.unreadable:
                 return fw.CommandResult(1, "", "Error: simulated")
-            return fw.CommandResult(0, "({'target': <" + repr(self.targets.get(zone, "default")) + ">},)")
+            rich = ", 'rules_str': <" + repr(list(self.rules[zone])) + ">" if self.rules.get(zone) else ""
+            return fw.CommandResult(0, "({'target': <" + repr(self.targets.get(zone, "default")) + ">" + rich + "},)")
         value ={"NameHasOwner": "true", "getDefaultZone": "'public'", "getZones": repr(self.zones),
                  "getActiveZones": repr(self.active())}[method]
         return fw.CommandResult(0, "(" + value + ",)")
@@ -270,6 +273,23 @@ class ValidationTests(InterfaceCase):
         with self.assertRaises(fw.FirewallError):
             fw.argv_firewalld_interface_permanent("home", "enp1s0", binaries=BINS)
 
+    def test_the_privileged_builder_takes_accept_only_with_a_verified_final_reject(self):
+        self.assertEqual(
+            fw.argv_firewalld_interface_permanent("nm-shared", "virbr0", binaries=BINS, target="ACCEPT",
+                                                  rejects_rest=True),
+            [PKEXEC, CMD, "--permanent", "--zone=nm-shared", "--change-interface=virbr0"])
+        # Only the verified True counts: anything else is the open zone it was before.
+        for rejects_rest in (False, None, "yes", 1):
+            with self.subTest(rejects_rest=rejects_rest), self.assertRaises(fw.FirewallError) as refused:
+                fw.argv_firewalld_interface_permanent("nm-shared", "virbr0", binaries=BINS, target="ACCEPT",
+                                                      rejects_rest=rejects_rest)
+            self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+        # The final reject does not make the "trusted" zone or an unknown target acceptable.
+        for zone, target in (("trusted", "ACCEPT"), ("lab", "CONTINUE"), ("lab", None)):
+            with self.subTest(zone=zone, target=target), self.assertRaises(fw.FirewallError):
+                fw.argv_firewalld_interface_permanent(zone, "virbr0", binaries=BINS, target=target,
+                                                      rejects_rest=True)
+
     def test_the_client_method_validates_and_uses_a_fixed_write_method(self):
         self.assertEqual(dbus.METHODS["changeZoneOfInterface"], (dbus.ZONE_INTERFACE, "(ss)"))
         self.assertIn("changeZoneOfInterface", dbus.WRITE_METHODS)
@@ -309,6 +329,21 @@ class ApplyTests(InterfaceCase):
                          [[PKEXEC, CMD, "--permanent", "--zone=work", "--change-interface=wlp2s0"]])
         # Without systemd-run the command still runs in the C language: the answer is read in it.
         self.assertEqual(fake.language_fixed, fake.privileged)
+
+    def test_a_zone_with_accept_and_a_final_reject_is_bound_and_persisted_but_one_without_it_is_not(self):
+        # nm-shared and libvirt are ACCEPT plus a last reject of the rest: they filter (#467).
+        fake = FakeFirewalld(targets={"nm-shared": "ACCEPT", "lab": "ACCEPT"},
+                             rules={"nm-shared": ['rule priority="32767" reject'],
+                                    "lab": ['rule priority="32767" family="ipv6" reject']})
+        state = self.apply(fake, ["wlp2s0", "nm-shared", "--permanent"])
+        self.assertTrue(state["ok"])
+        self.assertEqual(fake.bound["wlp2s0"], "nm-shared")
+        self.assertEqual(fake.privileged,
+                         [[PKEXEC, CMD, "--permanent", "--zone=nm-shared", "--change-interface=wlp2s0"]])
+        refused = self.apply(fake, ["enp1s0", "lab", "--permanent"])
+        self.assertEqual((refused["ok"], refused["messageKey"]), (False, "firewall.zone_open_refused"))
+        self.assertEqual(fake.bound["enp1s0"], "public")
+        self.assertEqual(len(fake.privileged), 1)
 
     def test_already_in_that_zone_still_saves_it_permanently(self):
         fake = FakeFirewalld({"enp1s0": "home"},

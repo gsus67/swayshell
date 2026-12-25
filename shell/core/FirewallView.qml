@@ -105,14 +105,30 @@ Item {
         if (state.backend === "ufw" && policyOpens("incoming", state.incoming))
             lines.push(I18n.t("firewall.warn_open_policy"));
         if (state.backend === "firewalld" && state.active) {
-            if (zoneAcceptsAll(state.zone))
-                lines.push(I18n.t("firewall.warn_open_default_zone", {zone: Theme.plainText(state.zone, 32)}));
+            // The same zones the backend checks before saving: the default zone and every active one (also a zone
+            // bound to a source, which has no interface), not only the ones an interface was assigned to here.
+            const told = [];
+            const tell = (zone, open, key, params) => {
+                if (!zone || told.includes(zone))
+                    return;
+                if (open) {
+                    told.push(zone);
+                    lines.push(I18n.t(key, params));
+                } else if (zoneRisk(zone) === "unknown") {
+                    told.push(zone);
+                    lines.push(I18n.t("firewall.warn_unknown_state_zone", {zone: Theme.plainText(zone, 32)}));
+                }
+            };
+            tell(state.zone, zoneAcceptsAll(state.zone), "firewall.warn_open_default_zone",
+                {zone: Theme.plainText(state.zone, 32)});
             for (const item of state.interfaces || []) {
                 // An interface without a zone of its own is the default zone, already told above.
-                if (item.assigned && item.zone && zoneAcceptsAll(item.zone))
-                    lines.push(I18n.t("firewall.warn_open_interface_state",
-                        {name: Theme.plainText(item.name, 32), zone: Theme.plainText(item.zone, 32)}));
+                if (item.assigned && item.zone)
+                    tell(item.zone, zoneAcceptsAll(item.zone), "firewall.warn_open_interface_state",
+                        {name: Theme.plainText(item.name, 32), zone: Theme.plainText(item.zone, 32)});
             }
+            for (const zone of state.activeZones || [])
+                tell(zone, zoneAcceptsAll(zone), "firewall.warn_open_active_zone", {zone: Theme.plainText(zone, 32)});
         }
         return lines;
     }
@@ -244,7 +260,8 @@ Item {
         if (firewall.busy)
             return I18n.t("firewall.working");
         if (firewall.messageKey)
-            return I18n.t(firewall.messageKey);
+            return I18n.t(firewall.messageKey, firewall.messageZone
+                ? {zone: Theme.plainText(firewall.messageZone, 32)} : {});
         if (firewall.backend === "none")
             return I18n.t("firewall.none_short");
         if (firewall.available)
@@ -298,14 +315,21 @@ Item {
     }
 
     // zoneTargets is the target in execution (see zoneRisk); a target that could not be read is not known to accept.
+    // A zone with the ACCEPT target that ends in an unconditional reject/drop rule (nm-shared, libvirt) does filter:
+    // the backend lists it in rejectingZones only after checking the rules in execution. Until they are read (they
+    // need the authorization), such a zone counts as open: fail closed.
     function zoneAcceptsAll(zone: string): bool {
+        if ((((firewall && firewall.rejectingZones) || []).includes(zone)))
+            return false;
         return zone === "trusted" || String(((firewall && firewall.zoneTargets) || {})[zone] || "").toUpperCase() === "ACCEPT";
     }
 
     // "closed" (drop, block, or target DROP/REJECT), "unknown" (the target could not be checked: no permission,
     // D-Bus failure, denial, timeout or invalid XML) or "" for a zone.
     // zoneTargets is the target in execution: with "Permanent" the saved target can be another one if the
-    // configuration was not reloaded, and the risk is decided with the one in execution (a known limit).
+    // configuration was not reloaded, and the risk is decided with the one in execution (the saved one is root-only
+    // and reading it would need a second authorization). Documented in docs/FIREWALL.md, "Límite conocido del
+    // guardado permanente".
     function zoneRisk(zone: string): string {
         const target = String(((firewall && firewall.zoneTargets) || {})[zone] || "").toUpperCase();
         if (zone === "drop" || zone === "block" || target === "DROP" || target === "%%REJECT%%")

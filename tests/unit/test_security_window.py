@@ -7621,6 +7621,32 @@ ShellRoot {
             seen.push("saveOpen=" + saveOpen + "," + view.canConfirmPending);
             if (!open) seen.push("saveOpenWarned=false");
             view.cancelConfirmation();
+            // A zone with target ACCEPT and a final reject read in execution (nm-shared, libvirt) filters: it is
+            // not told as open and does not stop the save. One active zone that is not verified (lab), or whose
+            // target is not known (mystery), is told by name, and the save waits for them.
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["lab", "public", "shared"], zoneTargets: {lab: "ACCEPT", public: "default", shared: "ACCEPT"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                activeZones: ["public", "shared"], rejectingZones: ["shared"],
+                rulesLoaded: true, rules: [], interfaces: []});
+            view.armConfirmation({kind: "save-permanent"});
+            const sharedOnly = view.openStateWarnings.length + "," + view.canConfirmPending;
+            view.cancelConfirmation();
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["lab", "public", "shared"], zoneTargets: {lab: "ACCEPT", public: "default", shared: "ACCEPT"},
+                ruleZones: ["public"], canMutate: true, canSetZone: true, canSavePermanent: true,
+                activeZones: ["public", "shared", "lab", "mystery"], rejectingZones: ["shared"],
+                rulesLoaded: true, rules: [], interfaces: []});
+            view.armConfirmation({kind: "save-permanent"});
+            seen.push("shared=" + sharedOnly + "," + view.openStateWarnings.length + ","
+                + (view.openStateWarnings[0] === I18n.t("firewall.warn_open_active_zone", {zone: "lab"})) + ","
+                + (view.openStateWarnings[1] === I18n.t("firewall.warn_unknown_state_zone", {zone: "mystery"})) + ","
+                + view.canConfirmPending);
+            view.cancelConfirmation();
+            svc.applyResponse({ok: true, backend: "firewalld", available: true, active: true, zone: "public",
+                zones: ["public"], zoneTargets: {public: "default"}, ruleZones: ["public"], canMutate: true,
+                canSetZone: true, canSavePermanent: true, activeZones: [], rejectingZones: [],
+                rulesLoaded: true, rules: [], interfaces: []});
         },
         () => {
             seen.push("ssh=" + risk({kind: "toggle", service: "ssh", allowed: false, label: "SSH 22/tcp"}));
@@ -7680,7 +7706,7 @@ ShellRoot {
      "ifLab=,false,false | ifDrop=interface:wlp2s0:closed:drop,true,false | "
      "ifWork=,false,true | mystery=,false,false | ifMystery=,false,false | mysteryText=true | "
      "ifMysteryText=true | workText=true | labText=true | dropText=true | ifLabText=true | "
-     "flip=true,false,false | saveOpen=false,true | "
+     "flip=true,false,false | saveOpen=false,true | shared=0,true,2,true,true,false | "
      "ssh=remove:ssh,true,false | sshOn=,false,true | httpsOff=,false,true | "
      "rmService=remove:ssh,true,false | rmPort=remove:ssh,true,false | rmOther=,false,true | "
      "rmDeny=,false,true | rmRange=remove:ssh,true,false | rmRangeV6=remove:ssh,true,false | "
@@ -7878,7 +7904,8 @@ ShellRoot {
         for key in ("firewall.warn_open_policy", "firewall.warn_open_default_zone",
                     "firewall.warn_open_interface_state", "firewall.risk_acknowledge",
                     "firewall.warn_block_outgoing", "firewall.warn_remove_ssh",
-                    "firewall.warn_closed_zone", "firewall.warn_closed_interface"):
+                    "firewall.warn_closed_zone", "firewall.warn_closed_interface",
+                    "firewall.warn_open_active_zone", "firewall.warn_unknown_state_zone"):
             with self.subTest(key=key):
                 self.assertIn(key, view)
                 for language in ("es", "en"):
@@ -7895,11 +7922,15 @@ ShellRoot {
             for key in ("firewall.warn_open_interface_state", "firewall.warn_closed_interface"):
                 self.assertIn("{name}", messages[key])
                 self.assertIn("{zone}", messages[key])
-            for key in ("firewall.warn_open_default_zone", "firewall.warn_closed_zone"):
+            for key in ("firewall.warn_open_default_zone", "firewall.warn_closed_zone",
+                        "firewall.warn_open_active_zone", "firewall.warn_unknown_state_zone",
+                        "firewall.save_open_refused", "firewall.save_unknown_refused"):
                 self.assertIn("{zone}", messages[key])
+            self.assertTrue(messages["firewall.warn_open_active_zone"].startswith(word))
             # The backend refuses what the window does not offer, each with its own message.
             for key in ("firewall.policy_open_refused", "firewall.zone_open_refused",
-                        "firewall.zone_target_unknown", "firewall.save_open_refused"):
+                        "firewall.zone_target_unknown", "firewall.save_open_refused",
+                        "firewall.save_unknown_refused"):
                 self.assertIn(key, messages)
             self.assertIn("{zone}", messages["firewall.warn_unknown_zone"])
         # The target is checked again when confirming, and a zone whose target is not known is never armed.
@@ -9026,41 +9057,41 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (fw, "42-45"): ("ENV_PATH = ", "LANGUAGE_ENV = ", ('"LC_ALL=C"', '"LANG=C"', '"LANGUAGE="')),
             (fw, "47-48"): ("SS_PATHS = ", "JOURNALCTL_PATHS = ", ('"/usr/sbin/ss"', '"/usr/bin/journalctl"')),
             (fw, "56"): ('BACKENDS = ("firewalld", "ufw")', None, ()),
-            (fw, "461-469"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
-            (fw, "472-476"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
-            (fw, "486-528"): ("def argv_add_port", backend_unsupported,
+            (fw, "527-535"): ("def argv_set_enabled", backend_unsupported, ('"--force", "enable"',)),
+            (fw, "538-542"): ("def argv_set_policy", 'return [pkexec, ufw, "default"', ()),
+            (fw, "552-594"): ("def argv_add_port", backend_unsupported,
                               ("def argv_remove_port", "def argv_add_service", '"delete", "allow"', '"allow", spec')),
-            (fw, "541-547"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
+            (fw, "607-613"): ("def argv_remove_ufw_rule", 'return [pkexec, ufw, "--force", "delete", valid_action, valid_t',
                               ()),
-            (fw, "550-559"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
-            (fw, "562-568"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
+            (fw, "616-625"): ("def argv_firewalld_permanent", '"--" + action + "=" + target]', ('"--permanent"',)),
+            (fw, "628-638"): ("def argv_firewalld_interface_permanent", '"--change-interface=" + interface]',
                               ('"--permanent"',)),
-            (fw, "571-574"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
+            (fw, "641-644"): ("def argv_firewalld_runtime_to_permanent", 'return [pkexec, firewall_cmd, "--runtime-to',
                               ()),
-            (fw, "602-633"): ("def wrap_privileged_argv", "]", ("*argv,",)),
-            (fw, "602-618"): ("def wrap_privileged_argv", "env_flags.extend(", ("LANGUAGE_ENV",)),
-            (fw, "611"): ("return [ENV_PATH, *LANGUAGE_ENV, *argv]", None, ()),
-            (fw, "636-652"): ("def _run_privileged", "return result", ("stop_argv",)),
-            (fw, "933-962"): ("def _firewalld_zone_targets", "return targets", ("known", "_firewalld_zone_file_target(")),
-            (fw, "1454-1469"): ("def read_activity", "return payload",
+            (fw, "672-703"): ("def wrap_privileged_argv", "]", ("*argv,",)),
+            (fw, "672-688"): ("def wrap_privileged_argv", "env_flags.extend(", ("LANGUAGE_ENV",)),
+            (fw, "681"): ("return [ENV_PATH, *LANGUAGE_ENV, *argv]", None, ()),
+            (fw, "706-722"): ("def _run_privileged", "return result", ("stop_argv",)),
+            (fw, "1003-1032"): ("def _firewalld_zone_targets", "return targets", ("known", "_firewalld_zone_file_target(")),
+            (fw, "1538-1553"): ("def read_activity", "return payload",
                                 ("SS_PATHS", "JOURNALCTL_PATHS", "first_executable(paths, exists)")),
-            (fw, "1541-1546"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
+            (fw, "1625-1630"): ("fw_unit = runner(", 'return "ufw"', ('"is-active", "firewalld.service"',
                                                                       '"is-active", "ufw.service"')),
-            (fw, "1555-1588"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
+            (fw, "1639-1672"): ("def read_boot_state", 'return ("disabled" if disabled else "unknown"), conf_off',
                                 ()),
-            (fw, "1894-1913"): ("for zone in zones:", "raise", ('if error.kind in ("denied", "timeout")',
+            (fw, "1992-2014"): ("for zone in zones:", "raise", ('if error.kind in ("denied", "timeout")',
                                                                   "_SKIP_PERMANENT_READ", "break")),
-            (fw, "1927-1944"): ("def _read_firewalld(", "return result",
+            (fw, "2028-2045"): ("def _read_firewalld(", "return result",
                                 ('"inactive"', "_read_firewalld_cmd(", '"unavailable": "firewall.unavailable"')),
-            (fw, "1953"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
-            (fw, "1997-1998"): ('result = _run_privileged(runner, [bins["pkexec"]',
+            (fw, "2054"): ("unit = runner(", None, ('"is-active", "firewalld.service"',)),
+            (fw, "2099-2100"): ('result = _run_privileged(runner, [bins["pkexec"]',
                                 "timeout=READ_PRIVILEGED_TIMEOUT_SECONDS)", ("*argv",)),
-            (fw, "2186"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
-            (fw, "2218-2222"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
+            (fw, "2290"): ("unit = runner(", None, ('"is-active", "ufw.service"',)),
+            (fw, "2322-2326"): ("target, zone = _firewalld_runtime_target", "zone = validate_zone(client.get_default_zone",
                                 ()),
-            (fw, "2406"): ('if action == "set-enabled"', None, ()),
-            (fw, "2477"): ('if action == "set-enabled"', None, ()),
-            (fw, "2559"): ('elif action == "set-enabled"', None, ()),
+            (fw, "2532"): ('if action == "set-enabled"', None, ()),
+            (fw, "2615"): ('if action == "set-enabled"', None, ()),
+            (fw, "2714"): ('elif action == "set-enabled"', None, ()),
             (db, "18"): ("GDBUS_PATHS = (", None, ()),
             (db, "24-47"): ("METHODS = {", '"setDefaultZone", "StartUnit", "changeZoneOfInterface"})',
                             ("WRITE_METHODS = ",)),
@@ -9084,8 +9115,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1374-1381"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
-            (service, "208-212"):("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
+            (view, "1398-1405"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (service, "215-219"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
             ("shell/core/Icons.qml", "92"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),

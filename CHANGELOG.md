@@ -23,7 +23,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ilegible (`firewall.zone_target_unknown`). La capa D-Bus rechaza `trusted`. La ventana no arma una
   zona de destino desconocido, vuelve a comprobarlo al confirmar y «Guardar permanente» se rechaza
   mientras la zona predeterminada o una zona activa (su destino se lee de `firewalld` justo antes)
-  acepte todo (`firewall.save_open_refused`) o no se pueda leer su destino.
+  acepte todo (`firewall.save_open_refused`) o no se pueda leer su destino
+  (`firewall.save_unknown_refused`); el mensaje nombra la zona. Una zona con `ACCEPT` solo cuenta como
+  que filtra si en ejecución tiene una regla final sin condiciones que rechaza o descarta el resto
+  (como `nm-shared` o `libvirt`); si no se puede comprobar, se trata como abierta. La ventana avisa de
+  todas las zonas activas, no solo de la predeterminada y las de interfaces.
   Se quitan los cinco avisos de confirmación que ya no hacían falta. Documentado en `docs/FIREWALL.md`
   y `docs/DISENO-SELINUX-FIREWALL.md`.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo

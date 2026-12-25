@@ -163,14 +163,18 @@ Dos cambios dejan una red sin filtrado de entrada, equivalen a apagar el cortafu
 panel **no los ofrece ni los acepta** (#467): poner en `Permitir` la política por defecto del
 tráfico **entrante** de `ufw` (`ufw default allow incoming`) y elegir como zona
 predeterminada o para una interfaz de firewalld la zona `trusted` o cualquier zona con
-destino (`target`) `ACCEPT`. (Permitir el tráfico saliente, que es el valor habitual, no es
+destino (`target`) `ACCEPT` **sin una regla final comprobada que rechace el resto** (véase
+más abajo «Zonas con `ACCEPT` que sí filtran»). (Permitir el tráfico saliente, que es el valor habitual, no es
 ningún riesgo y sigue ofreciéndose.)
 
 - En la ventana, esas opciones no salen entre los botones y nada las arma. Si el estado ya
   es así (se puso desde fuera del panel), se conserva visible como estado actual y encima
   aparece un aviso que empieza por «PELIGRO» (`firewall.warn_open_policy`,
-  `firewall.warn_open_default_zone` o `firewall.warn_open_interface_state`, con el nombre de
-  la interfaz o de la zona) que dice que el equipo no filtra la entrada y qué hacer.
+  `firewall.warn_open_default_zone`, `firewall.warn_open_interface_state` o
+  `firewall.warn_open_active_zone`, con el nombre de la interfaz o de la zona) que dice que el
+  equipo no filtra la entrada y qué hacer. La ventana mira lo mismo que el backend: la zona
+  predeterminada y **todas** las zonas activas (también una ligada a un origen, sin interfaz).
+  Una zona en uso cuyo destino no se pudo leer sale con `firewall.warn_unknown_state_zone`.
 - En el backend (`lib/swayshell/firewall.py`), `validate_ufw_policy` y `validate_filtering_zone`
   las rechazan con `firewall.policy_open_refused` y `firewall.zone_open_refused` antes de
   ejecutar nada, también para la vista previa y para `set-interface`, `--runtime` o
@@ -181,9 +185,31 @@ ningún riesgo y sigue ofreciéndose.)
   comprobar, y la capa D-Bus (`set_default_zone`, `change_zone_of_interface`) rechaza `trusted`.
 - La ventana tampoco arma una zona de destino desconocido y lo comprueba otra vez al confirmar.
   «Guardar permanente» (`--runtime-to-permanent`) se rechaza (`firewall.save_open_refused`)
-  mientras la zona predeterminada o una zona activa acepte todo el tráfico entrante (o no se pueda
-  leer su destino, `firewall.zone_target_unknown`), porque guardaría ese estado; su destino se lee
-  de `firewalld` justo antes, no de los ficheros de zona.
+  mientras la zona predeterminada o una zona activa acepte todo el tráfico entrante, porque
+  guardaría ese estado; su destino se lee de `firewalld` justo antes, no de los ficheros de zona.
+  El mensaje nombra la zona (`messageZone`): `firewall.save_open_refused` si acepta todo y
+  `firewall.save_unknown_refused` si no se pudo leer su destino.
+
+### Zonas con `ACCEPT` que sí filtran
+
+`nm-shared` (compartir conexión de NetworkManager) y `libvirt` usan el destino `ACCEPT` pero
+acaban con una regla enriquecida `reject` incondicional de prioridad 32767, así que filtran. El
+backend (`rich_rules_reject_the_rest`, `lib/swayshell/firewall.py`) solo trata como filtrante una
+zona `ACCEPT` si en ejecución (`rules_str` de `getZoneSettings2`) hay una regla final
+`reject`/`drop` **sin condiciones** (sin familia, origen, servicio, puerto, etc.) y ninguna regla
+`accept` incondicional se evalúa antes (a igual prioridad firewalld evalúa antes la denegación).
+Si no se puede comprobar (reglas ilegibles, sin permiso o una regla que no se entiende), la zona
+se trata como abierta: se falla cerrado. La carga útil lleva `activeZones` y `rejectingZones`;
+las reglas solo se leen en el paso con autorización (la lectura sin privilegios no llama a
+`getZoneSettings2`, que puede abrir Polkit), así que hasta entonces una zona como `nm-shared`
+sale como abierta.
+
+### Límite conocido del guardado permanente
+
+Con «Permanente» (`--permanent`) el paso con `pkexec` valida la zona con el destino **en
+ejecución**, no con el guardado en `/etc/firewalld`, que solo lee root: leerlo exigiría una
+segunda autorización de Polkit. Si la configuración guardada no se recargó, el destino
+guardado puede ser otro. El riesgo se decide siempre con el destino en ejecución.
 
 Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no los que dejan
 de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona

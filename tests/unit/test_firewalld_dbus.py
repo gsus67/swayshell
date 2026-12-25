@@ -550,24 +550,34 @@ class ControlActionTests(unittest.TestCase):
         # "Guardar permanente" copies what runs now: a default zone or an active zone that accepts
         # everything would come back at the next start (#467). The targets are read from firewalld.
         bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": "/usr/bin/pkexec"}
-        targets = {"public": "default", "work": "DROP", "lab": "ACCEPT"}
+        targets = {"public": "default", "work": "DROP", "lab": "ACCEPT", "nm-shared": "ACCEPT",
+                   "family-only": "ACCEPT", "accept-first": "ACCEPT"}
+        # nm-shared (like libvirt) is ACCEPT plus a last reject of the rest: it filters. The other two do not.
+        rules = {"nm-shared": ['rule priority="32767" reject'],
+                 "family-only": ['rule priority="32767" family="ipv4" reject'],
+                 "accept-first": ['rule priority="-10" accept', 'rule priority="32767" reject']}
         cases = (
-            ("public", {}, ""),
-            ("public", {"work": {"interfaces": ["eth0"]}}, ""),
-            ("trusted", {}, "firewall.save_open_refused"),
-            ("lab", {}, "firewall.save_open_refused"),
-            ("public", {"lab": {"interfaces": ["eth1"]}}, "firewall.save_open_refused"),
-            ("public", {"trusted": {"interfaces": ["eth1"]}}, "firewall.save_open_refused"),
-            ("mystery", {}, "firewall.zone_target_unknown"),
-            ("public", {"odd": {"interfaces": ["eth1"]}}, "firewall.zone_target_unknown"),
+            ("public", {}, "", ""),
+            ("public", {"work": {"interfaces": ["eth0"]}}, "", ""),
+            ("public", {"nm-shared": {"interfaces": ["virbr0"]}}, "", ""),
+            ("nm-shared", {}, "", ""),
+            ("trusted", {}, "firewall.save_open_refused", "trusted"),
+            ("lab", {}, "firewall.save_open_refused", "lab"),
+            ("public", {"lab": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "lab"),
+            ("public", {"lab": {"sources": ["10.0.0.0/24"]}}, "firewall.save_open_refused", "lab"),
+            ("public", {"trusted": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "trusted"),
+            ("public", {"family-only": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "family-only"),
+            ("public", {"accept-first": {"interfaces": ["eth1"]}}, "firewall.save_open_refused", "accept-first"),
+            ("mystery", {}, "firewall.save_unknown_refused", "mystery"),
+            ("public", {"odd": {"interfaces": ["eth1"]}}, "firewall.save_unknown_refused", "odd"),
         )
 
         def settings_of(zone):
             if zone in targets:
-                return zone_settings(target=targets[zone])
+                return zone_settings(target=targets[zone], rules_str=rules.get(zone, []))
             raise dbus.FirewalldDBusError("failed")
 
-        for default, active, key in cases:
+        for default, active, key, named in cases:
             with self.subTest(default=default, active=sorted(active)):
                 client = Mock()
                 client.get_default_zone.return_value = default
@@ -581,6 +591,8 @@ class ControlActionTests(unittest.TestCase):
                 if key:
                     run.assert_not_called()
                     self.assertEqual((result["ok"], result["messageKey"]), (False, key))
+                    # The message names the zone that stops the saving.
+                    self.assertEqual(result["messageZone"], named)
                 else:
                     run.assert_called_once()
                     self.assertTrue(result["ok"])
