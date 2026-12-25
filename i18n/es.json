@@ -265,6 +265,7 @@
   "display.scene_name": "Nombre de la escena",
   "display.scene_replace_confirm": "Ya existe la escena {name}. ¿Sustituirla por la disposición actual?",
   "display.scene_save": "Guardar escena",
+  "display.scene_unknown_note": "No se pudo comprobar si están conectadas las pantallas de esta escena.",
   "display.scenes": "Escenas",
   "display.scenes_empty": "No hay escenas guardadas. Escribe un nombre para guardar la disposición actual.",
   "display.state_off": "desactivada",

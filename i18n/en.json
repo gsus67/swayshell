@@ -265,6 +265,7 @@
   "display.scene_name": "Scene name",
   "display.scene_replace_confirm": "Scene {name} already exists. Replace it with the current layout?",
   "display.scene_save": "Save scene",
+  "display.scene_unknown_note": "Could not check whether the displays of this scene are connected.",
   "display.scenes": "Scenes",
   "display.scenes_empty": "No saved scenes. Type a name to save the current layout.",
   "display.state_off": "off",

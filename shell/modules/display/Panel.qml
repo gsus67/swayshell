@@ -300,6 +300,33 @@ Item {
     // Ya terminó una lectura de las escenas desde que se desplegó la sección: mientras corre la primera,
     // la lista vacía es «aún no se sabe», no «no hay ninguna».
     property bool scenesRead: false
+    // Lo leído de las escenas (qué escenas tienen un monitor ausente, cuáles dejan encendidos) y la ancla de
+    // sceneAnchor() dependen solo de qué monitores hay: conector, marca, modelo y serie, con los que el CLI
+    // reconoce a cada uno y por los que pregunta el panel. Escala, posición, modo o encendido solo eligen
+    // cuál de ellos es la ancla, no si existe. La clave de un conjunto de monitores son esas identidades
+    // ordenadas; la del panel, vacía si aún no se han leído las pantallas (no se sabe qué hay).
+    function monitorsKeyOf(list: var): string {
+        return JSON.stringify(Array.from(list, item => JSON.stringify([item.name, item.make, item.model, item.serial])).sort());
+    }
+    readonly property string monitorsKey: outputsRead ? monitorsKeyOf(outputs) : ""
+    // La clave de los monitores con los que el CLI calculó lo publicado en `scenes` (los devuelve junto a la
+    // lista, saneados igual que los de `status`); vacía si la lectura falló o el CLI no pudo leer las pantallas.
+    property string scenesMonitors: ""
+    // La última lectura buena de las escenas no pudo leer las pantallas (`monitors` null): `missing` y `lit`
+    // son null y es lo que se dice (display.scene_unknown_note), sin compararlo con los monitores del panel.
+    property bool scenesBlind: false
+    // Lo leído vale para los monitores de ahora: las escenas y las pantallas se leyeron y el CLI calculó la
+    // lista con este mismo conjunto. No es una bandera que se apague y se encienda: se deriva de lo leído, así
+    // que da igual en qué orden lleguen las lecturas (un monitor que se quita y se vuelve a poner, un evento
+    // tardío) y guardar o borrar una escena no la toca. Sin eso no se ofrece recuperar una escena.
+    readonly property bool scenesFresh: scenesRead && outputsRead && scenesMonitors !== ""
+        && scenesMonitors === monitorsKey
+    // Se dice por qué una escena no se puede recuperar (avisos bajo la fila): con lo leído fresco o, si no hay
+    // forma de tenerlo porque no se pudieron leer las pantallas (el CLI, o el panel y aún no lo ha logrado),
+    // «no se pudo comprobar». Mientras llega lo que falta (releer, o la respuesta de las pantallas) no se
+    // dice nada, porque habría que corregirlo.
+    readonly property bool scenesSaid: scenesFresh
+        || (scenesRead && scenesError === "" && (scenesBlind || (!outputsRead && readError !== "")))
     // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
     // un nombre que ya existe piden confirmación. Lo segundo lo decide el CLI, no la lista (que puede
     // estar desfasada: otro proceso guarda o borra): se pregunta al recibir display.error_scene_exists,
@@ -310,12 +337,15 @@ Item {
         scenesOpen = !scenesOpen;
         sceneAsk = null;
         scenesRead = false;
-        if (scenesOpen)
+        if (scenesOpen) {
+            // Plegada no se relee nada: lo leído puede ser de otro conjunto de monitores y no vale
+            // (scenesFresh) hasta que termine la lectura de ahora.
             readScenes();
+        }
     }
 
-    // Se leen al desplegar la sección, cuando cambia lo leído de las pantallas (de ellas depende qué
-    // escenas se pueden recuperar) y al guardar o borrar una.
+    // Se leen al desplegar la sección, cuando una lectura de las pantallas deja lo leído de las escenas sin
+    // valer para los monitores de ahora (revalidateScenes) y al guardar o borrar una.
     function readScenes(): void {
         if (sceneReader.running) {
             scenesAgain = true;
@@ -323,6 +353,19 @@ Item {
         }
         scenesAgain = false;
         sceneReader.running = true;
+    }
+
+    // Termina una lectura buena de las pantallas, con la sección abierta: si lo publicado de las escenas es de
+    // otro conjunto de monitores (cambiaron; o se supo por primera vez cuáles hay; o el CLI no pudo leerlos) se
+    // relee, y si hay una lectura en marcha se encadena otra, porque pudo lanzarse antes del cambio. Sin bucle:
+    // solo una respuesta de pantallas lo pide, y cada una nace de un evento de Sway o de una orden del panel.
+    // Si el conjunto es el mismo (escala, posición o modo no lo cambian) y no se está leyendo, no se hace nada.
+    function revalidateScenes(): void {
+        if (!scenesOpen || monitorsKey === "")
+            return;
+        if (!sceneReader.running && scenesMonitors === monitorsKey)
+            return;
+        readScenes();
     }
 
     // El CLI guarda los nombres en NFC: el mismo nombre compuesto o descompuesto es la misma escena.
@@ -387,10 +430,14 @@ Item {
     // Un monitor que la escena deja encendido (el que la lista da por su conector de ahora y su marca,
     // modelo y serie), mejor si ya lo está: la pregunta de la cuenta atrás va por él y no por uno que
     // la escena apague. Sin la lista de los que deja encendidos (lectura fallida) no se sabe cuál.
+    // `lit` puede ser null y, en la escena de un Repeater (modelData), una secuencia de QML: no es un
+    // Array de JS (Array.isArray da false), por eso se comprueba que sea una lista y se copia.
     function sceneAnchor(scene: var): var {
-        if (!Array.isArray(scene.lit))
+        const lit = scene.lit;
+        if (lit === null || lit === undefined || typeof lit.length !== "number" || typeof lit === "string")
             return undefined;
-        const kept = outputs.filter(output => scene.lit.some(saved => sameMonitor(output, saved)));
+        const saved = Array.from(lit);
+        const kept = outputs.filter(output => saved.some(entry => sameMonitor(output, entry)));
         return kept.find(output => output.active) ?? kept[0];
     }
 
@@ -398,7 +445,7 @@ Item {
     // disposición. El CLI comprueba que estén todos sus monitores y que quede alguno encendido.
     function applyScene(scene: var): void {
         const kept = sceneAnchor(scene);
-        if (busy || unsettled || scene.missing !== false || kept === undefined)
+        if (busy || unsettled || !scenesFresh || scene.missing !== false || kept === undefined)
             return;
         defer();
         confirmed = sceneSnapshot();
@@ -1044,9 +1091,6 @@ Item {
                     panel.outputs = result.outputs;
                     // Un monitor que se desconecta se vuelve a probar al volver a conectarlo.
                     panel.forgetRefused();
-                    // Qué escenas se pueden recuperar depende de los monitores conectados.
-                    if (panel.scenesOpen)
-                        panel.readScenes();
                     if (panel.outsideMark !== null)
                         revealFocusLater.start();
                 }
@@ -1054,6 +1098,8 @@ Item {
                 panel.keyboard = result.keyboard;
                 panel.outputsRead = true;
                 panel.readError = "";
+                // Qué escenas se pueden recuperar depende de qué monitores hay.
+                panel.revalidateScenes();
             } catch (failure) {
                 panel.readError = panel.errorKey(String(failure.message ?? ""));
             }
@@ -1178,25 +1224,37 @@ Item {
         arguments: ["scenes"]
         onExited: code => {
             let read = [];
+            let key = "";
+            let blind = false;
             let failed = "";
             try {
                 const result = JSON.parse(sceneReader.text);
                 if (code !== 0 || result.ok !== true)
                     throw new Error(result.error ?? "");
-                // Una respuesta buena sin lista no es «ninguna escena»: no se interpreta.
-                if (!Array.isArray(result.scenes))
+                // Una respuesta buena sin lista no es «ninguna escena»: no se interpreta. Los monitores son
+                // una lista, o null si el CLI no pudo leer las pantallas; otra cosa no se interpreta.
+                if (!Array.isArray(result.scenes) || (result.monitors !== null && !Array.isArray(result.monitors)))
                     throw new Error("");
+                if (result.monitors !== null)
+                    key = panel.monitorsKeyOf(result.monitors);
                 read = result.scenes;
+                blind = result.monitors === null;
             } catch (failure) {
                 // Un error del CLI trae su clave; si la salida no se interpreta (no es JSON, o no dice qué
                 // falló) no es un fallo de Sway ni se sabe cuál: tiene su texto.
-                const key = String(failure.message ?? "");
-                failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";
+                const reason = String(failure.message ?? "");
+                failed = reason.startsWith("display.error_") ? reason : "display.error_scenes_read";
             }
             panel.scenesError = failed;
-            // Con otra lectura pedida mientras esta corría (la sección se desplegó entonces), esta puede
-            // ser anterior: aún no se sabe.
-            panel.scenesRead = !panel.scenesAgain;
+            // Con otra lectura pedida mientras esta corría esta puede ser anterior: si aún no se sabía, se
+            // sigue sin saber, pero lo ya sabido no se quita (el «sin escenas» no parpadea entre lecturas).
+            if (!panel.scenesAgain)
+                panel.scenesRead = true;
+            // Lo leído se publica con la clave de los monitores con los que el CLI lo calculó (vacía si falló o
+            // no pudo leer las pantallas): si no es la de ahora no vale (scenesFresh), y la respuesta de las
+            // pantallas que lo confirme o lo contradiga lo releerá (revalidateScenes).
+            panel.scenesMonitors = key;
+            panel.scenesBlind = blind;
             // Sin cambios no se recrean los botones: un evento no debe quitar el foco.
             if (JSON.stringify(read) !== JSON.stringify(panel.scenes)) {
                 // Al reasignar se recrean los botones: se anota dónde estaba el teclado, salvo que ya
@@ -1740,6 +1798,7 @@ Item {
 
         Text {
             width: parent.width
+            objectName: "displayScenesEmpty"
             visible: panel.tab === 0 && panel.scenesOpen && panel.scenesRead && panel.scenesError === ""
                 && (panel.scenes ?? []).length === 0
             text: I18n.t("display.scenes_empty")
@@ -1792,7 +1851,9 @@ Item {
                         elideLabel: true
                         label: scene.modelData.name
                         description: I18n.t("display.scene_apply", {name: scene.modelData.name})
-                        interactive: !panel.busy && !panel.unsettled && scene.modelData.missing === false
+                        // Con lo leído de otros monitores no se ofrece (el botón sigue ahí, con el teclado).
+                        interactive: !panel.busy && !panel.unsettled && panel.scenesFresh
+                                     && scene.modelData.missing === false
                                      && panel.sceneAnchor(scene.modelData) !== undefined
                         onClicked: panel.applyScene(scene.modelData)
                     }
@@ -1810,9 +1871,33 @@ Item {
                 }
 
                 Text {
+                    objectName: "displaySceneMissingNote"
                     width: parent.width
-                    visible: scene.modelData.missing === true
+                    visible: panel.scenesSaid && scene.modelData.missing === true
                     text: I18n.t("display.scene_missing_note")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                // Sin saber si están (missing null: la lectura de las pantallas falló) o sin ninguna pantalla
+                // por la que preguntar (sceneAnchor indefinido) no se puede recuperar: el botón sale desactivado
+                // y aquí se dice por qué. Con missing true ya lo explica el aviso de arriba. Solo se dice con lo
+                // leído fresco (scenesFresh: el CLI lo calculó con los monitores de ahora) o si las pantallas no
+                // se pudieron leer (scenesSaid): plegar, cambiar de monitores y desplegar, o desplegar antes de
+                // la primera lectura de pantallas, no dice nada hasta releer, porque lo leído sería de otro
+                // conjunto y habría que corregirlo. Cambiar escala, posición o modo no cambia el conjunto: los
+                // avisos no se mueven.
+                Text {
+                    objectName: "displaySceneUnknownNote"
+                    width: parent.width
+                    visible: panel.scenesSaid && scene.modelData.missing !== true
+                             && (scene.modelData.missing !== false || panel.sceneAnchor(scene.modelData) === undefined)
+                    text: I18n.t("display.scene_unknown_note")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.muted

@@ -62,6 +62,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nombre se valida solo en el CLI (40 puntos de código tras NFC, sin límite de unidades UTF-16 en el
   campo); y cada pantalla del archivo exige `active` booleano. Con pruebas en
   `tests/unit/test_display_scenes.py`.
+- **El botón de recuperar una escena ya se puede pulsar (#448).** Salía desactivado aunque estuvieran todos
+  los monitores de la escena. Ahora se puede pulsar. Además del aviso de que falta un monitor, ahora bajo la
+  fila también se avisa (es/en) de que no se pudo comprobar porque no se pudieron leer las pantallas.
+  Mientras lo leído no corresponde a los monitores conectados, el botón espera desactivado, sin perder el
+  foco del teclado, y no se muestra ningún aviso, para no recuperar ni avisar con datos viejos. El verbo
+  `scenes` del CLI de pantallas devuelve además los monitores con los que calculó la lista (`monitors`). Con
+  pruebas que dibujan la fila, en `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección
