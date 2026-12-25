@@ -6548,8 +6548,8 @@ class SelinuxQmlTests(QuickshellCase):
             # Ends by itself with a valid list: what a read dropped by the closing window may still say.
             brief = base / "brief_helper.py"
             brief.write_text("import json, time\ntime.sleep(0.8)\nprint(json.dumps({\n"
-                             '    "ok": True, "messageKey": "", "command": %r,\n'
-                             '    "domains": [{"name": "late_t", "kind": "builtin"}]}))\n' % PERMISSIVE_COMMAND,
+                             f'    "ok": True, "messageKey": "", "command": {PERMISSIVE_COMMAND!r},\n'
+                             '    "domains": [{"name": "late_t", "kind": "builtin"}]}))\n',
                              encoding="utf-8")
             return ALERTS_VIEW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),

@@ -9,6 +9,7 @@ import shlex
 import sys
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -270,7 +271,7 @@ class PermissiveInterfaceTests(unittest.TestCase):
         for name, end in (("selinuxReturnEnforcing", "onClicked"), ("selinuxPermissiveLoad", "onClicked"),
                           ("selinuxPermissiveConfirmation", "onConfirmed"),
                           ("selinuxEnforcingConfirmation", "onConfirmed")):
-            start = view.index('objectName: "%s"' % name)
+            start = view.index(f'objectName: "{name}"')
             self.assertIn("view.windowWorking", view[start:view.index(end, start)], name)
         window = self.read("shell/core/SecurityWindow.qml")
         # Only what asks Polkit holds the summary: the firewall reads without authorization do not.
@@ -299,14 +300,14 @@ class PermissiveInterfaceTests(unittest.TestCase):
     # for all of it: a control that can open a prompt waits while ANOTHER service holds one (its own is in
     # its view's `busy`), and the read of the permissive domains holds one too. A new holder or a new
     # opener must be added here (and gated), or these tests fail.
-    PROMPT_HOLDERS = {
+    PROMPT_HOLDERS: ClassVar[dict] = {
         # holder: the expression of SecurityWindow that says it holds a prompt
         "selinux": "selinuxWorking", "permissive": "permissiveBusy", "contexts": "contextsWorking",
         "firewall": "firewallAuthorizing", "installTerminal": "installTerminalRunning"}
     # page -> (view, property of the controller that the body passes as `windowWorking`, the holders
     # other than its own that the property lists). `permissiveBusy` is passed separately for every page
     # but the summary, whose view reads the service itself.
-    PROMPT_PAGES = {
+    PROMPT_PAGES: ClassVar[dict] = {
         "selinux": ("SelinuxSummaryView", "otherServicesWorking", {"contexts", "firewall", "installTerminal"}),
         "booleans": ("SelinuxBooleansView", "otherServicesWorking", {"contexts", "firewall", "installTerminal"}),
         "contexts": ("SelinuxContextsView", "contextsBlocked", {"selinux", "firewall", "installTerminal"}),
@@ -314,7 +315,7 @@ class PermissiveInterfaceTests(unittest.TestCase):
         "firewall": ("FirewallView", "firewallBlocked", {"selinux", "contexts", "installTerminal"})}
     # Every place that starts a process, per file: (the ones that can ask for an authorization, Polkit or
     # sudo in a terminal; the ones that run as the user and never ask: reads and previews).
-    PROMPT_PROCESS_FILES = {
+    PROMPT_PROCESS_FILES: ClassVar[dict] = {
         "shell/core/SelinuxService.qml": (
             ("terminal", "applyProcess", "actionProcess", "permissiveProcess"),
             ("process", "booleansProcess", "previewProcess", "alertsProcess", "permissivePreviewProcess",
@@ -349,21 +350,21 @@ class PermissiveInterfaceTests(unittest.TestCase):
             "permissiveBusy": ("selinux.permissiveLoading", "selinux.permissiveRunning"),
             "installTerminalRunning": ("packageTerminal.running",)}
         for name, members in holders.items():
-            start = window.index("readonly property bool %s:" % name)
+            start = window.index(f"readonly property bool {name}:")
             expression = window[start:window.index("\n    readonly", start)]
             for member in members:
                 self.assertIn(member, expression, name)
         self.assertEqual(set(self.PROMPT_HOLDERS.values()), set(holders))
         # Each page waits for the holders that are not its own, through the property the body passes it.
         for page, (view_name, prop, others) in self.PROMPT_PAGES.items():
-            start = window.index("readonly property bool %s:" % prop)
+            start = window.index(f"readonly property bool {prop}:")
             expression = window[start:window.index("\n    readonly", start)].split(":", 1)[1]
             listed = {holder for holder, name in self.PROMPT_HOLDERS.items()
-                      if re.search(r"\b%s\b" % name, expression)}
+                      if re.search(rf"\b{name}\b", expression)}
             self.assertEqual(listed, others, page)
-            block = body[body.index("\n                %s {" % view_name):]
+            block = body[body.index(f"\n                {view_name} {{"):]
             block = block[:block.index("\n                }\n")]
-            self.assertIn("windowWorking: rootItem.controller.%s" % prop, block, page)
+            self.assertIn(f"windowWorking: rootItem.controller.{prop}", block, page)
             if page != "selinux":
                 self.assertIn("permissiveBusy: rootItem.controller.permissiveBusy", block, page)
         # Every process that asks for an authorization starts where the inventory says, and nowhere else

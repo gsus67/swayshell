@@ -13,7 +13,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing, y la
   ventana no lo mostraba. Ahora el botón «Comprobar dominios permisivos (autorización)» enseña el
   comando exacto, pide confirmación y solo entonces lo lee con Polkit (nunca al arrancar ni de forma
-  periódica). Si hay alguno, avisa y los lista, con su origen (política o personalizado); si no se puede
+  periódica). Si hay alguno, avisa y los lista, con su origen («incluido en la política» o «personalizado»); si no se puede
   leer, dice «No se pudieron leer los dominios permisivos.» y nunca «Ningún dominio es permisivo.».
   Solo lee: no añade ni quita ninguno. Detalle en `docs/SELINUX.md`. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
