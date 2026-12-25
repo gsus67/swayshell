@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **ShellCheck revisa también `run-exe.sh` y una prueba impide que un script de shell quede fuera (#481).**
+  El trabajo `shellcheck` de la integración continua (`.github/workflows/security.yml`) no incluía
+  `run-exe.sh`, así que ese script llegaba sin análisis. Ahora está en la lista, y
+  `tests/unit/test_ci_workflows.py` compara esa lista con los archivos versionados: falla si un script
+  de shell (por extensión `.sh`, `.bash`, `.zsh` o `.ksh`, o por shebang de `sh`, `bash`, `dash`, `ash`,
+  `ksh`, `mksh` o `zsh`, directa o mediante `env` con opciones y asignaciones) no está cubierto, o si la
+  lista nombra algo que no es un script de shell versionado. Solo cambia la integración continua y sus
+  pruebas; ningún script se ejecuta de otra forma.
+
 - **Pantallas: la lista ya no muestra «Unknown Unknown» (#478).** Cuando Sway no conoce la marca o el
   modelo de un monitor los da como «Unknown» y la lista de Pantallas lo enseñaba tal cual. Ahora se
   omite la parte que es exactamente «Unknown» (`Panel.qml`, `deviceName`); si ninguna se conoce, solo
