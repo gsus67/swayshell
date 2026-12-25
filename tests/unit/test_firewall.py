@@ -3544,44 +3544,83 @@ ShellRoot {
             // "Load rules": the button sits right under them, above the tabs, not at the end of
             // the rules card. It stays hidden without needsAuth and without permission to change.
             const loadRules = root.findBy(confirmView, item => item.objectName === "firewallLoadRules");
-            const loadRulesHiddenWithoutAuth = Boolean(loadRules) && !loadRules.visible;
-            mockSvc.active = true;
-            mockSvc.rulesLoaded = false;
-            mockSvc.needsAuth = true;
-            confirmView.currentTab = 0;
-            confirmView.advancedOpen = false;
+            const authPrompt = root.findBy(confirmView, item => item.objectName === "firewallAuthPrompt");
             const policyBox = root.findBy(confirmView, item => item.objectName === "firewallPolicy_outgoing");
             const tabsRow = root.findBy(confirmView, item => item.objectName === "firewallTabs");
-            // The positioner holding the prompt card re-lays out its children lazily: force it
-            // so the positions below are read after the card appears and the tabs move down.
-            root.findBy(confirmView, item => item.objectName === "firewallAuthPrompt").parent.forceLayout();
-            const boxBottom = policyBox.mapToItem(confirmView, 0, policyBox.height).y;
-            const loadTop = loadRules.mapToItem(confirmView, 0, 0).y;
-            const loadBottom = loadRules.mapToItem(confirmView, 0, loadRules.height).y;
-            const tabsTop = tabsRow.mapToItem(confirmView, 0, 0).y;
-            const loadRulesBesideBoxes = loadRules.visible && policyBox.text === I18n.t("firewall.authorization_required")
-                && loadTop >= boxBottom && loadBottom <= tabsTop;
-            const loadRulesOutsideRulesCard = !root.findBy(
-                root.findBy(confirmView, item => item.objectName === "firewallRulesCount").parent.parent,
-                item => item.objectName === "firewallLoadRules");
-            const loadsBefore = mockSvc.privilegedLoads;
-            loadRules.clicked();
-            const loadRulesAsksPrivileged = mockSvc.privilegedLoads === loadsBefore + 1;
-            confirmView.currentTab = 2;
-            const loadRulesOnEveryTab = loadRules.visible;
-            confirmView.currentTab = 0;
-            mockSvc.canMutate = false;
-            const loadRulesNeedsPermission = !loadRules.visible;
-            mockSvc.canMutate = true;
-            confirmView.armConfirmation({kind: "zone", zone: "home"});
-            const loadRulesBlockedWhileConfirming = !loadRules.interactive;
-            confirmView.cancelConfirmation();
+            const rulesCount = root.findBy(confirmView, item => item.objectName === "firewallRulesCount");
+            const rulesHeading = root.findBy(confirmView, item => item.text === I18n.t("firewall.rules_title"));
+            const authHint = authPrompt
+                ? root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint")) : null;
+            // A missing object fails this check (and the QML check list) instead of throwing.
+            let loadRulesBehaviour = Boolean(loadRules && authPrompt && authPrompt.parent && authHint
+                && policyBox && tabsRow && rulesCount && rulesCount.parent && rulesCount.parent.parent
+                && rulesHeading);
+            if (loadRulesBehaviour) {
+                const loadRulesHiddenWithoutAuth = !loadRules.visible && !authPrompt.visible;
+                const policyRows = [
+                    {id: "ufw:policy:in", kind: "policy", target: "incoming", action: "deny", direction: "in", removable: false},
+                    {id: "ufw:policy:fwd", kind: "policy", target: "forward", action: "deny", direction: "fwd", removable: false}
+                ];
+                const savedRules = mockSvc.rules;
+                mockSvc.active = true;
+                mockSvc.rulesLoaded = false;
+                mockSvc.needsAuth = true;
+                mockSvc.rules = [];
+                confirmView.currentTab = 0;
+                confirmView.advancedOpen = false;
+                // The positioner holding the prompt card re-lays out its children lazily: force it
+                // so the positions below are read after the card appears and the tabs move down.
+                if (typeof authPrompt.parent.forceLayout === "function") authPrompt.parent.forceLayout();
+                const boxBottom = policyBox.mapToItem(confirmView, 0, policyBox.height).y;
+                const loadTop = loadRules.mapToItem(confirmView, 0, 0).y;
+                const loadBottom = loadRules.mapToItem(confirmView, 0, loadRules.height).y;
+                const tabsTop = tabsRow.mapToItem(confirmView, 0, 0).y;
+                const loadRulesBesideBoxes = loadRules.visible && policyBox.text === I18n.t("firewall.authorization_required")
+                    && loadTop >= boxBottom && loadBottom <= tabsTop;
+                const loadRulesShowsHint = authHint.visible && authHint.textFormat === Text.PlainText;
+                const loadRulesOutsideRulesCard = !root.findBy(
+                    rulesCount.parent.parent, item => item.objectName === "firewallLoadRules");
+                // The rules card does not open just for needsAuth: with nothing to list it stays
+                // closed, with the policy rows UFW still returns it shows them, and the advanced
+                // button still opens it either way.
+                const rulesCardClosedWithoutRows = !rulesHeading.visible;
+                mockSvc.rules = policyRows;
+                const rulesCardShowsPolicyRows = rulesHeading.visible;
+                mockSvc.rules = [];
+                confirmView.advancedOpen = true;
+                const rulesCardFollowsAdvanced = rulesHeading.visible;
+                confirmView.advancedOpen = false;
+                const loadsBefore = mockSvc.privilegedLoads;
+                loadRules.clicked();
+                const loadRulesAsksPrivileged = mockSvc.privilegedLoads === loadsBefore + 1;
+                const loadRulesOnEveryTab = [0, 1, 2, 3].every(tab => {
+                    confirmView.currentTab = tab;
+                    return loadRules.visible && authPrompt.visible;
+                });
+                confirmView.currentTab = 0;
+                mockSvc.canMutate = false;
+                const loadRulesNeedsPermission = !loadRules.visible;
+                mockSvc.canMutate = true;
+                confirmView.armConfirmation({kind: "zone", zone: "home"});
+                const loadsWhileConfirming = mockSvc.privilegedLoads;
+                loadRules.clicked();
+                const loadRulesBlockedWhileConfirming = !loadRules.interactive
+                    && mockSvc.privilegedLoads === loadsWhileConfirming;
+                confirmView.cancelConfirmation();
+                mockSvc.rules = policyRows;
+                mockSvc.needsAuth = false;
+                mockSvc.rulesLoaded = true;
+                const loadRulesGoneWhenLoaded = !loadRules.visible && !authPrompt.visible;
+                const rulesCardClosedWhenLoaded = !rulesHeading.visible;
+                mockSvc.rules = savedRules;
+                loadRulesBehaviour = loadRulesHiddenWithoutAuth && loadRulesBesideBoxes && loadRulesShowsHint
+                    && loadRulesOutsideRulesCard && rulesCardClosedWithoutRows && rulesCardShowsPolicyRows
+                    && rulesCardFollowsAdvanced && loadRulesAsksPrivileged && loadRulesOnEveryTab
+                    && loadRulesNeedsPermission && loadRulesBlockedWhileConfirming && loadRulesGoneWhenLoaded
+                    && rulesCardClosedWhenLoaded;
+            }
             mockSvc.needsAuth = false;
             mockSvc.rulesLoaded = true;
-            const loadRulesGoneWhenLoaded = !loadRules.visible;
-            const loadRulesBehaviour = loadRulesHiddenWithoutAuth && loadRulesBesideBoxes
-                && loadRulesOutsideRulesCard && loadRulesAsksPrivileged && loadRulesOnEveryTab
-                && loadRulesNeedsPermission && loadRulesBlockedWhileConfirming && loadRulesGoneWhenLoaded;
             confirmView.advancedOpen = true;
             mockSvc.active = true;
             confirmView.currentTab = 1;

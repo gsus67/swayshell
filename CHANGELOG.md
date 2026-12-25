@@ -16,10 +16,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   debajo de esos recuadros y encima de las pestañas, en todas las pestañas; mantiene las mismas
   condiciones (solo con permiso para cambiar, y bloqueado mientras se confirma otra acción) y la misma
   acción (`refreshPrivileged`), y no se sondea nada al arrancar. La tarjeta de reglas ya no se abre
-  vacía solo por necesitar autorización: sigue el botón de reglas avanzadas. La prueba de QML del
-  cortafuegos comprueba la posición del botón (bajo los recuadros y sobre las pestañas, fuera de la
-  tarjeta de reglas), que pide los permisos al pulsarlo, que no sale sin `needsAuth` ni sin permiso
-  para cambiar, y que no se puede pulsar mientras se confirma otra acción.
+  vacía solo por necesitar autorización: sigue el botón de reglas avanzadas, y solo se abre sola con
+  `needsAuth` si hay filas que mostrar (las políticas de entrada, salida y reenvío que UFW devuelve
+  sin autorización). La prueba de QML del cortafuegos comprueba la posición del botón (bajo los
+  recuadros y sobre las pestañas, fuera de la tarjeta de reglas), su texto de ayuda, que pide los
+  permisos al pulsarlo, que está en las cuatro pestañas, que no sale sin `needsAuth` ni sin permiso
+  para cambiar, que ni se puede pulsar ni pide permisos mientras se confirma otra acción, y el
+  comportamiento de la tarjeta de reglas con `needsAuth` (cerrada sin filas, abierta con filas de
+  política y según el botón de avanzadas).
 
 - **Pruebas de QML que no dependen de la carga del equipo (#446).** Las del panel de pantallas
   fallaban de forma intermitente con el equipo cargado porque cada caso tenía un plazo fijo de

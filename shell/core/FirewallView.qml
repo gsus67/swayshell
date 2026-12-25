@@ -1547,10 +1547,13 @@ Item {
             }
         }
 
-        // Open rules / services / ports list card.
+        // Open rules / services / ports list card. With the rules unreadable (needsAuth) it opens
+        // by itself only when there are rows to show (the policy rows UFW still returns); the
+        // "Load rules" prompt lives in its own card above the tabs.
         Card {
             width: parent.width
-            visible: view.currentTab === 0 && Boolean(view.firewall && view.firewall.available && view.advancedOpen)
+            visible: view.currentTab === 0 && Boolean(view.firewall && view.firewall.available
+                && (view.advancedOpen || (view.firewall.needsAuth && rulesColumn.shownRules.length > 0)))
             implicitHeight: rulesColumn.implicitHeight + 2 * Theme.spacing
 
             Column {

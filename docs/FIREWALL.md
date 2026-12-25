@@ -83,7 +83,15 @@ en ejecución se conservan y `permanentLoaded` queda en `false`.
 Si la lectura sin privilegios requiere autorización, las filas de reglas y las
 políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas)».
 «Consultando estado del cortafuegos…» solo aparece durante la consulta.
-El botón «Cargar reglas» permite solicitar la autorización explícitamente.
+El botón «Cargar reglas» permite solicitar la autorización explícitamente: está en
+una tarjeta propia, con su texto de ayuda, justo debajo de los recuadros
+Entrada/Salida y encima de las pestañas, visible en todas ellas mientras haga falta
+autorizar. Solo sale con permiso para cambiar el cortafuegos, no se puede pulsar
+mientras se confirma otra acción y no se lee nada al arrancar: la autorización se pide
+únicamente al pulsarlo. La tarjeta de reglas ya no se abre vacía por necesitar
+autorización: sigue el botón de reglas avanzadas y, con la autorización pendiente,
+solo se abre sola si hay filas que mostrar (las políticas de entrada, salida y
+reenvío que UFW devuelve sin autorización).
 También se puede abrir la ventana directamente mediante
 `qs ipc call swayshell open firewall`; se usa la pantalla enfocada y se ignora
 la petición mientras la sesión está bloqueada. El cortafuegos es una página de la
