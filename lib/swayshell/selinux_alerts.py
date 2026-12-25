@@ -1,7 +1,8 @@
 """SELinux denial alerts: a defensive parser of `sealert -l '*'` and the suggestion adapter.
 
 Everything here is pure: no input or output, no subprocess, no clock, no environment, no file
-(the order of the alerts only reads the zone names of the local time, to tell summer from winter).
+(the order of the alerts only reads the zone names and the rules of the local time zone, through
+`time.tzname` and `time.mktime`: `TZ` or `/etc/localtime`, to tell summer from winter).
 The text of `sealert` is third-party text and is never trusted: control characters, ANSI
 sequences and invisible formatting characters are removed from what is displayed and marked inside
 commands, every field has a length limit, the number of alerts and of suggestions is bounded and
@@ -26,7 +27,7 @@ import time
 from . import selinux as se
 
 # Limits of the parser.
-MAX_INPUT_CHARS = 16 * 1024 * 1024  # linear: every line is cut and only the 200 newest alerts stay
+MAX_INPUT_CHARS = 16 * 1024 * 1024  # linear: lines are read one at a time, only the 200 newest alerts stay
 _UNREADABLE = float("-inf")  # the sort key of a date that is missing or not real
 MAX_ALERTS = 200
 MAX_SUGGESTIONS = 20
@@ -178,28 +179,71 @@ def _marked(line):
     return UNSAFE_CHARS_RE.sub("\ufffd", ANSI_RE.sub("\ufffd", line))
 
 
+_WORD_MASKS = {}  # word -> (masks, complete): the few words that are looked for, built once
+
+
+def _word_masks(word):
+    """Bit i of the mask of a letter stands for the first i + 1 letters of `word`, and the last
+    bit for the whole word."""
+    if word not in _WORD_MASKS:
+        masks = {}
+        for position, letter in enumerate(word):
+            masks[letter] = masks.get(letter, 0) | 1 << position
+        _WORD_MASKS[word] = (masks, 1 << (len(word) - 1))
+    return _WORD_MASKS[word]
+
+
+class _Spotter:
+    """Looks for `word` in the compact form of a text that comes in pieces: only ASCII letters and
+    digits, case folded, as it came (before any cleaning). An escape sequence can have letters and
+    digits of its own, so after an ESC or C1 character any of them may be skipped, whatever the
+    sequence is. It keeps no piece, only the few letters a word split between two pieces needs, so
+    a chain of continued lines of any length takes the same memory."""
+
+    def __init__(self, word):
+        self.word = word
+        self.masks, self.complete = _word_masks(word)
+        self.reset()
+
+    def reset(self):
+        """Start a new text."""
+        self.found = self.escaped = False
+        self.tail = ""  # the last letters, while no escape was seen
+        self.matched = self.waiting = 0  # `matched` ends at the last letter, `waiting` after an escape
+
+    def feed(self, text):
+        """The next piece of the text; `found` says whether the word is in what came so far."""
+        if self.found:
+            return
+        compact = _NOT_COMPACT_RE.sub("", text.casefold())
+        if not self.escaped:
+            if not _ESCAPE_RE.search(compact):
+                joined = self.tail + compact
+                self.found = self.word in joined
+                self.tail = joined[1 - len(self.word):] if len(self.word) > 1 else ""
+                return
+            # From the first escape on, the search is bit-parallel; the letters before it, which
+            # are all of the partial matches that can go on, start it.
+            self.escaped = True
+            compact = self.tail + compact
+        matched, waiting = self.matched, self.waiting
+        for character in compact:
+            if character.isalnum():
+                matched = ((matched | waiting) << 1 | 1) & self.masks.get(character, 0)
+                if matched & self.complete:
+                    self.found = True
+                    break
+            else:
+                matched, waiting = 0, waiting | matched
+        self.matched, self.waiting = matched, waiting
+
+
 def _mentions(word, text):
-    """Whether the compact form of `text` (as it came, before any cleaning) has `word`: only ASCII
-    letters and digits, case folded. An escape sequence can have letters and digits of its own, so
-    after an ESC or C1 character any of them may be skipped, whatever the sequence is."""
-    compact = _NOT_COMPACT_RE.sub("", text.casefold())
-    if not _ESCAPE_RE.search(compact):
-        return word in compact
-    # Bit-parallel search: bit i stands for the first i + 1 letters of `word`. `matched` ends at
-    # the current character; `waiting` was followed by an escape, so it may go on anywhere later.
-    masks = {}
-    for position, letter in enumerate(word):
-        masks[letter] = masks.get(letter, 0) | 1 << position
-    complete = 1 << (len(word) - 1)
-    matched = waiting = 0
-    for character in compact:
-        if character.isalnum():
-            matched = ((matched | waiting) << 1 | 1) & masks.get(character, 0)
-            if matched & complete:
-                return True
-        else:
-            matched, waiting = 0, waiting | matched
-    return False
+    """Whether the compact form of `text` (as it came, before any cleaning) has `word`; see
+    `_Spotter`."""
+    spotter = _Spotter(word)
+    spotter.feed(text)
+    return spotter.found
 
 
 def _field(text, limit):
@@ -534,23 +578,23 @@ class _Alert:
         self.in_info = False
         self.pending = None  # (text, body, source, overlong) of a line that ends with a backslash
         self.label_rule = False
-        self.chain = []  # the lines continued so far, as they came, to find a split `fcontext`
+        self.chain = _Spotter("fcontext")  # the lines continued so far, as they came, for a split `fcontext`
         self.omitted = False  # something of this alert is not in the answer
 
     def look_for_label_rule(self, line, continued):
-        """Keep the whole `line` until its chain of continued lines ends, whatever is shown of
-        them. Only up to `Additional Information`: after it the word is part of a path or of an
-        audit record."""
+        """Look in the whole `line`, whatever is shown of it, and go on in the next one while the
+        chain of continued lines lasts; no line is kept. Only up to `Additional Information`:
+        after it the word is part of a path or of an audit record."""
         if self.label_rule or self.section not in ("head", "plugin"):
             return
-        self.chain.append(line)
+        self.chain.feed(line)
         if not continued:
             self.check_chain()
 
     def check_chain(self):
-        """Look for `fcontext` in the joined chain, as it came."""
-        self.label_rule = self.label_rule or _mentions("fcontext", "".join(self.chain))
-        self.chain = []
+        """Take what was found in the chain, as it came, and start a new one."""
+        self.label_rule = self.label_rule or self.chain.found
+        self.chain.reset()
 
     def feed(self, raw, text, overlong, continued):
         """One line: `raw` is at most MAX_LINE_CHARS characters, `text` is how it is displayed
@@ -620,14 +664,17 @@ class _Alert:
                 return
             if overlong:  # a command cut in the middle would be misleading to copy
                 self.omitted = True
-            else:
+            elif body not in block["commands"] and len(block["commands"]) <= MAX_SUGGESTIONS:
+                # The first MAX_SUGGESTIONS + 1 different ones of the block are all that `finish`
+                # can use (it takes MAX_SUGGESTIONS and says that there are more).
                 block["commands"].append(body)
             return
         if text == "Do" or text.endswith(("execute:", "executing:", "run:")):
             block["marker"], self.after_marker = True, True
             if text == "Do":
                 return
-        if not block["marker"] and not discarded:
+        if not block["marker"] and not discarded and len(block["advice"]) < MAX_ADVICE_CHARS:
+            # Each line has a character at least: this many lines are all that the advice shows.
             block["advice"].append(text)
 
     def _info_line(self, text):
@@ -635,7 +682,7 @@ class _Alert:
         if cut <= 0:
             return
         key, value = text[:cut].strip(), text[cut:].strip()
-        if value:
+        if value and key == "Target Objects":  # the only one that is read: nothing else is kept
             self.info.setdefault(key, value)
 
     def _dated_line(self, text):
@@ -708,6 +755,19 @@ def _seen_key(seen):
         return _UNREADABLE
 
 
+def _lines(text):
+    """The lines of `text`, which end only at LF, one at a time: the same as splitting it at every LF
+    (the empty one after a last LF included) without a list of all of them."""
+    start = 0
+    while True:
+        end = text.find("\n", start)
+        if end < 0:
+            yield text[start:]
+            return
+        yield text[start:end]
+        start = end + 1
+
+
 def _failure(message_key):
     return {"ok": False, "status": "error", "messageKey": message_key, "alerts": [], "total": 0,
             "truncated": False}
@@ -731,9 +791,10 @@ def parse_sealert_output(text, cut=False):
     tell summer from winter time; an alert whose date is missing or not real goes last; equal dates
     keep the order of `sealert`), and past 200 the oldest of what was read are dropped. The count and
     the dates are the last lines of their name after `Additional Information`, so a path with a line
-    break cannot put its own in front of the real ones. At most 20 suggestions per alert are read; `truncated` says that something is missing, with
-    `selinux.alert.more_alerts` (alerts) or `selinux.alert.more_suggestions` (suggestions or
-    plugins of an alert, or a command or continued line that is too long).
+    break cannot put its own in front of the real ones. At most 20 suggestions per alert are read;
+    `truncated` says that something is missing, with `selinux.alert.more_alerts` (alerts) or
+    `selinux.alert.more_suggestions` (suggestions or plugins of an alert, or a command or continued
+    line that is too long).
 
     Each alert is `{id, source, permission, class, target, count, firstSeen, lastSeen, plugin,
     confidence, advice, suggestions, labelRule}`: `id` is the index in this answer, `count` an int
@@ -754,7 +815,8 @@ def parse_sealert_output(text, cut=False):
         return _failure(INPUT_TOO_LARGE)
     # Only the MAX_ALERTS newest alerts stay (a heap of `(moment, -position, fields, omitted)`; the
     # smallest is the oldest and, among equal moments, the last one of sealert), so the memory does
-    # not grow with the output; each alert is finished when the next header closes it.
+    # not grow with the number of alerts; the lines are read one at a time, and each alert is
+    # finished when the next header closes it.
     kept, read, current, unread, content = [], 0, None, False, False
 
     def keep(alert):
@@ -768,7 +830,7 @@ def parse_sealert_output(text, cut=False):
             unread = True
             heapq.heappushpop(kept, entry)
 
-    for line in text.split("\n"):
+    for line in _lines(text):
         overlong = len(line) > MAX_LINE_CHARS
         raw = line[:MAX_LINE_CHARS]
         stripped = _visible(raw).strip()

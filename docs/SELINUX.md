@@ -1051,8 +1051,10 @@ de `selinux.py` (`validate_boolean`, `validate_relabel`, `validate_file_context`
   Entrada que no es `str` (`selinux.alert.input_invalid`), de más de 16 MiB
   (`input_too_large`) o sin ninguna cabecera reconocible (`output_unrecognized`) da
   `ok: false`. Texto vacío da `ok: true` y cero avisos. Los avisos salen del más reciente al
-  más antiguo por `lastSeen` (su inicio `AAAA-MM-DD HH:MM:SS` en hora local, con el nombre de la zona
-  para distinguir la hora de verano de la de invierno, también en la hora repetida de otoño; un aviso
+  más antiguo por `lastSeen` (su inicio `AAAA-MM-DD HH:MM:SS` o `AAAA-MM-DDTHH:MM:SS` en hora local,
+  con el nombre de la zona para distinguir la hora de verano de la de invierno, también en la hora
+  repetida de otoño; el orden usa las reglas de la zona horaria del sistema, `TZ` o
+  `/etc/localtime`, no solo los nombres de zona; un aviso
   cuya fecha falta o no es real, como `2026-99-99 99:99:99`, va al final; con fechas iguales se conserva
   el orden de `sealert`); pasados 200 se descartan los más antiguos **de lo leído** (si la salida se
   cortó en el límite, los posteriores al corte no se ven), y `id` es el índice en esa respuesta ya
@@ -1169,8 +1171,11 @@ una sugerencia de puerto los necesita.
   no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto. Si
   pasa de 16 MiB, se detiene `sealert`, se conservan los avisos completos de lo leído, ordenados
   del más reciente al más antiguo (los posteriores al corte no se ven) y se marca `truncated`
-  (el aviso cortado en el límite se descarta). El analizador solo guarda los 200 más recientes, así
-  que la memoria no crece con la salida.
+  (el aviso cortado en el límite se descarta). El analizador recorre la salida línea a línea (sin
+  construir la lista de líneas) y solo guarda los 200 más recientes: además del texto de la salida,
+  la memoria que usa no crece con el número de líneas ni de avisos, solo con lo que cada aviso en
+  curso guarda de sí mismo (campos, consejos y órdenes de ese aviso). Una prueba acota el tiempo y la
+  memoria con una salida de líneas muy cortas y con líneas continuadas con barra invertida.
 - Solo si hay avisos se ejecuta después `getsebool -a`, también sin privilegios, para saber
   qué booleanos existen.
 - `sealert` muere con el puente que lo lanzó (señal de muerte del padre del núcleo): cancelar

@@ -6,6 +6,7 @@ import re
 import string
 import sys
 import time
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -707,6 +708,87 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(result["alerts"][2]["lastSeen"], bad)
         two = self.seen_alert("x", "2026-99-99 99:99:99") + self.seen_alert("y", "no")
         self.assertEqual(self.sources(sa.parse_sealert_output(two)), ["x", "y"])
+
+    def test_a_zone_without_summer_time_and_the_t_separator_are_ordered(self):
+        zone = os.environ.get("TZ")
+        os.environ["TZ"] = "UTC0"  # one name for both: the zone equals the summer and the winter name
+        time.tzset()
+        self.addCleanup(self.restore_zone, zone)
+        self.assertEqual(time.tzname, ("UTC", "UTC"))
+        for separator in (" ", "T"):
+            with self.subTest(separator=separator):
+                text = "".join(self.seen_alert(name, f"2026-12-{day}{separator}10:00:00 UTC")
+                               for name, day in (("a", "20"), ("b", "22"), ("c", "21")))
+                self.assertEqual(self.sources(sa.parse_sealert_output(text)), ["b", "c", "a"])
+        # Both separators, and a date without a zone name, in one output.
+        text = (self.seen_alert("a", "2026-12-20 10:00:00 UTC") + self.seen_alert("b", "2026-12-21T10:00:00 UTC")
+                + self.seen_alert("c", "2026-12-20T23:00:00") + self.seen_alert("d", "2026-12-22 01:00:00 XYZ"))
+        self.assertEqual(self.sources(sa.parse_sealert_output(text)), ["d", "b", "c", "a"])
+        # The same moment in both separators keeps the order of sealert.
+        same = self.seen_alert("a", "2026-12-20T10:00:00 UTC") + self.seen_alert("b", "2026-12-20 10:00:00 UTC")
+        self.assertEqual(self.sources(sa.parse_sealert_output(same)), ["a", "b"])
+
+    def test_a_long_output_is_read_in_bounded_time_and_memory(self):
+        head = "SELinux is preventing /usr/bin/x from read access on the file /srv/a.\n\n"
+        plugin = "*****  Plugin catchall (1.0 confidence) suggests   **********\n\n"
+        # Lines that are very short, empty or continued by a backslash, before and inside a plugin
+        # block: nothing may be kept per line (a list of the lines of 400 000 of them takes 20 MiB or more).
+        shapes = {"empty": (head, "\n"), "short": (head, "ab\n"), "continued": (head, "x\\\n"),
+                  "continued_in_plugin": (head + plugin, "x\\\n"), "short_in_plugin": (head + plugin, "ab\n")}
+        for name, (start, line) in shapes.items():
+            with self.subTest(shape=name):
+                text = start + line * 400_000
+                began = time.perf_counter()
+                result = sa.parse_sealert_output(text)
+                self.assertLess(time.perf_counter() - began, 15)
+                self.assertEqual((result["ok"], result["total"]), (True, 1))
+                tracemalloc.start()
+                try:
+                    sa.parse_sealert_output(text)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_the_lines_and_the_search_of_a_split_word_do_not_depend_on_how_the_text_is_cut(self):
+        for text in ("", "\n", "a", "a\n", "\na", "a\n\nb\n", "a\r\nb", "\n\n"):
+            self.assertEqual(list(sa._lines(text)), text.split("\n"), text)
+
+        def reference(word, text):  # the search on the whole text, as it was before it was split in pieces
+            compact = re.sub(r"[^a-z0-9\x1b\x80-\x9f]+", "", text.casefold())
+            if not re.search(r"[\x1b\x80-\x9f]", compact):
+                return word in compact
+            masks = {}
+            for position, letter in enumerate(word):
+                masks[letter] = masks.get(letter, 0) | 1 << position
+            matched = waiting = 0
+            for character in compact:
+                if character.isalnum():
+                    matched = ((matched | waiting) << 1 | 1) & masks.get(character, 0)
+                    if matched & 1 << (len(word) - 1):
+                        return True
+                else:
+                    matched, waiting = 0, waiting | matched
+            return False
+
+        rng = random.Random(466)
+        noise = ["\x1b[1;2m", "\x9b3", "zz", " ", "\\", "-", "\x1b", "FC", "t", "f", "Ext"]
+        found = 0
+        for _ in range(4000):
+            word = "fcontext"
+            cuts = sorted(rng.sample(range(1, len(word)), rng.randint(0, 4)))
+            pieces = [word[start:end] for start, end in zip([0, *cuts], [*cuts, len(word)])]
+            for _ in range(rng.randint(0, 3)):
+                pieces.insert(rng.randint(0, len(pieces)), rng.choice(noise))
+            text = "".join(pieces)
+            spotter = sa._Spotter("fcontext")
+            for piece in pieces:
+                spotter.feed(piece)
+            self.assertEqual(spotter.found, reference("fcontext", text), pieces)
+            self.assertEqual(sa._mentions("fcontext", text), reference("fcontext", text), pieces)
+            found += spotter.found
+        self.assertGreater(found, 500)  # the cases are not all the same answer
+        self.assertLess(found, 3500)
 
     def test_a_field_with_a_line_break_cannot_put_its_own_dates_in_front_of_the_real_ones(self):
         fake = ("Target Objects                /srv/x\n"
