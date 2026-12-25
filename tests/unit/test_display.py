@@ -383,7 +383,8 @@ class ManifestTests(unittest.TestCase):
         widget = (MODULE_DIR / "Widget.qml").read_text()
         events = (ROOT / "shell/core/DisplayEvents.qml").read_text()
         self.assertIn("readonly property string error: writeError || readError", panel)
-        self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.readError = "";')
+        self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.outputsRead = true;\s*'
+                                r'panel\.readError = "";')
         self.assertIn("Component.onCompleted: refresh()", panel)
         self.assertRegex(panel, r"DisplayEvents \{\s*onChanged: panel\.refresh\(\)")
         # El único temporizador que espera es la cuenta atrás de la reversión; los demás son disparos

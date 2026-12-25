@@ -9,6 +9,30 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Escenas de pantallas (#214).** En la pestaña de uso diario del panel de pantallas se puede guardar la
+  disposición actual con un nombre, listarla, recuperarla y borrarla (`scenes`, `scene-save`,
+  `scene-delete` y `scene-apply` en `display_cli.py`). Recuperar una escena usa la misma validación,
+  cuenta atrás y vuelta atrás que los demás cambios de disposición y nunca deja todos los monitores
+  apagados; si falta un monitor encendido de la escena, se avisa y no se ordena nada. Los monitores se
+  identifican por marca, modelo y serie antes que por conector (si la clave guardada cambia porque se
+  conecta o desconecta un gemelo idéntico, se reconoce por el mismo conector o por un único candidato, nunca
+  entre ambiguos ni con un monitor para dos entradas). «No hay escenas guardadas» y «No se encontraron
+  pantallas» solo salen tras una lectura terminada. Se guardan en
+  `~/.config/swayshell/display-scenes.json` con escritura atómica y nombres validados (nunca rutas), y no
+  se añade ningún sondeo al arrancar. Un monitor encendido que no es de la escena se apaga al recuperarla;
+  borrar y sustituir una escena piden confirmación (para sustituir, `scene-save` con un nombre que ya
+  existe falla con `display.error_scene_exists`, comprobado con el cerrojo tomado, y solo con `replace`
+  sustituye; el panel pregunta al recibir ese error y no según su lista, que puede estar desfasada, y
+  no vacía el campo si se ha escrito otro nombre mientras se guardaba); un fallo de lectura se muestra como
+  error y no como «sin escenas» (`display.error_scenes_read` si la salida no se interpreta); la lista y el
+  borrado funcionan aunque falle Sway; los nombres se normalizan a NFC y admiten marcas combinantes tras una
+  letra o un dígito («हिन्दी»); y la lista no se recrea si no cambia, y si se recrea con la pregunta de
+  borrar abierta el teclado vuelve a ella, para no perder el foco. `scene-apply` lee la escena con el
+  cerrojo de pantallas ya tomado (un `scene-save` o `scene-delete` simultáneo no aplica una versión vieja
+  o borrada); la cuenta atrás pregunta por un monitor que la escena deja encendido (`lit` en `scenes`); el
+  nombre se valida solo en el CLI (40 puntos de código tras NFC, sin límite de unidades UTF-16 en el
+  campo); y cada pantalla del archivo exige `active` booleano. Con pruebas en
+  `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

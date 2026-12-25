@@ -1,0 +1,1064 @@
+"""Escenas de pantallas: guardar, listar, recuperar y borrar la disposición con un nombre."""
+
+import copy
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
+
+PANEL = ROOT / "shell/modules/display/Panel.qml"
+SCRIPT = ROOT / "shell/modules/display/display_cli.py"
+NAME = "Trabajo"
+
+
+def without(name, outputs=OUTPUTS):
+    return [item for item in outputs if item["name"] != name]
+
+
+class SceneTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.path = self.base / "config/swayshell/display-scenes.json"
+        environment = patch.dict(os.environ, {
+            "HOME": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
+            "XDG_CONFIG_HOME": str(self.base / "config"), "SWAYSOCK": "",
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def run_cli(self, *argv, sway=None):
+        return run_main(list(argv), sway or FakeSway())
+
+    def stored(self):
+        return json.loads(self.path.read_text())["scenes"]
+
+    def save(self, name=NAME, outputs=OUTPUTS, replace=False):
+        argv = ("scene-save", name, "replace") if replace else ("scene-save", name)
+        self.assertEqual(self.run_cli(*argv, sway=FakeSway(outputs=outputs)), (0, {"ok": True}))
+
+    def test_empty_until_saved_and_listed_sorted(self):
+        self.assertEqual(self.run_cli("scenes"), (0, {"ok": True, "scenes": []}))
+        for name in ("zeta", "Beta", "alfa"):
+            self.save(name)
+        code, result = self.run_cli("scenes")
+        self.assertEqual(code, 0)
+        self.assertEqual([item["name"] for item in result["scenes"]], ["alfa", "Beta", "zeta"])
+        self.assertFalse(any(item["missing"] for item in result["scenes"]))
+
+    def test_file_is_private_atomic_and_has_no_stray_files(self):
+        self.save()
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode) & 0o077, 0)
+        self.assertEqual([item.name for item in self.path.parent.iterdir()], [self.path.name])
+
+    def test_save_keeps_stable_identity_and_layout(self):
+        self.save()
+        entries = {entry["key"]: entry for entry in self.stored()[NAME]}
+        panel = entries["BOE 0x0BCA 0x00000000"]
+        self.assertEqual((panel["name"], panel["active"], panel["mode"]), ("eDP-1", True, "1920x1080@60.001Hz"))
+        self.assertEqual((panel["x"], panel["y"], panel["transform"]), (0, 0, "normal"))
+        # Con una serie no utilizable manda el conector; el monitor apagado también consta.
+        self.assertIn("HDMI-A-1", entries)
+        self.assertIs(entries["X Y Z1"]["active"], False)
+        self.assertNotIn("mode", entries["X Y Z1"])
+
+    def test_overwrite_same_name(self):
+        self.save()
+        self.save(replace=True)
+        self.assertEqual(list(self.stored()), [NAME])
+
+    def test_a_monitor_lit_while_waiting_for_the_lock_is_still_turned_off(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        real_lock = CLI.output_lock
+
+        @contextmanager
+        def connecting_lock():
+            # Mientras otro cambio tenía el cerrojo se enciende un monitor ajeno a la escena.
+            with real_lock():
+                sway.apply("DP-9", ["enable"])
+                yield
+
+        with patch.object(CLI, "output_lock", connecting_lock):
+            self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        self.assertFalse(sway.state()["DP-9"]["active"])
+        # Las demás, que ya estaban como la escena, solo reciben su posición.
+        self.assertEqual({call[4] for call in sway.commands}, {"DP-9", "eDP-1", "HDMI-A-1"})
+        self.assertTrue(all(call[5] == "position" for call in sway.commands if call[4] != "DP-9"))
+
+    @contextmanager
+    def changed_while_waiting(self, change):
+        """Otro proceso cambia el archivo de escenas mientras este espera el cerrojo, y lo suelta."""
+        real_lock = CLI.output_lock
+
+        @contextmanager
+        def other_process_first():
+            with real_lock():
+                change()
+                yield
+
+        with patch.object(CLI, "output_lock", other_process_first):
+            yield
+
+    def test_recall_reads_the_scene_under_the_lock_so_a_delete_in_between_is_honoured(self):
+        self.save()
+        sway = FakeSway()
+        sway.apply("eDP-1", ["position", "700", "50"])
+        with self.changed_while_waiting(lambda: CLI.write_scenes(self.path, {})):
+            self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                             (1, {"ok": False, "error": "display.error_scene_unknown"}))
+        self.assertEqual(sway.commands, [])
+
+    def test_recall_reads_the_scene_under_the_lock_so_a_replacement_in_between_is_honoured(self):
+        self.save()
+
+        def replace():
+            scenes = self.stored()
+            for entry in scenes[NAME]:
+                if entry["name"] == "eDP-1":
+                    entry["x"], entry["y"] = 300, 20
+            CLI.write_scenes(self.path, scenes)
+
+        sway = FakeSway()
+        with self.changed_while_waiting(replace):
+            self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()["eDP-1"]
+        self.assertEqual((state["x"], state["y"]), (300, 20))
+
+    def test_recall_of_a_file_broken_while_waiting_is_an_error_and_orders_nothing(self):
+        self.save()
+        sway = FakeSway()
+        with self.changed_while_waiting(lambda: self.path.write_text("no es json")):
+            self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                             (1, {"ok": False, "error": "display.error_scenes_file"}))
+        self.assertEqual(sway.commands, [])
+
+    def test_recall_reads_the_screens_once_before_ordering_anything(self):
+        self.save()
+        sway = FakeSway()
+        sway.apply("eDP-1", ["position", "700", "50"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        before_first_order = []
+        for call in sway.calls:
+            if "--" in call:
+                break
+            before_first_order.append(call)
+        self.assertEqual([call[3] for call in before_first_order], ["get_outputs"])
+
+    def test_recall_orders_saved_layout_through_the_same_path(self):
+        self.save()
+        moved = FakeSway()
+        moved.apply("eDP-1", ["position", "700", "50"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=moved), (0, {"ok": True}))
+        self.assertTrue(moved.commands)
+        self.assertTrue(all(call[3] == "output" and "--" in call for call in moved.commands))
+        state = moved.state()
+        self.assertEqual((state["eDP-1"]["x"], state["eDP-1"]["y"]), (0, 0))
+        self.assertFalse(moved.went_dark)
+
+    def test_recall_unchanged_when_nothing_differs(self):
+        self.save()
+        sway = FakeSway()
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(sway.commands, [])
+
+    def test_recall_turns_on_and_off_monitors_of_the_scene(self):
+        self.save()
+        # Otro estado: DP-9 encendido y la pantalla del portátil apagada.
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        sway.apply("eDP-1", ["disable"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertTrue(state["eDP-1"]["active"])
+        self.assertFalse(state["DP-9"]["active"])
+        self.assertFalse(sway.went_dark)
+
+    def test_a_lit_monitor_outside_the_scene_is_turned_off_and_never_left_on_top(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertFalse(state["DP-9"]["active"])
+        self.assertTrue(state["eDP-1"]["active"])
+        self.assertTrue(state["HDMI-A-1"]["active"])
+        self.assertFalse(sway.went_dark)
+        # Las demás, que ya estaban como la escena, solo reciben su posición.
+        self.assertEqual({call[4] for call in sway.commands}, {"DP-9", "eDP-1", "HDMI-A-1"})
+        self.assertTrue(all(call[5] == "position" for call in sway.commands if call[4] != "DP-9"))
+
+    def test_a_stray_monitor_is_turned_off_together_with_the_changes_of_the_scene(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        sway.apply("eDP-1", ["position", "700", "50"])
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertFalse(state["DP-9"]["active"])
+        self.assertEqual(state["eDP-1"]["x"], 0)
+        self.assertFalse(sway.went_dark)
+
+    def test_an_unlit_monitor_outside_the_scene_is_not_touched(self):
+        self.save(NAME, [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])])
+        sway = FakeSway()
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(sway.commands, [])
+
+    @staticmethod
+    def side_by_side():
+        """eDP-1 en 0 0 y HDMI-A-1 en 1920 0, como en la escena guardada."""
+        outputs = [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[1])]
+        outputs[1].update(scale=1.0, transform="normal", rect={"x": 1920, "y": 0, "width": 3840, "height": 2160})
+        return outputs
+
+    @staticmethod
+    def relocating(outputs, stubborn=False, refuse_scale=False):
+        """Un Sway que recoloca eDP-1 al ajustar otra pantalla mientras no tenga posición fija.
+
+        Una orden `position` se la fija (salvo con `stubborn`, que no la aplica). Con `refuse_scale`,
+        la primera escala que se pide a HDMI-A-1 no se aplica. Hasta `live`, solo prepara el estado.
+        """
+        class Relocating(FakeSway):
+            live = False
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.pinned = set()
+                self.refuse = refuse_scale
+
+            def apply(self, name, words):
+                if not self.live:
+                    return super().apply(name, words)
+                words = list(words)
+                if stubborn and name == "eDP-1" and "position" in words:
+                    del words[words.index("position"):words.index("position") + 3]
+                if self.refuse and name == "HDMI-A-1" and "scale" in words:
+                    del words[words.index("scale"):words.index("scale") + 2]
+                    self.refuse = False
+                if "position" in words:
+                    self.pinned.add(name)
+                super().apply(name, words)
+                if name != "eDP-1" and "eDP-1" not in self.pinned:
+                    super().apply("eDP-1", ["position", "700", "50"])
+
+        return Relocating(outputs=outputs)
+
+    def scaled_apart(self, **options):
+        """La escena guardada con HDMI-A-1 a escala 1; ahora está a escala 2 y eDP-1 sin posición fija."""
+        self.save(NAME, self.side_by_side())
+        sway = self.relocating(self.side_by_side(), **options)
+        sway.apply("HDMI-A-1", ["scale", "2"])
+        sway.live = True
+        return sway
+
+    def test_an_unchanged_monitor_that_sway_relocates_gets_its_position_and_is_verified(self):
+        sway = self.scaled_apart()
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertEqual((state["eDP-1"]["x"], state["eDP-1"]["y"]), (0, 0))
+        self.assertEqual((state["HDMI-A-1"]["x"], state["HDMI-A-1"]["scale"]), (1920, 1.0))
+        self.assertIn(["position", "0", "0"], [call[5:] for call in sway.commands if call[4] == "eDP-1"])
+
+    def test_the_position_of_an_unchanged_monitor_is_verified_at_the_end(self):
+        # Sway responde bien a la posición de eDP-1 pero no la aplica: no puede decirse ok.
+        sway = self.scaled_apart(stubborn=True)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_restore"}))
+
+    def test_a_failed_recall_puts_the_position_of_every_monitor_back(self):
+        sway = self.scaled_apart(refuse_scale=True)
+        before = {name: (item["x"], item["y"], item["scale"]) for name, item in sway.state().items()}
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_not_applied"}))
+        after = {name: (item["x"], item["y"], item["scale"]) for name, item in sway.state().items()}
+        self.assertEqual(after["HDMI-A-1"], before["HDMI-A-1"])
+        self.assertEqual(after["eDP-1"][:2], (0, 0))
+        # Una vez al aplicar y otra al volver atrás.
+        self.assertEqual(sum(call[4] == "eDP-1" and "position" in call for call in sway.commands), 2)
+
+    def test_nothing_is_ordered_to_an_unchanged_monitor_when_nothing_changes(self):
+        self.save(NAME, self.side_by_side())
+        sway = self.relocating(self.side_by_side())
+        sway.live = True
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(sway.commands, [])
+
+    def test_the_list_and_the_delete_work_without_sway(self):
+        self.save()
+
+        def failing(argv):
+            raise CLI.DisplayError(CLI.ERROR_SWAYMSG)
+
+        self.assertEqual(self.run_cli("scenes", sway=failing),
+                         (0, {"ok": True, "scenes": [{"name": NAME, "missing": None, "lit": None}]}))
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=failing),
+                         (1, {"ok": False, "error": "display.error_swaymsg"}))
+        self.assertEqual(self.run_cli("scene-delete", NAME, sway=failing), (0, {"ok": True}))
+        self.assertEqual(self.stored(), {})
+
+    def test_names_are_normalized_so_one_name_is_one_scene(self):
+        composed, decomposed = "Caf\u00e9", "Cafe\u0301"
+        self.save(decomposed)
+        self.assertEqual(list(self.stored()), [composed])
+        # La misma «é» compuesta es la misma escena: ya existe, así que sin `replace` se rechaza y con él se sustituye.
+        self.assertEqual(self.run_cli("scene-save", composed), (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(list(self.stored()), [composed])
+        self.save(composed, replace=True)
+        self.assertEqual(list(self.stored()), [composed])
+        self.assertEqual(self.run_cli("scene-apply", decomposed), (0, {"ok": True, "unchanged": True}))
+        self.assertEqual(self.run_cli("scene-delete", decomposed), (0, {"ok": True}))
+        self.assertEqual(self.stored(), {})
+
+    def test_the_length_counts_code_points_after_nfc_and_not_utf16_units(self):
+        # El campo del panel no limita la longitud: lo cuenta solo el CLI, y así.
+        decomposed = "e\u0301" * 40  # 80 puntos de código y 40 tras NFC
+        astral = "\U00010400" * 40  # 40 puntos de código y 80 unidades UTF-16
+        self.assertEqual((len(decomposed), len(unicodedata.normalize("NFC", decomposed))), (80, 40))
+        self.assertEqual(len(astral.encode("utf-16-le")) // 2, 80)
+        for name in (decomposed, astral):
+            with self.subTest(name=name):
+                self.save(name)
+                self.assertIn(unicodedata.normalize("NFC", name), self.stored())
+        for name in ("e\u0301" * 41, "\U00010400" * 41):
+            with self.subTest(name=name):
+                self.assertEqual(self.run_cli("scene-save", name),
+                                 (1, {"ok": False, "error": "display.error_invalid_scene"}))
+
+    def test_a_file_with_a_name_that_is_not_normalized_is_refused(self):
+        self.save()
+        data = json.loads(self.path.read_text())
+        data["scenes"]["Cafe\u0301"] = data["scenes"].pop(NAME)
+        self.path.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("scenes"), (1, {"ok": False, "error": "display.error_scenes_file"}))
+
+    def test_missing_monitor_is_reported_and_nothing_is_ordered(self):
+        self.save()
+        sway = FakeSway(outputs=without("eDP-1"))
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+        code, result = self.run_cli("scenes", sway=FakeSway(outputs=without("eDP-1")))
+        self.assertEqual((code, [(item["name"], item["missing"]) for item in result["scenes"]]), (0, [(NAME, True)]))
+
+    def lit_of(self, name, outputs=OUTPUTS):
+        code, result = self.run_cli("scenes", sway=FakeSway(outputs=outputs))
+        self.assertEqual(code, 0)
+        return next(item["lit"] for item in result["scenes"] if item["name"] == name)
+
+    def test_the_list_says_which_monitors_the_scene_leaves_lit(self):
+        # El panel pregunta por uno de ellos: no puede ser uno que la escena apague.
+        off = copy.deepcopy(OUTPUTS)
+        off[0]["active"] = False
+        self.save("sin portatil", off)
+        self.save("todo")
+        identity = ("name", "make", "model", "serial")
+        saved = {name: [{key: entry[key] for key in identity} for entry in entries if entry["active"]]
+                 for name, entries in self.stored().items()}
+        self.assertEqual([item["name"] for item in saved["sin portatil"]], ["HDMI-A-1"])
+        self.assertEqual(self.lit_of("sin portatil"), saved["sin portatil"])
+        self.assertEqual(self.lit_of("todo"), saved["todo"])
+        self.assertEqual([item["name"] for item in saved["todo"]], ["eDP-1", "HDMI-A-1"])
+
+    def test_the_lit_monitors_carry_the_connector_of_now_and_skip_the_missing_ones(self):
+        self.save()
+        moved = copy.deepcopy(OUTPUTS)
+        moved[0]["name"] = "eDP-2"
+        self.assertEqual([item["name"] for item in self.lit_of(NAME, moved)], ["eDP-2", "HDMI-A-1"])
+        self.assertEqual([item["name"] for item in self.lit_of(NAME, without("eDP-1"))], ["HDMI-A-1"])
+
+    def test_missing_monitor_that_was_off_does_not_block(self):
+        self.save()
+        sway = FakeSway(outputs=without("DP-9"))
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway)[0], 0)
+        self.assertEqual(sway.commands, [])
+
+    def test_other_monitor_on_the_same_connector_counts_as_missing(self):
+        self.save()
+        other = copy.deepcopy(OUTPUTS)
+        other[0]["serial"] = "0x00000001"
+        sway = FakeSway(outputs=other)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+
+    def test_monitor_is_found_by_serial_when_the_connector_changes(self):
+        self.save()
+        moved = copy.deepcopy(OUTPUTS)
+        moved[0]["name"] = "eDP-2"
+        moved[0]["rect"] = {"x": 300, "y": 0, "width": 1920, "height": 1080}
+        sway = FakeSway(outputs=moved)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway), (0, {"ok": True}))
+        # La que ya estaba como la escena solo recibe su posición.
+        self.assertTrue(all("eDP-2" in call or call[5] == "position" for call in sway.commands))
+        self.assertEqual(sway.state()["eDP-2"]["x"], 0)
+
+    @staticmethod
+    def twin(name, x=None):
+        """Otro monitor idéntico al primero (misma marca, modelo y serie) en otro conector."""
+        twin = copy.deepcopy(OUTPUTS[0])
+        twin["name"] = name
+        if x is None:
+            twin.update(active=False, rect={"x": 0, "y": 0, "width": 0, "height": 0})
+            for field in ("scale", "transform", "current_mode"):
+                del twin[field]
+        else:
+            twin["rect"]["x"] = x
+        return twin
+
+    def assert_scene_found(self, outputs):
+        code, result = self.run_cli("scenes", sway=FakeSway(outputs=outputs))
+        self.assertEqual((code, [(item["name"], item["missing"]) for item in result["scenes"]]), (0, [(NAME, False)]))
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway)[0], 0)
+        return sway
+
+    def assert_scene_missing(self, outputs):
+        code, result = self.run_cli("scenes", sway=FakeSway(outputs=outputs))
+        self.assertEqual((code, [(item["name"], item["missing"]) for item in result["scenes"]]), (0, [(NAME, True)]))
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(self.run_cli("scene-apply", NAME, sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+
+    def test_a_twin_connected_later_does_not_lose_the_monitor_of_the_same_connector(self):
+        # Con un gemelo idéntico la clave pasa a ser el conector: la guardada ya no aparece.
+        self.save()
+        self.assertEqual(self.stored()[NAME][0]["key"], "BOE 0x0BCA 0x00000000")
+        sway = self.assert_scene_found(OUTPUTS + [self.twin("DP-2")])
+        self.assertEqual(sway.commands, [])
+
+    def test_a_twin_gone_later_does_not_lose_the_monitor_saved_under_its_connector(self):
+        self.save(outputs=OUTPUTS + [self.twin("DP-2")])
+        self.assertEqual(self.stored()[NAME][0]["key"], "eDP-1")
+        sway = self.assert_scene_found(OUTPUTS)
+        self.assertEqual(sway.commands, [])
+
+    def test_a_monitor_is_found_by_identity_when_it_is_the_only_candidate(self):
+        # Su marca no se puede escribir en una clave: se guardó bajo el conector y ahora está en otro.
+        self.save()
+        self.assertEqual(self.stored()[NAME][1]["key"], "HDMI-A-1")
+        moved = copy.deepcopy(OUTPUTS)
+        moved[1]["name"] = "HDMI-A-2"
+        self.assert_scene_found(moved)
+
+    def test_identical_candidates_are_never_chosen_between(self):
+        self.save()
+        # El monitor guardado en eDP-1 pudo ser cualquiera de los dos, que ya no están en ese conector.
+        moved = copy.deepcopy(OUTPUTS)
+        moved[0]["name"] = "eDP-2"
+        self.assert_scene_missing(moved + [self.twin("DP-2")])
+        # Y el guardado junto a un gemelo apagado no se reconoce en un conector nuevo: pudo ser el gemelo.
+        self.save("pareja", OUTPUTS + [self.twin("DP-2")])
+        self.assertEqual(self.run_cli("scene-apply", "pareja", sway=FakeSway(outputs=moved))[0], 1)
+
+    def test_one_monitor_is_never_assigned_to_two_entries_of_the_scene(self):
+        self.save(outputs=[self.twin("DP-1", 0), self.twin("DP-2", 1920)] + OUTPUTS[1:2])
+        self.assertEqual([entry["key"] for entry in self.stored()[NAME][:2]], ["DP-1", "DP-2"])
+        # Solo queda un gemelo y en un conector nuevo: podría ser cualquiera de las dos entradas.
+        self.assert_scene_missing([self.twin("DP-3", 0)] + OUTPUTS[1:2])
+
+    def test_never_leaves_every_monitor_off(self):
+        only = [copy.deepcopy(OUTPUTS[0]), copy.deepcopy(OUTPUTS[2])]
+        self.save("a", only)
+        saved = self.stored()["a"]
+
+        def bare(entry, active):
+            """El monitor de la escena solo con su identidad y si está encendido."""
+            return {**{key: entry[key] for key in ("key", "name", "make", "model", "serial")}, "active": active}
+
+        # Escena a mano con todas apagadas: el archivo se rechaza antes de ordenar nada.
+        self.path.write_text(json.dumps({"scenes": {"off": [bare(entry, False) for entry in saved]}}))
+        sway = FakeSway(outputs=only)
+        self.assertEqual(self.run_cli("scene-apply", "off", sway=sway),
+                         (1, {"ok": False, "error": "display.error_scenes_file"}))
+        self.assertEqual(sway.commands, [])
+        # Apagaría la pantalla encendida para encender otra que no está conectada: no se ordena nada.
+        swap = [bare(saved[0], False), bare(saved[1], True)]
+        self.path.write_text(json.dumps({"scenes": {"swap": swap}}))
+        sway = FakeSway(outputs=[copy.deepcopy(OUTPUTS[0])])
+        self.assertEqual(self.run_cli("scene-apply", "swap", sway=sway),
+                         (1, {"ok": False, "error": "display.error_scene_missing"}))
+        self.assertEqual(sway.commands, [])
+        self.assertFalse(sway.went_dark)
+        self.assertTrue(sway.state()["eDP-1"]["active"])
+
+    def test_scene_that_leaves_no_image_on_recall_is_reverted(self):
+        self.save()
+        sway = FakeSway()
+        sway.apply("DP-9", ["enable"])
+        sway.apply("eDP-1", ["disable"])
+        # La pantalla que la escena enciende no da imagen: se repone lo anterior.
+        broken = FakeSway(outputs=json.loads(sway.replies["get_outputs"]), unlit=("eDP-1",))
+        code, result = self.run_cli("scene-apply", NAME, sway=broken)
+        self.assertEqual(code, 1)
+        self.assertFalse(result["ok"])
+        self.assertTrue(broken.state()["DP-9"]["active"])
+
+    def test_cannot_save_without_picture(self):
+        dark = copy.deepcopy(OUTPUTS)
+        for item in dark:
+            if item["name"] in ("eDP-1", "HDMI-A-1"):
+                item["power"] = False
+        code, result = self.run_cli("scene-save", NAME, sway=FakeSway(outputs=dark))
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_no_image"}))
+        self.assertFalse(self.path.exists())
+
+    def test_delete_and_unknown(self):
+        self.save()
+        self.save("otra")
+        self.assertEqual(self.run_cli("scene-delete", NAME), (0, {"ok": True}))
+        self.assertEqual(list(self.stored()), ["otra"])
+        self.assertEqual(self.run_cli("scene-delete", NAME), (1, {"ok": False, "error": "display.error_scene_unknown"}))
+        self.assertEqual(self.run_cli("scene-apply", NAME), (1, {"ok": False, "error": "display.error_scene_unknown"}))
+
+    def test_names_are_validated_and_never_paths(self):
+        for name in ("", " ", "../x", "a/b", "a\\b", "-x", ".hidden", "..", "x" * 41, " lead", "trail ", "a\nb",
+                     "a\x00b", "a;b", "$(x)", "é\u202e", "a_b", "_x", "x_",
+                     # Numéricos que no son letra ni dígito decimal (categorías No y Nl), solos o dentro.
+                     "½", "①", "Ⅻ", "²", "a½", "x²", "1①", "Ⅻ a", "a Ⅻ"):
+            for action in ("scene-save", "scene-apply", "scene-delete"):
+                with self.subTest(name=name, action=action):
+                    sway = FakeSway()
+                    self.assertEqual(self.run_cli(action, name, sway=sway),
+                                     (1, {"ok": False, "error": "display.error_invalid_scene"}))
+                    self.assertEqual(sway.commands, [])
+        self.assertFalse(self.path.exists())
+        for name in ("Trabajo", "Casa 2", "Cine (4K)", "a" * 40, "Sala+TV", "Ñandú", "v1.0-x"):
+            with self.subTest(name=name):
+                self.save(name)
+
+    def test_names_accept_combining_marks_after_a_letter_or_digit_only(self):
+        hindi = "\u0939\u093f\u0928\u094d\u0926\u0940"  # हिन्दी: letras con vocales y virama (marcas M)
+        for name in (hindi, hindi + " 2", "\u0928\u0942\u0924\u0928 (" + hindi + ")", "e\u0301\u0323x", "1\u0301",
+                     "a" * 39 + "\u0301", "\u0915" + "\u094d\u0915" * 19):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+                self.save(name)
+                self.assertIn(unicodedata.normalize("NFC", name), self.stored())
+        self.assertEqual(self.run_cli("scene-delete", hindi), (0, {"ok": True}))
+        for name in ("\u0301a", "\u094d", " \u0301a", "a \u0301", "a.\u0301", "a-\u0301", "a(\u0301", "a_\u0301",
+                     "a\u0301_", hindi + "_", "\u0915" + "\u094d\u0915" * 20, "\u0915" * 40 + "\u094d",
+                     "a\u0301 ", "a\u200b", "a\u0301/", "a\u0301\u202e", "a\u0301\n"):
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+
+    def test_names_accept_zero_width_joiners_only_between_two_base_characters(self):
+        persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"  # می‌خواهم: ZWNJ entre dos letras
+        conjunct = "\u0915\u094d\u200d\u0937"  # क्‍ष: virama (marca) + ZWJ + letra
+        for name in (persian, persian + " 2", "a\u200cb", "a\u200db", "1\u200c2", conjunct,
+                     "x " + conjunct, "\u0915\u094d\u200c\u0937", "e\u0301\u200cb", "a" * 38 + "\u200cb"):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+                self.save(name)
+                self.assertIn(unicodedata.normalize("NFC", name), self.stored())
+        for name in ("\u200ca", "\u200da", "a\u200c", "a\u200d", "a\u200c\u200d", "a\u200c\u200cb", "a\u200d\u200db",
+                     "a\u200c\u200db", "a \u200cb", "a\u200c b", "a-\u200db", "a.\u200cb", "(\u200cb", "a\u200c\u0301b",
+                     "\u0915\u094d\u200d", "\u0915\u094d\u200d\u094d\u0937", "a\u200c_b", "a\u200c½", "a\u200c\u2060b",
+                     "a" * 39 + "\u200c", "\u200c" * 3, "a\u200cb\u200c", "a\u200c\u200bb"):
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+
+    def test_names_refuse_invisible_characters_that_pass_as_letters_or_marks(self):
+        fillers = "\u115f\u1160\u3164\uffa0"  # rellenos Hangul: categoría Lo, sin glifo
+        invisible = ("\u034f", "\ufe0f", "\ufe00", "\u180b", "\u180d", "\u180f", "\U000e0100", "\U000e01ef",
+                     "\u17b4", "\u17b5", "\U00016fe4", "\u2d7f", "\U0001107f")
+        names = list(fillers) + [fillers, "\u3164 a", "a \u3164", "a\u3164", "a-\uffa0", "\u1160" * 40, "\u200c\u3164",
+                                 "a\u200c\u3164", "a\u3164\u200cb", "a\u115f", "\u115fa"]
+        for mark in invisible:
+            names += [mark, mark + "a", "a" + mark, "a" + mark + "b", "1" + mark, "a\u0301" + mark, "a" + mark * 2,
+                      "a\u200c" + mark + "b", "a " + mark]
+        for name in names:
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+        # Las letras visibles vecinas (Hangul con sílabas, vocales Jungseong) siguen valiendo.
+        for name in ("\ud55c\uad6d\uc5b4", "\u1112\u1161\u11ab", "a\u0301", "\u0645\u06cc\u200c\u062e"):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+
+    def test_walking_unicode_finds_no_letter_or_mark_without_a_glyph_that_a_name_accepts(self):
+        # Los sin glifo que existen en las categorías L*, M* y Nd (Unicode 16) y su nombre oficial.
+        known = {0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180c, 0x180d, 0x180f, 0x2d7f, 0x3164, 0xffa0,
+                 0x1107f, 0x16fe4} | set(range(0xfe00, 0xfe10)) | set(range(0xe0100, 0xe01f0))
+        words = ("FILLER", "VARIATION SELECTOR", "GRAPHEME JOINER", "INHERENT", "NUMBER JOINER", "CONSONANT JOINER")
+        # Default_Ignorable_Code_Point (DerivedCoreProperties.txt): ninguno puede ser base ni marca de un nombre.
+        ignorable = ((0xad, 0xad), (0x34f, 0x34f), (0x61c, 0x61c), (0x115f, 0x1160), (0x17b4, 0x17b5),
+                     (0x180b, 0x180f), (0x200b, 0x200f), (0x202a, 0x202e), (0x2060, 0x206f), (0x3164, 0x3164),
+                     (0xfe00, 0xfe0f), (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xfff0, 0xfff8), (0x1bca0, 0x1bca3),
+                     (0x1d173, 0x1d17a), (0xe0000, 0xe0fff))
+        hidden = set()
+        for first, last in ignorable:
+            hidden.update(range(first, last + 1))
+        hidden -= {0x200c, 0x200d}
+        refused = set()
+        for code in range(0x110000):
+            character = chr(code)
+            category = unicodedata.category(character)
+            letter_or_mark = category[0] in "LM" or category == "Nd"
+            if code in hidden:
+                self.assertFalse(CLI.scene_name_ok("a" + character + "b"), hex(code))
+                self.assertFalse(CLI.scene_name_ok(character + "a"), hex(code))
+            if not letter_or_mark:
+                continue
+            if any(word in unicodedata.name(character, "") for word in words) or code in hidden:
+                self.assertIn(code, known, f"{code:#x} {unicodedata.name(character, '')}: añadirlo a SCENE_INVISIBLE")
+            if not CLI.scene_visible(character):
+                refused.add(code)
+                self.assertFalse(CLI.scene_name_ok(character), hex(code))
+                self.assertFalse(CLI.scene_name_ok("a" + character), hex(code))
+                self.assertFalse(CLI.scene_name_ok("a" + character + "b"), hex(code))
+            elif category[0] == "M":
+                self.assertTrue(CLI.scene_name_ok("a" + character), hex(code))
+                self.assertFalse(CLI.scene_name_ok(character), hex(code))
+                self.assertFalse(CLI.scene_name_ok("a " + character), hex(code))
+            else:
+                self.assertTrue(CLI.scene_name_ok(character), hex(code))
+        self.assertEqual(refused, known)
+
+    def test_names_take_at_most_four_combining_marks_in_a_row_and_real_scripts_fit(self):
+        accepted = (
+            "Ti\u00ea\u0301ng Vi\u00ea\u0323\u0302t",  # vietnamita: dos marcas por vocal
+            "\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48\u0e44\u0e17\u0e22",  # tailandés: vocal y tono tras la consonante
+            "\u0939\u093f\u0928\u094d\u0926\u0940 \u0938\u094d\u0924\u094d\u0930\u0940\u0902",  # hindi
+            "\u0f56\u0f66\u0f92\u0fb2\u0f74\u0f56\u0f66",  # tibetano apilado: tres marcas
+            "\u05e9\u05bc\u05c1\u05b8\u05bd",  # hebreo con puntos y acento: justo cuatro
+            "\u0645\u064e\u0651\u0670",  # árabe: shadda, fatha y alef voladora
+            "x\u0301\u0302\u0303\u0304",  # justo cuatro
+            "x\u0301\u0302\u0303\u0304y\u0301\u0302\u0303\u0304 1\u0301\u0302\u0303\u0304",  # cuatro por cada base
+            "a\u20dd", "1\u20e3", "x\u0301\u20dd\u20e2\u0302",  # las que envuelven (Me) cuentan como marcas
+        )
+        for name in accepted:
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+        self.save(accepted[0])
+        self.assertIn(unicodedata.normalize("NFC", accepted[0]), self.stored())
+        rejected = (
+            "x\u0301\u0302\u0303\u0304\u0305", "1\u0301\u0302\u0303\u0304\u0305", "Z" + "\u0300\u0301\u0302\u0303" * 4,
+            "x" + "\u20dd" * 5, "x\u0301\u0302\u20dd\u20e2\u20e3", "\u0915\u0951\u0952\u0953\u0954\u0301",
+            "ok x\u0301\u0302\u0303\u0304\u0305", "x\u0301\u0302\u0303\u0304\u0305 ok", "\u20dd", "\u20dda",
+            "a \u20dd", "a.\u20dd", "(\u20dd", "1\ufe0f\u20e3",
+        )
+        for name in rejected:
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+
+    def test_names_never_hold_two_spaces_in_a_row_or_end_with_a_space(self):
+        for name in ("a  b", "a   b", "Cine  (4K)", "a  ", "a ( b)  c", "a\u0301  b", "a  \u0301", "a \u00a0b"):
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+        self.assertFalse(CLI.scene_name_ok("a "))
+        for name in ("Cine (4K)", "a - b", "a. b", "a ( b", "a b c d"):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), name)
+
+    def test_names_only_take_ascii_spaces_and_signs_and_nothing_unassigned(self):
+        spaces = ("\u00a0", "\u1680", "\u2000", "\u2002", "\u2003", "\u2007", "\u2009", "\u200a", "\u202f", "\u205f",
+                  "\u3000", "\u0085", "\u2028", "\u2029", "\u200b", "\u2060", "\ufeff", "\u00ad", "\t", "\r")
+        signs = ("\uff08", "\uff09", "\uff0b", "\uff0d", "\uff0e", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014",
+                 "\u2212", "\u00b7", "\u2019", "'", ",", ":", ";", "!", "&", "@", "#", "\u3001", "\u3002", "\ufe63")
+        names = ["a" + character + "b" for character in spaces + signs]
+        names += ["a\u00a0\u0301b", "a\u3000\u20ddb", "a\u00a0", "\u00a0a"]
+        for name in names:
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+        # Sustitutos sueltos, uso privado, no asignados y no caracteres: ni letra ni marca ni dígito.
+        for name in ("a\ud800", "a\udfffb", "\ue000a", "a\U000f0000", "a\U0010ffff", "a\u0378", "a\ufdd0", "a\ufffe",
+                     "a\U0001fffe", "a\ufffcb", "a\u2800b"):
+            with self.subTest(rejected=name):
+                self.assertFalse(CLI.scene_name_ok(name))
+        # Las letras y dígitos de ancho completo o de otro sistema de numeración sí son letras y dígitos.
+        for name in ("\uff21\uff11", "\u0661\u0662", "\u0661 \u0662"):
+            with self.subTest(name=name):
+                self.assertTrue(CLI.scene_name_ok(name))
+
+    def test_limit_of_scenes(self):
+        for number in range(CLI.MAX_SCENES):
+            self.save(f"escena {number}")
+        code, result = self.run_cli("scene-save", "una más")
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_scenes_limit"}))
+        # Sustituir una existente no suma: cabe aunque la lista esté llena (y sin `replace`, se pregunta antes).
+        self.assertEqual(self.run_cli("scene-save", "escena 3"), (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(self.run_cli("scene-save", "escena 3", "replace"), (0, {"ok": True}))
+        self.assertEqual(len(self.stored()), CLI.MAX_SCENES)
+
+    def test_an_existing_name_is_refused_unless_replacing_is_asked_and_nothing_is_touched(self):
+        self.save()
+        before = self.path.read_bytes()
+        other = without("DP-9")  # otra disposición: sin el monitor apagado
+        self.assertEqual(self.run_cli("scene-save", NAME, sway=FakeSway(outputs=other)),
+                         (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.run_cli("scene-save", NAME, "replace", sway=FakeSway(outputs=other)), (0, {"ok": True}))
+        self.assertNotEqual(self.path.read_bytes(), before)
+        self.assertEqual(list(self.stored()), [NAME])
+
+    def test_replace_on_a_new_name_just_saves_it(self):
+        self.assertEqual(self.run_cli("scene-save", "nueva", "replace"), (0, {"ok": True}))
+        self.assertEqual(list(self.stored()), ["nueva"])
+
+    def test_existence_is_checked_under_the_lock_not_on_a_list_read_before(self):
+        # El panel leyó la lista sin el nombre; otro proceso lo guarda mientras este espera el cerrojo.
+        self.save("otra")
+        listed = self.run_cli("scenes")[1]["scenes"]
+        self.assertEqual([item["name"] for item in listed], ["otra"])
+        theirs = self.stored()["otra"]
+        with self.changed_while_waiting(lambda: CLI.write_scenes(self.path, {"otra": theirs, NAME: theirs})):
+            self.assertEqual(self.run_cli("scene-save", NAME),
+                             (1, {"ok": False, "error": "display.error_scene_exists"}))
+        self.assertEqual(self.stored(), {"otra": theirs, NAME: theirs})
+
+    def test_replace_is_the_only_word_allowed_after_the_name(self):
+        for argv in (("scene-save", "a", "Replace"), ("scene-save", "a", "--replace"), ("scene-save", "a", "")):
+            with self.subTest(argv=argv):
+                sway = FakeSway()
+                self.assertEqual(self.run_cli(*argv, sway=sway), (1, {"ok": False, "error": "display.error_usage"}))
+                self.assertEqual(sway.calls, [])
+        self.assertFalse(self.path.exists())
+
+    def test_broken_files_are_refused_and_left_untouched(self):
+        self.save()
+        good = json.loads(self.path.read_text())
+        wrong = [
+            "no es json",
+            "[]",
+            '{"scenes": {}, "extra": 1}',
+            '{"scenes": []}',
+            '{"scenes": {"x": []}}',
+            f'{{"scenes": {{"../x": {json.dumps(good["scenes"][NAME])}}}}}',
+            # Clave repetida en el JSON.
+            f'{{"scenes": {{"x": {json.dumps(good["scenes"][NAME])}, "x": {json.dumps(good["scenes"][NAME])}}}}}',
+            # Todas apagadas.
+            json.dumps({"scenes": {"x": [{**entry, "active": False} for entry in good["scenes"][NAME]]}}),
+            # Mismo monitor dos veces.
+            json.dumps({"scenes": {"x": good["scenes"][NAME] * 2}}),
+            # Valores fuera de rango.
+            json.dumps({"scenes": {"x": [{**good["scenes"][NAME][0], "scale": 99}]}}),
+            json.dumps({"scenes": {"x": [{**good["scenes"][NAME][0], "key": 3}]}}),
+        ]
+        # Cada pantalla lleva `active`, y booleano: sin él (o con otro tipo) la escena no es válida aunque
+        # alguna otra esté encendida.
+        entries = good["scenes"][NAME]
+        for index in range(len(entries)):
+            without_active = [{key: value for key, value in entry.items() if not (key == "active" and number == index)}
+                              for number, entry in enumerate(entries)]
+            wrong.append(json.dumps({"scenes": {"x": without_active}}))
+            for value in ("yes", 1, 0, None):
+                wrong.append(json.dumps({"scenes": {"x": [
+                    {**entry, "active": value} if number == index else entry
+                    for number, entry in enumerate(entries)]}}))
+        for text in wrong:
+            with self.subTest(text=text[:60]):
+                self.path.write_text(text)
+                for argv in (("scenes",), ("scene-save", "nueva"), ("scene-delete", "x"), ("scene-apply", "x")):
+                    sway = FakeSway()
+                    self.assertEqual(self.run_cli(*argv, sway=sway), (1, {"ok": False, "error": "display.error_scenes_file"}))
+                    self.assertEqual(sway.commands, [])
+                self.assertEqual(self.path.read_text(), text)
+
+    def test_oversized_file_and_symlink_are_refused(self):
+        self.save()
+        self.path.write_bytes(b" " * (CLI.outputs_config.MAX_FILE_BYTES + 1))
+        self.assertEqual(self.run_cli("scenes"), (1, {"ok": False, "error": "display.error_scenes_file"}))
+        target = self.base / "elsewhere.json"
+        target.write_text('{"scenes": {}}')
+        self.path.unlink()
+        self.path.symlink_to(target)
+        self.assertEqual(self.run_cli("scenes"), (1, {"ok": False, "error": "display.error_scenes_file"}))
+        self.assertEqual(self.run_cli("scene-save", NAME), (1, {"ok": False, "error": "display.error_scenes_file"}))
+        self.assertEqual(target.read_text(), '{"scenes": {}}')
+
+    def test_custom_mode_is_not_stored(self):
+        custom = copy.deepcopy(OUTPUTS)
+        custom[0]["current_mode"] = {"width": 1600, "height": 900, "refresh": 60000}
+        self.save(NAME, custom)
+        panel = next(entry for entry in self.stored()[NAME] if entry["name"] == "eDP-1")
+        self.assertNotIn("mode", panel)
+        self.assertIn("scale", panel)
+
+    def test_extra_arguments_are_a_usage_error(self):
+        for argv in (("scenes", "x"), ("scene-save",), ("scene-save", "a", "b"), ("scene-apply",), ("scene-delete",)):
+            with self.subTest(argv=argv):
+                sway = FakeSway()
+                self.assertEqual(self.run_cli(*argv, sway=sway)[0], 1)
+                self.assertEqual(sway.calls, [])
+
+    def test_real_process_validates_names_before_touching_anything(self):
+        env = {**os.environ, "HOME": str(self.base), "XDG_CONFIG_HOME": str(self.base / "config")}
+        for action in ("scene-save", "scene-apply", "scene-delete"):
+            with self.subTest(action=action):
+                done = subprocess.run(  # noqa: S603 - this interpreter, the module's own script, no shell
+                    [sys.executable, "-I", str(SCRIPT), action, "../escape"], env=env, stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, timeout=20, check=False)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(json.loads(done.stdout), {"ok": False, "error": "display.error_invalid_scene"})
+        self.assertFalse(self.path.exists())
+        self.assertEqual(list(self.base.rglob("escape*")), [])
+
+
+class ScenePanelTests(unittest.TestCase):
+    """El panel pide la escena con la cuenta atrás de los demás cambios de disposición."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = PANEL.read_text()
+
+    def function(self, name):
+        start = self.source.index(f"    function {name}(")
+        return self.source[start:self.source.index("\n    }\n", start)]
+
+    def test_recall_uses_the_layout_countdown_and_revert(self):
+        body = self.function("applyScene")
+        for part in ("defer();", "confirmed = sceneSnapshot();", "layout: true", '["scene-apply", scene.name]'):
+            self.assertIn(part, body)
+        # Sin saber si falta alguno (missing null) o cuáles quedan encendidos no se recupera.
+        self.assertIn("busy || unsettled || scene.missing !== false || kept === undefined", body)
+
+    def test_the_countdown_asks_about_a_monitor_the_scene_keeps_lit(self):
+        # El primer monitor encendido podría ser uno que la escena apaga: se elige entre los que deja
+        # encendidos (`lit` de la lista), mejor uno que ya lo esté.
+        body = self.function("sceneAnchor")
+        self.assertIn("Array.isArray(scene.lit)", body)
+        self.assertIn("scene.lit.some(saved => sameMonitor(output, saved))", body)
+        self.assertIn("kept.find(output => output.active) ?? kept[0]", body)
+        apply = self.function("applyScene")
+        self.assertIn("identity(kept)", apply)
+        self.assertNotIn("outputs.find(output => output.active)", apply)
+        # El botón tampoco se ofrece si no hay ninguno que preguntar.
+        start = self.source.index('objectName: "displayScene"')
+        button = self.source[start:self.source.index("onClicked: panel.applyScene", start)]
+        self.assertIn("scene.modelData.missing === false", button)
+        self.assertIn("panel.sceneAnchor(scene.modelData) !== undefined", button)
+
+    def test_the_name_field_does_not_count_utf16_units_the_cli_judges_the_name(self):
+        start = self.source.index('objectName: "displaySceneName"')
+        field = self.source[start:self.source.index("onAccepted: {", start)]
+        self.assertNotIn("maximumLength", field)
+        self.assertIn("sceneKey(sceneName.trim())", self.function("saveScene"))
+
+    def test_the_invalid_name_text_says_what_the_names_allow_in_both_languages(self):
+        for language, words in (("es", ("40 caracteres", "marcas combinantes")),
+                                ("en", ("40 characters", "combining marks"))):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for word in words:
+                self.assertIn(word, messages["display.error_invalid_scene"], language)
+
+    def test_recall_snapshot_keeps_off_monitors_so_revert_turns_them_back(self):
+        body = self.function("sceneSnapshot")
+        self.assertIn("entry.active = output.active", body)
+        self.assertIn("if (!output.active)", body)
+
+    def test_scenes_are_read_only_when_the_section_is_open_or_after_writing(self):
+        # Plegada de inicio: abrir el panel no lanza ninguna orden más que antes.
+        self.assertIn("property bool scenesOpen: false", self.source)
+        self.assertNotIn("readScenes", self.function("refresh"))
+        self.assertNotIn("Component.onCompleted: panel.readScenes", self.source)
+        self.assertIn("if (scenesOpen)\n            readScenes();", self.function("toggleScenes"))
+        # Un cambio de pantallas solo relee si la sección está abierta.
+        self.assertIn("if (panel.scenesOpen)\n                        panel.readScenes();", self.source)
+        # Las otras lecturas: tras guardar o borrar, y la que se pidió mientras se leía.
+        self.assertEqual(self.source.count("panel.readScenes();"), 3)
+
+    def reader(self):
+        start = self.source.index("id: sceneReader")
+        return self.source[start:self.source.index("\n    }\n", start)]
+
+    def writer(self):
+        start = self.source.index("id: writer")
+        return self.source[start:self.source.index("\n    ScriptProcess {\n        id: sceneReader", start)]
+
+    def test_a_reply_without_a_list_is_an_error_not_an_empty_list(self):
+        body = self.reader()
+        self.assertIn('if (!Array.isArray(result.scenes))\n                    throw new Error("");', body)
+        self.assertIn("read = result.scenes;", body)
+        self.assertNotIn("panel.scenes = result.scenes;", self.source)
+
+    def test_an_unreadable_reply_has_its_own_text_and_not_the_one_about_sway(self):
+        body = self.reader()
+        self.assertIn('failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";', body)
+        # Ni el nombre del error de Sway ni su filtro (errorKey) se usan para las escenas.
+        self.assertNotIn("errorKey", body)
+        self.assertNotIn("error_swaymsg", body)
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn("display.error_scenes_read", messages, language)
+            self.assertNotEqual(messages["display.error_scenes_read"], messages["display.error_swaymsg"], language)
+
+    def test_the_list_is_reassigned_only_when_it_changes_so_the_buttons_keep_the_focus(self):
+        self.assertIn("JSON.stringify(read) !== JSON.stringify(panel.scenes)", self.source)
+        self.assertEqual(self.source.count("panel.scenes = "), 1)
+
+    def test_a_failed_read_is_an_error_and_not_an_empty_list(self):
+        self.assertIn("property string scenesError", self.source)
+        self.assertIn("objectName: \"displayScenesError\"", self.source)
+        self.assertIn('panel.scenesError === ""', self.source)
+        self.assertIn("panel.scenesError = failed;", self.source)
+
+    def test_the_empty_messages_wait_for_a_finished_read(self):
+        # Mientras corre la primera lectura la lista vacía es «aún no se sabe», no «no hay».
+        self.assertIn("property bool scenesRead: false", self.source)
+        self.assertIn("panel.scenesOpen && panel.scenesRead && panel.scenesError === \"\"", self.source)
+        self.assertIn("scenesRead = false;", self.source)
+        self.assertIn("panel.scenesRead = !panel.scenesAgain;", self.source)
+        self.assertIn("property bool outputsRead: false", self.source)
+        self.assertIn("visible: panel.outputsRead && panel.outputs.length === 0", self.source)
+        self.assertIn("panel.outputsRead = true;", self.source)
+
+    def test_delete_and_replace_ask_first(self):
+        for part in ("function askDeleteScene(", "function confirmScene(", "property var sceneAsk",
+                     "display.scene_delete_confirm", "display.scene_replace_confirm",
+                     'objectName: "displaySceneDeleteConfirmation"',
+                     'objectName: "displaySceneReplaceConfirmation"'):
+            self.assertIn(part, self.source)
+        # El botón de borrar ya no borra: pregunta.
+        self.assertIn("panel.askDeleteScene(scene.modelData.name)", self.source)
+        self.assertNotIn("function deleteScene(", self.source)
+
+    def test_enter_in_the_name_field_does_not_save_under_the_replace_question(self):
+        # Intro y el botón cumplen la misma condición: con la pregunta de sustituir abierta no se guarda.
+        start = self.source.index('objectName: "displaySceneName"')
+        field = self.source[start:self.source.index('objectName: "displaySceneSave"', start)]
+        accepted = field[field.index("onAccepted: {"):]
+        self.assertIn('if (panel.sceneAsk?.kind !== "replace")\n                        panel.saveScene();', accepted)
+        self.assertNotIn("onAccepted: panel.saveScene()", self.source)
+        button = self.source[self.source.index('objectName: "displaySceneSave"'):]
+        self.assertIn('panel.sceneAsk?.kind !== "replace"', button[:button.index("onClicked")])
+
+    def test_whether_a_name_exists_is_decided_by_the_cli_and_not_by_the_panel_list(self):
+        # La lista puede estar desfasada o sin leer: el panel guarda sin preguntar y es el CLI quien se niega.
+        body = self.function("saveScene")
+        self.assertIn('apply(["scene-save", name]);', body)
+        for stale in ("scenes", "sceneAsk", "sceneReader", "scenesError"):
+            self.assertNotIn(stale, body)
+        start = self.source.index('objectName: "displaySceneSave"')
+        button = self.source[start:self.source.index("onClicked: panel.saveScene()", start)]
+        self.assertNotIn("sceneReader", button)
+        self.assertNotIn("scenesError", button)
+        # La pregunta de sustituir sale de la respuesta del CLI, y solo si el campo sigue con ese nombre.
+        body = self.writer()
+        self.assertIn('result.error === "display.error_scene_exists"', body)
+        self.assertIn('command[0] === "scene-save" && command.length === 2', body)
+        self.assertIn('asks = exists && panel.sceneFieldIs(command[1]);', body)
+        self.assertIn('if (asks)\n                panel.sceneAsk = {kind: "replace", name: command[1]};', body)
+        # Con la pregunta, ese rechazo no es un error que mostrar, y la lista desfasada se relee.
+        self.assertIn('panel.writeError = asks ? "" : panel.errorKey(result.error ?? "");', body)
+        self.assertIn('if (sceneCommand && (!ok || ["scene-save", "scene-delete"].includes(command[0])))', body)
+        # Confirmada la pregunta se repite pidiendo sustituir.
+        self.assertIn('["scene-save", asked.name, "replace"]', self.function("confirmScene"))
+
+    def test_a_failed_scene_command_rereads_the_list_and_keeps_its_error(self):
+        # Otro proceso borró o cambió el archivo: scene-delete/scene-apply fallan con scene_unknown,
+        # scene_missing o scenes_file y la fila vieja no puede quedarse; el error mostrado no se borra.
+        body = self.writer()
+        self.assertIn('const sceneCommand = String(command[0]).startsWith("scene-");', body)
+        condition = 'if (sceneCommand && (!ok || ["scene-save", "scene-delete"].includes(command[0])))'
+        self.assertEqual(body.count("panel.readScenes();"), 1)
+        reread = body.index(condition)
+        self.assertEqual(body[reread:].split("\n")[1].strip(), "panel.readScenes();")
+        # La relectura no toca writeError: ni la función ni el lector lo escriben.
+        self.assertNotIn("writeError", self.function("readScenes"))
+        self.assertNotIn("writeError", self.reader())
+        # Va tras el catch: se relee tanto si no hay JSON como si el CLI trae la clave del fallo.
+        self.assertLess(body.index("} catch (failure) {"), reread)
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("display.error_scene_unknown", "display.error_scene_missing", "display.error_scenes_file"):
+                self.assertIn(key, messages, language)
+
+    def test_the_name_field_is_only_cleared_if_it_still_holds_the_saved_name(self):
+        body = self.writer()
+        self.assertIn('if (ok && command[0] === "scene-save" && panel.sceneFieldIs(command[1]))\n'
+                      '                panel.sceneName = "";', body)
+        self.assertNotIn('if (writer.arguments[0] === "scene-save")\n                    panel.sceneName', body)
+        field = self.function("sceneFieldIs")
+        self.assertIn('name !== "" && sceneKey(sceneName.trim()) === name', field)
+
+    def test_a_refusal_for_a_name_no_longer_in_the_field_is_shown_and_not_swallowed(self):
+        # El usuario cambió el campo mientras se guardaba y el nombre ya existía: no se guardó nada, no se
+        # pregunta por un nombre que ya no es el escrito y el aviso (que ya existe) no se pierde.
+        body = self.writer()
+        decided = body.index("asks = exists && panel.sceneFieldIs(command[1]);")
+        shown = body.index('panel.writeError = asks ? "" : panel.errorKey(result.error ?? "");')
+        self.assertLess(decided, shown)
+        # El error solo se calla si de verdad se pregunta; si no, pasa por errorKey y se muestra la clave del CLI.
+        self.assertNotIn('writeError = exists ?', body)
+        self.assertIn("display.error_scene_exists", json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8")))
+        self.assertIn("display.error_scene_exists", json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8")))
+        self.assertIn('startsWith("display.error_")', self.function("errorKey"))
+
+    def test_the_confirmed_comment_matches_what_the_scene_snapshot_holds(self):
+        # `confirmed` también guarda las pantallas apagadas y el modo, la escala y la sincronización adaptable.
+        start = self.source.index("property var confirmed: null")
+        comment = self.source[self.source.rindex("// Lo último confirmado", 0, start):start]
+        for part in ("sceneSnapshot", "apagadas", "`mode`", "`scale`", "`vrr`", "`active: false`"):
+            self.assertIn(part, comment)
+        snapshot = self.function("sceneSnapshot")
+        for part in ("entry.active = output.active", "entry.mode =", "entry.scale =", "entry.vrr ="):
+            self.assertIn(part, snapshot)
+        self.assertIn("{name, missing, lit}", self.source)
+
+    def test_the_delete_question_keeps_the_keyboard_when_the_list_is_reassigned(self):
+        # La pregunta se recrea con la fila: el teclado vuelve a su «Cancelar» (ConfirmationButtons solo
+        # lo enfoca al activarse, y recreada ya está activa).
+        self.assertIn('"displaySceneDeleteConfirmation"', self.function("outsideFocus"))
+        start = self.source.index('objectName: "displaySceneDeleteConfirmation"')
+        confirmation = self.source[start:self.source.index("onCanceled:", start)]
+        self.assertIn("property string sceneOf: scene.modelData.name", confirmation)
+        self.assertIn("function sceneConfirmation(", self.source)
+        body = self.function("returnFocus")
+        self.assertIn('mark.control === "displaySceneDeleteConfirmation"', body)
+        self.assertIn("confirmation.cancelItem.forceActiveFocus(mark.reason)", body)
+        # Si la pregunta ya no está, al botón de borrar de la misma escena.
+        self.assertIn('control: "displaySceneDelete"', body)
+
+    def test_the_scene_controls_are_tab_stops_that_keep_and_give_back_the_focus(self):
+        body = self.function("outsideFocus")
+        for name in ("displayCanvas", "displayIdentify", "displayChoose", "displayScene", "displaySceneDelete",
+                     "displaySceneDeleteConfirmation", "displaySceneSave", "displaySceneName"):
+            self.assertIn(f'"{name}"', body)
+        self.assertIn("function sceneButton(", self.source)
+        self.assertIn("row.giveBackFocus(asked.control, asked.scene", self.source)
+        self.assertIn('control: "displayScene"', self.function("applyScene"))
+        self.assertIn("scene.modelData.missing === true", self.source)
+
+    def test_texts_exist_in_both_languages(self):
+        keys = {"display.scenes", "display.scenes_empty", "display.scene_name", "display.scene_save",
+                "display.scene_apply", "display.scene_delete", "display.scene_delete_named",
+                "display.scene_missing_note", "display.scene_delete_confirm", "display.scene_replace_confirm",
+                "display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_exists",
+                "display.error_scene_unknown", "display.error_scenes_file", "display.error_scenes_limit",
+                "display.error_scenes_read"}
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertFalse(keys - messages.keys(), (language, sorted(keys - messages.keys())))
+        for key in ("display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_unknown",
+                    "display.error_scene_exists", "display.error_scenes_file", "display.error_scenes_limit"):
+            self.assertIn(f'"{key}"', (ROOT / "shell/modules/display/display_cli.py").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
