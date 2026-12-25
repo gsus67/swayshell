@@ -31,9 +31,10 @@ entera: un monitor encendido que no figura en ella (conectado después de guarda
 quede encima de otro. `scene-save` con un nombre que ya existe falla con `display.error_scene_exists`
 (se comprueba con el cerrojo tomado) y no toca nada; solo lo sustituye con `replace` tras el nombre, que
 el panel manda cuando el usuario lo confirma. El nombre se normaliza a NFC (la misma «é» compuesta o descompuesta es la misma escena).
-`scenes` lista los nombres sin depender de Sway: si no se pueden leer las pantallas, `missing` y `lit`
-(los monitores que la escena deja encendidos) son null (se desconocen) y la escena se puede aplicar o
-borrar igualmente desde la línea de órdenes. `scene-apply` lee la escena con el cerrojo de pantallas ya
+`scenes` lista los nombres sin depender de Sway: si no se pueden leer las pantallas, `missing`, `lit`
+(los monitores que la escena deja encendidos) y `monitors` (las identidades de las pantallas con las que
+calculó la lista) son null (se desconocen) y la escena se puede aplicar o borrar igualmente desde la línea
+de órdenes. `scene-apply` lee la escena con el cerrojo de pantallas ya
 tomado: un `scene-save` o `scene-delete` simultáneo no deja aplicar una versión vieja o borrada.
 `brightness` lee el brillo de las pantallas encendidas: la interna (eDP, LVDS, DSI) con brightnessctl y las
 externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no puede abrir los buses
@@ -1474,16 +1475,17 @@ def scene_changes(entries, outputs):
 
 
 def list_scenes(executor):
-    """Las escenas guardadas, si a cada una le falta algún monitor encendido y cuáles deja encendidos.
+    """Las escenas guardadas, si a cada una le falta algún monitor encendido, cuáles deja encendidos y con
+    qué monitores se calculó la lista.
 
-    Los nombres salen del archivo, no de Sway: si no se pueden leer las pantallas, `missing` y `lit` son
-    None (se desconocen) y la escena se puede borrar y aplicar igualmente (aplicar vuelve a comprobarlo).
-    `lit` son los monitores de la escena que quedan encendidos, con su conector de ahora: el panel
-    pregunta por uno de ellos y no por uno que la escena apague.
+    Los nombres salen del archivo, no de Sway: si no se pueden leer las pantallas, `missing`, `lit` y
+    `monitors` son None (se desconocen) y la escena se puede borrar y aplicar igualmente (aplicar vuelve a
+    comprobarlo). `lit` son los monitores de la escena que quedan encendidos, con su conector de ahora: el
+    panel pregunta por uno de ellos y no por uno que la escena apague. `monitors` son las identidades de
+    todas las pantallas con las que se calculó (conector, marca, modelo y serie, saneadas igual que las de
+    `status`): el panel compara ese conjunto con el que tiene para saber si lo leído vale para ahora.
     """
     scenes = read_scenes(scenes_path())
-    if not scenes:
-        return {"ok": True, "scenes": []}
     try:
         outputs, _, _, keys = scene_context(executor)
     except DisplayError:
@@ -1496,7 +1498,9 @@ def list_scenes(executor):
             item["missing"] = missing > 0
             item["lit"] = [{key: entry[key] for key in ("name", *IDENTITY_KEYS)} for entry in found if entry["active"]]
         listed.append(item)
-    return {"ok": True, "scenes": listed}
+    monitors = None if outputs is None else [{key: output[key] for key in ("name", *IDENTITY_KEYS)}
+                                             for output in outputs]
+    return {"ok": True, "scenes": listed, "monitors": monitors}
 
 
 def save_scene(executor, name, replace=False):

@@ -1066,7 +1066,7 @@ deshacer y guardar):
 | `apply JSON` | Aplica una disposición completa. |
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. Si una pantalla presente ya no anuncia el modo pedido, aplica el resto, no guarda y responde `display.error_unreverted`. |
-| `scenes` | Escenas guardadas: `{"ok": true, "scenes": [{"name", "missing", "lit"}]}`, por orden alfabético. `missing` es verdadero si falta alguno de sus monitores encendidos y `null` si no se pudo consultar a Sway (la lista y el borrado siguen funcionando sin él). `lit` son los monitores (`name` con el conector de ahora, `make`, `model`, `serial`) que la escena deja encendidos, y también `null` sin Sway: el panel pregunta por uno de ellos y no recupera la escena sin esa lista. |
+| `scenes` | Escenas guardadas: `{"ok": true, "scenes": [{"name", "missing", "lit"}], "monitors": [...]}`. `scenes` va por orden alfabético. `monitors` son las identidades (`name`, `make`, `model`, `serial`, saneadas igual que las de `status` y en el mismo orden) de las pantallas con las que se calculó la lista, y `null` sin Sway: el panel compara ese conjunto con el suyo para saber si lo leído vale para ahora. `missing` es verdadero si falta alguno de sus monitores encendidos y `null` si no se pudo consultar a Sway (la lista y el borrado siguen funcionando sin él). `lit` son los monitores (`name` con el conector de ahora, `make`, `model`, `serial`) que la escena deja encendidos, y también `null` sin Sway: el panel pregunta por uno de ellos y no recupera la escena sin esa lista; sin ella lo avisa bajo la fila (`display.scene_unknown_note`). |
 | `scene-save NOMBRE [replace]` | Guarda la disposición actual (monitores encendidos y apagados, con modo, escala, giro, posición y sincronización adaptable) con ese nombre; si ya existía (se comprueba en el archivo, con el cerrojo de pantallas tomado) falla con `display.error_scene_exists` y no toca nada, salvo que se añada `replace`, que la sustituye. Como `save`, no guarda si una pantalla encendida no da imagen (`display.error_no_image`). |
 | `scene-delete NOMBRE` | Borra la escena; si no existe, responde `display.error_scene_unknown`. |
 | `scene-apply NOMBRE` | Aplica la escena con la misma validación, comprobación y vuelta atrás que `apply`, solo en las pantallas que difieren; un monitor encendido que no es de la escena se apaga (así no queda encima de otro); si ya está todo igual responde `{"ok": true, "unchanged": true}`. Si falta algún monitor encendido de la escena responde `display.error_scene_missing` sin ordenar nada. |
@@ -1311,10 +1311,18 @@ que difieren y apaga los monitores encendidos que no son de la escena (si ya est
 como la escena, responde `unchanged` sin ordenar nada),
 de modo que se comprueba que quede alguna pantalla encendida y con imagen y, si algo
 falla, se repone lo anterior. El panel (pestaña de uso diario) tiene una sección
-«Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la
-actual con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s
-y vuelta atrás que el resto de cambios de disposición, y con el guardado de
-`outputs.conf` si se conserva) y borrarla. La pregunta de la cuenta atrás va por un monitor que la
+«Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la actual
+con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s y vuelta
+atrás que el resto de cambios de disposición, y con el guardado de `outputs.conf` si se
+conserva) y borrarla. El botón de recuperar sale desactivado cuando falta un monitor de la escena
+(aviso `display.scene_missing_note` bajo la fila) y cuando no se pudieron leer las
+pantallas (si el CLI sí las leyó y vio que faltaba un monitor, el aviso de monitor
+ausente; si no, `display.scene_unknown_note`). El verbo `scenes` devuelve, junto a la
+lista, los monitores con los que la calculó (`monitors`: conector, marca, modelo y serie,
+saneados igual que los de `status`, o `null` si no pudo leer las pantallas). Mientras esos
+monitores no son los que tiene el panel, el botón espera desactivado, conservando el
+teclado y sin mostrar aviso, y el panel vuelve a leer las escenas cuando recibe las
+pantallas. La pregunta de la cuenta atrás va por un monitor que la
 escena deja encendido, no por uno que apague. El campo del nombre no limita la longitud: el CLI
 cuenta los 40 caracteres (puntos de código tras NFC) y su error se muestra. Borrar pide confirmación («¿Borrar la escena…?»)
 y guardar con un nombre que ya existe pregunta antes de sustituirla: no lo decide la
