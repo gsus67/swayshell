@@ -55,7 +55,8 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.preflight.disabled", "selinux.preflight.read_failed",
               "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
               "selinux.alerts_unreadable", "selinux.alert_not_applicable", "selinux.enforcing_unchanged",
-              "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed")
+              "selinux.mode_failed", "selinux.interrupted", "selinux.permissive_read_failed",
+              "selinux.boolean_local_read_failed")
 # What a finished change answers with (APPLIED_KEYS of the backend).
 APPLIED_KEYS = ("selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
                 "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
@@ -225,9 +226,10 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 36 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 37 keys of the white list (#465 added the read of the modified booleans) are the only
+        // ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 36;
+        let keysOk = keys.length === 37;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -281,14 +283,18 @@ ShellRoot {
         property bool actionPreviewLoading: false
         property bool permissiveLoading: false
         property bool permissiveRunning: false
+        property bool localBooleansLoading: false
+        property bool localBooleansRunning: false
         property var stopped: []
         property int forgot: 0
+        property int forgotLocal: 0
         function stopProcess() { stopped = stopped.concat(["stopProcess"]); }
         function stopBooleans() { stopped = stopped.concat(["stopBooleans"]); }
         function stopAlerts() { stopped = stopped.concat(["stopAlerts"]); }
         function clearPreview() { stopped = stopped.concat(["clearPreview"]); }
         function clearActionPreview() { stopped = stopped.concat(["clearActionPreview"]); }
         function forgetPermissive() { forgot++; }
+        function forgetLocalBooleans() { forgotLocal++; }
     }
     QtObject {
         id: fakeFirewall
@@ -1649,7 +1655,12 @@ ShellRoot {
             && row(net).switchInteractive && shown(view, "selinuxBooleansSearch")
             && shown(view, "selinuxBooleansFilters") && !shown(view, "selinuxBooleansConfirmation")
             && !shown(view, "selinuxBooleansMessage"));
-        check("row_names", row(net).label === net && row(net).switchVisible);
+        // #465: the title of a row is the plain-language text of the boolean (its technical name when the
+        // catalog has none, then it is not repeated), and the technical name stays in the line under a described one.
+        check("row_names", row(net).label === I18n.t("selinux.booldesc_" + net)
+            && row(net).label !== net && row(net).detail.indexOf(net) >= 0
+            && row("zzz_other").label === "zzz_other" && row("zzz_other").detail.indexOf("zzz_other") < 0
+            && row(net).switchVisible);
 
         // 3. Pressing the switch opens the confirmation and asks for the preview; it changes nothing.
         row(net).switchRequested();
@@ -8366,13 +8377,22 @@ class SecurityWindowSourceTests(unittest.TestCase):
              '[interpreter, "-B", helper, "preview-list-permissive"]'),
             ("permissiveProcess.running = true", "function loadPermissive()",
              '[interpreter, "-B", helper, "list-permissive"]'),
+            # #465: the read of the customised booleans is one more explicit, previewed and confirmed read.
+            ("localBooleansPreviewProcess.running = true", "function localBooleansPreviewStart()",
+             '[interpreter, "-B", helper, "preview-list-local-booleans"]'),
+            ("localBooleansProcess.running = true", "function loadLocalBooleans()",
+             '[interpreter, "-B", helper, "list-local-booleans"]'),
         ):
             self.assertEqual(source.count(needle), 1, needle)
             start = source.index(function)
             body = source[start:source.index("\n    }\n", start)]
             self.assertIn(needle, body, function)
             self.assertIn(argv, body, function)
-        self.assertEqual(source.count(".running = true"), 10)
+        self.assertEqual(source.count(".running = true"), 12)
+        # The customised booleans are read only after the previewed command was confirmed.
+        local_function = source[source.index("function loadLocalBooleans()"):]
+        self.assertLess(local_function.index("localBooleansPreviewReady"),
+                        local_function.index("localBooleansProcess.running = true"))
         # The permissive domains are read only after the previewed command was confirmed.
         permissive_function = source[source.index("function loadPermissive()"):]
         self.assertLess(permissive_function.index("permissivePreviewReady"),
@@ -8585,10 +8605,15 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertIn("selinux.previewMatches(", view)
         self.assertIn("steps: view.selinux && view.selinux.previewSteps", view)
         # Keyboard: the confirmation takes the keys like the firewall one, and Esc cancels it.
-        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []", view)
+        # (#465: the read of the customised booleans has its own card, which takes the keys the same way
+        # and is cancelled with Esc too, as in the summary page.)
+        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton]\n"
+                      "        : localReadConfirming ? [localCard.focusedButton] : []", view)
         self.assertIn("Keys.onEscapePressed", view)
-        # No persistence label is invented and the removed filter does not exist.
-        self.assertNotRegex(view, r"semanage|modified|\"Modificados\"")
+        self.assertIn("event.accepted = confirming || localReadConfirming;", view)
+        # No persistence label is invented and no text is written in the view: the group of the customised
+        # booleans (#465) is named by its i18n key and filled by the confirmed read of the service.
+        self.assertNotRegex(view, r"semanage|\"Modificados\"")
 
     def test_contexts_service_and_view_run_only_what_was_previewed(self):
         service = self.read("shell/core/SelinuxContextsService.qml")
@@ -9112,7 +9137,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # checked, and each needs an entry here, so none can be added without checking where it points.
         selinux = "lib/swayshell/selinux.py"
         expected = {
-            (selinux, "262-265"): ("env=dict(COMMAND_ENV if env is None else env)", "preexec_fn=die_with_parent()",
+            (selinux, "269-272"): ("env=dict(COMMAND_ENV if env is None else env)", "preexec_fn=die_with_parent()",
                                    ("shell=False", "close_fds=True")),
         }
         cited = self.design_line_citations(self.read("docs/SELINUX.md"),

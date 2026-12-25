@@ -682,7 +682,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded",
                 "selinux.alerts_missing", "selinux.alerts_unreadable",
                 "selinux.alert_not_applicable", "selinux.enforcing_unchanged", "selinux.mode_failed",
-                "selinux.interrupted", "selinux.permissive_read_failed"}
+                "selinux.interrupted", "selinux.permissive_read_failed",
+                "selinux.boolean_local_read_failed"}
         self.assertEqual(set(se.ERROR_KEYS), keys)
         self.assertEqual({key for key in keys if key.startswith("selinux.preflight.")},
                          set(preflight.PREFLIGHT_KEYS))
@@ -3612,6 +3613,7 @@ class ContextBridgeTests(unittest.TestCase):
             "preview-list-local-ports": (0, 0), "list-local-ports": (0, 0),
             "preview-list-policy-ports": (0, 0), "list-policy-ports": (0, 0),
             "preview-list-permissive": (0, 0), "list-permissive": (0, 0),
+            "preview-list-local-booleans": (0, 0), "list-local-booleans": (0, 0),
             "list-file-rules": (0, 0), "check-label": (1, 1)})
         both = ("local_ports", "policy_ports")
         self.assertEqual(self.cli.PORT_LISTS_ACTIONS, {
@@ -3727,7 +3729,8 @@ class ContextBridgeTests(unittest.TestCase):
 
     def test_the_new_reads_are_never_run_by_the_terminal_helper(self):
         self.assertTrue({"list-policy-ports", "preview-list-policy-ports", "list-permissive",
-                         "preview-list-permissive", "list-file-rules", "check-label"}
+                         "preview-list-permissive", "list-local-booleans",
+                         "preview-list-local-booleans", "list-file-rules", "check-label"}
                         .isdisjoint(self.cli.TERMINAL_ACTIONS))
 
     def test_the_rules_of_the_json_argument_reach_the_preflight(self):
@@ -3858,6 +3861,7 @@ class ContextBridgeTests(unittest.TestCase):
                     ["en", "list-local-ports"], ["en", "preview-list-local-ports"],
                     ["en", "list-policy-ports"], ["en", "preview-list-policy-ports"],
                     ["en", "list-permissive"], ["en", "preview-list-permissive"],
+                    ["en", "list-local-booleans"], ["en", "preview-list-local-booleans"],
                     ["en", "list-file-rules"], ["en", "check-label", BASE],
                     ["en", "set-port", "tcp", "80", "http_port_t", self.RULES_JSON, "[]", "x"],
                     ["en", "summary"], ["en", "booleans"], ["en", "setenforce", "0"],

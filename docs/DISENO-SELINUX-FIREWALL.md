@@ -346,7 +346,13 @@ usan `setsebool` (temporal) o `setsebool -P` (permanente) tras confirmación.
   inventan.
 - El filtro **Modificados** (`*` en el esquema: deshabilitado hasta tener esa
   consulta) se habilita tras consultar `semanage boolean -l -C`; si aún no se
-  ha cargado, pulsar la píldora informa y ofrece el botón **Autorizar consulta**.
+  ha cargado, pulsar la píldora informa de que no se ha consultado (nunca
+  muestra «0» ni una lista vacía) y el botón **Cargar personalizaciones
+  completas (Polkit)** sigue siendo la única forma de hacerlo. La búsqueda
+  mira el nombre técnico y la descripción en lenguaje claro (sin distinguir
+  mayúsculas ni acentos); el catálogo de descripciones es una lista cerrada
+  de booleanos conocidos (`selinux.booldesc_<nombre>`, en es y en en), y un
+  booleano sin descripción muestra su nombre técnico.
 
 ---
 
@@ -1247,7 +1253,7 @@ textual `\uFE0E`.
     `systemd-run`, `foot`.
   - Lecturas sin privilegios: `read_summary()`, `read_booleans()`,
     `check_path_context(path)`.
-  - Lecturas que pueden requerir Polkit (`needsAuth`): `read_local_booleans()`,
+  - Lecturas que pueden requerir Polkit (`needsAuth`): `list_local_booleans()`,
     `read_fcontexts()`, `read_ports()`.
   - **Validadores puros** y constructores de `argv` (sin shell, **sin entrada/salida**:
     no tocan el sistema de archivos, `/proc`, subprocesos ni entorno; reciben los

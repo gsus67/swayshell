@@ -35,19 +35,35 @@ Item {
 
     readonly property string status: selinux ? selinux.booleansStatus : ""
     readonly property var all: selinux && selinux.booleans ? selinux.booleans : []
-    readonly property var filtered: Booleans.filter(all, query, category)
+    // The names the confirmed read of the customised booleans reported, or null until that read was made (and confirmed):
+    // nothing is said about what was changed before it.
+    readonly property var localNames: selinux && selinux.localBooleansStatus === "ok" && Array.isArray(selinux.localBooleanNames)
+        ? selinux.localBooleanNames : null
+    readonly property bool localLoaded: localNames !== null
+    readonly property bool localReading: Boolean(selinux && selinux.localBooleansLoading)
+    // The process of a stopped read has not ended yet: the service does not preview another until it has.
+    readonly property bool localRunning: Boolean(selinux && selinux.localBooleansRunning)
+    // The confirmation of the read of the modified booleans is on screen (nothing is read before it).
+    property bool localReadConfirming: false
+    // The card that confirms the read, for the owner of the scroll to bring it into view.
+    readonly property Item localReadCard: localCard
+    readonly property var filtered: Booleans.filter(all, query, category, {modified: localNames, describe: descriptionOf})
     readonly property var shown: filtered.slice(0, shownLimit)
     readonly property var categories: Booleans.available(all)
-    readonly property var categoryCounts: Booleans.counts(all)
+    readonly property var categoryCounts: Booleans.counts(all, localNames)
     readonly property bool reading: Boolean(selinux && selinux.booleansLoading)
-    // The read of the permissive domains waits for its authorization (or its stopped process has not
-    // ended): the service refuses a change meanwhile, so none is armed or confirmed. The window sets it.
+    // The read of the permissive domains or of the modified booleans waits for its authorization (or its
+    // stopped process has not ended): the service refuses a change meanwhile, so none is armed or
+    // confirmed. The window sets it.
     property bool permissiveBusy: false
     // Another service of the window (contexts, firewall, the install terminal) holds an authorization
     // prompt: a second one would be a second authorization prompt. The window sets it.
     property bool windowWorking: false
     // This page's own service applies a change or runs its terminal.
+    // The read of the modified booleans holds an authorization prompt of this service too (localReading,
+    // localRunning).
     readonly property bool ownBusy: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
+        || localReading || localRunning
     // Whatever holds an authorization prompt: its own service or another one of the window.
     readonly property bool busy: ownBusy || permissiveBusy || windowWorking
     // A switch can ask for a change only while the list is the one SELinux reported, and nothing else
@@ -55,6 +71,7 @@ Item {
     readonly property bool canChange: Boolean(selinux) && status === "ok" && !reading && !busy && !confirming
     // The read of the booleans runs as the user and asks for no authorization: only this page's own
     // service holds it back, not the prompts that other services of the window hold.
+    // Reloading drops the marks of the modified booleans, so it also waits for their read (ownBusy).
     readonly property bool canReload: Boolean(selinux) && !reading && !ownBusy
     readonly property bool previewReady: Boolean(selinux && selinux.previewReady)
     // Reads pendingConfirmation itself, not `confirming`: when a confirmation ends, `confirming` may
@@ -72,9 +89,32 @@ Item {
             return I18n.t("selinux.booleans_disabled");
         if (status !== "ok")
             return I18n.t(selinux.booleansMessageKey || "selinux.read_failed");
+        // The group of the modified booleans says nothing until they were read: it is never an empty list
+        // then, and a read that failed says why.
+        if (category === "modified" && !localLoaded) {
+            if (localReading)
+                return I18n.t("selinux.booleans_local_loading");
+            if (localRunning)
+                return I18n.t("selinux.booleans_local_finishing");
+            if (selinux.localBooleansStatus === "error")
+                return I18n.t(selinux.localBooleansMessageKey || "selinux.boolean_local_read_failed");
+            return I18n.t("selinux.booleans_modified_unread");
+        }
         if (filtered.length === 0)
-            return I18n.t("selinux.booleans_empty");
+            return I18n.t(category === "modified" && query === "" ? "selinux.booleans_local_none"
+                : "selinux.booleans_empty");
         return "";
+    }
+    readonly property string localNote: {
+        if (localReading)
+            return I18n.t("selinux.booleans_local_loading");
+        if (localRunning)
+            return I18n.t("selinux.booleans_local_finishing");
+        if (selinux && selinux.localBooleansStatus === "error")
+            return I18n.t(selinux.localBooleansMessageKey || "selinux.boolean_local_read_failed");
+        if (localLoaded)
+            return I18n.t("selinux.booleans_local_note_loaded", {count: localNames.length});
+        return I18n.t("selinux.booleans_local_note_unread");
     }
     readonly property bool showResult: resultVisible && !confirming && Boolean(selinux)
         && !selinux.applying && selinux.applyMessageKey !== ""
@@ -87,22 +127,100 @@ Item {
     // A category with no booleans left (after a reload) is not offered any more.
     onCategoriesChanged: if (categories.indexOf(category) < 0) category = "all"
     // A pending change does not outlive the list it was made on, nor a change that began elsewhere.
-    onBusyChanged: if (busy && confirming) cancelConfirmation()
-    onStatusChanged: if (status !== "ok" && confirming) cancelConfirmation()
-
-    Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []
-    Keys.onEscapePressed: event => {
-        event.accepted = confirming;
-        if (event.accepted && !event.isAutoRepeat)
+    onBusyChanged: {
+        if (busy && confirming)
             cancelConfirmation();
+        if (busy && localReadConfirming)
+            cancelLocalRead();
+    }
+    onStatusChanged: {
+        if (status !== "ok" && confirming)
+            cancelConfirmation();
+        if (status !== "ok" && localReadConfirming)
+            cancelLocalRead();
+    }
+    onVisibleChanged: if (!visible) cancelLocalRead()
+
+    Keys.forwardTo: confirming ? [confirmationCard.focusedButton]
+        : localReadConfirming ? [localCard.focusedButton] : []
+    Keys.onEscapePressed: event => {
+        event.accepted = confirming || localReadConfirming;
+        if (event.accepted && !event.isAutoRepeat) {
+            cancelConfirmation();
+            cancelLocalRead();
+        }
     }
 
     Connections {
         target: view.selinux
+        ignoreUnknownSignals: true
         function onApplyingChanged(): void {
             if (view.selinux.applying)
                 view.resultVisible = true;
         }
+
+        // Whoever forgets the modified booleans (a reload of the list, the window closing) also drops the
+        // preview of their read: its confirmation would be left on screen without a command.
+        function onLocalBooleansForgotten(): void {
+            view.cancelLocalRead();
+        }
+    }
+
+    // The plain-language text of a boolean, or "" when the catalog has none for it.
+    function descriptionOf(name: string): string {
+        const key = Booleans.descriptionKey(name);
+        return key === "" ? "" : I18n.t(key);
+    }
+
+    // The line under a boolean: its technical name when a description is the title, its group and, only
+    // once the modified booleans were read, whether it was changed on this machine.
+    function detailOf(name: string): string {
+        const parts = [];
+        if (descriptionOf(name) !== "")
+            parts.push(Theme.plainText(name, 128));
+        parts.push(categoryLabel(Booleans.categoryOf(name)));
+        if (localLoaded)
+            parts.push(I18n.t(localNames.indexOf(name) >= 0 ? "selinux.bool_modified" : "selinux.bool_default"));
+        return parts.join(" · ");
+    }
+
+    // Only asks: the command is previewed first and nothing is read until it is confirmed. Nothing is
+    // shown when the helper cannot be asked yet (the process of a stopped read has not ended).
+    function armLocalRead(): void {
+        if (!selinux || localReadConfirming || confirming || busy || status !== "ok")
+            return;
+        if (selinux.requestLocalBooleansPreview())
+            localReadConfirming = true;
+    }
+
+    function cancelLocalRead(): void {
+        if (localReadConfirming)
+            closeLocalRead();
+    }
+
+    // The read, started or not, shows its result in the list: the scroll goes back.
+    function closeLocalRead(): void {
+        localReadConfirming = false;
+        if (selinux)
+            selinux.clearLocalBooleansPreview();
+        content.forceLayout();
+        confirmationClosed();
+        const active = view.Window.activeFocusItem;
+        if (visible && localLoadButton.visible && (!active || isAncestor(view, active)))
+            localLoadButton.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    // Reads exactly what was previewed: the service refuses a command that is not the one on screen.
+    function confirmLocalRead(): void {
+        if (localReadConfirming && !busy && selinux.loadLocalBooleans())
+            cancelLocalRead();
+    }
+
+    // The group of the modified booleans: choosing it before the read asks for it, never reads by itself.
+    function chooseCategory(id: string): void {
+        category = id;
+        if (id === "modified" && !localLoaded)
+            armLocalRead();
     }
 
     // The value of a boolean as SELinux reports it now.
@@ -398,6 +516,39 @@ Item {
             }
         }
 
+        // The read of the booleans changed on this machine: the exact command, and nothing runs until it
+        // is confirmed here.
+        CommandConfirmationCard {
+            id: localCard
+            objectName: "selinuxBooleansLocalConfirmation"
+            summaryObjectName: "selinuxBooleansLocalConfirmationText"
+            buttonsObjectName: "selinuxBooleansLocalConfirmationButtons"
+            width: parent.width
+            visible: view.localReadConfirming
+            active: view.localReadConfirming
+            summary: I18n.t("selinux.booleans_local_confirm")
+            steps: view.localReadConfirming && view.selinux ? view.selinux.localBooleansPreviewSteps : []
+            loading: Boolean(view.localReadConfirming && view.selinux && view.selinux.localBooleansPreviewLoading)
+            unavailable: Boolean(view.localReadConfirming && view.selinux && view.selinux.localBooleansPreviewFailed)
+            canConfirm: Boolean(view.localReadConfirming && view.selinux && view.selinux.localBooleansPreviewReady
+                && !view.busy)
+            onCanceled: view.cancelLocalRead()
+            onConfirmed: view.confirmLocalRead()
+
+            Text {
+                objectName: "selinuxBooleansLocalPreviewMessage"
+                width: parent ? parent.width : 0
+                visible: text !== ""
+                text: view.localReadConfirming && view.selinux && view.selinux.localBooleansPreviewFailed
+                    ? I18n.t(view.selinux.localBooleansPreviewMessageKey) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.statusWarn
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
+            }
+        }
+
         // The outcome of the last change, with the ways forward that make sense for it.
         SecurityCard {
             id: resultCard
@@ -493,14 +644,17 @@ Item {
                         IconButton {
                             required property string modelData
                             objectName: "selinuxBooleansFilter_" + modelData
-                            label: view.categoryLabel(modelData) + " " + (view.categoryCounts[modelData] || 0)
+                            // The count of the modified group is only known after its read: before it the
+                            // chip says no number (a "0" would claim that nothing was changed).
+                            label: modelData === "modified" && !view.localLoaded ? view.categoryLabel(modelData)
+                                : view.categoryLabel(modelData) + " " + (view.categoryCounts[modelData] || 0)
                             labelFontSize: Theme.labelFontSize
                             highlighted: view.category === modelData
                             checkable: true
                             checked: highlighted
                             groupChoice: true
                             color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                            onClicked: view.category = modelData
+                            onClicked: view.chooseCategory(modelData)
                         }
                     }
                 }
@@ -534,8 +688,8 @@ Item {
                         width: listColumn.width
                         objectName: "selinuxBoolean_" + modelData.name
                         icon: Icons.glyph("shield")
-                        label: modelData.name
-                        detail: view.categoryLabel(Booleans.categoryOf(modelData.name))
+                        label: view.descriptionOf(modelData.name) || modelData.name
+                        detail: view.detailOf(modelData.name)
                         accessibleDescription: detail
                         plainDetail: true
                         switchVisible: true
@@ -585,6 +739,25 @@ Item {
                     objectName: "selinuxBooleansPersistenceNote"
                     visible: view.status === "ok"
                     text: I18n.t("selinux.persistence_note")
+                }
+
+                // What was changed on this machine is not known until it is read, and reading it needs an
+                // authorization: the button only asks, the card shows the command and waits.
+                SectionNote {
+                    objectName: "selinuxBooleansLocalNote"
+                    visible: view.status === "ok"
+                    text: view.localNote
+                }
+
+                IconButton {
+                    id: localLoadButton
+                    objectName: "selinuxBooleansLocalLoad"
+                    visible: view.status === "ok" && !view.localLoaded
+                    label: I18n.t("selinux.booleans_local_load")
+                    interactive: view.status === "ok" && !view.confirming && !view.localReadConfirming
+                        && !view.busy
+                    color: Theme.surfaceGlass
+                    onClicked: if (interactive) view.armLocalRead()
                 }
             }
         }

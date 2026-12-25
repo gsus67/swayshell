@@ -19,12 +19,14 @@ from swayshell.selinux import (  # noqa: E402
     error_key,
     list_alerts,
     list_file_rules,
+    list_local_booleans,
     list_local_ports,
     list_permissive,
     list_policy_ports,
     preview_alert_fix,
     preview_boolean,
     preview_context,
+    preview_list_local_booleans,
     preview_list_local_ports,
     preview_list_permissive,
     preview_list_policy_ports,
@@ -68,14 +70,17 @@ ALERT_ACTIONS = {
 #   preview-list-local-ports / list-local-ports   (no arguments)
 #   preview-list-policy-ports / list-policy-ports (no arguments)
 #   preview-list-permissive / list-permissive     (no arguments)
+#   preview-list-local-booleans / list-local-booleans (no arguments)
 #   list-file-rules                          (no arguments)
 #   check-label                              <path>
 # The preview ones show the exact commands and run nothing with privileges; the others ask Polkit.
-# `list-local-ports`, `list-policy-ports` and `list-permissive` are the only reads that ask Polkit (the
+# `list-local-ports`, `list-policy-ports`, `list-permissive` and `list-local-booleans` are the only
+# reads that ask Polkit (the
 # policy store is root-only): the rules of the first two come back as the JSON arguments of the port
 # actions, checked by `decode_local_ports` (removing takes the local ones; adding takes both, the
 # policy ones at least those that share a port with the new one, which the interface cuts to 256).
-# The preflight refuses a change without them. The domains of `list-permissive` are only shown.
+# The preflight refuses a change without them. The domains of `list-permissive` and the names of
+# `list-local-booleans` are only shown.
 # `list-file-rules` (the file `file_contexts.local`) and `check-label` (`matchpathcon`) read as the
 # user, with no privilege and no preview, and never change anything.
 CONTEXT_ACTIONS = {
@@ -95,6 +100,8 @@ CONTEXT_ACTIONS = {
     "list-policy-ports": (list_policy_ports, 0, 0),
     "preview-list-permissive": (preview_list_permissive, 0, 0),
     "list-permissive": (list_permissive, 0, 0),
+    "preview-list-local-booleans": (preview_list_local_booleans, 0, 0),
+    "list-local-booleans": (list_local_booleans, 0, 0),
     "list-file-rules": (list_file_rules, 0, 0),
     "check-label": (check_label, 1, 1),
 }

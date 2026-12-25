@@ -29,7 +29,7 @@ Item {
     // Nor while the permissive domains are read: reading the summary again would end that read, with
     // its authorization prompt open, without saying why.
     readonly property bool canReload: Boolean(selinux && !selinux.loading && !selinux.running
-        && !selinux.permissiveLoading)
+        && !selinux.permissiveLoading && !selinux.localBooleansLoading)
     readonly property color tone: mode === "enforcing" ? Theme.statusGood
         : mode === "permissive" ? Theme.statusWarn
         : mode === "disabled" || failed ? Theme.statusBad
@@ -64,7 +64,9 @@ Item {
     readonly property bool permissiveRunning: Boolean(selinux && selinux.permissiveRunning)
     // The read of the permissive domains asks for an authorization too: the return to Enforcing must not
     // ask for a second one (two prompts of Polkit) nor read the summary again (that ends the read).
+    // The read of the booleans changed on this machine (the booleans page) asks for one as well.
     readonly property bool permissiveBusy: permissiveReading || permissiveRunning
+        || Boolean(selinux && (selinux.localBooleansLoading || selinux.localBooleansRunning))
     // Another page of the window applies a change (contexts, ports or fixes of the alerts, the firewall):
     // that change holds its own authorization prompt, so neither the read nor the return to Enforcing may
     // ask for a second one. The window sets it. A click outside closes the window while they work, and

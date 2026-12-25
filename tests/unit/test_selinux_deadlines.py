@@ -216,6 +216,10 @@ class DeadlineTests(unittest.TestCase):
         worst = worst_case(lambda run: se.list_permissive(run=run, **OPTIONS), 1)
         self.check("list-permissive", worst, self.margin("SelinuxService.qml", "permissiveTimeoutMs"))
 
+    def test_the_interface_waits_for_the_read_of_the_customised_booleans(self):
+        worst = worst_case(lambda run: se.list_local_booleans(run=run, **OPTIONS), 1)
+        self.check("list-local-booleans", worst, self.margin("SelinuxService.qml", "localBooleansTimeoutMs"))
+
     def test_the_interface_waits_for_a_boolean_of_its_own_page(self):
         for name, scope, prop in (("until restart", "session", "applySessionTimeoutMs"),
                                   ("permanent", "permanent", "applyPermanentTimeoutMs")):

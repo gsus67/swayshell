@@ -485,6 +485,12 @@ function permissiveCommandMatches(line) {
     return lineMatches(line, ["semanage", ["permissive", "-l"]]);
 }
 
+// The one command the helper shows for the read of the booleans changed on this machine (a read of the
+// booleans page): pkexec and the official program, nothing else.
+function localBooleansCommandMatches(line) {
+    return lineMatches(line, ["semanage", ["boolean", "-l", "-C"]]);
+}
+
 // The preview answers with `commands`, one per step. They must be exactly what the request would
 // run (pkexec, the official program, the escaped expression, the quoted path), in that order: a
 // remove may add the relabel of its folder, a set-context has the relabel only if it was asked for.
