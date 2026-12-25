@@ -3553,7 +3553,7 @@ ShellRoot {
                 ? root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint")) : null;
             // A missing object fails this check (and the QML check list) instead of throwing.
             let loadRulesBehaviour = Boolean(loadRules && authPrompt && authPrompt.parent && authHint
-                && policyBox && tabsRow && rulesCount && rulesCount.parent && rulesCount.parent.parent
+                && policyBox && policyBox.parent && policyBox.parent.parent && tabsRow && rulesCount && rulesCount.parent && rulesCount.parent.parent
                 && rulesHeading);
             if (loadRulesBehaviour) {
                 const loadRulesHiddenWithoutAuth = !loadRules.visible && !authPrompt.visible;
@@ -3571,12 +3571,15 @@ ShellRoot {
                 // The positioner holding the prompt card re-lays out its children lazily: force it
                 // so the positions below are read after the card appears and the tabs move down.
                 if (typeof authPrompt.parent.forceLayout === "function") authPrompt.parent.forceLayout();
-                const boxBottom = policyBox.mapToItem(confirmView, 0, policyBox.height).y;
+                // The Outgoing box is the Card holding the Column that holds the text.
+                const policyCard = policyBox.parent.parent;
+                const boxBottom = policyCard.mapToItem(confirmView, 0, policyCard.height).y;
+                const promptTop = authPrompt.mapToItem(confirmView, 0, 0).y;
                 const loadTop = loadRules.mapToItem(confirmView, 0, 0).y;
                 const loadBottom = loadRules.mapToItem(confirmView, 0, loadRules.height).y;
                 const tabsTop = tabsRow.mapToItem(confirmView, 0, 0).y;
                 const loadRulesBesideBoxes = loadRules.visible && policyBox.text === I18n.t("firewall.authorization_required")
-                    && loadTop >= boxBottom && loadBottom <= tabsTop;
+                    && promptTop >= boxBottom && loadTop >= promptTop && loadBottom <= tabsTop;
                 const loadRulesShowsHint = authHint.visible && authHint.textFormat === Text.PlainText;
                 const loadRulesOutsideRulesCard = !root.findBy(
                     rulesCount.parent.parent, item => item.objectName === "firewallLoadRules");
