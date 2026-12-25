@@ -2,21 +2,46 @@
 
 import json
 import os
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
-from swayshell.i18n import LANGUAGES, t, using_language
-from swayshell.selinux import (
-    SelinuxError, apply_alert_fix, check_label, decode_local_ports, detect_binaries, error_key, list_alerts,
-    list_file_rules, list_local_ports, list_permissive, list_policy_ports, preview_alert_fix, preview_boolean,
-    preview_context, preview_list_local_ports, preview_list_permissive, preview_list_policy_ports, preview_port,
-    preview_relabel, preview_remove_context, preview_remove_port, preview_set_enforcing, read_booleans,
-    read_summary, relabel, remove_context, remove_port, set_boolean, set_context, set_enforcing, set_port,
+from swayshell.i18n import LANGUAGES, t, using_language  # noqa: E402
+from swayshell.selinux import (  # noqa: E402
+    SelinuxError,
+    apply_alert_fix,
+    check_label,
+    decode_local_ports,
+    detect_binaries,
+    error_key,
+    list_alerts,
+    list_file_rules,
+    list_local_ports,
+    list_permissive,
+    list_policy_ports,
+    preview_alert_fix,
+    preview_boolean,
+    preview_context,
+    preview_list_local_ports,
+    preview_list_permissive,
+    preview_list_policy_ports,
+    preview_port,
+    preview_relabel,
+    preview_remove_context,
+    preview_remove_port,
+    preview_set_enforcing,
+    read_booleans,
+    read_summary,
+    relabel,
+    remove_context,
+    remove_port,
+    set_boolean,
+    set_context,
+    set_enforcing,
+    set_port,
 )
 
 # `alerts` runs `sealert` as the user, only when asked.
@@ -127,7 +152,7 @@ def main(arguments, **options):
         return result
     except SelinuxError as error:
         return {"ok": False, "messageKey": error_key(str(error))}
-    except Exception:
+    except Exception:  # noqa: BLE001 - whatever breaks, the shell gets a closed key and no detail.
         # A change that broke here may already have been made: it is not a failed read.
         changing = bool(arguments) and arguments[0] in (*TERMINAL_ACTIONS, "apply-alert-fix", "set-enforcing")
         return {"ok": False, "messageKey": "selinux.interrupted" if changing else "selinux.read_failed"}
