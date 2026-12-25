@@ -9,6 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: «Cargar reglas» se ve junto a los recuadros que lo piden (#455).** Cuando no se
+  pueden leer las reglas sin autorización (`needsAuth`), los recuadros «Entrada» y «Salida» de la
+  parte superior piden pulsar «Cargar reglas», pero el botón estaba al final de la tarjeta de reglas
+  y no se veía sin desplazarse. Ahora el botón, con su texto de ayuda, está en una tarjeta justo
+  debajo de esos recuadros y encima de las pestañas, en todas las pestañas; mantiene las mismas
+  condiciones (solo con permiso para cambiar, y bloqueado mientras se confirma otra acción) y la misma
+  acción (`refreshPrivileged`), y no se sondea nada al arrancar. La tarjeta de reglas ya no se abre
+  vacía solo por necesitar autorización: sigue el botón de reglas avanzadas, y solo se abre sola con
+  `needsAuth` si hay filas que mostrar (las políticas de entrada, salida y reenvío que UFW devuelve
+  sin autorización). La prueba de QML del cortafuegos comprueba la posición del botón (bajo los
+  recuadros y sobre las pestañas, fuera de la tarjeta de reglas), su texto de ayuda, que pide los
+  permisos al pulsarlo, que está en las cuatro pestañas, que no sale sin `needsAuth` ni sin permiso
+  para cambiar, que ni se puede pulsar ni pide permisos mientras se confirma otra acción, y el
+  comportamiento de la tarjeta de reglas con `needsAuth` (cerrada sin filas, abierta con filas de
+  política y según el botón de avanzadas).
+
 - **Pruebas de QML que no dependen de la carga del equipo (#446).** Las del panel de pantallas
   fallaban de forma intermitente con el equipo cargado porque cada caso tenía un plazo fijo de
   20 s para todo él y cada paso del guion otro de 8 s, y los casos de una tabla se lanzan a la
