@@ -43,6 +43,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nunca se cumple en las sondas de módulos sustituidos hace lo mismo con `REPLACED_WAITING`.
   Solo cambian las pruebas.
 
+- **El botón de recuperar una escena ya se puede pulsar (#448).** Salía desactivado aunque estuvieran todos
+  los monitores de la escena. Ahora se puede pulsar. Además del aviso de que falta un monitor, ahora bajo la
+  fila también se avisa (es/en) de que no se pudo comprobar porque no se pudieron leer las pantallas.
+  Mientras lo leído no corresponde a los monitores conectados, el botón espera desactivado, sin perder el
+  foco del teclado, y no se muestra ningún aviso, para no recuperar ni avisar con datos viejos. El verbo
+  `scenes` del CLI de pantallas devuelve además los monitores con los que calculó la lista (`monitors`). Con
+  pruebas que dibujan la fila, en `tests/unit/test_display_scenes.py`.
+
 - **Sin avisos de ruff en `selinux.py` y `selinux_cli.py` (refs #447).** Se ordenan las importaciones
   (primero `import …` y luego `from … import …`, una por línea en la lista larga), se quitan los
   `noqa: PLC0415` que ruff marcaba como no usados; los `noqa: E402` siguen a la línea que añade la
@@ -96,13 +104,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nombre se valida solo en el CLI (40 puntos de código tras NFC, sin límite de unidades UTF-16 en el
   campo); y cada pantalla del archivo exige `active` booleano. Con pruebas en
   `tests/unit/test_display_scenes.py`.
-- **El botón de recuperar una escena ya se puede pulsar (#448).** Salía desactivado aunque estuvieran todos
-  los monitores de la escena. Ahora se puede pulsar. Además del aviso de que falta un monitor, ahora bajo la
-  fila también se avisa (es/en) de que no se pudo comprobar porque no se pudieron leer las pantallas.
-  Mientras lo leído no corresponde a los monitores conectados, el botón espera desactivado, sin perder el
-  foco del teclado, y no se muestra ningún aviso, para no recuperar ni avisar con datos viejos. El verbo
-  `scenes` del CLI de pantallas devuelve además los monitores con los que calculó la lista (`monitors`). Con
-  pruebas que dibujan la fila, en `tests/unit/test_display_scenes.py`.
+
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección
@@ -1081,234 +1083,33 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (también si estaba rechazada), así que la tarjeta no queda sin pasos ni motivo. Una solución
   que ya se está aplicando, las de booleanos y la vuelta a Enforcing no se tocan.
 
-- **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
-  26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
-  cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
-  que el límite de GitHub (6 h).
-
-- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
-  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
-  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
-  puede comprobar, lo advierte también en la confirmación y en la activación desde la
-  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
-  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
-  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
-  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
-  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
-  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
-  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
-  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
-  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
-  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
-  detenido se avisa de que no se puede activar.
-  SwayShell no cambia la habilitación.
-
-- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
-  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
-  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
-  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
-  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
-  `user_home_t`, el campo sigue explicando el rechazo.
-
-- **SELinux: añadir un puerto compara rangos y las reglas de la política (#299).** Antes de
-  añadir una etiqueta de puerto hay que cargar en Contextos → Puertos las reglas locales y las
-  de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
-  cambio se rechaza, también desde una sugerencia de Avisos. Se considera conflicto compartir
-  un puerto con una regla local, repetir un puerto o rango de la política, o solaparse con una
-  regla suya de un tipo no genérico. Las listas se descartan tras un resultado incierto, un
-  intento en la terminal o un cambio de puerto lanzado desde Avisos, y entonces deshacer o
-  reintentar pide cargarlas de nuevo. Quitar una regla descarta solo la de la política, que hay
-  que volver a cargar antes de añadir un puerto (también para deshacer esa baja). Una regla
-  local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
-  choca con la política o con otra regla local; la confirmación de la baja lo avisa antes. El
-  ayudante rechaza las listas de reglas en una solución de Avisos que no sea de un puerto.
-
-- **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
-  luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
-  al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
-  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
-  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
-  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
-  reloj ya pasaron sus 5 segundos.
-
-- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
-  Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
-  entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
-  siguiente refresco periódico; las consultas de los SSID de las redes guardadas y de los
-  detalles de la conexión, si fallan, no detienen el refresco (la de la lista de perfiles
-  guardados sí). «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o
-  el servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar
-  Wi-Fi o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se
-  pudo reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo
-  que pasa con ella. Las lecturas posteriores que fallen ya no sustituyen el aviso que dejó
-  la acción (tampoco si agotan el tiempo límite o el tamaño), salvo que descubran la ausencia de
-  nmcli o NetworkManager. Un aviso de tiempo límite o de tamaño que dejó una lectura no
-  oculta que falta nmcli o NetworkManager ni que no se pudo leer el IPv4; el que dejó una
-  acción solo cede ante la ausencia, salvo el de que no se pudo reaplicar el IPv4
-  guardado, que tampoco cede. Lo que dice un alta Wi-Fi (contraseña errónea, perfil
-  temporal sin borrar…) se conserva incluso entonces, también en los ajustes rápidos.
-  Estos muestran ahora el aviso de la red tal cual, en vez de decir que no se pudo cambiar
-  el estado de Wi-Fi ante cualquier fallo, también cuando solo había fallado una lectura;
-  lo muestran con NetworkManager disponible y un adaptador Wi-Fi leído, o si lo dejó un
-  alta Wi-Fi (en los demás casos se ve en el panel de red). Si no se puede leer el punto
-  de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
-  habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
-  su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
-
-- **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
-  root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
-  **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
-  desmontar y montar al iniciar) y «montar al iniciar» reconoce como ocupado un punto escrito
-  en `/etc/fstab` con la ruta real. Para montar al iniciar, la carpeta del punto de montaje
-  (`/mnt/<nombre>`, que con el enlace es la real `/var/mnt/<nombre>`) no debe existir o debe
-  estar vacía: un disco ya montado justo en ella y con contenido hay que desmontarlo antes.
-  La reparación opera sobre la ruta real `/var/mnt/<nombre>` y escribe la regla de SELinux
-  con `/mnt/<nombre>` solo si la política declara `/var/mnt` equivalente a `/mnt` (no al
-  revés) y, si no, con `/var/mnt/<nombre>`. Con cualquier otro destino, una cadena de enlaces
-  o carpetas que otros puedan modificar, «montar al iniciar» y la reparación no cambian nada;
-  tampoco se admiten enlaces dentro de `/mnt`.
-  «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt`, una
-  carpeta que no está vacía o una cuyo contenido no se puede leer, permite corregir una línea
-  ya escrita aunque el disco esté montado tras un enlace no admitido y compara los puntos de
-  `/etc/fstab` sin tener en cuenta barras repetidas o finales. Un disco ya montado detrás de
-  un enlace no admitido, en la carpeta real que el enlace nombra (`/var/mnt/<nombre>`), muestra
-  en el menú el aviso del enlace en vez de «Partición del sistema», sin permitir abrirlo,
-  desmontarlo ni activar su montaje al iniciar; un disco sin montar también avisa del enlace en
-  vez de ofrecer el montaje al iniciar. Si el enlace lleva a otra carpeta (`/var`, `/home`…),
-  lo montado en rutas del sistema sigue siendo «Partición del sistema».
-  Desde dentro del servicio aislado, los archivos de `root` (y los de cualquier usuario sin
-  correspondencia) se ven con el UID de desbordamiento: se admite solo para mostrar el menú y
-  para abrir y desmontar; lo que se escribe como `root` sigue exigiendo que el dueño sea `root`.
-  Si `/mnt` es el enlace admitido pero falta la carpeta `/var/mnt`, tanto el menú como
-  «montar al iniciar» lo dicen, con el comando para crearla, en vez de culpar al enlace. Con
-  ese enlace, «montar al iniciar» escribe en `/etc/fstab`, crea y monta la ruta real
-  `/var/mnt/<nombre>` (no `/mnt/<nombre>`), para que `findmnt --verify` no avise de una ruta
-  no canónica. Comprobado con pruebas unitarias; todavía no en una Fedora con `/mnt` enlazado.
-
-- **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
-  por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
-  se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
-  menú o, si se abre en Primeros pasos, al salir de la guía hacia cualquier vista o al
-  buscar; si ya hay un escaneo en marcha, no se pide otro. Ocultar el menú tras un selector
-  de archivos y volver a mostrarlo no cuenta como otra apertura. Si un escaneo colgado se dio
-  por perdido y su proceso aún no ha terminado, lo que se pida después se atiende cuando
-  termina, en vez de perderse. Con barra de tareas se usa su lista, sin crear una segunda; sin
-  ella, el menú lee la suya. Mientras la lee, también al volver a leerla, no ofrece instalar lo
-  que no consta como instalado: quizá ya está.
-  El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
-  datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
-  fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
-  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más: para
-  decidir el paso de la guía, elegirlo lee entonces la lista (la guía no la pedía y el paso
-  quedaba para siempre en «Cargando aplicaciones…») y el paso continúa al terminar.
-
-- **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
-  Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
-  avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
-  que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
-  se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
-  `selinux.output_too_large`.
-
-- **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
-  ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
-  dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
-  un `TypeError`.
-
-- **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
-  (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
-  esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
-
-- **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
-  panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
-  devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
-  inicio automático ilegible, enlazado o ajeno ya no se muestra como desactivado, y
-  desactivar no depende de poder leer el estado. Si el panel no puede leerlo, o la
-  respuesta está incompleta, lo dice con un mensaje propio, sin borrar el resultado del
-  último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
-  a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
-  retira la confirmación pendiente.
-
-- **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
-  iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
-  hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
-  pendiente, porque bloquea enseguida). Ese bloqueo espera la respuesta antes de tomar la
-  sesión: si ya consta que falta una herramienta no espera a la otra, y si falta alguna o no
-  responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep` y `systemd-run`)
-  y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo nativo, aunque sin
-  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
-  queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
-  fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
-  espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
-  (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
-  peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
-
-- **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
-  confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
-  `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
-  ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
-  aplica ni se puede copiar. También avisan `deny_ptrace`, `mmap_low_allowed`,
-  `ssh_sysadm_login` y `xdm_sysadm_login`; el criterio de la lista está en
-  `docs/SELINUX.md`. La ventana solo admite la vista previa si lleva el aviso que
-  corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
-  `ssh_sysadm_login` y `xdm_sysadm_login` tienen cada uno su aviso, que describe solo lo
-  que abre ese booleano.
-
-- **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
-  hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
-  conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
-  hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
-
-- **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
-  (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
-  o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
-  formulario, las soluciones sugeridas por las alertas y el ayudante rechazan el resto, y la
-  alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con
-  `user_home_t` sobre esas rutas, avisa de que puede sustituir etiquetas más específicas y
-  recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
-  servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
-  pero no se ofrece reponerla.
-
-- **Cortafuegos: la terminal comprueba sus argumentos y muestra el error (#295).** El
-  reintento en terminal rechaza, antes de ejecutar nada, un idioma, una acción o un número de
-  argumentos no válidos y lo dice. Cuando un cambio o **Recargar** fallan, además del
-  mensaje enseña la salida del comando que falló, y ya no termina en silencio si no pudo
-  leer las reglas. La ventana muestra lo mismo bajo el mensaje de error, también al fallar
-  la lectura privilegiada de `ufw`: la segunda causa llega aparte, traducida, y el resto es
-  la salida del comando en una sola línea y sin caracteres de control. Ya no incluye la
-  palabra «timeout», ni una clave sin traducir, ni el texto fijo en inglés de D-Bus, ni el
-  de un `OSError` cuando el comando no pudo arrancar; usa la salida de error y, si está
-  vacía, la estándar.
-
-- **Cortafuegos: la terminal solo acepta lo que la ventana envía a su backend (#295).** Una
-  vez detectado el backend, `firewall_cli.py --terminal` rechaza con «La acción solicitada
-  no es válida» (código 2) las acciones del otro (`set-policy` y `remove-rule` solo con
-  `ufw`; `set-zone`, `set-interface`, `remove-port`, `remove-service` y `save-permanent` solo
-  con firewalld), con firewalld las acciones con ámbito (`add-port`, `add-service`,
-  `remove-port`, `remove-service` y `set-interface`) sin el `--runtime`/`--permanent` final
-  y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
-  `add-service`. La lectura `status-auth` no necesita comprobarlo.
-
-- **Cortafuegos: Conexiones y Registros quitan más secuencias de terminal (#295).** Además de
-  las secuencias CSI (colores) que ya se quitaban, el texto de ambas listas pierde las
-  cadenas de control (OSC, DCS, SOS, PM y APC), la selección de juego de caracteres (como
-  `ESC ( B`) y la CSI y los introductores de 8 bits; antes su contenido llegaba a pantalla
-  como texto suelto.
-
-- **Cortafuegos: un comando terminado por la señal SIGHUP ya no se muestra como «tiempo
-  agotado» (#295).** El código de salida -1 de ese caso se confundía con un tiempo agotado en
-  las lecturas de Conexiones y Registros, en el clasificador de fallos con privilegios y en las
-  llamadas a firewalld por `gdbus`; ahora se informa como un fallo del comando.
-
-- **SELinux: una ruta escrita con `(/.*)?` al final ya no desactiva el botón de la regla
-  (#290).** Si la ruta ya termina en ese sufijo, la casilla de incluir lo que hay dentro no lo
-  añade otra vez (antes la regla quedaba duplicada, el formulario no la aceptaba y el botón se
-  desactivaba sin explicación). Sin ruta propia para reetiquetar, se usa la de la regla sin el
-  sufijo.
-
-- **Una señal que llega al devolver el aviso de rechazo ya no lo cambia por «cancelado»
-  (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
-  programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
-  conserva ese código en vez de salir con 125.
+- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (#258).**
+  Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
+  lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
+  copia de trabajo temporal. Ahora las pruebas de Python usan un perfil desechable, tanto en
+  la suite completa como al lanzar un solo archivo (`discover -p` o `python3 tests/unit/…`):
+  tienen `HOME` propia, no heredan ninguna variable `XDG_*` (solo se define un
+  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión (bus de D-Bus, sockets de Sway,
+  PulseAudio y PipeWire, `SSH_AUTH_SOCK`, `GNUPGHOME`, `NOTIFY_SOCKET`), a Wine, a Zsh, a la
+  configuración global de Git o a la carpeta de usuario de Python, y una prueba falla si algún
+  módulo no aplica ese aislamiento. El perfil se borra al terminar la ejecución, también si
+  una señal `SIGTERM`, `SIGHUP` o `SIGQUIT` (un tiempo máximo, un terminal cerrado,
+  `Ctrl+\`) la interrumpe, y un fallo al borrarlo se muestra en lugar de ocultarse (lo
+  dejan `SIGKILL` y un fallo del propio proceso, como `SIGSEGV`). Para
+  borrarlo solo se abren los permisos de carpetas reales de dentro del perfil (las veces que
+  haga falta, también si están bloqueadas unas dentro de otras): nunca los de
+  un enlace simbólico ni los de la carpeta que lo contiene. La excepción son las carpetas
+  de datos y configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen
+  apuntando a las originales para que sus ejecutables encuentren las herramientas ya
+  instaladas. Tampoco se heredan el tema ni la plataforma gráfica de la sesión, que sin
+  pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
+  instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y
+  el generador de miniaturas (si faltaran allí, la prueba falla en lugar de omitirse). Un
+  `ruff.toml` nuevo no aplica E402 a `tests/`, donde las importaciones deben seguir a la
+  carga del perfil. El borrado del perfil funciona también con Python 3.11, el mínimo
+  documentado. Quien tenga esos archivos alterados debe borrar
+  `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
+  `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
 
 - **Un plazo agotado ya no deja viva la orden privilegiada sin avisar (#288).** En el
   cortafuegos, SELinux y el inicio automático, la unidad de usuario que lleva `pkexec`
@@ -1347,6 +1148,355 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se pudo parar) da resultado incierto, no fallo. Abrir la pestaña de conexiones o de registros mientras
   se resuelve un cambio ya no cancela la relectura ni borra el aviso: esas listas esperan a
   que termine y no lo quitan.
+
+- **CI: el job de pruebas unitarias admite hasta 60 minutos (#336).** La suite ya tarda entre
+  26 y 30 minutos y el límite de 30 del job `unit` en `.github/workflows/unit.yml` la
+  cancelaba al rozarlo. Se sube a 60 minutos, que sigue cortando un panel colgado mucho antes
+  que el límite de GitHub (6 h).
+
+- **La consulta NVIDIA ya no se salta tics (#278).** Los tics del temporizador se desvían
+  (unos 250 ms con 5 s, hasta un 5 % del intervalo) y la consulta, que exige como mínimo 5 s
+  o el intervalo entre dos, esperaba al tic siguiente (5 s pasaban a 10 s, y con
+  1 s un tic a los 4,95 s pasaba al siguiente, a unos 6 s). Ahora el tic admite una
+  tolerancia del 10 % de la espera (500 ms con 5 s, 1 s con 10 s) y el periodo real es el
+  configurado; cualquier otra petición (p. ej. volver a declarar NVIDIA) sigue exigiendo la
+  espera entera.
+
+- **Cortafuegos: la terminal comprueba sus argumentos y muestra el error (#295).** El
+  reintento en terminal rechaza, antes de ejecutar nada, un idioma, una acción o un número de
+  argumentos no válidos y lo dice. Cuando un cambio o **Recargar** fallan, además del
+  mensaje enseña la salida del comando que falló, y ya no termina en silencio si no pudo
+  leer las reglas. La ventana muestra lo mismo bajo el mensaje de error, también al fallar
+  la lectura privilegiada de `ufw`: la segunda causa llega aparte, traducida, y el resto es
+  la salida del comando en una sola línea y sin caracteres de control. Ya no incluye la
+  palabra «timeout», ni una clave sin traducir, ni el texto fijo en inglés de D-Bus, ni el
+  de un `OSError` cuando el comando no pudo arrancar; usa la salida de error y, si está
+  vacía, la estándar.
+
+- **Cortafuegos: la terminal solo acepta lo que la ventana envía a su backend (#295).** Una
+  vez detectado el backend, `firewall_cli.py --terminal` rechaza con «La acción solicitada
+  no es válida» (código 2) las acciones del otro (`set-policy` y `remove-rule` solo con
+  `ufw`; `set-zone`, `set-interface`, `remove-port`, `remove-service` y `save-permanent` solo
+  con firewalld), con firewalld las acciones con ámbito (`add-port`, `add-service`,
+  `remove-port`, `remove-service` y `set-interface`) sin el `--runtime`/`--permanent` final
+  y, con `ufw`, una zona o un `--runtime`/`--permanent` en `add-port` o
+  `add-service`. La lectura `status-auth` no necesita comprobarlo.
+
+- **Cortafuegos: Conexiones y Registros quitan más secuencias de terminal (#295).** Además de
+  las secuencias CSI (colores) que ya se quitaban, el texto de ambas listas pierde las
+  cadenas de control (OSC, DCS, SOS, PM y APC), la selección de juego de caracteres (como
+  `ESC ( B`) y la CSI y los introductores de 8 bits; antes su contenido llegaba a pantalla
+  como texto suelto.
+
+- **Cortafuegos: un comando terminado por la señal SIGHUP ya no se muestra como «tiempo
+  agotado» (#295).** El código de salida -1 de ese caso se confundía con un tiempo agotado en
+  las lecturas de Conexiones y Registros, en el clasificador de fallos con privilegios y en las
+  llamadas a firewalld por `gdbus`; ahora se informa como un fallo del comando.
+
+- **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
+  estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
+  dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
+  inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
+  desviado». En una instalación rápida (clon superficial) el historial ausente sigue
+  informándose como desviación.
+
+- **Los booleanos delicados de SELinux avisan antes de activarse (#291).** La
+  confirmación dice qué puede dejar de funcionar. `secure_mode_policyload` y
+  `secure_mode_insmod` solo se pueden activar hasta reiniciar: no se guardan ni se
+  ofrecen como reversión permanente, y una sugerencia de un aviso que lo pida ni se
+  aplica ni se puede copiar. También avisan `deny_ptrace`, `mmap_low_allowed`,
+  `ssh_sysadm_login` y `xdm_sysadm_login`; el criterio de la lista está en
+  `docs/SELINUX.md`. La ventana solo admite la vista previa si lleva el aviso que
+  corresponde a ese booleano y a ese valor (ni otro, ni ninguno si debe llevarlo).
+  `ssh_sysadm_login` y `xdm_sysadm_login` tienen cada uno su aviso, que describe solo lo
+  que abre ese booleano.
+
+- **El desplegable de energía de Eleven y Crystal ya no oculta Suspender e
+  Hibernar sin haberlas comprobado (#328).** Hibernar se consulta cada vez que se
+  pulsa el botón de energía (nunca al arrancar; en Primeros pasos, esa consulta
+  evita repetir la de la primera apertura del menú); la presencia de `systemctl`,
+  de la que depende Suspender, se comprueba una sola vez. Mientras no se han
+  comprobado salen atenuadas, y Hibernar también mientras dura cada nueva
+  consulta aunque una anterior dijera que no; solo se ocultan si el equipo no las
+  permite o la comprobación falla. La lista de acciones es fija: la respuesta
+  solo muestra u oculta esas dos, sin recrear el menú abierto ni perder la
+  selección del teclado.
+
+- **Pruebas: las carpetas XDG de la ejecución ya no son las de tu perfil (#318).** Alguna prueba
+  de Inicio llegaba a ejecutar `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo
+  hacía en el perfil real de quien lanzaba las pruebas; las de QML escribían además en
+  `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
+
+  Ahora las pruebas de Inicio que llegaban a ese programa lo simulan:
+  - El sondeo de capacidades y las pruebas del panel de primeros pasos ya no preguntan al
+    `flatpak` real, y estas últimas comprueban que no deja nada.
+  - La prueba de `probe` ejecuta el archivo como guion con todos los programas simulados,
+    `git` incluido.
+
+  Además, importar el paquete `tests` (primera de las dos capas de aislamiento; la segunda,
+  `tests.unit`, es la de la entrada de #258 más abajo) da a la ejecución su propio
+  `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio
+  temporal que se borra al terminar:
+  - También se borra si una señal (`SIGTERM`, `SIGHUP`, `SIGQUIT`) detiene la ejecución, y la
+    señal sigue su curso: la ejecución se detiene al momento, sin que la prueba en curso la tome
+    por un error ni se lancen las siguientes.
+  - Lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT`, `os._exit` y las demás señales
+    cuya acción por defecto termina el proceso y que Python no cambia, por ejemplo `SIGUSR1`,
+    `SIGUSR2`, `SIGALRM`, `SIGXCPU`, `SIGVTALRM` y `SIGPROF`. No lo dejan `SIGINT`, que Python
+    convierte en `KeyboardInterrupt` y deja correr la limpieza final, ni `SIGPIPE` y `SIGXFSZ`,
+    que Python ignora, así que no detienen la ejecución.
+  - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
+    señal, no dejan ningún directorio.
+
+  Esa capa, por sí sola, solo garantiza eso: solo cambian esas cuatro variables, en el entorno de
+  la ejecución y en el de lo que ella lance. Con solo esa capa no se garantiza que ninguna prueba
+  escriba en tu perfil:
+  - `HOME` y `XDG_RUNTIME_DIR` no cambian: una ruta fija bajo `$HOME` sigue siendo la de tu perfil.
+  - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
+    redirección mientras dura.
+  - `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución
+    lanzada desde un shim de mise encuentre su intérprete, y mise puede escribir ahí (por ejemplo,
+    al instalar una herramienta o al cambiar sus ajustes). Su estado y su caché sí se mueven, y
+    la confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio
+    temporal y no en tu perfil.
+
+  La segunda capa, el paquete `tests.unit` (importa también `tests`), mueve la ejecución a una
+  `HOME` temporal sin ninguna variable `XDG_*` heredada, así que esas cuatro carpetas dejan de
+  usarse (las XDG pasan a ser las de por defecto dentro de esa `HOME`) y cubre `HOME` y
+  `XDG_RUNTIME_DIR`; sigue sin cubrir una prueba que vacíe el entorno ni las carpetas de mise.
+  Toda ejecución de las pruebas de Python carga las dos capas, también con un `discover` sin
+  `-t .` o con `python3 tests/unit/<módulo>.py` (que ejecuta el archivo como guion), porque cada
+  módulo importa `tests.unit.profile_env` antes de importar código del proyecto; solo un programa
+  que no sea un módulo de pruebas e importe únicamente `tests` obtiene la primera sola. Las guías
+  ejecutan la suite con `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
+  `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en
+  esos cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no
+  lo modifica.
+
+- **SELinux: añadir un puerto compara rangos y las reglas de la política (#299).** Antes de
+  añadir una etiqueta de puerto hay que cargar en Contextos → Puertos las reglas locales y las
+  de la política (cada lectura pide autorización); para quitarla, las locales. Sin ellas el
+  cambio se rechaza, también desde una sugerencia de Avisos. Se considera conflicto compartir
+  un puerto con una regla local, repetir un puerto o rango de la política, o solaparse con una
+  regla suya de un tipo no genérico. Las listas se descartan tras un resultado incierto, un
+  intento en la terminal o un cambio de puerto lanzado desde Avisos, y entonces deshacer o
+  reintentar pide cargarlas de nuevo. Quitar una regla descarta solo la de la política, que hay
+  que volver a cargar antes de añadir un puerto (también para deshacer esa baja). Una regla
+  local quitada puede no poderse volver a añadir desde aquí (tampoco deshaciendo la baja) si
+  choca con la política o con otra regla local; la confirmación de la baja lo avisa antes. El
+  ayudante rechaza las listas de reglas en una solución de Avisos que no sea de un puerto.
+
+- **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
+  `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
+  cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
+  enlace y el enlace `app` apunta a este repositorio. Antes dejaba sin decir nada una
+  `swayshell-polkit.service` editada o enlazada, y una `swayshell.service` enlazada o no
+  reconocida, incluso tras retirar el enlace `app` del que dependen, y la reinstalación se
+  detenía por una unidad sin gestionar. En cambio, una `swayshell.service` editada pero
+  reconocida (conservaba las líneas `WorkingDirectory` y `ExecStart` del proyecto) ya se
+  deshabilitaba, se copiaba con un aviso y se quitaba, incluso con un enlace `app` ajeno;
+  ahora, en ese último caso, se conserva. Si el enlace `app` no es el de este repositorio,
+  las unidades editadas, enlazadas o no reconocidas se conservan con un aviso, y reintentar
+  no repite copias idénticas. La previsualización indica las unidades que quitaría, las que
+  conservaría, las copias que haría y las idénticas que ya existen. Los ajustes de
+  `swayshell.service.d/` y
+  `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
+  enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
+
+- **Cerrar un panel con una acción pendiente ya no da errores (#267).** Lo que un panel, una
+  ventana o un servicio dejaba para justo después (devolver el foco a una fila, releer un
+  dato o aplicar un cambio) se descarta si el objeto se cierra antes, en vez de fallar con
+  un `TypeError`.
+
+- **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
+  aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la
+  ventana la señal de cierre competía con el fin de `sudo`, y la prueba
+  `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma intermitente.
+  Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
+  comprueba también si la terminal ya se ha colgado y, en ese caso, cuenta el cierre como la señal
+  que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
+  de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
+  cuenta como la parada que fue (125 si no se había ejecutado nada, 130 si ya se había ejecutado
+  algún comando) y no como «no se pudo ejecutar»; (3) las señales se anotan desde que se
+  instalan los manejadores, en cuanto el programa define las constantes de señal tras
+  `import signal` y antes de los demás imports (bloqueadas mientras se instalan, así que una que
+  llegue en medio se anota al terminar), y no desde un punto posterior; solo el arranque del
+  propio Python y esas primeras líneas quedan fuera; el programa sigue lanzando
+  `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de `main`, y desde
+  la respuesta solo anota; (4) se ignoran las señales del final, ahora dentro de un `finally`,
+  también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
+  (5) la comprobación previa a cada orden, también a la primera (tras un `sudo -v` que termina bien
+  con la ventana ya cerrada), mira si la terminal ya se ha colgado y, en ese caso, la anota como
+  `SIGHUP` y no lanza la orden aunque la señal aún no haya llegado (nada se ejecutó: cancelado);
+  (6) si la ventana se cierra antes de que el programa compruebe su terminal, esta ya no se
+  reconoce como tal (`isatty()` da falso): si hay una señal anotada o la terminal está colgada,
+  el resultado es cancelado (125), no «llamada rechazada» (2), y el panel no lo muestra como un
+  error.
+
+  Una señal que llega entre esa comprobación y el arranque de `sudo` no impide que esa orden
+  empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
+  terminó bien.
+
+  Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
+  línea de ejecución del programa desde la primera tras restaurar la máscara de señales (también
+  las del nivel de módulo anteriores a `if __name__`), en seis escenarios (6×3 casos de señal en
+  cada línea), y comprueba que el código es siempre uno de los esperados; otras cierran la
+  ventana de una terminal real con la señal libre, retenida (nunca llega), perdida (dirigida a
+  otro hilo) y en inundación de cuelgues (sin pausa durante la salida; la prueba exige que algún
+  cuelgue se enviara al programa estando vivo, no ya zombi, y el emisor queda fuera del grupo de
+  la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
+  comprueban qué es una terminal colgada, que un cierre confirmado solo por la terminal cuenta
+  como respuesta y que el manejador de la ventana no espera ningún cerrojo.
+
+- **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
+  root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
+  **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
+  desmontar y montar al iniciar) y «montar al iniciar» reconoce como ocupado un punto escrito
+  en `/etc/fstab` con la ruta real. Para montar al iniciar, la carpeta del punto de montaje
+  (`/mnt/<nombre>`, que con el enlace es la real `/var/mnt/<nombre>`) no debe existir o debe
+  estar vacía: un disco ya montado justo en ella y con contenido hay que desmontarlo antes.
+  La reparación opera sobre la ruta real `/var/mnt/<nombre>` y escribe la regla de SELinux
+  con `/mnt/<nombre>` solo si la política declara `/var/mnt` equivalente a `/mnt` (no al
+  revés) y, si no, con `/var/mnt/<nombre>`. Con cualquier otro destino, una cadena de enlaces
+  o carpetas que otros puedan modificar, «montar al iniciar» y la reparación no cambian nada;
+  tampoco se admiten enlaces dentro de `/mnt`.
+  «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt`, una
+  carpeta que no está vacía o una cuyo contenido no se puede leer, permite corregir una línea
+  ya escrita aunque el disco esté montado tras un enlace no admitido y compara los puntos de
+  `/etc/fstab` sin tener en cuenta barras repetidas o finales. Un disco ya montado detrás de
+  un enlace no admitido, en la carpeta real que el enlace nombra (`/var/mnt/<nombre>`), muestra
+  en el menú el aviso del enlace en vez de «Partición del sistema», sin permitir abrirlo,
+  desmontarlo ni activar su montaje al iniciar; un disco sin montar también avisa del enlace en
+  vez de ofrecer el montaje al iniciar. Si el enlace lleva a otra carpeta (`/var`, `/home`…),
+  lo montado en rutas del sistema sigue siendo «Partición del sistema».
+  Desde dentro del servicio aislado, los archivos de `root` (y los de cualquier usuario sin
+  correspondencia) se ven con el UID de desbordamiento: se admite solo para mostrar el menú y
+  para abrir y desmontar; lo que se escribe como `root` sigue exigiendo que el dueño sea `root`.
+  Si `/mnt` es el enlace admitido pero falta la carpeta `/var/mnt`, tanto el menú como
+  «montar al iniciar» lo dicen, con el comando para crearla, en vez de culpar al enlace. Con
+  ese enlace, «montar al iniciar» escribe en `/etc/fstab`, crea y monta la ruta real
+  `/var/mnt/<nombre>` (no `/mnt/<nombre>`), para que `findmnt --verify` no avise de una ruta
+  no canónica. Comprobado con pruebas unitarias; todavía no en una Fedora con `/mnt` enlazado.
+
+- **Cortafuegos: se avisa si puede quedar apagado tras reiniciar (#293).** «Activar
+  cortafuegos» no habilita el servicio al arrancar. La tarjeta de estado muestra ahora si
+  `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
+  puede comprobar, lo advierte también en la confirmación y en la activación desde la
+  terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
+  que quede `ENABLED=yes` tras leer `/etc/default/ufw` y `/etc/ufw/ufw.conf`, sin el cual no
+  carga reglas (también si el servicio no está habilitado), y se pide editar la línea, salvo
+  en la confirmación cuando `ufw enable` ya escribe `ENABLED=yes` (según la lectura que hace
+  UFW de los dos archivos, y no si `ufw.conf` carece de línea `ENABLED=` y su última línea no
+  acaba en salto de línea, porque UFW pegaría ahí la suya). Solo se interpretan líneas vacías,
+  comentarios y `NOMBRE=valor` con los nombres que define UFW (lista cerrada), sin nada que la
+  shell pueda expandir o ejecutar; con cualquier otra cosa (también finales
+  de línea CRLF o bytes nulos) el arranque queda sin comprobar, pero no el estado actual ni
+  la elección del motor, que siguen la lectura propia de UFW. Con `firewalld` enmascarado y
+  detenido se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
+
+- **SELinux: con el sufijo de subcarpetas escrito, el formulario ya lo explica (#314).** Si en
+  «Añadir una regla de contexto de archivos» la ruta ya termina en `(/.*)?`, la opción «Incluir
+  todo lo que hay dentro» aparece marcada y bloqueada, y una nota dice que el sufijo no se añade
+  otra vez. Si la ruta no es válida solo se muestra el error del campo: la opción queda libre y
+  sin nota. Si es una carpeta personal entera o algo oculto en ella, con un tipo que no es
+  `user_home_t`, el campo sigue explicando el rechazo.
+
+- **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
+  luz nocturna, perfiles de energía y brillo y la protección de 400 ms contra el doble clic
+  al confirmar apagar, reiniciar y demás acciones de energía ya no comparan horas del
+  sistema: los miden temporizadores monótonos, así que atrasar el reloj, poco o mucho, no
+  los alarga. Ninguno avanza con el equipo suspendido: al reanudar queda por cumplir lo que
+  faltaba de la espera. La confirmación de energía, además, no ejecuta nada si según el
+  reloj ya pasaron sus 5 segundos.
+
+- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).**
+  Si falla una consulta del estado de la red, o la respuesta de estado o de radio no se
+  entiende, el panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el
+  siguiente refresco periódico; las consultas de los SSID de las redes guardadas y de los
+  detalles de la conexión, si fallan, no detienen el refresco (la de la lista de perfiles
+  guardados sí). «nmcli o NetworkManager no disponible» queda para cuando no hay nmcli o
+  el servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar
+  Wi-Fi o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se
+  pudo reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo
+  que pasa con ella. Las lecturas posteriores que fallen ya no sustituyen el aviso que dejó
+  la acción (tampoco si agotan el tiempo límite o el tamaño), salvo que descubran la ausencia de
+  nmcli o NetworkManager. Un aviso de tiempo límite o de tamaño que dejó una lectura no
+  oculta que falta nmcli o NetworkManager ni que no se pudo leer el IPv4; el que dejó una
+  acción solo cede ante la ausencia, salvo el de que no se pudo reaplicar el IPv4
+  guardado, que tampoco cede. Lo que dice un alta Wi-Fi (contraseña errónea, perfil
+  temporal sin borrar…) se conserva incluso entonces, también en los ajustes rápidos.
+  Estos muestran ahora el aviso de la red tal cual, en vez de decir que no se pudo cambiar
+  el estado de Wi-Fi ante cualquier fallo, también cuando solo había fallado una lectura;
+  lo muestran con NetworkManager disponible y un adaptador Wi-Fi leído, o si lo dejó un
+  alta Wi-Fi (en los demás casos se ve en el panel de red). Si no se puede leer el punto
+  de acceso activo para mostrar el QR o copiar la contraseña, el aviso lo dice así y no
+  habla de perfiles ni de Wi-Fi. Si un punto de acceso no se puede activar y el borrado de
+  su perfil agota el tiempo límite o el tamaño, se conserva el aviso del primer fallo.
+
+- **Primeros pasos ya no escanea las aplicaciones y el menú Inicio lo hace como mucho una vez
+  por apertura (#263).** La guía que se abre al iniciar sesión no ejecuta `apps.py`. La lista
+  se actualiza una sola vez en cada apertura, para mostrar lo recién instalado: al abrir el
+  menú o, si se abre en Primeros pasos, al salir de la guía hacia cualquier vista o al
+  buscar; si ya hay un escaneo en marcha, no se pide otro. Ocultar el menú tras un selector
+  de archivos y volver a mostrarlo no cuenta como otra apertura. Si un escaneo colgado se dio
+  por perdido y su proceso aún no ha terminado, lo que se pida después se atiende cuando
+  termina, en vez de perderse. Con barra de tareas se usa su lista, sin crear una segunda; sin
+  ella, el menú lee la suya. Mientras la lee, también al volver a leerla, no ofrece instalar lo
+  que no consta como instalado: quizá ya está.
+  El paso de la guía para Windows abre la máquina instalada o, si se quitó conservando los
+  datos, la vuelve a crear, aunque la lista de la barra aún sea la antigua. Ni ese paso ni la
+  fila de Windows del menú ofrecen abrirla hasta que responde la comprobación del sistema. Un
+  archivo ajeno con el nombre de su acceso directo sigue siendo una aplicación más: para
+  decidir el paso de la guía, elegirlo lee entonces la lista (la guía no la pedía y el paso
+  quedaba para siempre en «Cargando aplicaciones…») y el paso continúa al terminar.
+
+- **Una salida muy grande de `sealert` ya no hace perder todos los avisos de SELinux (#300).**
+  Si `sealert -l '*'` imprimía más de 1 MiB, la lectura se descartaba entera y la pantalla de
+  avisos daba error. Ahora se conservan los avisos que llegaron completos, se descarta solo el
+  que quedó cortado en el límite y se marca `truncated` con el aviso «Hay más avisos de los que
+  se muestran». Si ni siquiera hay un aviso completo en el primer MiB, sigue dando
+  `selinux.output_too_large`.
+
+- **Los cambios de anclados, recientes y «Más» se guardan en el orden en que se hacen
+  (#304).** Un cambio pedido justo al terminar de guardarse otro podía adelantarse al que ya
+  esperaba: por ejemplo, al abrir y cerrar «Más» seguido, podía quedar abierto.
+
+- **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
+  panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
+  devuelve una respuesta JSON con `security.failed` en lugar de cortarse. Un archivo de
+  inicio automático ilegible, enlazado o ajeno ya no se muestra como desactivado, y
+  desactivar no depende de poder leer el estado. Si el panel no puede leerlo, o la
+  respuesta está incompleta, lo dice con un mensaje propio, sin borrar el resultado del
+  último cambio, y no muestra estado, motivo ni sesiones ni ofrece activar. Permite volver
+  a leerlo y, salvo que el programa rechace la cuenta, desactivar. Una nueva lectura
+  retira la confirmación pendiente.
+
+- **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
+  hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
+  conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
+  hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
+
+- **SELinux: un tipo de servicio ya no abre una carpeta personal entera ni las ocultas
+  (#290).** Las reglas sobre `/home/<usuario>`, sobre sus carpetas y archivos ocultos (como `.ssh`
+  o `.netrc`) o sobre lo que hay dentro de esas carpetas solo admiten `user_home_t`; el
+  formulario, las soluciones sugeridas por las alertas y el ayudante rechazan el resto, y la
+  alerta dice por qué. La confirmación de una regla dice quién gana acceso y, con
+  `user_home_t` sobre esas rutas, avisa de que puede sustituir etiquetas más específicas y
+  recuerda que las de las claves SSH y GPG ya cuentan como contenido personal al que los
+  servicios llegan con los mismos booleanos. Una regla antigua de ese tipo se puede quitar,
+  pero no se ofrece reponerla.
+
+- **SELinux: una ruta escrita con `(/.*)?` al final ya no desactiva el botón de la regla
+  (#290).** Si la ruta ya termina en ese sufijo, la casilla de incluir lo que hay dentro no lo
+  añade otra vez (antes la regla quedaba duplicada, el formulario no la aceptaba y el botón se
+  desactivaba sin explicación). Sin ruta propia para reetiquetar, se usa la de la regla sin el
+  sufijo.
+
+- **Una señal que llega al devolver el aviso de rechazo ya no lo cambia por «cancelado»
+  (#312).** En la terminal de instalación, un Ctrl+C o un cierre de ventana justo cuando el
+  programa se niega a empezar (llamada no admitida, código 2, u orden desconocida, código 1)
+  conserva ese código en vez de salir con 125.
 
 - **Ctrl+C o cerrar la ventana ya no falsean el resultado de la instalación (#312).** En la
   terminal que abren SELinux y el cortafuegos, un Ctrl+C o un cierre de la ventana que el
@@ -1411,34 +1561,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
   programa.
 
-- **El desplegable de energía de Eleven y Crystal ya no oculta Suspender e
-  Hibernar sin haberlas comprobado (#328).** Hibernar se consulta cada vez que se
-  pulsa el botón de energía (nunca al arrancar; en Primeros pasos, esa consulta
-  evita repetir la de la primera apertura del menú); la presencia de `systemctl`,
-  de la que depende Suspender, se comprueba una sola vez. Mientras no se han
-  comprobado salen atenuadas, y Hibernar también mientras dura cada nueva
-  consulta aunque una anterior dijera que no; solo se ocultan si el equipo no las
-  permite o la comprobación falla. La lista de acciones es fija: la respuesta
-  solo muestra u oculta esas dos, sin recrear el menú abierto ni perder la
-  selección del teclado.
-
-- **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
-  `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
-  cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
-  enlace y el enlace `app` apunta a este repositorio. Antes dejaba sin decir nada una
-  `swayshell-polkit.service` editada o enlazada, y una `swayshell.service` enlazada o no
-  reconocida, incluso tras retirar el enlace `app` del que dependen, y la reinstalación se
-  detenía por una unidad sin gestionar. En cambio, una `swayshell.service` editada pero
-  reconocida (conservaba las líneas `WorkingDirectory` y `ExecStart` del proyecto) ya se
-  deshabilitaba, se copiaba con un aviso y se quitaba, incluso con un enlace `app` ajeno;
-  ahora, en ese último caso, se conserva. Si el enlace `app` no es el de este repositorio,
-  las unidades editadas, enlazadas o no reconocidas se conservan con un aviso, y reintentar
-  no repite copias idénticas. La previsualización indica las unidades que quitaría, las que
-  conservaría, las copias que haría y las idénticas que ya existen. Los ajustes de
-  `swayshell.service.d/` y
-  `swayshell-polkit.service.d/` se conservan y se avisa de su ruta. Al instalar, de un
-  enlace roto `sway-bar.service` también se guarda una copia antes de retirarlo.
-
 - **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
   copiaba `run-exe.sh` como `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26,
   siempre en `~/.local/share/swayshell/`, desde donde la ejecutaba el `.desktop`; desde
@@ -1464,46 +1586,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   no disponible». Ahora sustituye cada archivo de una vez y la prueba espera a que termine
   el borrado. No cambia el panel.
 
-- **La terminal de instalación distingue «cancelado» de «interrumpido» al cerrar la ventana,
-  aunque la señal de cierre llegue tarde o a la vez que el fin de `sudo` (#310).** Al cerrar la
-  ventana la señal de cierre competía con el fin de `sudo`, y la prueba
-  `test_terminal_prompt_closed_window_says_whether_anything_ran` fallaba de forma intermitente.
-  Ahora: (1) si `sudo` termina con error antes de que llegue la señal, el programa
-  comprueba también si la terminal ya se ha colgado y, en ese caso, cuenta el cierre como la señal
-  que fue (`window_gone` y `stopped`); (2) una parada que llega mientras se lanza `sudo` (dentro
-  de `Popen`) se anota y se cuenta cuando el proceso ya existe, y si además `Popen` falla se
-  cuenta como la parada que fue (125 si no se había ejecutado nada, 130 si ya se había ejecutado
-  algún comando) y no como «no se pudo ejecutar»; (3) las señales se anotan desde que se
-  instalan los manejadores, en cuanto el programa define las constantes de señal tras
-  `import signal` y antes de los demás imports (bloqueadas mientras se instalan, así que una que
-  llegue en medio se anota al terminar), y no desde un punto posterior; solo el arranque del
-  propio Python y esas primeras líneas quedan fuera; el programa sigue lanzando
-  `KeyboardInterrupt` solo hasta la respuesta, ahora dentro de una protección de `main`, y desde
-  la respuesta solo anota; (4) se ignoran las señales del final, ahora dentro de un `finally`,
-  también para el temporizador de espera, por si una señal cortó la lectura antes de pararlo;
-  (5) la comprobación previa a cada orden, también a la primera (tras un `sudo -v` que termina bien
-  con la ventana ya cerrada), mira si la terminal ya se ha colgado y, en ese caso, la anota como
-  `SIGHUP` y no lanza la orden aunque la señal aún no haya llegado (nada se ejecutó: cancelado);
-  (6) si la ventana se cierra antes de que el programa compruebe su terminal, esta ya no se
-  reconoce como tal (`isatty()` da falso): si hay una señal anotada o la terminal está colgada,
-  el resultado es cancelado (125), no «llamada rechazada» (2), y el panel no lo muestra como un
-  error.
-
-  Una señal que llega entre esa comprobación y el arranque de `sudo` no impide que esa orden
-  empiece (queda dicho en el código), pero en ningún caso cambia el resultado de lo que ya
-  terminó bien.
-
-  Pruebas: una lanza cada una de las señales (`SIGINT`, `SIGHUP`, `SIGTERM`) en cada
-  línea de ejecución del programa desde la primera tras restaurar la máscara de señales (también
-  las del nivel de módulo anteriores a `if __name__`), en seis escenarios (6×3 casos de señal en
-  cada línea), y comprueba que el código es siempre uno de los esperados; otras cierran la
-  ventana de una terminal real con la señal libre, retenida (nunca llega), perdida (dirigida a
-  otro hilo) y en inundación de cuelgues (sin pausa durante la salida; la prueba exige que algún
-  cuelgue se enviara al programa estando vivo, no ya zombi, y el emisor queda fuera del grupo de
-  la ventana), y con una cadena de dos órdenes de las que la primera termina bien; otras
-  comprueban qué es una terminal colgada, que un cierre confirmado solo por la terminal cuenta
-  como respuesta y que el manejador de la ventana no espera ningún cerrojo.
-
 - **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
   delante del último release, el canal estable decía que el historial se había desviado.
   Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
@@ -1522,6 +1604,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
   ya no detiene las consultas ni adelanta ninguna.
 
+- **El bloqueo de pantalla ya no sondea al arrancar (#247, #320).** El shell ejecutaba al
+  iniciarse una comprobación (`/usr/bin/test -x`) de `systemd-run` y `unix_chkpwd`; ahora la
+  hace en el primer bloqueo (la única excepción es un arranque que recupera un bloqueo
+  pendiente, porque bloquea enseguida). Ese bloqueo espera la respuesta antes de tomar la
+  sesión: si ya consta que falta una herramienta no espera a la otra, y si falta alguna o no
+  responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep` y `systemd-run`)
+  y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo nativo, aunque sin
+  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña. La sesión solo
+  queda sin bloquear si Sway rechaza también ese bloqueo nativo y el respaldo vuelve a
+  fallar. Un respaldo detenido no puede lanzar `swaylock` más tarde. `swayshellctl lock`
+  espera ahora hasta unos 3 segundos, medidos con un reloj, a que el shell confirme el bloqueo
+  (antes, 0,6 segundos de pausas más hasta 4 consultas de 5 segundos cada una, unos 20,6 en el
+  peor caso), para que no lance `swaylock` mientras el shell todavía comprueba las herramientas.
+
 - **mise ya no se propone solo al arrancar (#246).** Cada arranque buscaba mise y, si
   faltaba la primera vez, abría por su cuenta una terminal para instalarlo (en Fedora, desde
   un repositorio de terceros). Ahora solo se ofrece cuando lo pides: desde el instalador
@@ -1535,57 +1631,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (instalada, a medias o quitada conservando sus datos).
   Si existe `~/.local/state/swayshell/mise-offered`, ya no se usa y puedes borrarlo.
 
-- **Pruebas: las carpetas XDG de la ejecución ya no son las de tu perfil (#318).** Alguna prueba
-  de Inicio llegaba a ejecutar `flatpak`, que crea `flatpak/repo` dentro de `XDG_DATA_HOME`, y lo
-  hacía en el perfil real de quien lanzaba las pruebas; las de QML escribían además en
-  `XDG_CACHE_HOME` y `XDG_CONFIG_HOME`.
-
-  Ahora las pruebas de Inicio que llegaban a ese programa lo simulan:
-  - El sondeo de capacidades y las pruebas del panel de primeros pasos ya no preguntan al
-    `flatpak` real, y estas últimas comprueban que no deja nada.
-  - La prueba de `probe` ejecuta el archivo como guion con todos los programas simulados,
-    `git` incluido.
-
-  Además, importar el paquete `tests` (primera de las dos capas de aislamiento; la segunda,
-  `tests.unit`, es la de la entrada de #258 más abajo) da a la ejecución su propio
-  `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` y `XDG_CONFIG_HOME` en un directorio
-  temporal que se borra al terminar:
-  - También se borra si una señal (`SIGTERM`, `SIGHUP`, `SIGQUIT`) detiene la ejecución, y la
-    señal sigue su curso: la ejecución se detiene al momento, sin que la prueba en curso la tome
-    por un error ni se lancen las siguientes.
-  - Lo dejan `SIGKILL`, un fallo como `SIGSEGV` o `SIGABRT`, `os._exit` y las demás señales
-    cuya acción por defecto termina el proceso y que Python no cambia, por ejemplo `SIGUSR1`,
-    `SIGUSR2`, `SIGALRM`, `SIGXCPU`, `SIGVTALRM` y `SIGPROF`. No lo dejan `SIGINT`, que Python
-    convierte en `KeyboardInterrupt` y deja correr la limpieza final, ni `SIGPIPE` y `SIGXFSZ`,
-    que Python ignora, así que no detienen la ejecución.
-  - Las pruebas del sondeo de procesos comprueban que las ejecuciones hijas, detenidas por
-    señal, no dejan ningún directorio.
-
-  Esa capa, por sí sola, solo garantiza eso: solo cambian esas cuatro variables, en el entorno de
-  la ejecución y en el de lo que ella lance. Con solo esa capa no se garantiza que ninguna prueba
-  escriba en tu perfil:
-  - `HOME` y `XDG_RUNTIME_DIR` no cambian: una ruta fija bajo `$HOME` sigue siendo la de tu perfil.
-  - Una prueba que vacía el entorno (`patch.dict(os.environ, {}, clear=True)`) deja de ver la
-    redirección mientras dura.
-  - `MISE_DATA_DIR` y `MISE_CONFIG_DIR` siguen apuntando a tu perfil, para que una ejecución
-    lanzada desde un shim de mise encuentre su intérprete, y mise puede escribir ahí (por ejemplo,
-    al instalar una herramienta o al cambiar sus ajustes). Su estado y su caché sí se mueven, y
-    la confianza que da a un `mise.toml` vive en su estado, así que queda en el directorio
-    temporal y no en tu perfil.
-
-  La segunda capa, el paquete `tests.unit` (importa también `tests`), mueve la ejecución a una
-  `HOME` temporal sin ninguna variable `XDG_*` heredada, así que esas cuatro carpetas dejan de
-  usarse (las XDG pasan a ser las de por defecto dentro de esa `HOME`) y cubre `HOME` y
-  `XDG_RUNTIME_DIR`; sigue sin cubrir una prueba que vacíe el entorno ni las carpetas de mise.
-  Toda ejecución de las pruebas de Python carga las dos capas, también con un `discover` sin
-  `-t .` o con `python3 tests/unit/<módulo>.py` (que ejecuta el archivo como guion), porque cada
-  módulo importa `tests.unit.profile_env` antes de importar código del proyecto; solo un programa
-  que no sea un módulo de pruebas e importe únicamente `tests` obtiene la primera sola. Las guías
-  ejecutan la suite con `discover -s tests/unit -t .` (`CONTRIBUTING.md` lo explica).
-  `tests/unit/test_profile_isolation.py` lo comprueba, además de que un programa que escribe en
-  esos cuatro directorios, lanzado desde un perfil ajeno por las funciones reales del sondeo, no
-  lo modifica.
-
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
@@ -1596,34 +1641,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
   también de forma permanente, con vista previa exacta y confirmación. La lectura y la
   ventana usan la cuenta normal; la autorización se pide con Polkit solo al aplicar.
-
-- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (#258).**
-  Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
-  lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
-  copia de trabajo temporal. Ahora las pruebas de Python usan un perfil desechable, tanto en
-  la suite completa como al lanzar un solo archivo (`discover -p` o `python3 tests/unit/…`):
-  tienen `HOME` propia, no heredan ninguna variable `XDG_*` (solo se define un
-  `XDG_RUNTIME_DIR` privado) ni las que llevan a la sesión (bus de D-Bus, sockets de Sway,
-  PulseAudio y PipeWire, `SSH_AUTH_SOCK`, `GNUPGHOME`, `NOTIFY_SOCKET`), a Wine, a Zsh, a la
-  configuración global de Git o a la carpeta de usuario de Python, y una prueba falla si algún
-  módulo no aplica ese aislamiento. El perfil se borra al terminar la ejecución, también si
-  una señal `SIGTERM`, `SIGHUP` o `SIGQUIT` (un tiempo máximo, un terminal cerrado,
-  `Ctrl+\`) la interrumpe, y un fallo al borrarlo se muestra en lugar de ocultarse (lo
-  dejan `SIGKILL` y un fallo del propio proceso, como `SIGSEGV`). Para
-  borrarlo solo se abren los permisos de carpetas reales de dentro del perfil (las veces que
-  haga falta, también si están bloqueadas unas dentro de otras): nunca los de
-  un enlace simbólico ni los de la carpeta que lo contiene. La excepción son las carpetas
-  de datos y configuración de mise (`MISE_DATA_DIR` y `MISE_CONFIG_DIR`), que siguen
-  apuntando a las originales para que sus ejecutables encuentren las herramientas ya
-  instaladas. Tampoco se heredan el tema ni la plataforma gráfica de la sesión, que sin
-  pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
-  instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y
-  el generador de miniaturas (si faltaran allí, la prueba falla en lugar de omitirse). Un
-  `ruff.toml` nuevo no aplica E402 a `tests/`, donde las importaciones deben seguir a la
-  carga del perfil. El borrado del perfil funciona también con Python 3.11, el mínimo
-  documentado. Quien tenga esos archivos alterados debe borrar
-  `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
-  `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
 
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
@@ -1643,13 +1660,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tabuladores al final de una línea, un archivo sin salto de línea final o con permiso de
   ejecución, un espacio al final de un nombre, directorios vacíos, enlaces, contenido que no
   es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
-
-- **Actualizar: un error de Git ya no se muestra como historial desviado (#262).** Con el canal
-  estable, si Git falla al comparar el historial en una copia completa (por ejemplo, un objeto
-  dañado), la actualización se cancela sin tocar nada, como antes, pero ahora dice «No se pudo
-  inspeccionar la copia Git» y muestra el error de Git en vez de «El historial local se ha
-  desviado». En una instalación rápida (clon superficial) el historial ausente sigue
-  informándose como desviación.
 
 - **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
   tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
@@ -1672,14 +1682,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que Qt ignora tampoco cambia el tono, y en un PNG de 16 bits el color y el alfa se
   clasifican redondeados a 8 bits como los reduce Qt: un alfa de 128 o menos no se ve. Al
   clasificar el color no se vuelven a comprobar los índices de la paleta.
-
-- **La consulta NVIDIA ya no se salta tics (#278).** Los tics del temporizador se desvían
-  (unos 250 ms con 5 s, hasta un 5 % del intervalo) y la consulta, que exige como mínimo 5 s
-  o el intervalo entre dos, esperaba al tic siguiente (5 s pasaban a 10 s, y con
-  1 s un tic a los 4,95 s pasaba al siguiente, a unos 6 s). Ahora el tic admite una
-  tolerancia del 10 % de la espera (500 ms con 5 s, 1 s con 10 s) y el periodo real es el
-  configurado; cualquier otra petición (p. ej. volver a declarar NVIDIA) sigue exigiendo la
-  espera entera.
 
 - **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
   pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
@@ -1710,6 +1712,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vista al terminar, el resultado se notifica en el escritorio (si está instalado
   `notify-send` y las notificaciones están activas). Reiniciar el shell sí la corta.
 
+- **SELinux: página «Avisos» en la ventana de Seguridad (PR 6c, refs #209).** Los avisos de
+  denegaciones se leen solo tras confirmar los comandos exactos, y cancelar o cerrar la
+  ventana detiene la lectura. Las sugerencias seguras se revisan y aplican, las avanzadas
+  son de solo lectura y se copian solo si el texto está intacto, y el resultado permite
+  deshacer o reintentar. Si falta `setroubleshoot-server`, la página ayuda a instalarlo
+  (cancelar al pedir la clave o cerrar la terminal antes de instalar no deja aviso), y
+  el resumen ofrece volver a Enforcing desde el modo permisivo.
+
 - **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
   fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
   que no suprimían nada. No cambia el comportamiento.
@@ -1720,6 +1730,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la guía de contribución ya no excluyen `tests/` de ese análisis. No cambia lo que
   comprueban las pruebas.
 
+- **Bluetooth: buscar, emparejar y olvidar (#218).** El panel de Bluetooth, y «Gestionar
+  dispositivos Bluetooth» en ajustes rápidos cuando el módulo `bluetooth` está apagado,
+  buscan equipos solo cuando se pide (hasta 30 segundos; también termina al cerrar), los
+  emparejan y permiten olvidarlos tras confirmarlo, todo con el teclado. Un agente propio
+  (`shell/core/bluetooth_helper.py`, BlueZ por D-Bus) pide confirmar o escribir el código y
+  no confirma ninguna pregunta por su cuenta; un equipo sin pantalla ni teclado puede
+  emparejarse sin preguntar nada («Just Works»). Las direcciones se validan y los nombres se
+  tratan como texto plano. Con varios adaptadores se usa el mismo que lee `bluetoothctl`.
+  No se ejecuta nada al arrancar. Buscar y emparejar necesitan `python3-gobject-base`,
+  paquete opcional de los módulos `bluetooth` y `quicksettings`: sin él siguen cargando.
+
 - **Pantallas: posición, rotación, encendido y disposición completa (parte 2, refs #214).**
   `display_cli.py` añade `position`, `transform`, `enable`, `disable` y `apply`, y la escala
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
@@ -1727,21 +1748,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
   cambios son en vivo. El panel no ofrece cambiar de modo si la pantalla usa uno que no
   anuncia.
-
-- **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
-  ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
-  de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
-  enlaza además los de red y batería (el de audio solo se abre con atajo u orden). El
-  porcentaje de batería, si está activado, se escribe en ese botón en una barra horizontal,
-  salvo que la batería esté guardada en la flecha de la bandeja.
-
-- **SELinux: página «Avisos» en la ventana de Seguridad (PR 6c, refs #209).** Los avisos de
-  denegaciones se leen solo tras confirmar los comandos exactos, y cancelar o cerrar la
-  ventana detiene la lectura. Las sugerencias seguras se revisan y aplican, las avanzadas
-  son de solo lectura y se copian solo si el texto está intacto, y el resultado permite
-  deshacer o reintentar. Si falta `setroubleshoot-server`, la página ayuda a instalarlo
-  (cancelar al pedir la clave o cerrar la terminal antes de instalar no deja aviso), y
-  el resumen ofrece volver a Enforcing desde el modo permisivo.
 
 - **Actualización: las unidades de usuario ya instaladas se ponen al día (refs #221).**
   `swayshellctl restart`, y con él la actualización y la restauración, renueva las
@@ -1758,48 +1764,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   reconoce las versiones publicadas antes y respalda en `.swayshell.bak` una unidad
   principal editada antes de sustituirla o retirarla; la migración desde `sway-bar` guarda
   una copia de la unidad antigua solo si se editó, sin pisar respaldos anteriores.
-
-- **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
-  servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las
-  sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del
-  modo permisivo a `enforcing` (nunca al contrario), siempre tras previsualizar el comando
-  exacto y autorizarlo con Polkit.
-
-- **Pantallas: salidas apagadas y lectura por eventos (parte 1, refs #215).**
-  `display_cli.py status` devuelve todas las pantallas, también las apagadas, con modo,
-  escala, posición, rotación, marca, modelo y número de serie; el panel marca las apagadas y
-  no ofrece cambiarles modo ni escala. El widget deja de consultar al cargar y cada 60 s, y
-  el panel cada 3 s: el panel lee al abrirse y cuando Sway anuncia un evento `output` o
-  `input`. El tooltip del widget muestra la distribución de teclado a partir del primer
-  cambio de distribución o de mapa de teclado que Sway anuncia.
-
-- **Sway se valida antes de recargar (refs #216).** `swaymsg reload` responde éxito aunque
-  el fichero tenga errores de sintaxis, así que un atajo erróneo quedaba guardado. Ahora los
-  atajos, el fondo predeterminado, el apagado de pantalla y el instalador comprueban la
-  configuración con `sway --validate`; si tiene errores (también en ficheros incluidos), falta
-  `sway` o la comprobación no termina, no se recarga, se restaura el fichero anterior y se
-  explica el motivo. Los errores que ya hubiera en la configuración también detienen la
-  recarga: hay que corregirlos (o instalar con `--no-reload`). La comprobación usa el backend
-  `headless` y el renderizador `pixman`; si Sway no puede arrancar, se avisa sin culpar a la
-  configuración. Fuera de una sesión, los cambios se guardan para la siguiente. El instalador
-  comprueba el archivo que va a escribir antes de tocar nada. Cerrar el panel de atajos
-  durante la comprobación no la interrumpe, y un `keybindings.conf` que cambie mientras tanto
-  no se pisa. Se comprueba lo que va a leer la recarga y, además, el archivo de Sway que se
-  acaba de escribir, aunque con `sway -c` no se lea. Si al cambiar el apagado de pantalla no
-  se puede escribir la línea del oyente de inactividad, o fallan la recarga o el propio
-  oyente, Ajustes y `swayshellctl` lo avisan; si un archivo de fondos ya escrito no se puede
-  restaurar, también se avisa.
-
-- **Bluetooth: buscar, emparejar y olvidar (#218).** El panel de Bluetooth, y «Gestionar
-  dispositivos Bluetooth» en ajustes rápidos cuando el módulo `bluetooth` está apagado,
-  buscan equipos solo cuando se pide (hasta 30 segundos; también termina al cerrar), los
-  emparejan y permiten olvidarlos tras confirmarlo, todo con el teclado. Un agente propio
-  (`shell/core/bluetooth_helper.py`, BlueZ por D-Bus) pide confirmar o escribir el código y
-  no confirma ninguna pregunta por su cuenta; un equipo sin pantalla ni teclado puede
-  emparejarse sin preguntar nada («Just Works»). Las direcciones se validan y los nombres se
-  tratan como texto plano. Con varios adaptadores se usa el mismo que lee `bluetoothctl`.
-  No se ejecuta nada al arrancar. Buscar y emparejar necesitan `python3-gobject-base`,
-  paquete opcional de los módulos `bluetooth` y `quicksettings`: sin él siguen cargando.
 
 - **Red: conectar a una red Wi-Fi nueva (refs #217).** El panel de red y los ajustes
   rápidos permiten conectar a redes abiertas y WPA/WPA2/WPA3 Personal solo con teclado. La
@@ -1818,6 +1782,44 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Teclado: Intro del teclado numérico.** Los botones y las filas que solo respondían a
   Intro principal responden ya también al del teclado numérico, y las confirmaciones y los
   botones de energía se activan una sola vez por pulsación.
+
+- **Sway se valida antes de recargar (refs #216).** `swaymsg reload` responde éxito aunque
+  el fichero tenga errores de sintaxis, así que un atajo erróneo quedaba guardado. Ahora los
+  atajos, el fondo predeterminado, el apagado de pantalla y el instalador comprueban la
+  configuración con `sway --validate`; si tiene errores (también en ficheros incluidos), falta
+  `sway` o la comprobación no termina, no se recarga, se restaura el fichero anterior y se
+  explica el motivo. Los errores que ya hubiera en la configuración también detienen la
+  recarga: hay que corregirlos (o instalar con `--no-reload`). La comprobación usa el backend
+  `headless` y el renderizador `pixman`; si Sway no puede arrancar, se avisa sin culpar a la
+  configuración. Fuera de una sesión, los cambios se guardan para la siguiente. El instalador
+  comprueba el archivo que va a escribir antes de tocar nada. Cerrar el panel de atajos
+  durante la comprobación no la interrumpe, y un `keybindings.conf` que cambie mientras tanto
+  no se pisa. Se comprueba lo que va a leer la recarga y, además, el archivo de Sway que se
+  acaba de escribir, aunque con `sway -c` no se lea. Si al cambiar el apagado de pantalla no
+  se puede escribir la línea del oyente de inactividad, o fallan la recarga o el propio
+  oyente, Ajustes y `swayshellctl` lo avisan; si un archivo de fondos ya escrito no se puede
+  restaurar, también se avisa.
+
+- **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
+  ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
+  de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
+  enlaza además los de red y batería (el de audio solo se abre con atajo u orden). El
+  porcentaje de batería, si está activado, se escribe en ese botón en una barra horizontal,
+  salvo que la batería esté guardada en la flecha de la bandeja.
+
+- **Pantallas: salidas apagadas y lectura por eventos (parte 1, refs #215).**
+  `display_cli.py status` devuelve todas las pantallas, también las apagadas, con modo,
+  escala, posición, rotación, marca, modelo y número de serie; el panel marca las apagadas y
+  no ofrece cambiarles modo ni escala. El widget deja de consultar al cargar y cada 60 s, y
+  el panel cada 3 s: el panel lee al abrirse y cuando Sway anuncia un evento `output` o
+  `input`. El tooltip del widget muestra la distribución de teclado a partir del primer
+  cambio de distribución o de mapa de teclado que Sway anuncia.
+
+- **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
+  servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las
+  sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del
+  modo permisivo a `enforcing` (nunca al contrario), siempre tras previsualizar el comando
+  exacto y autorizarlo con Polkit.
 
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
