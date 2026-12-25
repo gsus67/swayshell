@@ -849,9 +849,10 @@ aquí figuran (nombre · método · fuente):
 
 `bash` es el instalador oficial descargado por HTTPS a un archivo temporal
 privado y ejecutado con `/usr/bin/bash` como el usuario (nunca por tubería);
-`rpm`, el paquete descargado e instalado con `sudo dnf5` si `rpm -K` no
-falla y confirma `signatures OK` (un RPM sin firma solo valida los resúmenes
-y se rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
+`rpm`, el paquete descargado e instalado con `dnf5`, ejecutado como root por
+un programa fijo del repositorio lanzado con `sudo`, si `rpm -K` no falla y
+confirma `signatures OK` (un RPM sin firma solo valida los resúmenes y se
+rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
 comprueba qué clave concreta lo firmó. `npm` es `npm install -g` con `--ignore-scripts` y
 `--prefix ~/.local` (instalar y actualizar). Todas piden confirmación antes de ejecutar o instalar
 nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo

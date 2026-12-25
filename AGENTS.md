@@ -29,9 +29,10 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
 
    `bash` es el instalador oficial descargado por HTTPS a un archivo temporal
    privado y ejecutado con `/usr/bin/bash` como el usuario (nunca por tubería);
-   `rpm`, el paquete descargado e instalado con `sudo dnf5` si `rpm -K` no
-   falla y confirma `signatures OK` (un RPM sin firma solo valida los resúmenes
-   y se rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
+   `rpm`, el paquete descargado e instalado con `dnf5`, ejecutado como root por
+   un programa fijo del repositorio lanzado con `sudo`, si `rpm -K` no falla y
+   confirma `signatures OK` (un RPM sin firma solo valida los resúmenes y se
+   rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
    comprueba qué clave concreta lo firmó. `npm` es `npm install -g` con `--ignore-scripts` y
    `--prefix ~/.local` (instalar y actualizar). Todas piden confirmación antes de ejecutar o instalar
    nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
@@ -42,7 +43,8 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
-   firewalld ni Polkit, ni ejecutar como root.
+   firewalld ni Polkit, ni ejecutar el shell como root; solo se eleva un
+   comando concreto tras una acción del usuario.
 4. **Ningún error es menor.** Todo hallazgo se corrige.
 5. **Sin texto ni dependencias de otras distribuciones o entornos de escritorio**
    (solo Fedora y Sway; en particular, nada del entorno de escritorio del autor).
@@ -57,6 +59,29 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    Windows», «as in macOS», «like Windows»): esto es Linux, Fedora y Sway. Se
    permiten las funciones legítimas que tratan programas de Windows (`.exe`,
    máquina virtual de Windows, Wine/Proton).
+
+**Elevación de privilegios (descripción de lo que hace el código, no una
+excepción a las reglas).** El shell corre como el usuario: «solo se eleva
+un comando concreto tras una acción del usuario». Hay tres vías, y los
+comandos que se citan son ejemplos, no una lista completa (la referencia es el
+código):
+
+- `sudo` en una terminal que pide la clave (`sudo -v` solo valida la clave). El
+  shell y sus menús lo lanzan como `/usr/bin/sudo --` con rutas absolutas: por
+  ejemplo `/usr/bin/sudo -- /usr/bin/dnf5 …`, `systemctl enable --now` o un
+  `/usr/bin/python3 -I -c` con un programa fijo de este repositorio (el que
+  comprueba el SHA-256 de los RPM descargados, ChatGPT y umu-launcher, y ejecuta
+  `dnf5`, o el que sustituye `/etc/fstab`). `scripts/install.sh` y
+  `scripts/bootstrap.sh` usan el `sudo` que encuentra `type -P` en el `PATH`,
+  sin `--`.
+- `pkexec` (Polkit): por ejemplo `firewall-cmd`, `setsebool` o `udevadm`.
+- Peticiones que el usuario hace desde su sesión y que Polkit autoriza en el
+  servicio, sin `sudo` ni `pkexec`: por ejemplo firewalld y systemd por D-Bus,
+  `flatpak --system`, `udisksctl`, `nmcli` o la energía con logind.
+
+Solo en Arch, protegido por la regla 8: `pacman` (con `sudo` o `pkexec`,
+directo o a través de `makepkg --install` y del ayudante AUR) y `paccache`
+(con `pkexec`).
 
 `tests/unit/test_project_rules.py` comprueba automáticamente la regla 1 sobre los
 archivos versionados de `.github/`, `bin/`, `config/`, `docs/`, `examples/`,
