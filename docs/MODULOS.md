@@ -559,7 +559,8 @@ el foco el texto toma la tinta normal de la barra si su tinta no se lee sobre
 ese relleno. Una tinta transparente (`Theme.clear`, la del glifo genérico que
 oculta Ajustes rápidos al mostrar sus iconos de estado) no tiene nada que leer:
 se conserva transparente bajo el puntero y el foco. Cada línea de la marca mide
-1 px de grosor y el punto 3×3 px; queda dentro del botón y bajo el texto y el
+1 px de grosor y el punto 3×3 px a 100 % del tamaño del texto
+(2 px y 5×5 px con 150 %); queda dentro del botón y bajo el texto y el
 icono (pegada al borde inferior en la barra más baja). En los controles de
 panel, un chip con relleno de acento (el editor de la disposición de la barra)
 dibuja el foco con un borde del color de su tinta (`focusRing`), para

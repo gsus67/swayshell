@@ -1376,6 +1376,82 @@ ShellRoot {
             self.assertEqual(sizes["eleven-catppuccin"], [True, 23, 40, 40, 31, 44, 44, 0])
             self.assertEqual((report["family"], report["chosen"]), ("sans-serif", "DejaVu Serif"))
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar las medidas de la barra")
+    def test_quickshell_swayshell_bar_sizes_follow_the_text_scale_without_scaling_twice(self):
+        """#461: the fixed SwaySH sizes grow with textScale in every theme; at 100 % nothing changes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            const sizes = {};
+            const measure = () => [Theme.barPadding, Theme.barIconSlot, Theme.barIconCanvas, Theme.barIconInk,
+                Theme.barStatusSlot, Theme.workspaceSlot, Theme.workspaceMarkerSize];
+            // The shell gives Theme.barHeight the configured height scaled by the text size (Resolved.scaledBarHeight).
+            const cases = [["retro-terminal", 26, 100], ["retro-terminal", 26, 150], ["cielo", 26, 130],
+                ["eleven", 24, 100], ["eleven", 24, 150], ["eleven", 48, 100], ["eleven", 48, 150]];
+            for (const [name, height, scale] of cases) {
+                Theme.themeName = name;
+                Theme.textScale = scale;
+                Theme.barHeight = Math.min(96, Math.round(height * scale / 100));
+                sizes[name + "-" + height + "-" + scale] = measure();
+            }
+            Theme.barLook = "catppuccin";
+            for (const scale of [100, 150]) {
+                Theme.themeName = "retro-terminal";
+                Theme.textScale = scale;
+                Theme.barHeight = Math.round(26 * scale / 100);
+                sizes["catppuccin-" + scale] = measure().concat([Theme.barControlSpacing]);
+            }
+            console.log("BAR_SCALE " + JSON.stringify(sizes));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            sizes = json.loads(next(line.split("BAR_SCALE ", 1)[1]
+                                    for line in output.splitlines() if "BAR_SCALE " in line))
+            # [padding, icon slot, icon canvas, icon ink, status slot, workspace slot, workspace marker]
+            self.assertEqual(sizes["retro-terminal-26-100"], [8, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["retro-terminal-26-150"], [12, 41, 24, 20, 32, 29, 15])
+            self.assertEqual(sizes["cielo-26-130"], [10, 35, 21, 17, 27, 25, 13])
+            # Eleven below 32 px is not enlarged at 100 % but follows the text size above it.
+            self.assertEqual(sizes["eleven-24-100"], [8, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["eleven-24-150"], [12, 41, 24, 20, 32, 29, 15])
+            # From the height it already grows with: the text size is counted once, not twice (72 / 32).
+            # The padding follows only the text size, so the taller bar leaves it at 8 (12 = 8 * 1.5).
+            self.assertEqual(sizes["eleven-48-100"], [8, 41, 24, 20, 32, 29, 15])
+            self.assertEqual(sizes["eleven-48-150"], [12, 61, 36, 29, 47, 43, 23])
+            # The other look derives its slots from the bar height, which is already scaled,
+            # and scales its padding, the spacing between controls and the 4 px margin of the controls
+            # and their icons with the text size (the control is 39 - 6 = 33 px, its icon 33 - 6 = 27 px).
+            self.assertEqual(sizes["catppuccin-100"], [4, 18, 18, 14, 22, 22, 0, 2])
+            self.assertEqual(sizes["catppuccin-150"], [6, 27, 27, 21, 33, 33, 0, 3])
+
     @unittest.skipUnless(shutil.which("node"), "node requerido")
     def test_proportional_theme_font_keeps_terminals_monospaced(self):
         theme_ini = runpy.run_path(str(ROOT / "lib/swayshell/foot_theme.py"))["theme_ini"]

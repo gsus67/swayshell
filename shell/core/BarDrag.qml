@@ -190,7 +190,7 @@ Item {
                     widths[host.entry.id] = vertical ? host.implicitHeight : host.implicitWidth;
             }
         }
-        const metrics = {width: vertical ? height : width, spacing: Theme.spacing, padding: Theme.barPadding,
+        const metrics = {width: vertical ? height : width, spacing: Theme.scaled(Theme.spacing), padding: Theme.barPadding,
                          controlSpacing: Theme.barControlSpacing, flat: Theme.flatBar,
                          islandSpacing: Theme.flatBar ? 0 : Theme.barPadding};
         return DragModel.fitsMove(runtime.layout, widths, args, metrics) ? point : null;

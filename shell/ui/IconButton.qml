@@ -199,9 +199,10 @@ Rectangle {
     Item {
         id: stateMark
         objectName: "stateMark"
-        // One pixel whatever the theme's border: the mark is 3 px tall at most and fits under the content of the
-        // shortest bar (a user theme may ask for borders up to 3 px).
-        readonly property int line: 1
+        // One pixel at 100 % whatever the theme's border, and it grows with the text size like the bar: the mark
+        // is 2 * line + 1 tall (3 px at 100 %) and fits under the content of the shortest bar, which grows too
+        // (a user theme may ask for borders up to 3 px).
+        readonly property int line: Math.max(1, Theme.scaled(1))
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         // Centered in the room under the content, and flush with the bottom where there is none (the shortest

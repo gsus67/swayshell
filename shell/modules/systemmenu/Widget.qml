@@ -6,6 +6,6 @@ BarModule {
     available: Theme.crystal
     icon: Icons.glyph("system-menu")
     contentColor: Theme.accent
-    minimumWidth: 40
+    minimumWidth: Theme.scaled(40)
     tooltip: I18n.t("module.systemmenu.name")
 }
