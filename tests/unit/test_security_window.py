@@ -7807,6 +7807,8 @@ ShellRoot {
 
     FirewallService {
         id: svc
+        property var added: []
+        function addPort(port, protocol, permanent) { added.push(String(port).trim() + "/" + protocol); return true; }
         function run(args, privileged) { busy = true; return true; }
         function previewStart() {
             previewStarting = false;
@@ -8000,7 +8002,34 @@ ShellRoot {
             view.cancelConfirmation();
             view.armConfirmation({kind: "port", port: "1-65535", protocol: "tcp", label: "1-65535/tcp"});
             seen.push("wideText=" + view.confirmationText.endsWith(
-                I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp"})));
+                I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp", count: 65535})));
+            // The warning says how many ports the range opens, and the rule without the spaces typed around it.
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "port", port: " 100-5000 ", protocol: "udp", label: " 100-5000 /udp"});
+            seen.push("wideSpacesText=" + view.confirmationText.endsWith(
+                I18n.t("firewall.warn_wide_port_range", {rule: "100-5000/udp", count: 4901})));
+            view.cancelConfirmation();
+        },
+        // The way the window arms a port: through submitPort, with the text as typed (spaces included).
+        () => {
+            view.portText = " 1-65535 ";
+            view.protocol = "tcp";
+            view.submitPort();
+            seen.push("submit=" + view.riskKey + "," + view.confirming + "," + ack().visible + ","
+                + view.canConfirmPending + "," + view.confirmationText.endsWith(
+                    I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp", count: 65535})));
+        },
+        // Without the mark nothing runs, even if Confirm is asked for directly.
+        () => {
+            view.confirmPending();
+            seen.push("noMark=" + svc.added.length + "," + view.confirming);
+        },
+        // With the mark of this very action Confirm works and the range is added once.
+        () => {
+            view.acknowledgedRisk = view.riskKey;
+            seen.push("marked=" + view.riskAcknowledged + "," + view.canConfirmPending);
+            view.confirmPending();
+            seen.push("added=" + svc.added.join(";") + "," + view.confirming);
         },
         () => view.cancelConfirmation(),
         () => {}
@@ -8038,7 +8067,9 @@ ShellRoot {
      "wide=port:wide:1-65535/tcp,true,false | wideColon=port:wide:1:65535/udp,true,false | "
      "wideFrom2=port:wide:2-65535/tcp,true,false | wide1025=port:wide:1-1025/tcp,true,false | "
      "wideSpaces=port:wide:100-5000/udp,true,false | limit=,false,true | limitHigh=,false,true | "
-     "mid=,false,true | one=,false,true | wideText=true")
+     "mid=,false,true | one=,false,true | wideText=true | wideSpacesText=true | "
+     "submit=port:wide:1-65535/tcp,true,true,false,true | noMark=0,true | marked=true,true | "
+     "added=1-65535/tcp,false")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
     def test_the_acknowledgement_is_reached_and_ticked_with_the_keyboard_and_only_where_asked(self):
@@ -8245,6 +8276,7 @@ ShellRoot {
                 with self.subTest(language=language, key=key):
                     self.assertTrue(messages[key].startswith(word))
             self.assertIn("{rule}", messages["firewall.warn_wide_port_range"])
+            self.assertIn("{count}", messages["firewall.warn_wide_port_range"])
             for key in ("firewall.warn_open_interface_state", "firewall.warn_closed_interface"):
                 self.assertIn("{name}", messages[key])
                 self.assertIn("{zone}", messages[key])
@@ -9457,7 +9489,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1411-1418"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1413-1420"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "215-219"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -9484,7 +9516,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # The ranges that used to be cited for the same code must not come back.
         for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060",
                       "FirewallView.qml:1241-1248", "FirewallView.qml:1245-1252",
-                      "FirewallView.qml:1261-1268", "FirewallView.qml:1297-1304"):
+                      "FirewallView.qml:1261-1268", "FirewallView.qml:1297-1304",
+                      "FirewallView.qml:1389-1396", "FirewallView.qml:1411-1418"):
             self.assertNotIn(stale, design)
 
     @staticmethod
