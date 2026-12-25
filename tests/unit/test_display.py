@@ -495,6 +495,11 @@ if args[:1] == ["brightness-set"]:
 
 # Las escenas guardadas del caso («scenes»): leerlas no consume el guion ni consta como escritura.
 if args == ["scenes"]:
+    # «hold-scenes»: la lectura espera a «release-scenes» (la prueba decide cuándo termina, sin plazos fijos).
+    for _ in range(500):
+        if not (fixture / "hold-scenes").exists() or (fixture / "release-scenes").exists():
+            break
+        time.sleep(0.02)
     print(json.dumps({"ok": True, "scenes": json.loads((fixture / "state.json").read_text()).get("scenes", [])}))
     sys.exit(0)
 

@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import unittest
 from contextlib import contextmanager
@@ -16,6 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit import test_display as display_tests
+from tests.unit.probe_process import lock_within
 from tests.unit.test_display import CLI, DRIVER, OUTPUTS, QS, ROOT, FakeSway, run_main
 
 PANEL = ROOT / "shell/modules/display/Panel.qml"
@@ -862,6 +864,9 @@ class ScenePanelTests(unittest.TestCase):
         self.assertIn("scene.modelData.missing !== true", note)
         self.assertIn("scene.modelData.missing !== false", note)
         self.assertIn("panel.sceneAnchor(scene.modelData) === undefined", note)
+        # Sin releer tras un cambio de pantallas, lo leído es de antes: el aviso espera a la lectura nueva.
+        self.assertIn("panel.scenesRead &&", note)
+        self.assertIn("scenesRead = false;", self.function("readScenes"))
 
     def test_the_name_field_does_not_count_utf16_units_the_cli_judges_the_name(self):
         start = self.source.index('objectName: "displaySceneName"')
@@ -1081,6 +1086,8 @@ def scene_driver():
         waiting, '            if (verb === "drawn" && findAll(panel, value).length === 0) return;\n' + waiting
     ).replace(
         chain, '            else if (verb === "scenes") panel.toggleScenes();\n'
+               '            else if (verb === "release")\n'
+               '                Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/release-scenes"]);\n'
                '            else if (verb === "note")\n'
                '                console.info("DISPLAY_NOTE " + (findAll(panel, value)[0]?.text ?? "-"));\n' + chain)
 
@@ -1136,6 +1143,39 @@ class SceneRowDrawnTests(unittest.TestCase):
         self.assertIn(notes[0], self.texts("display.scene_unknown_note"))
         # El aviso de monitor ausente no se ve (findAll solo devuelve lo visible, y anota «-» si no hay nada).
         self.assertEqual(notes[1], "-")
+
+    def test_a_monitor_unplugged_does_not_show_the_unknown_note_while_the_scenes_are_read_again(self):
+        # La escena solo enciende HDMI-A-1. Al desconectarlo, y hasta que se relean las escenas, lo leído sigue
+        # diciendo «no falta ninguno»: sin un monitor por el que preguntar se vería el aviso de «no se pudo
+        # comprobar» y luego, ya releído, el de «falta un monitor». La lectura espera a que la prueba la suelte.
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS[1:]}
+
+        def react(root, emit):
+            deadline = time.monotonic() + 10
+            while not (root / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            (root / "hold-scenes").touch()
+            with (root / "lock").open("a") as lock:
+                lock_within(lock, timeout=10)
+                state = json.loads((root / "state.json").read_text())
+                state["outputs"].pop()
+                state["scenes"][0]["missing"] = True
+                (root / "state.json").write_text(json.dumps(state))
+            emit(display_tests.IPC_EVENT_OUTPUT, {"change": "unspecified"})
+
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScene", "ready", "gone:1",
+                 "can:displayScene", "note:displaySceneUnknownNote", "note:displaySceneMissingNote",
+                 "release", "drawn:displaySceneMissingNote", "note:displaySceneMissingNote",
+                 "note:displaySceneUnknownNote", "wait:5"],
+            react=react, driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 4)
+        # Mientras la lectura está pendiente no se dice nada; releída, solo el aviso del monitor ausente.
+        self.assertEqual(notes[:2], ["-", "-"])
+        self.assertIn(notes[2], self.texts("display.scene_missing_note"))
+        self.assertEqual(notes[3], "-")
 
     def test_a_scene_with_a_monitor_missing_stays_off_and_has_its_own_note_only(self):
         scene = {"name": NAME, "missing": True, "lit": self.MONITORS}

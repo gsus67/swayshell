@@ -297,8 +297,9 @@ Item {
     property bool scenesAgain: false
     // La última lectura de las escenas falló (clave de error): vacío y fallo no se confunden.
     property string scenesError: ""
-    // Ya terminó una lectura de las escenas desde que se desplegó la sección: mientras corre la primera,
-    // la lista vacía es «aún no se sabe», no «no hay ninguna».
+    // Lo leído de las escenas es lo último pedido: mientras corre una lectura (la primera, o la de después de
+    // cambiar las pantallas o las escenas) la lista vacía es «aún no se sabe», no «no hay ninguna», y los
+    // avisos de por qué una escena no se puede recuperar se callan, que irían por lo anterior.
     property bool scenesRead: false
     // La escena por la que se pregunta, {kind: "delete" | "replace", name}, o null: borrar y guardar con
     // un nombre que ya existe piden confirmación. Lo segundo lo decide el CLI, no la lista (que puede
@@ -322,6 +323,7 @@ Item {
             return;
         }
         scenesAgain = false;
+        scenesRead = false;
         sceneReader.running = true;
     }
 
@@ -1829,11 +1831,13 @@ Item {
 
                 // Sin saber si están (missing null: la lectura de las pantallas falló) o sin ninguna pantalla
                 // por la que preguntar (sceneAnchor indefinido) no se puede recuperar: el botón sale desactivado
-                // y aquí se dice por qué. Con missing true ya lo explica el aviso de arriba.
+                // y aquí se dice por qué. Con missing true ya lo explica el aviso de arriba. Hasta releer las
+                // escenas tras un cambio de pantallas, lo leído es de antes (un monitor recién quitado aún no
+                // consta como ausente): no se dice nada que luego haya que corregir.
                 Text {
                     objectName: "displaySceneUnknownNote"
                     width: parent.width
-                    visible: scene.modelData.missing !== true
+                    visible: panel.scenesRead && scene.modelData.missing !== true
                              && (scene.modelData.missing !== false || panel.sceneAnchor(scene.modelData) === undefined)
                     text: I18n.t("display.scene_unknown_note")
                     textFormat: Text.PlainText
