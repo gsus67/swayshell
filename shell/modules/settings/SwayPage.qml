@@ -26,6 +26,7 @@ ColumnLayout {
     Component.onDestruction: SwayReload.viewers -= counted
 
     IconButton {
+        objectName: "settingsSwayReload"
         label: I18n.t("settings.reload_sway")
         interactive: !SwayReload.busy
         onClicked: if (interactive) SwayReload.run()

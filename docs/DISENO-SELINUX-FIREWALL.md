@@ -1367,7 +1367,7 @@ textual `\uFE0E`.
   - `shell/core/FirewallWindow.qml` (ya no existe): la sustituyen `SecurityWindow.qml` y `SecurityWindowBody.qml`, que mantienen el IPC `swayshell open firewall`.
   - `shell/core/Icons.qml`: añadir `shield`, `port` y `copy`.
   - `shell/shell.qml`: instanciar `SecurityWindow`, añadir IPC `open("selinux")` y `open("security")`, cerrar la ventana en `sessionLockScreen.onLockRequested`.
-  - `shell/modules/startmenu/Panel.qml`: añadir entrada `SELinux` junto a `Cortafuegos` en `pages.security` con palabras clave de búsqueda (`SELinux booleans contextos alertas setroubleshoot`).
+  - `shell/modules/startmenu/Panel.qml`: añadir entrada `SELinux` junto a `Cortafuegos` en `pages.security` con palabras clave de búsqueda (`SELinux booleanos booleans contextos contexts puertos ports avisos alerts setroubleshoot`, en español e inglés).
   - `i18n/es.json` y `i18n/en.json`: claves `security.*`, `selinux.*` y descripciones curadas de booleanos frecuentes.
   - `tests/unit/test_project_rules.py`: añadir las rutas absolutas oficiales de SELinux a `APPROVED_PROGRAM_PATHS` en la misma PR donde se introduzca el backend Python.
 

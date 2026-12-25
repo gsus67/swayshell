@@ -569,7 +569,7 @@ ShellRoot {
                         return host.entry.id;
                     }));
                 }
-                return DragModel.fittedBar(groups, widths, {width: bar.length, spacing: Theme.spacing,
+                return DragModel.fittedBar(groups, widths, {width: bar.length, spacing: Theme.scaled(Theme.spacing),
                     padding: Theme.barPadding, controlSpacing: Theme.barControlSpacing,
                     islandSpacing: Theme.flatBar ? 0 : Theme.barPadding});
             }
@@ -629,7 +629,7 @@ ShellRoot {
             Section {
                 id: leftSection
 
-                maxLength: DragModel.sideLimit(bar.length, Theme.spacing)
+                maxLength: DragModel.sideLimit(bar.length, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout.left
                 output: bar.modelData
                 barWindow: bar
@@ -641,7 +641,7 @@ ShellRoot {
 
                 readonly property real gap: centerSection.start - leftSection.length
                 start: leftSection.length + (gap - length) / 2
-                maxLength: DragModel.innerLimit(gap, Theme.spacing)
+                maxLength: DragModel.innerLimit(gap, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout["center-left"]
                 output: bar.modelData
                 barWindow: bar
@@ -653,7 +653,7 @@ ShellRoot {
 
                 start: (bar.length - length) / 2
                 // Keep the centred group inside the gap left by the wider side section.
-                maxLength: DragModel.centerLimit(bar.length, leftSection.length, rightSection.length, Theme.spacing)
+                maxLength: DragModel.centerLimit(bar.length, leftSection.length, rightSection.length, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout.center
                 output: bar.modelData
                 barWindow: bar
@@ -666,7 +666,7 @@ ShellRoot {
                 readonly property real centerEnd: centerSection.start + centerSection.length
                 readonly property real gap: rightSection.start - centerEnd
                 start: centerEnd + (gap - length) / 2
-                maxLength: DragModel.innerLimit(gap, Theme.spacing)
+                maxLength: DragModel.innerLimit(gap, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout["center-right"]
                 output: bar.modelData
                 barWindow: bar
@@ -677,7 +677,7 @@ ShellRoot {
                 id: rightSection
 
                 start: bar.length - length
-                maxLength: DragModel.sideLimit(bar.length, Theme.spacing)
+                maxLength: DragModel.sideLimit(bar.length, Theme.scaled(Theme.spacing))
                 islands: root.runtime.layout.right
                 output: bar.modelData
                 barWindow: bar
