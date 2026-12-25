@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador ya no ofrece el módulo retirado `about` (#469).** La carpeta `shell/modules/about`
+  sigue existiendo, así que el catálogo del instalador lo listaba como módulo opcional; si el usuario
+  lo marcaba, `swayshellctl enable` rechazaba la lista entera y no se activaba ninguno. Ahora el
+  catálogo descarta los módulos de `RETIRED_MODULES` (la misma lista que usan el manifiesto y la
+  configuración), de modo que no se puede marcar un módulo que no se puede activar. Prueba nueva:
+  `build_catalog` no devuelve ningún identificador retirado.
+
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se
