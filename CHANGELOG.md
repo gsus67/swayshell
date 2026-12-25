@@ -20,18 +20,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   grande conservan su propio texto. La lista se desplaza en un cuadro de altura propia, así que
   hasta 1024 dominios no crean una fila cada uno. Las órdenes SELinux con autorización
   vacían también `LANGUAGE` (gettext lo lee antes que `LC_ALL` y pkexec lo conserva): las
-  cabeceras de `semanage` ya no salen traducidas. Solo lee: no añade ni quita ninguno. Nuevo:
-  la ventana de seguridad solo admite una petición de Polkit a la vez entre sus servicios
-  (SELinux, contextos, cortafuegos y la terminal que instala el paquete de Avisos). Un cambio,
-  una lectura con autorización o una terminal que pide la contraseña esperan mientras **otro**
-  servicio tiene la suya abierta, sea cual sea la página que se vea; cada página y la tarjeta del
-  paquete que falta lo dicen con un aviso (también el Resumen cuando es el propio servicio de
-  SELinux el que está ocupado con un booleano, una solución de Avisos o su terminal). El texto de
-  `selinux.privilege_unavailable` habla ahora de «esta operación», porque la lectura de dominios
-  permisivos también lo muestra. Además la ventana suelta el teclado en cualquier
-  página mientras otro servicio tiene una autorización abierta (`SecurityWindow.qml:88` y
-  `:266`), no solo en la página de ese servicio, para que el aviso de Polkit nunca quede tapado.
+  cabeceras de `semanage` ya no salen traducidas. Solo lee: no añade ni quita ninguno.
   Detalle en `docs/SELINUX.md`. Textos en español e inglés.
+
+- **Seguridad: una sola petición de Polkit a la vez en toda la ventana (refs #150).** Un cambio,
+  una lectura con autorización o la terminal que instala el paquete de Avisos esperan mientras
+  otra operación de la ventana (SELinux, contextos, cortafuegos o esa terminal) tiene la suya
+  abierta, sea cual sea la página que se vea; cada página y la tarjeta del paquete que falta lo
+  dicen con un aviso. El texto de `selinux.privilege_unavailable` habla ahora de «esta
+  operación». Además la ventana suelta el teclado en cualquier página mientras otro servicio tiene
+  una autorización abierta (`keyboardReleased` y `WlrLayershell.keyboardFocus` en
+  `SecurityWindow.qml`), para que el aviso de Polkit nunca quede tapado.
 
 - **Escenas de pantallas (#214).** En la pestaña de uso diario del panel de pantallas se puede guardar la
   disposición actual con un nombre, listarla, recuperarla y borrarla (`scenes`, `scene-save`,

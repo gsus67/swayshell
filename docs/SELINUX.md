@@ -991,7 +991,7 @@ interfaz no añade ni quita nunca un dominio permisivo.
   Mientras los controles de una página esperan por esa causa, la página lo dice con un aviso
   visible (`AuthorizationNotice`, clave `security.authorization_wait`): «Hay otra operación de
   esta ventana en curso que puede estar esperando una autorización…». Lo muestran el resumen
-  (solo por `windowWorking`: su propia lectura ya tiene estado), los booleanos, Avisos, contextos y
+  (por `windowWorking` u `otherOperation`; su propia lectura ya tiene estado), los booleanos, Avisos, contextos y
   el cortafuegos (por `permissiveBusy` o `windowWorking`) y la tarjeta del paquete que falta,
   junto al botón de su terminal (`terminalBlocked`). Un control desactivado nunca queda sin motivo.
 - La lectura de dominios permisivos tiene dos estados, y cada uno cierra cosas distintas:
