@@ -1316,23 +1316,12 @@ con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s y 
 atrás que el resto de cambios de disposición, y con el guardado de `outputs.conf` si se
 conserva) y borrarla. El botón de recuperar sale desactivado cuando falta un monitor de
 la escena (aviso `display.scene_missing_note` bajo la fila) y cuando no se pudieron leer
-las pantallas (aviso `display.scene_unknown_note`). Esos avisos y el botón de recuperar
-solo valen con lo leído fresco: el verbo `scenes` devuelve, junto a la lista, los
+las pantallas (ese mismo aviso si el CLI llegó a calcularlo, o
+`display.scene_unknown_note`). El verbo `scenes` devuelve, junto a la lista, los
 monitores con los que la calculó (`monitors`: conector, marca, modelo y serie, saneados
-igual que los de `status`, o `null` si no pudo leer las pantallas; de ellos depende lo
-que dice la lista: `missing`, `lit` y el monitor por el que se pregunta). Lo leído es
-fresco si las escenas y las pantallas ya se leyeron y el conjunto devuelto es el que
-tiene el panel ahora (sin importar el orden en que lleguen las lecturas: sirve para un
-monitor que se quita y se vuelve a poner, o para un evento tardío). Si no lo es, no hay
-avisos (salvo el caso que sigue) y el botón queda desactivado (conserva el teclado), y
-al llegar la respuesta de las pantallas, con la sección abierta, se relee una vez
-(encadenada si hay una lectura en marcha); no hay bucle, porque solo una respuesta de
-pantallas lo pide y esas nacen de los eventos de Sway o de las órdenes del panel. Si no
-se pueden leer las pantallas (`monitors` nulo, o falla la lectura del panel antes de
-haberlas leído ninguna vez) no hay con qué comparar: el botón queda desactivado y la
-escena dice por qué (el aviso de monitor ausente, si el CLI llegó a calcularlo, o el de
-«no se pudo comprobar»). Cambiar escala, posición o modo no cambia el conjunto; guardar
-o borrar una escena no oculta nada ni hace parpadear el aviso de «sin escenas». La pregunta de la cuenta atrás va por un monitor que la
+igual que los de `status`, o `null` si no pudo leer las pantallas). Mientras esos
+monitores no son los que tiene el panel, el botón espera desactivado, conservando el
+teclado, y el panel vuelve a leer las escenas cuando recibe las pantallas. La pregunta de la cuenta atrás va por un monitor que la
 escena deja encendido, no por uno que apague. El campo del nombre no limita la longitud: el CLI
 cuenta los 40 caracteres (puntos de código tras NFC) y su error se muestra. Borrar pide confirmación («¿Borrar la escena…?»)
 y guardar con un nombre que ya existe pregunta antes de sustituirla: no lo decide la
