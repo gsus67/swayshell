@@ -516,6 +516,12 @@ Item {
         return {name: item.name, make: item.make, model: item.model, serial: item.serial};
     }
 
+    // Marca y modelo para mostrarlos: Sway escribe «Unknown» cuando no los conoce y eso no se enseña.
+    // Solo es texto de pantalla: la identidad con que se compara y se guarda no cambia.
+    function deviceName(output: var): string {
+        return [output.make, output.model].filter(part => part !== "" && part !== "Unknown").join(" ");
+    }
+
     // Último argumento de una orden de una pantalla: qué monitor se mostraba.
     function shown(output: var): string {
         return JSON.stringify({make: output.make, model: output.model, serial: output.serial});
@@ -2055,11 +2061,12 @@ Item {
                 }
 
                 Text {
+                    objectName: "displayOutputName"
                     width: parent.width
                     visible: entry.listed
                     text: I18n.t("display.output_name", {
                         name: entry.modelData.name,
-                        device: [entry.modelData.make, entry.modelData.model].filter(part => part !== "").join(" ")
+                        device: panel.deviceName(entry.modelData)
                     })
                     textFormat: Text.PlainText
                     elide: Text.ElideRight

@@ -982,6 +982,9 @@ ShellRoot {
             // lectura del brillo; ninguno hace nada más. «bright» dice cómo se ve su control en la pestaña de
             // ajustes del monitor elegido; «slide:N» lo mueve a N y lo suelta.
             else if (verb === "modes" || verb === "lit") {}
+            // «names»: el texto que se ve con el nombre de cada monitor de la lista.
+            else if (verb === "names")
+                console.info("DISPLAY_NAMES " + JSON.stringify(findAll(panel, "displayOutputName").map(item => item.text)));
             else if (verb === "bright") {
                 const slider = find(panel, "displayBrightness");
                 console.info("DISPLAY_BRIGHT " + (slider ? slider.enabled + " " + slider.value : "none") + " | "
@@ -1631,6 +1634,18 @@ class PanelRestoreTests(unittest.TestCase):
     def test_the_brightness_key_includes_the_identity_of_each_lit_monitor(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         self.assertIn("[output.name, output.make, output.model, output.serial]", panel)
+
+    def test_the_list_leaves_out_the_unknown_make_and_model_but_keeps_the_identity(self):
+        fields = {"eDP-1": {"make": "Unknown", "model": "Unknown"},
+                  "HDMI-A-1": {"make": "Dell", "model": "Unknown", "serial": "S1"}}
+        # La lista enseña los ajustes de un monitor cada vez: se elige uno y luego el otro.
+        writes, output = self.run_panel(
+            [], ["idle", "tab:1", "choose:0", "names", "choose:1", "names", "close"], fields=fields)
+        names = [json.loads(line) for line in self.logged(output, "DISPLAY_NAMES")]
+        self.assertEqual([[name.strip() for name in shown] for shown in names], [["eDP-1"], ["HDMI-A-1 Dell"]])
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn("[output.name, output.make, output.model, output.serial]", panel)
+        self.assertEqual(writes, [])
 
     def test_an_external_monitor_without_access_shows_the_control_disabled_with_the_reason(self):
         external = {"name": "HDMI-A-1", "kind": "ddc", "state": "denied", "percent": None, "ref": ""}

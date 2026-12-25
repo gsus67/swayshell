@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas: la lista ya no muestra «Unknown Unknown» (#478).** Cuando Sway no conoce la marca o el
+  modelo de un monitor los da como «Unknown» y la lista de Pantallas lo enseñaba tal cual. Ahora se
+  omite la parte que es exactamente «Unknown» (`Panel.qml`, `deviceName`); si ninguna se conoce, solo
+  queda el nombre del conector. Solo cambia el texto que se ve: la identidad (marca, modelo y serie)
+  con que se comparan los monitores, se guardan las escenas y se envían las órdenes no se toca.
+
 - **Abrir un rango de más de 1024 puertos pide la confirmación reforzada (#471).** Un rango como
   `1-65535` (o `2-65535`, `1:65535` en `ufw`) abría miles de puertos de un protocolo con la
   confirmación de un puerto cualquiera. Ahora la vista de Cortafuegos lo trata como los demás
