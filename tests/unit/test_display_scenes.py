@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -52,8 +53,35 @@ class SceneTests(unittest.TestCase):
         argv = ("scene-save", name, "replace") if replace else ("scene-save", name)
         self.assertEqual(self.run_cli(*argv, sway=FakeSway(outputs=outputs)), (0, {"ok": True}))
 
+    def monitors_of(self, outputs=OUTPUTS):
+        """Las identidades de las pantallas tal como las da `status` (lo que recibe el panel)."""
+        code, result = self.run_cli("status", sway=FakeSway(outputs=outputs))
+        self.assertEqual(code, 0)
+        return [{key: output[key] for key in ("name", "make", "model", "serial")} for output in result["outputs"]]
+
+    def test_the_list_gives_the_monitors_it_was_computed_with_cleaned_as_status_gives_them(self):
+        self.save()
+        code, result = self.run_cli("scenes")
+        self.assertEqual(code, 0)
+        # Marca, modelo y serie saneados (sin caracteres de control ni de formato): los de HDMI-A-1 venían sucios.
+        self.assertEqual(result["monitors"][:2], [
+            {"name": "eDP-1", "make": "BOE", "model": "0x0BCA", "serial": "0x00000000"},
+            {"name": "HDMI-A-1", "make": "Dell", "model": "U2720Q", "serial": "AB12"}])
+        # Las mismas, y en el mismo orden, que las de `status`, también apagadas y sin las que `status` omite.
+        self.assertEqual(result["monitors"], self.monitors_of())
+        self.assertNotIn("HEADSET-1", [monitor["name"] for monitor in result["monitors"]])
+        # Cada lista lleva los monitores de cuando se calculó, no los de otra vez.
+        for outputs in (without("eDP-1"), without("HDMI-A-1"), without("eDP-1", without("HDMI-A-1"))):
+            code, result = self.run_cli("scenes", sway=FakeSway(outputs=outputs))
+            self.assertEqual(code, 0)
+            self.assertEqual(result["monitors"], self.monitors_of(outputs))
+        # Con el mismo conjunto de monitores, aunque cambien escala, posición o modo, salen las mismas identidades.
+        moved = copy.deepcopy(OUTPUTS)
+        moved[1].update(scale=2.0, rect={"x": 2400, "y": 0, "width": 1440, "height": 2560})
+        self.assertEqual(self.run_cli("scenes", sway=FakeSway(outputs=moved))[1]["monitors"], self.monitors_of())
+
     def test_empty_until_saved_and_listed_sorted(self):
-        self.assertEqual(self.run_cli("scenes"), (0, {"ok": True, "scenes": []}))
+        self.assertEqual(self.run_cli("scenes"), (0, {"ok": True, "scenes": [], "monitors": self.monitors_of()}))
         for name in ("zeta", "Beta", "alfa"):
             self.save(name)
         code, result = self.run_cli("scenes")
@@ -307,7 +335,7 @@ class SceneTests(unittest.TestCase):
             raise CLI.DisplayError(CLI.ERROR_SWAYMSG)
 
         self.assertEqual(self.run_cli("scenes", sway=failing),
-                         (0, {"ok": True, "scenes": [{"name": NAME, "missing": None, "lit": None}]}))
+                         (0, {"ok": True, "scenes": [{"name": NAME, "missing": None, "lit": None}], "monitors": None}))
         self.assertEqual(self.run_cli("scene-apply", NAME, sway=failing),
                          (1, {"ok": False, "error": "display.error_swaymsg"}))
         self.assertEqual(self.run_cli("scene-delete", NAME, sway=failing), (0, {"ok": True}))
@@ -839,7 +867,8 @@ class ScenePanelTests(unittest.TestCase):
         for part in ("defer();", "confirmed = sceneSnapshot();", "layout: true", '["scene-apply", scene.name]'):
             self.assertIn(part, body)
         # Sin saber si falta alguno (missing null) o cuáles quedan encendidos no se recupera.
-        self.assertIn("busy || unsettled || scene.missing !== false || kept === undefined", body)
+        # Ni con lo leído de otros monitores (no fresco).
+        self.assertIn("busy || unsettled || !scenesFresh || scene.missing !== false || kept === undefined", body)
 
     def test_the_countdown_asks_about_a_monitor_the_scene_keeps_lit(self):
         # El primer monitor encendido podría ser uno que la escena apaga: se elige entre los que deja
@@ -858,25 +887,63 @@ class ScenePanelTests(unittest.TestCase):
         button = self.source[start:self.source.index("onClicked: panel.applyScene", start)]
         self.assertIn("scene.modelData.missing === false", button)
         self.assertIn("panel.sceneAnchor(scene.modelData) !== undefined", button)
+        # Tampoco con lo leído de otros monitores; el botón sigue ahí (no se oculta ni se quita, así el teclado
+        # no lo pierde: IconButton conserva el foco con interactive falso).
+        self.assertIn("panel.scenesFresh", button)
+        self.assertNotIn("visible:", button)
         # Y si queda desactivado sin que falte un monitor, el aviso de «no se pudo comprobar» sale siempre.
         start = self.source.index('objectName: "displaySceneUnknownNote"')
         note = self.source[start:self.source.index("text: I18n.t", start)]
         self.assertIn("scene.modelData.missing !== true", note)
         self.assertIn("scene.modelData.missing !== false", note)
         self.assertIn("panel.sceneAnchor(scene.modelData) === undefined", note)
-        # Tras un cambio de pantallas, hasta releer las escenas, lo leído es de antes: ni este aviso ni el de
-        # monitor ausente se ven, y solo ese cambio lo provoca (leer, guardar o borrar no).
-        self.assertIn("!panel.scenesStale &&", note)
+        # Sin datos frescos (leídos para los monitores de ahora) ni este aviso ni el de monitor ausente se ven,
+        # salvo que no haya forma de tenerlos porque no se pueden leer las pantallas (scenesSaid).
+        self.assertIn("panel.scenesSaid &&", note)
         start = self.source.index('objectName: "displaySceneMissingNote"')
         missing = self.source[start:self.source.index("text: I18n.t", start)]
-        self.assertIn("!panel.scenesStale && scene.modelData.missing === true", missing)
-        # Solo dos cosas lo activan: un cambio de pantallas con la sección abierta, y desplegarla (plegada no
-        # se vigilan, así que lo leído puede ser de antes de un cambio).
-        self.assertEqual(self.source.count("scenesStale = true;"), 2)
-        self.assertIn("panel.scenesStale = true;\n                        panel.readScenes();", self.source)
-        self.assertIn("scenesStale = true;\n            readScenes();", self.function("toggleScenes"))
-        self.assertIn("panel.scenesStale = panel.scenesAgain;", self.source)
+        self.assertIn("panel.scenesSaid && scene.modelData.missing === true", missing)
+        # La frescura se deriva: no queda ninguna bandera que se encienda y se apague a mano.
+        self.assertNotIn("scenesStale", self.source)
         self.assertNotIn("scenesRead", self.function("readScenes"))
+
+    def test_the_freshness_of_the_scenes_is_derived_from_the_set_of_monitors(self):
+        # La clave: las identidades de los monitores (lo único de lo que dependen `missing`, `lit` y la ancla),
+        # ordenadas, e inválida (vacía) sin haber leído las pantallas; escala, posición o modo no entran.
+        start = self.source.index("function monitorsKeyOf(")
+        key = self.source[start:self.source.index("property string scenesMonitors", start)]
+        self.assertIn("[item.name, item.make, item.model, item.serial]", key)
+        self.assertIn(".sort()", key)
+        self.assertEqual(re.findall(r"item\.(\w+)", key), ["name", "make", "model", "serial"])
+        # La del panel es vacía (inválida) sin haber leído las pantallas.
+        self.assertIn('readonly property string monitorsKey: outputsRead ? monitorsKeyOf(outputs) : ""', self.source)
+        # La de lo leído viene de la propia respuesta del CLI (los monitores con los que calculó la lista),
+        # no de lo que el panel creyera al lanzarla; si la lectura falla o el CLI no vio las pantallas, vacía.
+        reader = self.reader()
+        self.assertIn("key = panel.monitorsKeyOf(result.monitors);", reader)
+        self.assertIn("panel.scenesMonitors = key;", reader)
+        self.assertEqual(self.source.count("scenesMonitors = "), 1)
+        self.assertNotIn("readingMonitors", self.source)
+        # Fresco: escenas y pantallas leídas y el mismo conjunto devuelto que el de ahora; es una expresión
+        # derivada, sin contadores ni banderas que se enciendan y se apaguen a mano.
+        self.assertIn("readonly property bool scenesFresh: scenesRead && outputsRead && scenesMonitors !== \"\"\n"
+                      "        && scenesMonitors === monitorsKey", self.source)
+        for name in ("probesAsked", "probesStarted", "probesCovered", "scenesAwait", "onMonitorsKeyChanged"):
+            self.assertNotIn(name, self.source)
+        # Si al acabar una lectura buena de las pantallas, con la sección abierta, lo publicado no es de este
+        # conjunto, se relee (una vez: encadenada si hay una en marcha); el mismo conjunto no relee nada.
+        body = self.function("revalidateScenes")
+        self.assertIn('!scenesOpen || monitorsKey === ""', body)
+        self.assertIn("!sceneReader.running && scenesMonitors === monitorsKey", body)
+        self.assertIn("readScenes();", body)
+        probe = self.source[self.source.index("id: probe"):self.source.index("id: writer")]
+        self.assertEqual(probe.count("revalidateScenes"), 1)
+        self.assertNotIn("readScenes", probe)
+        # Sin un CLI que no pudo leer las pantallas la lista llega sin comparar: se dice que no se pudo comprobar.
+        self.assertIn("panel.scenesBlind = blind;", reader)
+        self.assertIn("blind = result.monitors === null;", reader)
+        # Desplegar siempre relee (plegada no se relee nada y lo leído puede ser de otros monitores).
+        self.assertIn("readScenes();", self.function("toggleScenes"))
 
     def test_the_name_field_does_not_count_utf16_units_the_cli_judges_the_name(self):
         start = self.source.index('objectName: "displaySceneName"')
@@ -903,10 +970,10 @@ class ScenePanelTests(unittest.TestCase):
         self.assertNotIn("Component.onCompleted: panel.readScenes", self.source)
         self.assertIn("if (scenesOpen) {", self.function("toggleScenes"))
         self.assertIn("readScenes();", self.function("toggleScenes"))
-        # Un cambio de pantallas solo relee si la sección está abierta.
-        self.assertIn("if (panel.scenesOpen) {\n                        panel.scenesStale = true;\n                        panel.readScenes();\n                    }", self.source)
+        # Un cambio de monitores solo relee si la sección está abierta (revalidateScenes, desde la clave).
+        self.assertIn("!scenesOpen", self.function("revalidateScenes"))
         # Las otras lecturas: tras guardar o borrar, y la que se pidió mientras se leía.
-        self.assertEqual(self.source.count("panel.readScenes();"), 3)
+        self.assertEqual(self.source.count("panel.readScenes();"), 2)
 
     def reader(self):
         start = self.source.index("id: sceneReader")
@@ -918,13 +985,14 @@ class ScenePanelTests(unittest.TestCase):
 
     def test_a_reply_without_a_list_is_an_error_not_an_empty_list(self):
         body = self.reader()
-        self.assertIn('if (!Array.isArray(result.scenes))\n                    throw new Error("");', body)
+        self.assertIn('if (!Array.isArray(result.scenes) || (result.monitors !== null && !Array.isArray(result.monitors)))\n'
+                      '                    throw new Error("");', body)
         self.assertIn("read = result.scenes;", body)
         self.assertNotIn("panel.scenes = result.scenes;", self.source)
 
     def test_an_unreadable_reply_has_its_own_text_and_not_the_one_about_sway(self):
         body = self.reader()
-        self.assertIn('failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";', body)
+        self.assertIn('failed = reason.startsWith("display.error_") ? reason : "display.error_scenes_read";', body)
         # Ni el nombre del error de Sway ni su filtro (errorKey) se usan para las escenas.
         self.assertNotIn("errorKey", body)
         self.assertNotIn("error_swaymsg", body)
@@ -1090,22 +1158,64 @@ class ScenePanelTests(unittest.TestCase):
             self.assertIn(f'"{key}"', (ROOT / "shell/modules/display/display_cli.py").read_text())
 
 
-def scene_driver():
-    """El guion del panel con verbos más: `scenes` despliega la sección, `drawn:nombre` espera a que se vea un
-    control, `note:nombre` anota su texto, `stale` anota si faltan por releer las escenas tras un cambio de
-    pantallas, `fresh` espera a que ya no falten, `chained` espera a que arranque la lectura encadenada (ya
-    no hay otra pedida), `release` suelta la lectura retenida (una por vez) y `signal:nombre` crea ese archivo en el caso para avisar al Sway del caso."""
+def scene_driver(window=False):
+    """El guion del panel con verbos más (con `window`, el panel va en una ventana: sin ella no hay foco de
+    teclado, como en window_driver() de test_display): `scenes` despliega o pliega la sección, `drawn:nombre` espera a que se
+    vea un control, `note:nombre` anota su texto, `isfresh` anota si lo leído de las escenas es fresco (el CLI lo
+    calculó con los monitores de ahora), `fresh` espera a que lo sea, `read` espera a que acabe la lectura de las
+    escenas, `started:n` espera a que hayan empezado n lecturas de las escenas (con las pantallas ya leídas por
+    el CLI), `asked:n` espera a que hayan empezado n lecturas de las pantallas, `chained` espera a que arranque la
+    lectura encadenada (ya no hay otra pedida), `moved:n` espera a
+    que el segundo monitor esté en x = n, `gap` anota la distancia entre los botones de las dos primeras
+    escenas (los avisos que salen o se van entre ellas la mueven), `flips` anota cuántas veces ha cambiado
+    `scenesFresh`, `rows:n` espera a que se vean n botones de escena, `savescene:nombre` y `deletescene:nombre`
+    guardan o borran una escena como el panel (el borrado, con su pregunta confirmada), `release` suelta la lectura retenida (una por vez) y `signal:nombre` crea ese archivo en el
+    caso para avisar al Sway del caso."""
     waiting = '            if (verb === "wait" &&'
     chain = '            else if (verb === "retry")'
-    if DRIVER.count(waiting) != 1 or DRIVER.count(chain) != 1:
-        raise AssertionError("El guion del panel ya no tiene dónde añadir los verbos de las escenas")
-    return DRIVER.replace(
+    counting = '    function writes(): int {'
+    for anchor in (waiting, chain, counting):
+        if DRIVER.count(anchor) != 1:
+            raise AssertionError("El guion del panel ya no tiene dónde añadir los verbos de las escenas")
+    base = DRIVER
+    if window:
+        base = DRIVER.replace("    Loader {\n", "    FloatingWindow {\n    implicitWidth: 400\n"
+                              "    implicitHeight: 600\n    Loader {\n").replace(
+                              "    Timer {\n", "    }\n\n    Timer {\n")
+        if base == DRIVER:
+            raise AssertionError("El guion del panel ya no tiene dónde poner la ventana")
+    return base.replace(
+        counting, '    // Veces que ha cambiado la frescura de lo leído de las escenas.\n'
+                  '    property int flips: 0\n'
+                  '    Connections {\n'
+                  '        target: loader.item\n'
+                  '        function onScenesFreshChanged() { driver.flips += 1; }\n'
+                  '    }\n\n' + counting
+    ).replace(
         waiting, '            if (verb === "drawn" && findAll(panel, value).length === 0) return;\n'
-                 '            if (verb === "fresh" && panel.scenesStale) return;\n'
-                 '            if (verb === "chained" && panel.scenesAgain) return;\n' + waiting
+                 '            if (verb === "fresh" && !panel.scenesFresh) return;\n'
+                 '            if (verb === "read" && !panel.scenesRead) return;\n'
+                 '            if (verb === "rows" && findAll(panel, "displayScene").length !== Number(value)) return;\n'
+                 '            if (verb === "chained" && panel.scenesAgain) return;\n'
+                 '            if (verb === "started" && driver.lines("scene-reads.log") < Number(value)) return;\n'
+                 '            if (verb === "asked" && driver.lines("status-asks.log") < Number(value)) return;\n'
+                 '            if (verb === "moved" && panel.outputs[1]?.x !== Number(value)) return;\n' + waiting
     ).replace(
         chain, '            else if (verb === "scenes") panel.toggleScenes();\n'
-               '            else if (verb === "stale") console.info("DISPLAY_STALE " + panel.scenesStale);\n'
+               '            else if (verb === "savescene") {\n'
+               '                panel.sceneName = value;\n'
+               '                panel.saveScene();\n'
+               '            }\n'
+               '            else if (verb === "deletescene") {\n'
+               '                panel.askDeleteScene(value);\n'
+               '                panel.confirmScene();\n'
+               '            }\n'
+               '            else if (verb === "isfresh") console.info("DISPLAY_FRESH " + panel.scenesFresh);\n'
+               '            else if (verb === "flips") console.info("DISPLAY_FLIPS " + driver.flips);\n'
+               '            else if (verb === "gap") {\n'
+               '                const buttons = findAll(panel, "displayScene");\n'
+               '                console.info("DISPLAY_GAP " + Math.round(buttons[1].mapToItem(buttons[0], 0, 0).y));\n'
+               '            }\n'
                '            else if (verb === "signal")\n'
                '                Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/" + value]);\n'
                '            else if (verb === "release")\n'
@@ -1211,13 +1321,13 @@ class SceneRowDrawnTests(unittest.TestCase):
         # comprobar» y luego, ya releído, el de «falta un monitor». La lectura espera a que la prueba la suelte.
         scene = {"name": NAME, "missing": False, "lit": self.MONITORS[1:]}
         _, output = self.run_panel(
-            [], ["idle", "scenes", "drawn:displayScene", "ready", "gone:1", "stale",
+            [], ["idle", "scenes", "drawn:displayScene", "ready", "gone:1", "isfresh",
                  "can:displayScene", "note:displaySceneUnknownNote", "note:displaySceneMissingNote",
-                 "release", "fresh", "stale", "drawn:displaySceneMissingNote", "note:displaySceneMissingNote",
+                 "release", "fresh", "isfresh", "drawn:displaySceneMissingNote", "note:displaySceneMissingNote",
                  "note:displaySceneUnknownNote", "wait:5"],
             react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor),
             driver=scene_driver(), extra={"scenes": [scene]})
-        self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["true", "false"])
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false", "true"])
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
         notes = self.logged(output, "DISPLAY_NOTE")
         self.assertEqual(len(notes), 4)
@@ -1227,17 +1337,18 @@ class SceneRowDrawnTests(unittest.TestCase):
         self.assertEqual(notes[3], "-")
 
     def test_a_monitor_unplugged_while_the_section_is_folded_shows_no_note_until_the_read_after_unfolding(self):
-        # Plegada la sección no se vigilan las pantallas: el cambio no activa «por releer». Al desplegarla la
-        # lectura (retenida) aún no ha vuelto y lo leído es de antes del cambio: ningún aviso hasta que termine.
+        # Plegada la sección no se relee nada: lo leído sigue siendo del conjunto de monitores de antes del
+        # cambio y no es fresco. Al desplegarla la lectura (retenida) aún no ha vuelto: ningún aviso hasta que
+        # termine y sea la de los monitores de ahora.
         scene = {"name": NAME, "missing": False, "lit": self.MONITORS[1:]}
         _, output = self.run_panel(
-            [], ["idle", "scenes", "drawn:displayScene", "scenes", "ready", "gone:1", "stale", "scenes",
-                 "drawn:displayScene", "stale", "can:displayScene", "note:displaySceneUnknownNote",
-                 "note:displaySceneMissingNote", "release", "fresh", "stale", "drawn:displaySceneMissingNote",
+            [], ["idle", "scenes", "drawn:displayScene", "scenes", "ready", "gone:1", "isfresh", "scenes",
+                 "drawn:displayScene", "isfresh", "can:displayScene", "note:displaySceneUnknownNote",
+                 "note:displaySceneMissingNote", "release", "fresh", "isfresh", "drawn:displaySceneMissingNote",
                  "note:displaySceneMissingNote", "note:displaySceneUnknownNote", "wait:5"],
             react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor),
             driver=scene_driver(), extra={"scenes": [scene]})
-        self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["false", "true", "false"])
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false", "false", "true"])
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
         notes = self.logged(output, "DISPLAY_NOTE")
         self.assertEqual(len(notes), 4)
@@ -1253,24 +1364,24 @@ class SceneRowDrawnTests(unittest.TestCase):
         lit = (self.MONITORS[0], {"name": "DP-2", "make": "", "model": "", "serial": ""})
         scene = {"name": NAME, "missing": True, "lit": lit}
         _, output = self.run_panel(
-            [], ["idle", "scenes", "drawn:displaySceneMissingNote", "ready", "outputs:3", "stale",
+            [], ["idle", "scenes", "drawn:displaySceneMissingNote", "ready", "outputs:3", "isfresh",
                  "can:displayScene", "note:displaySceneMissingNote", "note:displaySceneUnknownNote",
-                 "release", "fresh", "stale", "can:displayScene", "note:displaySceneMissingNote",
+                 "release", "fresh", "isfresh", "can:displayScene", "note:displaySceneMissingNote",
                  "note:displaySceneUnknownNote", "wait:5"],
             react=self.displays_change_while_the_scenes_are_held(self.plug_in_a_monitor),
             driver=scene_driver(), extra={"scenes": [scene]})
-        self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["true", "false"])
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false", "true"])
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false", "displayScene true"])
         self.assertEqual(self.logged(output, "DISPLAY_NOTE"), ["-", "-", "-", "-"])
 
     def test_the_empty_message_stays_while_the_scenes_are_read_again_after_the_displays_change(self):
         # Sin ninguna escena, una relectura retenida no hace parpadear el «no hay escenas guardadas».
         _, output = self.run_panel(
-            [], ["idle", "scenes", "drawn:displayScenesEmpty", "ready", "gone:1", "stale",
-                 "note:displayScenesEmpty", "release", "fresh", "stale", "note:displayScenesEmpty", "wait:5"],
+            [], ["idle", "scenes", "drawn:displayScenesEmpty", "ready", "gone:1", "isfresh",
+                 "note:displayScenesEmpty", "release", "fresh", "isfresh", "note:displayScenesEmpty", "wait:5"],
             react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor),
             driver=scene_driver(), extra={"scenes": []})
-        self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["true", "false"])
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false", "true"])
         notes = self.logged(output, "DISPLAY_NOTE")
         self.assertEqual(len(notes), 2)
         for note in notes:
@@ -1280,17 +1391,245 @@ class SceneRowDrawnTests(unittest.TestCase):
         # El segundo cambio llega con la primera relectura retenida: al soltarla se encadena otra (también
         # retenida). Entre ambas el «no hay escenas guardadas» sigue a la vista: ya se sabía que no había.
         _, output = self.run_panel(
-            [], ["idle", "scenes", "drawn:displayScenesEmpty", "ready", "gone:1", "signal:again", "outputs:2",
-                 "stale", "note:displayScenesEmpty", "release", "chained", "stale", "note:displayScenesEmpty",
-                 "release", "fresh", "stale", "note:displayScenesEmpty", "wait:5"],
+            [], ["idle", "scenes", "drawn:displayScenesEmpty", "ready", "gone:1", "started:2", "signal:again",
+                 "outputs:2",
+                 "isfresh", "note:displayScenesEmpty", "release", "chained", "isfresh", "note:displayScenesEmpty",
+                 "release", "fresh", "isfresh", "note:displayScenesEmpty", "wait:5"],
             react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor,
                                                                  then=self.plug_in_a_monitor),
             driver=scene_driver(), extra={"scenes": []})
-        self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["true", "true", "false"])
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false", "false", "true"])
         notes = self.logged(output, "DISPLAY_NOTE")
         self.assertEqual(len(notes), 3)
         for note in notes:
             self.assertIn(note, self.texts("display.scenes_empty"))
+
+    @staticmethod
+    def react_with(prepare, change):
+        """El Sway del caso: al llegar el guion a «ready» hace `prepare(root)` (retener lecturas), aplica
+        `change(state)` al estado y avisa de un cambio de pantallas."""
+        def react(root, emit):
+            deadline = time.monotonic() + 10
+            while not (root / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            prepare(root)
+            with (root / "lock").open("a") as lock:
+                lock_within(lock, timeout=10)
+                state = json.loads((root / "state.json").read_text())
+                change(state)
+                (root / "state.json").write_text(json.dumps(state))
+            emit(display_tests.IPC_EVENT_OUTPUT, {"change": "unspecified"})
+        return react
+
+    @staticmethod
+    def retune_the_second_monitor(state):
+        # Escala, posición y modo cambian; el conjunto de monitores no.
+        state["outputs"][1].update(x=2400, scale=2, exact_scale=2, mode="b2")
+
+    def test_changing_scale_position_or_mode_keeps_the_notes_and_does_not_move_the_column(self):
+        # Dos escenas: la primera con aviso de monitor ausente y la segunda sin él. Cambiar escala, posición y
+        # modo de un monitor no cambia qué monitores hay: lo leído sigue fresco, no se relee, no se oculta el
+        # aviso ni salta la columna (distancia entre los botones).
+        lit = (self.MONITORS[0], {"name": "DP-2", "make": "", "model": "", "serial": ""})
+        scenes = [{"name": NAME, "missing": True, "lit": lit},
+                  {"name": NAME + " 2", "missing": False, "lit": self.MONITORS}]
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displaySceneMissingNote", "fresh", "isfresh", "gap", "flips",
+                 "ready", "moved:2400", "isfresh", "gap", "flips", "note:displaySceneMissingNote", "wait:5"],
+            react=self.react_with(lambda root: None, self.retune_the_second_monitor),
+            driver=scene_driver(), extra={"scenes": scenes})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["true", "true"])
+        gaps = self.logged(output, "DISPLAY_GAP")
+        self.assertEqual(len(gaps), 2)
+        self.assertEqual(gaps[0], gaps[1])
+        flips = self.logged(output, "DISPLAY_FLIPS")
+        self.assertEqual(len(flips), 2)
+        self.assertEqual(flips[0], flips[1])
+        self.assertIn(self.logged(output, "DISPLAY_NOTE")[0], self.texts("display.scene_missing_note"))
+        self.assertEqual(self.scene_reads, 1)
+
+    def test_unfolding_before_the_first_read_of_the_displays_says_nothing_until_they_arrive(self):
+        # La primera lectura de las pantallas está retenida: no hay conjunto de monitores con el que comparar y
+        # lo leído de las escenas no es fresco (ningún aviso, botón apagado). Al llegar las pantallas el CLI ya
+        # había devuelto ese mismo conjunto: no hace falta releer, y sale el aviso de «no se pudo comprobar» (la
+        # escena no dice qué monitores enciende).
+        scene = {"name": NAME, "missing": None, "lit": None}
+        _, output = self.run_panel(
+            [], ["scenes", "drawn:displayScene", "read", "isfresh", "can:displayScene",
+                 "note:displaySceneUnknownNote", "signal:release-status", "outputs:2", "fresh", "isfresh",
+                 "note:displaySceneUnknownNote", "wait:5"],
+            driver=scene_driver(), extra={"scenes": [scene], "hold_status": True})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false", "true"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(notes[0], "-")
+        self.assertIn(notes[1], self.texts("display.scene_unknown_note"))
+        self.assertEqual(self.scene_reads, 1)
+
+    def test_a_read_of_the_scenes_finishing_before_the_answer_of_the_displays_says_nothing_until_it_arrives(self):
+        # Llega el aviso de un cambio de pantallas y la lectura de las mismas queda retenida. Plegar y desplegar
+        # lanza una lectura de escenas que acaba antes de esa respuesta: devuelve ya los monitores de ahora, pero
+        # el panel aún conoce los de antes. Ningún aviso hasta que llegue la respuesta; entonces coinciden, no
+        # hace falta releer y sale el aviso de monitor ausente.
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS[1:]}
+
+        def hold_the_displays(root):
+            (root / "hold-status").touch()
+
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScene", "fresh", "ready", "asked:2", "scenes", "scenes", "read",
+                 "isfresh", "can:displayScene", "note:displaySceneMissingNote", "note:displaySceneUnknownNote",
+                 "signal:release-status", "gone:1", "fresh", "isfresh", "note:displaySceneMissingNote",
+                 "wait:5"],
+            react=self.react_with(hold_the_displays, self.unplug_the_last_monitor),
+            driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false", "true"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 3)
+        self.assertEqual(notes[:2], ["-", "-"])
+        self.assertIn(notes[2], self.texts("display.scene_missing_note"))
+        self.assertEqual(self.scene_reads, 2)
+
+    def test_the_apply_button_off_for_stale_data_keeps_the_keyboard_and_does_nothing_when_pressed(self):
+        # El botón con el foco del teclado pierde la opción de pulsarse al cambiar los monitores (lectura
+        # retenida) pero no el foco, y pulsarlo no escribe nada.
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS}
+        writes, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScene", "fresh", "can:displayScene", "focus:displayScene/0",
+                 "focused", "ready", "gone:1", "can:displayScene", "focused", "press:displayScene/0", "wait:5",
+                 "release", "wait:2"],
+            react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor),
+            driver=scene_driver(window=True), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene true", "displayScene false"])
+        focus = self.logged(output, "DISPLAY_FOCUS")
+        self.assertEqual(len(focus), 2)
+        self.assertEqual(focus[0], focus[1])
+        self.assertIn("displayScene", focus[0])
+        self.assertTrue(focus[0].endswith("true"))
+        self.assertEqual(writes, [])
+
+    @staticmethod
+    def there_and_back():
+        """Dos cambios para el Sway del caso: se desconecta el último monitor y, después, se vuelve a conectar el
+        mismo (A -> B -> A)."""
+        kept = {}
+
+        def away(state):
+            kept["outputs"] = copy.deepcopy(state["outputs"])
+            SceneRowDrawnTests.unplug_the_last_monitor(state)
+
+        def back(state):
+            state["outputs"] = kept["outputs"]
+            for scene in state["scenes"]:
+                scene["missing"] = False
+        return away, back
+
+    def test_displays_that_change_and_come_back_while_the_scenes_are_read_end_fresh_and_say_nothing_stale(self):
+        # A -> B -> A con la primera relectura (la de B) retenida: lo leído de A sigue valiendo al volver, pero la
+        # relectura de B, al acabar, no (y no es para los monitores de ahora): ni aviso ni botón hasta que acaba la
+        # encadenada, que ya los lee con A.
+        away, back = self.there_and_back()
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS[1:]}
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScene", "fresh", "ready", "gone:1", "started:2", "signal:again",
+                 "outputs:2", "isfresh", "release", "chained", "isfresh", "note:displaySceneMissingNote",
+                 "can:displayScene", "release", "fresh", "isfresh", "can:displayScene",
+                 "note:displaySceneMissingNote", "note:displaySceneUnknownNote", "wait:5"],
+            react=self.displays_change_while_the_scenes_are_held(away, then=back),
+            driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["true", "false", "true"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false", "displayScene true"])
+        self.assertEqual(self.logged(output, "DISPLAY_NOTE"), ["-", "-", "-"])
+
+    def test_a_set_of_monitors_that_the_read_never_matches_is_read_again_only_once(self):
+        # El CLI devuelve siempre un conjunto distinto del que ve el panel (aquí, sin el segundo monitor): tras la
+        # respuesta de pantallas que llega con la sección abierta hay una sola relectura, no un bucle.
+        only_the_first = [self.MONITORS[0]]
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS}
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "read", "ready", "started:2", "wait:30", "isfresh", "can:displayScene"],
+            react=self.react_with(lambda root: None, lambda state: None),
+            driver=scene_driver(), extra={"scenes": [scene], "scenes_monitors": only_the_first})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        self.assertEqual(self.scene_reads, 2)
+
+    def test_a_cli_that_cannot_read_the_displays_says_it_could_not_check_and_does_not_read_in_a_loop(self):
+        # Sin las pantallas el CLI da `monitors` null: no hay con qué comparar. La escena no se puede recuperar y
+        # se dice (no se pudo comprobar), en vez de quedar apagada sin explicación; y no se relee.
+        scene = {"name": NAME, "missing": None, "lit": None}
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displaySceneUnknownNote", "isfresh", "can:displayScene",
+                 "note:displaySceneUnknownNote", "wait:30"],
+            driver=scene_driver(), extra={"scenes": [scene], "scenes_monitors": None})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 1)
+        self.assertIn(notes[0], self.texts("display.scene_unknown_note"))
+        self.assertEqual(self.scene_reads, 1)
+
+    def test_when_the_panel_cannot_read_the_displays_the_button_stays_off_and_says_it_could_not_check(self):
+        # La lectura de las pantallas del panel falla siempre: no hay conjunto con el que comparar lo leído de las
+        # escenas, que nunca será fresco. El botón queda apagado y el aviso de «no se pudo comprobar» lo explica.
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS}
+        _, output = self.run_panel(
+            [], ["scenes", "drawn:displaySceneUnknownNote", "isfresh", "can:displayScene",
+                 "note:displaySceneUnknownNote", "wait:5"],
+            driver=scene_driver(), extra={"scenes": [scene], "status_error": True})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["false"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 1)
+        self.assertIn(notes[0], self.texts("display.scene_unknown_note"))
+
+    def test_saving_or_deleting_a_scene_keeps_the_rows_fresh_and_the_notes_in_place_while_the_list_is_read(self):
+        # Dos escenas con aviso de monitor ausente en la primera. Guardar una tercera o borrar la segunda hace
+        # releer las escenas (retenida): mientras tanto lo ya dibujado no cambia (ni la frescura, ni los avisos, ni
+        # la columna), y al acabar la lista tiene una fila más o una menos.
+        scenes = [{"name": NAME, "missing": True, "lit": self.MONITORS},
+                  {"name": NAME + " 2", "missing": False, "lit": self.MONITORS}]
+        for steps, rows in ((["savescene:Nueva"], 3), (["deletescene:" + NAME + " 2"], 1)):
+            with self.subTest(steps=steps):
+                _, output = self.run_panel(
+                    [], ["idle", "scenes", "drawn:displaySceneMissingNote", "fresh", "isfresh", "gap", "flips",
+                         "note:displaySceneMissingNote", "ready", "moved:2400"] + steps +
+                        ["writes:1", "started:2", "isfresh", "gap", "flips", "note:displaySceneMissingNote",
+                         "release", "rows:" + str(rows), "fresh", "isfresh", "flips", "note:displaySceneMissingNote",
+                         "wait:5"],
+                    react=self.react_with(lambda root: (root / "hold-scenes").touch(), self.retune_the_second_monitor),
+                    driver=scene_driver(), extra={"scenes": scenes})
+                self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["true", "true", "true"])
+                flips = self.logged(output, "DISPLAY_FLIPS")
+                self.assertEqual(len(flips), 3)
+                self.assertEqual(len(set(flips)), 1, flips)
+                notes = self.logged(output, "DISPLAY_NOTE")
+                self.assertEqual(len(notes), 3)
+                for note in notes:
+                    self.assertIn(note, self.texts("display.scene_missing_note"))
+                gaps = self.logged(output, "DISPLAY_GAP")
+                self.assertEqual(len(gaps), 2)
+                self.assertEqual(gaps[0], gaps[1])
+
+    def test_the_empty_message_stays_while_the_list_is_read_after_saving_the_first_scene(self):
+        # Sin ninguna escena, guardar una hace releer la lista (retenida): hasta que llega sigue el «no hay
+        # escenas guardadas» (ya se sabía), sin parpadeo ni apagón de frescura; después sale la fila.
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScenesEmpty", "fresh", "flips", "ready", "moved:2400",
+                 "savescene:Nueva", "writes:1", "started:2", "isfresh", "flips", "note:displayScenesEmpty",
+                 "release", "rows:1", "isfresh", "flips", "note:displayScenesEmpty", "wait:5"],
+            react=self.react_with(lambda root: (root / "hold-scenes").touch(), self.retune_the_second_monitor),
+            driver=scene_driver(), extra={"scenes": []})
+        self.assertEqual(self.logged(output, "DISPLAY_FRESH"), ["true", "true"])
+        flips = self.logged(output, "DISPLAY_FLIPS")
+        self.assertEqual(len(flips), 3)
+        self.assertEqual(len(set(flips)), 1, flips)
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 2)
+        self.assertIn(notes[0], self.texts("display.scenes_empty"))
+        self.assertEqual(notes[1], "-")
 
     def test_a_scene_with_a_monitor_missing_stays_off_and_has_its_own_note_only(self):
         scene = {"name": NAME, "missing": True, "lit": self.MONITORS}

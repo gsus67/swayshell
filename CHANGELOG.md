@@ -56,17 +56,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nombre se valida solo en el CLI (40 puntos de código tras NFC, sin límite de unidades UTF-16 en el
   campo); y cada pantalla del archivo exige `active` booleano. Con pruebas en
   `tests/unit/test_display_scenes.py`.
-- **El botón de recuperar una escena ya se puede pulsar (#448).** `sceneAnchor` usaba `Array.isArray` sobre
-  `lit`, que en la escena que llega por `modelData` de un `Repeater` es una secuencia de QML (no un Array de
-  JS) y daba siempre falso: el botón salía desactivado aunque estuvieran todos los monitores. Ahora se
-  comprueba que sea una lista y se copia. Si la lectura de las pantallas falló (`missing` y `lit` nulos) el
-  botón sigue desactivado, pero bajo la fila sale el aviso `display.scene_unknown_note` (es/en); el mismo
-  aviso sale si, con `missing` falso, ningún monitor de `lit` coincide con una pantalla conectada
-  (`sceneAnchor` indefinido), para que el botón desactivado nunca quede sin motivo. Mientras se releen las
-  escenas tras un cambio de pantallas (`scenesStale`: lo leído es de antes) el botón desactivado no muestra
-  ningún aviso, ni este ni el de monitor ausente, para no decir algo que luego haya que corregir; guardar o
-  borrar una escena no lo provoca, y el aviso de «sin escenas» no parpadea. Con pruebas
-  que dibujan la fila, en `tests/unit/test_display_scenes.py`.
+- **El botón de recuperar una escena ya se puede pulsar (#448).** Salía desactivado aunque estuvieran todos
+  los monitores de la escena. Ahora se puede pulsar, y cuando no, bajo la fila sale el motivo: el aviso de
+  monitor ausente o el de «no se pudo comprobar» (es/en). Este último sale si no se pueden leer las
+  pantallas (el CLI o el propio panel) o si la escena no dice qué monitores enciende ni hay ninguno conectado
+  que coincida, de modo que el botón desactivado nunca queda sin explicación. El verbo `scenes` del CLI de
+  pantallas devuelve, junto a la lista, los monitores con los que la calculó (conector, marca, modelo y
+  serie, saneados igual que los de `status`; `null` si no pudo leer las pantallas). El panel solo se fía
+  de lo leído (avisos y botón) si esos monitores son los que tiene ahora; si no, no dice nada y deja el
+  botón desactivado, sin perder el foco del teclado, hasta tener una lectura de los monitores de ahora, que
+  se lanza sola, una vez, cuando llega la respuesta de las pantallas. Así no salen avisos equivocados al
+  desconectar un monitor, al conectarlo de nuevo, al volver al conjunto de antes (A→B→A), al llegar un evento
+  tarde, al desplegar antes de la primera lectura de las pantallas, ni al plegar, cambiar de monitores y
+  desplegar. Cambiar escala, posición o modo no oculta los avisos ni mueve la columna, y guardar o borrar una
+  escena no apaga nada (la fila nueva sale al terminar la lectura) ni hace parpadear el aviso de «sin
+  escenas». Con pruebas que dibujan la fila, en `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección
