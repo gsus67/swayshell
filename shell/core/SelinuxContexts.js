@@ -485,8 +485,8 @@ function permissiveCommandMatches(line) {
     return lineMatches(line, ["semanage", ["permissive", "-l"]]);
 }
 
-// The one command the helper shows for the read of the booleans changed on this machine (a read of the
-// booleans page): pkexec and the official program, nothing else.
+// The one command the helper shows for the read of the booleans with a saved change (a read of
+// the booleans page): pkexec and the official program, nothing else.
 function localBooleansCommandMatches(line) {
     return lineMatches(line, ["semanage", ["boolean", "-l", "-C"]]);
 }

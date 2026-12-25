@@ -228,11 +228,11 @@ Scope {
     // The read in flight was dropped: it keeps the service busy (permissiveRunning) but says nothing.
     property bool permissiveDiscarded: false
 
-    // The booleans changed on this machine (the helper names the exact command): a read like the permissive
+    // The booleans with a saved change (the helper names the exact command): a read like the permissive
     // domains, explicit, previewed and confirmed, because the policy store needs authorization. The
-    // status is "" until a read finished, then "ok" (localBooleanNames, perhaps empty because none was
-    // changed) or "error": names that could not be read are never an empty list. Nothing is known
-    // about them (null) until then.
+    // status is "" until a read finished, then "ok" (localBooleanNames, perhaps empty because no boolean
+    // has a saved change) or "error": names that could not be read are never an empty list. Nothing is
+    // known about them (null) until then.
     signal localBooleansForgotten()
     property string localBooleansStatus: ""
     property var localBooleanNames: null
@@ -325,7 +325,7 @@ Scope {
         // if they were from the same moment. They are forgotten here, whoever asks for the summary, and
         // even when the new read has to wait (the answer of the old one is no longer current either).
         forgetPermissive();
-        // The same for the booleans marked as modified: they belong to the list that is being replaced.
+        // The same for the booleans marked as having a saved change: they belong to the list that is being replaced.
         forgetLocalBooleans();
         // A read past its time limit is not replaced until it is gone; a stopped one (window
         // closed) is followed by the new one as soon as it ends. The wait has the same limit.
@@ -419,8 +419,8 @@ Scope {
     function loadBooleans(): bool {
         if (booleansLoading || (booleansProcess.running && booleansTimedOut))
             return false;
-        // The marks of the modified booleans belong to the list that is being replaced (a change, a reload):
-        // they are read again, with their authorization, when the page asks for them.
+        // The marks of the booleans with a saved change belong to the list that is being replaced (a change,
+        // a reload): they are read again, with their authorization, when the page asks for them.
         forgetLocalBooleans();
         booleansLoading = true;
         booleansTimedOut = false;
@@ -614,8 +614,8 @@ Scope {
     // Runs `set-boolean` for the previewed change (nothing else): the helper validates it again
     // and only the setsebool command goes through pkexec. False when nothing was started.
     function applyBoolean(name: string, value: string, scope: string): bool {
-        // One authorization prompt at a time: not while the permissive domains or the modified booleans
-        // are being read (nor while the process of a stopped read has not ended: its prompt may still be open).
+        // One authorization prompt at a time: not while the permissive domains or the booleans with a saved
+        // change are being read (nor while the process of a stopped read has not ended: its prompt may still be open).
         if (applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running
                 || permissiveLoading || permissiveRunning || localBooleansLoading || localBooleansRunning
                 || !previewMatches(name, value, scope))
@@ -1019,7 +1019,7 @@ Scope {
         failPermissive("selinux.permissive_read_failed");
     }
 
-    // ---- Booleans changed on this machine ----------------------------------------------------
+    // ---- Booleans with a saved change --------------------------------------------------------
 
     // A key from the white list, or the failure of this read (never the raw key, never "none").
     function localBooleansKey(value: var): string {

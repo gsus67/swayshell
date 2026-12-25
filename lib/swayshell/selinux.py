@@ -165,7 +165,7 @@ MAX_POLICY_PORTS = 4096
 MAX_PERMISSIVE_DOMAINS = 1024
 PERMISSIVE_HEADINGS = {"Builtin Permissive Types": "builtin", "Customized Permissive Types": "custom"}
 PERMISSIVE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", re.ASCII)
-# The booleans SELinux has customised (`semanage boolean -l -C`): the header of its table and a row
+# The booleans with a saved change (`semanage boolean -l -C`): the header of its table and a row
 # `name (current, default) description`. A line of any other shape makes the whole list unreadable.
 LOCAL_BOOLEAN_HEADER_RE = re.compile(r"SELinux boolean\s+State\s+Default\s+Description", re.ASCII)
 LOCAL_BOOLEAN_ROW_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,127})\s+\((?:on|off)\s*,\s*(?:on|off)\)"
@@ -201,7 +201,7 @@ ERROR_KEYS = frozenset({
     "selinux.interrupted",
     # The list of permissive domains: a read that could not be made or understood is never "none".
     "selinux.permissive_read_failed",
-    # The list of the customised booleans: same rule as the permissive domains.
+    # The list of the booleans with a saved change: same rule as the permissive domains.
     "selinux.boolean_local_read_failed",
 })
 # A change that ends with one of these may have been made, or still be made.
@@ -480,9 +480,9 @@ def session_only(name, value):
 def can_revert_boolean(name, value, previous, persistent):
     """Whether going back from `value` to `previous` can be offered after a change of `name`.
 
-    Turning `secure_mode_policyload` on locks every boolean and cannot be turned off without a restart (a
-    permanent change stays on after it), so nothing can be undone in the session; and a way back that may not be saved (`session_only`) is not offered
-    after a permanent change.
+    Turning `secure_mode_policyload` on locks every boolean and cannot be turned off without a
+    restart (a permanent change stays on after it), so nothing can be undone in the session; and a
+    way back that may not be saved (`session_only`) is not offered after a permanent change.
     """
     if name == "secure_mode_policyload" and value == "on":
         return False
@@ -1058,7 +1058,7 @@ def build_list_policy_ports(binaries):
 
 
 def build_list_local_booleans(binaries):
-    """`[pkexec, semanage, "boolean", "-l", "-C"]`: the booleans that were customised, read-only. Pure.
+    """`[pkexec, semanage, "boolean", "-l", "-C"]`: the booleans with a saved change, read-only. Pure.
 
     It reads the same root-only policy store as the other lists, so it is an explicit action with its
     own Polkit confirmation; no flag that changes a boolean is ever built.
@@ -1103,13 +1103,16 @@ def parse_permissive_domains(text):
 
 
 def parse_local_booleans(text):
-    """The sorted names of the output of `semanage boolean -l -C`, the booleans with a customization saved in the policy store (`setsebool -P` / `semanage boolean -m`). Pure.
+    """The sorted names of the output of `semanage boolean -l -C`, the booleans with a saved change.
+
+    A saved change is a customization kept in the policy store (`setsebool -P` / `semanage boolean
+    -m`); a change that only lasts until the next boot is not in this list. Pure.
 
     The table starts with its header and has one row per boolean; the output is empty (or only the
-    header) when none is customised. A row before the header, a line that is not a row, a repeated
-    name or more booleans than `MAX_BOOLEANS` is never guessed at: it is
+    header) when no boolean has a saved change. A row before the header, a line that is not a row, a
+    repeated name or more booleans than `MAX_BOOLEANS` is never guessed at: it is
     `selinux.boolean_local_read_failed` (or `selinux.output_too_large`), because an unreadable list
-    must never be shown as "none modified".
+    must never be shown as "no saved changes".
     """
     names, header = [], False
     for line in text.splitlines():
@@ -1584,14 +1587,14 @@ def preview_list_permissive(*, binaries=None, run=None, euid=None):
 
 
 def list_local_booleans(*, binaries=None, run=None, euid=None, env=None):
-    """The customised booleans (`semanage boolean -l -C`): a read, through one explicit Polkit read.
+    """The booleans with a saved change (`semanage boolean -l -C`): a read, through one Polkit read.
 
     Same kind of action as `list_permissive`: the policy store is root-only, so the interface asks
-    for it with the exact command shown, never at start-up and never as a poll. `names` is the
-    sorted list of the booleans with a customization saved in the policy store (`setsebool -P` /
-    `semanage boolean -m`; one saved with the default value is listed too). An empty list is a
-    read that found none. A command that failed, timed out or was cut, or an output that does not parse, is an
-    error with its command and no `names`.
+    for it with the exact command shown, never at start-up and never as a poll. The sorted list of
+    names (`names`) holds the booleans with a customization saved in the policy store (`setsebool -P`
+    / `semanage boolean -m`; one saved with the default value is listed too). An empty list is a
+    read that found none. A command that failed, timed out or was cut, or an output that does not
+    parse, is an error with its command and no `names`.
     """
     binaries, run = _start(binaries, euid, run)
     argv = build_list_local_booleans(binaries)

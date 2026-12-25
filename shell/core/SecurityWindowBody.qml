@@ -534,7 +534,7 @@ FocusScope {
                     windowWorking: rootItem.controller.otherServicesWorking
                     // The card opens at the top; whatever ends it, the page goes back to where it was
                     // (once the view has laid the page out without the card). The card of the read of
-                    // the modified booleans has the same contract.
+                    // the booleans with a saved change has the same contract.
                     onConfirmingChanged: {
                         if (confirming) {
                             rootItem.scrollBeforeConfirmation = scroller.contentY;

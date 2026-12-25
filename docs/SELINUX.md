@@ -136,7 +136,8 @@ permanente con `selinux.boolean_session_only`, así que no llega a `set-boolean`
 terminal: guardados, el arranque siguiente quedaría sin poder cargar política (ni cambiar
 booleanos o el modo) o sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco
 ofrece como reversión de un cambio permanente el regreso a uno de esos valores, ni ninguna
-reversión tras activar `secure_mode_policyload` (bloquea los booleanos y no se puede desactivar sin reiniciar);
+reversión tras activar `secure_mode_policyload` (bloquea los booleanos y no se puede desactivar
+sin reiniciar);
 `set-boolean` marca esos casos con `canRevert: false` y la página de booleanos no ofrece
 «Revertir».
 
@@ -162,8 +163,8 @@ propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey
 arriba) y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` (y en
 `apply-alert-fix`, que pasa por él) cuando la reversión no se puede ofrecer (la vuelta al
 valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
-`secure_mode_policyload` bloquea los booleanos y no se puede desactivar sin reiniciar). Solo la página de
-booleanos lo lee: entonces descarta `previousValue` y no muestra «Revertir». La página de
+`secure_mode_policyload` bloquea los booleanos y no se puede desactivar sin reiniciar). Solo la
+página de booleanos lo lee: entonces descarta `previousValue` y no muestra «Revertir». La página de
 avisos no lee `canRevert`: omite «Revertir» porque `preview-apply-alert-fix` ya devuelve
 `revert: null` según `can_revert_boolean`. En los demás cambios «Revertir» se ofrece con
 `previousValue`.
@@ -1034,13 +1035,14 @@ interfaz no añade ni quita nunca un dominio permisivo.
 el mismo patrón explícito que los dominios permisivos: `preview-list-local-booleans` muestra la
 orden exacta, el usuario la confirma en la página «Booleanos» (la tarjeta se abre con el botón
 «Cargar personalizaciones completas (Polkit)» o con el filtro «Cambios guardados» si aún no se
-leyó; en ambos casos hace falta pulsar «Confirmar») y solo entonces se ejecuta `pkexec semanage boolean -l -C` con Polkit. Nada
-lo lee al abrir ni por sondeo, y la interfaz no cambia ningún booleano con esta lectura.
+leyó; en ambos casos hace falta pulsar «Confirmar») y solo entonces se ejecuta
+`pkexec semanage boolean -l -C` con Polkit. Nada lo lee al abrir ni por sondeo, y la interfaz no cambia ningún booleano con esta lectura.
 
-- El resultado es la lista ordenada de nombres de los booleanos con una personalización
+- El resultado es la lista ordenada de nombres (`names`) de los booleanos con una personalización
   guardada en el almacén de la política (`setsebool -P` o `semanage boolean -m`; también sale
-  la guardada con el mismo valor que el de serie) (`names`). Hasta 2048; más es `selinux.output_too_large`. Un nombre que no cumple el
-  formato de un booleano hace fallar toda la lectura (`selinux.boolean_local_read_failed`).
+  la guardada con el mismo valor que el de serie). Hasta 2048; más es
+  `selinux.output_too_large`. Un nombre que no cumple el formato de un booleano hace fallar toda
+  la lectura (`selinux.boolean_local_read_failed`).
 - `semanage boolean -l -C` solo lista los cambios guardados en el almacén de la política (los hechos
   con `-P`, «Permanente»). Un cambio temporal («Hasta reiniciar», `setsebool` sin `-P`) no aparece:
   por eso las marcas se llaman «Cambio guardado» y «Sin cambio guardado» (nunca «Por defecto») y la

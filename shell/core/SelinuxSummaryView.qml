@@ -64,7 +64,7 @@ Item {
     readonly property bool permissiveRunning: Boolean(selinux && selinux.permissiveRunning)
     // The read of the permissive domains asks for an authorization too: the return to Enforcing must not
     // ask for a second one (two prompts of Polkit) nor read the summary again (that ends the read).
-    // The read of the booleans changed on this machine (the booleans page) asks for one as well.
+    // The read of the booleans with a saved change (the booleans page) asks for one as well.
     readonly property bool permissiveBusy: permissiveReading || permissiveRunning
         || Boolean(selinux && (selinux.localBooleansLoading || selinux.localBooleansRunning))
     // Another page of the window applies a change (contexts, ports or fixes of the alerts, the firewall):

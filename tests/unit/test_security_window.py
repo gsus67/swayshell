@@ -226,7 +226,7 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 37 keys of the white list (#465 added the read of the modified booleans) are the only
+        // 10. The 37 keys of the white list (#465 added the read of the booleans with a saved change) are the only
         // ones shown, each with its own text.
         const keys = failed.errorKeys;
         let keysOk = keys.length === 37;
@@ -8660,7 +8660,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
              '[interpreter, "-B", helper, "preview-list-permissive"]'),
             ("permissiveProcess.running = true", "function loadPermissive()",
              '[interpreter, "-B", helper, "list-permissive"]'),
-            # #465: the read of the customised booleans is one more explicit, previewed and confirmed read.
+            # #465: the read of the booleans with a saved change is one more explicit, previewed and confirmed read.
             ("localBooleansPreviewProcess.running = true", "function localBooleansPreviewStart()",
              '[interpreter, "-B", helper, "preview-list-local-booleans"]'),
             ("localBooleansProcess.running = true", "function loadLocalBooleans()",
@@ -8672,7 +8672,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.assertIn(needle, body, function)
             self.assertIn(argv, body, function)
         self.assertEqual(source.count(".running = true"), 12)
-        # The customised booleans are read only after the previewed command was confirmed.
+        # The booleans with a saved change are read only after the previewed command was confirmed.
         local_function = source[source.index("function loadLocalBooleans()"):]
         self.assertLess(local_function.index("localBooleansPreviewReady"),
                         local_function.index("localBooleansProcess.running = true"))
@@ -8888,7 +8888,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertIn("selinux.previewMatches(", view)
         self.assertIn("steps: view.selinux && view.selinux.previewSteps", view)
         # Keyboard: the confirmation takes the keys like the firewall one, and Esc cancels it.
-        # (#465: the read of the customised booleans has its own card, which takes the keys the same way
+        # (#465: the read of the booleans with a saved change has its own card, which takes the keys the same way
         # and is cancelled with Esc too, as in the summary page.)
         self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton]\n"
                       "        : localReadConfirming ? [localCard.focusedButton] : []", view)

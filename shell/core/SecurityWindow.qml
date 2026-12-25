@@ -53,7 +53,7 @@ Scope {
     // no other page (and so no other change) is shown and the summary is not read again meanwhile.
     readonly property bool permissiveWorking: Boolean(selinux && selinux.permissiveLoading)
     readonly property bool summaryWorking: modeWorking || permissiveWorking
-    // The booleans page also waits for the read of the booleans changed on this machine (it asks for an
+    // The booleans page also waits for the read of the booleans with a saved change (it asks for an
     // authorization): the page does not change while it is running.
     readonly property bool localBooleansWorking: Boolean(selinux && selinux.localBooleansLoading)
     // The firewall holds an authorization prompt: a change or the read with authorization is running
@@ -69,7 +69,7 @@ Scope {
     // outlives the window that closed and ends by itself: `permissiveBusy`), the contexts service, the
     // firewall (`firewallAuthorizing`) and the terminal that installs the package of the alerts. Each
     // view gets what the OTHER services hold as `windowWorking`; its own service is in its own `busy`.
-    // The read of the booleans changed on this machine asks for an authorization too and has the same
+    // The read of the booleans with a saved change asks for an authorization too and has the same
     // dropped-read process, so it counts here: the other pages and changes wait for it.
     readonly property bool permissiveBusy: Boolean(selinux && (selinux.permissiveLoading || selinux.permissiveRunning
         || selinux.localBooleansLoading || selinux.localBooleansRunning))
@@ -169,7 +169,7 @@ Scope {
             // but not killed: its authorization prompt would stay open, so the service keeps it as
             // running until the helper ends by itself. The preview goes.
             selinux.forgetPermissive();
-            // Likewise the names of the modified booleans and their read.
+            // Likewise the names of the booleans with a saved change and their read.
             selinux.forgetLocalBooleans();
         }
         if (contexts) {
