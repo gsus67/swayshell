@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Buscar «booleanos» en el menú de inicio ya encuentra SELinux (#468).** A las palabras de
+  búsqueda de la entrada SELinux les faltaban los temas que muestra su ventana. Ahora también
+  responde a booleanos, contextos, puertos, avisos y `setroubleshoot` (y a `booleans`, `contexts`,
+  `ports` y `alerts` en inglés). Cortafuegos también sale al buscar «puertos» o `ports` (y, al ser
+  búsqueda por subcadena, «puerto» o `port`). Cada entrada sigue saliendo una sola vez en
+  Seguridad. No hay sondeos al arrancar ni texto de interfaz nuevo.
+
 - **El instalador ya no ofrece el módulo retirado `about` (#469).** La carpeta `shell/modules/about`
   sigue existiendo, así que el catálogo del instalador lo listaba como módulo opcional; si el usuario
   lo marcaba, `swayshellctl enable` rechazaba la lista entera y no se activaba ninguno. Ahora el
@@ -38,6 +45,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (4 px) también lo sigue. En todos los aspectos, la marca de estado de los botones (1 px de grosor)
   y el hueco mínimo entre las secciones de la barra siguen el tamaño del texto. A 100 % no cambia
   ninguna medida, con ninguna altura de barra. `docs/TEMAS.md` («Tamaño del texto») lo describe.
+
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se

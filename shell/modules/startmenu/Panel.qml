@@ -445,9 +445,9 @@ FocusScope {
         autologin: [],
         security: [
             item("selinux", "startmenu.selinux", "shield",
-                "SELinux Enforcing Permissive Política de seguridad policy mode modo Security Seguridad"),
+                "SELinux Enforcing Permissive Política de seguridad policy mode modo booleanos booleans contextos contexts puertos ports avisos alerts setroubleshoot Security Seguridad"),
             item("firewall", "startmenu.firewall", "firewall",
-                "Firewall Cortafuegos ufw firewalld Security Seguridad"),
+                "Firewall Cortafuegos ufw firewalld puertos ports Security Seguridad"),
             item("disks", "startmenu.disks", "drive",
                 "Disks Particiones Discos Montar particiones unidades Automatic disk mounting mount automount boot startup Montaje automático discos montar al arrancar Security Seguridad", true),
             item("autologin", "startmenu.autologin", "locked",
