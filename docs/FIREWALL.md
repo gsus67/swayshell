@@ -159,27 +159,43 @@ los mismos caracteres invisibles que el panel.
 
 ## Cambios que dejan de filtrar el tráfico entrante
 
-Dos cambios dejan una red sin filtrado de entrada y por eso tienen una confirmación
-reforzada: poner en `Permitir` la política por defecto del tráfico **entrante** de `ufw`
-(`ufw default allow incoming`) y elegir la zona `trusted` de firewalld, que acepta todo el
-tráfico entrante, como zona predeterminada o para una interfaz. (Permitir el tráfico
-saliente, que es el valor habitual, no se considera un riesgo.) La confirmación:
+Dos cambios dejan una red sin filtrado de entrada, equivalen a apagar el cortafuegos y el
+panel **no los ofrece ni los acepta** (#467): poner en `Permitir` la política por defecto del
+tráfico **entrante** de `ufw` (`ufw default allow incoming`) y elegir como zona
+predeterminada o para una interfaz de firewalld la zona `trusted` o cualquier zona con
+destino (`target`) `ACCEPT`. (Permitir el tráfico saliente, que es el valor habitual, no es
+ningún riesgo y sigue ofreciéndose.)
 
-- añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_allow_incoming`,
-  `firewall.warn_trusted_zone` o `firewall.warn_trusted_interface`, con el nombre de la interfaz)
-  y que dice qué se abre: todos los puertos y servicios a la escucha, aunque no se hayan
-  abierto, y a qué se aplica;
+- En la ventana, esas opciones no salen entre los botones y nada las arma. Si el estado ya
+  es así (se puso desde fuera del panel), se conserva visible como estado actual y encima
+  aparece un aviso que empieza por «PELIGRO» (`firewall.warn_open_policy`,
+  `firewall.warn_open_default_zone` o `firewall.warn_open_interface_state`, con el nombre de
+  la interfaz o de la zona) que dice que el equipo no filtra la entrada y qué hacer.
+- En el backend (`lib/swayshell/firewall.py`), `validate_ufw_policy` y `validate_filtering_zone`
+  las rechazan con `firewall.policy_open_refused` y `firewall.zone_open_refused` antes de
+  ejecutar nada, también para la vista previa y para `set-interface`, `--runtime` o
+  `--permanent`. El destino `ACCEPT` se lee de los ficheros de zona (`/usr/lib/firewalld/zones`
+  y `/etc/firewalld/zones`). Límite conocido: si el administrador de firewalld guarda una zona
+  propia en `/etc/firewalld` y el usuario no puede leerla, el backend no puede saber su
+  destino y no la rechaza; la ventana sí la oculta cuando firewalld informa de su destino
+  (`zoneTargets`).
+
+Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no los que dejan
+de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona
+que lo cierra todo (`drop`, `block`, destino `DROP` o `REJECT`). Esa confirmación:
+
+- añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_block_outgoing`,
+  `firewall.warn_remove_ssh`, `firewall.warn_closed_zone` o `firewall.warn_closed_interface`);
 - muestra una casilla «Entiendo el riesgo y quiero continuar» (`firewall.risk_acknowledge`).
   Mientras no se marque, `Confirmar` no hace nada. La marca vale solo para esa acción
-  concreta (política entrante, zona predeterminada o la interfaz elegida): cambiar la
+  concreta: cambiar la
   duración no la quita, pero cancelar, confirmar o elegir otra acción la borra y la siguiente
   vez se vuelve a pedir. Con el teclado, la casilla entra en el ciclo de `Tab`
   (`Cancelar`, `Confirmar`, casilla), `Mayús+Tab` lo recorre al revés, `↑` llega a ella desde
   los botones y `Espacio` o `Intro` (también el del teclado numérico) la marcan o la desmarcan
   (mantener la tecla pulsada no la cambia una y otra vez).
 
-Siguen valiendo la vista previa del comando exacto y Polkit. Solo se reconoce la zona por su
-nombre `trusted`: una zona propia con `target` `ACCEPT` no se avisa.
+Siguen valiendo la vista previa del comando exacto y Polkit.
 
 ## Zona predeterminada y encendido de firewalld
 

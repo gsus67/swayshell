@@ -54,19 +54,16 @@ Item {
     property var pendingConfirmation: null
 
     readonly property bool confirming: pendingConfirmation !== null
-    // Changes that leave a network without incoming filtering (default policy "allow" for incoming
-    // traffic, or the "trusted" zone, which accepts everything). They name the danger in the
-    // confirmation and need an explicit acknowledgement before Confirm works. The key leaves out
-    // the duration, so changing it does not undo the acknowledgement; another target does.
-    // The same holds for blocking all outgoing traffic (ufw), removing the way in through ssh, and moving a
-    // zone or an interface to a zone that accepts everything (the "ACCEPT" target of a custom zone) or
-    // that drops everything (drop, block or a DROP/REJECT target).
+    // Blocking all outgoing traffic (ufw), removing the way in through ssh, and moving a zone or an interface to a
+    // zone that drops everything (drop, block or a DROP/REJECT target) name the danger in the confirmation and
+    // need an explicit acknowledgement before Confirm works. The key leaves out the duration, so changing it does
+    // not undo the acknowledgement; another target does. What leaves a network without incoming filtering (the
+    // policy "allow" for incoming traffic, the "trusted" zone or a zone with the ACCEPT target) is never offered
+    // nor armed (opensEverything, #467).
     readonly property string riskKey: {
         const action = pendingConfirmation;
         if (!action)
             return "";
-        if (action.kind === "policy" && action.direction === "incoming" && action.policy === "allow")
-            return "policy:incoming:allow";
         if (action.kind === "policy" && action.direction === "outgoing"
                 && (action.policy === "deny" || action.policy === "reject"))
             return "policy:outgoing:block";
@@ -74,12 +71,9 @@ Item {
             return "remove:ssh";
         if (action.kind === "zone" || action.kind === "interface") {
             const prefix = action.kind === "zone" ? "zone:" : "interface:" + action.name + ":";
-            const kind = zoneRisk(action.zone);
-            if (kind === "trusted")
-                return prefix + "trusted";
             // An unknown target is no proven danger: it is told in the question, without the acknowledgement.
-            if (kind !== "" && kind !== "unknown")
-                return prefix + kind + ":" + action.zone;
+            if (zoneRisk(action.zone) === "closed")
+                return prefix + "closed:" + action.zone;
         }
         return "";
     }
@@ -96,19 +90,33 @@ Item {
         if (riskKey === "")
             return "";
         if (action.kind === "policy")
-            return I18n.t(action.policy === "allow" ? "firewall.warn_allow_incoming" : "firewall.warn_block_outgoing");
+            return I18n.t("firewall.warn_block_outgoing");
         if (riskKey === "remove:ssh")
             return I18n.t("firewall.warn_remove_ssh");
-        const kind = zoneRisk(action.zone);
-        if (action.kind === "interface") {
-            if (kind === "trusted")
-                return I18n.t("firewall.warn_trusted_interface", {name: action.name});
-            return I18n.t(kind === "open" ? "firewall.warn_open_interface" : "firewall.warn_closed_interface",
-                {name: action.name, zone: action.zone});
+        if (action.kind === "interface")
+            return I18n.t("firewall.warn_closed_interface", {name: action.name, zone: action.zone});
+        return I18n.t("firewall.warn_closed_zone", {zone: action.zone});
+    }
+    // What is already set and leaves the computer without incoming filtering (set outside this window): told, one
+    // line each. The names come from the system, so each one is cleaned before it goes into the text.
+    readonly property var openStateWarnings: {
+        const state = firewall;
+        const lines = [];
+        if (!state || !state.available)
+            return lines;
+        if (state.backend === "ufw" && policyOpens("incoming", state.incoming))
+            lines.push(I18n.t("firewall.warn_open_policy"));
+        if (state.backend === "firewalld" && state.active) {
+            if (zoneAcceptsAll(state.zone))
+                lines.push(I18n.t("firewall.warn_open_default_zone", {zone: Theme.plainText(state.zone, 32)}));
+            for (const item of state.interfaces || []) {
+                // An interface without a zone of its own is the default zone, already told above.
+                if (item.assigned && item.zone && zoneAcceptsAll(item.zone))
+                    lines.push(I18n.t("firewall.warn_open_interface_state",
+                        {name: Theme.plainText(item.name, 32), zone: Theme.plainText(item.zone, 32)}));
+            }
         }
-        if (kind === "trusted")
-            return I18n.t("firewall.warn_trusted_zone");
-        return I18n.t(kind === "open" ? "firewall.warn_open_zone" : "firewall.warn_closed_zone", {zone: action.zone});
+        return lines;
     }
     property string acknowledgedRisk: ""
     readonly property bool riskAcknowledged: riskKey === "" || acknowledgedRisk === riskKey
@@ -266,16 +274,32 @@ Item {
             cancelConfirmation();
     }
 
-    // "trusted", "open" (target ACCEPT), "closed" (drop, block, or target DROP/REJECT), "unknown" (the target
-    // could not be checked: no permission, D-Bus failure, denial, timeout or invalid XML) or "" for a zone.
+    // Whether a change would leave a network without incoming filtering: the policy "allow" for incoming traffic
+    // (ufw), or the zone "trusted" or a zone with the ACCEPT target (firewalld). They are never offered, never armed
+    // and the backend refuses them too (#150, #467). A policy or a zone that is already so is shown with a warning.
+    function opensEverything(action: var): bool {
+        if (!action)
+            return false;
+        if (action.kind === "policy")
+            return policyOpens(action.direction, action.policy);
+        return (action.kind === "zone" || action.kind === "interface") && zoneAcceptsAll(action.zone);
+    }
+
+    function policyOpens(direction: string, policy: string): bool {
+        return direction === "incoming" && policy === "allow";
+    }
+
+    // zoneTargets is the target in execution (see zoneRisk); a target that could not be read is not known to accept.
+    function zoneAcceptsAll(zone: string): bool {
+        return zone === "trusted" || String(((firewall && firewall.zoneTargets) || {})[zone] || "").toUpperCase() === "ACCEPT";
+    }
+
+    // "closed" (drop, block, or target DROP/REJECT), "unknown" (the target could not be checked: no permission,
+    // D-Bus failure, denial, timeout or invalid XML) or "" for a zone.
     // zoneTargets is the target in execution: with "Permanent" the saved target can be another one if the
     // configuration was not reloaded, and the risk is decided with the one in execution (a known limit).
     function zoneRisk(zone: string): string {
-        if (zone === "trusted")
-            return "trusted";
         const target = String(((firewall && firewall.zoneTargets) || {})[zone] || "").toUpperCase();
-        if (target === "ACCEPT")
-            return "open";
         if (zone === "drop" || zone === "block" || target === "DROP" || target === "%%REJECT%%")
             return "closed";
         return target === "" ? "unknown" : "";
@@ -397,7 +421,7 @@ Item {
     }
 
     function armConfirmation(action: var): void {
-        if (!readyToMutate || !action)
+        if (!readyToMutate || !action || opensEverything(action))
             return;
         const active = view.Window.activeFocusItem;
         focusWasInside = Boolean(active) && isAncestor(view, active);
@@ -561,6 +585,8 @@ Item {
                 IconButton {
                     id: policyButton
                     required property string modelData
+                    // Allowing all incoming traffic is never offered (#467); it shows only when it is already set.
+                    visible: !view.policyOpens(policyRow.direction, modelData) || policyRow.currentPolicy === modelData
                     objectName: "firewallPolicy_" + policyRow.direction + "_" + modelData
                     label: view.policyLabel(modelData)
                     // Both rows have the same three words: the name says which traffic.
@@ -985,6 +1011,19 @@ Item {
                 id: zoneColumn
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
                 spacing: Theme.spacing
+                // What is already set and leaves the computer without incoming filtering: it is shown, never offered.
+                Text {
+                    objectName: "firewallOpenState"
+                    width: parent.width
+                    visible: view.openStateWarnings.length > 0
+                    text: view.openStateWarnings.join("\n")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.statusWarn
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
                 // UFW default incoming / outgoing policies.
                 Column {
                     width: parent.width
@@ -1033,6 +1072,8 @@ Item {
                             model: view.firewall ? view.firewall.zones : []
                             IconButton {
                                 required property string modelData
+                                // A zone that accepts everything is never offered (#467); it shows only as the current one.
+                                visible: !view.zoneAcceptsAll(modelData) || view.firewall.zone === modelData
                                 label: Theme.plainText(modelData, 32)
                                 labelFontSize: Theme.labelFontSize
                                 highlighted: view.firewall && view.firewall.zone === modelData
@@ -1115,6 +1156,9 @@ Item {
                             IconButton {
                                 required property string modelData
                                 objectName: "firewallInterfaceZone_" + modelData
+                                // A zone that accepts everything is never offered (#467); it shows only as the current one.
+                                visible: !view.zoneAcceptsAll(modelData)
+                                    || Boolean(view.currentInterface && view.currentInterface.zone === modelData)
                                 label: Theme.plainText(modelData, 32)
                                 description: view.currentInterface ? I18n.t("firewall.interface_assign",
                                     {name: view.currentInterface.name, zone: modelData}) : ""
@@ -1128,6 +1172,7 @@ Item {
                                 // The current zone stays available: after a partial change it
                                 // is the only way to retry saving it from here.
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false
+                                    && !view.zoneAcceptsAll(modelData)
                                 onClicked: if (interactive && view.currentInterface) view.armConfirmation(
                                     {kind: "interface", name: view.currentInterface.name, zone: modelData})
                             }

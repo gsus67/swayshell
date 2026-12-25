@@ -381,6 +381,20 @@ def validate_zone(zone):
     return zone
 
 
+def validate_filtering_zone(zone):
+    """A zone the default zone or an interface may be given: one that keeps filtering incoming traffic.
+
+    The "trusted" zone and a zone whose target is ACCEPT accept everything, which is the same as having no
+    firewall (#150, #467). The target is read from the zone files (the same limit as the window: a zone file the
+    user cannot read leaves its target unknown, and only the name "trusted" is certain).
+    """
+    zone = validate_zone(zone)
+    target = _firewalld_zone_targets([zone], FIREWALLD_VENDOR_DIR, FIREWALLD_CONFIG_DIR).get(zone, "")
+    if zone == "trusted" or target.upper() == "ACCEPT":
+        raise FirewallError("firewall.zone_open_refused")
+    return zone
+
+
 def validate_interface(name):
     if (not isinstance(name, str) or name == "lo" or ".." in name
             or not INTERFACE_NAME_RE.fullmatch(name)):
@@ -393,6 +407,9 @@ def validate_ufw_policy(direction, policy):
         raise FirewallError("firewall.policy_invalid")
     if not isinstance(policy, str) or policy not in UFW_POLICIES:
         raise FirewallError("firewall.policy_invalid")
+    if direction == "incoming" and policy == "allow":
+        # Allowing all incoming traffic is the same as having no firewall (#150, #467).
+        raise FirewallError("firewall.policy_open_refused")
     return direction, policy
 
 
@@ -2264,7 +2281,7 @@ def _interface_args(args):
     """Return (interface, zone) of a set-interface action, both validated."""
     if len(args) != 2:
         raise FirewallError("firewall.action_invalid")
-    return validate_interface(args[0]), validate_zone(args[1])
+    return validate_interface(args[0]), validate_filtering_zone(args[1])
 
 
 def _perform_firewalld_interface(args, client, read, permanent_write):
@@ -2352,7 +2369,7 @@ def preview_dbus(action, args, *, backend, default_zone=""):
     if backend != "firewalld":
         return None
     if action == "set-zone" and len(args) == 1:
-        return _dbus.preview_call("setDefaultZone", validate_zone(args[0]))
+        return _dbus.preview_call("setDefaultZone", validate_filtering_zone(args[0]))
     if action == "set-enabled" and args == ["on"]:
         return _dbus.preview_call("StartUnit", "firewalld.service", "replace")
     if action == "set-interface":
@@ -2479,7 +2496,7 @@ def perform_action(
         detail = ""
         try:
             if action == "set-zone" and len(args) == 1:
-                client.set_default_zone(validate_zone(args[0]))
+                client.set_default_zone(validate_filtering_zone(args[0]))
             elif action == "set-enabled" and len(args) == 1 and args[0] == "on":
                 client.set_enabled(True)
             else:

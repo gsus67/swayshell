@@ -490,6 +490,31 @@ class ControlActionTests(unittest.TestCase):
             result = fw.perform_action("set-zone", ["home"], binaries={"firewall_cmd": "f"}, dbus_client=client)
         self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_invalid"))
 
+    def test_a_zone_that_accepts_everything_is_never_the_default_zone(self):
+        # The "trusted" zone and a zone whose target is ACCEPT turn the incoming filtering off (#467).
+        bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""}
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+            Path(config, "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            Path(vendor, "home.xml").write_text('<zone target="default"/>', encoding="utf-8")
+            with patch.object(fw, "FIREWALLD_VENDOR_DIR", Path(vendor)), \
+                    patch.object(fw, "FIREWALLD_CONFIG_DIR", Path(config)):
+                for zone in ("trusted", "lab"):
+                    with self.subTest(zone=zone):
+                        client = Mock()
+                        with patch.object(fw, "read_status", return_value={"ok": True, "zone": "public"}):
+                            result = fw.perform_action("set-zone", [zone], binaries=bins, dbus_client=client)
+                        client.set_default_zone.assert_not_called()
+                        self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_open_refused"))
+                        with self.assertRaises(fw.FirewallError) as refused:
+                            fw.preview_action("set-zone", [zone], backend="firewalld", binaries=bins, env={})
+                        self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+                client = Mock()
+                state = {"ok": True, "rulesLoaded": True, "zone": "home", "active": True}
+                with patch.object(fw, "read_status", return_value=state):
+                    result = fw.perform_action("set-zone", ["home"], binaries=bins, dbus_client=client)
+                client.set_default_zone.assert_called_once_with("home")
+                self.assertTrue(result["ok"])
+
     def test_accepted_job_or_zone_without_observed_change_is_uncertain(self):
         for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
             state = {"ok": True, "rulesLoaded": True, "zone": "public", "active": False}

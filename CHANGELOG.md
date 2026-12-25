@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El cortafuegos ya no ofrece ni acepta lo que lo apaga (#467).** La política de entrada «Permitir»
+  de `ufw` y la zona `trusted` o cualquier zona con destino `ACCEPT` de firewalld dejan el equipo sin
+  filtrar la entrada, lo que #150 y las reglas del proyecto prohíben, y el panel las ofrecía tras una
+  confirmación reforzada. Ahora no salen entre los botones, la vista no las arma y el backend las
+  rechaza (`firewall.policy_open_refused`, `firewall.zone_open_refused`) también en la vista previa y
+  para una interfaz, `--runtime` o `--permanent`. Si el estado ya es así, se sigue mostrando, con un
+  aviso «PELIGRO» (`firewall.warn_open_policy`, `firewall.warn_open_default_zone`,
+  `firewall.warn_open_interface_state`). Límite conocido: el backend lee el destino de los ficheros de
+  zona; una zona propia en `/etc/firewalld` que el usuario no puede leer no se rechaza allí (la ventana
+  sí la oculta si firewalld informa de su destino). Se quitan los cinco avisos de confirmación que ya no
+  hacían falta. Documentado en `docs/FIREWALL.md` y `docs/DISENO-SELINUX-FIREWALL.md`.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se

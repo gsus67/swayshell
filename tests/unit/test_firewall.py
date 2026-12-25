@@ -871,6 +871,14 @@ class FirewallValidationTests(unittest.TestCase):
             with self.subTest(direction=direction, policy=policy), self.assertRaises(fw.FirewallError):
                 fw.validate_ufw_policy(direction, policy)
 
+        # An incoming policy of "allow" would leave the computer without incoming filtering (#467).
+        with self.assertRaises(fw.FirewallError) as refused:
+            fw.validate_ufw_policy("incoming", "allow")
+        self.assertEqual(str(refused.exception), "firewall.policy_open_refused")
+        for direction, policy in (("incoming", "deny"), ("incoming", "reject"), ("outgoing", "allow"),
+                                  ("outgoing", "deny"), ("outgoing", "reject")):
+            self.assertEqual(fw.validate_ufw_policy(direction, policy), (direction, policy))
+
         # UFW port ranges require explicit protocol; injection targets must be rejected.
         for bad_target in ("8000:8010", "8000-8010/tcp", "22/tcp;id", "22/tcp\n", "0/tcp", "80,443/tcp", "OpenSSH"):
             with self.subTest(ufw_target=bad_target), self.assertRaises(fw.FirewallError):
@@ -3303,6 +3311,7 @@ ShellRoot {
             const cancelBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.cancel"));
             const confirmBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.confirm"));
             const allowInBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming_allow");
+            const denyOutBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_outgoing_deny");
             const removeBtn = root.findBy(confirmView, item => item.objectName === "firewallRemoveRule");
 
             confirmView.editorOpen = true;
@@ -3320,10 +3329,17 @@ ShellRoot {
 
             // Changing default policy requires confirmation.
             const callsBeforePolicy = mockSvc.calls.length;
+            // Allowing all incoming traffic is not offered (it is hidden) and cannot be armed (#467).
+            const previewsBeforePolicy = mockSvc.previews.length;
             allowInBtn.clicked();
+            const allowIncomingRefused = !allowInBtn.visible && !confirmView.confirming
+                && mockSvc.calls.length === callsBeforePolicy && mockSvc.incoming === "deny";
+            confirmView.armConfirmation({kind: "policy", direction: "incoming", policy: "allow"});
+            const allowIncomingNotArmed = !confirmView.confirming && mockSvc.previews.length === previewsBeforePolicy;
+            denyOutBtn.clicked();
             const policyArmed = confirmView.confirming && mockSvc.calls.length === callsBeforePolicy
-                && confirmText.text.includes(I18n.t("firewall.policy_incoming"))
-                && confirmText.text.includes(I18n.t("firewall.policy_allow"));
+                && confirmText.text.includes(I18n.t("firewall.policy_outgoing"))
+                && confirmText.text.includes(I18n.t("firewall.policy_deny"));
             // The exact command is shown before confirming, with Copy for a terminal command.
             const previewShown = root.findBy(confirmView, item => item.objectName === "commandPreviewText").text
                     === "pkexec /usr/bin/ufw policy"
@@ -3334,27 +3350,27 @@ ShellRoot {
             cancelBtn.clicked();
             const previewCleared = mockSvc.previewSteps.length === 0;
             const policyCanceled =!confirmView.confirming && mockSvc.calls.length === callsBeforePolicy;
-            allowInBtn.clicked();
-            // Allowing every incoming connection names the danger and needs an explicit
+            denyOutBtn.clicked();
+            // Blocking every outgoing connection names the danger and needs an explicit
             // acknowledgement: Confirm alone changes nothing.
             const riskAck = root.findBy(confirmView, item => item.objectName === "firewallRiskAcknowledge");
             const callsBeforeAck = mockSvc.calls.length;
-            const riskWarned = confirmText.text.includes(I18n.t("firewall.warn_allow_incoming"))
+            const riskWarned = confirmText.text.includes(I18n.t("firewall.warn_block_outgoing"))
                 && Boolean(riskAck) && riskAck.visible && !riskAck.checked && !confirmView.canConfirmPending;
             confirmBtn.clicked();
             const riskBlocksConfirm = confirmView.confirming && mockSvc.calls.length === callsBeforeAck
-                && mockSvc.incoming === "deny";
+                && mockSvc.outgoing === "allow";
             riskAck.clicked();
             const riskAcknowledgedEnablesConfirm = riskAck.checked && confirmView.canConfirmPending;
             riskAck.clicked();
             const riskCanBeUndone = !riskAck.checked && !confirmView.canConfirmPending;
             cancelBtn.clicked();
-            allowInBtn.clicked();
+            denyOutBtn.clicked();
             const riskAskedAgain = confirmView.confirming && !riskAck.checked && !confirmView.canConfirmPending;
             riskAck.clicked();
             confirmBtn.clicked();
             const policyConfirmed = !confirmView.confirming
-                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "incoming", "allow"]);
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "outgoing", "deny"]);
 
             // Removing a rule requires confirmation.
             const callsBeforeRemove = mockSvc.calls.length;
@@ -3909,7 +3925,9 @@ ShellRoot {
                 view.implicitHeight > 0,
                 view.subtitleText === I18n.t("firewall.rule_added"),
                 Boolean(statusRow && confirmCard && confirmText && confirmButtons
-                    && cancelBtn && confirmBtn && allowInBtn && removeBtn),
+                    && cancelBtn && confirmBtn && allowInBtn && denyOutBtn && removeBtn),
+                allowIncomingRefused,
+                allowIncomingNotArmed,
                 noDisableSwitch,
                 noDisableArmed,
                 disableKindRejected,
