@@ -12,6 +12,9 @@ de comportamiento y actualiza las guías afectadas. Evita mezclar refactorizacio
 con correcciones no relacionadas. Revisa el diff para excluir secretos, registros
 y archivos personales. Atiende la revisión y los resultados de CI antes de integrar.
 
+Si el cambio se anota en `CHANGELOG.md`, la entrada nueva va al principio de
+«## Sin publicar»: la sección se lee de la más reciente a la más antigua.
+
 ## Pruebas
 
 Desde la raíz del repositorio, ejecuta la suite con la biblioteca estándar:
