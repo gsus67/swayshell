@@ -234,6 +234,8 @@ ShellRoot {
         Theme.barLook = "catppuccin";
         root.widths = %WIDTHS%;
         root.setLayout(%LAYOUT%);
+        // The first mark: the shell is up and the modules start loading.
+        Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("REPLACED_FIXTURE") + "/step-begin"]);
     }
 
     Timer {
@@ -242,18 +244,33 @@ ShellRoot {
         repeat: true
         property int step: 0
         property var results: ({})
-        // Turns of the current step without it being met: it only serves to say, once and before the outer
-        // limit runs out, which step is waiting and which modules are still loading.
-        property int stalled: 0
+        // Since when the current step waits (ms): it only serves to say, once and before the outer limit runs
+        // out, which step is waiting and which modules are still loading. Time and not turns of the timer:
+        // on a loaded machine the turns stretch and the notice would come late.
+        property double since: Date.now()
+        property bool told: false
+        // How many modules were loading at the last turn: each new number is one mark of progress, so that
+        // the first step (start and load of the modules) is not cut off at a fixed time while it moves. The
+        // marks are named by the number: there are as many as hosts, so a case that hangs adds no more.
+        property int loadingSeen: -1
         onTriggered: {
+            const loading = root.hosts().filter(host => host.loading);
+            if (loading.length !== loadingSeen) {
+                loadingSeen = loading.length;
+                Quickshell.execDetached(["/usr/bin/touch",
+                                         Quickshell.env("REPLACED_FIXTURE") + "/loading-" + loadingSeen]);
+            }
             if (!root.settled()) {
-                if (++stalled === 60)
+                if (!told && Date.now() - since > 5000) {
+                    told = true;
                     console.log("REPLACED_WAITING step " + step + ": loading "
-                                + root.hosts().filter(host => host.loading).map(host => host.entry.id).join(",")
+                                + loading.map(host => host.entry.id).join(",")
                                 + (shownLater.running || replacedLater.running ? " (deferred calls of the bar)" : ""));
+                }
                 return;
             }
-            stalled = 0;
+            since = Date.now();
+            told = false;
             const steps = [%STEPS%];
             steps[step](results);
             step++;
@@ -306,10 +323,13 @@ ShellRoot {
                    "REPLACED_FIXTURE": directory}
             env.pop("WAYLAND_DISPLAY", None)
             try:
-                # The 20 s are without a step being met, not for the whole run: with other tests at the same
-                # time each step takes longer, and only one that never comes ends it (ceiling: 120 s).
+                # The 20 s are without progress, not for the whole run: with other tests at the same time each
+                # step takes longer, and only a run that stops ends it (ceiling: 120 s). Progress is the start
+                # (step-begin), each new number of modules loading (loading-N, as many as hosts) and each step
+                # met (step-N): the first step, the load of the modules, leaves marks too.
                 result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20,
-                                      progress=lambda: len(list(Path(directory).glob("step-*"))))
+                                      progress=lambda: len(list(Path(directory).glob("step-*")))
+                                      + len(list(Path(directory).glob("loading-*"))))
             except subprocess.TimeoutExpired as error:
                 # The exception carries the output: REPLACED_WAITING says which step waited and what was loading.
                 self.fail(f"The probe was cut off without meeting a step:\n{error.stdout or ''}{error.stderr or ''}")

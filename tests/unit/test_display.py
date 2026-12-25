@@ -691,8 +691,10 @@ ShellRoot {
         repeat: true
         running: true
         property int grace: 0
-        // Vueltas del paso en curso sin cumplirse; solo sirve para dejar dicho cuál espera.
-        property int stalled: 0
+        // Desde cuándo espera el paso en curso (ms); solo sirve para dejar dicho, una vez, cuál espera. Es tiempo
+        // y no vueltas del «Timer»: con la máquina cargada las vueltas se alargan y el aviso llegaría tarde.
+        property double since: Date.now()
+        property bool told: false
 
         // Sin esto, un paso que lanza se repite hasta el límite del caso.
         function fail(reason: string): void {
@@ -720,10 +722,14 @@ ShellRoot {
             // Un paso que no se cumple no acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
             // «wait» espera por diseño sus vueltas: no es un atasco y no cuenta.
             const [verb, value] = driver.steps[0].split(":");
-            if (verb === "wait")
-                stalled = 0;
-            else if (++stalled === 250)
+            if (verb === "wait") {
+                since = Date.now();
+                told = false;
+            }
+            else if (!told && Date.now() - since > 5000) {
+                told = true;
                 console.info("DISPLAY_WAITING " + driver.steps[0]);
+            }
             const panel = loader.item;
             if (verb === "idle" && (panel.busy || panel.outputs.length === 0)) return;
             if (verb === "confirm" && (!panel.confirming || panel.stale)) return;
@@ -904,7 +910,8 @@ ShellRoot {
             }
             else if (verb === "close") loader.active = false;
             driver.steps.shift();
-            stalled = 0;
+            since = Date.now();
+            told = false;
             driver.mark(String(driver.steps.length));
         }
     }
@@ -942,13 +949,16 @@ ShellRoot {
         interval: 40
         repeat: true
         running: true
-        // Vueltas sin la última distribución; solo sirve para dejar dicho qué texto tenía.
-        property int stalled: 0
+        // Desde cuándo falta la última distribución (ms); solo sirve para dejar dicho, una vez, qué texto tenía.
+        property double since: Date.now()
+        property bool told: false
         onTriggered: {
             if (widget.tooltip.indexOf("German") < 0) {
                 // No acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
-                if (++stalled === 250)
+                if (!told && Date.now() - since > 5000) {
+                    told = true;
                     console.info("DISPLAY_WAITING sin la última distribución: " + widget.tooltip);
+                }
                 return;
             }
             console.info("DISPLAY_DONE");
