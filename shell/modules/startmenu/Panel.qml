@@ -9,6 +9,7 @@ import "../../core/Resolved.js" as Resolved
 import "../../ui/WebIcon.js" as WebIcon
 import "Search.js" as Search
 import "Requirements.js" as Requirements
+import "../settings" as SettingsModule
 
 FocusScope {
     id: panel
@@ -209,6 +210,8 @@ FocusScope {
     property var fetchedIconGroups: ({})
     property var pendingIconGroups: []
     readonly property bool showingShortcuts: page === "shortcuts" && !filtering && !search.preeditText
+    // Settings is the panel of the retired settings module, built only once this page is opened.
+    readonly property bool showingSettings: page === "settings" && !filtering && !search.preeditText
     readonly property var defaultPages: defaultRoles.reduce((all, role) => {
         const target = "defaults-" + role;
         const recommended = maintenanceData.recommended_apps?.[role];
@@ -445,9 +448,9 @@ FocusScope {
         autologin: [],
         security: [
             item("selinux", "startmenu.selinux", "shield",
-                "SELinux Enforcing Permissive Política de seguridad policy mode modo Security Seguridad"),
+                "SELinux Enforcing Permissive Política de seguridad policy mode modo booleanos booleans contextos contexts puertos ports avisos alerts setroubleshoot Security Seguridad"),
             item("firewall", "startmenu.firewall", "firewall",
-                "Firewall Cortafuegos ufw firewalld Security Seguridad"),
+                "Firewall Cortafuegos ufw firewalld puertos ports Security Seguridad"),
             item("disks", "startmenu.disks", "drive",
                 "Disks Particiones Discos Montar particiones unidades Automatic disk mounting mount automount boot startup Montaje automático discos montar al arrancar Security Seguridad", true),
             item("autologin", "startmenu.autologin", "locked",
@@ -456,6 +459,8 @@ FocusScope {
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
+            item("settings", "module.settings.name", "setup",
+                "Settings Ajustes Screen off Apagar pantalla Text size Tamaño del texto Sway reload Recargar Sway", true),
             item("cleanup", "startmenu.cleanup", "remove", "Cleanup", true),
             item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true),
@@ -693,7 +698,7 @@ FocusScope {
         // Search rows of unknown state are inert: the footer is what says the list could not be read.
         if (listFailed && visibleEntries.some(entry => applicationsReason(entry) === "startmenu.apps_unknown"))
             return I18n.t("startmenu.apps_unknown");
-        if (page === "autologin") return "";
+        if (page === "autologin" || showingSettings) return "";
         if (page === "disks") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
             if (visibleEntries.length === 0) return I18n.t("startmenu.disks_empty");
@@ -707,6 +712,9 @@ FocusScope {
     property string page: "root"
     property string localMessage: ""
     property bool closing: false
+    // Set by PanelHost while the closed panel animates out; Settings, embedded below, is told so that it stops
+    // listening for the answer of a Sway reload.
+    property bool leaving: false
 
     readonly property real chromeHeight: 2 * Theme.menuPadding + Theme.menuHeaderHeight + Theme.menuSectionSpacing
     readonly property real rootRowsHeight: categories.reduce((total, entry) =>
@@ -776,6 +784,7 @@ FocusScope {
     }
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
+    onShowingSettingsChanged: if (showingSettings) settingsPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
 
     function probeForPage(): void {
@@ -1196,7 +1205,7 @@ FocusScope {
         const selectedIndex = Math.min(selection, visibleEntries.length - 1);
         menuList.currentIndex = selectedIndex;
         menuList.positionViewAtIndex(Math.max(0, menuList.currentIndex), ListView.Contain);
-        if (!showingShortcuts && !editingBarLayout)
+        if (!showingShortcuts && !showingSettings && !editingBarLayout)
             search.forceActiveFocus();
     }
 
@@ -1226,7 +1235,7 @@ FocusScope {
                 "install-messaging": "install", "install-gaming": "install",
                 compatibility: "install", ai: "install",
                 development: "install", tools: "install", creation: "install",
-                shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
+                shortcuts: "system", settings: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
                 security: "system", firewall: "security", selinux: "security", disks: "security",
                 autologin: "security",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
@@ -1898,6 +1907,7 @@ FocusScope {
     // PanelHost forwards keys from the compositor's keyboard-grabbing backdrop.
     Keys.forwardTo: editingBarLayout ? (barLayoutEditor.item ? [barLayoutEditor.item] : [])
         : showingShortcuts ? (shortcutPanel.item ? [shortcutPanel.item] : [])
+        : showingSettings ? (settingsPanel.item ? [settingsPanel.item] : [])
         : confirming ? [confirmation.focusedButton]
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
         : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
@@ -2328,6 +2338,37 @@ FocusScope {
         }
 
         Loader {
+            id: settingsPanel
+            objectName: "startSettings"
+            anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
+            anchors.topMargin: Theme.menuSectionSpacing
+            active: panel.page === "settings"
+            visible: panel.showingSettings
+            onLoaded: item.forceActiveFocus()
+            // A component, not a URL: the page has sibling types (SwayPage), which Quickshell resolves only in a
+            // directory that some file imports. Nothing is built until the page is active.
+            sourceComponent: SettingsModule.Panel {
+                settings: panel.settings
+                screen: panel.screen
+                services: panel.services
+                embedded: true
+            }
+        }
+
+        Binding {
+            target: settingsPanel.item
+            property: "leaving"
+            // Also while the page is hidden by a search: nobody would see the answer of a reload then.
+            value: panel.leaving || panel.closing || !panel.showingSettings
+            when: settingsPanel.item !== null
+        }
+
+        Connections {
+            target: settingsPanel.item
+            function onBackRequested(): void { panel.back(); }
+        }
+
+        Loader {
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             active: panel.page === "autologin"
             visible: active
@@ -2341,6 +2382,7 @@ FocusScope {
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
             visible: !panel.confirming && !panel.editingBarLayout && !panel.homeShown && panel.page !== "autologin"
+                && !panel.showingSettings
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds

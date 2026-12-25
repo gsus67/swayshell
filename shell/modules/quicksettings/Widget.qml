@@ -39,7 +39,7 @@ BarModule {
     replaces: tiles ? strip.present : declared
     icon: Icons.glyph("active")
     contentColor: showsStatus ? Theme.clear : Theme.barForeground
-    minimumWidth: showsStatus && !vertical ? Math.max(44, strip.implicitWidth + 2 * Theme.barPadding) : 0
+    minimumWidth: showsStatus && !vertical ? Math.max(Theme.scaled(44), strip.implicitWidth + 2 * Theme.barPadding) : 0
     implicitHeight: showsStatus && vertical ? strip.implicitHeight + 2 * Theme.barPadding : Theme.controlHeight
     tooltip: showsStatus ? I18n.t("quicksettings.bar_status", {status: strip.summary})
         : I18n.t("module.quicksettings.name")

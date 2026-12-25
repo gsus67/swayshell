@@ -25,6 +25,78 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Polkit a la vez: la lectura espera a las demás y las demás a ella. Pruebas nuevas en
   `tests/unit/test_selinux_local_booleans.py` y en el arnés de `tests/unit/test_security_window.py`
   (respuestas distintas, lectura descartada, plazo, olvido, Esc).
+
+- **SELinux: los avisos salen del más reciente al más antiguo y el recorte descarta los más
+  antiguos (#466).** El lector de `sealert -l '*'` conservaba el orden de `sealert` y, con más de
+  200 avisos, se quedaba con los primeros, así que podían perderse los más recientes. Ahora se leen
+  todos los de la salida, se ordenan por `lastSeen` (de más reciente a más antiguo; con el nombre de
+  la zona se distingue la hora de verano de la de invierno según las reglas de `TZ` o
+  `/etc/localtime`, un aviso con fecha ausente o imposible como `2026-99-99 99:99:99` va al final y
+  con fechas iguales se conserva el orden de `sealert`) y se guardan los 200 más recientes; `id` es
+  el índice en la respuesta ordenada y `truncated` sigue indicando que falta algo. El tope de
+  lectura sube de 1 a 4 MiB (unos 2 900 avisos reales) y el analizador recorre la salida línea a
+  línea, sin construir la lista de líneas, y solo guarda los 200 más recientes (también la búsqueda
+  de `fcontext` en líneas continuadas con barra invertida usa memoria constante). El peor análisis,
+  4 MiB de líneas de un carácter, tarda unos 3,8 s, y con 60 s de `sealert` y hasta 10 s de
+  `getsebool` la consulta queda en unos 75 s, dentro del plazo de 90 s de la interfaz; unas
+  pruebas acotan tiempo y memoria. Si la salida aún pasa del tope, solo se ordena lo leído.
+  `Alert Count`, `First Seen` y `Last Seen` son la última línea con ese nombre, así que un campo
+  con un salto de línea (una ruta) no puede falsear el orden. No hay sondeos al arrancar ni nuevo
+  texto de interfaz.
+
+- **Ajustes vuelve a abrirse: es una página de Inicio (#464).** El módulo `settings` está retirado
+  (`RETIRED_MODULES`) y su `Panel.qml` ya no se podía abrir desde ningún sitio, ni con la entrada
+  «Ajustes» del menú del sistema. Ahora Inicio incorpora ese panel como la página **Ajustes**
+  (Inicio → Sistema → Ajustes, también por búsqueda: «tamaño del texto», «apagar pantalla»,
+  «recargar Sway»), con una carga diferida: no se crea hasta abrir la página, así que no hay sondeos al
+  arrancar. La entrada «Ajustes» del menú del sistema abre esa página. Quedan accesibles el apagado de
+  pantalla, el tamaño del texto y la recarga validada de Sway; las pestañas de módulos y zona horaria
+  no se repiten porque Inicio ya las tiene, y elegir un tamaño de texto no cierra el panel. Las
+  pruebas comprueban la página con Quickshell, también con solo el teclado (Tab, Intro y Esc, que
+  Inicio manda a la página como en Atajos), y que la página oculta por el buscador no cuenta como
+  quien ve el resultado de la recarga. Una prueba exige que otro módulo activo cargue el `Panel.qml`
+  de cada módulo retirado (con `import "../<id>"` o `Qt.resolvedUrl("../<id>/Panel.qml")`) y otra que
+  esos paneles se crean desde un QML ajeno; además, que la documentación no manda activar un módulo
+  retirado.
+  La documentación (`MODULOS`, `FUNCIONES`, `TEMAS`, `INSTALACION`) indica dónde está ahora.
+
+- **Buscar «booleanos» en el menú de inicio ya encuentra SELinux (#468).** A las palabras de
+  búsqueda de la entrada SELinux les faltaban los temas que muestra su ventana. Ahora también
+  responde a booleanos, contextos, puertos, avisos y `setroubleshoot` (y a `booleans`, `contexts`,
+  `ports` y `alerts` en inglés). Cortafuegos también sale al buscar «puertos» o `ports` (y, al ser
+  búsqueda por subcadena, «puerto» o `port`). Cada entrada sigue saliendo una sola vez en
+  Seguridad. No hay sondeos al arrancar ni texto de interfaz nuevo.
+
+- **El instalador ya no ofrece el módulo retirado `about` (#469).** La carpeta `shell/modules/about`
+  sigue existiendo, así que el catálogo del instalador lo listaba como módulo opcional; si el usuario
+  lo marcaba, `swayshellctl enable` rechazaba la lista entera y no se activaba ninguno. Ahora el
+  catálogo descarta los módulos de `RETIRED_MODULES` (la misma lista que usan el manifiesto y la
+  configuración), de modo que no se puede marcar un módulo que no se puede activar. El filtro cubre
+  todos los módulos retirados (también `settings`), y `ESSENTIAL_MODULES` queda solo con
+  `workspaces`. Con una configuración heredada con `modules.about.enabled=true`, desmarcarlo en el
+  instalador hacía fallar `swayshellctl disable` y quedaban sin desactivar los demás módulos. Prueba
+  nueva: `build_catalog` no devuelve ningún identificador retirado.
+
+- **El tamaño del texto escala también los tamaños fijos de la barra (#461).** Con `textScale` a
+  150 %, la altura y la letra de la barra crecían, pero con `bar.look: "swayshell"` los huecos y los
+  iconos de los controles, el hueco y la marca de los espacios de trabajo y el relleno de la barra
+  (19, 27, 16, 13, 21, 10 y 8 px) seguían fijos: el relleno de 8 px lo era siempre, también en
+  Eleven, y los demás tamaños solo crecían en Eleven con una barra de más de 32 px. Ahora los escala
+  el mismo porcentaje en todos los temas (el espacio de trabajo pasa de 19 a 29 px con 150 %). En
+  Eleven se aplica el mayor entre el porcentaje y su altura, que ya lo incluye, así que no se cuenta
+  dos veces, y también crece con una altura de barra menor de 32 px; los iconos y los huecos usan
+  ese factor mayor, pero el relleno de la barra y la píldora y los márgenes de la barra de tareas
+  siguen solo el tamaño del texto. Los anchos mínimos de los botones de Inicio (con Eleven y
+  Crystal), del menú del sistema (con Crystal) y de Ajustes rápidos, el margen de los espacios de
+  trabajo con nombre, el tope de 24 px, el mínimo de 12 px y el margen de 8 px de los iconos de
+  Eleven crecen igual que el texto. Con `catppuccin` el texto y los iconos se derivan de la altura,
+  y el relleno (la mitad de `spacing`, 4 px en los temas incluidos, con un mínimo de 2 px) y el
+  espaciado entre controles (la mitad del relleno, 2 px en los temas incluidos) siguen el tamaño del
+  texto (6 y 3 px con 150 %). Sin `swayshell`, el margen vertical de los controles y de sus iconos
+  (4 px) también lo sigue. En todos los aspectos, la marca de estado de los botones (1 px de grosor)
+  y el hueco mínimo entre las secciones de la barra siguen el tamaño del texto. A 100 % no cambia
+  ninguna medida, con ninguna altura de barra. `docs/TEMAS.md` («Tamaño del texto») lo describe.
+
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se

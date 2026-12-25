@@ -796,7 +796,9 @@ lectura, con el motivo en «Ver detalles técnicos»):
    marcadores como `PORT_TYPE` o listas `a,b` se rechazan porque no están en la
    lista cerrada ni cumplen la gramática de puerto.
 8. **Límites**: como máximo 20 sugerencias por aviso y 200 avisos por consulta;
-   el resto se ignora y se indica «hay más avisos» sin ejecutarlos.
+   los avisos van del más reciente al más antiguo por `lastSeen` y el resto (los más
+   antiguos **de lo leído**; la salida de `sealert` se lee hasta 4 MiB y lo posterior al
+   corte no se ve) se ignora y se indica «hay más avisos» sin ejecutarlos.
 9. **Rechazo por defecto**: lo que no coincide con ninguna de las cuatro formas
    anteriores (incluido todo `setenforce`, `semodule`, `audit2allow`,
    tuberías, redirecciones, `;`, `&&`, `$(...)` o argumentos extra) no genera
@@ -1377,7 +1379,7 @@ textual `\uFE0E`.
   - `shell/core/FirewallWindow.qml` (ya no existe): la sustituyen `SecurityWindow.qml` y `SecurityWindowBody.qml`, que mantienen el IPC `swayshell open firewall`.
   - `shell/core/Icons.qml`: añadir `shield`, `port` y `copy`.
   - `shell/shell.qml`: instanciar `SecurityWindow`, añadir IPC `open("selinux")` y `open("security")`, cerrar la ventana en `sessionLockScreen.onLockRequested`.
-  - `shell/modules/startmenu/Panel.qml`: añadir entrada `SELinux` junto a `Cortafuegos` en `pages.security` con palabras clave de búsqueda (`SELinux booleans contextos alertas setroubleshoot`).
+  - `shell/modules/startmenu/Panel.qml`: añadir entrada `SELinux` junto a `Cortafuegos` en `pages.security` con palabras clave de búsqueda (`SELinux booleanos booleans contextos contexts puertos ports avisos alerts setroubleshoot`, en español e inglés).
   - `i18n/es.json` y `i18n/en.json`: claves `security.*`, `selinux.*` y descripciones curadas de booleanos frecuentes.
   - `tests/unit/test_project_rules.py`: añadir las rutas absolutas oficiales de SELinux a `APPROVED_PROGRAM_PATHS` en la misma PR donde se introduzca el backend Python.
 

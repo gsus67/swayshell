@@ -74,7 +74,7 @@ CONTEXT_TIMEOUT_SECONDS = PERMANENT_TIMEOUT_SECONDS
 RELABEL_TIMEOUT_SECONDS = 300
 # `sealert` asks the troubleshooting service to analyse its whole log.
 ALERTS_TIMEOUT_SECONDS = 60
-ALERTS_OUTPUT_LIMIT = 1024 * 1024  # the most its parser accepts (selinux_alerts.MAX_INPUT_CHARS)
+ALERTS_OUTPUT_LIMIT = 4 * 1024 * 1024  # the most its parser accepts (selinux_alerts.MAX_INPUT_CHARS)
 # The Fedora package of `sealert`.
 ALERTS_PACKAGE = "setroubleshoot-server"
 OUTPUT_LIMIT = 256 * 1024
@@ -1853,7 +1853,8 @@ def list_alerts(*, binaries=None, run=None, euid=None):
                 "installHint": "sudo dnf install " + ALERTS_PACKAGE}
     alerts_module = _alerts_module()
     result = run([path, "-l", "*"], timeout=ALERTS_TIMEOUT_SECONDS, limit=ALERTS_OUTPUT_LIMIT, partial=True)
-    # Past the limit the output is only a start: the alerts read whole are kept and `truncated` is set.
+    # Past the limit the output is only a start: the alerts read whole are kept (newest first, as the
+    # parser orders them) and `truncated` is set.
     cut = bool(result.truncated and not result.timed_out and not result.os_error)
     output = result.stdout if cut else _output(result)
     parsed = alerts_module.parse_sealert_output(output, cut=cut)
