@@ -59,7 +59,8 @@ class BarAndPanelScalingTests(unittest.TestCase):
         """#461: the larger of the text scale and Eleven's height factor, never both multiplied."""
         theme = code(SHELL / "core/Theme.qml")
         self.assertIn("readonly property real barScale: Math.max(textScale / 100, eleven ? barHeight / 32 : 1)", theme)
-        self.assertIn("swayLook ? Math.round(8 * textScale / 100) :", theme)
+        self.assertIn("barPadding: swayLook ? Math.round(8 * textScale / 100) : Math.max(2, scaled(spacing / 2))", theme)
+        self.assertIn("return Math.max(workspaceSlot, contentWidth + scaled(4));", theme)
         for name, size in (("barIconSlot", 27), ("barIconCanvas", 16), ("barIconInk", 13), ("barStatusSlot", 21),
                            ("workspaceSlot", 19), ("workspaceMarkerSize", 10)):
             with self.subTest(name=name):
@@ -68,8 +69,12 @@ class BarAndPanelScalingTests(unittest.TestCase):
                 self.assertIn(f"swayLook ? Math.round({size} * barScale)", line.group(0))
 
     def test_the_fixed_minimums_and_caps_of_the_bar_modules_are_scaled(self):
-        for path, scaled in (("modules/quicksettings/ElevenStatusIcons.qml", ("Math.min(Theme.scaled(24),",)),
-                             ("modules/tasks/Widget.qml", ("Math.min(Theme.scaled(24),", "iconSize + Theme.scaled(16)")),
+        icon = "Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8)))"
+        pill = ("anchors.margins: Theme.scaled(2)", "Math.min(Theme.scaled(4),",
+                "height: Theme.scaled(Theme.eleven ? 3 : 2)",
+                "width: Theme.scaled(button.highlighted ? (Theme.eleven ? 16 : 12) : 6)")
+        for path, scaled in (("modules/quicksettings/ElevenStatusIcons.qml", (icon,)),
+                             ("modules/tasks/Widget.qml", (icon, "iconSize + Theme.scaled(16)", *pill)),
                              ("modules/quicksettings/Widget.qml", ("Math.max(Theme.scaled(44),",)),
                              ("modules/systemmenu/Widget.qml", ("minimumWidth: Theme.scaled(40)",)),
                              ("modules/startmenu/Widget.qml", ("Theme.scaled(44)", "Theme.scaled(40)"))):
@@ -77,7 +82,8 @@ class BarAndPanelScalingTests(unittest.TestCase):
             with self.subTest(module=path):
                 for expected in scaled:
                     self.assertIn(expected, source)
-                self.assertNotRegex(source, r"Math\.(?:min|max)\((?:24|44),|minimumWidth: (?:40|44)\b|iconSize \+ 16")
+                self.assertNotRegex(source, r"Math\.(?:min|max)\((?:24|44),|minimumWidth: (?:40|44)\b|iconSize \+ 16"
+                                            r"|Math\.max\(12, Math\.min|controlHeight - 8\b|Theme\.barScale")
 
     def test_the_panels_that_had_fixed_sizes_are_scaled(self):
         for path, width in (("modules/bluetooth/Panel.qml", "360"), ("modules/cpu/Panel.qml", "380"),

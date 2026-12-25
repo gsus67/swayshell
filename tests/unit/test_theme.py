@@ -1413,7 +1413,7 @@ ShellRoot {
                 Theme.themeName = "retro-terminal";
                 Theme.textScale = scale;
                 Theme.barHeight = Math.round(26 * scale / 100);
-                sizes["catppuccin-" + scale] = measure();
+                sizes["catppuccin-" + scale] = measure().concat([Theme.barControlSpacing]);
             }
             console.log("BAR_SCALE " + JSON.stringify(sizes));
             Qt.quit();
@@ -1443,11 +1443,13 @@ ShellRoot {
             self.assertEqual(sizes["eleven-24-100"], [8, 27, 16, 13, 21, 19, 10])
             self.assertEqual(sizes["eleven-24-150"], [12, 41, 24, 20, 32, 29, 15])
             # From the height it already grows with: the text size is counted once, not twice (72 / 32).
+            # The padding follows only the text size, so the taller bar leaves it at 8 (12 = 8 * 1.5).
             self.assertEqual(sizes["eleven-48-100"], [8, 41, 24, 20, 32, 29, 15])
             self.assertEqual(sizes["eleven-48-150"], [12, 61, 36, 29, 47, 43, 23])
-            # The other look derives everything from the bar height, which is already scaled.
-            self.assertEqual(sizes["catppuccin-100"][1:], [18, 18, 14, 22, 22, 0])
-            self.assertEqual(sizes["catppuccin-150"], [sizes["catppuccin-100"][0], 31, 31, 24, 35, 35, 0])
+            # The other look derives its slots from the bar height, which is already scaled,
+            # and scales its padding and the spacing between controls with the text size.
+            self.assertEqual(sizes["catppuccin-100"], [4, 18, 18, 14, 22, 22, 0, 2])
+            self.assertEqual(sizes["catppuccin-150"], [6, 31, 31, 24, 35, 35, 0, 3])
 
     @unittest.skipUnless(shutil.which("node"), "node requerido")
     def test_proportional_theme_font_keeps_terminals_monospaced(self):

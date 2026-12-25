@@ -15,9 +15,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (19, 27, 16, 13, 21, 10 y 8 px) seguían fijos, salvo en Eleven. Ahora los escala el mismo
   porcentaje en todos los temas (el espacio de trabajo pasa de 19 a 29 px con 150 %). En Eleven se
   aplica el mayor entre el porcentaje y su altura, que ya lo incluye, así que no se cuenta dos veces,
-  y también crece con una altura de barra menor de 32 px. Los anchos mínimos de los botones de
-  Inicio, menú del sistema y Ajustes rápidos y el tope de 24 px de los iconos de Eleven crecen igual.
-  A 100 % no cambia ninguna medida; con `catppuccin` todo se deriva de la altura, como antes.
+  y también crece con una altura de barra menor de 32 px; los iconos y los huecos usan ese factor
+  mayor, pero el relleno de la barra y la píldora y los márgenes de la barra de tareas siguen solo
+  el tamaño del texto. Los anchos mínimos de los botones de Inicio, menú del sistema y Ajustes
+  rápidos, el margen de los espacios de trabajo con nombre, el tope de 24 px, el mínimo de 12 px y
+  el margen de 8 px de los iconos de Eleven crecen igual que el texto. Con `catppuccin` el texto y
+  los iconos se derivan de la altura, y el relleno (4 px) y el espaciado entre controles (2 px)
+  siguen el tamaño del texto (6 y 3 px con 150 %). A 100 % no cambia ninguna medida, con ninguna
+  altura de barra.
   `docs/TEMAS.md` («Tamaño del texto») lo describe.
 - **El tamaño del texto también escala la barra, el terminal `foot` y el instalador (#214).** El
   ajuste «tamaño del texto» (`textScale`, 100, 115, 130 o 150 %) dejaba fuera estos tres. Ahora la

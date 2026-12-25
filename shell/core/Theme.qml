@@ -103,12 +103,13 @@ Singleton {
     readonly property color barBorder: accent
     property int barHeight: 26
     readonly property int controlHeight: swayLook ? barHeight : Math.max(16, barHeight - 4)
-    readonly property int barPadding: swayLook ? Math.round(8 * textScale / 100) : Math.max(2, Math.round(spacing / 2))
+    readonly property int barPadding: swayLook ? Math.round(8 * textScale / 100) : Math.max(2, scaled(spacing / 2))
     readonly property real barControlSpacing: swayLook ? 0 : Math.max(1, barPadding / 2)
     // The fixed SwaySH sizes grow with the interface text size (textScale), like the bar height does.
     // Eleven's taller bar also grows them with its height, which already includes the text size
     // (Resolved.scaledBarHeight), so the larger of the two applies: never both multiplied.
-    // Catppuccin already derives text and icons from the height, so both stay in step.
+    // The bar padding follows the text size only (never barScale), so Eleven's taller bar leaves it as it was.
+    // Catppuccin derives text and icons from the height; its padding also follows the text size.
     readonly property real barScale: Math.max(textScale / 100, eleven ? barHeight / 32 : 1)
     readonly property int barFontSize: eleven && swayLook ? Math.max(12, Math.round(barHeight * 0.32))
         : Math.max(10, Math.round(barHeight * 0.48))
@@ -441,7 +442,7 @@ Singleton {
         if (!swayLook)
             return Math.max(controlHeight, contentWidth + 2 * barPadding);
         if (workspace)
-            return Math.max(workspaceSlot, contentWidth + 4);
+            return Math.max(workspaceSlot, contentWidth + scaled(4));
         if (hasIcon && !hasLabel)
             return barStatusSlot;
         return Math.max(hasIcon ? barIconSlot : 0, contentWidth + barPadding);

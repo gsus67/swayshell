@@ -11,7 +11,7 @@ BarModule {
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])
         ? Math.max(1, Math.min(20, settings["max-items"])) : 8
-    readonly property int iconSize: Theme.eleven ? Math.max(12, Math.min(Theme.scaled(24), Theme.controlHeight - 8)) : 0
+    readonly property int iconSize: Theme.eleven ? Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8))) : 0
     readonly property real naturalSlotWidth: Math.max(
         Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + Theme.scaled(16) : 0)
     // A vertical bar is Theme.barHeight wide: a wider slot would clip the Eleven surface.
@@ -120,7 +120,7 @@ BarModule {
                 Rectangle {
                     objectName: "taskbarSurface"
                     anchors.fill: parent
-                    anchors.margins: 2
+                    anchors.margins: Theme.scaled(2)
                     z: -1
                     radius: Theme.controlRadius
                     visible: Theme.eleven
@@ -131,11 +131,11 @@ BarModule {
                     objectName: "taskbarIndicator"
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: Theme.eleven
-                        ? Math.max(1, Math.min(4, (button.height - widget.iconSize) / 2 - 3)) : 0
+                        ? Math.max(1, Math.min(Theme.scaled(4), (button.height - widget.iconSize) / 2 - Theme.scaled(3))) : 0
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: button.highlighted ? (Theme.eleven ? 16 : 12) : 6
-                    height: Theme.eleven ? 3 : 2
-                    radius: Theme.eleven ? 1.5 : 1
+                    width: Theme.scaled(button.highlighted ? (Theme.eleven ? 16 : 12) : 6)
+                    height: Theme.scaled(Theme.eleven ? 3 : 2)
+                    radius: (Theme.eleven ? 1.5 : 1) * Theme.textScale / 100
                     visible: !!button.modelData.window
                     color: button.urgent ? Theme.warning : button.highlighted ? Theme.barAccent : Theme.muted
                 }
