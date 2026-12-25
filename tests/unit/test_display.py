@@ -459,6 +459,12 @@ def brightness_log(line):
         log.write(line + "\\n")
 
 
+# Cada orden anota que ha arrancado: la prueba mide así si el caso avanza (display_progress), y una
+# máquina cargada que tarda en lanzar el intérprete no se confunde con un caso parado.
+with (fixture / "activity.log").open("a") as log:
+    log.write("start\\n")
+
+
 # El brillo no es de la disposición: ni consume el guion ni consta como escritura de la disposición.
 # Fuera del cerrojo, para que una lectura y una escritura puedan solaparse si el panel las lanza a la vez;
 # «brightness_delay» las alarga y «brightness-io.log» anota cuándo empieza y acaba cada una.
@@ -656,6 +662,17 @@ ShellRoot {
         return request.responseText.split("\\n").length - 1;
     }
 
+    // Antes del «Loader» y no después: window_driver envuelve en una ventana lo que hay entre el «Loader» y
+    // el «Timer», y `mark` y el arranque tienen que seguir siendo del «ShellRoot» (el «Timer» llama a driver.mark).
+    // Marca en el directorio del caso cada paso que se da (empieza con el arranque): la prueba mide así
+    // si el caso avanza (display_progress) y no le pone un plazo fijo a un paso, que con la máquina
+    // cargada tarda más sin estar parado.
+    function mark(name: string): void {
+        Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/step-" + name]);
+    }
+
+    Component.onCompleted: mark("begin")
+
     Loader {
         id: loader
         sourceComponent: Component {
@@ -674,10 +691,10 @@ ShellRoot {
         repeat: true
         running: true
         property int grace: 0
-        // Cuándo empezó el paso en curso.
-        property real since: Date.now()
+        // Vueltas del paso en curso sin cumplirse; solo sirve para dejar dicho cuál espera.
+        property int stalled: 0
 
-        // Sin esto, un paso que lanza o que no se cumple se repite hasta el límite del caso.
+        // Sin esto, un paso que lanza se repite hasta el límite del caso.
         function fail(reason: string): void {
             console.info("DISPLAY_FAILED " + driver.steps[0] + ": " + reason);
             stop();
@@ -700,10 +717,9 @@ ShellRoot {
                 }
                 return;
             }
-            if (Date.now() - since > 8000) {
-                fail("no se cumple");
-                return;
-            }
+            // Un paso que no se cumple no acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
+            if (++stalled === 250)
+                console.info("DISPLAY_WAITING " + driver.steps[0]);
             const [verb, value] = driver.steps[0].split(":");
             const panel = loader.item;
             if (verb === "idle" && (panel.busy || panel.outputs.length === 0)) return;
@@ -885,7 +901,8 @@ ShellRoot {
             }
             else if (verb === "close") loader.active = false;
             driver.steps.shift();
-            since = Date.now();
+            stalled = 0;
+            driver.mark(String(driver.steps.length));
         }
     }
 }
@@ -900,26 +917,35 @@ import qs.core
 import "modules/display" as Display
 
 ShellRoot {
+    // Cada texto que se anota deja una marca en el directorio del caso: la prueba mide así si avanza
+    // (display_progress) y no le pone un plazo fijo, que con la máquina cargada tarda más sin estar parado.
+    property int marks: 0
+
     Display.Widget {
         id: widget
         settings: ({})
         services: ({})
         screen: null
         // El texto sin distribución no cuenta: también cambia al cargarse el catálogo.
-        onTooltipChanged: if (tooltip !== I18n.t("display.open_unread")) console.info("DISPLAY_TOOLTIP " + tooltip)
+        onTooltipChanged: {
+            if (tooltip === I18n.t("display.open_unread"))
+                return;
+            console.info("DISPLAY_TOOLTIP " + tooltip);
+            Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/step-" + (++marks)]);
+        }
     }
 
     Timer {
         interval: 40
         repeat: true
         running: true
-        property real since: Date.now()
+        // Vueltas sin la última distribución; solo sirve para dejar dicho qué texto tenía.
+        property int stalled: 0
         onTriggered: {
             if (widget.tooltip.indexOf("German") < 0) {
-                if (Date.now() - since > 8000) {
-                    console.info("DISPLAY_FAILED sin la última distribución: " + widget.tooltip);
-                    Qt.quit();
-                }
+                // No acaba por tiempo aquí: la prueba corta el caso si deja de avanzar.
+                if (++stalled === 250)
+                    console.info("DISPLAY_WAITING sin la última distribución: " + widget.tooltip);
                 return;
             }
             console.info("DISPLAY_DONE");
@@ -1133,6 +1159,25 @@ def cli_running(root):
     return False
 
 
+def display_progress(root, sway):
+    """Progreso de un caso para `run_in_group` y para esperar a sus restauraciones: crece con todo lo que hace.
+
+    Cada orden del CLI falso que arranca, cada lectura y escritura que anota, cada paso o texto que da el
+    guion del panel y cada petición al servidor de Sway. Con la máquina cargada cada una tarda más, y un
+    plazo fijo para todo el caso lo vencía sin que estuviese parado: solo lo corta pasar el plazo sin que
+    nada de esto cambie (un paso que no se cumple, una orden colgada).
+    """
+    def seen():
+        sizes = []
+        for name in ("activity.log", "reads.log", "writes.log", "brightness-io.log"):
+            try:
+                sizes.append((root / name).stat().st_size)
+            except FileNotFoundError:
+                sizes.append(0)
+        return (*sizes, sum(1 for _ in root.glob("step-*")), len(sway.requests))
+    return seen
+
+
 # Casos a la vez: casi todo su tiempo es esperar, pero hay pasos con margen fijo, así que no más que CPU.
 WORKERS = min(8, os.cpu_count() or 1)
 
@@ -1212,9 +1257,14 @@ class PanelRestoreTests(unittest.TestCase):
         try:
             try:
                 # La restauración se lanza separada: puede acabar después que el shell, también si
-                # la prueba falla. Sin ninguna viva, lo escrito ya es todo: no se espera más.
+                # la prueba falla. Sin ninguna viva, lo escrito ya es todo: no se espera más. Se espera
+                # mientras alguna avance (cada una anota su arranque y su escritura), no un tiempo fijo.
+                progress = display_progress(root, sway)
+                last = progress()
                 deadline = time.monotonic() + 15
                 while cli_running(root):
+                    if (seen := progress()) != last:
+                        last, deadline = seen, time.monotonic() + 15
                     if time.monotonic() > deadline:
                         raise AssertionError("Un display_cli.py separado sigue vivo")
                     time.sleep(0.02)
@@ -1295,7 +1345,9 @@ class PanelRestoreTests(unittest.TestCase):
             try:
                 result = run_in_group(
                     [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                    timeout=20,
+                    # Los 20 s son sin avanzar el caso, no de todo él: con otros casos y otras pruebas a la
+                    # vez cada paso tarda más, y solo lo corta que ninguno se dé en ese tiempo.
+                    timeout=20, progress=display_progress(root, sway),
                 )
                 output = result.stdout + result.stderr
                 self.assertIn("DISPLAY_DONE", output)

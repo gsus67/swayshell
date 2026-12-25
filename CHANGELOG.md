@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas de QML que no dependen de la carga del equipo (#446).** Las del panel de pantallas
+  fallaban de forma intermitente con el equipo cargado porque cada caso tenía un plazo fijo de
+  20 s para todo él y cada paso del guion otro de 8 s, y los casos de una tabla se lanzan a la
+  vez. Ahora cada caso solo se corta si no avanza en 20 s (cada orden del CLI falso que
+  arranca, cada escritura, cada paso del guion y cada petición a Sway cuentan como avance), y
+  un paso que no se cumple lo deja dicho (`DISPLAY_WAITING`) en lugar de vencer por tiempo; la
+  espera de las restauraciones separadas sigue el mismo criterio. La prueba del botón de estado
+  en una barra estrecha medía el ancho antes de que el módulo, que se carga de forma
+  asíncrona, existiese (0 en lugar de 44 o más): los pasos de las sondas de módulos
+  sustituidos esperan ahora a que todos estén cargados y a que la barra haya acabado sus
+  llamadas diferidas, en lugar de a un número fijo de vueltas. Solo cambian las pruebas.
+
 - **Seguridad: la ventana de SELinux muestra los dominios en modo permisivo (refs #150).**
   Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing,
   y la ventana no lo mostraba. Ahora el botón «Comprobar dominios permisivos (autorización)»

@@ -203,6 +203,12 @@ ShellRoot {
     function covered() {
         return root.standsInFor("quicksettings", "TEST").sort();
     }
+    // Whether what the last step set going is over: every widget is created (a module loads asynchronously
+    // and has no width until it has) and the bar has run its own deferred calls. A step reads the bar only
+    // then, not after a wait that a loaded machine overruns.
+    function settled() {
+        return root.hosts().every(host => !host.loading) && !shownLater.running && !replacedLater.running;
+    }
 %STANDS_IN%
 %MOCKS%
     QtObject {
@@ -236,6 +242,8 @@ ShellRoot {
         property int step: 0
         property var results: ({})
         onTriggered: {
+            if (!root.settled())
+                return;
             const steps = [%STEPS%];
             steps[step](results);
             step++;
