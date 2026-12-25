@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador ya no ofrece el módulo retirado `about` (#469).** La carpeta `shell/modules/about`
+  sigue existiendo, así que el catálogo del instalador lo listaba como módulo opcional; si el usuario
+  lo marcaba, `swayshellctl enable` rechazaba la lista entera y no se activaba ninguno. Ahora el
+  catálogo descarta los módulos de `RETIRED_MODULES` (la misma lista que usan el manifiesto y la
+  configuración), de modo que no se puede marcar un módulo que no se puede activar. El filtro cubre
+  todos los módulos retirados (también `settings`), y `ESSENTIAL_MODULES` queda solo con
+  `workspaces`. Con una configuración heredada con `modules.about.enabled=true`, desmarcarlo en el
+  instalador hacía fallar `swayshellctl disable` y quedaban sin desactivar los demás módulos. Prueba
+  nueva: `build_catalog` no devuelve ningún identificador retirado.
+
 - **El tamaño del texto escala también los tamaños fijos de la barra (#461).** Con `textScale` a
   150 %, la altura y la letra de la barra crecían, pero con `bar.look: "swayshell"` los huecos y los
   iconos de los controles, el hueco y la marca de los espacios de trabajo y el relleno de la barra

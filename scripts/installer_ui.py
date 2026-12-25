@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
-    TEXT_SCALE_CHOICES, ConfigError, atomic_json, canonical_theme_name, configured_language, discover_themes, load_json,
-    load_theme_strict, xdg_dir,
+    RETIRED_MODULES, TEXT_SCALE_CHOICES, ConfigError, atomic_json, canonical_theme_name, configured_language,
+    discover_themes, load_json, load_theme_strict, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, t
 
@@ -31,7 +31,8 @@ QML = ROOT / "shell/installer/installer.qml"
 LOG_LIMIT = 1 << 20
 STEPS = ("assistant", "dependencies", "optional", "files", "service")
 # Modules the shell cannot be used without; they are not offered as optional.
-ESSENTIAL_MODULES = ("settings", "workspaces")
+# Retired modules (RETIRED_MODULES, e.g. settings) are filtered separately.
+ESSENTIAL_MODULES = ("workspaces",)
 DEMO_OPTIONAL = (
     "btop|btop|install.optional_btop",
     "mousepad|mousepad:Mousepad|install.optional_mousepad",
@@ -94,7 +95,8 @@ def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     modules = []
     for path in sorted((ROOT / "shell/modules").glob("*/module.json")):
         manifest = load_json(path)
-        if manifest["id"] not in ESSENTIAL_MODULES:
+        # A retired module keeps its folder but `swayshellctl enable` rejects it: it is never offered (#469).
+        if manifest["id"] not in ESSENTIAL_MODULES and manifest["id"] not in RETIRED_MODULES:
             modules.append({"id": manifest["id"], "nameKey": manifest["nameKey"],
                             "enabled": module_enabled(manifest, raw.get("modules"), bundled["modules"])})
     packages = []
