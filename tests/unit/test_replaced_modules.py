@@ -252,15 +252,16 @@ ShellRoot {
         property bool told: false
         // How many modules were loading at the last turn: each new number is one mark of progress, so that
         // the first step (start and load of the modules) is not cut off at a fixed time while it moves. The
-        // marks are named by the number (0 to the number of modules): at most one more than the hosts, so a
-        // case that hangs adds no more.
+        // marks are named by the step and the number (loading-STEP-N, N from 0 to the number of modules), so
+        // that a reload in a later step, with a number already seen in an earlier one, is progress too. A
+        // step adds at most one more than the hosts, and a case that hangs adds no more.
         property int loadingSeen: -1
         onTriggered: {
             const loading = root.hosts().filter(host => host.loading);
             if (loading.length !== loadingSeen) {
                 loadingSeen = loading.length;
                 Quickshell.execDetached(["/usr/bin/touch",
-                                         Quickshell.env("REPLACED_FIXTURE") + "/loading-" + loadingSeen]);
+                                         Quickshell.env("REPLACED_FIXTURE") + "/loading-" + step + "-" + loadingSeen]);
             }
             if (!root.settled()) {
                 if (!told && Date.now() - since > 5000) {
@@ -330,14 +331,17 @@ ShellRoot {
             try:
                 # The 20 s are without progress, not for the whole run: with other tests at the same time each
                 # step takes longer, and only a run that stops ends it (ceiling: 120 s). Progress is the start
-                # (step-begin), each new number of modules loading (loading-N, at most one more than the hosts)
-                # and each step met (step-N): the first step, the load of the modules, leaves marks too.
+                # (step-begin), each new number of modules loading (loading-STEP-N, so a reload in a later
+                # step counts) and each step met (step-N): the first step, the load of the modules, leaves marks too.
                 result = run_in_group([QS, "-p", str(root / "shell.qml"), "--no-color"], env=env, timeout=20,
                                       progress=lambda: len(list(Path(directory).glob("step-*")))
                                       + len(list(Path(directory).glob("loading-*"))))
             except subprocess.TimeoutExpired as error:
                 # The exception carries the output: REPLACED_WAITING says which step waited and what was missing.
-                self.fail(f"The probe was cut off without meeting a step:\n{error.stdout or ''}{error.stderr or ''}")
+                # Its lines are taken from the whole output, so they show even if it is long.
+                whole = f"{error.stdout or ''}{error.stderr or ''}"
+                waiting = "\n".join(line for line in whole.splitlines() if "REPLACED_WAITING" in line)
+                self.fail(f"The probe was cut off without meeting a step:\n{whole}\n{waiting}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         # The last three are what Qt and the bar say when a module does not load: the width then measured is

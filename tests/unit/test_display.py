@@ -953,14 +953,18 @@ ShellRoot {
                 return;
             console.info("DISPLAY_TOOLTIP " + tooltip);
             Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/step-" + (++marks)]);
+            // El texto avanza: el aviso cuenta desde este cambio y puede salir otra vez si se queda en el siguiente.
+            waiter.since = Date.now();
+            waiter.told = false;
         }
     }
 
     Timer {
+        id: waiter
         interval: 40
         repeat: true
         running: true
-        // Desde cuándo falta la última distribución (ms); solo sirve para dejar dicho, una vez, qué texto tenía.
+        // Desde el último cambio de texto (ms); solo sirve para dejar dicho, una vez, qué texto tenía.
         property double since: Date.now()
         property bool told: false
         onTriggered: {
@@ -1406,8 +1410,12 @@ class PanelRestoreTests(unittest.TestCase):
                 self.assertIn("DISPLAY_DONE", output)
                 failed = False
             except subprocess.TimeoutExpired as error:
-                # Las dos salidas: DISPLAY_WAITING dice qué paso esperaba y sale por la que use Quickshell.
-                self.fail(log.read_text() + error.stdout[-2500:] + error.stderr[-2500:])
+                # Las dos salidas: DISPLAY_WAITING dice qué paso esperaba y sale por la que use Quickshell. Sus
+                # líneas se sacan de toda la salida: con mucho texto detrás, la cola de 2500 caracteres no las trae.
+                whole = (error.stdout or "") + (error.stderr or "")
+                waiting = "\n".join(line for line in whole.splitlines() if "DISPLAY_WAITING" in line)
+                self.fail(log.read_text() + (error.stdout or "")[-2500:] + (error.stderr or "")[-2500:]
+                          + "\n" + waiting)
             finally:
                 self.settle(root, sway, failed)
             self.reads = len(reads.read_text().splitlines())
@@ -1420,28 +1428,20 @@ class PanelRestoreTests(unittest.TestCase):
             self.requests = sway.requests
             return [json.loads(line) for line in log.read_text().splitlines()], output
 
-    def test_a_step_that_is_never_met_ends_the_case_saying_which_one_waited(self):
-        # El caso no vence por tiempo en un paso: se corta al pasar 20 s sin avanzar (unos 20 s de prueba), y el
-        # fallo dice qué paso esperaba. Aquí «confirm» no se cumple nunca: no hay ningún cambio por confirmar.
+    def test_steps_that_are_never_met_end_the_case_saying_which_one_waited(self):
+        # El caso no vence por tiempo en un paso: se corta al pasar 20 s sin avanzar, y el fallo dice qué paso
+        # esperaba. «confirm» no se cumple nunca (no hay ningún cambio por confirmar), «modes:0» tampoco (la
+        # segunda pantalla anuncia modos) y «press» sin el control a la vista tampoco avanza. Se lanzan a la vez.
+        steps = ["confirm", "modes:0", "press:displayNoExiste/0"]
         start = time.monotonic()
-        with self.assertRaises(AssertionError) as caught:
-            self.run_panel([], ["idle", "confirm"])
+        done = self.at_once({step: partial(self.run_panel, [], ["idle", step]) for step in steps})
         elapsed = time.monotonic() - start
-        self.assertIn("DISPLAY_WAITING confirm", str(caught.exception))
-        # Se corta por no avanzar, no por agotar el techo del caso (120 s).
-        self.assertLess(elapsed, 60)
-
-    def test_modes_that_are_never_met_ends_the_case_saying_which_one_waited(self):
-        # «modes:0» no se cumple nunca (la segunda pantalla anuncia modos): también este paso avisa de que espera.
-        with self.assertRaises(AssertionError) as caught:
-            self.run_panel([], ["idle", "modes:0"])
-        self.assertIn("DISPLAY_WAITING modes:0", str(caught.exception))
-
-    def test_a_control_that_never_shows_ends_the_case_saying_which_one_waited(self):
-        # «press» sin el control a la vista tampoco avanza: el aviso dice qué paso espera.
-        with self.assertRaises(AssertionError) as caught:
-            self.run_panel([], ["idle", "press:displayNoExiste/0"])
-        self.assertIn("DISPLAY_WAITING press:displayNoExiste/0", str(caught.exception))
+        for step, result in done.items():
+            with self.subTest(step=step), self.assertRaises(AssertionError) as caught:
+                result()
+            self.assertIn("DISPLAY_WAITING " + step, str(caught.exception))
+        # Se cortan por no avanzar (20 s por tanda de casos a la vez), no por agotar el techo de cada caso (120 s).
+        self.assertLess(elapsed, 20 * -(-len(steps) // WORKERS) + 40)
 
     def test_reads_once_on_open_when_sway_announces_nothing(self):
         # La respuesta a la suscripción llega por el mismo socket, pero no es un evento.

@@ -16,9 +16,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cada lectura, escritura y entrada de brillo que anota, cada paso del guion, cada texto de ayuda
   que da el botón de la barra (`Display.Widget`, no el panel) y cada petición a Sway cuentan como
   avance, con un techo de 120 s para todo el caso), y un paso que no se cumple lo deja dicho
-  (`DISPLAY_WAITING`; los pasos `wait:N` esperan por diseño y no cuentan, y uno que se cumple en
-  esa vuelta no avisa) en lugar de vencer por tiempo (el aviso sale a los 5 s sin cumplirse el
-  paso, medidos con el reloj y no en vueltas del temporizador, que con carga se alargan); la
+  (`DISPLAY_WAITING`; los pasos `wait:N` esperan por diseño y no cuentan, uno que se cumple en
+  esa vuelta no avisa, y `press` y `focus` sin el control a la vista también avisan) en lugar
+  de vencer por tiempo (el aviso sale a los 5 s sin cumplirse el paso, medidos con el reloj y no
+  en vueltas del temporizador, que con carga se alargan); la
   espera de las restauraciones separadas sigue el mismo criterio, con un techo de 90 s en total
   (seis veces su plazo de 15 s). La prueba del botón de estado en una barra estrecha medía el
   ancho antes de que el módulo, que se carga de forma asíncrona, existiese (0 en lugar de 44 o
@@ -27,13 +28,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   si no se cumple dejan dicho (`REPLACED_WAITING`) el paso y lo que falta, sean los módulos que
   siguen cargando, las llamadas diferidas de la barra o ambos. Esas sondas tampoco tienen ya
   20 s fijos para todo el caso: solo se cortan si pasan 20 s sin avanzar (el arranque, cada
-  número nuevo de módulos cargando y cada paso cumplido dejan una marca de fichero, con un techo
-  de 120 s para todo el caso; así el primer paso, la carga de los módulos, tampoco tiene un plazo
+  número nuevo de módulos cargando en cada paso y cada paso cumplido dejan una marca de
+  fichero, con un techo de 120 s para todo el caso; así el primer paso, la carga de los módulos, tampoco tiene un plazo
   fijo, y uno colgado no genera marcas sin fin), y al cortarse el fallo incluye la salida de la
   sonda, con ese aviso. Tres pruebas nuevas lo comprueban: que cada fuente de avance del panel de
-  pantallas cambia su medida, y que un paso que nunca se cumple, en el panel y en las sondas de
-  módulos sustituidos, corta el caso a los 20 s sin avanzar (unos 20 s cada una) con el fallo
-  diciendo `DISPLAY_WAITING` o `REPLACED_WAITING`. Solo cambian las pruebas.
+  pantallas cambia su medida; que tres pasos que nunca se cumplen en el panel (`confirm`,
+  `modes:0` y `press` sobre un control que no llega a verse, lanzados a la vez) cortan el caso a
+  los 20 s sin avanzar, no en el techo de 120 s, con el fallo diciendo `DISPLAY_WAITING` y el
+  paso; y que un paso que nunca se cumple en las sondas de módulos sustituidos hace lo mismo con
+  `REPLACED_WAITING`. Solo cambian las pruebas.
 
 - **Sin avisos de ruff en `selinux.py` y `selinux_cli.py` (refs #447).** Se ordenan las importaciones
   (primero `import …` y luego `from … import …`, una por línea en la lista larga), se quitan los
