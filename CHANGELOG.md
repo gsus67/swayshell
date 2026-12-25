@@ -60,7 +60,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `lit`, que en la escena que llega por `modelData` de un `Repeater` es una secuencia de QML (no un Array de
   JS) y daba siempre falso: el botón salía desactivado aunque estuvieran todos los monitores. Ahora se
   comprueba que sea una lista y se copia. Si la lectura de las pantallas falló (`missing` y `lit` nulos) el
-  botón sigue desactivado, pero bajo la fila sale el aviso `display.scene_unknown_note` (es/en). Con pruebas
+  botón sigue desactivado, pero bajo la fila sale el aviso `display.scene_unknown_note` (es/en); el mismo
+  aviso sale si, con `missing` falso, ningún monitor de `lit` coincide con una pantalla conectada
+  (`sceneAnchor` indefinido), para que el botón desactivado nunca quede sin motivo. Con pruebas
   que dibujan la fila, en `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los

@@ -1314,7 +1314,12 @@ falla, se repone lo anterior. El panel (pestaña de uso diario) tiene una secci�
 «Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la
 actual con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s
 y vuelta atrás que el resto de cambios de disposición, y con el guardado de
-`outputs.conf` si se conserva) y borrarla. La pregunta de la cuenta atrás va por un monitor que la
+`outputs.conf` si se conserva) y borrarla. El botón de recuperar sale desactivado
+cuando falta un monitor de la escena (aviso `display.scene_missing_note` bajo la
+fila) y cuando no se pudo comprobar (aviso `display.scene_unknown_note`): la
+lectura de las pantallas falló o ninguno de los monitores que la escena deja
+encendidos coincide con una pantalla conectada, y entonces no hay por cuál
+preguntar. La pregunta de la cuenta atrás va por un monitor que la
 escena deja encendido, no por uno que apague. El campo del nombre no limita la longitud: el CLI
 cuenta los 40 caracteres (puntos de código tras NFC) y su error se muestra. Borrar pide confirmación («¿Borrar la escena…?»)
 y guardar con un nombre que ya existe pregunta antes de sustituirla: no lo decide la

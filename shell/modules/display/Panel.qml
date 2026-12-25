@@ -1827,11 +1827,14 @@ Item {
                     Accessible.name: text
                 }
 
-                // Sin saber si están (missing null: la lectura de las pantallas falló) no se puede recuperar.
+                // Sin saber si están (missing null: la lectura de las pantallas falló) o sin ninguna pantalla
+                // por la que preguntar (sceneAnchor indefinido) no se puede recuperar: el botón sale desactivado
+                // y aquí se dice por qué. Con missing true ya lo explica el aviso de arriba.
                 Text {
                     objectName: "displaySceneUnknownNote"
                     width: parent.width
-                    visible: scene.modelData.missing !== true && scene.modelData.missing !== false
+                    visible: scene.modelData.missing !== true
+                             && (scene.modelData.missing !== false || panel.sceneAnchor(scene.modelData) === undefined)
                     text: I18n.t("display.scene_unknown_note")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap

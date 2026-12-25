@@ -1,7 +1,6 @@
 """Escenas de pantallas: guardar, listar, recuperar y borrar la disposición con un nombre."""
 
 import copy
-import importlib
 import json
 import os
 import stat
@@ -16,6 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit import test_display as display_tests
 from tests.unit.test_display import CLI, DRIVER, OUTPUTS, QS, ROOT, FakeSway, run_main
 
 PANEL = ROOT / "shell/modules/display/Panel.qml"
@@ -856,6 +856,12 @@ class ScenePanelTests(unittest.TestCase):
         button = self.source[start:self.source.index("onClicked: panel.applyScene", start)]
         self.assertIn("scene.modelData.missing === false", button)
         self.assertIn("panel.sceneAnchor(scene.modelData) !== undefined", button)
+        # Y si queda desactivado sin que falte un monitor, el aviso de «no se pudo comprobar» sale siempre.
+        start = self.source.index('objectName: "displaySceneUnknownNote"')
+        note = self.source[start:self.source.index("text: I18n.t", start)]
+        self.assertIn("scene.modelData.missing !== true", note)
+        self.assertIn("scene.modelData.missing !== false", note)
+        self.assertIn("panel.sceneAnchor(scene.modelData) === undefined", note)
 
     def test_the_name_field_does_not_count_utf16_units_the_cli_judges_the_name(self):
         start = self.source.index('objectName: "displaySceneName"')
@@ -1083,7 +1089,8 @@ def scene_driver():
 class SceneRowDrawnTests(unittest.TestCase):
     """La fila de la escena, dibujada por el panel real: `scene` llega por modelData de un Repeater (#448)."""
 
-    _panel = importlib.import_module("tests.unit.test_display").PanelRestoreTests
+    # Las ayudas del panel, sin traer la clase de pruebas al ámbito del módulo (se ejecutaría dos veces).
+    _panel = display_tests.PanelRestoreTests
     run_panel = _panel.run_panel
     settle = _panel.settle
     logged = _panel.logged
@@ -1095,10 +1102,27 @@ class SceneRowDrawnTests(unittest.TestCase):
     def test_the_button_of_a_scene_with_all_its_monitors_can_be_pressed_and_recalls_it(self):
         scene = {"name": NAME, "missing": False, "lit": self.MONITORS}
         writes, output = self.run_panel(
-            [], ["idle", "scenes", "drawn:displayScene", "can:displayScene", "press:displayScene/0", "writes:1"],
+            [], ["idle", "scenes", "drawn:displayScene", "can:displayScene", "note:displaySceneUnknownNote",
+                 "press:displayScene/0", "writes:1"],
             driver=scene_driver(), extra={"scenes": [scene]})
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene true"])
+        # Con el botón activo no hay aviso de «no se pudo comprobar» (findAll solo devuelve lo visible).
+        self.assertEqual(self.logged(output, "DISPLAY_NOTE"), ["-"])
         self.assertEqual(writes[:1], [["scene-apply", NAME]])
+
+    def test_a_scene_whose_monitors_do_not_match_any_connected_one_stays_off_and_says_why(self):
+        # missing false, pero su monitor encendido no coincide con ninguna salida: sin por quién preguntar.
+        elsewhere = ({"name": "DP-9", "make": "", "model": "", "serial": ""},)
+        scene = {"name": NAME, "missing": False, "lit": elsewhere}
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displaySceneUnknownNote", "can:displayScene",
+                 "note:displaySceneUnknownNote", "note:displaySceneMissingNote", "wait:5"],
+            driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 2)
+        self.assertIn(notes[0], self.texts("display.scene_unknown_note"))
+        self.assertEqual(notes[1], "-")
 
     def test_a_scene_whose_monitors_are_unknown_stays_off_and_says_why(self):
         scene = {"name": NAME, "missing": None, "lit": None}
