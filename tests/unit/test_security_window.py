@@ -7807,6 +7807,8 @@ ShellRoot {
 
     FirewallService {
         id: svc
+        property var added: []
+        function addPort(port, protocol, permanent) { added.push(String(port).trim() + "/" + protocol); return true; }
         function run(args, privileged) { busy = true; return true; }
         function previewStart() {
             previewStarting = false;
@@ -7990,6 +7992,47 @@ ShellRoot {
             view.armConfirmation({kind: "remove", rule: {kind: "port", target: "22/tcp",
                 action: "allow", direction: "in"}});
             seen.push("rmText=" + view.confirmationText.endsWith(I18n.t("firewall.warn_remove_ssh")));
+            // A range of more than 1024 ports (#471) asks for the reinforced confirmation; 1024 or fewer do not.
+            for (const [name, port, proto] of [["wide", "1-65535", "tcp"], ["wideColon", "1:65535", "udp"],
+                    ["wideFrom2", "2-65535", "tcp"], ["wide1025", "1-1025", "tcp"],
+                    ["wideSpaces", " 100-5000 ", "udp"], ["limit", "1-1024", "tcp"],
+                    ["limitHigh", "64512-65535", "tcp"], ["mid", "8000-8100", "tcp"], ["one", "22", "tcp"]])
+                seen.push(name + "=" + risk({kind: "port", port: port, protocol: proto,
+                    label: port.trim() + "/" + proto}));
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "port", port: "1-65535", protocol: "tcp", label: "1-65535/tcp"});
+            seen.push("wideText=" + view.confirmationText.endsWith(
+                I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp", count: 65535})));
+            // The warning says how many ports the range opens, and the rule without the spaces typed around it.
+            view.cancelConfirmation();
+            view.armConfirmation({kind: "port", port: " 100-5000 ", protocol: "udp", label: " 100-5000 /udp"});
+            seen.push("wideSpacesText=" + view.confirmationText.endsWith(
+                I18n.t("firewall.warn_wide_port_range", {rule: "100-5000/udp", count: 4901})));
+            view.cancelConfirmation();
+        },
+        // The way the window arms a port: through submitPort, with the text as typed (spaces included).
+        () => {
+            view.portText = " 1-65535 ";
+            view.protocol = "tcp";
+            view.submitPort();
+            seen.push("submit=" + view.riskKey + "," + view.confirming + "," + ack().visible + ","
+                + view.canConfirmPending + "," + view.confirmationText.endsWith(
+                    I18n.t("firewall.warn_wide_port_range", {rule: "1-65535/tcp", count: 65535})));
+            // The action and the question carry the port without the spaces typed around it.
+            seen.push("submitTrim=" + view.pendingConfirmation.port + "," + view.pendingConfirmation.label + ","
+                + view.confirmationText.startsWith(I18n.t("firewall.confirm_open", {rule: "1-65535/tcp"})));
+        },
+        // Without the mark nothing runs, even if Confirm is asked for directly.
+        () => {
+            view.confirmPending();
+            seen.push("noMark=" + svc.added.length + "," + view.confirming);
+        },
+        // With the mark of this very action Confirm works and the range is added once.
+        () => {
+            view.acknowledgedRisk = view.riskKey;
+            seen.push("marked=" + view.riskAcknowledged + "," + view.canConfirmPending);
+            view.confirmPending();
+            seen.push("added=" + svc.added.join(";") + "," + view.confirming);
         },
         () => view.cancelConfirmation(),
         () => {}
@@ -8023,7 +8066,14 @@ ShellRoot {
      "rmBelow=,false,true | rmUdp=,false,true | rmNext=,false,true | "
      "rmRichService=remove:ssh,true,false | rmRichPort=remove:ssh,true,false | "
      "rmRichRange=remove:ssh,true,false | rmRichReject=,false,true | rmRichPrefix=,false,true | "
-     "rmRichUdp=,false,true | rmRichSource=,false,true | rmRichOther=,false,true | rmText=true")
+     "rmRichUdp=,false,true | rmRichSource=,false,true | rmRichOther=,false,true | rmText=true | "
+     "wide=port:wide:1-65535/tcp,true,false | wideColon=port:wide:1:65535/udp,true,false | "
+     "wideFrom2=port:wide:2-65535/tcp,true,false | wide1025=port:wide:1-1025/tcp,true,false | "
+     "wideSpaces=port:wide:100-5000/udp,true,false | limit=,false,true | limitHigh=,false,true | "
+     "mid=,false,true | one=,false,true | wideText=true | wideSpacesText=true | "
+     "submit=port:wide:1-65535/tcp,true,true,false,true | "
+     "submitTrim=1-65535,1-65535/tcp,true | noMark=0,true | marked=true,true | "
+     "added=1-65535/tcp,false")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el teclado del aviso")
     def test_the_acknowledgement_is_reached_and_ticked_with_the_keyboard_and_only_where_asked(self):
@@ -8213,6 +8263,7 @@ ShellRoot {
         for key in ("firewall.warn_open_policy", "firewall.warn_open_default_zone",
                     "firewall.warn_open_interface_state", "firewall.risk_acknowledge",
                     "firewall.warn_block_outgoing", "firewall.warn_remove_ssh",
+                    "firewall.warn_wide_port_range",
                     "firewall.warn_closed_zone", "firewall.warn_closed_interface",
                     "firewall.warn_open_active_zone", "firewall.warn_unknown_state_zone"):
             with self.subTest(key=key):
@@ -8225,9 +8276,11 @@ ShellRoot {
             for key in ("firewall.warn_open_policy", "firewall.warn_open_default_zone",
                         "firewall.warn_open_interface_state", "firewall.warn_block_outgoing",
                         "firewall.warn_remove_ssh", "firewall.warn_closed_zone",
-                        "firewall.warn_closed_interface"):
+                        "firewall.warn_closed_interface", "firewall.warn_wide_port_range"):
                 with self.subTest(language=language, key=key):
                     self.assertTrue(messages[key].startswith(word))
+            self.assertIn("{rule}", messages["firewall.warn_wide_port_range"])
+            self.assertIn("{count}", messages["firewall.warn_wide_port_range"])
             for key in ("firewall.warn_open_interface_state", "firewall.warn_closed_interface"):
                 self.assertIn("{name}", messages[key])
                 self.assertIn("{zone}", messages[key])
@@ -9440,7 +9493,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1389-1396"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1416-1423"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "215-219"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -9467,7 +9520,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # The ranges that used to be cited for the same code must not come back.
         for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060",
                       "FirewallView.qml:1241-1248", "FirewallView.qml:1245-1252",
-                      "FirewallView.qml:1261-1268", "FirewallView.qml:1297-1304"):
+                      "FirewallView.qml:1261-1268", "FirewallView.qml:1297-1304",
+                      "FirewallView.qml:1389-1396", "FirewallView.qml:1411-1418"):
             self.assertNotIn(stale, design)
 
     @staticmethod

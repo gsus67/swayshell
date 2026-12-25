@@ -195,10 +195,17 @@ ningún riesgo y sigue ofreciéndose.)
 
 Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no los que dejan
 de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona
-que lo cierra todo (`drop`, `block`, destino `DROP` o `REJECT`). Esa confirmación:
+que lo cierra todo (`drop`, `block`, destino `DROP` o `REJECT`). También la pide abrir un rango
+de más de 1024 puertos (`1-65535`, `1-1025`, `8000-9100`…): el aviso dice cuántos puertos abre
+y que cualquier servicio que escuche en ellos quedará accesible desde la red (#471); un puerto
+suelto o un rango de 1024 o menos no. El límite es `widePortRangeLimit` de
+`shell/core/FirewallView.qml`. Vale para `firewalld` y `ufw`, en ejecución y permanente; la orden
+admite un solo rango, pero nada impide abrir varios rangos pequeños en órdenes sucesivas (cada una
+se confirma). Esa confirmación:
 
 - añade a la pregunta un texto explícito que empieza por «PELIGRO» (`firewall.warn_block_outgoing`,
-  `firewall.warn_remove_ssh`, `firewall.warn_closed_zone` o `firewall.warn_closed_interface`);
+  `firewall.warn_remove_ssh`, `firewall.warn_wide_port_range`, `firewall.warn_closed_zone` o
+  `firewall.warn_closed_interface`);
 - muestra una casilla «Entiendo el riesgo y quiero continuar» (`firewall.risk_acknowledge`).
   Mientras no se marque, `Confirmar` no hace nada. La marca vale solo para esa acción
   concreta: cambiar la
