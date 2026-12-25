@@ -443,7 +443,9 @@ class SceneTests(unittest.TestCase):
 
     def test_names_are_validated_and_never_paths(self):
         for name in ("", " ", "../x", "a/b", "a\\b", "-x", ".hidden", "..", "x" * 41, " lead", "trail ", "a\nb",
-                     "a\x00b", "a;b", "$(x)", "é\u202e", "a_b", "_x", "x_"):
+                     "a\x00b", "a;b", "$(x)", "é\u202e", "a_b", "_x", "x_",
+                     # Numéricos que no son letra ni dígito decimal (categorías No y Nl), solos o dentro.
+                     "½", "①", "Ⅻ", "²", "a½", "x²", "1①", "Ⅻ a", "a Ⅻ"):
             for action in ("scene-save", "scene-apply", "scene-delete"):
                 with self.subTest(name=name, action=action):
                     sway = FakeSway()
@@ -467,6 +469,24 @@ class SceneTests(unittest.TestCase):
         for name in ("\u0301a", "\u094d", " \u0301a", "a \u0301", "a.\u0301", "a-\u0301", "a(\u0301", "a_\u0301",
                      "a\u0301_", hindi + "_", "\u0915" + "\u094d\u0915" * 20, "\u0915" * 40 + "\u094d",
                      "a\u0301 ", "a\u200b", "a\u0301/", "a\u0301\u202e", "a\u0301\n"):
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+
+    def test_names_accept_zero_width_joiners_only_between_two_base_characters(self):
+        persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"  # می‌خواهم: ZWNJ entre dos letras
+        conjunct = "\u0915\u094d\u200d\u0937"  # क्‍ष: virama (marca) + ZWJ + letra
+        for name in (persian, persian + " 2", "a\u200cb", "a\u200db", "1\u200c2", conjunct,
+                     "x " + conjunct, "\u0915\u094d\u200c\u0937", "e\u0301\u200cb", "a" * 38 + "\u200cb"):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+                self.save(name)
+                self.assertIn(unicodedata.normalize("NFC", name), self.stored())
+        for name in ("\u200ca", "\u200da", "a\u200c", "a\u200d", "a\u200c\u200d", "a\u200c\u200cb", "a\u200d\u200db",
+                     "a\u200c\u200db", "a \u200cb", "a\u200c b", "a-\u200db", "a.\u200cb", "(\u200cb", "a\u200c\u0301b",
+                     "\u0915\u094d\u200d", "\u0915\u094d\u200d\u094d\u0937", "a\u200c_b", "a\u200c½", "a\u200c\u2060b",
+                     "a" * 39 + "\u200c", "\u200c" * 3, "a\u200cb\u200c", "a\u200c\u200bb"):
             with self.subTest(rejected=name):
                 with self.assertRaises(CLI.DisplayError):
                     CLI.validate_scene_name(name)

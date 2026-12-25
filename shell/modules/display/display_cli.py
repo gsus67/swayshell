@@ -113,8 +113,10 @@ UNSUPPORTED_VCP = re.compile(r"Unsupported feature code", re.ASCII)
 NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 # El nombre de una escena es texto del usuario: sin barras ni nada que se lea como ruta u opción.
 # Una letra o un dígito de cualquier idioma (nunca «_»), y los signos y el espacio que se admiten entre ellos.
-# Las marcas combinantes (la tilde suelta, la vocal de «हिन्दी») no son \w: las acepta scene_name_ok().
-SCENE_BASE = re.compile(r"[^\W_]")
+# Base de un nombre: solo letras (categorías Unicode L*) y dígitos decimales (Nd); los demás numéricos
+# («½», «①», «Ⅻ», «²») no lo son. Las marcas combinantes (la tilde suelta, la vocal de «हिन्दी») y los
+# unidores de ancho cero (U+200C, U+200D) los acepta scene_name_ok() solo en su sitio.
+SCENE_JOINERS = "\u200c\u200d"
 SCENE_SEPARATORS = " .()+-"
 SCENE_NAME_MAX = 40
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
@@ -1281,19 +1283,30 @@ def save(executor, entries=None):
     return {"ok": True, "warnings": warnings} if warnings else {"ok": True}
 
 
+def scene_base_ok(character):
+    category = unicodedata.category(character)
+    return category.startswith("L") or category == "Nd"
+
+
 def scene_name_ok(name):
     """De 1 a 40 caracteres: empieza por letra o dígito y sigue con letras, dígitos, espacios y `. ( ) + -`.
 
-    Una marca combinante (categoría Unicode M) solo va detrás de una letra, un dígito u otra marca de
-    esa misma letra; nunca al principio ni detrás de un espacio o un signo. Sin «_», barras ni controles.
+    Letra es la categoría Unicode L* y dígito la Nd (no «½», «①» ni «²»). Una marca combinante (categoría M)
+    solo va detrás de una letra, un dígito u otra marca de esa misma letra; nunca al principio ni detrás
+    de un espacio o un signo. U+200C y U+200D (nombres persas, ligaduras índicas como «क्‍ष») solo van
+    entre una letra o dígito (con sus marcas) y otra letra o dígito: nunca al principio, al final ni
+    dobles. Sin «_», barras ni controles.
     """
     if not 1 <= len(name) <= SCENE_NAME_MAX:
         return False
     anchored = False
     for index, character in enumerate(name):
-        if SCENE_BASE.fullmatch(character):
+        if scene_base_ok(character):
             anchored = True
         elif unicodedata.category(character).startswith("M") and anchored:
+            continue
+        elif (character in SCENE_JOINERS and anchored and name[index - 1] not in SCENE_JOINERS
+              and index + 1 < len(name) and scene_base_ok(name[index + 1])):
             continue
         elif index > 0 and character in SCENE_SEPARATORS:
             anchored = False

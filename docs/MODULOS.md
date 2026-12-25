@@ -1279,10 +1279,12 @@ escenas) escriben un archivo.
 de todas las pantallas. Cada monitor se identifica por marca, modelo y serie, y por
 el nombre del conector solo si la serie no sirve (como en `outputs.conf`), de modo
 que la escena sigue valiendo si el monitor cambia de puerto. El nombre tiene de 1 a
-40 caracteres, empieza por letra o dígito y solo admite letras, dígitos, espacios y
-`. ( ) + -`, más las marcas combinantes (categoría Unicode M) que van detrás de una
-letra o un dígito («हिन्दी»; nunca al principio ni tras un espacio o un signo): nunca
-es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
+40 caracteres, empieza por letra o dígito y solo admite letras (categorías Unicode L),
+dígitos decimales (Nd, no «½», «①» ni «²»), espacios y `. ( ) + -`, más las marcas
+combinantes (categoría M) que van detrás de una letra o un dígito («हिन्दी»; nunca al
+principio ni tras un espacio o un signo) y los unidores de ancho cero U+200C y U+200D
+solo entre dos letras o dígitos (con sus marcas: «می‌خواهم», «क्‍ष»), nunca al principio, al
+final ni dobles: nunca es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
 modo que «Café» escrito con la «é» compuesta (é) o con la tilde combinante (e + ◌́) es la misma escena (un archivo con
 un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
 (JSON mal formado, claves repetidas, valores fuera de rango, una pantalla sin `active`
