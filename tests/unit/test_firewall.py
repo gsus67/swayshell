@@ -3593,6 +3593,7 @@ ShellRoot {
                 confirmView.advancedOpen = true;
                 const rulesCardFollowsAdvanced = rulesHeading.visible;
                 confirmView.advancedOpen = false;
+                const showingCardAsksNothing = mockSvc.privilegedLoads === 0;
                 const loadsBefore = mockSvc.privilegedLoads;
                 loadRules.clicked();
                 const loadRulesAsksPrivileged = mockSvc.privilegedLoads === loadsBefore + 1;
@@ -3618,7 +3619,7 @@ ShellRoot {
                 mockSvc.rules = savedRules;
                 loadRulesBehaviour = loadRulesHiddenWithoutAuth && loadRulesBesideBoxes && loadRulesShowsHint
                     && loadRulesOutsideRulesCard && rulesCardClosedWithoutRows && rulesCardShowsPolicyRows
-                    && rulesCardFollowsAdvanced && loadRulesAsksPrivileged && loadRulesOnEveryTab
+                    && rulesCardFollowsAdvanced && showingCardAsksNothing && loadRulesAsksPrivileged && loadRulesOnEveryTab
                     && loadRulesNeedsPermission && loadRulesBlockedWhileConfirming && loadRulesGoneWhenLoaded
                     && rulesCardClosedWhenLoaded;
             }
@@ -3641,10 +3642,12 @@ ShellRoot {
             confirmView.currentTab = 2;
             const connectionText = root.findBy(confirmView, item => item.text && item.text.includes("127.0.0.1:22"));
             const connectionIsPlain = connectionText && connectionText.textFormat === Text.PlainText;
+            const callsBeforeLogs = mockSvc.calls.length;
             confirmView.currentTab = 3;
             const logText = root.findBy(confirmView, item => item.text && item.text.includes("invalid.example"));
             const logIsPlain = logText && logText.textFormat === Text.PlainText;
-            const activityRequested = mockSvc.calls.some(call => call[0] === "refreshActivity" && call[1] === 3);
+            const activityRequested = mockSvc.calls.slice(callsBeforeLogs)
+                .some(call => call[0] === "refreshActivity" && call[1] === 3);
             switchSvc.applyResponse({ok: true, logs: [], logsMessageKey: "firewall.logs_denied"});
             const staleLogsCleared = switchSvc.logs.length === 0 && switchSvc.logsMessageKey === "firewall.logs_denied";
 
