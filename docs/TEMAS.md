@@ -228,8 +228,9 @@ como máximo), y el texto de la barra sigue a esa altura, así que no se corta.
 `bar.height` en `config.json` no cambia: solo cambia la altura con la que se
 dibuja la barra, y por eso elegir un tamaño en Ajustes no cierra el panel. El
 cambio se aplica al instante, sin reiniciar, en todos los temas, y «Por defecto»
-(`100`) lo restaura. También crece el texto de las terminales flotantes temáticas (el
-administrador de tareas y la información del sistema, entre otras): usan
+(`100`) lo restaura. También crece el texto de las terminales flotantes
+temáticas (el administrador de tareas y la información del sistema, entre
+otras): usan
 `Theme.bodyFontSize` como `pixelsize` de `foot`, de 13 a 20 píxeles. El
 porcentaje de batería de la barra de Eleven y Crystal sigue a la altura de la
 barra, que sí crece.

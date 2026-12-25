@@ -40,8 +40,10 @@ ShellRoot {
     // it always did.
     readonly property int textScale: [100, 115, 130, 150].includes(catalog.textScale) ? catalog.textScale : 100
     // The window never grows past the smallest screen, and never shrinks under its size at 100 %.
-    readonly property int smallestWidth: Quickshell.screens.reduce((least, screen) => Math.min(least, screen.width), 1 << 30)
-    readonly property int smallestHeight: Quickshell.screens.reduce((least, screen) => Math.min(least, screen.height), 1 << 30)
+    readonly property int smallestWidth: Quickshell.screens.reduce(
+        (least, screen) => Math.min(least, screen.width), 1 << 30)
+    readonly property int smallestHeight: Quickshell.screens.reduce(
+        (least, screen) => Math.min(least, screen.height), 1 << 30)
 
     // A size in pixels at 100 %, grown with the text.
     function sz(size) {
@@ -262,7 +264,7 @@ ShellRoot {
                 border.color: toggle.ink
                 Rectangle {
                     x: toggle.checked ? root.sz(18) : root.sz(2)
-                    y: root.sz(2)
+                    y: (track.height - height) / 2
                     width: root.sz(14)
                     height: root.sz(14)
                     radius: root.sz(7)
@@ -561,6 +563,7 @@ ShellRoot {
                     spacing: 10
 
                     Rectangle {
+                        id: progressTrack
                         width: parent.width
                         height: 10
                         radius: 5
@@ -588,7 +591,7 @@ ShellRoot {
                                     running: root.phase === "install"
                                     loops: Animation.Infinite
                                     from: -root.sz(40)
-                                    to: bar.width
+                                    to: progressTrack.width
                                     duration: 1600
                                 }
                             }
