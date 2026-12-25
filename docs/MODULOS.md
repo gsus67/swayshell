@@ -413,23 +413,21 @@ CLI fallan hasta que borres la clave `dock` de `config.json`.
 
 ## Panel de Ajustes
 
-El módulo `settings` viene activado y abre el panel desde el engranaje de la
-barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
-`swayshellctl enable settings`.
+`settings` ya no es un módulo de la barra (está retirado y no se puede
+activar): Ajustes es una página del menú de inicio. Se abre desde **Inicio →
+Sistema → Ajustes**, desde **Ajustes** en el menú del sistema de CrystalShell o
+buscando «ajustes», «tamaño del texto», «apagar pantalla» o «recargar Sway» en
+el buscador de Inicio. La página se crea al abrirla, no al arrancar el shell.
+Tiene dos pestañas:
 
-- **Módulos** muestra el estado configurado de cada módulo, incluidos los
-  desactivados. Si falta un paquete requerido o hay un error de configuración,
-  la fila muestra el motivo aunque el interruptor esté activo.
 - **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
   que no se apague nunca, y el tamaño del texto de la interfaz (100 %, 115 %,
-  130 % o 150 %; véase `docs/TEMAS.md`, «Tamaño del texto»).
-- **Zona horaria** permite buscar en la lista de `timedatectl list-timezones`.
-  La confirmación y la autenticación se hacen en el mismo terminal flotante
-  que usa Actualizar → Zona horaria en el menú de inicio.
+  130 % o 150 %; véase `docs/TEMAS.md`, «Tamaño del texto»). Elegir un tamaño
+  no cierra el panel.
 - **Sway** tiene el botón **Recargar configuración de Sway**. Antes de recargar
   comprueba con `sway --validate` los archivos que leería la recarga, como se
   explica en
-  [Acerca de y atajos](#acerca-de-y-atajos-opcional-about). Si hay errores no
+  [Acerca de y atajos](#acerca-de-y-atajos). Si hay errores no
   recarga y muestra las líneas que Sway rechaza (como máximo 20). Si Sway no
   puede arrancar para comprobarlos, recarga sin validar y lo avisa. La recarga
   solo se hace al pulsar el botón: cambiar un archivo no recarga nada. Cerrar el
@@ -439,11 +437,16 @@ barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
   y las notificaciones están activas. Reiniciar el shell sí corta una recarga en
   curso, y puede no saberse si Sway llegó a recargar; también borra el resultado.
 
-**Aplicar** guarda los cambios pendientes de Módulos. **Inicio → Módulos**
-usa el mismo servicio. La lectura usa `swayshellctl list --settings` y el
-guardado ejecuta `swayshellctl apply` con las opciones `--enable` y `--disable`
-en una unidad transitoria de systemd del usuario. La CLI valida la configuración,
-conserva los demás ajustes y publica el nuevo estado de la barra.
+La lista de módulos y la zona horaria no se repiten aquí porque Inicio ya las
+tiene: **Inicio → Módulos** muestra el estado configurado de cada módulo,
+incluidos los desactivados (si falta un paquete requerido o hay un error de
+configuración, la fila muestra el motivo aunque el interruptor esté activo), y
+**Inicio → Actualizar → Zona horaria** busca en la lista de
+`timedatectl list-timezones` y hace la confirmación y la autenticación en un
+terminal flotante. **Inicio → Módulos** lee con `swayshellctl list --settings`
+y guarda ejecutando `swayshellctl apply` con las opciones `--enable` y
+`--disable` en una unidad transitoria de systemd del usuario. La CLI valida la
+configuración, conserva los demás ajustes y publica el nuevo estado de la barra.
 
 Los ajustes de paleta, acento, estilo y transparencia están en
 [Inicio → Apariencia](STARTMENU.md#apariencia).
@@ -656,7 +659,7 @@ esté activado. La [disposición Crystal](TEMAS.md#disposición-crystal) lo
 enciende, o se activa con `bin/swayshellctl enable systemmenu`. Contiene:
 
 - **Acerca de este equipo**: la información del equipo, dentro del mismo panel;
-- **Ajustes**: abre Inicio en su página **Sistema** (se oculta si `startmenu`
+- **Ajustes**: abre Inicio en su página **Ajustes** (se oculta si `startmenu`
   está apagado);
 - **Administrador de tareas**: abre el monitor del sistema, como en Inicio;
 - las acciones de sesión y energía del módulo `power`, con las mismas
@@ -1560,10 +1563,11 @@ guardados vuelven a verse en la barra sin borrar la lista. Los que no tienen
 posición explícita quedan antes del cheurón, que cierra su sección seguido solo
 de los ajustes rápidos.
 
-### Acerca de y atajos (opcional, `about`)
+### Acerca de y atajos
 
-Actívalo con `swayshellctl enable about`. Se abre desde su icono o desde
-**Información** en el menú de inicio.
+`about` ya no es un módulo de la barra (está retirado y no se puede activar).
+Su panel se abre desde **Inicio → Sistema → Atajos** y desde **Acerca de este
+equipo** en el menú del sistema de CrystalShell.
 
 - **Información del sistema** muestra sistema operativo, kernel, host, tiempo
   encendido, CPU, GPU, memoria, disco raíz, resolución, intérprete de comandos,

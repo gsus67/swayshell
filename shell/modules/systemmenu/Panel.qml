@@ -32,7 +32,7 @@ FocusScope {
                 embedded: true, view: "system"
             });
         } else if (id === "settings")
-            services.openStartPage("system", screen?.name ?? "");
+            services.openStartPage("settings", screen?.name ?? "");
         else
             services.openTaskManager();
     }
