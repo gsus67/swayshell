@@ -4017,6 +4017,28 @@ class AlertListTests(unittest.TestCase):
         # The booleans are read once for all of them.
         self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
 
+    def test_the_alerts_come_newest_first_with_their_own_suggestions_and_a_renumbered_id(self):
+        # sealert lists them oldest first; each one has its own boolean, so that a suggestion that
+        # stayed with the wrong alert after the sort would show.
+        def dated(name, boolean, seen):
+            text = alert_output(f"# setsebool -P {boolean} 1").replace("httpd", name)
+            return text + f"Last Seen                     {seen}\n\n"
+
+        output = (dated("old", "abrt_anon_write", "2026-01-01 00:00:00 CET")
+                  + dated("new", "virt_use_usb", "2026-12-21 08:15:00 CET")
+                  + dated("mid", "ssh_sysadm_login", "2026-06-01 12:00:00 CEST"))
+        result, run = self.listed(output)
+        self.assertEqual((result["ok"], result["total"], result["truncated"]), (True, 3, False))
+        self.assertEqual([alert["id"] for alert in result["alerts"]], [0, 1, 2])
+        self.assertEqual([alert["source"] for alert in result["alerts"]],
+                         ["/usr/sbin/new", "/usr/sbin/mid", "/usr/sbin/old"])
+        self.assertEqual([alert["lastSeen"][:10] for alert in result["alerts"]],
+                         ["2026-12-21", "2026-06-01", "2026-01-01"])
+        self.assertEqual([alert["suggestions"][0]["fields"]["name"] for alert in result["alerts"]],
+                         ["virt_use_usb", "ssh_sysadm_login", "abrt_anon_write"])
+        self.assertEqual([alert["suggestions"][0]["kind"] for alert in result["alerts"]], ["safe"] * 3)
+        self.assertEqual(run.calls, [[SEALERT, "-l", "*"], [GETSEBOOL, "-a"]])
+
 
 class AlertFixTests(unittest.TestCase):
     def fix(self, function, suggestion, label_rule="false", run=None, **options):
