@@ -9040,7 +9040,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1261-1268"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1297-1304"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "208-212"):("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -9066,7 +9066,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
                 self.assertIn(needle, text, where)
         # The ranges that used to be cited for the same code must not come back.
         for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060",
-                      "FirewallView.qml:1241-1248", "FirewallView.qml:1245-1252"):
+                      "FirewallView.qml:1241-1248", "FirewallView.qml:1245-1252",
+                      "FirewallView.qml:1261-1268"):
             self.assertNotIn(stale, design)
 
     @staticmethod

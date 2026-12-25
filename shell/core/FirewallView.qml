@@ -915,6 +915,42 @@ Item {
             }
         }
 
+        // Prompt to authorize listing rules when rootless read cannot access them (e.g. UFW).
+        // It sits under the Incoming/Outgoing boxes that ask for it, so it is seen without scrolling.
+        Card {
+            objectName: "firewallAuthPrompt"
+            width: parent.width
+            visible: Boolean(view.firewall && view.firewall.available && view.firewall.needsAuth)
+            implicitHeight: authColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: authColumn
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
+                spacing: Theme.menuRowSpacing
+
+                Text {
+                    width: parent.width
+                    text: I18n.t("firewall.rules_auth_hint")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                IconButton {
+                    objectName: "firewallLoadRules"
+                    icon: Icons.glyph("locked")
+                    label: I18n.t("firewall.load_rules")
+                    visible: Boolean(view.firewall && view.firewall.canMutate)
+                    interactive: view.readyToMutate
+                    highlighted: interactive
+                    color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                    onClicked: if (interactive) view.firewall.refreshPrivileged()
+                }
+            }
+        }
+
         Flow {
             objectName: "firewallTabs"
             width: parent.width
@@ -1511,10 +1547,13 @@ Item {
             }
         }
 
-        // Open rules / services / ports list card.
+        // Open rules / services / ports list card. With the rules unreadable (needsAuth) it opens
+        // by itself only when there are rows to show (the policy rows UFW still returns); the
+        // "Load rules" prompt lives in its own card above the tabs.
         Card {
             width: parent.width
-            visible: view.currentTab === 0 && Boolean(view.firewall && view.firewall.available && (view.advancedOpen || view.firewall.needsAuth))
+            visible: view.currentTab === 0 && Boolean(view.firewall && view.firewall.available
+                && (view.advancedOpen || (view.firewall.needsAuth && rulesColumn.shownRules.length > 0)))
             implicitHeight: rulesColumn.implicitHeight + 2 * Theme.spacing
 
             Column {
@@ -1550,34 +1589,6 @@ Item {
                         color: Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.labelFontSize
-                    }
-                }
-
-                // Prompt to authorize listing rules when rootless read cannot access them (e.g. UFW).
-                Column {
-                    width: parent.width
-                    visible: Boolean(view.firewall && view.firewall.needsAuth)
-                    spacing: Theme.menuRowSpacing
-
-                    Text {
-                        width: parent.width
-                        text: I18n.t("firewall.rules_auth_hint")
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WordWrap
-                        color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.labelFontSize
-                    }
-
-                    IconButton {
-                        objectName: "firewallLoadRules"
-                        icon: Icons.glyph("locked")
-                        label: I18n.t("firewall.load_rules")
-                        visible: Boolean(view.firewall && view.firewall.canMutate)
-                        interactive: view.readyToMutate
-                        highlighted: interactive
-                        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                        onClicked: if (interactive) view.firewall.refreshPrivileged()
                     }
                 }
 
