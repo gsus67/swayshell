@@ -3755,8 +3755,28 @@ ShellRoot {
             const permissiveHolds = permissiveFreeBefore && permissiveWasArmed && permissiveDropped
                 && permissiveNoArm && permissiveFreeAfter && windowWasArmed && terminalFree && windowDropped
                 && windowNoArm && readBlocksTerminal && windowFreeAfter;
+            // Without an engine, the card of the missing package and the page wait for the same prompt: the
+            // person reads the reason once (the card's button still waits).
+            function waitNotices(item) {
+                let count = item.visible && item.text === I18n.t("security.authorization_wait") ? 1 : 0;
+                for (let i = 0; i < (item.children || []).length; i++) count += waitNotices(item.children[i]);
+                return count;
+            }
+            mockSvc.backend = "none";
+            mockSvc.canOpenTerminal = true;
+            const noticeIdle = waitNotices(confirmView) === 0;
+            confirmView.windowWorking = true;
+            const noticeWindow = waitNotices(confirmView) === 1 && confirmView.terminalBlocked;
+            confirmView.windowWorking = false;
+            confirmView.permissiveBusy = true;
+            const noticeRead = waitNotices(confirmView) === 1 && confirmView.terminalBlocked;
+            confirmView.permissiveBusy = false;
+            const noticeAfter = waitNotices(confirmView) === 0;
+            mockSvc.canOpenTerminal = false;
+            mockSvc.backend = "ufw";
+            const waitNoticeOnce = noticeIdle && noticeWindow && noticeRead && noticeAfter;
             const checks = [
-                permissiveHolds, authRequired, checking, readUnavailable, loadedPolicies,
+                permissiveHolds, waitNoticeOnce, authRequired, checking, readUnavailable, loadedPolicies,
                 unknownPermanentDefaultsRuntime, saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
                 permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,

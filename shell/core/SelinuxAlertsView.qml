@@ -531,6 +531,7 @@ Item {
 
         // The buttons below wait while another service of the window holds an authorization prompt.
         AuthorizationNotice {
+            id: pageNotice
             width: parent.width
             waiting: view.permissiveBusy || view.windowWorking
         }
@@ -690,6 +691,7 @@ Item {
             canOpenTerminal: Boolean(view.installTerminal) && !view.installTerminal.running
             // The terminal asks for the administrator password: it waits for every other prompt of the window.
             terminalBlocked: view.busy
+            pageNoticeShown: pageNotice.visible
             onOpenTerminalRequested: if (!view.busy) view.installTerminal.open(view.selinux.alertsInstallHint)
         }
 

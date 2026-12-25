@@ -4095,16 +4095,19 @@ ShellRoot {
         // The terminal asks for the sudo password: it waits while another service of the window holds an
         // authorization prompt or the read of the permissive domains does (one prompt at a time).
         const openButton = named(card, "missingPackageOpenTerminal");
+        // The person sees the reason once: the page notice and the card's would say the same thing twice.
+        const notices = () => findAll(view, i => i.visible && i.text === I18n.t("security.authorization_wait"), []).length;
+        const noticeIdle = notices() === 0;
         view.windowWorking = true;
-        const waitsForWindow = !openButton.interactive && card.terminalBlocked;
+        const waitsForWindow = !openButton.interactive && card.terminalBlocked && notices() === 1;
         openButton.clicked();
         view.windowWorking = false;
         view.permissiveBusy = true;
-        const waitsForRead = !openButton.interactive && card.terminalBlocked;
+        const waitsForRead = !openButton.interactive && card.terminalBlocked && notices() === 1;
         openButton.clicked();
         view.permissiveBusy = false;
-        check("missing_terminal_waits", waitsForWindow && waitsForRead && openButton.interactive
-            && same(installer.asked, ["%(install)s"]));
+        check("missing_terminal_waits", waitsForWindow && waitsForRead && openButton.interactive && noticeIdle
+            && notices() === 0 && same(installer.asked, ["%(install)s"]));
         sel.applyAlertsParsed({ok: false, messageKey: "selinux.read_failed"});
         check("error", !shown(view, "selinuxAlertsMissing") && shown(view, "selinuxAlertsRead")
             && named(view, "selinuxAlertsMessage").text === I18n.t("selinux.read_failed"));
@@ -4711,7 +4714,7 @@ ShellRoot {
         check("pv_cleared", !listing.permissivePreviewReady && listing.permissivePreviewSteps.length === 0);
 
         // The button, the previewed command and its confirmation; the read then waits for its answer.
-        startedAt = Date.now();
+        readBeganMs = Date.now();
         check("pc_started", startRead(closing, closingView));
         check("pt_started", startRead(timing, timingView));
         check("pd_started", startRead(dropping, droppingView));
@@ -4829,7 +4832,7 @@ ShellRoot {
     // What needs the real processes to start, to be stopped and to end (the helper sleeps).
     property int stage: 1
     property int ticks: 0
-    property double startedAt: 0
+    property double readBeganMs: 0
 
     function advance() {
         if (stage === 1 && closing.permissiveRunning && !closing.permissiveStarting
@@ -4885,7 +4888,7 @@ ShellRoot {
         } else if (stage === 2 && !closing.permissiveRunning) {
             // The helper slept 0.8 s and then answered with a list: it ended by itself (a kill would have
             // ended it at once), and its answer was not taken.
-            check("pc_ended_by_itself", Date.now() - startedAt >= 700);
+            check("pc_ended_by_itself", Date.now() - readBeganMs >= 700);
             check("pc_button_active", !closingView.permissiveRunning
                 && named(closingView, "selinuxPermissiveLoad").interactive && !closing.permissiveDiscarded);
             check("pc_old_end_ignored", forgotten(closing, closingView));
@@ -4903,7 +4906,7 @@ ShellRoot {
         } else if (stage === 5 && !dropping.permissiveRunning) {
             // A dropped read whose helper hangs is killed at the time limit (not before), and says nothing:
             // no error for a read nobody waits for. The service is free again.
-            check("pd_killed_at_the_limit", Date.now() - startedAt >= 500);
+            check("pd_killed_at_the_limit", Date.now() - readBeganMs >= 500);
             check("pd_silent", forgotten(dropping, droppingView) && !dropping.permissiveDiscarded
                 && !dropping.permissiveStarting && named(droppingView, "selinuxPermissiveLoad").interactive);
             stage = 9;
@@ -8907,7 +8910,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1259-1266"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1261-1268"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "208-212"):("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -9022,8 +9025,13 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.assertIn(binding, source, name)
             self.assertNotRegex(source, r"(?i)\bsudo\b", name)
         card = self.read("shell/core/MissingPackageCard.qml")
-        self.assertIn("waiting: card.canOpenTerminal && card.terminalBlocked", card)
+        self.assertIn("waiting: card.canOpenTerminal && card.terminalBlocked && !card.pageNoticeShown", card)
         self.assertNotRegex(card, r"(?i)\bsudo\b")
+        # With the page notice on screen the card does not repeat it: one reason, not two (#150).
+        for name in ("FirewallView.qml", "SelinuxAlertsView.qml"):
+            source = self.read("shell/core/" + name)
+            self.assertIn("id: pageNotice", source, name)
+            self.assertEqual(source.count("pageNoticeShown: pageNotice.visible"), 1, name)
 
     def test_documentation_tables_are_not_split(self):
         # A paragraph in the middle of a table leaves the rows after it as plain text.

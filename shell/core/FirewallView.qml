@@ -592,6 +592,7 @@ Item {
 
         // The changes below wait while another service of the window holds an authorization prompt.
         AuthorizationNotice {
+            id: pageNotice
             width: parent.width
             waiting: view.permissiveBusy || view.windowWorking
         }
@@ -878,6 +879,7 @@ Item {
             command: view.firewall ? view.firewall.installHint : ""
             canOpenTerminal: Boolean(view.firewall && view.firewall.canOpenTerminal)
             terminalBlocked: view.terminalBlocked
+            pageNoticeShown: pageNotice.visible
             onOpenTerminalRequested: if (!view.terminalBlocked) view.firewall.openTerminal()
         }
 

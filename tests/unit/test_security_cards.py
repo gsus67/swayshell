@@ -174,6 +174,15 @@ ShellRoot {
                 terminalBlocked: true
             }
             MissingPackageCard {
+                id: missingPageNotice
+                width: parent.width
+                title: "Missing"
+                command: "dnf install firewalld"
+                canOpenTerminal: true
+                terminalBlocked: true
+                pageNoticeShown: true
+            }
+            MissingPackageCard {
                 id: missingPlain
                 width: parent.width
                 title: "Missing"
@@ -298,7 +307,10 @@ ShellRoot {
             && waiting[0].text !== "security.authorization_wait"
             && visibleNamed(missingCard, "missingPackageWaiting").length === 0
             && visibleNamed(missingPlain, "missingPackageWaiting").length === 0
-            && named(missingBlocked, "missingPackageOpenTerminal").interactive === false;
+            && named(missingBlocked, "missingPackageOpenTerminal").interactive === false
+            // The page already shows the same notice: the card does not repeat it, but its button still waits.
+            && visibleNamed(missingPageNotice, "missingPackageWaiting").length === 0
+            && named(missingPageNotice, "missingPackageOpenTerminal").interactive === false;
         const terminalBtn = named(missingCard, "missingPackageOpenTerminal");
         if (terminalBtn) terminalBtn.clicked();
         const terminalOk = root.terminals === 1;
