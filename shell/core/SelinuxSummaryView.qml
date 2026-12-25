@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.ui
 
 // SELinux summary: mode, policy and configured mode. The only change it offers is the return to
@@ -571,14 +572,29 @@ Item {
                     Accessible.name: text
                 }
 
-                Repeater {
+                // Up to 1024 domains can come back: only the rows in view exist, and the list has its own
+                // maximum height and scrolls, so every domain stays reachable. The height follows the content
+                // but never drops below one row while there is something to show (a list of height 0 creates
+                // no row, so its content would stay 0 high), and the rows kept ready cover the whole maximum
+                // height: a short list shows all its rows complete, even those that wrap onto two lines.
+                ListView {
+                    id: domainList
+                    objectName: "selinuxPermissiveDomains"
+                    readonly property int maxListHeight: Theme.menuRowHeight * 8
+                    width: parent.width
+                    height: count > 0 ? Math.min(Math.max(contentHeight, Theme.menuRowHeight), maxListHeight) : 0
+                    cacheBuffer: maxListHeight * 2
+                    visible: view.hasPermissive
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
                     model: view.hasPermissive ? view.permissiveDomains : []
+                    ScrollBar.vertical: ThemedScrollBar { id: domainScroll }
 
-                    Text {
+                    delegate: Text {
                         id: domainText
                         required property var modelData
                         objectName: "selinuxPermissiveDomain"
-                        width: permissiveColumn.width
+                        width: domainList.width - domainScroll.gutterWidth
                         text: I18n.t("selinux.permissive_domain", {
                             name: domainText.modelData.name,
                             kind: I18n.t("selinux.permissive_kind_" + domainText.modelData.kind)

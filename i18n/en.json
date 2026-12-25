@@ -2240,7 +2240,7 @@
   "selinux.enforcing_confirm_restart": "This lasts only until the next restart: the boot configuration is still permissive, so the computer will return to that mode when it starts.",
   "selinux.enforcing_confirm_disabled": "This lasts only until the next restart: the boot configuration says “disabled”, so the computer will start with SELinux turned off.",
   "selinux.enforcing_applying": "Returning to enforcing mode…",
-  "selinux.permissive_read_failed": "Could not read the permissive domains. The read may have taken too long, the response may have been too large, the output may not have been understood or, if authorization was requested, it may not have been granted.",
+  "selinux.permissive_read_failed": "Could not read the permissive domains. The output may not have been understood or, if authorization was requested, it may not have been granted.",
   "selinux.permissive_title": "Permissive domains",
   "selinux.permissive_note": "A permissive domain only logs policy violations and blocks nothing, even while SELinux is in enforcing mode. Reading the list needs authorization, which the system asks for on every check; nothing is changed.",
   "selinux.permissive_load": "Check permissive domains (authorization)",

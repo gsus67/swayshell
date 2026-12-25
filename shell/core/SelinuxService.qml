@@ -931,13 +931,13 @@ Scope {
         permissiveForgotten();
     }
 
-    // A read changes nothing, so no change is in doubt: a time limit, an output that was too large or
-    // any other failure of the helper (for instance `selinux.read_failed`) is the failure of this
-    // read, not "uncertain result, it may have been applied" and not another text. Only the two
-    // causes the user can act on keep their own text: the helper does not run as root and there is
-    // no way to ask for authorization. The list and the preview of its command both show this key.
+    // A read changes nothing, so no change is in doubt: any other failure of the helper (for instance
+    // `selinux.read_failed`) is the failure of this read, not another text. Four causes keep their own
+    // text: the helper does not run as root, there is no way to ask for authorization, the read took
+    // too long or its output was too large. The list and the preview of its command both show this key.
     function permissiveReadFailureKey(key: string): string {
         return key === "selinux.root_unsupported" || key === "selinux.privilege_unavailable"
+            || key === "selinux.timeout" || key === "selinux.output_too_large"
             ? key : "selinux.permissive_read_failed";
     }
 

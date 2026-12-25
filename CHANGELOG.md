@@ -16,7 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   arrancar ni de forma periódica). Si hay alguno, avisa y los lista, con su origen («incluido en
   la política» o «personalizado»); si no se puede leer, muestra un aviso que empieza por «No se
   pudieron leer los dominios permisivos.» (texto neutro: la vista previa también lo usa y no pide
-  autorización) y nunca «Ningún dominio es permisivo.». Las órdenes SELinux con autorización
+  autorización) y nunca «Ningún dominio es permisivo.»; un plazo vencido o una salida demasiado
+  grande conservan su propio texto. La lista se desplaza en un cuadro de altura propia, así que
+  hasta 1024 dominios no crean una fila cada uno. Las órdenes SELinux con autorización
   vacían también `LANGUAGE` (gettext lo lee antes que `LC_ALL` y pkexec lo conserva): las
   cabeceras de `semanage` ya no salen traducidas. Solo lee: no añade ni quita ninguno. Cuando
   otro servicio de la ventana tiene una autorización abierta, cada página y la tarjeta del

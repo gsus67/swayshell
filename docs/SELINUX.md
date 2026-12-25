@@ -923,15 +923,15 @@ interfaz no añade ni quita nunca un dominio permisivo.
 - Una lectura que falla, que se interrumpe o cuya salida no se entiende es
   `selinux.permissive_read_failed` y nunca se muestra como «ninguno»; solo una lista vacía y
   correcta dice que no hay dominios permisivos. El puente puede responder `selinux.timeout`,
-  `selinux.output_too_large` o `selinux.read_failed`, pero la interfaz (`failPermissive`) los
-  muestra como `selinux.permissive_read_failed`: es una lectura, no hay ningún cambio en duda, así
-  que no sale el «resultado incierto, pudo aplicarse» de `selinux.timeout` ni otro texto. Solo
-  conservan su texto `selinux.root_unsupported` y `selinux.privilege_unavailable`; cualquier otra
-  clave se traduce. Lo mismo vale para la vista previa de la orden (`failPermissivePreview`, también
-  cuando vence su plazo de 30 s): las dos usan la misma traducción (`permissiveReadFailureKey`).
-  El texto de `selinux.permissive_read_failed` es neutro, porque la vista previa de la orden también
-  lo usa y no pide autorización: nombra plazo vencido, respuesta demasiado grande o salida no
-  entendida, y la autorización no concedida solo «si se pedía».
+  `selinux.output_too_large` o `selinux.read_failed`. La interfaz (`failPermissive`) deja pasar tal
+  cual `selinux.root_unsupported`, `selinux.privilege_unavailable`, `selinux.timeout` y
+  `selinux.output_too_large`, que son causas que la persona puede reconocer y atender; cualquier
+  otra clave (por ejemplo `selinux.read_failed`) se muestra como `selinux.permissive_read_failed`.
+  Lo mismo vale para la vista previa de la orden (`failPermissivePreview`, también cuando vence su
+  plazo de 30 s): las dos usan la misma traducción (`permissiveReadFailureKey`). El texto de
+  `selinux.permissive_read_failed` recoge solo las causas que quedan, y es neutro porque la vista
+  previa de la orden también lo usa y no pide autorización: salida no entendida y autorización no
+  concedida, esta última solo «si se pedía».
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata
   la lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado
@@ -939,6 +939,15 @@ interfaz no añade ni quita nunca un dominio permisivo.
   la orden más la parada de su unidad; a los 105 s, el plazo de la interfaz, esta lo corta
   sin avisar). El aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
   proceso no detiene, y si se soltara antes la ventana reabierta podría abrir un segundo aviso.
+- Si la ventana se cierra mientras `pkexec` espera la autorización, la unidad no se detiene al
+  cerrarla: termina solo al cumplirse su propio límite. Mientras el puente siga vivo (cerrar la
+  ventana no lo mata), su plazo de 75 s corta la orden y pide la parada de la unidad. Si lo que
+  desaparece es el propio puente (se cierra el shell, o la interfaz lo corta a los 105 s), nadie
+  pide la parada: queda solo `RuntimeMaxSec` (75 s + 5 s = 80 s, `privileged_unit.unit_flags`), porque
+  `wrap_privileged` lanza el cliente `systemd-run` con su entorno propio, sin `die_with_parent`
+  (`lib/swayshell/selinux.py`, `run_argv`), y sobrevive a la muerte de su padre. Hasta entonces
+  `pkexec` sigue esperando y, si la autorización se concede en ese intervalo, la orden de solo
+  lectura se ejecuta y su salida se descarta.
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de
   confirmación abierta) al cerrar la ventana, al pulsar Actualizar, al volver a Enforcing y
   cada vez que el resumen se vuelve a leer (`open selinux` con la ventana ya abierta o al elegir

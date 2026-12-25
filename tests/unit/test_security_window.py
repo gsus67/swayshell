@@ -4506,8 +4506,17 @@ ShellRoot {
         service.permissivePreviewLoading = true;
         service.completePermissivePreview(code === undefined ? 0 : code, 0, text);
     }
+    // The rows that exist now. A ListView creates its delegates at its next layout, not when the model
+    // changes, and the ones it drops are destroyed later, so they could still be found: the layout is
+    // forced (twice: the first one changes the height of the list, which asks for the second) and only
+    // the live rows are counted, the ones that are still children of the content of a visible list.
     function rows(view) {
-        return findAll(view, i => i.objectName === "selinuxPermissiveDomain" && i.parent !== null, []);
+        const list = named(view, "selinuxPermissiveDomains");
+        if (list === null || !list.visible || list.count === 0) return [];
+        list.forceLayout();
+        list.forceLayout();
+        return findAll(list, i => i.objectName === "selinuxPermissiveDomain" && i.parent === list.contentItem
+            && i.visible, []);
     }
     function statusText(view) { return named(view, "selinuxPermissiveStatus").text; }
     // A read that failed: an error with its own text and no list, and never "none".
@@ -4594,6 +4603,18 @@ ShellRoot {
             && same(rows(listingView).map(r => r.text).sort(), expected)
             && shown(listingView, "selinuxPermissiveCommand")
             && named(listingView, "selinuxPermissiveCommand").text === cmd);
+        // The most the helper may answer does not create one row each: the list has its own maximum
+        // height and scrolls, and the last domain is still reachable.
+        const big = many.slice(0, %(max_domains)d);
+        answer(listing, listAnswer(big, cmd));
+        const bigList = named(listingView, "selinuxPermissiveDomains");
+        check("pd_big_list", listing.permissiveStatus === "ok" && bigList !== null && bigList.clip
+            && bigList.count === big.length && rows(listingView).length < big.length
+            && bigList.contentHeight > bigList.height);
+        bigList.positionViewAtEnd();
+        const lastText = I18n.t("selinux.permissive_domain",
+            {name: big[big.length - 1].name, kind: I18n.t("selinux.permissive_kind_" + big[big.length - 1].kind)});
+        check("pd_big_list_end", rows(listingView).some(r => r.text === lastText));
         // Only a good and empty answer says that none is permissive.
         answer(listing, listAnswer([], cmd));
         check("pd_none", listing.permissiveStatus === "ok" && listing.permissiveDomains.length === 0
@@ -4636,17 +4657,17 @@ ShellRoot {
             answer(listing, text, code, exitStatus);
             check(name, shownBefore && failedRead(listing, listingView, "selinux.permissive_read_failed"));
         }
-        // Only the two causes the user can act on keep their own text.
-        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable"]) {
+        // Only the causes the user can act on keep their own text: not root, no way to ask for
+        // authorization, a time limit and a too large output.
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable",
+                           "selinux.timeout", "selinux.output_too_large"]) {
             answer(listing, JSON.stringify({ok: false, messageKey: key}));
             check("pd_failed_key_" + key, failedRead(listing, listingView, key));
             listing.failPermissive(key);
             check("pd_fail_direct_kept_" + key, failedRead(listing, listingView, key));
         }
-        // A read changes nothing: a time limit, a too large output or any other failure of the helper
-        // is the failure of the read, never "uncertain result, it may have been applied" nor another text.
-        for (const key of ["selinux.timeout", "selinux.output_too_large", "selinux.read_failed",
-                           "selinux.apply_failed", "selinux.interrupted"]) {
+        // Any other failure of the helper is the failure of the read, never another text.
+        for (const key of ["selinux.read_failed", "selinux.apply_failed", "selinux.interrupted"]) {
             answer(listing, JSON.stringify({ok: false, messageKey: key}));
             check("pd_read_key_" + key, failedRead(listing, listingView, "selinux.permissive_read_failed")
                 && statusText(listingView) !== I18n.t(key));
@@ -4690,17 +4711,16 @@ ShellRoot {
             previewAnswer(listing, text, code);
             check(name, failedPreview(listing, "selinux.permissive_read_failed"));
         }
-        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable"]) {
+        for (const key of ["selinux.root_unsupported", "selinux.privilege_unavailable",
+                           "selinux.timeout", "selinux.output_too_large"]) {
             previewAnswer(listing, JSON.stringify({ok: false, messageKey: key}));
             check("pv_failed_key_" + key, failedPreview(listing, key));
             listing.failPermissivePreview(key);
             check("pv_fail_direct_kept_" + key, failedPreview(listing, key));
         }
-        // The preview of a read changes nothing either: a time limit, a too large output or any other
-        // failure of the helper is the failure of the read, never "uncertain result, it may have been
-        // applied" nor another text.
-        for (const key of ["selinux.timeout", "selinux.output_too_large", "selinux.read_failed",
-                           "selinux.apply_failed", "selinux.interrupted"]) {
+        // The preview of a read changes nothing either: any other failure of the helper is the failure
+        // of the read, never another text.
+        for (const key of ["selinux.read_failed", "selinux.apply_failed", "selinux.interrupted"]) {
             previewAnswer(listing, JSON.stringify({ok: false, messageKey: key}));
             check("pv_read_key_" + key, failedPreview(listing, "selinux.permissive_read_failed"));
             listing.failPermissivePreview(key);
@@ -4897,11 +4917,11 @@ ShellRoot {
             stage = 3;
         } else if (stage === 3 && timing.permissiveStatus === "error") {
             // The time limit ends the read: an error with its own text, never an empty list.
-            check("pt_timeout", failedRead(timing, timingView, "selinux.permissive_read_failed")
+            check("pt_timeout", failedRead(timing, timingView, "selinux.timeout")
                 && !timing.permissiveStarting);
             stage = 4;
         } else if (stage === 4 && !timing.permissiveRunning) {
-            check("pt_stays_error", failedRead(timing, timingView, "selinux.permissive_read_failed"));
+            check("pt_stays_error", failedRead(timing, timingView, "selinux.timeout"));
             stage = 5;
         } else if (stage === 5 && !dropping.permissiveRunning) {
             // A dropped read whose helper hangs is killed at the time limit (not before), and says nothing:

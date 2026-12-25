@@ -2240,7 +2240,7 @@
   "selinux.enforcing_confirm_restart": "Solo dura hasta reiniciar: la configuración de arranque sigue en «permissive», así que el equipo volverá a ese modo al encenderse.",
   "selinux.enforcing_confirm_disabled": "Solo dura hasta reiniciar: la configuración de arranque dice «disabled», así que el equipo arrancará con SELinux desactivado.",
   "selinux.enforcing_applying": "Volviendo al modo «enforcing»…",
-  "selinux.permissive_read_failed": "No se pudieron leer los dominios permisivos. Puede que la lectura tardara demasiado, que la respuesta fuera demasiado grande, que no se entendiera la salida o, si se pedía autorización, que no se concediera.",
+  "selinux.permissive_read_failed": "No se pudieron leer los dominios permisivos. Puede que no se entendiera la salida o, si se pedía autorización, que no se concediera.",
   "selinux.permissive_title": "Dominios permisivos",
   "selinux.permissive_note": "Un dominio permisivo solo registra las infracciones de la política y no bloquea nada, aunque SELinux esté en modo «enforcing». Leer la lista necesita autorización, que el sistema pide en cada comprobación; no se cambia nada.",
   "selinux.permissive_load": "Comprobar dominios permisivos (autorización)",
