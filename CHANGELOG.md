@@ -56,6 +56,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   nombre se valida solo en el CLI (40 puntos de código tras NFC, sin límite de unidades UTF-16 en el
   campo); y cada pantalla del archivo exige `active` booleano. Con pruebas en
   `tests/unit/test_display_scenes.py`.
+- **El botón de recuperar una escena ya se puede pulsar (#448).** `sceneAnchor` usaba `Array.isArray` sobre
+  `lit`, que en la escena que llega por `modelData` de un `Repeater` es una secuencia de QML (no un Array de
+  JS) y daba siempre falso: el botón salía desactivado aunque estuvieran todos los monitores. Ahora se
+  comprueba que sea una lista y se copia. Si la lectura de las pantallas falló (`missing` y `lit` nulos) el
+  botón sigue desactivado, pero bajo la fila sale el aviso `display.scene_unknown_note` (es/en). Con pruebas
+  que dibujan la fila, en `tests/unit/test_display_scenes.py`.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

@@ -387,10 +387,14 @@ Item {
     // Un monitor que la escena deja encendido (el que la lista da por su conector de ahora y su marca,
     // modelo y serie), mejor si ya lo está: la pregunta de la cuenta atrás va por él y no por uno que
     // la escena apague. Sin la lista de los que deja encendidos (lectura fallida) no se sabe cuál.
+    // `lit` puede ser null y, en la escena de un Repeater (modelData), una secuencia de QML: no es un
+    // Array de JS (Array.isArray da false), por eso se comprueba que sea una lista y se copia.
     function sceneAnchor(scene: var): var {
-        if (!Array.isArray(scene.lit))
+        const lit = scene.lit;
+        if (lit === null || lit === undefined || typeof lit.length !== "number" || typeof lit === "string")
             return undefined;
-        const kept = outputs.filter(output => scene.lit.some(saved => sameMonitor(output, saved)));
+        const saved = Array.from(lit);
+        const kept = outputs.filter(output => saved.some(entry => sameMonitor(output, entry)));
         return kept.find(output => output.active) ?? kept[0];
     }
 
@@ -1813,6 +1817,21 @@ Item {
                     width: parent.width
                     visible: scene.modelData.missing === true
                     text: I18n.t("display.scene_missing_note")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                // Sin saber si están (missing null: la lectura de las pantallas falló) no se puede recuperar.
+                Text {
+                    objectName: "displaySceneUnknownNote"
+                    width: parent.width
+                    visible: scene.modelData.missing !== true && scene.modelData.missing !== false
+                    text: I18n.t("display.scene_unknown_note")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.muted

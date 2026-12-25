@@ -493,6 +493,11 @@ if args[:1] == ["brightness-set"]:
     print(json.dumps({"ok": False, "error": failure} if failure else {"ok": True, "percent": int(args[3])}))
     sys.exit(1 if failure else 0)
 
+# Las escenas guardadas del caso («scenes»): leerlas no consume el guion ni consta como escritura.
+if args == ["scenes"]:
+    print(json.dumps({"ok": True, "scenes": json.loads((fixture / "state.json").read_text()).get("scenes", [])}))
+    sys.exit(0)
+
 with (fixture / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((fixture / "state.json").read_text())

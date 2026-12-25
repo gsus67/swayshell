@@ -1,6 +1,7 @@
 """Escenas de pantallas: guardar, listar, recuperar y borrar la disposición con un nombre."""
 
 import copy
+import importlib
 import json
 import os
 import stat
@@ -15,7 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.test_display import CLI, OUTPUTS, ROOT, FakeSway, run_main
+from tests.unit.test_display import CLI, DRIVER, OUTPUTS, QS, ROOT, FakeSway, run_main
 
 PANEL = ROOT / "shell/modules/display/Panel.qml"
 SCRIPT = ROOT / "shell/modules/display/display_cli.py"
@@ -842,8 +843,10 @@ class ScenePanelTests(unittest.TestCase):
         # El primer monitor encendido podría ser uno que la escena apaga: se elige entre los que deja
         # encendidos (`lit` de la lista), mejor uno que ya lo esté.
         body = self.function("sceneAnchor")
-        self.assertIn("Array.isArray(scene.lit)", body)
-        self.assertIn("scene.lit.some(saved => sameMonitor(output, saved))", body)
+        # `lit` llega por modelData de un Repeater como secuencia de QML: Array.isArray daría falso.
+        self.assertNotIn("Array.isArray", body)
+        self.assertIn("Array.from(lit)", body)
+        self.assertIn("saved.some(entry => sameMonitor(output, entry))", body)
         self.assertIn("kept.find(output => output.active) ?? kept[0]", body)
         apply = self.function("applyScene")
         self.assertIn("identity(kept)", apply)
@@ -1048,7 +1051,7 @@ class ScenePanelTests(unittest.TestCase):
     def test_texts_exist_in_both_languages(self):
         keys = {"display.scenes", "display.scenes_empty", "display.scene_name", "display.scene_save",
                 "display.scene_apply", "display.scene_delete", "display.scene_delete_named",
-                "display.scene_missing_note", "display.scene_delete_confirm", "display.scene_replace_confirm",
+                "display.scene_missing_note", "display.scene_unknown_note", "display.scene_delete_confirm", "display.scene_replace_confirm",
                 "display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_exists",
                 "display.error_scene_unknown", "display.error_scenes_file", "display.error_scenes_limit",
                 "display.error_scenes_read"}
@@ -1058,6 +1061,61 @@ class ScenePanelTests(unittest.TestCase):
         for key in ("display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_unknown",
                     "display.error_scene_exists", "display.error_scenes_file", "display.error_scenes_limit"):
             self.assertIn(f'"{key}"', (ROOT / "shell/modules/display/display_cli.py").read_text())
+
+
+def scene_driver():
+    """El guion del panel con tres verbos más: `scenes` despliega la sección, `drawn:nombre` espera a que se
+    vea un control y `note:nombre` anota su texto."""
+    waiting = '            if (verb === "wait" &&'
+    chain = '            else if (verb === "retry")'
+    if DRIVER.count(waiting) != 1 or DRIVER.count(chain) != 1:
+        raise AssertionError("El guion del panel ya no tiene dónde añadir los verbos de las escenas")
+    return DRIVER.replace(
+        waiting, '            if (verb === "drawn" && findAll(panel, value).length === 0) return;\n' + waiting
+    ).replace(
+        chain, '            else if (verb === "scenes") panel.toggleScenes();\n'
+               '            else if (verb === "note")\n'
+               '                console.info("DISPLAY_NOTE " + (findAll(panel, value)[0]?.text ?? "-"));\n' + chain)
+
+
+@unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
+class SceneRowDrawnTests(unittest.TestCase):
+    """La fila de la escena, dibujada por el panel real: `scene` llega por modelData de un Repeater (#448)."""
+
+    _panel = importlib.import_module("tests.unit.test_display").PanelRestoreTests
+    run_panel = _panel.run_panel
+    settle = _panel.settle
+    logged = _panel.logged
+    texts = staticmethod(_panel.texts)
+    del _panel
+
+    MONITORS = tuple({"name": name, "make": "", "model": "", "serial": ""} for name in ("eDP-1", "HDMI-A-1"))
+
+    def test_the_button_of_a_scene_with_all_its_monitors_can_be_pressed_and_recalls_it(self):
+        scene = {"name": NAME, "missing": False, "lit": self.MONITORS}
+        writes, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScene", "can:displayScene", "press:displayScene/0", "writes:1"],
+            driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene true"])
+        self.assertEqual(writes[:1], [["scene-apply", NAME]])
+
+    def test_a_scene_whose_monitors_are_unknown_stays_off_and_says_why(self):
+        scene = {"name": NAME, "missing": None, "lit": None}
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displaySceneUnknownNote", "can:displayScene",
+                 "note:displaySceneUnknownNote", "wait:5"],
+            driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        self.assertIn(self.logged(output, "DISPLAY_NOTE")[0], self.texts("display.scene_unknown_note"))
+
+    def test_a_scene_with_a_monitor_missing_stays_off_and_has_its_own_note_only(self):
+        scene = {"name": NAME, "missing": True, "lit": self.MONITORS}
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScene", "can:displayScene", "note:displaySceneUnknownNote",
+                 "wait:5"],
+            driver=scene_driver(), extra={"scenes": [scene]})
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
+        self.assertEqual(self.logged(output, "DISPLAY_NOTE"), ["-"])
 
 
 if __name__ == "__main__":
