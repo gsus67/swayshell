@@ -1050,8 +1050,11 @@ de `selinux.py` (`validate_boolean`, `validate_relabel`, `validate_file_context`
 - `parse_sealert_output(text)` → `{ok, status, messageKey, alerts, total, truncated}`.
   Entrada que no es `str` (`selinux.alert.input_invalid`), de más de 1 MiB
   (`input_too_large`) o sin ninguna cabecera reconocible (`output_unrecognized`) da
-  `ok: false`. Texto vacío da `ok: true` y cero avisos. Máximo 200 avisos, 16 bloques de
-  complemento y 20 sugerencias por aviso. `truncated: true` indica que falta algo:
+  `ok: false`. Texto vacío da `ok: true` y cero avisos. Los avisos salen del más reciente al
+  más antiguo por `lastSeen` (su inicio `AAAA-MM-DD HH:MM:SS`; el nombre de la zona se ignora, un aviso
+  sin fecha legible va al final y con fechas iguales se conserva el orden de `sealert`); pasados 200 se
+  descartan los más antiguos, y `id` es el índice en esa respuesta ya ordenada. Máximo 200 avisos, 16
+  bloques de complemento y 20 sugerencias por aviso. `truncated: true` indica que falta algo:
   `more_alerts` (hay más avisos, o una cabecera que no se ha podido leer) o
   `more_suggestions` (sugerencias o bloques de más, o una orden o línea continuada
   demasiado larga). `parse_sealert_output(text, cut=True)` es para una salida que se leyó

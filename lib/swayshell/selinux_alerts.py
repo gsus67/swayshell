@@ -660,6 +660,16 @@ class _Alert:
         return fields
 
 
+_SEEN_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})", re.ASCII)
+
+
+def _seen_key(seen):
+    """The sort key of a `Last Seen` text: its `YYYY-MM-DD HH:MM:SS` start as numbers (the zone
+    name after it is ignored), or `()` (older than any date) when there is none."""
+    match = _SEEN_DATE.match(seen) if isinstance(seen, str) else None
+    return tuple(map(int, match.groups())) if match else ()
+
+
 def _failure(message_key):
     return {"ok": False, "status": "error", "messageKey": message_key, "alerts": [], "total": 0,
             "truncated": False}
@@ -678,8 +688,10 @@ def parse_sealert_output(text, cut=False):
     `selinux.alert.input_invalid` or `selinux.alert.input_too_large`); a non-empty output without
     any readable `SELinux is preventing …` line is `selinux.alert.output_unrecognized`; an empty one
     is no alerts. Lines end only at LF: the caller decodes the output without translating the CR.
-    Every such line closes the alert before it, also when it cannot be read. At most 200 alerts are
-    read and at most 20 suggestions per alert; `truncated` says that something is missing, with
+    Every such line closes the alert before it, also when it cannot be read. The alerts come newest
+    first by `lastSeen` (its `YYYY-MM-DD HH:MM:SS` start; the zone name is ignored; an alert without
+    a readable date goes last; equal dates keep the order of `sealert`), and past 200 the oldest are
+    dropped. At most 20 suggestions per alert are read; `truncated` says that something is missing, with
     `selinux.alert.more_alerts` (alerts) or `selinux.alert.more_suggestions` (suggestions or
     plugins of an alert, or a command or continued line that is too long).
 
@@ -712,9 +724,6 @@ def parse_sealert_output(text, cut=False):
             if header is None:
                 unread = True
                 continue
-            if len(alerts) >= MAX_ALERTS:
-                unread = True
-                break
             current = _Alert(len(alerts), header)
             alerts.append(current)
         elif current is not None:
@@ -730,7 +739,17 @@ def parse_sealert_output(text, cut=False):
             return _failure(INPUT_TOO_LARGE)
     if not alerts and content:
         return _failure(OUTPUT_UNRECOGNIZED)
-    built = [alert.finish() for alert in alerts]
+    # Newest first, so the trim below drops the oldest; the stable sort keeps the order of sealert
+    # between equal or unreadable dates, and `id` is the index in this answer.
+    built = sorted(((alert.finish(), alert) for alert in alerts),
+                   key=lambda pair: _seen_key(pair[0]["lastSeen"]), reverse=True)
+    if len(built) > MAX_ALERTS:
+        unread = True
+        built = built[:MAX_ALERTS]
+    alerts = [alert for _, alert in built]
+    built = [fields for fields, _ in built]
+    for index, fields in enumerate(built):
+        fields["id"] = index
     omitted = any(alert.omitted for alert in alerts)
     message_key = MORE_ALERTS if unread else MORE_SUGGESTIONS if omitted else ""
     return {"ok": True, "status": "ok", "messageKey": message_key, "alerts": built, "total": len(built),

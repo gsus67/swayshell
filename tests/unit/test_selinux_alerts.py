@@ -78,7 +78,7 @@ Host Name                     fedora
 Platform                      Linux fedora 6.11.4-301.fc41.x86_64
 Alert Count                   4
 First Seen                    2026-12-20 10:00:00 CET
-Last Seen                     2026-12-20 10:05:00 CET
+Last Seen                     2026-12-22 10:05:00 CET
 Local ID                      8e1a6c0e-4a43-4b7e-9d3f-0a5b1c2d3e4f
 
 Raw Audit Messages
@@ -499,7 +499,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(first, {
             "id": 0, "source": "/usr/sbin/httpd", "permission": "write", "class": "directory",
             "target": "/var/www/cache", "count": 4, "firstSeen": "2026-12-20 10:00:00 CET",
-            "lastSeen": "2026-12-20 10:05:00 CET", "plugin": "catchall_labels", "confidence": 83.8,
+            "lastSeen": "2026-12-22 10:05:00 CET", "plugin": "catchall_labels", "confidence": 83.8,
             "suggestions": ["# semanage fcontext -a -t FILE_TYPE '/var/www/cache'", "restorecon -v '/var/www/cache'",
                             "# ausearch -c 'httpd' --raw | audit2allow -M my-httpd", "# semodule -X 300 -i my-httpd.pp"],
             "advice": "If you want to allow httpd to have write access on the cache directory "
@@ -608,6 +608,32 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([alert["id"] for alert in over["alerts"]], list(range(200)))
         many = sa.parse_sealert_output(one * 5000)
         self.assertEqual((many["total"], many["truncated"]), (200, True))
+
+    def test_alerts_are_newest_first_and_the_oldest_are_trimmed(self):
+        def alert(name, seen):
+            line = f"Last Seen                     {seen}\n" if seen else ""
+            return (f"SELinux is preventing /usr/bin/{name} from read access on the file /srv/a.\n\n"
+                    f"Additional Information:\n{line}\n")
+
+        text = (alert("old", "2026-12-20 10:05:00 CET") + alert("none", None)
+                + alert("new", "2026-12-21 08:15:00 CET") + alert("mid", "2026-12-20 18:00:00 CET"))
+        result = sa.parse_sealert_output(text)
+        self.assertEqual([item["source"] for item in result["alerts"]],
+                         ["/usr/bin/new", "/usr/bin/mid", "/usr/bin/old", "/usr/bin/none"])
+        self.assertEqual([item["id"] for item in result["alerts"]], [0, 1, 2, 3])
+        self.assertFalse(result["truncated"])
+        # Past the limit the newest are kept, wherever sealert listed them.
+        old = alert("old", "2026-01-01 00:00:00 CET") * sa.MAX_ALERTS
+        newest = alert("new", "2026-12-21 08:15:00 CET")
+        over = sa.parse_sealert_output(old + newest)
+        self.assertEqual((over["total"], over["truncated"], over["messageKey"]), (200, True, sa.MORE_ALERTS))
+        self.assertEqual(over["alerts"][0]["source"], "/usr/bin/new")
+        self.assertEqual([item["id"] for item in over["alerts"]], list(range(200)))
+        self.assertEqual(sum(item["source"] == "/usr/bin/old" for item in over["alerts"]), 199)
+        # Without dates the order of sealert is kept.
+        plain = "".join(alert(f"n{index}", None) for index in range(sa.MAX_ALERTS + 1))
+        kept = sa.parse_sealert_output(plain)["alerts"]
+        self.assertEqual((kept[0]["source"], kept[-1]["source"]), ("/usr/bin/n0", "/usr/bin/n199"))
 
     def test_input_that_is_not_text_or_is_too_large(self):
         class Text(str):

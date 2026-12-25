@@ -784,7 +784,8 @@ lectura, con el motivo en «Ver detalles técnicos»):
    marcadores como `PORT_TYPE` o listas `a,b` se rechazan porque no están en la
    lista cerrada ni cumplen la gramática de puerto.
 8. **Límites**: como máximo 20 sugerencias por aviso y 200 avisos por consulta;
-   el resto se ignora y se indica «hay más avisos» sin ejecutarlos.
+   los avisos van del más reciente al más antiguo por `lastSeen` y el resto (los más
+   antiguos) se ignora y se indica «hay más avisos» sin ejecutarlos.
 9. **Rechazo por defecto**: lo que no coincide con ninguna de las cuatro formas
    anteriores (incluido todo `setenforce`, `semodule`, `audit2allow`,
    tuberías, redirecciones, `;`, `&&`, `$(...)` o argumentos extra) no genera

@@ -1771,7 +1771,8 @@ def list_alerts(*, binaries=None, run=None, euid=None):
                 "installHint": "sudo dnf install " + ALERTS_PACKAGE}
     alerts_module = _alerts_module()
     result = run([path, "-l", "*"], timeout=ALERTS_TIMEOUT_SECONDS, limit=ALERTS_OUTPUT_LIMIT, partial=True)
-    # Past the limit the output is only a start: the alerts read whole are kept and `truncated` is set.
+    # Past the limit the output is only a start: the alerts read whole are kept (newest first, as the
+    # parser orders them) and `truncated` is set.
     cut = bool(result.truncated and not result.timed_out and not result.os_error)
     output = result.stdout if cut else _output(result)
     parsed = alerts_module.parse_sealert_output(output, cut=cut)
