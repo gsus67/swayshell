@@ -5,9 +5,10 @@ floating terminals get in shell/core/ThemedTerminal.js, so the terminal opened
 with the window-manager shortcut follows the active theme. The family is the
 one configured in config.json (appearance font) when set, then the theme's,
 like shell/core/Theme.qml does with `configuredFont` first. The size is
-pixelsize=14, one point over the Theme.bodyFontSize (13 at 100 %) that the
-themed terminals and the interface text use. foot does not follow textScale:
-it stays at 14.
+pixelsize=14 at 100 %, one point over the Theme.bodyFontSize (13 at 100 %) that
+the themed terminals and the interface text use, and follows the text size
+(`textScale`, 100 to 150 %) the palette carries: 16, 18 and 21 at 115, 130 and
+150 %. A palette without `textScale` (config.json does not declare it) keeps 14.
 
 foot only reads its configuration at startup: terminals that are already open
 keep their colors until they are restarted. A user's own foot.ini is never
@@ -24,6 +25,7 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
+from swayshell.config import TEXT_SCALE_CHOICES
 from swayshell.i18n import t
 from swayshell.sway_config import write_file
 
@@ -70,12 +72,24 @@ def foot_colors(palette):
     return colors
 
 
+def font_size(palette):
+    """Return the foot pixel size: FONT_SIZE grown by the palette's textScale.
+
+    Anything but one of the text size choices counts as 100 %, so a palette
+    without the key (or with a corrupt one) keeps the size it always had.
+    """
+    scale = palette.get("textScale", 100)
+    if type(scale) is not int or scale not in TEXT_SCALE_CHOICES:
+        scale = 100
+    return (FONT_SIZE * scale + 50) // 100
+
+
 def theme_ini(palette):
     """Return the ini fragment carrying the theme for the default section.
 
     The font family falls back to the default one when the theme leaves it
-    empty or names the proportional "sans-serif", and the size stays at
-    pixelsize=14 whatever the text scale is (see the module docstring).
+    empty or names the proportional "sans-serif", and the size follows the
+    text scale of the palette (see the module docstring).
     """
     font = palette.get("font") or DEFAULT_FONT
     if font == "sans-serif":
@@ -86,7 +100,7 @@ def theme_ini(palette):
              "# To override these, add your settings to ~/.config/foot/foot.ini below its include line.",
              "",
              "[main]",
-             f"font={font}:pixelsize={FONT_SIZE}",
+             f"font={font}:pixelsize={font_size(palette)}",
              f"pad={spacing}x{spacing}",
              "initial-color-theme=dark",
              "",

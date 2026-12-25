@@ -65,18 +65,38 @@ class FootThemeTests(unittest.TestCase):
             with self.subTest(palette=palette):
                 self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", theme_ini(palette))
 
-    def test_theme_ini_keeps_the_font_size_whatever_the_text_scale(self):
-        for scale in (100, 115, 130, 150):
+    def test_theme_ini_font_size_follows_the_text_scale(self):
+        for scale, size in ((100, 14), (115, 16), (130, 18), (150, 21)):
             with self.subTest(textScale=scale):
                 ini = theme_ini(dict(PALETTE, textScale=scale))
-                self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", ini)
+                self.assertIn(f"font=JetBrainsMono Nerd Font:pixelsize={size}\n", ini)
                 self.assertEqual(ini.count("pixelsize="), 1)
 
-    def test_apply_keeps_the_font_size_when_the_palette_carries_a_text_scale(self):
+    def test_theme_ini_keeps_fourteen_pixels_without_a_valid_text_scale(self):
+        for scale in (None, 99, 0, -130, True, "130", 130.0, [130]):
+            with self.subTest(textScale=scale):
+                palette = dict(PALETTE) if scale is None else dict(PALETTE, textScale=scale)
+                self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", theme_ini(palette))
+
+    def test_apply_writes_the_scaled_font_size_into_the_fragment(self):
         self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=150)), ("written", True))
         fragment = (self.foot_dir / "swayshell-theme.ini").read_text()
-        self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=14\n", fragment)
+        self.assertIn("font=JetBrainsMono Nerd Font:pixelsize=21\n", fragment)
         self.assertEqual(fragment.count("pixelsize="), 1)
+
+    def test_changing_the_text_scale_rewrites_the_fragment_and_leaves_the_user_file_alone(self):
+        self.foot_dir.mkdir(parents=True)
+        fragment = self.foot_dir / "swayshell-theme.ini"
+        # A foot.ini of the user that already includes the fragment and adds their own setting.
+        user_text = f"include={fragment}\n[main]\nfont=Comic:pixelsize=22\n"
+        user_ini = self.foot_dir / "foot.ini"
+        user_ini.write_text(user_text)
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=100)), ("edited", True))
+        self.assertIn("pixelsize=14\n", fragment.read_text())
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=130)), ("edited", True))
+        self.assertIn("pixelsize=18\n", fragment.read_text())
+        self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, textScale=130)), ("edited", False))
+        self.assertEqual(user_ini.read_text(), user_text)
 
     def test_theme_ini_maps_the_sixteen_ansi_colors_from_the_palette(self):
         ini = theme_ini(PALETTE)
@@ -246,7 +266,7 @@ class FootThemeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", fragment.read_text())
 
-    def test_autostart_keeps_the_foot_font_size_when_config_declares_a_text_scale(self):
+    def test_autostart_scales_the_foot_font_size_when_config_declares_a_text_scale(self):
         self.config_dir.mkdir()
         # The custom font proves config.json validated with textScale=150 instead of falling back to defaults.
         (self.config_dir / "config.json").write_text(
@@ -254,8 +274,15 @@ class FootThemeTests(unittest.TestCase):
         result = self.run_autostart("--colors-only")
         self.assertEqual(result.returncode, 0, result.stderr)
         fragment = (self.foot_dir / "swayshell-theme.ini").read_text()
-        self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", fragment)
+        self.assertIn("font=DejaVu Sans Mono:pixelsize=21\n", fragment)
         self.assertEqual(fragment.count("pixelsize="), 1)
+
+    def test_autostart_keeps_fourteen_pixels_when_config_does_not_declare_a_text_scale(self):
+        self.config_dir.mkdir()
+        (self.config_dir / "config.json").write_text(json.dumps({"version": 1, "font": "DejaVu Sans Mono"}))
+        result = self.run_autostart("--colors-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("font=DejaVu Sans Mono:pixelsize=14\n", (self.foot_dir / "swayshell-theme.ini").read_text())
 
     def test_explicit_path_leaves_the_real_foot_alone(self):
         target = self.root / "other" / "config"

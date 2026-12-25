@@ -154,6 +154,9 @@ def sway_palette(config_dir):
     if config["font"]:
         # The configured font wins over the theme's, like Theme.qml (configuredFont first).
         palette["font"] = config["font"]
+    if "textScale" in config:
+        # Only when config.json declares it: the foot theme keeps its 14 pixels otherwise.
+        palette["textScale"] = config["textScale"]
     accent = config["bar"]["accent"]
     accents = loaded.get("namedAccents") or bundled["namedAccents"]
     if accent != "auto":

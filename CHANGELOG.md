@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El tamaño del texto también escala la barra, el terminal `foot` y el instalador (#214).** El
+  ajuste «tamaño del texto» (`textScale`, 100, 115, 130 o 150 %) dejaba fuera estos tres. Ahora la
+  altura de la barra crece en proporción (`bar.height` × porcentaje, 96 como máximo), y como el texto
+  de la barra se deriva de su altura, deja de cortarse. El fragmento generado del tema de `foot` pasa
+  de `pixelsize=14` a 16, 18 y 21 con 115, 130 y 150 %, y se regenera al cambiar el tamaño; el
+  `foot.ini` del usuario no se toca. La ventana del instalador escala textos, botones y tamaño (sin
+  pasar de la pantalla más pequeña) con el valor de `config.json`. Si `config.json` no declara
+  `textScale` (una primera instalación, por ejemplo), `foot` sigue en 14 y el instalador se ve como
+  antes. No hay sondeos al arrancar ni un segundo ajuste.
 - **Cortafuegos: sin permiso para cambiar, el aviso ya no pide pulsar un botón que no existe (#457).**
   Con las reglas sin leer por falta de autorización (`needsAuth`) y sin permiso para cambiar
   (`canMutate` en falso, que ocurre con UFW cuando no se encuentra `pkexec`; con firewalld siempre
@@ -20,7 +29,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que ya sale en la vista (`firewall.rules_auth_hint_unavailable`), en español e inglés. Con permiso para cambiar todo sigue igual.
   La prueba de QML del cortafuegos comprueba ambos textos con y sin permiso para cambiar y que sin él
   ninguno nombra «Cargar reglas».
-
 - **Cortafuegos: «Cargar reglas» se ve junto a los recuadros que lo piden (#455).** Cuando no se
   pueden leer las reglas sin autorización (`needsAuth`), los recuadros «Entrada» y «Salida» de la
   parte superior piden pulsar «Cargar reglas», pero el botón estaba al final de la tarjeta de reglas

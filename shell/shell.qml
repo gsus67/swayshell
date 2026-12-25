@@ -283,7 +283,7 @@ ShellRoot {
                 Theme.themeName = candidate.themeName !== undefined ? candidate.themeName : "retro-terminal";
                 Theme.barLook = candidate.bar.look;
                 Theme.barStyle = candidate.bar.style;
-                Theme.barHeight = candidate.bar.height;
+                Theme.barHeight = Resolved.scaledBarHeight(candidate.bar.height, candidate.textScale);
                 Theme.iconSet = candidate.bar.iconSet;
                 Theme.configuredIconFont = candidate.bar.iconFont;
                 Theme.configuredFont = candidate.font;
@@ -609,8 +609,9 @@ ShellRoot {
                 left: bar.anchors.left ? bar.outerMargin : 0
                 right: bar.anchors.right ? bar.outerMargin : 0
             }
-            implicitWidth: vertical ? options.height : 0
-            implicitHeight: vertical ? 0 : options.height
+            // The configured height scaled by the text size; the runtime keeps the unscaled one.
+            implicitWidth: vertical ? Theme.barHeight : 0
+            implicitHeight: vertical ? 0 : Theme.barHeight
             // Keep an alpha-capable Wayland surface across live style and opacity changes.
             surfaceFormat.opaque: false
             color: Theme.clear

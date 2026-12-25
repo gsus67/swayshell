@@ -324,6 +324,12 @@ errores conectadas a una terminal, sin `--yes`, `--dry-run` ni `--uninstall`.
 4. Idioma, tema y módulos se aplican al final con `swayshellctl set lang`,
    `appearance theme`, `enable` y `disable`.
 
+La ventana sigue el tamaño del texto de la interfaz (`textScale`, véase
+`docs/TEMAS.md`, «Tamaño del texto»): lo lee del `config.json` que ya exista
+(solo lectura, sin sondeos) y escala sus textos, botones y tamaño, sin pasar de
+la pantalla más pequeña. En una primera instalación, o si `config.json` no lo
+declara, se ve como siempre (100 %).
+
 La comunicación es por archivos (`state.json`, `answers.json`) en un directorio
 privado bajo `XDG_RUNTIME_DIR`, que se borra al terminar; no hay sockets ni red.
 La salida queda además en
