@@ -5,14 +5,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import quiet_since_last_mark, run_in_group
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 
@@ -341,7 +340,12 @@ ShellRoot {
                 # Its lines are taken from the whole output, so they show even if it is long.
                 whole = f"{error.stdout or ''}{error.stderr or ''}"
                 waiting = "\n".join(line for line in whole.splitlines() if "REPLACED_WAITING" in line)
-                self.fail(f"The probe was cut off without meeting a step:\n{whole}\n{waiting}")
+                # The time since the last mark and the whole run travel with the failure: a test can then check
+                # that the cut came from not progressing, not from a clock limit that a loaded machine moves.
+                failure = AssertionError(f"The probe was cut off without meeting a step:\n{whole}\n{waiting}")
+                failure.spent = error.timeout
+                failure.quiet = quiet_since_last_mark(directory, ("step-*", "loading-*"), error.timeout)
+                raise failure from None
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         # The last three are what Qt and the bar say when a module does not load: the width then measured is
@@ -382,15 +386,19 @@ ShellRoot {
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_step_that_is_never_met_ends_the_probe_saying_what_it_waited_for(self):
-        # The probe is cut off after 20 s without progress (about 20 s of test), and the failure says which step
-        # waited and what was missing. Here a deferred call of the bar never ends, so the next step is never met.
-        start = time.monotonic()
+        # The probe is cut off after 20 s without progress, and the failure says which step waited and what was
+        # missing. Here a deferred call of the bar never ends, so the next step is never met. The cut is checked
+        # from the last mark of the run (a step-* or loading-* file), not from a clock limit of the whole test:
+        # on a loaded machine the start takes as long as it takes, but the cut still comes about 20 s after
+        # the last thing the probe did, and before the ceiling of the run (120 s).
         with self.assertRaises(AssertionError) as caught:
             self.probe("r => { shownLater.interval = 600000; shownLater.restart(); }, r => {}")
-        elapsed = time.monotonic() - start
-        self.assertIn("REPLACED_WAITING step 1: deferred calls of the bar", str(caught.exception))
-        # It is cut off for not progressing, not for reaching the ceiling of the run (120 s).
-        self.assertLess(elapsed, 60)
+        message = str(caught.exception)
+        self.assertIn("The probe was cut off without meeting a step", message)
+        self.assertIn("REPLACED_WAITING step 1: deferred calls of the bar", message)
+        self.assertGreaterEqual(caught.exception.quiet, 19)
+        self.assertLess(caught.exception.quiet, 20 + 40)
+        self.assertLess(caught.exception.spent, 120)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_replaces_that_is_not_a_list_hides_nothing_and_the_bar_keeps_working(self):

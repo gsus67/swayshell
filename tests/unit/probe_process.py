@@ -250,6 +250,16 @@ def with_probe_clock(source, name):
     return _CLOCK_MARK.sub(lambda mark: "\n".join(mark[1] + line for line in fragment), source)
 
 
+def quiet_since_last_mark(directory, patterns, spent):
+    """Seconds between the newest file matching `patterns` in `directory` and now.
+
+    Without any, the run's own start (`spent` seconds ago): the cut is then measured from there.
+    """
+    now = time.time()
+    marks = [mark.stat().st_mtime for pattern in patterns for mark in Path(directory).glob(pattern)]
+    return now - max(marks, default=now - spent)
+
+
 def run_in_group(args, timeout, progress=None, ceiling=None, **options):
     """Capture a command's text in its own session; nothing left in its process group outlives the call.
 
