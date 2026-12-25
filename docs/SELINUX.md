@@ -936,30 +936,48 @@ interfaz no añade ni quita nunca un dominio permisivo.
   la página); lo hace `SelinuxService.refresh()`, así que ninguna lectura del resumen puede
   dejarla. Si la lectura sigue en marcha no se mata: se descarta su resultado y la ventana la
   sigue contando como ocupada hasta que termina. Leerla otra vez pide de nuevo la autorización.
-- Un solo aviso de Polkit a la vez dentro de la ventana. Mientras se lee (`permissiveLoading`) o
-  el proceso de una lectura descartada no ha terminado (`permissiveRunning`):
-  - la página «Resumen» queda bloqueada (no se puede elegir otra página, `pageLocked`) y la
-    ventana cede el teclado a Polkit, que lo necesita para pedir la autorización;
-  - «Volver a Enforcing», «Actualizar» y «Comprobar dominios permisivos» quedan desactivados, y
-    los demás cambios de la ventana tampoco empiezan: los de SELinux (booleanos y soluciones de
-    Avisos) los rechaza `SelinuxService`, y los de contextos, puertos, soluciones de puerto de
-    Avisos y cortafuegos los desactivan sus vistas (`permissiveBusy`, que fija la ventana);
-  - `open selinux` con la ventana abierta en esta página no vuelve a leer el resumen, porque eso
-    descartaría la lectura con su aviso abierto; al terminar la lectura todo vuelve.
-  Al revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos piden
-  autorización o aplican un cambio (`otherServicesWorking`; del cortafuegos solo cuentan
-  `status-auth`, los cambios y la terminal de la contraseña, `firewallAuthorizing`; las lecturas
-  de estado, conexiones y registros no piden Polkit y no cuentan), la vista del resumen (`windowWorking`) no empieza la lectura
-  ni «Volver a Enforcing». Esto se mantiene aunque un clic fuera cierre la ventana mientras esos
-  servicios aplican (el clic solo se ignora mientras una terminal pide la contraseña) y
-  `open selinux` la vuelva a abrir; en ese caso la ventana, reabierta en el resumen, también cede
-  el teclado para no tapar el aviso de Polkit de esos servicios.
-  El teclado (`keyboardReleased`) lo cede la ventana en cualquier página mientras trabaje
-  cualquiera de sus servicios (cortafuegos, SELinux, contextos o la lectura de dominios
-  permisivos, incluido el proceso de una lectura descartada): así, al reabrirla en Cortafuegos,
-  Booleanos, Contextos, Avisos o el resumen mientras otro servicio aplica un cambio con Polkit, el
-  aviso de ese servicio no queda tapado. Solo cubre los avisos de esta ventana: otros programas del
-  sistema pueden abrir avisos propios.
+- Un solo aviso de Polkit a la vez dentro de la ventana, con un único criterio para todo lo que
+  puede abrir uno (un cambio, una lectura con autorización o una terminal que pide la contraseña
+  de sudo): espera mientras **otro** servicio de la ventana tiene un aviso abierto, sea cual sea la
+  página que se vea. Su propio servicio ya lo cuenta el `busy` de cada vista; lo de los demás
+  se lo pasa la ventana como `windowWorking`. Quienes tienen un aviso son: el servicio de SELinux
+  (un booleano, una solución, el regreso a Enforcing, su terminal y la lectura de dominios
+  permisivos), el de contextos (cambios y su terminal), el cortafuegos (`firewallAuthorizing`:
+  `status-auth`, los cambios y su terminal; las lecturas de estado, conexiones y registros no
+  piden Polkit y no cuentan) y la terminal que instala el paquete de Avisos
+  (`installTerminalRunning`). Cada página espera a los demás:
+  resumen y booleanos a `otherServicesWorking` (contextos, cortafuegos, terminal de instalación);
+  contextos a `contextsBlocked` y cortafuegos a `firewallBlocked` (además, a SELinux); Avisos a
+  `alertsBlocked` (cortafuegos y terminal de instalación; sus soluciones corren en SELinux y
+  contextos y las cubre su propio `busy`). Incluye las terminales que instalan un paquete
+  (`openTerminal` del cortafuegos y el botón de Avisos): esperan a todo lo anterior y a la lectura
+  de dominios permisivos (`permissiveBusy`). Esto se mantiene aunque un clic fuera cierre la
+  ventana mientras esos servicios aplican (el clic solo se ignora mientras una terminal pide la
+  contraseña) y `open ...` la vuelva a abrir.
+- La lectura de dominios permisivos tiene dos estados, y cada uno cierra cosas distintas:
+  - mientras se lee (`permissiveLoading`) su aviso está abierto: la página «Resumen» queda
+    bloqueada (no se puede elegir otra página, `pageLocked`), «Actualizar» queda desactivado y
+    `open selinux` con la ventana abierta en esta página no vuelve a leer el resumen, porque eso
+    descartaría la lectura con su aviso abierto;
+  - mientras el proceso de una lectura descartada no ha terminado (`permissiveRunning`) el
+    resumen **sigue usable** y puede leerse otra vez (`SelinuxService.refresh()` no abre ningún
+    aviso nuevo), pero no empieza nada que pida autorización: «Comprobar dominios permisivos» y
+    «Volver a Enforcing» quedan desactivados (el primero dice «Aún termina una lectura anterior»,
+    no «sin leer»), la confirmación abierta tampoco puede ejecutarse y los demás cambios de la
+    ventana esperan, porque el aviso de Polkit de esa lectura puede seguir abierto.
+  En ambos estados los demás cambios de la ventana no empiezan: los de SELinux (booleanos y
+  soluciones de Avisos) los rechaza `SelinuxService`, y los de contextos, puertos, soluciones de
+  puerto de Avisos, cortafuegos y las terminales de instalación los desactivan sus vistas
+  (`permissiveBusy`, que fija la ventana). Al terminar la lectura todo vuelve.
+- El teclado (`keyboardReleased`) lo cede la ventana en cualquier página mientras trabaje algún
+  servicio que pueda pedir autorización: SELinux, contextos, la lectura de dominios permisivos
+  (incluido el proceso de una lectura descartada) y el cortafuegos. Del cortafuegos cuenta todo
+  (`firewallWorking`) solo en su propia página, donde sus lecturas están a la vista y la página
+  queda bloqueada; en las demás solo mientras puede pedir autorización (`firewallAuthorizing`),
+  porque sus lecturas de estado, conexiones y registros no piden Polkit. Así, al reabrir la
+  ventana en otra página mientras un servicio aplica un cambio con Polkit, su aviso no queda
+  tapado. Solo cubre los avisos de esta ventana: otros programas del sistema pueden abrir avisos
+  propios.
 - No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py` y las
   pruebas QML de `tests/unit/test_security_window.py` (traducción de claves, lista y vista previa).
 

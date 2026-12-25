@@ -43,10 +43,13 @@ Item {
     // The read of the permissive domains waits for its authorization (or its stopped process has not ended):
     // no fix, undo or retry asks for a second prompt of Polkit meanwhile. The window sets it.
     property bool permissiveBusy: false
+    // Another service of the window (the firewall, the install terminal) holds an authorization prompt:
+    // a second one would be a second authorization prompt. The window sets it.
+    property bool windowWorking: false
     readonly property bool busy: Boolean(selinux
             && (selinux.applying || selinux.actionApplying || selinux.terminalRunning))
         || Boolean(contexts && (contexts.applying || contexts.terminalRunning || contexts.terminalStarting))
-        || permissiveBusy
+        || permissiveBusy || windowWorking
     readonly property var outcome: currentOutcome()
     // A change of ports is compared with the rules of the ports, which only the contexts page reads.
     readonly property bool revertNeedsPorts: Boolean(contexts) && contexts.needsPorts(outcome.revert)
@@ -679,7 +682,9 @@ Item {
             description: I18n.t("selinux.alerts_missing")
             command: view.status === "missing" ? view.selinux.alertsInstallHint : ""
             canOpenTerminal: Boolean(view.installTerminal) && !view.installTerminal.running
-            onOpenTerminalRequested: view.installTerminal.open(view.selinux.alertsInstallHint)
+            // The terminal asks for the administrator password: it waits for every other prompt of the window.
+            terminalBlocked: view.busy
+            onOpenTerminalRequested: if (!view.busy) view.installTerminal.open(view.selinux.alertsInstallHint)
         }
 
         Note {

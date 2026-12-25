@@ -10,6 +10,9 @@ SecurityCard {
     property string description: ""
     property string command: ""
     property bool canOpenTerminal: false
+    // Another authorization prompt is open (or a read that holds one): the terminal asks for the sudo
+    // password too, so its button waits.
+    property bool terminalBlocked: false
     signal openTerminalRequested()
 
     implicitHeight: column.implicitHeight + 2 * Theme.spacing
@@ -89,11 +92,12 @@ SecurityCard {
         IconButton {
             objectName: "missingPackageOpenTerminal"
             visible: card.canOpenTerminal
+            interactive: !card.terminalBlocked
             icon: Icons.glyph("aur")
             label: I18n.t("firewall.open_terminal")
             highlighted: true
             color: Theme.accentGlass
-            onClicked: card.openTerminalRequested()
+            onClicked: if (interactive) card.openTerminalRequested()
         }
     }
 }

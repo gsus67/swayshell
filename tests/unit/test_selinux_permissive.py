@@ -246,8 +246,11 @@ class PermissiveInterfaceTests(unittest.TestCase):
         # The window gives the keyboard up while ANY of its services works, whatever the page on screen
         # (the window may have been closed with a change running and shown again on another page), and
         # the surface takes the keyboard only when the window does not release it.
-        self.assertIn("readonly property bool keyboardReleased: Boolean(firewallWorking || selinuxWorking "
-                      "|| contextsWorking\n        || summaryWorking || permissiveBusy)", window)
+        # The firewall counts as working on its own page (its reads); on every page it releases the keyboard
+        # while it can ask Polkit (`firewallAuthorizing`).
+        self.assertIn('readonly property bool keyboardReleased: Boolean(firewallAuthorizing '
+                      '|| (page === "firewall" && firewallWorking)\n        || selinuxWorking || contextsWorking '
+                      '|| summaryWorking || permissiveBusy)', window)
         self.assertNotIn("(page === \"selinux\" && (summaryWorking || permissiveBusy || otherServicesWorking))",
                          window)
         self.assertIn("WlrLayershell.keyboardFocus: visible && !overlay.keyboardReleased", window)
@@ -271,7 +274,8 @@ class PermissiveInterfaceTests(unittest.TestCase):
             self.assertIn("view.windowWorking", view[start:view.index(end, start)], name)
         window = self.read("shell/core/SecurityWindow.qml")
         # Only what asks Polkit holds the summary: the firewall reads without authorization do not.
-        self.assertIn("readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing", window)
+        self.assertIn("readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing "
+                      "|| installTerminalRunning", window)
         self.assertIn("firewall.authorizing || firewall.terminalRunning", window)
         firewall = self.read("shell/core/FirewallService.qml")
         authorizing = firewall[firewall.index("readonly property bool authorizing:"):]
@@ -281,13 +285,124 @@ class PermissiveInterfaceTests(unittest.TestCase):
         body = self.read("shell/core/SecurityWindowBody.qml")
         self.assertIn("windowWorking: rootItem.controller.otherServicesWorking", body)
         self.assertEqual(body.count("permissiveBusy: rootItem.controller.permissiveBusy"), 4)
-        for relative, gate in (("shell/core/FirewallView.qml", "&& !permissiveBusy"),
-                               ("shell/core/SelinuxBooleansView.qml", "|| permissiveBusy"),
-                               ("shell/core/SelinuxContextsView.qml", "readonly property bool idle: quiet && !permissiveBusy"),
-                               ("shell/core/SelinuxAlertsView.qml", "|| permissiveBusy")):
+        for relative, gate in (("shell/core/FirewallView.qml", "&& !permissiveBusy && !windowWorking"),
+                               ("shell/core/SelinuxBooleansView.qml", "|| permissiveBusy || windowWorking"),
+                               ("shell/core/SelinuxContextsView.qml",
+                                "readonly property bool idle: quiet && !permissiveBusy && !windowWorking"),
+                               ("shell/core/SelinuxAlertsView.qml", "|| permissiveBusy || windowWorking")):
             source = self.read(relative)
             self.assertIn("property bool permissiveBusy: false", source, relative)
+            self.assertIn("property bool windowWorking: false", source, relative)
             self.assertIn(gate, source, relative)
+
+    # The inventory of the window: who holds an authorization prompt, and what can open one. One criterion
+    # for all of it: a control that can open a prompt waits while ANOTHER service holds one (its own is in
+    # its view's `busy`), and the read of the permissive domains holds one too. A new holder or a new
+    # opener must be added here (and gated), or these tests fail.
+    PROMPT_HOLDERS = {
+        # holder: the expression of SecurityWindow that says it holds a prompt
+        "selinux": "selinuxWorking", "permissive": "permissiveBusy", "contexts": "contextsWorking",
+        "firewall": "firewallAuthorizing", "installTerminal": "installTerminalRunning"}
+    # page -> (view, property of the controller that the body passes as `windowWorking`, the holders
+    # other than its own that the property lists). `permissiveBusy` is passed separately for every page
+    # but the summary, whose view reads the service itself.
+    PROMPT_PAGES = {
+        "selinux": ("SelinuxSummaryView", "otherServicesWorking", {"contexts", "firewall", "installTerminal"}),
+        "booleans": ("SelinuxBooleansView", "otherServicesWorking", {"contexts", "firewall", "installTerminal"}),
+        "contexts": ("SelinuxContextsView", "contextsBlocked", {"selinux", "firewall", "installTerminal"}),
+        "alerts": ("SelinuxAlertsView", "alertsBlocked", {"firewall", "installTerminal"}),
+        "firewall": ("FirewallView", "firewallBlocked", {"selinux", "contexts", "installTerminal"})}
+    # Every place that starts a process, per file: (the ones that can ask for an authorization, Polkit or
+    # sudo in a terminal; the ones that run as the user and never ask: reads and previews).
+    PROMPT_PROCESS_FILES = {
+        "shell/core/SelinuxService.qml": (
+            ("terminal", "applyProcess", "actionProcess", "permissiveProcess"),
+            ("process", "booleansProcess", "previewProcess", "alertsProcess", "permissivePreviewProcess",
+             "actionPreviewProcess")),
+        "shell/core/SelinuxContextsService.qml": (("terminal", "applyProcess"), ("previewProcess", "readProcess")),
+        "shell/core/FirewallService.qml": (("terminal", "process"), ("previewProcess",)),
+        "shell/core/SelinuxPackageTerminal.qml": (("terminal",), ())}
+    # The calls of the views that reach those processes, each one with the gate that holds it back.
+    PROMPT_CALLS = (
+        ("shell/core/SelinuxSummaryView.qml", "selinux.loadPermissive()", "!permissiveBusy && !windowWorking"),
+        ("shell/core/SelinuxSummaryView.qml", "selinux.applyEnforcing()", "!permissiveBusy && !windowWorking"),
+        ("shell/core/SelinuxBooleansView.qml", "selinux.retryInTerminal(", "canConfirmPending"),
+        ("shell/core/SelinuxBooleansView.qml", "selinux.applyBoolean(", "canConfirmPending"),
+        ("shell/core/SelinuxContextsView.qml", "contexts.retryInTerminal(", "canConfirmPending"),
+        ("shell/core/SelinuxContextsView.qml", "contexts.applyRequest(", "canConfirmPending"),
+        ("shell/core/SelinuxAlertsView.qml", "selinux.applyFix(", "canConfirmPending"),
+        ("shell/core/SelinuxAlertsView.qml", "contexts.applyRequest(", "canConfirmPending"),
+        ("shell/core/SelinuxAlertsView.qml", "installTerminal.open(", "view.busy"),
+        ("shell/core/FirewallView.qml", "firewall.openTerminal()", "terminalBlocked"),
+        ("shell/core/FirewallView.qml", "firewall.retryInTerminal()", "interactive"),
+        ("shell/core/FirewallView.qml", "firewall.refreshPrivileged()", "interactive"),
+        ("shell/core/FirewallView.qml", "firewall.activate()", "canConfirmPending"))
+
+    def test_the_inventory_of_the_prompts_of_the_window_is_complete(self):
+        window = self.read("shell/core/SecurityWindow.qml")
+        body = self.read("shell/core/SecurityWindowBody.qml")
+        # The holders of the controller say what they say, and nothing else holds a prompt.
+        holders = {
+            "selinuxWorking": ("selinux.applying", "selinux.terminalRunning", "selinux.actionApplying"),
+            "contextsWorking": ("contexts.applying", "contexts.terminalRunning", "contexts.terminalStarting"),
+            "firewallAuthorizing": ("firewall.authorizing", "firewall.terminalRunning"),
+            "permissiveBusy": ("selinux.permissiveLoading", "selinux.permissiveRunning"),
+            "installTerminalRunning": ("packageTerminal.running",)}
+        for name, members in holders.items():
+            start = window.index("readonly property bool %s:" % name)
+            expression = window[start:window.index("\n    readonly", start)]
+            for member in members:
+                self.assertIn(member, expression, name)
+        self.assertEqual(set(self.PROMPT_HOLDERS.values()), set(holders))
+        # Each page waits for the holders that are not its own, through the property the body passes it.
+        for page, (view_name, prop, others) in self.PROMPT_PAGES.items():
+            start = window.index("readonly property bool %s:" % prop)
+            expression = window[start:window.index("\n    readonly", start)].split(":", 1)[1]
+            listed = {holder for holder, name in self.PROMPT_HOLDERS.items()
+                      if re.search(r"\b%s\b" % name, expression)}
+            self.assertEqual(listed, others, page)
+            block = body[body.index("\n                %s {" % view_name):]
+            block = block[:block.index("\n                }\n")]
+            self.assertIn("windowWorking: rootItem.controller.%s" % prop, block, page)
+            if page != "selinux":
+                self.assertIn("permissiveBusy: rootItem.controller.permissiveBusy", block, page)
+        # Every process that asks for an authorization starts where the inventory says, and nowhere else
+        # in the files of the window.
+        for relative, (asking, plain) in self.PROMPT_PROCESS_FILES.items():
+            source = self.read(relative)
+            found = re.findall(r"\b(\w+)\.running = true;", source)
+            self.assertEqual(sorted(set(found)), sorted(set(asking + plain)), relative)
+        names = {Path(relative).name for relative in self.PROMPT_PROCESS_FILES}
+        for path in sorted((ROOT / "shell/core").glob("*.qml")):
+            if path.name in names or not re.match(r"(Selinux|Firewall|Security)", path.name):
+                continue
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"\b(terminal|\w*Process)\.running = true;",
+                                path.name)
+        # Every call that reaches them is gated in its view, in the function that makes it.
+        for relative, call, gate in self.PROMPT_CALLS:
+            source = self.read(relative)
+            self.assertIn(call, source, (relative, call))
+            at = source.index(call)
+            line = source[source.rfind("\n", 0, at):source.index("\n", at)]
+            function = source.rfind("\n    function ", 0, at)
+            scope = source[function:at] if function != -1 and "\n    }\n" not in source[function:at] else ""
+            self.assertTrue(gate in line or gate in scope, (relative, call, gate))
+
+    def test_the_terminals_that_install_a_package_wait_for_every_other_prompt(self):
+        card = self.read("shell/core/MissingPackageCard.qml")
+        self.assertIn("property bool terminalBlocked: false", card)
+        self.assertIn("interactive: !card.terminalBlocked", card)
+        self.assertIn("onClicked: if (interactive) card.openTerminalRequested()", card)
+        firewall = self.read("shell/core/FirewallView.qml")
+        self.assertIn("terminalBlocked: view.terminalBlocked", firewall)
+        self.assertIn("onOpenTerminalRequested: if (!view.terminalBlocked) view.firewall.openTerminal()", firewall)
+        start = firewall.index("readonly property bool terminalBlocked:")
+        gate = firewall[start:firewall.index("\n    readonly property bool readyToMutate", start)]
+        for name in ("permissiveBusy", "windowWorking", "firewall.authorizing", "firewall.terminalRunning"):
+            self.assertIn(name, gate)
+        alerts = self.read("shell/core/SelinuxAlertsView.qml")
+        self.assertIn("terminalBlocked: view.busy", alerts)
+        self.assertIn("onOpenTerminalRequested: if (!view.busy) view.installTerminal.open(", alerts)
 
     def test_a_stopped_read_blocks_the_next_one_until_its_process_ends(self):
         service = self.read("shell/core/SelinuxService.qml")

@@ -72,6 +72,9 @@ Item {
     readonly property string permissiveText: {
         if (permissiveReading)
             return I18n.t("selinux.permissive_loading");
+        // The process of a dropped read has not ended: the button waits for it and says so, not "not read".
+        if (permissiveRunning)
+            return I18n.t("selinux.permissive_finishing");
         if (permissiveStatus === "error")
             return I18n.t(selinux.permissiveMessageKey || "selinux.permissive_read_failed");
         if (permissiveStatus === "ok")
@@ -257,7 +260,8 @@ Item {
             steps: view.confirming ? view.selinux.actionPreviewSteps : []
             loading: view.confirming && view.selinux.actionPreviewLoading
             unavailable: view.confirming && view.selinux.actionPreviewFailed
-            canConfirm: view.confirming && view.selinux.actionPreviewReady && !view.busy && !view.windowWorking
+            canConfirm: view.confirming && view.selinux.actionPreviewReady && !view.busy && !view.permissiveBusy
+                && !view.windowWorking
             onCanceled: view.cancelConfirmation()
             onConfirmed: view.confirmEnforcing()
 
@@ -481,7 +485,7 @@ Item {
             loading: view.readConfirming && view.selinux.permissivePreviewLoading
             unavailable: view.readConfirming && view.selinux.permissivePreviewFailed
             canConfirm: view.readConfirming && view.selinux.permissivePreviewReady && !view.busy
-                && !view.windowWorking
+                && !view.permissiveBusy && !view.windowWorking
             onCanceled: view.cancelRead()
             onConfirmed: view.confirmRead()
 

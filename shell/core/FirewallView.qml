@@ -116,8 +116,15 @@ Item {
     // The read of the permissive domains of SELinux waits for its authorization (or its stopped process has
     // not ended): no change of the firewall asks for a second prompt of Polkit meanwhile. The window sets it.
     property bool permissiveBusy: false
+    // Another service of the window (SELinux, the contexts, the install terminal of the alerts) holds an
+    // authorization prompt: no change of the firewall asks for a second one meanwhile. The window sets it.
+    property bool windowWorking: false
     readonly property bool canMutateNow: Boolean(firewall && firewall.available && firewall.canMutate && !firewall.busy)
-        && !permissiveBusy
+        && !permissiveBusy && !windowWorking
+    // The terminal that installs the firewall asks for the sudo password: like any other prompt, it waits
+    // for the ones that are open (its own too: a change, or the terminal of an authorization).
+    readonly property bool terminalBlocked: permissiveBusy || windowWorking
+        || Boolean(firewall && (firewall.authorizing || firewall.terminalRunning))
     readonly property bool readyToMutate: canMutateNow && !confirming
     readonly property bool rulesEditable: Boolean(readyToMutate && firewall.active)
     readonly property bool canConfirmPending: {
@@ -864,7 +871,8 @@ Item {
             description: I18n.t("firewall.none_description")
             command: view.firewall ? view.firewall.installHint : ""
             canOpenTerminal: Boolean(view.firewall && view.firewall.canOpenTerminal)
-            onOpenTerminalRequested: view.firewall.openTerminal()
+            terminalBlocked: view.terminalBlocked
+            onOpenTerminalRequested: if (!view.terminalBlocked) view.firewall.openTerminal()
         }
 
         Row {
@@ -1561,7 +1569,7 @@ Item {
                         interactive: view.readyToMutate
                         highlighted: interactive
                         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                        onClicked: view.firewall.refreshPrivileged()
+                        onClicked: if (interactive) view.firewall.refreshPrivileged()
                     }
                 }
 

@@ -18,7 +18,7 @@ proyecto (`AGENTS.md`) y los requisitos del issue #150:
 | Restricción | Aplicación concreta en el diseño |
 | --- | --- |
 | **Nunca desactivar SELinux** | El modo (`Enforcing`, `Permissive`, `Disabled`) es de **solo lectura**. La interfaz nunca ofrece desactivar SELinux, nunca edita `/etc/selinux/config` para bajar protección ni ofrece pasar a `Permissive`. Si el equipo ya se encuentra en `Permissive`, la única acción disponible sobre el modo es **Volver a Enforcing** (`pkexec /usr/sbin/setenforce 1`, gramática y comprobaciones en 2.4.1), previa confirmación y Polkit. |
-| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:415-423`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:331-336`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1245-1252`). No deben volver a introducirse (véase 2.5 y 5.1). |
+| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:415-423`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:331-336`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1253-1260`). No deben volver a introducirse (véase 2.5 y 5.1). |
 | **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios.** Abrir la ventana y las lecturas normales no piden contraseña. Una consulta que necesite privilegios (la acción **Autorizar consulta**) y toda escritura (orden con `pkexec` o llamada D-Bus de `firewalld` con autorización interactiva) solicitan Polkit solo para esa orden o llamada, por separado y tras confirmar; es Polkit quien eleva únicamente esa orden o llamada y la interfaz nunca se eleva. |
 | **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `env` (paquete `coreutils`, ruta fija `/usr/bin/env`; se antepone a `pkexec` para fijar el idioma de `ufw` cuando falta `systemd-run`: `lib/swayshell/firewall.py:42,565`), `ss`, `journalctl` y `foot` (`ss` y `journalctl` se ejecutan desde las rutas absolutas fijas `/usr/bin/ss`, `/usr/sbin/ss` y `/usr/bin/journalctl`, sin buscarlos nunca en `PATH`: `lib/swayshell/firewall.py:47-48,1408-1423`), más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:18,290-311`), más `systemctl`, que **se ejecuta para lectura** (`is-active`, `lib/swayshell/firewall.py:1495-1500,1905,2138`, e `is-enabled`, `lib/swayshell/firewall.py:1509-1542`) y, como única escritura, `systemctl --user stop` de la unidad transitoria propia que agotó su plazo o cuya orden se cortó (`lib/swayshell/privileged_unit.py:36-45`, ejecutado en `lib/swayshell/firewall.py:590-606`), más `sudo` y `sudoedit` (paquete `sudo`), que **solo aparecen como texto** en el aviso de arranque (`sudo systemctl enable|unmask`, `sudoedit /etc/ufw/ufw.conf`) y nunca se ejecutan; las órdenes `enable` y `unmask` del aviso se muestran como texto para el usuario. Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
 | **Sin sondeos al arrancar** | No se ejecuta ningún comando, lector ni consulta D-Bus de SELinux o cortafuegos al iniciar sesión o arrancar swayshell. Toda lectura se dispara bajo demanda al abrir la ventana, cambiar de sección o pulsar **Actualizar**. |
@@ -203,21 +203,25 @@ no mata la lectura (su aviso de Polkit vive en una unidad de `systemd-run --user
 proceso no detiene): descarta su respuesta y el servicio sigue ocupado hasta que el proceso
 termina solo (95 s como máximo: 75 s de la orden más la parada de su unidad; a los 105 s la interfaz lo corta sin avisar).
 
-La lectura pide un aviso de Polkit y la ventana nunca abre dos a la vez. Mientras se lee (o
-el proceso de una lectura descartada no ha terminado): la página «Resumen» queda bloqueada
-(no se puede elegir otra), la ventana cede el teclado a Polkit para que pueda pedir la
-autorización, `[Volver a Enforcing]`, `[Actualizar]` y `[Comprobar dominios permisivos
-(autorización)]` quedan desactivados, los demás cambios de la ventana (booleanos, contextos,
-puertos, soluciones de Avisos y cortafuegos) tampoco empiezan y `open selinux` no vuelve a leer
-el resumen (eso descartaría la lectura con su aviso abierto). Al revés, mientras los contextos,
-los puertos, las soluciones de Avisos o el cortafuegos piden autorización o aplican un cambio
-(del cortafuegos solo cuentan `status-auth`, los cambios y la terminal de la contraseña; las
-lecturas de estado, conexiones y registros no piden Polkit y no cuentan), el resumen no empieza
-la lectura ni `[Volver a Enforcing]`, aunque un clic fuera haya cerrado la ventana y se vuelva a
-abrir. La ventana cede el teclado a Polkit en cualquier página mientras trabaje cualquiera de sus
-servicios (cortafuegos, SELinux, contextos o la lectura de dominios permisivos), también al
-reabrirla en otra página. Solo cubre los avisos de esta ventana: otros programas del sistema
-pueden abrir los suyos.
+La lectura pide un aviso de Polkit y la ventana nunca abre dos a la vez, con un único criterio
+para todo lo que puede abrir uno (un cambio, una lectura con autorización, una terminal que
+pide la contraseña de sudo): espera mientras **otro** servicio de la ventana tiene un aviso
+abierto (SELinux, contextos, el cortafuegos y la terminal que instala un paquete), aunque un
+clic fuera haya cerrado la ventana y se vuelva a abrir. Del cortafuegos solo cuentan `status-auth`,
+los cambios y la terminal de la contraseña; las lecturas de estado, conexiones y registros no
+piden Polkit y no cuentan. Las terminales que instalan un paquete (cortafuegos y Avisos)
+también esperan. Mientras se lee (`permissiveLoading`): la página «Resumen» queda bloqueada
+(no se puede elegir otra), `[Actualizar]` queda desactivado y `open selinux` no vuelve a leer
+el resumen (eso descartaría la lectura con su aviso abierto). Mientras el proceso de una lectura
+descartada no ha terminado (`permissiveRunning`) el resumen sigue usable y puede leerse otra vez
+(eso no abre ningún aviso), pero `[Comprobar dominios permisivos (autorización)]` y
+`[Volver a Enforcing]` quedan desactivados (el texto dice «Aún termina una lectura anterior»).
+En los dos casos los demás cambios de la ventana (booleanos, contextos, puertos, soluciones de
+Avisos, cortafuegos y las terminales de instalación) tampoco empiezan. La ventana cede el
+teclado a Polkit en cualquier página mientras trabaje algún servicio que pueda pedir
+autorización (SELinux, contextos, la lectura de dominios permisivos y el cortafuegos; de este
+último, fuera de su página, solo mientras puede pedirla), también al reabrirla en otra página.
+Solo cubre los avisos de esta ventana: otros programas del sistema pueden abrir los suyos.
 
 ```text
 +----------------------------------------------------------------------------------+
@@ -888,7 +892,7 @@ la activación de `ufw` (`lib/swayshell/firewall.py:415-423`); `set_enabled` sol
 llama a `StartUnit` (`lib/swayshell/firewalld_dbus.py:331-336`), y ni `METHODS`
 ni `WRITE_METHODS` (`lib/swayshell/firewalld_dbus.py:24-47`) incluyen métodos de
 parada. La vista solo arma la confirmación `activate`
-(`shell/core/FirewallView.qml:1245-1252`) y el servicio solo envía
+(`shell/core/FirewallView.qml:1253-1260`) y el servicio solo envía
 `set-enabled on` (`shell/core/FirewallService.qml:208-212`), el único valor que
 acepta el backend (`lib/swayshell/firewall.py:2354,2422,2481`). Las pruebas
 de `tests/unit/test_firewall.py` y `tests/unit/test_firewalld_dbus.py` comprueban

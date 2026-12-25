@@ -63,8 +63,11 @@ Item {
     // not ended): no change, and no read that asks for authorization, starts a second prompt of Polkit
     // meanwhile. The window sets it.
     property bool permissiveBusy: false
+    // Another service of the window (SELinux, the firewall, the install terminal) holds an authorization
+    // prompt: no change, and no read that asks for authorization, starts a second one. The window sets it.
+    property bool windowWorking: false
     readonly property bool quiet: Boolean(contexts) && !busy && !confirming
-    readonly property bool idle: quiet && !permissiveBusy
+    readonly property bool idle: quiet && !permissiveBusy && !windowWorking
     readonly property bool portsLoaded: Boolean(contexts && contexts.portsLoaded)
     readonly property var portRules: portsLoaded ? contexts.localPorts : []
     readonly property var portsFiltered: Contexts.filterRules(portRules, portQuery)
@@ -146,7 +149,7 @@ Item {
     // Reads pendingConfirmation itself, not `confirming`: when a confirmation ends, `confirming` may
     // still be the old value while this binding is evaluated, and the null would be dereferenced.
     readonly property bool canConfirmPending: pendingConfirmation !== null && !busy && !permissiveBusy
-        && Boolean(contexts)
+        && !windowWorking && Boolean(contexts)
         && contexts.previewMatches(pendingConfirmation)
     readonly property string confirmationText: pendingConfirmation ? summaryFor(pendingConfirmation) : ""
     readonly property var revertRequest: contexts ? contexts.revertRequest : null

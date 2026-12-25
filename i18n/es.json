@@ -2247,6 +2247,7 @@
   "selinux.permissive_confirm": "Se leerá la lista de dominios permisivos. Se ejecutará exactamente este comando; no cambia nada.",
   "selinux.permissive_not_read": "Aún no se han comprobado los dominios permisivos.",
   "selinux.permissive_loading": "Leyendo los dominios permisivos…",
+  "selinux.permissive_finishing": "Aún termina una lectura anterior de los dominios permisivos: espera a que acabe para volver a comprobarlos.",
   "selinux.permissive_none": "Ningún dominio es permisivo.",
   "selinux.permissive_warning": "Dominios permisivos encontrados: {count}. SELinux registra sus infracciones, pero no las bloquea, ni siquiera en modo «enforcing».",
   "selinux.permissive_kind_builtin": "incluido en la política",

@@ -57,13 +57,22 @@ Scope {
     // (`authorizing`: the plain reads of the state, the connections and the log never ask Polkit) or
     // the terminal that asks for the password is open.
     readonly property bool firewallAuthorizing: Boolean(firewall && (firewall.authorizing || firewall.terminalRunning))
-    // One authorization prompt at a time across the window's services. The read of the permissive
-    // domains (also the process of a dropped read, which outlives the window that closed and ends by
-    // itself) holds one: the pages that change things with the contexts or firewall services wait for
-    // it. The other way round, the summary waits while those two hold a prompt (`windowWorking` of its
-    // view), also when a click outside closed the window meanwhile and `open selinux` shows it again.
+    // One authorization prompt at a time across the window's services, one criterion for every control
+    // that can open one (a change, a read with authorization, a terminal that asks for the sudo
+    // password): it waits while ANOTHER service of the window holds a prompt, whatever page is on
+    // screen (a click outside closes the window while a service works, and `open ...` then shows
+    // another page). The holders are: the SELinux service (a boolean, a fix or the return to Enforcing,
+    // its terminal, and the read of the permissive domains with the process of a dropped read, which
+    // outlives the window that closed and ends by itself: `permissiveBusy`), the contexts service, the
+    // firewall (`firewallAuthorizing`) and the terminal that installs the package of the alerts. Each
+    // view gets what the OTHER services hold as `windowWorking`; its own service is in its own `busy`.
     readonly property bool permissiveBusy: Boolean(selinux && (selinux.permissiveLoading || selinux.permissiveRunning))
-    readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing
+    readonly property bool installTerminalRunning: Boolean(packageTerminal && packageTerminal.running)
+    // The summary and the booleans (the SELinux service): the contexts, the firewall, the install terminal.
+    readonly property bool otherServicesWorking: contextsWorking || firewallAuthorizing || installTerminalRunning
+    readonly property bool contextsBlocked: selinuxWorking || firewallAuthorizing || installTerminalRunning
+    readonly property bool firewallBlocked: selinuxWorking || contextsWorking || installTerminalRunning
+    readonly property bool alertsBlocked: firewallAuthorizing || installTerminalRunning
     readonly property bool alertsWorking: selinuxWorking || contextsWorking
     readonly property bool pageLocked: open && ((page === "firewall" && firewallWorking)
         || (page === "selinux" && summaryWorking) || (page === "booleans" && selinuxWorking)
@@ -73,9 +82,11 @@ Scope {
     // with a change running and `open ...` shows another page again, and the prompt of Polkit of the
     // service that works must never be covered. That is the firewall, the SELinux service (a boolean,
     // a fix or the return to Enforcing), the contexts, the read of the permissive domains and the
-    // process of a stopped read.
-    readonly property bool keyboardReleased: Boolean(firewallWorking || selinuxWorking || contextsWorking
-        || summaryWorking || permissiveBusy)
+    // process of a stopped read. The firewall counts as working on its own page (its reads are on screen
+    // and the page stays locked meanwhile); on any other page it releases the keyboard only while it can
+    // ask for an authorization (`firewallAuthorizing`): its plain reads never ask Polkit.
+    readonly property bool keyboardReleased: Boolean(firewallAuthorizing || (page === "firewall" && firewallWorking)
+        || selinuxWorking || contextsWorking || summaryWorking || permissiveBusy)
     // The surface is hidden while the terminal asks for the sudo password, whatever the page: the
     // full-screen Overlay layer must never cover that terminal (a click outside is ignored then,
     // so only Esc would close it). The state is kept and the window reappears when it ends.

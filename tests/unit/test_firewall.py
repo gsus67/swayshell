@@ -3734,8 +3734,27 @@ ShellRoot {
             confirmView.permissiveBusy = false;
             const permissiveFreeAfter = confirmView.canMutateNow && confirmView.readyToMutate;
             confirmView.pendingConfirmation = null;
+            // The same while another service of the window holds a prompt (the SELinux service, the contexts,
+            // the terminal that installs a package: the window sets `windowWorking`), and the terminal that
+            // installs firewalld (it asks for the sudo password) waits for both.
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const windowWasArmed = confirmView.confirming;
+            const terminalFree = !confirmView.terminalBlocked;
+            confirmView.windowWorking = true;
+            const windowDropped = !confirmView.confirming && !confirmView.canMutateNow
+                && !confirmView.readyToMutate && !confirmView.rulesEditable && confirmView.terminalBlocked;
+            confirmView.armConfirmation({kind: "port", port: "8080", protocol: "tcp"});
+            const windowNoArm = !confirmView.confirming;
+            confirmView.windowWorking = false;
+            confirmView.permissiveBusy = true;
+            const readBlocksTerminal = confirmView.terminalBlocked;
+            confirmView.permissiveBusy = false;
+            const windowFreeAfter = confirmView.canMutateNow && confirmView.readyToMutate
+                && !confirmView.terminalBlocked;
+            confirmView.pendingConfirmation = null;
             const permissiveHolds = permissiveFreeBefore && permissiveWasArmed && permissiveDropped
-                && permissiveNoArm && permissiveFreeAfter;
+                && permissiveNoArm && permissiveFreeAfter && windowWasArmed && terminalFree && windowDropped
+                && windowNoArm && readBlocksTerminal && windowFreeAfter;
             const checks = [
                 permissiveHolds, authRequired, checking, readUnavailable, loadedPolicies, unknownPermanentDefaultsRuntime,
                 saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,

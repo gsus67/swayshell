@@ -593,15 +593,41 @@ ShellRoot {
         fakeFirewall.terminalRunning = true;
         const firewallTerminalHolds = win.otherServicesWorking && win.firewallAuthorizing;
         fakeFirewall.terminalRunning = false;
+        // The terminal that installs the missing package asks for the sudo password: it holds every page.
+        fakePackageTerminal.running = true;
+        const installHolds = win.otherServicesWorking && win.contextsBlocked && win.firewallBlocked
+            && win.alertsBlocked && win.installTerminalRunning;
+        fakePackageTerminal.running = false;
         results.oneAuthorizationAtATime = quietBefore && readHolds && stoppedHolds && contextsHold
-            && firewallReads && firewallHolds && firewallTerminalHolds
-            && !win.permissiveBusy && !win.otherServicesWorking && !win.firewallAuthorizing;
+            && firewallReads && firewallHolds && firewallTerminalHolds && installHolds
+            && !win.permissiveBusy && !win.otherServicesWorking && !win.firewallAuthorizing
+            && !win.contextsBlocked && !win.firewallBlocked && !win.alertsBlocked;
+
+        // 12d2. What each page waits for is what the OTHER services hold, never its own service (that is
+        // in the busy of its view): the contexts and the firewall wait for the SELinux service, the
+        // summary and the booleans do not wait for it, and the alerts wait for the firewall prompt only
+        // (its own changes run on the SELinux and contexts services and are in the view's own busy).
+        const blocked = () => [win.otherServicesWorking, win.contextsBlocked, win.firewallBlocked, win.alertsBlocked];
+        const holdersByService = [];
+        fakeSelinux.applying = true;
+        holdersByService.push(is(blocked(), [false, true, true, false]));
+        fakeSelinux.applying = false;
+        fakeContexts.applying = true;
+        holdersByService.push(is(blocked(), [true, false, true, false]));
+        fakeContexts.applying = false;
+        fakeFirewall.authorizing = true;
+        holdersByService.push(is(blocked(), [true, true, false, true]));
+        fakeFirewall.authorizing = false;
+        holdersByService.push(is(blocked(), [false, false, false, false]));
+        results.eachPageWaitsForTheOtherServices = holdersByService.every(ok => ok);
 
         // 12e. Every page gives the keyboard up while ANY service of the window works (the window was
         // closed with a change running and `open ...` shows another page again), so that the prompt of
         // Polkit of that service is not covered; with nothing working every page keeps the keyboard.
+        // The firewall reading the state, the connections or the log (`busy` without `authorizing`) asks
+        // Polkit for nothing: it only releases the keyboard on its own page (checked after the loop).
         const workers = {
-            firewallBusy: [fakeFirewall, "busy"], firewallTerminal: [fakeFirewall, "terminalRunning"],
+            firewallAuthorizing: [fakeFirewall, "authorizing"], firewallTerminal: [fakeFirewall, "terminalRunning"],
             selinuxApplying: [fakeSelinux, "applying"], selinuxAction: [fakeSelinux, "actionApplying"],
             selinuxTerminal: [fakeSelinux, "terminalRunning"], permissiveRead: [fakeSelinux, "permissiveLoading"],
             permissiveStopped: [fakeSelinux, "permissiveRunning"], contextsApplying: [fakeContexts, "applying"],
@@ -620,6 +646,13 @@ ShellRoot {
                 holder[key] = false;
                 if (win.keyboardReleased) keyboardFailures.push(pageId + ":" + name + ":stays");
             }
+        }
+        for (const pageId of ["firewall", "selinux", "booleans", "contexts", "alerts"]) {
+            win.selectPage(pageId);
+            fakeFirewall.busy = true;
+            if (win.keyboardReleased !== (pageId === "firewall")) keyboardFailures.push(pageId + ":firewallReads");
+            fakeFirewall.busy = false;
+            if (win.keyboardReleased) keyboardFailures.push(pageId + ":firewallReads:stays");
         }
         if (keyboardFailures.length > 0) console.error("KEYBOARD_FAILED", JSON.stringify(keyboardFailures));
         results.everyPageGivesTheKeyboardUp = keyboardFailures.length === 0;
@@ -1862,6 +1895,20 @@ ShellRoot {
         check("permissive_no_confirm", !svcF.applying && !svcF.terminalStarting && !svcF.terminalRunning);
         // The service itself refuses a change meanwhile (the page never reaches it).
         viewF.permissiveBusy = false;
+        // 11b. The same holds while ANOTHER service of the window holds an authorization prompt (the
+        // contexts, the firewall, the terminal that installs a package): the window sets `windowWorking`.
+        viewF.armChange(net, "on", "session");
+        preview(svcF, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        check("window_armed", viewF.confirming && viewF.canConfirmPending);
+        viewF.windowWorking = true;
+        check("window_wait", viewF.busy && !viewF.canChange && !viewF.confirming && !viewF.canConfirmPending
+            && !named(viewF, "selinuxBoolean_" + net).switchInteractive);
+        viewF.confirmPending();
+        viewF.armChange(net, "on", "session");
+        check("window_no_confirm", !svcF.applying && !svcF.terminalStarting && !svcF.terminalRunning
+            && !viewF.confirming && svcF.previewName === "");
+        viewF.windowWorking = false;
+        check("window_free", !viewF.busy && viewF.canChange);
         viewF.armChange(net, "on", "session");
         preview(svcF, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
         const armedReady = viewF.canConfirmPending;
@@ -2045,6 +2092,17 @@ ShellRoot {
             && idle.previewRequest === null);
         idleView.permissiveBusy = false;
         check("permissive_free", idleView.idle && idleView.readIdle);
+
+        // 1c. The same while ANOTHER service of the window holds an authorization prompt (the SELinux
+        // service, the firewall, the terminal that installs a package): the window sets `windowWorking`.
+        idleView.windowWorking = true;
+        idleView.loadPorts();
+        idleView.review(idleView.fileRequest);
+        check("window_wait", !idleView.idle && idleView.readIdle && !idleView.confirming
+            && idleView.pendingConfirmation === null && !idleView.canConfirmPending && !idle.previewLoading
+            && idle.previewRequest === null);
+        idleView.windowWorking = false;
+        check("window_free", idleView.idle && idleView.readIdle);
 
         // 2. The two tabs: files first, then ports.
         check("tab_files", idleView.tab === "files" && shown(idleView, "selinuxCtxFileAddCard")
@@ -4014,6 +4072,19 @@ ShellRoot {
             && shown(view, "missingPackageOpenTerminal") && shown(view, "selinuxAlertsRead"));
         named(card, "missingPackageOpenTerminal").clicked();
         check("missing_terminal", same(installer.asked, ["%(install)s"]) && !sel.alertsLoading);
+        // The terminal asks for the sudo password: it waits while another service of the window holds an
+        // authorization prompt or the read of the permissive domains does (one prompt at a time).
+        const openButton = named(card, "missingPackageOpenTerminal");
+        view.windowWorking = true;
+        const waitsForWindow = !openButton.interactive && card.terminalBlocked;
+        openButton.clicked();
+        view.windowWorking = false;
+        view.permissiveBusy = true;
+        const waitsForRead = !openButton.interactive && card.terminalBlocked;
+        openButton.clicked();
+        view.permissiveBusy = false;
+        check("missing_terminal_waits", waitsForWindow && waitsForRead && openButton.interactive
+            && same(installer.asked, ["%(install)s"]));
         sel.applyAlertsParsed({ok: false, messageKey: "selinux.read_failed"});
         check("error", !shown(view, "selinuxAlertsMissing") && shown(view, "selinuxAlertsRead")
             && named(view, "selinuxAlertsMessage").text === I18n.t("selinux.read_failed"));
@@ -4424,12 +4495,13 @@ ShellRoot {
             && rows(view).length === 0;
     }
     // Nothing of an earlier read is left: not read, no list, no command, no preview.
-    function forgotten(service, view) {
+    // `key` is what the view says: "not read", or "finishing" while the process of a dropped read still runs.
+    function forgotten(service, view, key) {
         return service.permissiveStatus === "" && service.permissiveDomains.length === 0
             && service.permissiveMessageKey === "" && service.permissiveCommand === ""
             && !service.permissiveLoading && !service.permissivePreviewLoading
             && service.permissivePreviewCommand === ""
-            && statusText(view) === I18n.t("selinux.permissive_not_read") && rows(view).length === 0
+            && statusText(view) === I18n.t(key || "selinux.permissive_not_read") && rows(view).length === 0
             && !shown(view, "selinuxPermissiveCommand");
     }
     // A preview that was refused: no command to confirm and nothing that could be read with it.
@@ -4745,8 +4817,8 @@ ShellRoot {
             // service stays busy until the helper has ended by itself.
             closing.forgetPermissive();
             dropping.forgetPermissive();
-            check("pc_forgotten", forgotten(closing, closingView));
-            check("pd_forgotten", forgotten(dropping, droppingView));
+            check("pc_forgotten", forgotten(closing, closingView, "selinux.permissive_finishing"));
+            check("pd_forgotten", forgotten(dropping, droppingView, "selinux.permissive_finishing"));
             check("pc_dropped_not_killed", closing.permissiveDiscarded && closing.permissiveRunning
                 && !closing.permissiveLoading && !closing.permissiveStarting);
             // And opens again at once, before the process of the dropped read has ended: nothing starts,
@@ -4778,6 +4850,15 @@ ShellRoot {
                 && !named(closingView, "selinuxPermissiveLoad").interactive);
             named(closingView, "selinuxPermissiveLoad").clicked();
             check("pc_button_waits", !closingView.readConfirming && !closing.permissivePreviewLoading);
+            // And the text says why the button waits (an earlier read is still ending), not "not read". The
+            // summary itself can be read again meanwhile (that opens no prompt: only a read in flight, that
+            // the window waits for, locks it), and a confirmation left open cannot start the read.
+            check("pc_text_finishing", closingView.permissiveRunning && !closingView.permissiveReading
+                && named(closingView, "selinuxPermissiveStatus").text === I18n.t("selinux.permissive_finishing")
+                && closingView.canReload === (!closing.loading && !closing.running));
+            closingView.readConfirming = true;
+            check("pc_read_card_waits", !named(closingView, "selinuxPermissiveConfirmation").canConfirm);
+            closingView.readConfirming = false;
             stage = 2;
         } else if (stage === 2 && !closing.permissiveRunning) {
             // The helper slept 0.8 s and then answered with a list: it ended by itself (a kill would have
@@ -8787,7 +8868,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1245-1252"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1253-1260"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "208-212"):("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -8813,7 +8894,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
                 self.assertIn(needle, text, where)
         # The ranges that used to be cited for the same code must not come back.
         for stale in ("firewall.py:343-351", "firewalld_dbus.py:312-317", "FirewallView.qml:1053-1060",
-                      "FirewallView.qml:1241-1248"):
+                      "FirewallView.qml:1241-1248", "FirewallView.qml:1245-1252"):
             self.assertNotIn(stale, design)
 
     @staticmethod

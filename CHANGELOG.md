@@ -33,10 +33,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ventana y se vuelva a abrir; y en ese caso la ventana, reabierta en cualquier página (Cortafuegos,
   Booleanos, Contextos, Avisos o el resumen) mientras otro servicio aplica un cambio con Polkit,
   también cede el teclado para no tapar su aviso: el teclado se cede en todas las páginas mientras
-  trabaje cualquiera de los servicios de la ventana. Los cambios de un booleano, las soluciones de Avisos y el
+  trabaje cualquiera de los servicios de la ventana que pueda pedir autorización (del cortafuegos,
+  fuera de su página, solo mientras puede pedirla: sus lecturas de estado, conexiones y registros
+  no piden Polkit). Los cambios de un booleano, las soluciones de Avisos y el
   reintento en una terminal tampoco empiezan mientras sigue vivo el proceso de una lectura descartada.
-  Así la ventana no abre dos avisos de Polkit a la vez; otros programas
-  del sistema pueden abrir avisos propios. Textos en español e inglés.
+  Las terminales que instalan un paquete (cortafuegos y Avisos) esperan igual a los demás avisos,
+  y cada página espera a los avisos de los otros servicios con un único criterio. Con el proceso de
+  una lectura descartada todavía vivo, el resumen se puede volver a leer (eso no abre ningún aviso)
+  y el botón de la lectura dice que aún termina una lectura anterior en vez de «sin leer»; la
+  página y «Actualizar» solo se bloquean mientras se lee. Así la ventana no abre dos avisos de
+  Polkit a la vez; otros programas del sistema pueden abrir avisos propios. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

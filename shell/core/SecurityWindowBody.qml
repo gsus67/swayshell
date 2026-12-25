@@ -484,6 +484,7 @@ FocusScope {
                     selinux: rootItem.controller.selinux
                     contexts: rootItem.controller.contexts
                     permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.alertsBlocked
                     installTerminal: rootItem.controller.packageTerminal
                     // Same scroll contract as the booleans page, except after a confirmation that started
                     // something: what shows it is at the top.
@@ -507,6 +508,7 @@ FocusScope {
                     visible: rootItem.controller.page === "booleans"
                     selinux: rootItem.controller.selinux
                     permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.otherServicesWorking
                     // The card opens at the top; whatever ends it, the page goes back to where it was
                     // (once the view has laid the page out without the card).
                     onConfirmingChanged: {
@@ -531,6 +533,7 @@ FocusScope {
                     visible: rootItem.controller.page === "contexts"
                     contexts: rootItem.controller.contexts
                     permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.contextsBlocked
                     // The link of a port label: the firewall page opens with the port typed in and
                     // nothing else (no confirmation is armed, no firewall action is called).
                     onFirewallRequested: (port, protocol) => rootItem.openFirewallWith(port, protocol)
@@ -555,6 +558,7 @@ FocusScope {
                     visible: rootItem.controller.page === "firewall"
                     firewall: rootItem.controller.firewall
                     permissiveBusy: rootItem.controller.permissiveBusy
+                    windowWorking: rootItem.controller.firewallBlocked
                     // Ligado a la ventana (no al marco) para no crear un ciclo con implicitHeight.
                     // En pantallas bajas (720p) la lista de actividad no ocupa media ventana.
                     activityMaxHeight: Math.min(320, Math.max(120, rootItem.height * 0.4))

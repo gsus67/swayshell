@@ -43,8 +43,11 @@ Item {
     // The read of the permissive domains waits for its authorization (or its stopped process has not
     // ended): the service refuses a change meanwhile, so none is armed or confirmed. The window sets it.
     property bool permissiveBusy: false
+    // Another service of the window (contexts, firewall, the install terminal) holds an authorization
+    // prompt: a second one would be a second authorization prompt. The window sets it.
+    property bool windowWorking: false
     readonly property bool busy: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
-        || permissiveBusy
+        || permissiveBusy || windowWorking
     // A switch can ask for a change only while the list is the one SELinux reported, and nothing else
     // is decided or running.
     readonly property bool canChange: Boolean(selinux) && status === "ok" && !reading && !busy && !confirming
