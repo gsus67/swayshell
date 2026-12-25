@@ -2216,7 +2216,7 @@ ShellRoot {
             ["lbp_other_command", JSON.stringify({ok: true, messageKey: "", command: otherCommand}), 0],
             ["lbp_chained", JSON.stringify({ok: true, messageKey: "", command: cmd + "; reboot"}), 0],
             ["lbp_no_pkexec", JSON.stringify({ok: true, messageKey: "",
-                                              command: "semanage boolean -l -C"}), 0],
+                command: "semanage boolean -l -C"}), 0],
             ["lbp_no_option", JSON.stringify({ok: true, messageKey: "",
                 command: "/usr/bin/pkexec /usr/sbin/semanage boolean -l"}), 0],
             ["lbp_no_command", JSON.stringify({ok: true, messageKey: ""}), 0],
