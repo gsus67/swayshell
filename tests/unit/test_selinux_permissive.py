@@ -405,6 +405,17 @@ class PermissiveInterfaceTests(unittest.TestCase):
         self.assertIn("terminalBlocked: view.busy", alerts)
         self.assertIn("onOpenTerminalRequested: if (!view.busy) view.installTerminal.open(", alerts)
 
+    def test_the_install_terminal_of_the_alerts_page_never_shows_the_notice_of_another_operation(self):
+        # Only the alerts page opens the install terminal, and the window hides its surface while that
+        # terminal runs: `alertsBlocked` lists it (the controls stay held) but its notice is never on screen.
+        callers = [path.name for path in (ROOT / "shell/core").glob("*.qml")
+                   if "installTerminal.open(" in path.read_text(encoding="utf-8")]
+        self.assertEqual(callers, ["SelinuxAlertsView.qml"])
+        window = self.read("shell/core/SecurityWindow.qml")
+        start = window.index("readonly property bool surfaceVisible:")
+        self.assertIn("packageTerminal.running", window[start:window.index("\n\n", start)])
+        self.assertIn("visible: overlay.surfaceVisible", window)
+
     def test_a_stopped_read_blocks_the_next_one_until_its_process_ends(self):
         service = self.read("shell/core/SelinuxService.qml")
         self.assertIn("readonly property bool permissiveRunning: permissiveProcess.running\n", service)

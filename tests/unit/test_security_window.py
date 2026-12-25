@@ -534,6 +534,11 @@ ShellRoot {
         win.packageTerminal = fakePackageTerminal;
         fakePackageTerminal.running = true;
         results.packageTerminalHides = win.surfaceVisible === false;
+        // It is the terminal of the alerts page itself: while it runs the page counts as blocked
+        // (`alertsBlocked`) but the surface is hidden, so the notice about ANOTHER operation is never
+        // on screen for it.
+        results.packageTerminalOwnPageHidden = win.page === "alerts" && win.alertsBlocked
+            && win.installTerminalRunning && win.surfaceVisible === false;
         fakePackageTerminal.running = false;
         results.packageTerminalBack = win.surfaceVisible === true;
 

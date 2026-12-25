@@ -14,11 +14,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y la ventana no lo mostraba. Ahora el botón «Comprobar dominios permisivos (autorización)»
   enseña el comando exacto, pide confirmación y solo entonces lo lee con Polkit (nunca al
   arrancar ni de forma periódica). Si hay alguno, avisa y los lista, con su origen («incluido en
-  la política» o «personalizado»); si no se puede leer, dice «No se pudieron leer los dominios
-  permisivos.» (texto neutro: la vista previa también lo usa y no pide autorización) y nunca «Ningún
-  dominio es permisivo.». Solo lee: no añade ni quita ninguno. Cuando otro servicio de la ventana
-  tiene una autorización abierta, cada página y la tarjeta del paquete que falta lo dicen con un
-  aviso en lugar de dejar los controles desactivados sin motivo.
+  la política» o «personalizado»); si no se puede leer, muestra un aviso que empieza por «No se
+  pudieron leer los dominios permisivos.» (texto neutro: la vista previa también lo usa y no pide
+  autorización) y nunca «Ningún dominio es permisivo.». Las órdenes SELinux con autorización
+  vacían también `LANGUAGE` (gettext lo lee antes que `LC_ALL` y pkexec lo conserva): las
+  cabeceras de `semanage` ya no salen traducidas. Solo lee: no añade ni quita ninguno. Cuando
+  otro servicio de la ventana tiene una autorización abierta, cada página y la tarjeta del
+  paquete que falta lo dicen con un aviso en lugar de dejar los controles desactivados sin
+  motivo.
   Detalle en `docs/SELINUX.md`. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
