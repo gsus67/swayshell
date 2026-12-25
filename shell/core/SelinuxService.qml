@@ -1126,11 +1126,13 @@ Scope {
                 || permissiveLoading || permissiveStarting || permissiveRunning
                 || applying || applyProcess.running || actionApplying || actionProcess.running || terminal.running)
             return false;
+        // What the read runs is the command that was shown. It is taken before the state changes: the page
+        // closes its confirmation (and clears this preview) as soon as the service is busy.
+        const shown = localBooleansPreviewCommand;
+        localBooleansCommand = shown;
         localBooleansLoading = true;
         localBooleansStarting = true;
         localBooleansDiscarded = false;
-        // What the read runs is the command that was shown.
-        localBooleansCommand = localBooleansPreviewCommand;
         localBooleansStatus = "";
         localBooleansMessageKey = "";
         localBooleanNames = null;

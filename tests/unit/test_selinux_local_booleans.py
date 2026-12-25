@@ -240,10 +240,50 @@ class LocalBooleansInterfaceTests(unittest.TestCase):
         for name in ("selinuxBooleansLocalLoad", "selinuxBooleansLocalConfirmation", "selinuxBooleansFilter_",
                      "selinuxBooleansLocalNote"):
             self.assertIn(name, view)
-        # The row says "Modificado" or "Por defecto" only once the read was made, never before.
+        # The row says "Cambio guardado" or "Sin cambio guardado" only once the read was made, never before.
         self.assertIn("selinux.bool_modified", view)
         self.assertIn("selinux.bool_default", view)
         self.assertIn("view.localLoaded", view)
+
+    def test_the_marks_and_the_note_say_that_only_saved_changes_are_read(self):
+        # `semanage boolean -l -C` lists what is in the policy store (setsebool -P): a change made until the
+        # restart is not there, so no text may call the others "default" or say that none was modified.
+        catalogs = self.catalogs()
+        session = {language: catalogs[language]["selinux.scope_session"] for language in catalogs}
+        for language, catalog in catalogs.items():
+            for key in ("selinux.bool_modified", "selinux.bool_default", "selinux.cat_modified"):
+                self.assertRegex(catalog[key].lower(), r"guardado|saved", (language, key))
+            for key in ("selinux.booleans_local_confirm", "selinux.booleans_local_note_loaded",
+                        "selinux.booleans_local_none"):
+                self.assertIn(session[language], catalog[key], (language, key))
+        for language, word in (("es", "Por defecto"), ("en", "Default")):
+            self.assertNotIn(word, (catalogs[language]["selinux.bool_default"]))
+        self.assertNotIn("valor por defecto", catalogs["es"]["selinux.booleans_local_none"])
+        self.assertNotIn("default value", catalogs["en"]["selinux.booleans_local_none"])
+
+    def test_the_note_counts_what_the_filter_shows(self):
+        view = self.read("shell/core/SelinuxBooleansView.qml")
+        self.assertIn('I18n.t("selinux.booleans_local_note_loaded", {count: categoryCounts.modified || 0})', view)
+        self.assertNotIn("localNames.length", view)
+
+    def test_no_change_is_armed_while_the_card_of_the_read_is_open(self):
+        view = self.read("shell/core/SelinuxBooleansView.qml")
+        can_change = view[view.index("readonly property bool canChange:"):view.index("readonly property bool canReload")]
+        self.assertIn("!localReadConfirming", can_change)
+        arm = view[view.index("function arm(name: string"):view.index("function armChange(")]
+        self.assertIn("localReadConfirming", arm.split("return;")[0])
+
+    def test_a_signal_the_service_lacks_is_not_ignored(self):
+        view = self.read("shell/core/SelinuxBooleansView.qml")
+        self.assertNotIn("ignoreUnknownSignals", view)
+        self.assertIn("signal localBooleansForgotten()", self.read("shell/core/SelinuxService.qml"))
+        self.assertIn("signal localBooleansForgotten()", self.read("tests/unit/test_security_window.py"))
+
+    def test_the_description_of_the_policy_lock_names_what_it_blocks_on_this_page(self):
+        for language, catalog in self.catalogs().items():
+            text = catalog["selinux.booldesc_secure_mode_policyload"]
+            self.assertRegex(text, r"booleanos|booleans", language)
+            self.assertRegex(text, r"modo|mode", language)
 
 
 NODE = shutil.which("node")
@@ -272,6 +312,17 @@ class BooleansScriptTests(unittest.TestCase):
                 self.assertNotRegex(catalog["selinux.booldesc_" + name], r"[<>]")
         self.assertGreaterEqual(len(script), 60)
         self.assertEqual(len(script), len(set(script)))
+
+    def test_only_the_names_getsebool_prints_are_described(self):
+        # `getsebool -a` prints the canonical names: allow_polyinstantiation and allow_ypbind are aliases
+        # (of polyinstantiation_enabled and nis_enabled) and never come out of it, so a text for them would
+        # never be seen while the canonical boolean had none.
+        script = self.run_script("console.log(JSON.stringify(described));")
+        for name in ("polyinstantiation_enabled", "nis_enabled", "secure_mode_policyload"):
+            self.assertIn(name, script)
+        for alias in ("allow_polyinstantiation", "allow_ypbind"):
+            self.assertNotIn(alias, script)
+        self.assertEqual(len(script), 111)
 
     def test_the_description_key_exists_only_for_the_catalog(self):
         result = self.run_script(

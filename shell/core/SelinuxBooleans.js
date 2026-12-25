@@ -42,7 +42,7 @@ const described = [
     "selinuxuser_execmod", "selinuxuser_execstack", "selinuxuser_ping", "selinuxuser_tcp_server",
     "selinuxuser_udp_server", "selinuxuser_rw_noexattrfile", "selinuxuser_mysql_connect_enabled",
     "selinuxuser_postgresql_connect_enabled",
-    "deny_execmem", "deny_ptrace", "allow_polyinstantiation", "allow_ypbind", "domain_kernel_load_modules",
+    "deny_execmem", "deny_ptrace", "polyinstantiation_enabled", "domain_kernel_load_modules",
     "mmap_low_allowed", "secure_mode_insmod", "secure_mode_policyload", "mount_anyfile", "nis_enabled",
     "daemons_dump_core", "daemons_use_tty", "daemons_enable_cluster_mode", "fips_mode",
     "cron_can_relabel", "cron_userdomain_transition", "mozilla_plugin_can_network_connect",

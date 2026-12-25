@@ -9,16 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **SELinux, Booleanos: filtro «Modificados» y descripciones en lenguaje claro (#465).** Faltaba lo
+- **SELinux, Booleanos: filtro «Cambios guardados» y descripciones en lenguaje claro (#465).** Faltaba lo
   que el diseño (§ booleanos) pedía a #150. El botón «Cargar personalizaciones completas (Polkit)»
   lee `semanage boolean -l -C` con el patrón explícito de los dominios permisivos (vista previa de
   la orden, confirmación y solo entonces Polkit; nunca al abrir; acciones `preview-list-local-booleans`
   y `list-local-booleans`; fallo: `selinux.boolean_local_read_failed`, nunca «ninguno»). Con la lectura,
-  cada fila marca «Modificado» o «Por defecto» y el filtro «Modificados» muestra solo los
-  personalizados; antes no afirma nada. 112 booleanos conocidos llevan una descripción en español y
-  en inglés (`selinux.booldesc_*`, lista cerrada) y el buscador mira también esa descripción, sin
-  distinguir mayúsculas ni acentos. Un solo aviso de Polkit a la vez: la lectura espera a las demás
-  y las demás a ella. Pruebas nuevas en `tests/unit/test_selinux_local_booleans.py`.
+  cada fila marca «Cambio guardado» o «Sin cambio guardado» y el filtro «Cambios guardados» muestra
+  solo los de la lista; antes no afirma nada. Esa orden solo ve los cambios guardados en la política
+  (`setsebool -P`): los temporales («Hasta reiniciar») no aparecen y los textos lo dicen, en vez de
+  llamar «Por defecto» a un booleano cambiado de forma temporal. La nota y la píldora cuentan los
+  mismos booleanos, y con la tarjeta de lectura abierta no se arma un cambio. 111 booleanos conocidos
+  llevan una descripción en español y en inglés (`selinux.booldesc_*`, lista cerrada, solo con los
+  nombres que imprime `getsebool -a`: `polyinstantiation_enabled` y `nis_enabled`, no sus alias) y
+  el buscador mira también esa descripción, sin distinguir mayúsculas ni acentos. Un solo aviso de
+  Polkit a la vez: la lectura espera a las demás y las demás a ella. Pruebas nuevas en
+  `tests/unit/test_selinux_local_booleans.py` y en el arnés de `tests/unit/test_security_window.py`
+  (respuestas distintas, lectura descartada, plazo, olvido, Esc).
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se

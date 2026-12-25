@@ -377,8 +377,8 @@ filas.
   solo «Confirmar» ejecuta el mismo cambio con `--terminal`, y únicamente si la vista
   previa coincide con el cambio.
 - No se infiere si un valor es persistente: la lista solo sabe el valor en ejecución, y una
-  nota lo dice. El filtro «Modificados», las marcas «Modificado»/«Por defecto» y la
-  lectura con `semanage` se describen en «Booleanos modificados (`list-local-booleans`)».
+  nota lo dice. El filtro «Cambios guardados», las marcas «Cambio guardado»/«Sin cambio guardado»
+  y la lectura con `semanage` se describen en «Booleanos modificados (`list-local-booleans`)».
   Cada booleano conocido muestra una descripción en lenguaje claro
   (`selinux.booldesc_<nombre>`, lista cerrada en `SelinuxBooleans.js` con los mismos
   nombres en `i18n/es.json` e `i18n/en.json`) y su nombre técnico como detalle; uno sin
@@ -1032,17 +1032,25 @@ interfaz no añade ni quita nunca un dominio permisivo.
 
 `semanage boolean -l -C` lee el almacén de la política, que solo puede leer root, así que usa
 el mismo patrón explícito que los dominios permisivos: `preview-list-local-booleans` muestra la
-orden exacta, el usuario la confirma en la página «Booleanos» (botón «Cargar personalizaciones
-completas (Polkit)») y solo entonces se ejecuta `pkexec semanage boolean -l -C` con Polkit. Nada
+orden exacta, el usuario la confirma en la página «Booleanos» (la tarjeta se abre con el botón
+«Cargar personalizaciones completas (Polkit)» o con el filtro «Cambios guardados» si aún no se
+leyó; en ambos casos hace falta pulsar «Confirmar») y solo entonces se ejecuta `pkexec semanage boolean -l -C` con Polkit. Nada
 lo lee al abrir ni por sondeo, y la interfaz no cambia ningún booleano con esta lectura.
 
 - El resultado es la lista ordenada de nombres de los booleanos con un valor propio de la
   máquina (`names`). Hasta 2048; más es `selinux.output_too_large`. Un nombre que no cumple el
   formato de un booleano hace fallar toda la lectura (`selinux.boolean_local_read_failed`).
-- Tras la lectura, cada fila añade junto al nombre técnico «Modificado» o «Por defecto», el filtro
-  «Modificados» muestra solo los de la lista y una nota dice cuántos hay. Antes de la lectura el
-  filtro no afirma nada: ni «0» ni una lista vacía, solo que no se ha consultado. Una lista vacía y
-  correcta dice que no hay ninguno (`selinux.booleans_local_none`).
+- `semanage boolean -l -C` solo lista los cambios guardados en el almacén de la política (los hechos
+  con `-P`, «Permanente»). Un cambio temporal («Hasta reiniciar», `setsebool` sin `-P`) no aparece:
+  por eso las marcas se llaman «Cambio guardado» y «Sin cambio guardado» (nunca «Por defecto») y la
+  nota, la confirmación y el mensaje de lista vacía dicen que los cambios temporales no se incluyen.
+- Tras la lectura, cada fila añade junto al nombre técnico «Cambio guardado» o «Sin cambio
+  guardado», el filtro «Cambios guardados» muestra solo los de la lista y una nota dice cuántos hay;
+  la nota y la píldora cuentan los mismos: los nombres de la lectura que están en la lista. Antes de
+  la lectura el filtro no afirma nada: ni «0» ni una lista vacía, solo que no se ha consultado. Una
+  lista vacía y correcta dice que ninguno tiene un cambio guardado (`selinux.booleans_local_none`).
+- Mientras la tarjeta de confirmación de la lectura está abierta no se puede armar un cambio de
+  booleano (`canChange`, `arm()`): habría dos tarjetas a la vez.
 - Una lectura que falla, se interrumpe o cuya salida no se entiende es
   `selinux.boolean_local_read_failed` y nunca se muestra como «ninguno». La interfaz
   (`localBooleansReadFailureKey`) deja pasar tal cual `selinux.root_unsupported`,

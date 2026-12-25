@@ -67,8 +67,9 @@ Item {
     // Whatever holds an authorization prompt: its own service or another one of the window.
     readonly property bool busy: ownBusy || permissiveBusy || windowWorking
     // A switch can ask for a change only while the list is the one SELinux reported, and nothing else
-    // is decided or running.
+    // is decided or running (the confirmation of the read of the saved changes is a decision too).
     readonly property bool canChange: Boolean(selinux) && status === "ok" && !reading && !busy && !confirming
+        && !localReadConfirming
     // The read of the booleans runs as the user and asks for no authorization: only this page's own
     // service holds it back, not the prompts that other services of the window hold.
     // Reloading drops the marks of the modified booleans, so it also waits for their read (ownBusy).
@@ -113,7 +114,7 @@ Item {
         if (selinux && selinux.localBooleansStatus === "error")
             return I18n.t(selinux.localBooleansMessageKey || "selinux.boolean_local_read_failed");
         if (localLoaded)
-            return I18n.t("selinux.booleans_local_note_loaded", {count: localNames.length});
+            return I18n.t("selinux.booleans_local_note_loaded", {count: categoryCounts.modified || 0});
         return I18n.t("selinux.booleans_local_note_unread");
     }
     readonly property bool showResult: resultVisible && !confirming && Boolean(selinux)
@@ -153,7 +154,6 @@ Item {
 
     Connections {
         target: view.selinux
-        ignoreUnknownSignals: true
         function onApplyingChanged(): void {
             if (view.selinux.applying)
                 view.resultVisible = true;
@@ -290,7 +290,7 @@ Item {
     }
 
     function arm(name: string, value: string, scope: string, viaTerminal: bool): void {
-        if (!selinux || confirming || busy || status !== "ok")
+        if (!selinux || confirming || localReadConfirming || busy || status !== "ok")
             return;
         // A retry keeps the failed result on show: cancelling brings it back with its buttons.
         if (!viaTerminal)
