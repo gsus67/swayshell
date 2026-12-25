@@ -12,8 +12,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Buscar «booleanos» en el menú de inicio ya encuentra SELinux (#468).** A las palabras de
   búsqueda de la entrada SELinux les faltaban los temas que muestra su ventana. Ahora también
   responde a booleanos, contextos, puertos, avisos y `setroubleshoot` (y a `booleans`, `contexts`,
-  `ports` y `alerts` en inglés). La entrada sigue saliendo una sola vez en Seguridad. No hay
-  sondeos al arrancar ni texto de interfaz nuevo.
+  `ports` y `alerts` en inglés). Cortafuegos también sale al buscar «puerto», «puertos», `port` o
+  `ports`. Cada entrada sigue saliendo una sola vez en Seguridad. No hay sondeos al arrancar ni
+  texto de interfaz nuevo.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se
