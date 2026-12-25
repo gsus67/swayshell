@@ -166,6 +166,14 @@ ShellRoot {
                 canOpenTerminal: true
             }
             MissingPackageCard {
+                id: missingBlocked
+                width: parent.width
+                title: "Missing"
+                command: "dnf install firewalld"
+                canOpenTerminal: true
+                terminalBlocked: true
+            }
+            MissingPackageCard {
                 id: missingPlain
                 width: parent.width
                 title: "Missing"
@@ -284,12 +292,19 @@ ShellRoot {
             && visibleNamed(missingCard, "missingPackageOpenTerminal").length === 1
             && visibleNamed(missingPlain, "missingPackageOpenTerminal").length === 0
             && visibleNamed(missingPlain, "missingPackageCommand").length === 0;
+        // A blocked terminal button says why: another operation may be waiting for an authorization.
+        const waiting = visibleNamed(missingBlocked, "missingPackageWaiting");
+        const waitingOk = waiting.length === 1 && waiting[0].text === I18n.t("security.authorization_wait")
+            && waiting[0].text !== "security.authorization_wait"
+            && visibleNamed(missingCard, "missingPackageWaiting").length === 0
+            && visibleNamed(missingPlain, "missingPackageWaiting").length === 0
+            && named(missingBlocked, "missingPackageOpenTerminal").interactive === false;
         const terminalBtn = named(missingCard, "missingPackageOpenTerminal");
         if (terminalBtn) terminalBtn.clicked();
         const terminalOk = root.terminals === 1;
 
         const checks = [argvOk, dbusOk, detailsOk, mixedOk, partialCopyOk, maskedOk, noGdbusOk, loadingOk, failedOk, emptyOk,
-                        blockedOk, statusHiddenWhenReady, extraOk, missingOk, terminalOk];
+                        blockedOk, statusHiddenWhenReady, extraOk, missingOk, waitingOk, terminalOk];
         if (!checks.every(Boolean)) {
             console.error("CARDS_QML_FAILED", JSON.stringify(checks));
             Qt.exit(1);

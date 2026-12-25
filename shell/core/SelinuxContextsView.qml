@@ -432,6 +432,12 @@ Item {
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
 
+        // The fields below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
+
         Text {
             id: titleText
             objectName: "selinuxCtxTitle"

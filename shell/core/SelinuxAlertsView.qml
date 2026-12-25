@@ -529,6 +529,12 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
         spacing: Theme.spacing * 1.5
 
+        // The buttons below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
+
         Title {
             objectName: "selinuxAlertsTitle"
             text: view.status === "ok" ? I18n.t("selinux.alerts_title_count", {count: view.selinux.alertsTotal})

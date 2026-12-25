@@ -23,6 +23,7 @@ SpeedTestWindow 1.0 SpeedTestWindow.qml
 SecurityCard 1.0 SecurityCard.qml
 CommandConfirmationCard 1.0 CommandConfirmationCard.qml
 MissingPackageCard 1.0 MissingPackageCard.qml
+AuthorizationNotice 1.0 AuthorizationNotice.qml
 FirewallService 1.0 FirewallService.qml
 FirewallView 1.0 FirewallView.qml
 SelinuxAlertsView 1.0 SelinuxAlertsView.qml

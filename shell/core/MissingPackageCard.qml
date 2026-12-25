@@ -10,8 +10,8 @@ SecurityCard {
     property string description: ""
     property string command: ""
     property bool canOpenTerminal: false
-    // Another authorization prompt is open (or a read that holds one): the terminal asks for the sudo
-    // password too, so its button waits.
+    // Another authorization prompt is open (or a read that holds one): the terminal asks for the
+    // administrator password too, so its button waits.
     property bool terminalBlocked: false
     signal openTerminalRequested()
 
@@ -87,6 +87,13 @@ SecurityCard {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
             }
+        }
+
+        // Why the button waits: the person must not be left with a disabled button and no reason.
+        AuthorizationNotice {
+            objectName: "missingPackageWaiting"
+            width: parent.width
+            waiting: card.canOpenTerminal && card.terminalBlocked
         }
 
         IconButton {

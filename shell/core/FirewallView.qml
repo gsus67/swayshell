@@ -121,7 +121,7 @@ Item {
     property bool windowWorking: false
     readonly property bool canMutateNow: Boolean(firewall && firewall.available && firewall.canMutate && !firewall.busy)
         && !permissiveBusy && !windowWorking
-    // The terminal that installs the firewall asks for the sudo password: like any other prompt, it waits
+    // The terminal that installs the firewall asks for the administrator password: like any other prompt, it waits
     // for the ones that are open (its own too: a change, or the terminal of an authorization).
     readonly property bool terminalBlocked: permissiveBusy || windowWorking
         || Boolean(firewall && (firewall.authorizing || firewall.terminalRunning))
@@ -589,6 +589,12 @@ Item {
         anchors.top: parent.top
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
+
+        // The changes below wait while another service of the window holds an authorization prompt.
+        AuthorizationNotice {
+            width: parent.width
+            waiting: view.permissiveBusy || view.windowWorking
+        }
 
         // Header: icon, title, backend tag, status line, and action buttons.
         Item {

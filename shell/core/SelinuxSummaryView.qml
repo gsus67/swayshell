@@ -212,6 +212,13 @@ Item {
         anchors.margins: Theme.spacing
         spacing: Theme.spacing * 1.5
 
+        // The buttons below wait while another service of the window holds an authorization prompt (the
+        // read of the permissive domains of this page has its own state).
+        AuthorizationNotice {
+            width: parent.width
+            waiting: view.windowWorking
+        }
+
         Item {
             width: parent.width
             implicitHeight: Math.max(titleText.implicitHeight, reloadButton.implicitHeight)

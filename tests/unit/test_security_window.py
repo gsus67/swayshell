@@ -8902,7 +8902,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (db, "382-383"): ("def remove_service", 'return self._call("removeService"', ()),
             (pu, "29-33"): ("def unit_flags", '"-p", "".join(("TimeoutStopSec="', ()),
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
-            (view, "1253-1260"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
+            (view, "1259-1266"):("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "208-212"):("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
             ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
             ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
@@ -8967,6 +8967,58 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.design_line_citations("one\n\n\ntwo `a.py:1` and\n\n\n`:4`\n", paths)
         with self.assertRaises(AssertionError):
             self.design_line_citations("`:4`\n", paths)
+
+    def test_selinux_guide_line_references_point_at_the_code_they_name(self):
+        # The cited ranges of docs/SELINUX.md drifted from the code they name (#150): each one is
+        # checked, and each needs an entry here, so none can be added without checking where it points.
+        selinux = "lib/swayshell/selinux.py"
+        expected = {
+            (selinux, "262-265"): ("env=dict(COMMAND_ENV if env is None else env)", "preexec_fn=die_with_parent()",
+                                   ("shell=False", "close_fds=True")),
+        }
+        cited = self.design_line_citations(self.read("docs/SELINUX.md"),
+                                           {Path(path).name: path for path, _ in expected})
+        self.assertEqual(sorted({key for _, key in cited}), sorted(expected))
+        for line_number, (path, item) in cited:
+            first, _, last = item.partition("-")
+            first, last = int(first), int(last or first)
+            lines = self.read(path).splitlines()
+            where = f"{path}:{item} (docs/SELINUX.md:{line_number})"
+            self.assertLessEqual(last, len(lines), where)
+            starts, ends, needles = expected[(path, item)]
+            self.assertTrue(lines[first - 1].strip().startswith(starts), f"{where}: starts at {lines[first - 1]!r}")
+            self.assertTrue(lines[last - 1].strip().startswith(ends), f"{where}: ends at {lines[last - 1]!r}")
+            text = "\n".join(lines[first - 1:last])
+            for needle in needles:
+                self.assertIn(needle, text, where)
+        self.assertNotIn("selinux.py:227-230", self.read("docs/SELINUX.md"))
+
+    def test_every_page_says_why_its_controls_wait_for_another_authorization(self):
+        # Controls that another service disables (`windowWorking`, `permissiveBusy`) are never left
+        # disabled with no reason on screen (#150): each page and the missing-package card show one notice.
+        notice = self.read("shell/core/AuthorizationNotice.qml")
+        self.assertIn('I18n.t("security.authorization_wait")', notice)
+        self.assertIn("visible: waiting", notice)
+        self.assertIn("textFormat: Text.PlainText", notice)
+        self.assertRegex(self.read("shell/core/qmldir"), r"(?m)^AuthorizationNotice 1\.0 AuthorizationNotice\.qml$")
+        for lang in ("es", "en"):
+            text = json.loads(self.read(f"i18n/{lang}.json"))["security.authorization_wait"]
+            self.assertTrue(text.strip(), lang)
+            self.assertNotRegex(text, r"(?i)\bsudo\b", lang)
+        # What each page waits for: the same terms as the gate that disables its controls.
+        waits = {"SelinuxSummaryView.qml": "waiting: view.windowWorking",
+                 "SelinuxBooleansView.qml": "waiting: view.permissiveBusy || view.windowWorking",
+                 "SelinuxAlertsView.qml": "waiting: view.permissiveBusy || view.windowWorking",
+                 "SelinuxContextsView.qml": "waiting: view.permissiveBusy || view.windowWorking",
+                 "FirewallView.qml": "waiting: view.permissiveBusy || view.windowWorking"}
+        for name, binding in waits.items():
+            source = self.read("shell/core/" + name)
+            self.assertEqual(source.count("AuthorizationNotice {"), 1, name)
+            self.assertIn(binding, source, name)
+            self.assertNotRegex(source, r"(?i)\bsudo\b", name)
+        card = self.read("shell/core/MissingPackageCard.qml")
+        self.assertIn("waiting: card.canOpenTerminal && card.terminalBlocked", card)
+        self.assertNotRegex(card, r"(?i)\bsudo\b")
 
     def test_documentation_tables_are_not_split(self):
         # A paragraph in the middle of a table leaves the rows after it as plain text.

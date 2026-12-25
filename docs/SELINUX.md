@@ -214,7 +214,7 @@ Tres detalles de ejecución:
   puente (la interfaz lo mata al vencer su plazo, que es más largo, o se cierra el shell),
   nadie pide la parada y solo queda `RuntimeMaxSec` como tope de la unidad; además el cliente
   `systemd-run` envuelto no se ata al puente (lleva el entorno propio, sin `die_with_parent`,
-  `lib/swayshell/selinux.py:227-230`) y sobrevive a su muerte. Si la parada falla, la unidad y
+  `lib/swayshell/selinux.py:262-265`) y sobrevive a su muerte. Si la parada falla, la unidad y
   el motivo quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
   la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
   pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
@@ -929,8 +929,9 @@ interfaz no añade ni quita nunca un dominio permisivo.
   conservan su texto `selinux.root_unsupported` y `selinux.privilege_unavailable`; cualquier otra
   clave se traduce. Lo mismo vale para la vista previa de la orden (`failPermissivePreview`, también
   cuando vence su plazo de 30 s): las dos usan la misma traducción (`permissiveReadFailureKey`).
-  El texto de `selinux.permissive_read_failed` nombra las causas: autorización no concedida, plazo
-  vencido, respuesta demasiado grande o salida no entendida.
+  El texto de `selinux.permissive_read_failed` es neutro, porque la vista previa de la orden también
+  lo usa y no pide autorización: nombra plazo vencido, respuesta demasiado grande o salida no
+  entendida, y la autorización no concedida solo «si se pedía».
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata
   la lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado
@@ -964,6 +965,12 @@ interfaz no añade ni quita nunca un dominio permisivo.
   terminal pide la contraseña) y `open ...` la vuelva a abrir. Lo que no pide autorización no
   espera a los demás: la recarga de la lista de booleanos (`getsebool`, como el usuario) solo
   la frena el servicio de su propia página (`ownBusy`), no `windowWorking` ni `permissiveBusy`.
+  Mientras los controles de una página esperan por esa causa, la página lo dice con un aviso
+  visible (`AuthorizationNotice`, clave `security.authorization_wait`): «Hay otra operación de
+  esta ventana en curso que puede estar esperando una autorización…». Lo muestran el resumen
+  (solo por `windowWorking`: su propia lectura ya tiene estado), los booleanos, Avisos, contextos y
+  el cortafuegos (por `permissiveBusy` o `windowWorking`) y la tarjeta del paquete que falta,
+  junto al botón de su terminal (`terminalBlocked`). Un control desactivado nunca queda sin motivo.
 - La lectura de dominios permisivos tiene dos estados, y cada uno cierra cosas distintas:
   - mientras se lee (`permissiveLoading`) su aviso está abierto: la página «Resumen» queda
     bloqueada (no se puede elegir otra página, `pageLocked`), «Actualizar» queda desactivado y
