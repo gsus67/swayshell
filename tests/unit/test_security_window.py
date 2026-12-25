@@ -1131,7 +1131,7 @@ ShellRoot {
         win.open = true;
         win.page = "booleans";
         queue = [booleansList, booleansFrame, booleansTab, booleansConfirm, booleansCancelled, booleansApply,
-                 booleansPageChange];
+                 booleansPageChange, readRevealOpen, readRevealArm, readRevealCheck, readRevealClosed];
         stepTimer.start();
     }
 
@@ -1307,6 +1307,74 @@ ShellRoot {
         body.scrollBeforeConfirmation = 7;
         body.selinuxPage.confirmationClosed(true);
         check("enforcing_started_stays_top", scroller.contentY === 0 && body.scrollBeforeConfirmation === -1);
+        later();
+    }
+
+    // The confirmation of the read of the permissive domains lies under the status card and the button
+    // that returns to Enforcing: in a low window it has to be scrolled into view, not left below the fold.
+    property var lowBody: null
+    // Where the page was left when the confirmation closed before its deferred reveal.
+    property real earlyCloseY: -1
+    function readRevealOpen() {
+        win.page = "selinux";
+        lowBody = bodyFactory.createObject(stage, {width: 1280, height: 300});
+        later();
+    }
+
+    function readRevealArm() {
+        // The read that opening the page started has ended: the state shown is the one given here.
+        sel.applyOutput(0, 0, JSON.stringify({ok: true, status: "ok", mode: "permissive", policy: "targeted",
+                                              configMode: "permissive", messageKey: ""}));
+        const view = lowBody.selinuxPage;
+        const scroller = lowBody.scrollerItem;
+        check("readreveal_low", view.status === "ok" && view.mode === "permissive" && scroller.height > 0
+            && scroller.height < 300 && scroller.contentY === 0);
+        view.readConfirming = true;
+        check("readreveal_armed", view.readConfirming && lowBody.scrollBeforeConfirmation === 0);
+        later();
+    }
+
+    function readRevealCheck() {
+        const view = lowBody.selinuxPage;
+        const scroller = lowBody.scrollerItem;
+        const card = view.readConfirmationCard;
+        const top = card.mapToItem(scroller.contentItem, 0, 0).y;
+        check("readreveal_card", card.visible && card === named(lowBody, "selinuxPermissiveConfirmation"));
+        // Without the scroll the card would stay out of sight (so this is a test of the scroll).
+        check("readreveal_needs_scroll", top + card.height > scroller.height);
+        // The card is in view (or, if it is taller than the page, its start is).
+        const shownCard = card.height >= scroller.height
+            ? Math.abs(card.mapToItem(scroller, 0, 0).y) <= Theme.spacing + 0.5 : viewport(card, scroller);
+        check("readreveal_in_view", scroller.contentY > 0 && shownCard);
+        // Cancelling gives back the position it came from (the top, here), then the focus returns to the
+        // read button and the page shows it: with the keyboard on that button it is in view (the low
+        // window has it below the fold), otherwise nothing moves the page and it is at the top.
+        view.cancelRead();
+        check("readreveal_cancel", !view.readConfirming && !card.visible
+            && lowBody.scrollBeforeConfirmation === -1 && readFocusShown());
+        // A confirmation that closed before the deferred reveal ran leaves the page where it is.
+        view.readConfirming = true;
+        view.cancelRead();
+        earlyCloseY = scroller.contentY;
+        later();
+    }
+
+    // The page is at the top, or the read button holds the focus and is fully in view.
+    function readFocusShown() {
+        const button = named(lowBody, "selinuxPermissiveLoad");
+        const scroller = lowBody.scrollerItem;
+        if (!button)
+            return false;
+        return button.activeFocus ? viewport(button, scroller) : scroller.contentY === 0;
+    }
+
+    function readRevealClosed() {
+        const view = lowBody.selinuxPage;
+        // The deferred reveal found the confirmation closed: it did not move the page to show the card.
+        check("readreveal_closed_early", !view.readConfirming && !view.readConfirmationCard.visible
+            && lowBody.scrollBeforeConfirmation === -1 && earlyCloseY >= 0
+            && lowBody.scrollerItem.contentY === earlyCloseY && readFocusShown());
+        lowBody.destroy();
         finish();
     }
 
@@ -8409,6 +8477,14 @@ class SecurityWindowSourceTests(unittest.TestCase):
                        "cancelConfirmation()", "required property var controller"):
             self.assertIn(needle, body)
         self.assertNotIn("PanelWindow {", body)
+        # The card that confirms the read of the permissive domains lies under the status card: it is brought
+        # into view with the same reveal as the focus (SelinuxQmlTests checks it in a low window), not by
+        # going to the top of the page.
+        handler = body[body.index("onReadConfirmingChanged"):]
+        handler = handler[:handler.index("onConfirmationClosed")]
+        self.assertIn("revealReadLater.restart()", handler)
+        self.assertNotIn("contentY = 0", handler)
+        self.assertIn("revealItem(selinuxView.readConfirmationCard)", body)
         # A page that is not the firewall one never depends on the state of the firewall.
         self.assertIn('page === "firewall"', window)
         self.assertNotRegex(window, r"keyboardFocus:\s*visible\s*&&\s*!overlay\.firewall")

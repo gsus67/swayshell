@@ -55,6 +55,8 @@ Item {
     // happens when the user asks for it and after the exact command was shown and confirmed; until
     // then (and after a failure) the page never says that there are none.
     property bool readConfirming: false
+    // The card that confirms the read, for the owner of the scroll to bring it into view.
+    readonly property Item readConfirmationCard: readCard
     readonly property bool canRead: status === "ok" && mode !== "disabled"
     readonly property string permissiveStatus: selinux ? selinux.permissiveStatus : ""
     readonly property bool permissiveReading: Boolean(selinux && selinux.permissiveLoading)
@@ -134,6 +136,11 @@ Item {
             return;
         if (selinux.requestPermissivePreview())
             readConfirming = true;
+    }
+
+    // Lays the page out now, so that the position of its cards is the one that will be drawn.
+    function layoutNow(): void {
+        content.forceLayout();
     }
 
     function cancelRead(): void {

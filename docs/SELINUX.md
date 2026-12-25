@@ -922,9 +922,14 @@ interfaz no añade ni quita nunca un dominio permisivo.
   español y en inglés con las mismas claves.
 - Una lectura que falla, que se interrumpe o cuya salida no se entiende es
   `selinux.permissive_read_failed` y nunca se muestra como «ninguno»; solo una lista vacía y
-  correcta dice que no hay dominios permisivos. El puente puede responder `selinux.timeout`,
-  `selinux.output_too_large` o `selinux.read_failed`. La interfaz (`failPermissive`) deja pasar tal
-  cual `selinux.root_unsupported`, `selinux.privilege_unavailable`, `selinux.timeout` y
+  correcta dice que no hay dominios permisivos. Las claves que el puente puede responder a esta
+  lectura son seis: `selinux.root_unsupported` (se ejecuta como root: `_require_user`),
+  `selinux.privilege_unavailable` (falta `pkexec` o `semanage` en rutas oficiales:
+  `_privileged_tools`), `selinux.timeout`, `selinux.output_too_large`,
+  `selinux.permissive_read_failed` (la orden falló o se cortó, o su salida no se entiende:
+  `list_permissive` y `parse_permissive_domains`) y `selinux.read_failed` (cualquier excepción
+  inesperada o clave desconocida en `main` de `selinux_cli.py`). La interfaz (`failPermissive`)
+  deja pasar tal cual `selinux.root_unsupported`, `selinux.privilege_unavailable`, `selinux.timeout` y
   `selinux.output_too_large`, que son causas que la persona puede reconocer y atender; cualquier
   otra clave (por ejemplo `selinux.read_failed`) se muestra como `selinux.permissive_read_failed`.
   Lo mismo vale para la vista previa de la orden (`failPermissivePreview`, también cuando vence su
@@ -932,6 +937,11 @@ interfaz no añade ni quita nunca un dominio permisivo.
   `selinux.permissive_read_failed` recoge solo las causas que quedan, y es neutro porque la vista
   previa de la orden también lo usa y no pide autorización: salida no entendida y autorización no
   concedida, esta última solo «si se pedía».
+- La espera entre servicios la aplican las vistas, no el servicio: `armPermissive` y `confirmRead`
+  (`SelinuxSummaryView.qml`) esperan mientras `windowWorking` dice que **otro** servicio de la
+  ventana tiene un aviso de Polkit abierto. `requestPermissivePreview` y `loadPermissive`
+  (`SelinuxService.qml`) solo miran su propio servicio (otra lectura o vista previa de dominios,
+  un cambio, una solución o su terminal) y no saben nada del cortafuegos ni de contextos.
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata
   la lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado

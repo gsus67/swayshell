@@ -75,6 +75,15 @@ FocusScope {
             scroller.contentY = Math.min(maxScroll(), bottom - scroller.height + Theme.spacing);
     }
 
+    // The card that confirms the read of the permissive domains is shown once the page is laid out with it
+    // (nothing happens if it was cancelled or the page was left meanwhile).
+    function revealReadConfirmation(): void {
+        if (!selinuxView.readConfirming || controller.page !== "selinux")
+            return;
+        selinuxView.layoutNow();
+        revealItem(selinuxView.readConfirmationCard);
+    }
+
     // The keyboard moves the focus through rows that may lie outside the scrolled area.
     function revealFocused(): void {
         const item = rootItem.Window.activeFocusItem;
@@ -139,6 +148,13 @@ FocusScope {
         onTriggered: rootItem.focusCurrentPage()
     }
     Component.onCompleted: focusPageLater.start()
+
+    // Deferred until the card of the read is shown and the page is laid out with it.
+    Timer {
+        id: revealReadLater
+        interval: 0
+        onTriggered: rootItem.revealReadConfirmation()
+    }
     Keys.onEscapePressed: event => {
         handleEscape();
         event.accepted = true;
@@ -462,11 +478,13 @@ FocusScope {
                             scroller.contentY = 0;
                         }
                     }
-                    // The confirmation of the read of the permissive domains follows the same contract.
+                    // The confirmation of the read of the permissive domains follows the same contract, but
+                    // its card lies under the status card and the return button: the page scrolls just
+                    // enough to show it, not to the top.
                     onReadConfirmingChanged: {
                         if (readConfirming) {
                             rootItem.scrollBeforeConfirmation = scroller.contentY;
-                            scroller.contentY = 0;
+                            revealReadLater.restart();
                         }
                     }
                     onConfirmationClosed: started => {

@@ -20,10 +20,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   grande conservan su propio texto. La lista se desplaza en un cuadro de altura propia, así que
   hasta 1024 dominios no crean una fila cada uno. Las órdenes SELinux con autorización
   vacían también `LANGUAGE` (gettext lo lee antes que `LC_ALL` y pkexec lo conserva): las
-  cabeceras de `semanage` ya no salen traducidas. Solo lee: no añade ni quita ninguno. Cuando
-  otro servicio de la ventana tiene una autorización abierta, cada página y la tarjeta del
-  paquete que falta lo dicen con un aviso en lugar de dejar los controles desactivados sin
-  motivo.
+  cabeceras de `semanage` ya no salen traducidas. Solo lee: no añade ni quita ninguno. Nuevo:
+  la ventana de seguridad solo admite una petición de Polkit a la vez entre sus servicios
+  (SELinux, contextos, cortafuegos y la terminal que instala el paquete de Avisos). Un cambio,
+  una lectura con autorización o una terminal que pide la contraseña esperan mientras **otro**
+  servicio tiene la suya abierta, sea cual sea la página que se vea; cada página y la tarjeta del
+  paquete que falta lo dicen con un aviso. Además la ventana suelta el teclado en cualquier
+  página mientras otro servicio tiene una autorización abierta (`SecurityWindow.qml:88` y
+  `:266`), no solo en la página de ese servicio, para que el aviso de Polkit nunca quede tapado.
   Detalle en `docs/SELINUX.md`. Textos en español e inglés.
 
 - **Escenas de pantallas (#214).** En la pestaña de uso diario del panel de pantallas se puede guardar la
