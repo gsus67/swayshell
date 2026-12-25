@@ -1285,8 +1285,12 @@ combinantes (categoría M) que van detrás de una letra o un dígito («हि�
 principio ni tras un espacio o un signo) y los unidores de ancho cero U+200C y U+200D
 solo entre dos letras o dígitos (con sus marcas: «می‌خواهم», «क्‍ष»), nunca al principio, al
 final ni dobles; las letras y marcas sin glifo (los rellenos Hangul U+115F, U+1160, U+3164 y
-U+FFA0, U+034F, los selectores de variación…) no cuentan, así que un nombre siempre tiene una letra o
-un dígito visible: nunca es una ruta ni lleva «_». Se normaliza a NFC antes de validarlo y compararlo, de
+U+FFA0, U+034F, los selectores de variación, el relleno khitan U+16FE4…) no cuentan, así que un nombre
+siempre tiene una letra o un dígito visible: nunca es una ruta ni lleva «_». Como mucho van 4 marcas
+combinantes seguidas por letra o dígito (caben el vietnamita, el tailandés, el hebreo con puntos o el
+hindi; el texto «zalgo» no), las que envuelven (categoría Me) cuentan igual, y el único espacio es el
+ASCII, suelto: ni dos seguidos ni al final, y los signos son solo `. ( ) + -` ASCII (no los
+de ancho completo ni otras rayas). Se normaliza a NFC antes de validarlo y compararlo, de
 modo que «Café» escrito con la «é» compuesta (é) o con la tilde combinante (e + ◌́) es la misma escena (un archivo con
 un nombre sin normalizar se rechaza). El archivo se lee de forma estricta: si no es válido
 (JSON mal formado, claves repetidas, valores fuera de rango, una pantalla sin `active`

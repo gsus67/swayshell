@@ -199,7 +199,7 @@
   "display.error_invalid_name": "Invalid display name.",
   "display.error_invalid_position": "Invalid position. Use whole numbers.",
   "display.error_invalid_scale": "Invalid scale. Use a value from 0.5 to 4 with at most two decimals.",
-  "display.error_invalid_scene": "Invalid scene name. Use up to 40 characters: letters, digits, spaces or . ( ) + -, starting with a letter or digit; combining marks only go after a letter or digit, and zero-width joiners only between two letters or digits.",
+  "display.error_invalid_scene": "Invalid scene name. Use up to 40 characters: letters, digits, single spaces (never two in a row) or . ( ) + -, starting with a letter or digit; combining marks only go after a letter or digit (up to 4 in a row), and zero-width joiners only between two letters or digits.",
   "display.error_invalid_transform": "Invalid rotation.",
   "display.error_last_output": "The only display that is on cannot be turned off.",
   "display.error_no_image": "Nothing was saved: a display that is on shows no picture.",

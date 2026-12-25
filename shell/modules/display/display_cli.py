@@ -117,13 +117,19 @@ NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,40}")
 # («½», «①», «Ⅻ», «²») no lo son. Las marcas combinantes (la tilde suelta, la vocal de «हिन्दी») y los
 # unidores de ancho cero (U+200C, U+200D) los acepta scene_name_ok() solo en su sitio.
 SCENE_JOINERS = "\u200c\u200d"
-# Puntos Default_Ignorable (Unicode) que la categoría deja pasar como letra (Lo: los rellenos Hangul,
-# U+3164 y U+FFA0) o como marca (Mn: U+034F, U+17B4-17B5, los selectores de variación): no se ven, así que
-# no cuentan como base ni como marca de un nombre. U+200C y U+200D, también ignorables, son SCENE_JOINERS.
-SCENE_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164),
-                   (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
+# Puntos sin glifo que la categoría deja pasar como letra (Lo: los rellenos Hangul U+115F, U+1160, U+3164 y
+# U+FFA0) o como marca (Mn): los Default_Ignorable_Code_Point (U+034F, U+17B4-17B5, U+180B-180D y U+180F,
+# los selectores de variación U+FE00-FE0F y U+E0100-E01EF) y los demás que son solo control o relleno
+# (el relleno khitan U+16FE4 y los unidores U+2D7F de tifinagh y U+1107F de numeración brahmi). No se ven, así
+# que no cuentan como base ni como marca de un nombre. U+200C y U+200D, también ignorables, son SCENE_JOINERS.
+SCENE_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2D7F, 0x2D7F),
+                   (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0x1107F, 0x1107F), (0x16FE4, 0x16FE4),
+                   (0xE0100, 0xE01EF))
 SCENE_SEPARATORS = " .()+-"
 SCENE_NAME_MAX = 40
+# Marcas combinantes seguidas que admite una letra o un dígito: cubre las escrituras reales (vietnamita 2,
+# tailandés 3, hebreo con puntos y acento 4, tibetano apilado) y deja fuera el texto «zalgo» apilado.
+SCENE_MARKS_MAX = 4
 MODE_PATTERN = re.compile(r"\d{3,5}x\d{3,5}(@\d{1,3}(\.\d{1,3})?Hz)?", re.ASCII)
 SCALE_PATTERN = re.compile(r"(0|[1-9]\d?)(\.\d{1,2})?", re.ASCII)
 COORDINATE_PATTERN = re.compile(r"-?(0|[1-9]\d{0,6})", re.ASCII)
@@ -1304,21 +1310,28 @@ def scene_name_ok(name):
     Letra es la categoría Unicode L* y dígito la Nd (no «½», «①» ni «²»), y siempre visibles: los rellenos
     Hangul y las marcas invisibles (U+034F, selectores de variación…) no valen. Una marca combinante (categoría M)
     solo va detrás de una letra, un dígito u otra marca de esa misma letra; nunca al principio ni detrás
-    de un espacio o un signo. U+200C y U+200D (nombres persas, ligaduras índicas como «क्‍ष») solo van
-    entre una letra o dígito (con sus marcas) y otra letra o dígito: nunca al principio, al final ni
-    dobles. Sin «_», barras ni controles.
+    de un espacio o un signo; son como mucho SCENE_MARKS_MAX seguidas por letra o dígito (las que envuelven,
+    categoría Me, cuentan como cualquier otra). U+200C y U+200D (nombres persas, ligaduras índicas como
+    «क्‍ष») solo van entre una letra o dígito (con sus marcas) y otra letra o dígito: nunca al principio, al
+    final ni dobles. El único espacio es el ASCII (U+0020), nunca dos seguidos ni al final, y los signos son
+    solo los de SCENE_SEPARATORS en ASCII. Sin «_», barras ni controles.
     """
-    if not 1 <= len(name) <= SCENE_NAME_MAX:
+    if not 1 <= len(name) <= SCENE_NAME_MAX or name.endswith(" "):
         return False
     anchored = False
+    marks = 0
     for index, character in enumerate(name):
         if scene_base_ok(character):
             anchored = True
-        elif ((unicodedata.category(character).startswith("M") and scene_visible(character) and anchored)
-              or (character in SCENE_JOINERS and anchored and name[index - 1] not in SCENE_JOINERS
-                  and index + 1 < len(name) and scene_base_ok(name[index + 1]))):
+            marks = 0
+        elif unicodedata.category(character).startswith("M") and scene_visible(character) and anchored:
+            marks += 1
+            if marks > SCENE_MARKS_MAX:
+                return False
+        elif (character in SCENE_JOINERS and anchored and name[index - 1] not in SCENE_JOINERS
+              and index + 1 < len(name) and scene_base_ok(name[index + 1])):
             continue
-        elif index > 0 and character in SCENE_SEPARATORS:
+        elif index > 0 and character in SCENE_SEPARATORS and name[index - 1:index + 1] != "  ":
             anchored = False
         else:
             return False
@@ -1330,7 +1343,7 @@ def validate_scene_name(name):
     if not isinstance(name, str):
         raise DisplayError(ERROR_SCENE_NAME)
     name = unicodedata.normalize("NFC", name)
-    if not scene_name_ok(name) or name != name.strip():
+    if not scene_name_ok(name):
         raise DisplayError(ERROR_SCENE_NAME)
     return name
 

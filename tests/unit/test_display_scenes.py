@@ -495,7 +495,7 @@ class SceneTests(unittest.TestCase):
     def test_names_refuse_invisible_characters_that_pass_as_letters_or_marks(self):
         fillers = "\u115f\u1160\u3164\uffa0"  # rellenos Hangul: categoría Lo, sin glifo
         invisible = ("\u034f", "\ufe0f", "\ufe00", "\u180b", "\u180d", "\u180f", "\U000e0100", "\U000e01ef",
-                     "\u17b4", "\u17b5")
+                     "\u17b4", "\u17b5", "\U00016fe4", "\u2d7f", "\U0001107f")
         names = list(fillers) + [fillers, "\u3164 a", "a \u3164", "a\u3164", "a-\uffa0", "\u1160" * 40, "\u200c\u3164",
                                  "a\u200c\u3164", "a\u3164\u200cb", "a\u115f", "\u115fa"]
         for mark in invisible:
@@ -510,6 +510,107 @@ class SceneTests(unittest.TestCase):
         for name in ("\ud55c\uad6d\uc5b4", "\u1112\u1161\u11ab", "a\u0301", "\u0645\u06cc\u200c\u062e"):
             with self.subTest(name=name):
                 self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+
+    def test_walking_unicode_finds_no_letter_or_mark_without_a_glyph_that_a_name_accepts(self):
+        # Los sin glifo que existen en las categorías L*, M* y Nd (Unicode 16) y su nombre oficial.
+        known = {0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180c, 0x180d, 0x180f, 0x2d7f, 0x3164, 0xffa0,
+                 0x1107f, 0x16fe4} | set(range(0xfe00, 0xfe10)) | set(range(0xe0100, 0xe01f0))
+        words = ("FILLER", "VARIATION SELECTOR", "GRAPHEME JOINER", "INHERENT", "NUMBER JOINER", "CONSONANT JOINER")
+        # Default_Ignorable_Code_Point (DerivedCoreProperties.txt): ninguno puede ser base ni marca de un nombre.
+        ignorable = ((0xad, 0xad), (0x34f, 0x34f), (0x61c, 0x61c), (0x115f, 0x1160), (0x17b4, 0x17b5),
+                     (0x180b, 0x180f), (0x200b, 0x200f), (0x202a, 0x202e), (0x2060, 0x206f), (0x3164, 0x3164),
+                     (0xfe00, 0xfe0f), (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xfff0, 0xfff8), (0x1bca0, 0x1bca3),
+                     (0x1d173, 0x1d17a), (0xe0000, 0xe0fff))
+        hidden = set()
+        for first, last in ignorable:
+            hidden.update(range(first, last + 1))
+        hidden -= {0x200c, 0x200d}
+        refused = set()
+        for code in range(0x110000):
+            character = chr(code)
+            category = unicodedata.category(character)
+            letter_or_mark = category[0] in "LM" or category == "Nd"
+            if code in hidden:
+                self.assertFalse(CLI.scene_name_ok("a" + character + "b"), hex(code))
+                self.assertFalse(CLI.scene_name_ok(character + "a"), hex(code))
+            if not letter_or_mark:
+                continue
+            if any(word in unicodedata.name(character, "") for word in words) or code in hidden:
+                self.assertIn(code, known, f"{code:#x} {unicodedata.name(character, '')}: añadirlo a SCENE_INVISIBLE")
+            if not CLI.scene_visible(character):
+                refused.add(code)
+                self.assertFalse(CLI.scene_name_ok(character), hex(code))
+                self.assertFalse(CLI.scene_name_ok("a" + character), hex(code))
+                self.assertFalse(CLI.scene_name_ok("a" + character + "b"), hex(code))
+            elif category[0] == "M":
+                self.assertTrue(CLI.scene_name_ok("a" + character), hex(code))
+                self.assertFalse(CLI.scene_name_ok(character), hex(code))
+                self.assertFalse(CLI.scene_name_ok("a " + character), hex(code))
+            else:
+                self.assertTrue(CLI.scene_name_ok(character), hex(code))
+        self.assertEqual(refused, known)
+
+    def test_names_take_at_most_four_combining_marks_in_a_row_and_real_scripts_fit(self):
+        accepted = (
+            "Ti\u00ea\u0301ng Vi\u00ea\u0323\u0302t",  # vietnamita: dos marcas por vocal
+            "\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48\u0e44\u0e17\u0e22",  # tailandés: vocal y tono tras la consonante
+            "\u0939\u093f\u0928\u094d\u0926\u0940 \u0938\u094d\u0924\u094d\u0930\u0940\u0902",  # hindi
+            "\u0f56\u0f66\u0f92\u0fb2\u0f74\u0f56\u0f66",  # tibetano apilado: tres marcas
+            "\u05e9\u05bc\u05c1\u05b8\u05bd",  # hebreo con puntos y acento: justo cuatro
+            "\u0645\u064e\u0651\u0670",  # árabe: shadda, fatha y alef voladora
+            "x\u0301\u0302\u0303\u0304",  # justo cuatro
+            "x\u0301\u0302\u0303\u0304y\u0301\u0302\u0303\u0304 1\u0301\u0302\u0303\u0304",  # cuatro por cada base
+            "a\u20dd", "1\u20e3", "x\u0301\u20dd\u20e2\u0302",  # las que envuelven (Me) cuentan como marcas
+        )
+        for name in accepted:
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), unicodedata.normalize("NFC", name))
+        self.save(accepted[0])
+        self.assertIn(unicodedata.normalize("NFC", accepted[0]), self.stored())
+        rejected = (
+            "x\u0301\u0302\u0303\u0304\u0305", "1\u0301\u0302\u0303\u0304\u0305", "Z" + "\u0300\u0301\u0302\u0303" * 4,
+            "x" + "\u20dd" * 5, "x\u0301\u0302\u20dd\u20e2\u20e3", "\u0915\u0951\u0952\u0953\u0954\u0301",
+            "ok x\u0301\u0302\u0303\u0304\u0305", "x\u0301\u0302\u0303\u0304\u0305 ok", "\u20dd", "\u20dda",
+            "a \u20dd", "a.\u20dd", "(\u20dd", "1\ufe0f\u20e3",
+        )
+        for name in rejected:
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+
+    def test_names_never_hold_two_spaces_in_a_row_or_end_with_a_space(self):
+        for name in ("a  b", "a   b", "Cine  (4K)", "a  ", "a ( b)  c", "a\u0301  b", "a  \u0301", "a \u00a0b"):
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+        self.assertFalse(CLI.scene_name_ok("a "))
+        for name in ("Cine (4K)", "a - b", "a. b", "a ( b", "a b c d"):
+            with self.subTest(name=name):
+                self.assertEqual(CLI.validate_scene_name(name), name)
+
+    def test_names_only_take_ascii_spaces_and_signs_and_nothing_unassigned(self):
+        spaces = ("\u00a0", "\u1680", "\u2000", "\u2002", "\u2003", "\u2007", "\u2009", "\u200a", "\u202f", "\u205f",
+                  "\u3000", "\u0085", "\u2028", "\u2029", "\u200b", "\u2060", "\ufeff", "\u00ad", "\t", "\r")
+        signs = ("\uff08", "\uff09", "\uff0b", "\uff0d", "\uff0e", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014",
+                 "\u2212", "\u00b7", "\u2019", "'", ",", ":", ";", "!", "&", "@", "#", "\u3001", "\u3002", "\ufe63")
+        names = ["a" + character + "b" for character in spaces + signs]
+        names += ["a\u00a0\u0301b", "a\u3000\u20ddb", "a\u00a0", "\u00a0a"]
+        for name in names:
+            with self.subTest(rejected=name):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.validate_scene_name(name)
+                self.assertEqual(self.run_cli("scene-save", name), (1, {"ok": False, "error": "display.error_invalid_scene"}))
+        # Sustitutos sueltos, uso privado, no asignados y no caracteres: ni letra ni marca ni dígito.
+        for name in ("a\ud800", "a\udfffb", "\ue000a", "a\U000f0000", "a\U0010ffff", "a\u0378", "a\ufdd0", "a\ufffe",
+                     "a\U0001fffe", "a\ufffcb", "a\u2800b"):
+            with self.subTest(rejected=name):
+                self.assertFalse(CLI.scene_name_ok(name))
+        # Las letras y dígitos de ancho completo o de otro sistema de numeración sí son letras y dígitos.
+        for name in ("\uff21\uff11", "\u0661\u0662", "\u0661 \u0662"):
+            with self.subTest(name=name):
+                self.assertTrue(CLI.scene_name_ok(name))
 
     def test_limit_of_scenes(self):
         for number in range(CLI.MAX_SCENES):
