@@ -88,7 +88,6 @@ Las severidades califican el impacto condicionado por las precondiciones descrit
 - Evidencia: `sed -n '36,40p' .github/workflows/security.yml`: la instalación de `ruff` no fija versión ni resumen. Todas las referencias `uses:` observadas sí están fijadas a identificadores de 40 caracteres hexadecimales.
 - Impacto: resultados y cadena de suministro del analizador cambian sin revisión del repositorio; no se confirmó compromiso de ninguna dependencia.
 - Corrección pequeña pendiente: fijar los hashes del analizador en un archivo de requisitos mínimo, actualizado mediante PR.
-- Nota (#481): el trabajo `shellcheck` del mismo archivo ya revisa también `shell/modules/startmenu/run-exe.sh`, antes fuera de sus patrones.
 
 ## No confirmado
 
