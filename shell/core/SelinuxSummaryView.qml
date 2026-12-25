@@ -310,8 +310,11 @@ Item {
             width: parent.width
             implicitHeight: cardColumn.implicitHeight + 2 * Theme.spacing
             border.color: view.tone
-            // The state on show may be stale while a new read runs: only the fill dims (never the text) and the note says so.
-            color: view.reading && view.loaded ? Qt.alpha(Theme.surface, Theme.panelAlpha * Theme.disabledControlOpacity) : Theme.surfaceGlass
+            // The state on show may be stale while a new read runs: only the fill dims (never the text) and
+            // the note says so.
+            color: view.reading && view.loaded
+                   ? Qt.alpha(Theme.surface, Theme.panelAlpha * Theme.disabledControlOpacity)
+                   : Theme.surfaceGlass
 
             Column {
                 id: cardColumn

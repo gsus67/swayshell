@@ -15,6 +15,10 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell import selinux as selinux_lib
+
 QS = shutil.which("quickshell") or shutil.which("qs")
 CORE = ROOT / "shell/core"
 
@@ -4543,7 +4547,7 @@ ShellRoot {
 
         // The list is checked entry by entry: exactly a name and a known section.
         const many = [];
-        for (let i = 0; i < 1025; i++) many.push({name: "d" + i + "_t", kind: "custom"});
+        for (let i = 0; i <= %(max_domains)d; i++) many.push({name: "d" + i + "_t", kind: "custom"});
         const edge = [{name: "a".repeat(128), kind: "builtin"}, {name: "x.y-z_1", kind: "custom"}];
         const invalid = [null, undefined, "x", 5, {}, [null], ["x"], [[]], [5],
                          [{name: "a_t"}], [{kind: "builtin"}], [{name: "a_t", kind: "builtin", extra: 1}],
@@ -4555,7 +4559,8 @@ ShellRoot {
         let validOk = same(listing.validPermissiveDomains(good), good)
             && same(listing.validPermissiveDomains([]), [])
             && same(listing.validPermissiveDomains(edge), edge)
-            && same(listing.validPermissiveDomains(many.slice(0, 1024)), many.slice(0, 1024));
+            && same(listing.validPermissiveDomains(many.slice(0, %(max_domains)d)),
+                 many.slice(0, %(max_domains)d));
         for (const entry of invalid)
             validOk = validOk && listing.validPermissiveDomains(entry) === null;
         check("pd_validation", validOk);
@@ -6548,7 +6553,8 @@ class SelinuxQmlTests(QuickshellCase):
                              encoding="utf-8")
             return ALERTS_VIEW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
-                "brief": json.dumps(str(brief)), "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND, "permissive": PERMISSIVE_COMMAND,
+                "brief": json.dumps(str(brief)), "page": json.dumps(PAGE_ALERTS), "read": READ_COMMAND,
+                "permissive": PERMISSIVE_COMMAND, "max_domains": selinux_lib.MAX_PERMISSIVE_DOMAINS,
                 "install": INSTALL_ALERTS, "usb": USB_FIX, "command": USB_COMMAND, "enforce": ENFORCE_COMMAND, "hostile": HOSTILE,
             }
 
@@ -8137,6 +8143,17 @@ class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
         return (ROOT / relative).read_text(encoding="utf-8")
 
+    def test_the_permissive_list_checks_of_the_service_repeat_the_limits_of_the_helper(self):
+        # The service checks the answer again with its own copy of the limit and of the name pattern:
+        # they must be the ones the helper enforces, or one side would refuse what the other accepts.
+        source = self.read("shell/core/SelinuxService.qml")
+        start = source.index("function validPermissiveDomains(")
+        body = source[start:source.index("\n    }\n", start)]
+        limits = re.findall(r"list\.length > (\d+)\)", body)
+        patterns = re.findall(r"/\^(.+?)\$/\.test\(entry\.name\)", body)
+        self.assertEqual(limits, [str(selinux_lib.MAX_PERMISSIVE_DOMAINS)])
+        self.assertEqual(patterns, [selinux_lib.PERMISSIVE_NAME_RE.pattern])
+
     def test_files_are_registered_and_the_old_window_is_gone(self):
         qmldir = self.read("shell/core/qmldir")
         for name in ("SelinuxService", "SelinuxSummaryView", "SelinuxBooleansView", "SelinuxContextsService",
@@ -8321,8 +8338,12 @@ class SecurityWindowSourceTests(unittest.TestCase):
         for name, condition in (("SelinuxSummaryView.qml", "view.reading && view.loaded"),
                                 ("SelinuxBooleansView.qml", "view.reading && view.all.length > 0")):
             source = self.read("shell/core/" + name)
-            self.assertIn(f"color: {condition} ? Qt.alpha(Theme.surface, Theme.panelAlpha * "
-                          "Theme.disabledControlOpacity) : Theme.surfaceGlass", source, name)
+            # The expression may continue on the next lines (QML lines stay within 120 characters): only the line
+            # breaks and the indentation between its tokens are free; the condition and both colours are exact.
+            expected = (f"color: {condition} ? Qt.alpha(Theme.surface, Theme.panelAlpha * "
+                        "Theme.disabledControlOpacity) : Theme.surfaceGlass")
+            self.assertRegex(source, r"(?<![\w.])" + r"\s+".join(re.escape(token) for token in expected.split())
+                             + r"(?![\w.])", name)
             self.assertNotRegex(source, r"opacity:\s*view\.reading", name)
 
     def test_start_menu_opens_the_selinux_page(self):

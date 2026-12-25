@@ -328,7 +328,8 @@ prueba por separado.
   (`list-permissive`)» y «Avisos de denegaciones: acciones»). El control de actualizar
   vuelve a leer el estado y está desactivado mientras se lee o el proceso auxiliar sigue
   vivo, y también mientras se leen los dominios permisivos (volver a leer el resumen
-  terminaría esa lectura, con su aviso de Polkit abierto, sin decir por qué). Mientras se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
+  terminaría esa lectura, con su aviso de Polkit abierto, sin decir por qué). Mientras
+  se vuelve a leer sobre un estado ya mostrado, solo se atenúa el fondo
   de la tarjeta (el texto conserva todo su contraste) y aparece «Leyendo el estado de
   SELinux…» (el estado puede estar desfasado).
 - Un control desactivado solo por ahora (`IconButton` con `interactive: false`) conserva
@@ -548,7 +549,8 @@ elude a Polkit.
 
 Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
 `preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`,
-`preview-list-policy-ports`, `preview-list-permissive`) no ejecutan nada con privilegios y devuelven `command` (los
+`preview-list-policy-ports`, `preview-list-permissive`) no ejecutan nada con privilegios
+y devuelven `command` (los
 pasos, uno por línea, con `shlex.join`), `commands`, y los datos para revertir (`revert`,
 `revertCommands`). La orden de la vista previa es exactamente la que se ejecuta. El
 resultado de un cambio trae la misma forma más la clave de resultado:
@@ -913,6 +915,12 @@ interfaz no añade ni quita nunca un dominio permisivo.
 
 - El resultado es una lista de `{name, kind}` (`kind`: `builtin` o `custom`, según el
   encabezado de la salida). Hasta 1024 dominios; más es `selinux.output_too_large`.
+- La tarjeta del resumen enseña el resultado: el aviso con el número de dominios
+  (`selinux.permissive_warning`, que recuerda que SELinux solo registra sus infracciones aunque
+  esté en Enforcing) y la lista, cada dominio con su origen (`selinux.permissive_kind_builtin`:
+  incluido en la política; `selinux.permissive_kind_custom`: personalizado), o
+  `selinux.permissive_none` si la lectura fue correcta y no hay ninguno. Los textos existen en
+  español y en inglés con las mismas claves.
 - Una lectura que falla, que se interrumpe o cuya salida no se entiende es
   `selinux.permissive_read_failed` y nunca se muestra como «ninguno»; solo una lista vacía y
   correcta dice que no hay dominios permisivos. El puente puede responder `selinux.timeout`,
@@ -927,7 +935,8 @@ interfaz no añade ni quita nunca un dominio permisivo.
 - Plazo de 75 s en el puente y 105 s en la interfaz (`permissiveTimeoutMs`); la vista
   previa tiene 30 s. Cerrar la ventana (`stopReads`) detiene la vista previa, pero no mata la
   lectura: se descarta su respuesta (`permissiveDiscarded`) y el servicio sigue ocupado hasta
-  que el proceso termina solo (95 s como máximo en el puente: 75 s de la orden más la parada de su unidad; a los 105 s la interfaz lo corta
+  que el proceso termina solo (95 s como máximo en el puente: 75 s de la orden más la
+  parada de su unidad; a los 105 s la interfaz lo corta
   sin avisar). El aviso de Polkit vive en una unidad de `systemd-run --user` que matar el
   proceso no detiene, y si se soltara antes la ventana reabierta podría abrir un segundo aviso.
 - La lista leída no se conserva: se olvida (con su lectura, su vista previa y la tarjeta de

@@ -11,38 +11,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Seguridad: la ventana de SELinux muestra los dominios en modo permisivo (refs #150).**
   Un dominio permisivo (`semanage permissive -l`) no se aplica aunque SELinux esté en Enforcing, y la
-  ventana no lo mostraba. Ahora el resumen tiene un botón «Comprobar dominios permisivos (autorización)»
-  que enseña el comando exacto, pide confirmación y, solo entonces, lo lee con una autorización de
-  Polkit (nunca al arrancar ni de forma periódica). Si hay alguno, avisa de forma clara y los lista
-  indicando si vienen de la política o son personalizados; si la salida no se puede leer, el comando
-  falla, se agota el plazo o la respuesta es demasiado grande, dice
-  «No se pudieron leer los dominios permisivos.» en vez de «Ningún dominio es permisivo.».
-  Solo lee: no añade ni quita ningún dominio permisivo. Además, ahora todas las órdenes que piden
-  autorización funcionan igual con el sistema en otro idioma.
-  La lista se olvida al cerrar la ventana, al actualizar, al volver a Enforcing y cada vez que se vuelve
-  a leer el resumen; leerla otra vez pide de nuevo la autorización. Cerrar la ventana no mata una
-  lectura en curso (su aviso de Polkit seguiría abierto sin que nadie lo contara): descarta su
-  respuesta y la ventana la sigue contando como ocupada hasta que termina sola (95 s como máximo: 75 s de la orden más la parada de su unidad).
-  Mientras se lee, la página queda
-  bloqueada (no se cambia de página), la ventana cede el teclado a Polkit y «Volver a Enforcing»,
-  «Actualizar» y los demás cambios de la ventana (contextos, puertos, soluciones de Avisos y
-  cortafuegos) quedan desactivados; `open selinux` no vuelve a leer el resumen mientras tanto. Al
-  revés, mientras los contextos, los puertos, las soluciones de Avisos o el cortafuegos piden
-  autorización o aplican un cambio (no las lecturas de estado, conexiones y registros del
-  cortafuegos, que no piden Polkit) no se puede empezar la lectura ni volver a Enforcing, aunque un clic fuera cierre la
-  ventana y se vuelva a abrir; y en ese caso la ventana, reabierta en cualquier página (Cortafuegos,
-  Booleanos, Contextos, Avisos o el resumen) mientras otro servicio aplica un cambio con Polkit,
-  también cede el teclado para no tapar su aviso: el teclado se cede en todas las páginas mientras
-  trabaje cualquiera de los servicios de la ventana que pueda pedir autorización (del cortafuegos,
-  fuera de su página, solo mientras puede pedirla: sus lecturas de estado, conexiones y registros
-  no piden Polkit). Los cambios de un booleano, las soluciones de Avisos y el
-  reintento en una terminal tampoco empiezan mientras sigue vivo el proceso de una lectura descartada.
-  Las terminales que instalan un paquete (cortafuegos y Avisos) esperan igual a los demás avisos,
-  y cada página espera a los avisos de los otros servicios con un único criterio. Con el proceso de
-  una lectura descartada todavía vivo, el resumen se puede volver a leer (eso no abre ningún aviso)
-  y el botón de la lectura dice que aún termina una lectura anterior en vez de «sin leer»; la
-  página y «Actualizar» solo se bloquean mientras se lee. Así la ventana no abre dos avisos de
-  Polkit a la vez; otros programas del sistema pueden abrir avisos propios. Textos en español e inglés.
+  ventana no lo mostraba. Ahora el botón «Comprobar dominios permisivos (autorización)» enseña el
+  comando exacto, pide confirmación y solo entonces lo lee con Polkit (nunca al arrancar ni de forma
+  periódica). Si hay alguno, avisa y los lista, con su origen (política o personalizado); si no se puede
+  leer, dice «No se pudieron leer los dominios permisivos.» y nunca «Ningún dominio es permisivo.».
+  Solo lee: no añade ni quita ninguno. Detalle en `docs/SELINUX.md`. Textos en español e inglés.
 - **`ruff check tests/unit` queda limpio, con `ruff.toml` (#435).** `ruff.toml` activa E402 y E731 junto a `S`
   (la CI sigue ejecutando solo `ruff check --select S .`) para que RUF100 no marque como «no usados» los
   `noqa` que ya lleva el código, no aplica E402 a `tests/` y ordena las importaciones con una sección

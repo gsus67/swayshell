@@ -36,7 +36,8 @@ Scope {
         "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
         "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
         "selinux.path_invalid", "selinux.type_invalid",
-        "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
+        "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused", "selinux.context_failed",
+        "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed", "selinux.preflight.ports_not_loaded", "selinux.alerts_missing",
@@ -219,7 +220,8 @@ Scope {
     // of the old process is never taken for the new read. A read that was dropped (the window closed,
     // the summary was read again) is not killed: its authorization prompt lives in a transient unit
     // that only the helper stops, so the process runs until the helper ends it by itself (its own
-    // limit of 75 s plus the stop of its unit: 95 s at most) and its answer is thrown away. The preview process has its own restart.
+    // limit of 75 s plus the stop of its unit: 95 s at most) and its answer is thrown away. The preview
+    // process has its own restart.
     readonly property bool permissiveRunning: permissiveProcess.running
     // The read in flight was dropped: it keeps the service busy (permissiveRunning) but says nothing.
     property bool permissiveDiscarded: false
@@ -511,7 +513,8 @@ Scope {
         previewRestart = false;
         previewStarting = true;
         previewDeadline.restart();
-        previewProcess.command = [interpreter, "-B", helper, "preview-boolean", previewName, previewValue, previewScope];
+        previewProcess.command = [interpreter, "-B", helper, "preview-boolean", previewName, previewValue,
+                                  previewScope];
         previewProcess.running = true;
     }
 
@@ -871,7 +874,8 @@ Scope {
         permissiveLoading = true;
         permissiveStarting = true;
         permissiveDiscarded = false;
-        // The confirmation closes (and its preview goes) when the read starts: this is what is run.
+        // What the read runs is the command that was shown. The view closes the confirmation (closeRead in
+        // SelinuxSummaryView.qml) and with it clears the preview once the read has started.
         permissiveCommand = permissivePreviewCommand;
         permissiveStatus = "";
         permissiveMessageKey = "";
