@@ -3239,7 +3239,8 @@ ShellRoot {
         function savePermanent() {}
         function refresh() {}
         function refreshActivity(tab) { calls.push(["refreshActivity", tab]); }
-        function refreshPrivileged() {}
+        property int privilegedLoads: 0
+        function refreshPrivileged() { privilegedLoads += 1; }
         function openTerminal() {}
     }
 
@@ -3539,6 +3540,49 @@ ShellRoot {
             saveView.cancelConfirmation();
             const helperRestricted = zoneRestricted && switchSvc.calls.length === beforeRestricted
                 && switchSvc.canMutate;
+            // With the rules unreadable (needsAuth) the Incoming/Outgoing boxes ask to press
+            // "Load rules": the button sits right under them, above the tabs, not at the end of
+            // the rules card. It stays hidden without needsAuth and without permission to change.
+            const loadRules = root.findBy(confirmView, item => item.objectName === "firewallLoadRules");
+            const loadRulesHiddenWithoutAuth = Boolean(loadRules) && !loadRules.visible;
+            mockSvc.active = true;
+            mockSvc.rulesLoaded = false;
+            mockSvc.needsAuth = true;
+            confirmView.currentTab = 0;
+            confirmView.advancedOpen = false;
+            const policyBox = root.findBy(confirmView, item => item.objectName === "firewallPolicy_outgoing");
+            const tabsRow = root.findBy(confirmView, item => item.objectName === "firewallTabs");
+            // The positioner holding the prompt card re-lays out its children lazily: force it
+            // so the positions below are read after the card appears and the tabs move down.
+            root.findBy(confirmView, item => item.objectName === "firewallAuthPrompt").parent.forceLayout();
+            const boxBottom = policyBox.mapToItem(confirmView, 0, policyBox.height).y;
+            const loadTop = loadRules.mapToItem(confirmView, 0, 0).y;
+            const loadBottom = loadRules.mapToItem(confirmView, 0, loadRules.height).y;
+            const tabsTop = tabsRow.mapToItem(confirmView, 0, 0).y;
+            const loadRulesBesideBoxes = loadRules.visible && policyBox.text === I18n.t("firewall.authorization_required")
+                && loadTop >= boxBottom && loadBottom <= tabsTop;
+            const loadRulesOutsideRulesCard = !root.findBy(
+                root.findBy(confirmView, item => item.objectName === "firewallRulesCount").parent.parent,
+                item => item.objectName === "firewallLoadRules");
+            const loadsBefore = mockSvc.privilegedLoads;
+            loadRules.clicked();
+            const loadRulesAsksPrivileged = mockSvc.privilegedLoads === loadsBefore + 1;
+            confirmView.currentTab = 2;
+            const loadRulesOnEveryTab = loadRules.visible;
+            confirmView.currentTab = 0;
+            mockSvc.canMutate = false;
+            const loadRulesNeedsPermission = !loadRules.visible;
+            mockSvc.canMutate = true;
+            confirmView.armConfirmation({kind: "zone", zone: "home"});
+            const loadRulesBlockedWhileConfirming = !loadRules.interactive;
+            confirmView.cancelConfirmation();
+            mockSvc.needsAuth = false;
+            mockSvc.rulesLoaded = true;
+            const loadRulesGoneWhenLoaded = !loadRules.visible;
+            const loadRulesBehaviour = loadRulesHiddenWithoutAuth && loadRulesBesideBoxes
+                && loadRulesOutsideRulesCard && loadRulesAsksPrivileged && loadRulesOnEveryTab
+                && loadRulesNeedsPermission && loadRulesBlockedWhileConfirming && loadRulesGoneWhenLoaded;
+            confirmView.advancedOpen = true;
             mockSvc.active = true;
             confirmView.currentTab = 1;
             confirmView.armConfirmation({kind: "zone", zone: "home"});
@@ -3838,7 +3882,8 @@ ShellRoot {
                 invalidPortClearsCause,
                 failRequestClearsCause,
                 authRetryOffersOriginalRequest,
-                successfulPortClearsField
+                successfulPortClearsField,
+                loadRulesBehaviour
             ];
             if (!checks.every(Boolean)) {
                 console.error("FIREWALL_QML_FAILED", JSON.stringify(checks));
