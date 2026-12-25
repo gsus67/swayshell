@@ -1274,6 +1274,8 @@ class DesktopEntryTests(unittest.TestCase):
         # Copy, not link: the probe exposes the shortcuts editor state.
         about = menu.parent / "about"
         shutil.copytree(MODULE.parent / "about", about, ignore=shutil.ignore_patterns("__pycache__"))
+        # Start imports the settings panel ("../settings"): the partial copy must carry that directory too.
+        (menu.parent / "settings").symlink_to(MODULE.parent / "settings", target_is_directory=True)
         about_panel = about / "Panel.qml"
         about_source = about_panel.read_text(encoding="utf-8")
         about_marker = "    KeybindingsService {\n        id: keys\n    }"
@@ -2570,7 +2572,7 @@ ShellRoot {
                 panel.testMaintenance.data = originalDiskData;
                 panel.testMaintenance.loading = diskProbe;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
-                    "task-manager,system-information,cleanup,shortcuts,defaults,ssh-server,exe-saves,security",
+                    "task-manager,system-information,settings,cleanup,shortcuts,defaults,ssh-server,exe-saves,security",
                     "wrong Spanish System order");
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
@@ -2636,12 +2638,14 @@ ShellRoot {
                 root.require(steps.selected, "pointer did not take over again after moving");
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
-                // Search is by substring: «contextos» (SELinux) also contains «texto», and comes last.
-                root.require(panel.matches.length === 4
+                // Settings is found by its «Tamaño del texto» search words. Search is by substring, so «contextos»
+                // (SELinux) also contains «texto»: it scores lower than Settings, which has «texto» as a word, and comes last.
+                root.require(panel.matches.length === 5
                     && panel.matches.filter(match => match.parentLabel === "Aplicaciones").length === 2
                     && panel.matches.some(match => match.parentLabel === "Sistema › Predeterminadas")
+                    && panel.matches.filter(match => match.id === "settings").length === 1
                     && panel.matches.filter(match => match.id === "selinux").length === 1
-                    && panel.matches[3].id === "selinux"
+                    && panel.matches[4].id === "selinux"
                     && panel.implicitHeight === normalHeight, "root search missed apps or changed the menu height");
                 host.press(Qt.Key_Escape);
                 root.require(host.isOpen && !panel.filtering && panel.implicitHeight === normalHeight,

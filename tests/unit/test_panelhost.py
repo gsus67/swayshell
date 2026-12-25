@@ -890,6 +890,8 @@ ShellRoot {
             menu = shell / "modules/startmenu"
             shutil.copytree(ROOT / "shell/modules/startmenu", menu,
                             ignore=shutil.ignore_patterns("__pycache__", "maintenance.py"))
+            # Start imports the settings panel ("../settings"): the partial tree must carry that directory too.
+            (menu.parent / "settings").symlink_to(ROOT / "shell/modules/settings", target_is_directory=True)
             (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
 
