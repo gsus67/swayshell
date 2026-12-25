@@ -383,7 +383,7 @@ def validate_zone(zone):
     return zone
 
 
-def validate_not_trusted(zone):
+def validate_not_open_zone(zone):
     """A zone name that is not "trusted" (the zone that accepts everything), for the layers that know no target."""
     zone = validate_zone(zone)
     if zone == "trusted":
@@ -461,8 +461,8 @@ def validate_filtering_zone(zone, target, rejects_rest=False):
     for the zone in execution (see read_filtering_zone). It fails closed: a target that is not a known filtering
     one (it could not be read or is something else) is refused too.
     """
-    zone = validate_not_trusted(zone)
-    value = target.strip().upper() if isinstance(target, str) else ""
+    zone = validate_not_open_zone(zone)
+    value =target.strip().upper() if isinstance(target, str) else ""
     if value == "ACCEPT":
         if rejects_rest is not True:
             raise FirewallError("firewall.zone_open_refused")
@@ -479,7 +479,7 @@ def read_filtering_zone(client, zone):
     files never decide it. A zone that cannot be read, or whose target is unknown, is refused. One with the
     target ACCEPT is accepted only when its rich rules, read now, end in a reject of the rest (`rejects_rest`).
     """
-    zone = validate_not_trusted(zone)
+    zone = validate_not_open_zone(zone)
     try:
         settings = client.get_zone_settings(zone)
     except FirewalldDBusError as error:
