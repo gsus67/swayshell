@@ -71,20 +71,18 @@ Item {
             return "remove:ssh";
         if (action.kind === "zone" || action.kind === "interface") {
             const prefix = action.kind === "zone" ? "zone:" : "interface:" + action.name + ":";
-            // An unknown target is no proven danger: it is told in the question, without the acknowledgement.
             if (zoneRisk(action.zone) === "closed")
                 return prefix + "closed:" + action.zone;
         }
         return "";
     }
-    // The zone that is chosen has a target that could not be read: it may accept everything, and the window
-    // cannot tell. Reading the rules with authorization (or firewall-cmd --list-all-zones) states it.
-    readonly property string unknownTargetNotice: {
-        const action = pendingConfirmation;
-        if (!action || (action.kind !== "zone" && action.kind !== "interface"))
-            return "";
-        return zoneRisk(action.zone) === "unknown" ? I18n.t("firewall.warn_unknown_zone", {zone: action.zone}) : "";
-    }
+    // The zones whose target could not be read (no permission, D-Bus failure, denial, timeout): they may accept
+    // everything and the window cannot tell, so they are not offered nor armed and the backend refuses them too.
+    // Reading the rules with authorization (or firewall-cmd --list-all-zones) states their target.
+    readonly property var unknownTargetZones: ((firewall && firewall.zones) || []).filter(
+        zone => !zoneAcceptsAll(zone) && zoneRisk(zone) === "unknown")
+    readonly property string unknownTargetNotice: unknownTargetZones.length === 0 ? ""
+        : I18n.t("firewall.warn_unknown_zone", {zone: unknownTargetZones.map(zone => Theme.plainText(zone, 32)).join(", ")})
     readonly property string riskWarning: {
         const action = pendingConfirmation;
         if (riskKey === "")
@@ -138,11 +136,15 @@ Item {
     readonly property bool canConfirmPending: {
         if (!confirming || !canMutateNow || !riskAcknowledged)
             return false;
+        // The zone targets may be read again between arming and confirming: check the change once more.
+        if (opensEverything(pendingConfirmation) || hasUnknownTarget(pendingConfirmation))
+            return false;
         if (pendingConfirmation.permanent && firewall.canSavePermanent === false)
             return false;
+        // Saving writes what runs now: not while the default zone or an interface zone accepts everything.
         if (pendingConfirmation.kind === "save-permanent")
             return Boolean(firewall && firewall.backend === "firewalld" && firewall.active
-                && firewall.canSavePermanent !== false);
+                && firewall.canSavePermanent !== false && openStateWarnings.length === 0);
         if (pendingConfirmation.kind === "policy")
             return Boolean(firewall && firewall.backend === "ufw");
         if (["zone", "interface"].includes(pendingConfirmation.kind))
@@ -285,6 +287,12 @@ Item {
         return (action.kind === "zone" || action.kind === "interface") && zoneAcceptsAll(action.zone);
     }
 
+    // Whether the zone of a change has a target that could not be read: the backend refuses it (fail closed).
+    function hasUnknownTarget(action: var): bool {
+        return Boolean(action) && (action.kind === "zone" || action.kind === "interface")
+            && zoneRisk(action.zone) === "unknown";
+    }
+
     function policyOpens(direction: string, policy: string): bool {
         return direction === "incoming" && policy === "allow";
     }
@@ -354,10 +362,9 @@ Item {
         return portsInclude22(parts[0]);
     }
 
-    // The question followed by the danger it carries, when the change has one, and the notice of a zone whose
-    // target could not be read (that one never blocks the change: it is not known to be a danger).
+    // The question followed by the danger it carries, when the change has one.
     function withWarning(question: string): string {
-        return [question, riskWarning, unknownTargetNotice].filter(Boolean).join(" ");
+        return [question, riskWarning].filter(Boolean).join(" ");
     }
 
     function policyLabel(policy: string): string {
@@ -421,7 +428,7 @@ Item {
     }
 
     function armConfirmation(action: var): void {
-        if (!readyToMutate || !action || opensEverything(action))
+        if (!readyToMutate || !action || opensEverything(action) || hasUnknownTarget(action))
             return;
         const active = view.Window.activeFocusItem;
         focusWasInside = Boolean(active) && isAncestor(view, active);
@@ -1081,10 +1088,22 @@ Item {
                                 checked: highlighted
                                 groupChoice: true
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                                // A zone whose target could not be read is not chosen either (see unknownTargetZones).
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false && !highlighted
+                                    && view.zoneRisk(modelData) !== "unknown"
                                 onClicked: view.armConfirmation({kind: "zone", zone: modelData})
                             }
                         }
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: view.unknownTargetNotice !== ""
+                        text: view.unknownTargetNotice
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.muted
+                        font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
                     }
                 }
 
@@ -1172,11 +1191,21 @@ Item {
                                 // The current zone stays available: after a partial change it
                                 // is the only way to retry saving it from here.
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false
-                                    && !view.zoneAcceptsAll(modelData)
+                                    && !view.zoneAcceptsAll(modelData) && view.zoneRisk(modelData) !== "unknown"
                                 onClicked: if (interactive && view.currentInterface) view.armConfirmation(
                                     {kind: "interface", name: view.currentInterface.name, zone: modelData})
                             }
                         }
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: view.unknownTargetNotice !== ""
+                        text: view.unknownTargetNotice
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.muted
+                        font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
                     }
                 }
             }
@@ -1559,9 +1588,11 @@ Item {
                     visible: Boolean(view.firewall && view.firewall.backend === "firewalld" && view.firewall.active)
                     icon: Icons.glyph("apply")
                     label: I18n.t("firewall.save_permanent")
+                    // Saving writes what runs now: not while a zone in use accepts everything (openStateWarnings tells it).
                     interactive: view.readyToMutate && view.firewall.canSavePermanent !== false
+                        && view.openStateWarnings.length === 0
                     color: Theme.surfaceGlass
-                    onClicked: view.armConfirmation({kind: "save-permanent"})
+                    onClicked: if (interactive) view.armConfirmation({kind: "save-permanent"})
                 }
                 Repeater {
                     model: view.firewall ? view.firewall.serviceRules || [] : []

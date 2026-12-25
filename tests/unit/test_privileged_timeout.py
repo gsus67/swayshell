@@ -87,6 +87,7 @@ class FirewallTimeoutTests(UnitAssertions):
         client = Mock()
         client.get_default_zone.return_value = "public"
         client.get_active_zones.side_effect = fw.FirewalldDBusError("unavailable")
+        client.get_zone_settings.return_value = {"target": "default"}
         # Some read-back paths build their own client: it must never reach the real system bus.
         with patch.object(fw, "FirewalldClient", return_value=client):
             state = fw.perform_action(action, args, binaries=BINS, runner=runner, dbus_client=client)

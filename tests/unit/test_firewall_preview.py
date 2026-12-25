@@ -55,6 +55,8 @@ class Capture:
         method = argv[argv.index("--method") + 1] if argv and argv[0] == GDBUS else ""
         if method.endswith(".StartUnit"):
             return fw.CommandResult(0, "(objectpath '/org/freedesktop/systemd1/job/1',)")
+        if method.endswith(".getZoneSettings2"):
+            return fw.CommandResult(0, "({'target': <'default'>},)")
         return fw.CommandResult(0, "('public',)")
 
     @property
@@ -250,7 +252,8 @@ class DbusPreviewMatchesExecutionTests(unittest.TestCase):
                 # execute() ran with a present gdbus; the preview sees the same one.
                 with patch.object(dbus.os.path, "isfile", return_value=True), \
                         patch.object(dbus.os, "access", return_value=True):
-                    call = fw.preview_dbus(action, args, backend="firewalld", default_zone="public")
+                    call = fw.preview_dbus(action, args, backend="firewalld", default_zone="public",
+                                           dbus_client=dbus.FirewalldClient(runner=Capture(), use_gio=False))
                 self.assertEqual(call["method"], method)
                 self.assertEqual(call["fallback"], sent[0])
                 self.assertEqual(shlex.split(call["fallbackCommand"]), sent[0])
@@ -368,11 +371,12 @@ class FirewalldActivationPreviewTests(unittest.TestCase):
                 fw.preview_action("set-enabled", args, backend="firewalld", binaries=BINS)
 
     def test_default_zone_change_is_a_dbus_call_only(self):
-        result = fw.preview_action("set-zone", ["work"], backend="firewalld", binaries=BINS)
+        client = dbus.FirewalldClient(runner=Capture(), use_gio=False)
+        result = fw.preview_action("set-zone", ["work"], backend="firewalld", binaries=BINS, dbus_client=client)
         self.assertEqual([step["type"] for step in result["steps"]], ["dbus"])
         self.assertEqual(result["steps"][0]["parameters"], "('work',)")
         with self.assertRaises(fw.FirewallError):
-            fw.preview_action("set-zone", ["../bad"], backend="firewalld", binaries=BINS)
+            fw.preview_action("set-zone", ["../bad"], backend="firewalld", binaries=BINS, dbus_client=client)
 
     def test_permanent_rule_shows_the_dbus_call_then_the_command_in_run_order(self):
         result = fw.preview_action("add-port", ["8080", "tcp", "work", "--permanent"],
@@ -418,6 +422,32 @@ class PreviewCliTests(unittest.TestCase):
     def test_preview_uses_the_default_zone_given_by_the_caller(self):
         result = self.run_cli(["preview", "firewalld", "home", "add-service", "ssh", "--permanent"])
         self.assertEqual(result["steps"][1]["argv"][3], "--zone=home")
+
+    def test_the_cli_preview_refuses_a_zone_whose_target_firewalld_reports_open(self):
+        # The target comes from firewalld, not from the zone files a window cannot read (#467).
+        def answer(target):
+            def runner(argv, timeout=15):
+                return fw.CommandResult(0, "({'target': <'" + target + "'>},)")
+            return runner
+
+        for zone, target, key in (("lab", "ACCEPT", "firewall.zone_open_refused"),
+                                  ("trusted", "default", "firewall.zone_open_refused"),
+                                  ("lab", "CONTINUE", "firewall.zone_target_unknown")):
+            with self.subTest(zone=zone, target=target):
+                client = dbus.FirewalldClient(runner=answer(target), use_gio=False)
+                with patch.object(self.cli.os, "geteuid", return_value=1000), \
+                        patch.object(self.cli, "perform_action", side_effect=AssertionError("write")), \
+                        patch.object(self.cli, "read_status", side_effect=AssertionError("probe")):
+                    result = self.cli.main(["preview", "firewalld", "public", "set-zone", zone],
+                                           binaries=BINS, env={}, dbus_client=client)
+                self.assertEqual((result["ok"], result["messageKey"]), (False, key))
+                self.assertNotIn("steps", result)
+        client = dbus.FirewalldClient(runner=answer("default"), use_gio=False)
+        with patch.object(self.cli.os, "geteuid", return_value=1000), \
+                patch.object(self.cli, "perform_action", side_effect=AssertionError("write")):
+            result = self.cli.main(["preview", "firewalld", "public", "set-zone", "work"],
+                                   binaries=BINS, env={}, dbus_client=client)
+        self.assertEqual(result["steps"][0]["parameters"], "('work',)")
 
     def test_activation_through_the_cli_is_startunit_only(self):
         result = self.run_cli(["preview", "firewalld", "public", "set-enabled", "on"])

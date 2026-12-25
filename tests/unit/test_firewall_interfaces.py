@@ -3,6 +3,7 @@
 Everything is simulated: no live bus, no pkexec, no real network interfaces.
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -38,9 +39,13 @@ def setUpModule():
 class FakeFirewalld:
     """A runner that keeps the interface bindings, as firewalld and pkexec would answer."""
 
-    def __init__(self, bound=None, *, write_error="", permanent_code=0, apply=True):
+    def __init__(self, bound=None, *, write_error="", permanent_code=0, apply=True, targets=None, unreadable=()):
         self.bound = dict({"enp1s0": "public"} if bound is None else bound)
         self.zones = ["home", "public", "work"]
+        # The target firewalld reports for a zone in execution (a zone not listed has "default"), and the zones
+        # whose settings cannot be read.
+        self.targets = dict(targets or {})
+        self.unreadable = tuple(unreadable)
         self.write_error = write_error
         self.permanent_code = permanent_code
         self.apply = apply
@@ -70,7 +75,12 @@ class FakeFirewalld:
             if self.apply:
                 self.bound[name] = zone
             return fw.CommandResult(0, "(" + repr(zone) + ",)")
-        value = {"NameHasOwner": "true", "getDefaultZone": "'public'", "getZones": repr(self.zones),
+        if method == "getZoneSettings2":
+            zone = argv[-1].strip("'")
+            if zone in self.unreadable:
+                return fw.CommandResult(1, "", "Error: simulated")
+            return fw.CommandResult(0, "({'target': <" + repr(self.targets.get(zone, "default")) + ">},)")
+        value ={"NameHasOwner": "true", "getDefaultZone": "'public'", "getZones": repr(self.zones),
                  "getActiveZones": repr(self.active())}[method]
         return fw.CommandResult(0, "(" + value + ",)")
 
@@ -237,11 +247,28 @@ class ValidationTests(InterfaceCase):
                 self.assertEqual((fake.writes, fake.privileged), ([], []))
 
     def test_the_privileged_builder_validates_again(self):
-        self.assertEqual(fw.argv_firewalld_interface_permanent("home", "enp1s0", binaries=BINS),
+        self.assertEqual(fw.argv_firewalld_interface_permanent("home", "enp1s0", binaries=BINS, target="default"),
                          [PKEXEC, CMD, "--permanent", "--zone=home", "--change-interface=enp1s0"])
         for zone, name in (("home", "lo"), ("a b", "enp1s0")):
             with self.assertRaises(fw.FirewallError):
-                fw.argv_firewalld_interface_permanent(zone, name, binaries=BINS)
+                fw.argv_firewalld_interface_permanent(zone, name, binaries=BINS, target="default")
+
+    def test_the_privileged_builder_never_persists_a_zone_that_accepts_everything(self):
+        # Called directly, the pkexec step is the last place that can refuse it (#467): "trusted", a target
+        # ACCEPT and a target that is not known (not given, empty or something else) all fail closed.
+        for zone, target, key in (("trusted", "default", "firewall.zone_open_refused"),
+                                  ("trusted", None, "firewall.zone_open_refused"),
+                                  ("lab", "ACCEPT", "firewall.zone_open_refused"),
+                                  ("lab", "accept", "firewall.zone_open_refused"),
+                                  ("lab", None, "firewall.zone_target_unknown"),
+                                  ("lab", "", "firewall.zone_target_unknown"),
+                                  ("lab", "CONTINUE", "firewall.zone_target_unknown")):
+            with self.subTest(zone=zone, target=target):
+                with self.assertRaises(fw.FirewallError) as refused:
+                    fw.argv_firewalld_interface_permanent(zone, "enp1s0", binaries=BINS, target=target)
+                self.assertEqual(str(refused.exception), key)
+        with self.assertRaises(fw.FirewallError):
+            fw.argv_firewalld_interface_permanent("home", "enp1s0", binaries=BINS)
 
     def test_the_client_method_validates_and_uses_a_fixed_write_method(self):
         self.assertEqual(dbus.METHODS["changeZoneOfInterface"], (dbus.ZONE_INTERFACE, "(ss)"))
@@ -251,6 +278,13 @@ class ValidationTests(InterfaceCase):
             with self.assertRaises(fw.FirewallError):
                 self.client(fake).change_zone_of_interface(zone, name)
             self.assertEqual(fake.calls, [])
+
+    def test_the_client_method_never_binds_the_trusted_zone(self):
+        fake = FakeFirewalld()
+        with self.assertRaises(fw.FirewallError) as refused:
+            self.client(fake).change_zone_of_interface("trusted", "enp1s0")
+        self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+        self.assertEqual(fake.calls, [])
 
 
 class ApplyTests(InterfaceCase):
@@ -262,7 +296,9 @@ class ApplyTests(InterfaceCase):
                 self.assertEqual((state["ok"], state["messageKey"]), (True, "firewall.interface_saved"))
                 self.assertEqual([call[-2:] for call in fake.writes], [["'home'", "'enp1s0'"]])
                 self.assertEqual(fake.privileged, [])
-                self.assertNotIn("getZoneSettings2", fake.methods)
+                # The only read of settings is the target of the zone to choose, before the write.
+                self.assertEqual(fake.methods.count("getZoneSettings2"), 1)
+                self.assertLess(fake.methods.index("getZoneSettings2"), fake.methods.index("changeZoneOfInterface"))
                 self.assertIn({"name": "enp1s0", "zone": "home", "assigned": True}, state["interfaces"])
 
     def test_permanent_change_adds_only_the_exact_pkexec_command(self):
@@ -321,23 +357,53 @@ class ApplyTests(InterfaceCase):
 
     def test_an_interface_never_goes_to_a_zone_that_accepts_everything(self):
         # The "trusted" zone and a zone whose target is ACCEPT leave the interface unfiltered (#467).
-        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config:
+        # The administrator's directory is not readable by the user (/etc/firewalld is 0750 root on Fedora): the
+        # target is the one firewalld reports in execution, never the one of a file (#467).
+        with tempfile.TemporaryDirectory() as vendor, tempfile.TemporaryDirectory() as config, \
+                contextlib.ExitStack() as restore:
             Path(config, "lab.xml").write_text('<zone target="ACCEPT"/>', encoding="utf-8")
+            restore.callback(Path(config).chmod, 0o700)
+            Path(config).chmod(0)
             with patch.object(fw, "FIREWALLD_VENDOR_DIR", Path(vendor)), \
                     patch.object(fw, "FIREWALLD_CONFIG_DIR", Path(config)):
-                for zone in ("trusted", "lab"):
+                for zone, key in (("trusted", "firewall.zone_open_refused"), ("lab", "firewall.zone_open_refused"),
+                                  ("mystery", "firewall.zone_target_unknown"),
+                                  ("blank", "firewall.zone_target_unknown")):
                     for scope in (["--runtime"], ["--permanent"]):
                         with self.subTest(zone=zone, scope=scope):
-                            fake = FakeFirewalld()
+                            fake = FakeFirewalld(targets={"lab": "ACCEPT", "blank": ""}, unreadable=("mystery",))
                             state = self.apply(fake, ["enp1s0", zone, *scope])
-                            self.assertEqual((state["ok"], state["messageKey"]),
-                                             (False, "firewall.zone_open_refused"))
+                            self.assertEqual((state["ok"], state["messageKey"]), (False, key))
                             self.assertEqual(fake.bound, {"enp1s0": "public"})
                             self.assertEqual(fake.privileged, [])
+                            self.assertEqual(fake.writes, [])
                             with self.assertRaises(fw.FirewallError) as refused:
                                 fw.preview_action("set-interface", ["enp1s0", zone, *scope],
-                                                  backend="firewalld", binaries=BINS, env={})
-                            self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+                                                  backend="firewalld", binaries=BINS, env={},
+                                                  dbus_client=self.client(fake))
+                            self.assertEqual(str(refused.exception), key)
+
+    def test_the_permanent_step_reads_the_target_again(self):
+        # The zone changed to ACCEPT between the runtime step and the privileged one: nothing is persisted.
+        fake = FakeFirewalld()
+        reads = []
+        original = fake.__call__
+
+        def runner(argv, timeout=15):
+            if "getZoneSettings2" in " ".join(argv):
+                reads.append(argv[-1])
+                if len(reads) > 1:
+                    fake.targets["work"] = "ACCEPT"
+            return original(argv, timeout)
+
+        with patch.object(fw, "detect_backend", return_value="firewalld"):
+            state = fw.perform_action("set-interface", ["wlp2s0", "work", "--permanent"], binaries=BINS,
+                                      runner=runner, no_new_privs=False, dbus_client=self.client(runner))
+        self.assertEqual(reads, ["'work'", "'work'"])
+        self.assertEqual(fake.privileged, [])
+        self.assertFalse(state["ok"])
+        self.assertEqual(state["messageKey"], "firewall.interface_partial")
+        self.assertIn("firewall.zone_open_refused", state["detail"])
 
     def test_ufw_has_no_interface_zones(self):
         fake = FakeFirewalld()
@@ -352,6 +418,7 @@ class ApplyTests(InterfaceCase):
 
 class PreviewTests(InterfaceCase):
     def preview(self, args, **options):
+        options.setdefault("dbus_client", self.client(FakeFirewalld()))
         return fw.preview_action("set-interface", args, backend="firewalld", binaries=BINS, env={},
                                  **options)["steps"]
 

@@ -174,11 +174,16 @@ ningún riesgo y sigue ofreciéndose.)
 - En el backend (`lib/swayshell/firewall.py`), `validate_ufw_policy` y `validate_filtering_zone`
   las rechazan con `firewall.policy_open_refused` y `firewall.zone_open_refused` antes de
   ejecutar nada, también para la vista previa y para `set-interface`, `--runtime` o
-  `--permanent`. El destino `ACCEPT` se lee de los ficheros de zona (`/usr/lib/firewalld/zones`
-  y `/etc/firewalld/zones`). Límite conocido: si el administrador de firewalld guarda una zona
-  propia en `/etc/firewalld` y el usuario no puede leerla, el backend no puede saber su
-  destino y no la rechaza; la ventana sí la oculta cuando firewalld informa de su destino
-  (`zoneTargets`).
+  `--permanent`. El backend falla cerrado: el destino de la zona se lee en ejecución con
+  `getZoneSettings2` (no de los ficheros de zona, que el usuario no puede leer en
+  `/etc/firewalld`), y se rechaza `ACCEPT`, `trusted` y también un destino desconocido o que no se
+  pudo leer (`firewall.zone_target_unknown`). El paso `pkexec --permanent` lo vuelve a
+  comprobar, y la capa D-Bus (`set_default_zone`, `change_zone_of_interface`) rechaza `trusted`.
+- La ventana tampoco arma una zona de destino desconocido y lo comprueba otra vez al confirmar.
+  «Guardar permanente» (`--runtime-to-permanent`) se rechaza (`firewall.save_open_refused`)
+  mientras la zona predeterminada o una zona activa acepte todo el tráfico entrante (o no se pueda
+  leer su destino, `firewall.zone_target_unknown`), porque guardaría ese estado; su destino se lee
+  de `firewalld` justo antes, no de los ficheros de zona.
 
 Siguen pidiendo una confirmación reforzada los cambios que cortan el acceso, no los que dejan
 de filtrar: bloquear todo el tráfico saliente, quitar la regla de `ssh` y mover a una zona

@@ -325,8 +325,8 @@ class FirewalldClient:
         return self._call("getDefaultZone")
 
     def set_default_zone(self, zone):
-        from .firewall import validate_zone
-        return self._call("setDefaultZone", validate_zone(zone))
+        from .firewall import validate_not_trusted
+        return self._call("setDefaultZone", validate_not_trusted(zone))
 
     def set_enabled(self, enabled):
         from .firewall import FirewallError
@@ -339,8 +339,8 @@ class FirewalldClient:
         return self._call("getActiveZones")
 
     def change_zone_of_interface(self, zone, interface):
-        from .firewall import validate_interface, validate_zone
-        return self._call("changeZoneOfInterface", validate_zone(zone), validate_interface(interface))
+        from .firewall import validate_interface, validate_not_trusted
+        return self._call("changeZoneOfInterface", validate_not_trusted(zone), validate_interface(interface))
 
     def get_zones(self):
         return self._call("getZones")

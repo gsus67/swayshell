@@ -16,10 +16,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   rechaza (`firewall.policy_open_refused`, `firewall.zone_open_refused`) también en la vista previa y
   para una interfaz, `--runtime` o `--permanent`. Si el estado ya es así, se sigue mostrando, con un
   aviso «PELIGRO» (`firewall.warn_open_policy`, `firewall.warn_open_default_zone`,
-  `firewall.warn_open_interface_state`). Límite conocido: el backend lee el destino de los ficheros de
-  zona; una zona propia en `/etc/firewalld` que el usuario no puede leer no se rechaza allí (la ventana
-  sí la oculta si firewalld informa de su destino). Se quitan los cinco avisos de confirmación que ya no
-  hacían falta. Documentado en `docs/FIREWALL.md` y `docs/DISENO-SELINUX-FIREWALL.md`.
+  `firewall.warn_open_interface_state`). El backend falla cerrado: lee el destino de la zona en
+  ejecución con `getZoneSettings2` (no de los ficheros, que en Fedora están en `/etc/firewalld`, 0750
+  root, y una zona propia con `ACCEPT` salía como destino desconocido y se aceptaba) en la acción, en la
+  vista previa y en el paso `pkexec --permanent`, y rechaza `ACCEPT` y también un destino desconocido o
+  ilegible (`firewall.zone_target_unknown`). La capa D-Bus rechaza `trusted`. La ventana no arma una
+  zona de destino desconocido, vuelve a comprobarlo al confirmar y «Guardar permanente» se rechaza
+  mientras la zona predeterminada o una zona activa (su destino se lee de `firewalld` justo antes)
+  acepte todo (`firewall.save_open_refused`) o no se pueda leer su destino.
+  Se quitan los cinco avisos de confirmación que ya no hacían falta. Documentado en `docs/FIREWALL.md`
+  y `docs/DISENO-SELINUX-FIREWALL.md`.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se

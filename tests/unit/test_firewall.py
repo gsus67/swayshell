@@ -2973,7 +2973,8 @@ class FirewallWorkflowTests(unittest.TestCase):
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
         res = fw.perform_action("save-permanent", [],
-                                binaries=bins, runner=missing_pkexec_runner, no_new_privs=False)
+                                binaries=bins, runner=missing_pkexec_runner, no_new_privs=False,
+                                dbus_client=runtime_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.action_failed")
 
@@ -3000,7 +3001,8 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "public\n")
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
-        res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner)
+        res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner,
+                                dbus_client=runtime_client())
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
         # Selected by pkexec, not by the wrapper, so an unwrapped privileged command is caught too.
@@ -3183,6 +3185,8 @@ ShellRoot {
         property bool active: true
         property string zone: ""
         property var zones: []
+        // The target in execution of each zone (#467): a zone without a readable target is not armed.
+        property var zoneTargets: ({home: "default", public: "default"})
         property var connections: []
         property var logs: []
         property bool connectionsTruncated: false
@@ -3486,7 +3490,9 @@ ShellRoot {
             switchSvc.available = true;
             switchSvc.active = true;
             switchSvc.canMutate = true;
-            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true});
+            // With readable targets, so the restriction checked below is canSetZone and not an unknown target.
+            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true,
+                zoneTargets: {public: "default", home: "default"}});
             switchSvc.rulesLoaded = true;
             switchSvc.zone = "public";
             switchSvc.zones = ["public", "home"];
@@ -3674,6 +3680,30 @@ ShellRoot {
             const zoneArmed = confirmView.confirming && mockSvc.zone !== "home";
             confirmBtn.clicked();
             const zoneConfirmed = mockSvc.zone === "home";
+            // #467: "trusted", a zone with the ACCEPT target and a zone whose target could not be read
+            // are never armed, as a zone or as the zone of an interface; the last one is told apart.
+            const savedZones = mockSvc.zones;
+            mockSvc.zoneTargets = {home: "default", open: "ACCEPT", closed: "DROP"};
+            mockSvc.zones = ["home", "trusted", "open", "closed", "mystery"];
+            const zoneActions = [
+                {kind: "zone", zone: "trusted"}, {kind: "zone", zone: "open"}, {kind: "zone", zone: "mystery"},
+                {kind: "interface", name: "eth0", zone: "trusted"}, {kind: "interface", name: "eth0", zone: "open"},
+                {kind: "interface", name: "eth0", zone: "mystery"}
+            ];
+            const zonesRefused = zoneActions.every(action => {
+                confirmView.armConfirmation(action);
+                const armed = confirmView.confirming;
+                confirmView.cancelConfirmation();
+                return !armed;
+            });
+            confirmView.armConfirmation({kind: "zone", zone: "closed"});
+            const closedZoneStillArmed = confirmView.confirming && confirmView.riskKey === "zone:closed:closed";
+            confirmView.cancelConfirmation();
+            const unknownZoneTold = confirmView.unknownTargetZones.length === 1
+                && confirmView.unknownTargetZones[0] === "mystery"
+                && confirmView.unknownTargetNotice.includes("mystery");
+            mockSvc.zones = savedZones;
+            mockSvc.zoneTargets = {home: "default", public: "default"};
             const tabsExist = ["rules", "zones", "connections", "logs"].every(name =>
                 root.findBy(confirmView, item => item.objectName === "firewallTab_" + name));
             switchSvc.applyResponse({ok: true, connections: [{protocol: "tcp", state: "LISTEN",
@@ -3914,7 +3944,7 @@ ShellRoot {
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, shortScreenActivity, activityKeepsScroll, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
-                zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
+                zoneArmed, zoneConfirmed, zonesRefused, closedZoneStillArmed, unknownZoneTold, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
                 svc.validPortInput("8080"),
                 svc.validPortInput("8000-8010"),
                 svc.validPortInput("8000:8010"),
