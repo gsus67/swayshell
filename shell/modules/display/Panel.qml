@@ -1204,9 +1204,10 @@ Item {
                 failed = key.startsWith("display.error_") ? key : "display.error_scenes_read";
             }
             panel.scenesError = failed;
-            // Con otra lectura pedida mientras esta corría (la sección se desplegó entonces), esta puede
-            // ser anterior: aún no se sabe.
-            panel.scenesRead = !panel.scenesAgain;
+            // Con otra lectura pedida mientras esta corría esta puede ser anterior: si aún no se sabía, se
+            // sigue sin saber, pero lo ya sabido no se quita (el «sin escenas» no parpadea entre lecturas).
+            if (!panel.scenesAgain)
+                panel.scenesRead = true;
             // Lo leído es lo último pedido si no hay otra lectura pendiente.
             panel.scenesStale = panel.scenesAgain;
             // Sin cambios no se recrean los botones: un evento no debe quitar el foco.

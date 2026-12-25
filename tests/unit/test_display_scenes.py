@@ -946,7 +946,9 @@ class ScenePanelTests(unittest.TestCase):
         # Solo al desplegar vuelve a ser «aún no se sabe»: una relectura no parpadea el «sin escenas».
         self.assertIn("scenesRead = false;", self.function("toggleScenes"))
         self.assertEqual(self.source.count("scenesRead = false;"), 1)
-        self.assertIn("panel.scenesRead = !panel.scenesAgain;", self.source)
+        # Con otra lectura pendiente no se quita lo que ya se sabía: solo se marca como sabido al acabar la última.
+        self.assertIn("if (!panel.scenesAgain)\n                panel.scenesRead = true;", self.source)
+        self.assertNotIn("scenesRead = !", self.source)
         self.assertIn("property bool outputsRead: false", self.source)
         self.assertIn("visible: panel.outputsRead && panel.outputs.length === 0", self.source)
         self.assertIn("panel.outputsRead = true;", self.source)
@@ -1087,7 +1089,8 @@ class ScenePanelTests(unittest.TestCase):
 def scene_driver():
     """El guion del panel con verbos más: `scenes` despliega la sección, `drawn:nombre` espera a que se vea un
     control, `note:nombre` anota su texto, `stale` anota si faltan por releer las escenas tras un cambio de
-    pantallas, `fresh` espera a que ya no falten y `release` suelta la lectura retenida."""
+    pantallas, `fresh` espera a que ya no falten, `release` suelta la lectura retenida (una por vez) y
+    `signal:nombre` crea ese archivo en el caso para avisar al Sway del caso."""
     waiting = '            if (verb === "wait" &&'
     chain = '            else if (verb === "retry")'
     if DRIVER.count(waiting) != 1 or DRIVER.count(chain) != 1:
@@ -1098,6 +1101,8 @@ def scene_driver():
     ).replace(
         chain, '            else if (verb === "scenes") panel.toggleScenes();\n'
                '            else if (verb === "stale") console.info("DISPLAY_STALE " + panel.scenesStale);\n'
+               '            else if (verb === "signal")\n'
+               '                Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/" + value]);\n'
                '            else if (verb === "release")\n'
                '                Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/release-scenes"]);\n'
                '            else if (verb === "note")\n'
@@ -1157,20 +1162,30 @@ class SceneRowDrawnTests(unittest.TestCase):
         self.assertEqual(notes[1], "-")
 
     @staticmethod
-    def displays_change_while_the_scenes_are_held(change):
-        """El Sway del caso: al llegar el guion a «ready» retiene la lectura de las escenas (`hold-scenes`, hasta
-        el «release» del guion), aplica `change(state)` al estado y avisa de un cambio de pantallas."""
-        def react(root, emit):
+    def displays_change_while_the_scenes_are_held(change, then=None):
+        """El Sway del caso: al llegar el guion a «ready» retiene las lecturas de las escenas (`hold-scenes`, cada
+        una hasta un «release» del guion), aplica `change(state)` al estado y avisa de un cambio de pantallas.
+        Con `then`, espera al «signal:again» del guion (la lectura ya retenida) y hace otro cambio igual."""
+        def wait_for(root, name):
             deadline = time.monotonic() + 10
-            while not (root / "ready").exists() and time.monotonic() < deadline:
+            while not (root / name).exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
-            (root / "hold-scenes").touch()
+
+        def apply(root, emit, how):
             with (root / "lock").open("a") as lock:
                 lock_within(lock, timeout=10)
                 state = json.loads((root / "state.json").read_text())
-                change(state)
+                how(state)
                 (root / "state.json").write_text(json.dumps(state))
             emit(display_tests.IPC_EVENT_OUTPUT, {"change": "unspecified"})
+
+        def react(root, emit):
+            wait_for(root, "ready")
+            (root / "hold-scenes").touch()
+            apply(root, emit, change)
+            if then is not None:
+                wait_for(root, "again")
+                apply(root, emit, then)
         return react
 
     @staticmethod
@@ -1233,6 +1248,22 @@ class SceneRowDrawnTests(unittest.TestCase):
         self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["true", "false"])
         notes = self.logged(output, "DISPLAY_NOTE")
         self.assertEqual(len(notes), 2)
+        for note in notes:
+            self.assertIn(note, self.texts("display.scenes_empty"))
+
+    def test_the_empty_message_stays_through_two_chained_reads_after_two_changes_of_displays(self):
+        # El segundo cambio llega con la primera relectura retenida: al soltarla se encadena otra (también
+        # retenida). Entre ambas el «no hay escenas guardadas» sigue a la vista: ya se sabía que no había.
+        _, output = self.run_panel(
+            [], ["idle", "scenes", "drawn:displayScenesEmpty", "ready", "gone:1", "signal:again", "outputs:2",
+                 "stale", "note:displayScenesEmpty", "release", "wait:10", "stale", "note:displayScenesEmpty",
+                 "release", "fresh", "stale", "note:displayScenesEmpty", "wait:5"],
+            react=self.displays_change_while_the_scenes_are_held(self.unplug_the_last_monitor,
+                                                                 then=self.plug_in_a_monitor),
+            driver=scene_driver(), extra={"scenes": []})
+        self.assertEqual(self.logged(output, "DISPLAY_STALE"), ["true", "true", "false"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 3)
         for note in notes:
             self.assertIn(note, self.texts("display.scenes_empty"))
 
