@@ -82,6 +82,9 @@ en ejecución se conservan y `permanentLoaded` queda en `false`.
 
 Si la lectura sin privilegios requiere autorización, las filas de reglas y las
 políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas)».
+Sin permiso para cambiar el cortafuegos (UFW sin `pkexec`; el botón no existe) muestran
+en su lugar «Requiere autorización de administrador; desde aquí no se puede cargar», y la
+tarjeta de ayuda explica que no se puede pedir porque no se encontró `pkexec`.
 «Consultando estado del cortafuegos…» solo aparece durante la consulta.
 El botón «Cargar reglas» permite solicitar la autorización explícitamente: está en
 una tarjeta propia, con su texto de ayuda, justo debajo de los recuadros

@@ -3604,7 +3604,20 @@ ShellRoot {
                 confirmView.currentTab = 0;
                 mockSvc.canMutate = false;
                 const loadRulesNeedsPermission = !loadRules.visible;
+                // #457: without permission to change there is no "Load rules" button, so neither the
+                // Incoming/Outgoing boxes nor the prompt card may ask to press it.
+                const incomingBox = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming");
+                const loadLabel = I18n.t("firewall.load_rules");
+                const unavailableHint = root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint_unavailable"));
+                const noButtonNothingToPress = Boolean(incomingBox && unavailableHint)
+                    && authPrompt.visible && unavailableHint.visible
+                    && policyBox.text === I18n.t("firewall.authorization_unavailable")
+                    && incomingBox.text === policyBox.text
+                    && !policyBox.text.includes(loadLabel) && !unavailableHint.text.includes(loadLabel)
+                    && !root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint"));
                 mockSvc.canMutate = true;
+                const pressTextBack = policyBox.text === I18n.t("firewall.authorization_required")
+                    && policyBox.text.includes(loadLabel);
                 confirmView.armConfirmation({kind: "zone", zone: "home"});
                 const loadsWhileConfirming = mockSvc.privilegedLoads;
                 loadRules.clicked();
@@ -3620,7 +3633,8 @@ ShellRoot {
                 loadRulesBehaviour = loadRulesHiddenWithoutAuth && loadRulesBesideBoxes && loadRulesShowsHint
                     && loadRulesOutsideRulesCard && rulesCardClosedWithoutRows && rulesCardShowsPolicyRows
                     && rulesCardFollowsAdvanced && showingCardAsksNothing && loadRulesAsksPrivileged && loadRulesOnEveryTab
-                    && loadRulesNeedsPermission && loadRulesBlockedWhileConfirming && loadRulesGoneWhenLoaded
+                    && loadRulesNeedsPermission && noButtonNothingToPress && pressTextBack
+                    && loadRulesBlockedWhileConfirming && loadRulesGoneWhenLoaded
                     && rulesCardClosedWhenLoaded;
             }
             mockSvc.needsAuth = false;
