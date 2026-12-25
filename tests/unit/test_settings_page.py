@@ -23,6 +23,12 @@ def read(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 
+def loads_panel(text, module):
+    """Whether a QML file imports the directory of a module or resolves its Panel.qml."""
+    return re.search(rf'import "\.\./{re.escape(module)}"|Qt\.resolvedUrl\("\.\./{re.escape(module)}/Panel\.qml"\)',
+                     text) is not None
+
+
 def run_probe(test, source, marker):
     """Run a QML probe in a throwaway session tree and return its log."""
     with tempfile.TemporaryDirectory() as directory:
@@ -71,9 +77,47 @@ class SettingsPageSourceTests(unittest.TestCase):
     def test_the_system_menu_opens_the_settings_page(self):
         self.assertIn('services.openStartPage("settings"', read("shell/modules/systemmenu/Panel.qml"))
 
+    def test_start_sends_its_keys_to_the_settings_page(self):
+        menu = read("shell/modules/startmenu/Panel.qml")
+        # Like the Shortcuts page: the keys go to the page, it takes the focus when built or shown again, and
+        # opening it does not give the focus back to the search field.
+        self.assertIn("showingSettings ? (settingsPanel.item ? [settingsPanel.item] : [])", menu)
+        self.assertIn("onShowingSettingsChanged: if (showingSettings) settingsPanel.item?.forceActiveFocus()", menu)
+        loader = menu[menu.index("id: settingsPanel"):]
+        self.assertIn("onLoaded: item.forceActiveFocus()", loader[:loader.index("Connections {")])
+        self.assertIn("if (!showingShortcuts && !showingSettings && !editingBarLayout)", menu)
+        self.assertIn("function onBackRequested(): void { panel.back(); }", menu)
+        page = read("shell/modules/settings/Panel.qml")
+        self.assertIn("Keys.onEscapePressed: event => {", page)
+        self.assertIn("panel.backRequested();", page)
+
+    def test_a_hidden_settings_page_is_not_counted_as_watching_a_reload(self):
+        menu = read("shell/modules/startmenu/Panel.qml")
+        self.assertIn("value: panel.leaving || panel.closing || !panel.showingSettings", menu)
+
     def test_the_module_stays_retired(self):
         self.assertIn("settings", RETIRED_MODULES)
         self.assertIn("about", RETIRED_MODULES)
+
+    def test_another_active_module_loads_every_retired_panel(self):
+        # A retired module is not a panel of its own any more: if no other module loads its Panel.qml, nothing
+        # opens it and its controls cannot be reached (#464).
+        modules = ROOT / "shell/modules"
+        retired = sorted(name for name in RETIRED_MODULES if (modules / name / "Panel.qml").is_file())
+        self.assertIn("settings", retired)
+        for module in retired:
+            with self.subTest(module=module):
+                loaders = sorted({path.relative_to(modules).parts[0] for path in modules.rglob("*.qml")
+                                  if path.relative_to(modules).parts[0] not in RETIRED_MODULES
+                                  and loads_panel(path.read_text(encoding="utf-8"), module)})
+                self.assertTrue(loaders, f"no active module loads the retired shell/modules/{module}/Panel.qml")
+
+    def test_loading_a_panel_means_importing_its_directory_or_resolving_its_file(self):
+        self.assertTrue(loads_panel('import "../lost" as Lost', "lost"))
+        self.assertTrue(loads_panel('setSource(Qt.resolvedUrl("../lost/Panel.qml"), {})', "lost"))
+        for text in ("// ../lost/Panel.qml", 'import "../lost2" as Lost', 'import "../lost/other"',
+                     'Qt.resolvedUrl("../lost/Other.qml")', 'import "../other" as Lost'):
+            self.assertFalse(loads_panel(text, "lost"), text)
 
     def test_the_embedded_panel_hides_what_start_already_has(self):
         source = read("shell/modules/settings/Panel.qml")
@@ -117,6 +161,9 @@ class SettingsPageLiveTests(unittest.TestCase):
     def test_start_opens_settings_with_the_reload_and_the_text_sizes(self):
         run_probe(self, PAGE_PROBE, "SETTINGSPAGE_OK")
 
+    def test_settings_is_reachable_with_the_keyboard_alone(self):
+        run_probe(self, KEYS_PROBE, "SETTINGSKEYS_OK")
+
     def test_every_retired_module_with_a_panel_loads_from_another_qml(self):
         modules = sorted(name for name in RETIRED_MODULES if (ROOT / "shell/modules" / name / "Panel.qml").is_file())
         self.assertIn("settings", modules)
@@ -126,14 +173,17 @@ class SettingsPageLiveTests(unittest.TestCase):
                   "RETIRED_OK")
 
 
-PAGE_PROBE = r'''
+# Start in a window with the services it needs, shared by the probes of the page.
+PROBE_HEAD = r'''
 import QtQuick
+import QtTest
 import Quickshell
 import qs.core
 import "modules/startmenu" as Start
 ShellRoot {
     id: root
     property var changes: []
+    TestCase { id: keys; when: false }
     function check(value, message) { if (!value) throw new Error(message); }
     function find(item, name) {
         if (item.objectName === name)
@@ -169,6 +219,7 @@ ShellRoot {
         function apply(list) { calls.push(["apply"]); }
     }
     Window {
+        id: win
         visible: true; width: 800; height: 700
         Start.Panel {
             id: panel
@@ -177,6 +228,9 @@ ShellRoot {
             services: ({power, settingsWriter: writer})
         }
     }
+'''
+
+PAGE_PROBE = PROBE_HEAD + r'''
     Timer {
         running: true; interval: 100; repeat: true
         property int ticks: 0
@@ -228,6 +282,15 @@ ShellRoot {
                         return;
                     root.check(reload.visible && reload.label === I18n.t("settings.reload_sway"), "Reload button");
                     root.check(!page.leaving, "Not leaving");
+                    // Somebody sees the answer of a reload only while the page is shown: a search hides it.
+                    const watching = SwayReload.viewers;
+                    root.check(watching >= 1, "The shown Sway page is watched");
+                    panel.searchField.text = "zzz";
+                    root.check(!panel.showingSettings && page.leaving && SwayReload.viewers === watching - 1,
+                        "A page hidden by the search is not watched: " + SwayReload.viewers + " of " + watching);
+                    panel.searchField.text = "";
+                    root.check(panel.showingSettings && !page.leaving && SwayReload.viewers === watching,
+                        "The page is watched again once the search is cleared: " + SwayReload.viewers);
                     panel.closing = true;
                     root.check(page.leaving, "Closing Start tells Settings it is leaving");
                     panel.closing = false;
@@ -238,6 +301,70 @@ ShellRoot {
                 }
             } catch (error) {
                 console.error("SETTINGSPAGE_FAIL", error.message);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+'''
+
+
+# Only keys, no mouse and no calls into the page: Start opens Settings and the keyboard does the rest.
+KEYS_PROBE = PROBE_HEAD + r'''
+    function inside(item, ancestor) {
+        for (let current = item; current; current = current.parent)
+            if (current === ancestor)
+                return true;
+        return false;
+    }
+    // Press a key until the focus is on the named control (at most a few turns around the page).
+    function reach(name, key, modifiers) {
+        for (let turn = 0; turn < 40 && win.activeFocusItem?.objectName !== name; turn++)
+            keys.keyClick(key, modifiers);
+        check(win.activeFocusItem?.objectName === name,
+            "The keyboard reaches " + name + ", the focus is on " + win.activeFocusItem?.objectName);
+    }
+    Timer {
+        id: poll
+        running: true; interval: 100; repeat: true
+        property int ticks: 0
+        property int phase: 0
+        onTriggered: {
+            if (++ticks > 250) { console.error("SETTINGSKEYS_TIMEOUT", phase); Qt.exit(1); return; }
+            try {
+                const loader = root.find(panel, "startSettings");
+                if (phase === 0) {
+                    panel.setPage("system");
+                    panel.activate(panel.visibleEntries.find(row => row.id === "settings"));
+                    phase++;
+                } else if (phase === 1) {
+                    const page = loader.item;
+                    const size = page ? root.find(page, "settingsTextSize-130") : null;
+                    if (!size || !size.interactive)
+                        return;
+                    // keys.* spins the event loop: stop so this handler is not re-entered midway.
+                    poll.stop();
+                    root.check(page.activeFocus && root.inside(win.activeFocusItem, page),
+                        "Opening Settings gives it the keyboard, not the search field");
+                    root.reach("settingsTextSize-130", Qt.Key_Tab, Qt.NoModifier);
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(JSON.stringify(writer.calls) === JSON.stringify([["save", "textScale", "130"]]),
+                        "Tab and Enter choose a text size: " + JSON.stringify(writer.calls));
+                    root.check(panel.page === "settings" && !panel.closing, "Choosing a size keeps the panel open");
+                    root.reach("settingsScreenOff-5", Qt.Key_Tab, Qt.ShiftModifier);
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(JSON.stringify(writer.calls.slice(1)) === JSON.stringify([["set", "screen-off", "5"]]),
+                        "Shift+Tab and Enter choose the screen off time: " + JSON.stringify(writer.calls));
+                    root.reach("settingsTab-sway", Qt.Key_Tab, Qt.ShiftModifier);
+                    keys.keyClick(Qt.Key_Return);
+                    root.reach("settingsSwayReload", Qt.Key_Tab, Qt.NoModifier);
+                    keys.keyClick(Qt.Key_Escape);
+                    root.check(panel.page === "system" && loader.item === null, "Escape goes back to System");
+                    console.log("SETTINGSKEYS_OK");
+                    Qt.quit();
+                }
+            } catch (error) {
+                console.error("SETTINGSKEYS_FAIL", error.message);
                 Qt.exit(1);
             }
         }

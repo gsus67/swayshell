@@ -784,6 +784,7 @@ FocusScope {
     }
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
+    onShowingSettingsChanged: if (showingSettings) settingsPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
 
     function probeForPage(): void {
@@ -1204,7 +1205,7 @@ FocusScope {
         const selectedIndex = Math.min(selection, visibleEntries.length - 1);
         menuList.currentIndex = selectedIndex;
         menuList.positionViewAtIndex(Math.max(0, menuList.currentIndex), ListView.Contain);
-        if (!showingShortcuts && !editingBarLayout)
+        if (!showingShortcuts && !showingSettings && !editingBarLayout)
             search.forceActiveFocus();
     }
 
@@ -1906,6 +1907,7 @@ FocusScope {
     // PanelHost forwards keys from the compositor's keyboard-grabbing backdrop.
     Keys.forwardTo: editingBarLayout ? (barLayoutEditor.item ? [barLayoutEditor.item] : [])
         : showingShortcuts ? (shortcutPanel.item ? [shortcutPanel.item] : [])
+        : showingSettings ? (settingsPanel.item ? [settingsPanel.item] : [])
         : confirming ? [confirmation.focusedButton]
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
         : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
@@ -2342,6 +2344,7 @@ FocusScope {
             anchors.topMargin: Theme.menuSectionSpacing
             active: panel.page === "settings"
             visible: panel.showingSettings
+            onLoaded: item.forceActiveFocus()
             // A component, not a URL: the page has sibling types (SwayPage), which Quickshell resolves only in a
             // directory that some file imports. Nothing is built until the page is active.
             sourceComponent: SettingsModule.Panel {
@@ -2355,7 +2358,8 @@ FocusScope {
         Binding {
             target: settingsPanel.item
             property: "leaving"
-            value: panel.leaving || panel.closing
+            // Also while the page is hidden by a search: nobody would see the answer of a reload then.
+            value: panel.leaving || panel.closing || !panel.showingSettings
             when: settingsPanel.item !== null
         }
 

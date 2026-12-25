@@ -17,8 +17,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   arrancar. La entrada «Ajustes» del menú del sistema abre esa página. Quedan accesibles el apagado de
   pantalla, el tamaño del texto y la recarga validada de Sway; las pestañas de módulos y zona horaria
   no se repiten porque Inicio ya las tiene, y elegir un tamaño de texto no cierra el panel. Las
-  pruebas comprueban la página con Quickshell, que todo módulo retirado con `Panel.qml` carga desde
-  otro QML con `Qt.resolvedUrl` y que la documentación no manda activar un módulo retirado.
+  pruebas comprueban la página con Quickshell, también con solo el teclado (Tab, Intro y Esc, que
+  Inicio manda a la página como en Atajos), y que la página oculta por el buscador no cuenta como
+  quien ve el resultado de la recarga. Una prueba exige que otro módulo activo cargue el `Panel.qml`
+  de cada módulo retirado (con `import "../<id>"` o `Qt.resolvedUrl("../<id>/Panel.qml")`) y otra que
+  esos paneles se crean desde un QML ajeno; además, que la documentación no manda activar un módulo
+  retirado.
   La documentación (`MODULOS`, `FUNCIONES`, `TEMAS`, `INSTALACION`) indica dónde está ahora.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
