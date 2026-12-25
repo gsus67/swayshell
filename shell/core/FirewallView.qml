@@ -616,8 +616,6 @@ Item {
                 IconButton {
                     id: policyButton
                     required property string modelData
-                    // Allowing all incoming traffic is never offered (#467); it shows only when it is already set.
-                    visible: !view.policyOpens(policyRow.direction, modelData) || policyRow.currentPolicy === modelData
                     objectName: "firewallPolicy_" + policyRow.direction + "_" + modelData
                     label: view.policyLabel(modelData)
                     // Both rows have the same three words: the name says which traffic.
@@ -629,6 +627,8 @@ Item {
                     checkable: true
                     checked: highlighted
                     groupChoice: true
+                    // Allowing all incoming traffic is never offered (#467); it shows only when it is already set.
+                    visible: !view.policyOpens(policyRow.direction, modelData) || policyRow.currentPolicy === modelData
                     Accessible.role: Accessible.RadioButton
                     onClicked: if (policyButton.interactive) {
                         view.armConfirmation({
