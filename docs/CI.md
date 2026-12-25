@@ -35,7 +35,13 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   `python3 tests/ci_shards.py SHARD 3` muestra los módulos de un shard.
 - `security.yml`: detección de secretos con Gitleaks, reglas de seguridad de
   Python con Ruff (`--select S`), revisión de scripts shell con ShellCheck y
-  control de términos prohibidos en el árbol.
+  control de términos prohibidos en el árbol. El trabajo `shellcheck` revisa
+  `scripts/*.sh`, `tests/smoke/*.sh` y `shell/modules/startmenu/run-exe.sh`.
+  La prueba `test_shellcheck_covers_every_versioned_shell_script`
+  (`tests/unit/test_ci_workflows.py`) falla si un script de shell versionado
+  (extensión `.sh`, `.bash`, `.zsh` o `.ksh`, o primera línea con shebang de
+  shell) no coincide con la lista del trabajo; al añadir un script fuera de esas
+  rutas, añádelo a la lista `files=(...)` de `security.yml`.
 
   Para declarar una excepción de las palabras vigiladas, añade una entrada al
   mapa `allowed` del paso «Check forbidden terms»: la ruta del archivo y la

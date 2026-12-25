@@ -47,9 +47,9 @@ jobs:
       - name: Lint shell scripts
         run: |
           shopt -s nullglob
-          files=(scripts/*.sh tests/smoke/*.sh)
+          files=(scripts/*.sh tests/smoke/*.sh shell/modules/startmenu/run-exe.sh)
           if (( ${#files[@]} == 0 )); then
-            echo "ERROR: no shell scripts matched scripts/*.sh or tests/smoke/*.sh" >&2
+            echo "ERROR: no shell scripts matched scripts/*.sh, tests/smoke/*.sh or shell/modules/startmenu/run-exe.sh" >&2
             exit 1
           fi
           shellcheck "${files[@]}"

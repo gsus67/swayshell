@@ -1,4 +1,5 @@
 """Las verificaciones obligatorias corren en todo PR, incluidas las etiquetas patch."""
+import fnmatch
 import re
 import sys
 import unittest
@@ -7,6 +8,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+# isort: split
+from tests.unit.test_project_rules import (
+    tracked_files,  # rutas versionadas (git ls-files): un solo listado
+)
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -24,6 +30,103 @@ PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]
 
 JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.MULTILINE)
+
+# Un archivo versionado es un script de shell si termina en una de estas extensiones o su primera línea es una
+# shebang de sh, bash, dash, ash, ksh, mksh o zsh (directa o mediante env, con cualquier opción y asignaciones).
+SHELL_SUFFIXES = {".sh", ".bash", ".zsh", ".ksh"}
+SHELL_NAMES = {b"sh", b"bash", b"dash", b"ash", b"ksh", b"mksh", b"zsh"}
+# Sintaxis de GNU env: `env [OPCIÓN]... [-] [NOMBRE=VALOR]... [COMANDO [ARG]...]`. Las opciones solo se admiten antes
+# del comando (getopt con `+`) y las largas se pueden abreviar con un prefijo único.
+#   flag:     sin valor (-i, -0, -v, --help, --version, --list-signal-handling...)
+#   value:    valor obligatorio, pegado (`-uVAR`, `--unset=VAR`) o en la palabra siguiente (`-u VAR`, `--unset VAR`)
+#   optional: valor solo con `=` (`--block-signal[=SEÑAL]`, `--default-signal[=SEÑAL]`, `--ignore-signal[=SEÑAL]`)
+#   split:    `-S CADENA` / `--split-string=CADENA`: la cadena se divide en palabras y se sigue analizando
+ENV_LONG_OPTIONS = {
+    b"ignore-environment": "flag",
+    b"null": "flag",
+    b"debug": "flag",
+    b"list-signal-handling": "flag",
+    b"help": "flag",
+    b"version": "flag",
+    b"unset": "value",
+    b"chdir": "value",
+    b"argv0": "value",
+    b"block-signal": "optional",
+    b"default-signal": "optional",
+    b"ignore-signal": "optional",
+    b"split-string": "split",
+}
+ENV_SHORT_WITH_VALUE = b"uCa"  # -u NOMBRE, -C DIR, -a ARG0 (las demás letras no llevan valor, salvo -S)
+
+
+def env_long_kind(name: bytes) -> str:
+    """Tipo de una opción larga de env (nombre completo o prefijo único); desconocida o ambigua cuenta como flag."""
+    if name in ENV_LONG_OPTIONS:
+        return ENV_LONG_OPTIONS[name]
+    kinds = {kind for option, kind in ENV_LONG_OPTIONS.items() if name and option.startswith(name)}
+    return kinds.pop() if len(kinds) == 1 else "flag"
+
+
+def env_command_words(words: list[bytes]) -> list[bytes]:
+    """Palabras del comando que ejecuta `env` (words va sin `env`): salta opciones, `--`, `-` y asignaciones."""
+    words = list(words)
+    while words and words[0] not in (b"-", b"--") and words[0].startswith(b"-"):
+        word = words.pop(0)
+        if word.startswith(b"--"):
+            name, equals, attached = word[2:].partition(b"=")
+            kind = env_long_kind(name)
+            if kind == "value" and not equals and words:
+                words.pop(0)
+            elif kind == "split" and attached:
+                words.insert(0, attached)
+            continue
+        for index in range(1, len(word)):  # opciones cortas agrupadas: -iSbash, -vS bash, -iuVAR
+            letter, rest = word[index:index + 1], word[index + 1:]
+            if letter in ENV_SHORT_WITH_VALUE:
+                if not rest and words:
+                    words.pop(0)
+                break
+            if letter == b"S":
+                if rest:
+                    words.insert(0, rest)
+                break
+    if words and words[0] == b"--":
+        words.pop(0)
+    if words and words[0] == b"-":
+        words.pop(0)
+    while words and b"=" in words[0]:
+        words.pop(0)
+    return words
+
+
+def is_shell_shebang(first_line: bytes) -> bool:
+    """True si la primera línea es una shebang de shell, directa o mediante `env` (opciones y VAR=valor incluidos)."""
+    if not first_line.startswith(b"#!"):
+        return False
+    words = first_line[2:].split()
+    if not words:
+        return False
+    if words[0].rsplit(b"/", 1)[-1] == b"env":
+        words = env_command_words(words[1:])
+        if not words:
+            return False
+    return words[0].rsplit(b"/", 1)[-1] in SHELL_NAMES
+
+
+def glob_matches(pattern: str, tracked) -> set[str]:
+    """Rutas versionadas que cubre un glob de bash sin dotglob: `*` no cruza `/` ni cubre nombres ocultos."""
+    parts = pattern.split("/")
+    found = set()
+    for name in tracked:
+        segments = name.split("/")
+        if len(segments) != len(parts):
+            continue
+        if all(
+            fnmatch.fnmatchcase(seg, part) and (not seg.startswith(".") or part.startswith("."))
+            for seg, part in zip(segments, parts)
+        ):
+            found.add(name)
+    return found
 
 
 def jobs(text: str) -> dict[str, str]:
@@ -196,6 +299,113 @@ class CiPolicyTest(unittest.TestCase):
     def test_ruff_version_is_pinned(self):
         block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["ruff-s"]
         self.assertRegex(block, r"install --disable-pip-version-check ruff==\d+\.\d+\.\d+\s*\n")
+
+    def test_shellcheck_covers_every_versioned_shell_script(self):
+        """Un script de shell versionado fuera de la lista del trabajo `shellcheck` hace fallar la prueba."""
+        block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["shellcheck"]
+        declared = re.search(r"^\s+files=\((.*)\)\s*$", block, re.MULTILINE)
+        self.assertIsNotNone(declared, "lista files=(...) del trabajo shellcheck no encontrada")
+        patterns = declared.group(1).split()
+        self.assertTrue(patterns)
+        self.assertIn('shellcheck "${files[@]}"', block)
+        tracked = list(tracked_files())  # generador: se recorre varias veces
+        symlinks = {name for name in tracked if (ROOT / name).is_symlink()}
+        covered = set()
+        for pattern in patterns:
+            matches = glob_matches(pattern, tracked)
+            self.assertTrue(matches, f"el patrón {pattern} de shellcheck no coincide con ningún archivo versionado")
+            covered |= matches - symlinks  # los enlaces simbólicos quedan fuera en ambos lados
+        scripts = set()
+        for name in tracked:
+            path = ROOT / name
+            if name in symlinks or not path.is_file():
+                continue
+            if path.suffix in SHELL_SUFFIXES:
+                scripts.add(name)
+                continue
+            with path.open("rb") as handle:
+                first = handle.read(256).split(b"\n", 1)[0]
+            if is_shell_shebang(first):
+                scripts.add(name)
+        self.assertTrue(scripts)
+        self.assertEqual(sorted(scripts - covered), [], "scripts de shell sin revisar en el trabajo shellcheck")
+        self.assertEqual(sorted(covered - scripts), [], "archivos revisados que no son scripts de shell versionados")
+
+    def test_shell_shebangs_are_recognised_and_other_interpreters_are_not(self):
+        shells = [
+            b"#!/bin/sh", b"#!/bin/bash -e", b"#! /usr/bin/dash", b"#!/bin/ash", b"#!/bin/ksh", b"#!/bin/mksh",
+            b"#!/usr/bin/zsh -f", b"#!bash", b"#!/bin/bash\r",
+            b"#!/usr/bin/env bash", b"#!/usr/bin/env sh", b"#!/usr/bin/env mksh", b"#!/usr/bin/env ash",
+            b"#!/usr/bin/env -S bash -e", b"#!/usr/bin/env -i bash", b"#!/usr/bin/env -u VAR bash",
+            b"#!/usr/bin/env -iu VAR bash", b"#!/usr/bin/env --unset=VAR bash", b"#!/usr/bin/env -C /tmp bash",
+            b"#!/usr/bin/env VAR=x bash", b"#!/usr/bin/env -i VAR=x OTHER=y bash", b"#!/bin/env -u VAR VAR=x zsh",
+            # -S con la cadena pegada, separada o agrupada con opciones sin valor; el resto son más palabras.
+            b"#!/usr/bin/env -Sbash -e", b"#!/usr/bin/env -S bash", b"#!/usr/bin/env --split-string=bash",
+            b"#!/usr/bin/env --split-string=bash -e", b"#!/usr/bin/env --split-string bash -e",
+            b"#!/usr/bin/env --split=bash", b"#!/usr/bin/env -iSbash", b"#!/usr/bin/env -vS bash",
+            b"#!/usr/bin/env -i0vS bash -e", b"#!/usr/bin/env -S-i bash", b"#!/usr/bin/env -S VAR=x bash",
+            # Opciones con valor, pegado o separado, cortas y largas (también abreviadas).
+            b"#!/usr/bin/env -uVAR bash", b"#!/usr/bin/env -C/tmp bash", b"#!/usr/bin/env -C=/tmp bash",
+            b"#!/usr/bin/env --unset VAR bash", b"#!/usr/bin/env --chdir=/tmp bash",
+            b"#!/usr/bin/env --chdir /tmp bash", b"#!/usr/bin/env --uns=VAR bash",
+            b"#!/usr/bin/env --unset VAR -i bash", b"#!/usr/bin/env -a name bash", b"#!/usr/bin/env -aname bash",
+            b"#!/usr/bin/env --argv0=name bash", b"#!/usr/bin/env --argv0 name bash",
+            b"#!/usr/bin/env -iC /tmp bash", b"#!/usr/bin/env -vu VAR bash",
+            # Opciones sin valor y con valor opcional (solo con `=`: sin él, la palabra siguiente es el comando).
+            b"#!/usr/bin/env -0 bash", b"#!/usr/bin/env -v bash", b"#!/usr/bin/env -i0v bash",
+            b"#!/usr/bin/env --ignore-environment bash", b"#!/usr/bin/env --null bash",
+            b"#!/usr/bin/env --debug bash", b"#!/usr/bin/env --list-signal-handling bash",
+            b"#!/usr/bin/env --block-signal bash", b"#!/usr/bin/env --block-signal=INT bash",
+            b"#!/usr/bin/env --default-signal=PIPE bash", b"#!/usr/bin/env --ignore-signal bash",
+            b"#!/usr/bin/env --ignore-signal=INT bash",
+            # `--` termina las opciones y `-` equivale a -i; después van las asignaciones y el comando.
+            b"#!/usr/bin/env -- bash", b"#!/usr/bin/env - bash", b"#!/usr/bin/env -i - VAR=x bash",
+            b"#!/usr/bin/env -- VAR=x bash", b"#!/usr/bin/env -i -- - VAR=x bash", b"#!/usr/bin/env VAR= bash",
+        ]
+        for line in shells:
+            self.assertTrue(is_shell_shebang(line), line)
+        others = [
+            b"", b"#!", b"# bash", b"bash", b"#!/usr/bin/python3", b"#!/usr/bin/env python3",
+            b"#!/usr/bin/env -S python3 -u", b"#!/usr/bin/env -i python3", b"#!/usr/bin/env VAR=x python3",
+            b"#!/usr/bin/env -u bash python3", b"#!/usr/bin/env", b"#!/usr/bin/env -i VAR=x",
+            b"#!/usr/bin/perl", b"#!/usr/bin/awk -f", b"#!/usr/bin/fish", b"#!/usr/bin/shellcheck",
+            b"#!/usr/bin/env bashful", b"#!/usr/bin/qml",
+            b"#!/usr/bin/env -S", b"#!/usr/bin/env -u", b"#!/usr/bin/env --", b"#!/usr/bin/env -",
+            # El valor de -S, -u, -C y -a nunca es el intérprete, y la cadena de -S se analiza palabra a palabra.
+            b"#!/usr/bin/env -Spython3 bash", b"#!/usr/bin/env -Spython3 -e", b"#!/usr/bin/env -S python3 bash",
+            b"#!/usr/bin/env --split-string=python3 bash", b"#!/usr/bin/env --split-string python3 bash",
+            b"#!/usr/bin/env --split=python3 bash", b"#!/usr/bin/env -iSpython3 bash",
+            b"#!/usr/bin/env -vS python3 bash", b"#!/usr/bin/env -i0vS python3 -S bash",
+            b"#!/usr/bin/env -S-i python3", b"#!/usr/bin/env -ubash python3", b"#!/usr/bin/env -Cbash python3",
+            b"#!/usr/bin/env -abash python3", b"#!/usr/bin/env -C bash python3", b"#!/usr/bin/env -a bash python3",
+            b"#!/usr/bin/env -iu bash python3", b"#!/usr/bin/env --unset bash python3",
+            b"#!/usr/bin/env --unset=bash python3", b"#!/usr/bin/env --uns bash python3",
+            b"#!/usr/bin/env --chdir bash python3", b"#!/usr/bin/env --chdir=bash python3",
+            b"#!/usr/bin/env --argv0 bash python3", b"#!/usr/bin/env --argv0=bash python3",
+            b"#!/usr/bin/env --unset bash", b"#!/usr/bin/env --block-signal python3 bash",
+            b"#!/usr/bin/env --default-signal=INT python3 bash", b"#!/usr/bin/env --ignore-signal python3 bash",
+            # Tras `--`, `-` o las asignaciones ya no hay opciones: lo que sigue es el comando.
+            b"#!/usr/bin/env -- python3 bash", b"#!/usr/bin/env - python3 bash", b"#!/usr/bin/env -- -i bash",
+            b"#!/usr/bin/env VAR=x -i bash", b"#!/usr/bin/env -i VAR=x -S bash",
+            b"#!/usr/bin/env VAR=x python3 bash",
+        ]
+        for line in others:
+            self.assertFalse(is_shell_shebang(line), line)
+
+    def test_glob_matches_only_tracked_files_like_bash_without_dotglob(self):
+        tracked = {"scripts/a.sh", "scripts/.hidden.sh", "scripts/sub/b.sh", ".github/x.sh", "tests/smoke/c.sh", "a.sh"}
+        # Solo cuenta lo versionado: lo que no está en la lista (sin versionar o ignorado) no coincide.
+        self.assertEqual(glob_matches("scripts/*.sh", tracked), {"scripts/a.sh"})
+        self.assertEqual(glob_matches("scripts/untracked.sh", tracked), set())
+        self.assertEqual(glob_matches("scripts/a.sh", tracked), {"scripts/a.sh"})
+        # `*` no cubre archivos ni directorios ocultos, como bash sin dotglob; un punto literal sí.
+        self.assertEqual(glob_matches("scripts/*", tracked), {"scripts/a.sh"})
+        self.assertEqual(glob_matches("*/x.sh", tracked), set())
+        self.assertEqual(glob_matches("scripts/.hidden.sh", tracked), {"scripts/.hidden.sh"})
+        self.assertEqual(glob_matches(".github/*.sh", tracked), {".github/x.sh"})
+        # `*` no cruza directorios.
+        self.assertEqual(glob_matches("*.sh", tracked), {"a.sh"})
+        self.assertEqual(glob_matches("scripts/*/b.sh", tracked), {"scripts/sub/b.sh"})
 
     def test_fast_jobs_run_on_patch_pull_requests(self):
         for name, jobs_ in FAST.items():
