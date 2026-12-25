@@ -504,6 +504,62 @@ if args[:1] == ["brightness-set"]:
     print(json.dumps({"ok": False, "error": failure} if failure else {"ok": True, "percent": int(args[3])}))
     sys.exit(1 if failure else 0)
 
+# Las escenas guardadas del caso («scenes»): leerlas no consume el guion ni consta como escritura.
+if args == ["scenes"]:
+    # Como el CLI real, lee las pantallas (y con ellas calcula la lista) al empezar: una lectura retenida
+    # devuelve lo que había cuando se lanzó, aunque las pantallas cambien mientras espera. El caso reescribe
+    # «state.json» a la vez: si se lee a medias se reintenta.
+    snapshot = None
+    for _ in range(100):
+        try:
+            snapshot = json.loads((fixture / "state.json").read_text())
+            break
+        except ValueError:
+            time.sleep(0.02)
+    if snapshot is None:
+        print(json.dumps({"ok": False, "error": "state.json no se pudo interpretar en 100 intentos"}))
+        sys.exit(1)
+    # Una lectura ya empezada (con sus pantallas leídas) consta en el registro: el guion espera a ella.
+    with (fixture / "scene-reads.log").open("a") as log:
+        log.write("scenes\\n")
+    # «hold-scenes»: cada lectura espera a que exista «release-scenes» (la prueba decide cuándo termina; solo
+    # hay un tope de unos 10 s para que una prueba que falla no deje la lectura colgada). Cada lectura soltada
+    # consume «release-scenes»: la siguiente vuelve a quedar retenida.
+    for _ in range(500):
+        if not (fixture / "hold-scenes").exists():
+            break
+        if (fixture / "release-scenes").exists():
+            (fixture / "release-scenes").unlink(missing_ok=True)
+            break
+        time.sleep(0.02)
+    # También devuelve las identidades de los monitores con las que calculó la lista, las mismas que da
+    # «status»; «scenes_monitors» en el estado las sustituye (null: el CLI no pudo leer las pantallas).
+    monitors = [{key: output.get(key) for key in ("name", "make", "model", "serial")} for output in snapshot["outputs"]]
+    print(json.dumps({"ok": True, "scenes": snapshot.get("scenes", []),
+                      "monitors": snapshot["scenes_monitors"] if "scenes_monitors" in snapshot else monitors}))
+    sys.exit(0)
+
+# «hold_status» (en el estado del caso) o el archivo «hold-status»: la lectura de las pantallas espera a que
+# exista «release-status» (que no se consume: las siguientes ya no esperan), con el mismo tope de unos 10 s.
+def status_held():
+    if (fixture / "hold-status").exists():
+        return True
+    try:
+        return bool(json.loads((fixture / "state.json").read_text()).get("hold_status"))
+    except ValueError:  # el caso lo reescribe a la vez
+        return False
+
+if args == ["status"]:
+    # Las lecturas de las pantallas que han empezado, retenidas o no.
+    with (fixture / "status-asks.log").open("a") as log:
+        log.write("status\\n")
+
+if args == ["status"] and status_held():
+    for _ in range(500):
+        if (fixture / "release-status").exists():
+            break
+        time.sleep(0.02)
+
 with (fixture / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((fixture / "state.json").read_text())
@@ -546,6 +602,15 @@ with (fixture / "lock").open("w") as lock:
         elif args[0] in ("apply", "restore", "apply-save"):
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
+        # Como el CLI real, guardar añade la escena (con los monitores encendidos) y borrar la quita.
+        if args[0] == "scene-save" and behaviour in ("ok", "warn", "slow"):
+            kept = [scene for scene in state.get("scenes", []) if scene["name"] != args[1]]
+            kept.append({"name": args[1], "missing": False, "lit": [
+                {key: output.get(key, "") for key in ("name", "make", "model", "serial")}
+                for output in state["outputs"] if output.get("active", True)]})
+            state["scenes"] = kept
+        elif args[0] == "scene-delete" and behaviour in ("ok", "warn", "slow"):
+            state["scenes"] = [scene for scene in state.get("scenes", []) if scene["name"] != args[1]]
         # Las órdenes de una pantalla llevan al final qué monitor se mostraba.
         if args[0] in ("mode", "scale", "rotate", "position", "move", "vrr", "enable", "disable"):
             entries[0].update(json.loads(args[-1]))
@@ -564,6 +629,9 @@ with (fixture / "lock").open("w") as lock:
     elif state.pop("blind", False):
         behaviour = "blind"
         store(state)
+    elif state.get("status_error"):
+        # «status_error» (en el estado del caso): la lectura de las pantallas falla siempre.
+        behaviour = "blind"
 deadline = time.monotonic() + 10
 while gated and not (fixture / "go").exists() and time.monotonic() < deadline:
     time.sleep(0.02)
@@ -663,6 +731,14 @@ ShellRoot {
     function writes(): int {
         const request = new XMLHttpRequest();
         request.open("GET", "file://" + Quickshell.env("DISPLAY_FIXTURE") + "/writes.log", false);
+        request.send();
+        return request.responseText.split("\\n").length - 1;
+    }
+
+    // Las líneas de un registro del caso (las lecturas que ha empezado el CLI de pruebas).
+    function lines(name: string): int {
+        const request = new XMLHttpRequest();
+        request.open("GET", "file://" + Quickshell.env("DISPLAY_FIXTURE") + "/" + name, false);
         request.send();
         return request.responseText.split("\\n").length - 1;
     }
@@ -1396,6 +1472,8 @@ class PanelRestoreTests(unittest.TestCase):
             log.touch()
             reads = root / "reads.log"
             reads.touch()
+            (root / "scene-reads.log").touch()
+            (root / "status-asks.log").touch()
             # El socket siempre es el del caso: la prueba no puede hablar con un Sway real.
             sway = FakeSwayIpc(root / "sway.sock", lambda emit: react(root, emit) if react else None)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
@@ -1432,6 +1510,8 @@ class PanelRestoreTests(unittest.TestCase):
             finally:
                 self.settle(root, sway, failed)
             self.reads = len(reads.read_text().splitlines())
+            # Lecturas de las escenas lanzadas (`scenes` del CLI de pruebas).
+            self.scene_reads = len((root / "scene-reads.log").read_text().splitlines())
             self.brightness_reads = len((root / "brightness.log").read_text().splitlines()) \
                 if (root / "brightness.log").exists() else 0
             # Cuándo empieza y acaba cada lectura y escritura del brillo, en orden.
