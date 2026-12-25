@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: sin permiso para cambiar, el aviso ya no pide pulsar un botón que no existe (#457).**
+  Con las reglas sin leer por falta de autorización (`needsAuth`) y sin permiso para cambiar
+  (`canMutate` en falso, que ocurre con UFW cuando no se encuentra `pkexec`; con firewalld siempre
+  hay permiso), los recuadros «Entrada» y «Salida» y las filas de reglas decían «Requiere autorización
+  (pulsa Cargar reglas)», pero el botón «Cargar reglas» no sale sin ese permiso, y la tarjeta de ayuda
+  solo explicaba que hace falta autorización. Ahora, en ese caso, los recuadros y las filas dicen
+  «Requiere autorización de administrador; desde aquí no se pueden cargar las reglas» (`firewall.authorization_unavailable`)
+  y la tarjeta explica que no se puede pedir desde aquí, sin repetir el aviso «No se encontró pkexec»
+  que ya sale en la vista (`firewall.rules_auth_hint_unavailable`), en español e inglés. Con permiso para cambiar todo sigue igual.
+  La prueba de QML del cortafuegos comprueba ambos textos con y sin permiso para cambiar y que sin él
+  ninguno nombra «Cargar reglas».
+
 - **Cortafuegos: «Cargar reglas» se ve junto a los recuadros que lo piden (#455).** Cuando no se
   pueden leer las reglas sin autorización (`needsAuth`), los recuadros «Entrada» y «Salida» de la
   parte superior piden pulsar «Cargar reglas», pero el botón estaba al final de la tarjeta de reglas

@@ -221,7 +221,10 @@ Item {
             return "";
         if (firewall.loading)
             return I18n.t("firewall.loading");
-        return I18n.t(firewall.needsAuth ? "firewall.authorization_required" : "firewall.rules_unavailable");
+        // "Load rules" only exists with permission to change; without it the text must not ask to press it.
+        if (firewall.needsAuth)
+            return I18n.t(firewall.canMutate ? "firewall.authorization_required" : "firewall.authorization_unavailable");
+        return I18n.t("firewall.rules_unavailable");
     }
     readonly property string subtitleText: {
         if (!firewall)
@@ -930,7 +933,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    text: I18n.t("firewall.rules_auth_hint")
+                    text: I18n.t(view.firewall && view.firewall.canMutate ? "firewall.rules_auth_hint" : "firewall.rules_auth_hint_unavailable")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.muted

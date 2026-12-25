@@ -38,7 +38,8 @@ class I18nTests(unittest.TestCase):
                             "firewall.until_restart", "firewall.per_rule_permanent",
                             "firewall.runtime_only", "firewall.permanent_only",
                             "firewall.runtime_and_permanent", "firewall.permanent_unavailable",
-                            "firewall.authorization_required", "firewall.rules_unavailable"):
+                            "firewall.authorization_required", "firewall.authorization_unavailable",
+                            "firewall.rules_auth_hint_unavailable", "firewall.rules_unavailable"):
                     self.assertNotEqual(t(key), key)
 
     def test_system_language_is_the_rule_of_the_installer(self):
