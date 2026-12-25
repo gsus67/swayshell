@@ -87,8 +87,9 @@ def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     themes = []
     for identifier in discover_themes(config_dir):
         palette = load_theme_strict(identifier, config_dir)
-        # CSS #RRGGBBAA is read by QML as #AARRGGBB, so only the colour is kept.
-        themes.append({"id": identifier, **{key: str(palette[key])[:7] for key in
+        # A theme colour is #RRGGBB or #AARRGGBB (base only): the window is opaque, so the alpha
+        # is dropped and the last six digits are kept, as foot_theme.rgb() does.
+        themes.append({"id": identifier, **{key: "#" + str(palette[key])[-6:] for key in
                       ("base", "surface", "text", "muted", "accent", "critical") if key in palette}})
     modules = []
     for path in sorted((ROOT / "shell/modules").glob("*/module.json")):

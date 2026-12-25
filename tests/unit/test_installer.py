@@ -204,6 +204,27 @@ class InstallerProtocolTests(unittest.TestCase):
                          [{"id": "gvfs thunar", "name": "Thunar + GVfs", "reason": "install.optional_thunar"}])
         self.assertEqual(catalog["required"], [])
 
+    def test_catalog_drops_the_alpha_of_a_theme_base_and_keeps_its_rgb(self):
+        # A theme base may be #RRGGBB or #AARRGGBB (docs/TEMAS.md); the window needs #RRGGBB, so the
+        # alpha is dropped, not read as part of the colour (#e6000000 must not come out red).
+        catalog = HELPER["build_catalog"](self.directory)
+        themes = {item["id"]: item for item in catalog["themes"]}
+        bundled = json.loads((ROOT / "themes/retro-terminal.json").read_text(encoding="utf-8"))
+        self.assertEqual(bundled["base"], "#e6000000")
+        self.assertEqual(themes["retro-terminal"]["base"], "#000000")
+        for item in catalog["themes"]:
+            for key in ("base", "surface", "text", "muted", "accent", "critical"):
+                self.assertRegex(item[key], r"^#[0-9a-fA-F]{6}$", (item["id"], key))
+        plain = json.loads((ROOT / "themes/retro-terminal.json").read_text(encoding="utf-8"))
+        plain["base"] = "#123abc"
+        alpha = {**plain, "base": "#80123ABC"}
+        (self.directory / "themes").mkdir()
+        for name, data in (("plain-base", plain), ("alpha-base", alpha)):
+            (self.directory / "themes" / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+        themes = {item["id"]: item for item in HELPER["build_catalog"](self.directory)["themes"]}
+        self.assertEqual(themes["plain-base"]["base"], "#123abc")
+        self.assertEqual(themes["alpha-base"]["base"], "#123ABC")
+
     def test_window_language_follows_the_same_priority_as_the_installer(self):
         # LC_ALL > LC_MESSAGES > LANG, an empty value counts as unset, as in install.sh (system_language).
         cases = (({"LC_ALL": "en", "LANG": "es_ES.UTF-8"}, "en"),
