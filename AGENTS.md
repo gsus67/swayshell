@@ -66,12 +66,14 @@ un comando concreto tras una acción del usuario». Hay tres vías, y los
 comandos que se citan son ejemplos, no una lista completa (la referencia es el
 código):
 
-- `sudo` en una terminal que pide la clave, con `/usr/bin/sudo --` y rutas
-  absolutas (`sudo -v` solo valida la clave): por ejemplo
-  `/usr/bin/sudo -- /usr/bin/dnf5 …`, `systemctl enable --now` o, solo para los
-  RPM descargados (ChatGPT y umu-launcher), un `/usr/bin/python3 -I -c` con un
-  programa fijo de este repositorio que, ya como root, comprueba el SHA-256 y
-  ejecuta `dnf5`.
+- `sudo` en una terminal que pide la clave (`sudo -v` solo valida la clave). El
+  shell y sus menús lo lanzan como `/usr/bin/sudo --` con rutas absolutas: por
+  ejemplo `/usr/bin/sudo -- /usr/bin/dnf5 …`, `systemctl enable --now` o un
+  `/usr/bin/python3 -I -c` con un programa fijo de este repositorio (el que
+  comprueba el SHA-256 de los RPM descargados, ChatGPT y umu-launcher, y ejecuta
+  `dnf5`, o el que sustituye `/etc/fstab`). `scripts/install.sh` y
+  `scripts/bootstrap.sh` usan el `sudo` que encuentra `type -P` en el `PATH`,
+  sin `--`.
 - `pkexec` (Polkit): por ejemplo `firewall-cmd`, `setsebool` o `udevadm`.
 - Peticiones que el usuario hace desde su sesión y que Polkit autoriza en el
   servicio, sin `sudo` ni `pkexec`: por ejemplo firewalld y systemd por D-Bus,
