@@ -480,8 +480,8 @@ def session_only(name, value):
 def can_revert_boolean(name, value, previous, persistent):
     """Whether going back from `value` to `previous` can be offered after a change of `name`.
 
-    Turning `secure_mode_policyload` on locks every boolean until the next boot, so nothing can be
-    undone in the session; and a way back that may not be saved (`session_only`) is not offered
+    Turning `secure_mode_policyload` on locks every boolean and cannot be turned off without a restart (a
+    permanent change stays on after it), so nothing can be undone in the session; and a way back that may not be saved (`session_only`) is not offered
     after a permanent change.
     """
     if name == "secure_mode_policyload" and value == "on":
@@ -1103,7 +1103,7 @@ def parse_permissive_domains(text):
 
 
 def parse_local_booleans(text):
-    """The sorted names of the output of `semanage boolean -l -C`, the booleans that differ from the policy. Pure.
+    """The sorted names of the output of `semanage boolean -l -C`, the booleans with a customization saved in the policy store (`setsebool -P` / `semanage boolean -m`). Pure.
 
     The table starts with its header and has one row per boolean; the output is empty (or only the
     header) when none is customised. A row before the header, a line that is not a row, a repeated
@@ -1588,8 +1588,9 @@ def list_local_booleans(*, binaries=None, run=None, euid=None, env=None):
 
     Same kind of action as `list_permissive`: the policy store is root-only, so the interface asks
     for it with the exact command shown, never at start-up and never as a poll. `names` is the
-    sorted list of the booleans that differ from the policy (an empty list is a read that found
-    none). A command that failed, timed out or was cut, or an output that does not parse, is an
+    sorted list of the booleans with a customization saved in the policy store (`setsebool -P` /
+    `semanage boolean -m`; one saved with the default value is listed too). An empty list is a
+    read that found none. A command that failed, timed out or was cut, or an output that does not parse, is an
     error with its command and no `names`.
     """
     binaries, run = _start(binaries, euid, run)

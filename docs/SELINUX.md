@@ -136,7 +136,7 @@ permanente con `selinux.boolean_session_only`, así que no llega a `set-boolean`
 terminal: guardados, el arranque siguiente quedaría sin poder cargar política (ni cambiar
 booleanos o el modo) o sin cargar módulos del núcleo. `preview-apply-alert-fix` tampoco
 ofrece como reversión de un cambio permanente el regreso a uno de esos valores, ni ninguna
-reversión tras activar `secure_mode_policyload` (bloquea los booleanos hasta reiniciar);
+reversión tras activar `secure_mode_policyload` (bloquea los booleanos y no se puede desactivar sin reiniciar);
 `set-boolean` marca esos casos con `canRevert: false` y la página de booleanos no ofrece
 «Revertir».
 
@@ -162,7 +162,7 @@ propia confirmación; sin `-P` el cambio ya se pierde al reiniciar), `warningKey
 arriba) y `canRevert`. `canRevert` aparece únicamente como `false` en `set-boolean` (y en
 `apply-alert-fix`, que pasa por él) cuando la reversión no se puede ofrecer (la vuelta al
 valor anterior guardada con `-P` sería rechazada por `selinux.boolean_session_only`, o
-`secure_mode_policyload` bloquea los booleanos hasta reiniciar). Solo la página de
+`secure_mode_policyload` bloquea los booleanos y no se puede desactivar sin reiniciar). Solo la página de
 booleanos lo lee: entonces descarta `previousValue` y no muestra «Revertir». La página de
 avisos no lee `canRevert`: omite «Revertir» porque `preview-apply-alert-fix` ya devuelve
 `revert: null` según `can_revert_boolean`. En los demás cambios «Revertir» se ofrece con
@@ -307,8 +307,8 @@ prueba por separado.
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
   `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), la de los
-  dominios permisivos (`selinux.permissive_read_failed`), la de los booleanos modificados
-  (`selinux.boolean_local_read_failed`), las de las alertas y el modo
+  dominios permisivos (`selinux.permissive_read_failed`), la de los cambios guardados de
+  los booleanos (`selinux.boolean_local_read_failed`), las de las alertas y el modo
   (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
   las ocho `selinux.preflight.*` y `selinux.interrupted` (las 37 del `ERROR_KEYS` del
@@ -378,7 +378,7 @@ filas.
   previa coincide con el cambio.
 - No se infiere si un valor es persistente: la lista solo sabe el valor en ejecución, y una
   nota lo dice. El filtro «Cambios guardados», las marcas «Cambio guardado»/«Sin cambio guardado»
-  y la lectura con `semanage` se describen en «Booleanos modificados (`list-local-booleans`)».
+  y la lectura con `semanage` se describen en «Cambios guardados de los booleanos (`list-local-booleans`)».
   Cada booleano conocido muestra una descripción en lenguaje claro
   (`selinux.booldesc_<nombre>`, lista cerrada en `SelinuxBooleans.js` con los mismos
   nombres en `i18n/es.json` e `i18n/en.json`) y su nombre técnico como detalle; uno sin
@@ -1028,7 +1028,7 @@ interfaz no añade ni quita nunca un dominio permisivo.
 - No pasa por el asistente de terminal. Pruebas: `tests/unit/test_selinux_permissive.py` y las
   pruebas QML de `tests/unit/test_security_window.py` (traducción de claves, lista y vista previa).
 
-### Booleanos modificados (`list-local-booleans`)
+### Cambios guardados de los booleanos (`list-local-booleans`)
 
 `semanage boolean -l -C` lee el almacén de la política, que solo puede leer root, así que usa
 el mismo patrón explícito que los dominios permisivos: `preview-list-local-booleans` muestra la
@@ -1037,8 +1037,9 @@ orden exacta, el usuario la confirma en la página «Booleanos» (la tarjeta se 
 leyó; en ambos casos hace falta pulsar «Confirmar») y solo entonces se ejecuta `pkexec semanage boolean -l -C` con Polkit. Nada
 lo lee al abrir ni por sondeo, y la interfaz no cambia ningún booleano con esta lectura.
 
-- El resultado es la lista ordenada de nombres de los booleanos con un valor propio de la
-  máquina (`names`). Hasta 2048; más es `selinux.output_too_large`. Un nombre que no cumple el
+- El resultado es la lista ordenada de nombres de los booleanos con una personalización
+  guardada en el almacén de la política (`setsebool -P` o `semanage boolean -m`; también sale
+  la guardada con el mismo valor que el de serie) (`names`). Hasta 2048; más es `selinux.output_too_large`. Un nombre que no cumple el
   formato de un booleano hace fallar toda la lectura (`selinux.boolean_local_read_failed`).
 - `semanage boolean -l -C` solo lista los cambios guardados en el almacén de la política (los hechos
   con `-P`, «Permanente»). Un cambio temporal («Hasta reiniciar», `setsebool` sin `-P`) no aparece:
