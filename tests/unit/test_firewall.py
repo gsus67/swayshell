@@ -3625,7 +3625,8 @@ ShellRoot {
                     && !policyBox.text.includes(loadLabel) && !unavailableHint.text.includes(loadLabel)
                     && !root.findBy(authPrompt, item => item.text === I18n.t("firewall.rules_auth_hint"));
                 mockSvc.canMutate = true;
-                const pressTextBack = policyBox.text === I18n.t("firewall.authorization_required")
+                const pressTextBack = Boolean(serviceRow)
+                    && policyBox.text === I18n.t("firewall.authorization_required")
                     && policyBox.text.includes(loadLabel)
                     && serviceRow.detail === I18n.t("firewall.authorization_required");
                 mockSvc.serviceRules = [];
