@@ -102,7 +102,7 @@ Singleton {
     readonly property int barBorderWidth: flatBar ? 0 : borderWidth
     readonly property color barBorder: accent
     property int barHeight: 26
-    readonly property int controlHeight: swayLook ? barHeight : Math.max(16, barHeight - 4)
+    readonly property int controlHeight: swayLook ? barHeight : Math.max(16, barHeight - scaled(4))
     readonly property int barPadding: swayLook ? Math.round(8 * textScale / 100) : Math.max(2, scaled(spacing / 2))
     readonly property real barControlSpacing: swayLook ? 0 : Math.max(1, barPadding / 2)
     // The fixed SwaySH sizes grow with the interface text size (textScale), like the bar height does.
@@ -113,7 +113,7 @@ Singleton {
     readonly property real barScale: Math.max(textScale / 100, eleven ? barHeight / 32 : 1)
     readonly property int barFontSize: eleven && swayLook ? Math.max(12, Math.round(barHeight * 0.32))
         : Math.max(10, Math.round(barHeight * 0.48))
-    readonly property int barIconSlot: swayLook ? Math.round(27 * barScale) : Math.max(12, controlHeight - 4)
+    readonly property int barIconSlot: swayLook ? Math.round(27 * barScale) : Math.max(12, controlHeight - scaled(4))
     readonly property int barIconCanvas: swayLook ? Math.round(16 * barScale) : barIconSlot
     readonly property int barIconInk: swayLook ? Math.round(13 * barScale) : Math.max(10, Math.round(barIconSlot * 0.78))
     readonly property int barStatusSlot: swayLook ? Math.round(21 * barScale) : controlHeight

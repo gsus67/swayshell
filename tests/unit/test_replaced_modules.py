@@ -190,7 +190,7 @@ ShellRoot {
                 return host.entry.id;
             }));
         for (let width = 1000; width > 0; width--) {
-            const fitted = DragModel.fittedBar(groups, widths, {width: width, spacing: Theme.spacing,
+            const fitted = DragModel.fittedBar(groups, widths, {width: width, spacing: Theme.scaled(Theme.spacing),
                 padding: Theme.barPadding, controlSpacing: Theme.barControlSpacing,
                 islandSpacing: Theme.flatBar ? 0 : Theme.barPadding});
             if (!Object.values(fitted).some(section => section.ids.includes(id)))

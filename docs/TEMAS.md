@@ -239,8 +239,9 @@ aplica el mayor de los dos factores, nunca los dos multiplicados; el relleno de
 la barra y la píldora y los márgenes de la barra de tareas siguen solo el
 tamaño del texto. A 100 % no cambia ninguna medida, con ninguna altura de
 barra. Con `catppuccin` el texto y los iconos se derivan de la altura de la
-barra, que ya crece, y el relleno (4 px) y el espaciado entre controles (2 px)
-siguen el tamaño del texto (6 y 3 px con 150 %). También crece el texto de las
+barra, que ya crece, y el relleno (la mitad de `spacing`, 4 px en los temas incluidos,
+y nunca menos de 2 px) y el espaciado entre controles (la mitad del relleno, 2 px en
+los temas incluidos) siguen el tamaño del texto (6 y 3 px con 150 %). También crece el texto de las
 terminales flotantes temáticas (el administrador de tareas y la información del
 sistema, entre otras): usan
 `Theme.bodyFontSize` como `pixelsize` de `foot`, de 13 a 20 píxeles. El
@@ -388,8 +389,8 @@ Solo con Eleven, con cualquier `bar.look`:
   hasta 24 px (a 100 % del tamaño del texto; el tope crece con él); la ventana
   activa tiene un fondo suave y neutro y una pastilla de 16x3 px en el color de
   acento (de aviso si es urgente), y las demás ventanas abiertas una de 6x3 px
-  (medidas a 100 %: el fondo, sus márgenes y la pastilla crecen solo con el
-  tamaño del texto);
+  (medidas a 100 %:
+  los márgenes del fondo y la pastilla crecen solo con el tamaño del texto);
 - esos iconos no miden lo mismo que los demás iconos de la barra: con
   `swayshell` son de 24 px frente a 20 con una barra de 48, y de 18 frente a 13
   con una de 26; con `catppuccin`, de 24 frente a 31 a 48, y de 14 (igual) a 26;

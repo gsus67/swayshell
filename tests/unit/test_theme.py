@@ -1447,9 +1447,10 @@ ShellRoot {
             self.assertEqual(sizes["eleven-48-100"], [8, 41, 24, 20, 32, 29, 15])
             self.assertEqual(sizes["eleven-48-150"], [12, 61, 36, 29, 47, 43, 23])
             # The other look derives its slots from the bar height, which is already scaled,
-            # and scales its padding and the spacing between controls with the text size.
+            # and scales its padding, the spacing between controls and the 4 px margin of the controls
+            # and their icons with the text size (the control is 39 - 6 = 33 px, its icon 33 - 6 = 27 px).
             self.assertEqual(sizes["catppuccin-100"], [4, 18, 18, 14, 22, 22, 0, 2])
-            self.assertEqual(sizes["catppuccin-150"], [6, 31, 31, 24, 35, 35, 0, 3])
+            self.assertEqual(sizes["catppuccin-150"], [6, 27, 27, 21, 33, 33, 0, 3])
 
     @unittest.skipUnless(shutil.which("node"), "node requerido")
     def test_proportional_theme_font_keeps_terminals_monospaced(self):

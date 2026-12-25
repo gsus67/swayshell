@@ -1,16 +1,22 @@
 """Desktop text size (#214): how the QML reads textScale, sizes its panels from it and tells GTK."""
+import json
+import os
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import run_in_group
 from tests.unit.qml_source import code
 
 SHELL = ROOT / "shell"
 DOCS = ROOT / "docs"
+QS = shutil.which("quickshell") or shutil.which("qs")
 
 
 class ThemeScalingTests(unittest.TestCase):
@@ -194,6 +200,112 @@ class BarFootAndInstallerTests(unittest.TestCase):
         self.assertIn("16, 18 y 21", themes)
         install = " ".join((DOCS / "INSTALACION.md").read_text(encoding="utf-8").split())
         self.assertIn("textScale", install)
+
+
+class BarMarginsAndGapTests(unittest.TestCase):
+    """#461: the 4 px margin of the controls, the gap between the bar sections and the state mark follow the text."""
+
+    @staticmethod
+    def gap_expressions():
+        """The spacing argument that shell.qml and BarDrag.qml give to DragModel, as written in the shipped code."""
+        shell = code(SHELL / "shell.qml")
+        drag = code(SHELL / "core/BarDrag.qml")
+        patterns = (
+            (shell, r"DragModel\.fittedBar\(groups, widths, \{width: bar\.length, spacing: ([^\n]+?),$", 1),
+            (shell, r"DragModel\.sideLimit\(bar\.length, ([^\n]+)\)$", 2),
+            (shell, r"DragModel\.innerLimit\(gap, ([^\n]+)\)$", 2),
+            (shell, r"DragModel\.centerLimit\(bar\.length, leftSection\.length, rightSection\.length, ([^\n]+)\)$", 1),
+            (drag, r"const metrics = \{width: vertical \? height : width, spacing: ([^\n]+?), padding:", 1),
+        )
+        found = []
+        for source, pattern, count in patterns:
+            matches = re.findall(pattern, source, re.MULTILINE)
+            if len(matches) != count:
+                raise ValueError(f"{pattern}: {matches}")
+            found.extend(matches)
+        return found
+
+    def test_the_gap_between_the_sections_is_scaled_in_the_fit_and_in_every_limit(self):
+        expressions = self.gap_expressions()
+        self.assertEqual(len(expressions), 7)
+        for expression in expressions:
+            self.assertEqual(expression, "Theme.scaled(Theme.spacing)")
+
+    def test_the_state_mark_line_grows_with_the_text_and_is_one_pixel_at_one_hundred(self):
+        source = code(SHELL / "ui/IconButton.qml")
+        self.assertIn("readonly property int line: Math.max(1, Theme.scaled(1))", source)
+        self.assertIn("height: 2 * line + 1", source)
+
+    def test_the_docs_describe_the_scaled_gap_margin_and_mark(self):
+        themes = " ".join((DOCS / "TEMAS.md").read_text(encoding="utf-8").split())
+        self.assertIn("la mitad de `spacing`, 4 px en los temas incluidos", themes)
+        self.assertIn("los márgenes del fondo y la pastilla crecen solo con el tamaño del texto", themes)
+        modules = " ".join((DOCS / "MODULOS.md").read_text(encoding="utf-8").split())
+        self.assertIn("(2 px y 5×5 px con 150 %)", modules)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar las medidas de la barra")
+    def test_quickshell_control_height_and_section_gap_follow_the_text_scale_at_one_hundred_and_one_fifty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            gaps = ", ".join(self.gap_expressions())
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+import "core/DragModel.js" as DragModel
+
+ShellRoot {
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            const report = {};
+            Theme.themeName = "retro-terminal";
+            Theme.barLook = "catppuccin";
+            for (const scale of [100, 150]) {
+                Theme.textScale = scale;
+                // The shell gives Theme.barHeight the configured height scaled by the text size.
+                Theme.barHeight = Math.round(26 * scale / 100);
+                // Every spacing argument that shell.qml and BarDrag.qml hand to DragModel, evaluated here.
+                const gaps = [GAPS];
+                report[scale] = {controlHeight: Theme.controlHeight, iconSlot: Theme.barIconSlot, gaps: gaps,
+                    side: DragModel.sideLimit(1000, gaps[1]), inner: DragModel.innerLimit(100, gaps[3]),
+                    center: DragModel.centerLimit(1000, 200, 300, gaps[5])};
+            }
+            console.log("BAR_MARGINS " + JSON.stringify(report));
+            Qt.quit();
+        }
+    }
+}
+""".replace("GAPS", gaps), encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=10)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("BAR_MARGINS ", 1)[1]
+                                     for line in output.splitlines() if "BAR_MARGINS " in line))
+            # 100 %: nothing changes (26 - 4 = 22 px control, 22 - 4 = 18 px icon, 8 px gap).
+            self.assertEqual(report["100"]["controlHeight"], 22)
+            self.assertEqual(report["100"]["iconSlot"], 18)
+            self.assertEqual(report["100"]["gaps"], [8] * 7)
+            self.assertEqual((report["100"]["side"], report["100"]["inner"], report["100"]["center"]),
+                             (496, 84, 384))
+            # 150 %: the bar is 39 px, the margin 6 px (not 4) and the gap 12 px (not 8).
+            self.assertEqual(report["150"]["controlHeight"], 33)
+            self.assertEqual(report["150"]["iconSlot"], 27)
+            self.assertEqual(report["150"]["gaps"], [12] * 7)
+            self.assertEqual((report["150"]["side"], report["150"]["inner"], report["150"]["center"]),
+                             (494, 76, 376))
 
 
 class SettingsButtonsTests(unittest.TestCase):
