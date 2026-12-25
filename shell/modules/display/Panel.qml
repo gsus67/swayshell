@@ -1814,6 +1814,7 @@ Item {
                 }
 
                 Text {
+                    objectName: "displaySceneMissingNote"
                     width: parent.width
                     visible: scene.modelData.missing === true
                     text: I18n.t("display.scene_missing_note")

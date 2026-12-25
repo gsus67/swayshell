@@ -1051,7 +1051,8 @@ class ScenePanelTests(unittest.TestCase):
     def test_texts_exist_in_both_languages(self):
         keys = {"display.scenes", "display.scenes_empty", "display.scene_name", "display.scene_save",
                 "display.scene_apply", "display.scene_delete", "display.scene_delete_named",
-                "display.scene_missing_note", "display.scene_unknown_note", "display.scene_delete_confirm", "display.scene_replace_confirm",
+                "display.scene_missing_note", "display.scene_unknown_note", "display.scene_delete_confirm",
+                "display.scene_replace_confirm",
                 "display.error_invalid_scene", "display.error_scene_missing", "display.error_scene_exists",
                 "display.error_scene_unknown", "display.error_scenes_file", "display.error_scenes_limit",
                 "display.error_scenes_read"}
@@ -1103,19 +1104,26 @@ class SceneRowDrawnTests(unittest.TestCase):
         scene = {"name": NAME, "missing": None, "lit": None}
         _, output = self.run_panel(
             [], ["idle", "scenes", "drawn:displaySceneUnknownNote", "can:displayScene",
-                 "note:displaySceneUnknownNote", "wait:5"],
+                 "note:displaySceneUnknownNote", "note:displaySceneMissingNote", "wait:5"],
             driver=scene_driver(), extra={"scenes": [scene]})
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
-        self.assertIn(self.logged(output, "DISPLAY_NOTE")[0], self.texts("display.scene_unknown_note"))
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 2)
+        self.assertIn(notes[0], self.texts("display.scene_unknown_note"))
+        # El aviso de monitor ausente no se ve (findAll solo devuelve lo visible, y anota «-» si no hay nada).
+        self.assertEqual(notes[1], "-")
 
     def test_a_scene_with_a_monitor_missing_stays_off_and_has_its_own_note_only(self):
         scene = {"name": NAME, "missing": True, "lit": self.MONITORS}
         _, output = self.run_panel(
-            [], ["idle", "scenes", "drawn:displayScene", "can:displayScene", "note:displaySceneUnknownNote",
-                 "wait:5"],
+            [], ["idle", "scenes", "drawn:displayScene", "drawn:displaySceneMissingNote", "can:displayScene",
+                 "note:displaySceneMissingNote", "note:displaySceneUnknownNote", "wait:5"],
             driver=scene_driver(), extra={"scenes": [scene]})
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScene false"])
-        self.assertEqual(self.logged(output, "DISPLAY_NOTE"), ["-"])
+        notes = self.logged(output, "DISPLAY_NOTE")
+        self.assertEqual(len(notes), 2)
+        self.assertIn(notes[0], self.texts("display.scene_missing_note"))
+        self.assertEqual(notes[1], "-")
 
 
 if __name__ == "__main__":
