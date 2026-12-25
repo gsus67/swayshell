@@ -1,38 +1,76 @@
 """Actualizar el bloque de swayshell en la configuración de Sway."""
 
 import argparse
-from contextlib import nullcontext
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
+from contextlib import nullcontext
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import (
-    ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, default_settings, load_json,
-    load_theme, palette_overrides, valid_theme_name, validate_config, xdg_dir,
+# The project imports below need `lib` on sys.path first, so they carry `noqa: E402`.
+from swayshell.config import (  # noqa: E402
+    DEFAULT_THEME,
+    RGB_PATTERN,
+    ConfigError,
+    configured_language,
+    default_settings,
+    load_json,
+    load_theme,
+    palette_overrides,
+    valid_theme_name,
+    validate_config,
+    xdg_dir,
 )
-from swayshell.foot_theme import apply_foot_theme
-from swayshell.i18n import LANGUAGES, argparse_messages, language_or_system, t, using_language
-from swayshell.outputs_config import FILE_NAME as OUTPUTS_FILE
-from swayshell.sway_reload import INTERRUPTED, blocks, check_reload, deferred_stop, in_session
-from swayshell.sway_config import (
-    BEGIN, DEFAULT_WALLPAPER, END, WALLPAPER, append_block, block_bounds, config_lock, expand_config,
-    file_version, logical_lines, preserved_wallpaper_lines, split_block, write_file,
+from swayshell.foot_theme import apply_foot_theme  # noqa: E402
+from swayshell.i18n import (  # noqa: E402
+    LANGUAGES,
+    argparse_messages,
+    language_or_system,
+    t,
+    using_language,
 )
-from swayshell.wallpapers import (
-    DEFAULT_IMAGE, WallpaperError, default_desktop_line, listener_lines, listener_upgrade, relaunch_listener,
-    upgraded_listener_lines, without_listener,
+from swayshell.outputs_config import FILE_NAME as OUTPUTS_FILE  # noqa: E402
+from swayshell.sway_config import (  # noqa: E402
+    BEGIN,
+    DEFAULT_WALLPAPER,
+    END,
+    WALLPAPER,
+    append_block,
+    block_bounds,
+    config_lock,
+    expand_config,
+    file_version,
+    logical_lines,
+    preserved_wallpaper_lines,
+    split_block,
+    write_file,
 )
-
+from swayshell.sway_reload import (  # noqa: E402
+    INTERRUPTED,
+    blocks,
+    check_reload,
+    deferred_stop,
+    in_session,
+)
+from swayshell.wallpapers import (  # noqa: E402
+    DEFAULT_IMAGE,
+    WallpaperError,
+    default_desktop_line,
+    listener_lines,
+    listener_upgrade,
+    relaunch_listener,
+    upgraded_listener_lines,
+    without_listener,
+)
 
 DISABLED = b"#swayshell-disabled# "
 MANAGED_INCLUDE = b"# swayshell replacement include"
@@ -66,8 +104,8 @@ FIRST_STEPS_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl first-ste
 # Earlier releases wrote these lines into the managed block; refreshing the block removes them.
 LEGACY_PANEL_EFFECTS = (
     b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'",
-    b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
-    b" && swaymsg -q 'blur_radius 8'",
+    (b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+     b" && swaymsg -q 'blur_radius 8'"),
 )
 LEGACY_FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
 FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance(-[a-z-]+)?$"] floating enable'
@@ -175,7 +213,7 @@ def with_block(content, keybindings, colors, wallpaper_lines, *, bindings):
 
 
 def default_config():
-    return f'# {t("autostart.base_config")}\n'.encode("utf-8")
+    return f'# {t("autostart.base_config")}\n'.encode()
 
 
 def generated_config(content):
@@ -568,11 +606,13 @@ def validate_candidate(path, content):
     """Validate `content` as the future `path`, from a temporary file that leaves no trace."""
     # Beside `path` when possible: Sway resolves relative includes from there.
     directory = path.parent if path.parent.is_dir() and os.access(path.parent, os.W_OK) else None
-    with deferred_stop() as stopped:  # the temporary file is removed even then
-        with NamedTemporaryFile(dir=directory, prefix=".swayshell-check-", suffix=".conf") as candidate:
-            candidate.write(content)
-            candidate.flush()
-            require_valid_reload(Path(candidate.name), replaced=path, notify=True, stopped=stopped)
+    with (
+        deferred_stop() as stopped,  # the temporary file is removed even then
+        NamedTemporaryFile(dir=directory, prefix=".swayshell-check-", suffix=".conf") as candidate,
+    ):
+        candidate.write(content)
+        candidate.flush()
+        require_valid_reload(Path(candidate.name), replaced=path, notify=True, stopped=stopped)
 
 
 def restore_written(path, target, original, mode, written):

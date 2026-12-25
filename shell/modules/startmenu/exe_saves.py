@@ -1,13 +1,10 @@
 """Private, user-scoped copies of the shared Proton prefix."""
 
-from contextlib import contextmanager, ExitStack, nullcontext
-from datetime import datetime, timezone
 import errno
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import struct
@@ -15,10 +12,18 @@ import sys
 import tempfile
 import zipfile
 import zlib
+from contextlib import ExitStack, contextmanager, nullcontext
+from datetime import UTC, datetime
+from pathlib import Path
 
-from local_files import (absolute_directory, atomic_write, directory, fd_path,
-                         regular_file, require_private)
-
+from local_files import (
+    absolute_directory,
+    atomic_write,
+    directory,
+    fd_path,
+    regular_file,
+    require_private,
+)
 
 ROOTS = (("Documents",), ("Saved Games",), ("AppData", "Local"),
          ("AppData", "LocalLow"), ("AppData", "Roaming"))
@@ -335,7 +340,7 @@ def backup(user, copies, kind, *, expected=None):
         if previous_fingerprint == fingerprint:
             prune_copies(copies, automatic[5:])
             return ""
-    name = f"{kind}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S%f}.zip"
+    name = f"{kind}-{datetime.now(UTC):%Y%m%d-%H%M%S%f}.zip"
     with tempfile.NamedTemporaryFile(dir=fd_path(copies)) as temporary:
         require_private(os.fstat(temporary.fileno()), 0o600)
         write_archive(temporary, user, entries)

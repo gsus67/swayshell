@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Save the shortcut overrides, validate them and reload Sway, for the shortcut editor.
 
 Arguments: the overrides file, the MD5 of the text the editor read and the MD5 of the
@@ -10,19 +9,25 @@ is 1 when the new shortcuts were not applied.
 """
 
 import codecs
-from hashlib import md5
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
+from hashlib import md5
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-from swayshell.config import configured_language  # noqa: E402
-from swayshell.i18n import t, using_language  # noqa: E402
-from swayshell.sway_config import ConfigBusy, config_lock, write_file  # noqa: E402
-from swayshell.sway_reload import (  # noqa: E402
-    LOCK_TIMEOUT, START_FAILED, STOP_SIGNALS, blocks, check_copies, check_reload, reload_session,
+from swayshell.config import configured_language
+from swayshell.i18n import t, using_language
+from swayshell.sway_config import ConfigBusy, config_lock, write_file
+from swayshell.sway_reload import (
+    LOCK_TIMEOUT,
+    START_FAILED,
+    STOP_SIGNALS,
+    blocks,
+    check_copies,
+    check_reload,
+    reload_session,
 )
 
 CHANGED = "sway.keys_changed"

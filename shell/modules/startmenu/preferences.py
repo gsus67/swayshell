@@ -1,15 +1,14 @@
 """Private start-menu application preferences, shared by presentations."""
 
-from contextlib import contextmanager
 import fcntl
 import json
 import os
-from pathlib import Path
 import stat
 import sys
+from contextlib import contextmanager
+from pathlib import Path
 
 from local_files import absolute_directory, atomic_write, regular_file, require_private
-
 
 LIMIT = 48
 LOCK_NAME = ".applications.lock"
@@ -61,9 +60,11 @@ def load(directory, environment):
     except FileNotFoundError:
         legacy = xdg_dir(environment, "XDG_STATE_HOME", ".local/state")
         try:
-            with absolute_directory(legacy / "swayshell/startmenu") as old_directory:
-                with regular_file(old_directory, "applications.json") as source:
-                    return clean(json.loads(source.read(65536)))
+            with (
+                absolute_directory(legacy / "swayshell/startmenu") as old_directory,
+                regular_file(old_directory, "applications.json") as source,
+            ):
+                return clean(json.loads(source.read(65536)))
         except (FileNotFoundError, ValueError):
             return clean({})
     except ValueError:

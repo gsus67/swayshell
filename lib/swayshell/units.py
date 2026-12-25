@@ -1,21 +1,20 @@
 """Keep the installed systemd user units in step with the installed checkout."""
 
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
 import hashlib
 import os
-from pathlib import Path
 import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from swayshell.config import ConfigError, xdg_dir
 from swayshell.i18n import t
 from swayshell.manifest import plain_text
-
 
 MAIN_UNIT = "swayshell.service"
 # The unit of the project before the rename (86c46fac, f5274728): no release shipped it, but a checkout

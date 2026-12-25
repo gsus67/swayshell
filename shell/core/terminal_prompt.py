@@ -29,16 +29,15 @@ if NOTED is not None:
 # Every import below carries `noqa: E402` on purpose: they must come after the handlers above (see
 # the comment on NOTED), so a signal during their loading is already noted.
 import os  # noqa: E402
-from pathlib import Path  # noqa: E402
 import readline  # noqa: E402
 import select  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from swayshell.i18n import t, using_language  # noqa: E402
-
 
 DNF_INSTALL = ("/usr/bin/dnf", "install")
 

@@ -1,16 +1,15 @@
 """Load the catalogs shared with QML and format named placeholders."""
 
 import argparse
-from contextlib import contextmanager, suppress
-from contextvars import ContextVar
-from functools import cache
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import termios
-
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from functools import cache
+from pathlib import Path
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "i18n"
 DEFAULT_LANGUAGE = "es"

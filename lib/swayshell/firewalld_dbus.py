@@ -357,7 +357,7 @@ class FirewalldClient:
     @staticmethod
     def _port_args(zone, port, protocol):
         # Lazy import avoids the firewall/client module cycle.
-        from .firewall import FirewallError, validate_firewalld_port_spec, validate_protocol, validate_zone
+        from .firewall import FirewallError, validate_firewalld_port_spec, validate_protocol, validate_zone  # noqa: I001 - one line: docs/DISENO-SELINUX-FIREWALL.md cites the lines below
         zone = validate_zone(zone)
         protocol = validate_protocol(protocol)
         if not isinstance(port, str):

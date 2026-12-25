@@ -1,11 +1,8 @@
 """Validate, store and apply desktop and lock-screen backgrounds."""
 
-from dataclasses import dataclass
 import hashlib
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
@@ -14,20 +11,40 @@ import stat
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
 from uuid import uuid4
 
 from swayshell.config import (
-    RGB_PATTERN, SCREEN_OFF_CHOICES, configured_lock_backend, configured_screen_off, screen_off_minutes, xdg_dir,
+    RGB_PATTERN,
+    SCREEN_OFF_CHOICES,
+    configured_lock_backend,
+    configured_screen_off,
+    screen_off_minutes,
+    xdg_dir,
 )
 from swayshell.i18n import t
 from swayshell.sway_config import (
-    DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, config_lock, file_version, logical_lines,
+    DEFAULT_WALLPAPER,
+    IDLE,
+    IDLE_MARKER,
+    WALLPAPER,
+    block_bounds,
+    config_lock,
+    file_version,
+    logical_lines,
     write_file,
 )
 from swayshell.sway_reload import (
-    INTERRUPTED, START_FAILED, blocks, candidate_file, check_reload, deferred_stop, in_session,
+    INTERRUPTED,
+    START_FAILED,
+    blocks,
+    candidate_file,
+    check_reload,
+    deferred_stop,
+    in_session,
 )
-
 
 MAX_BYTES = 64 * 1024 * 1024
 MAX_CONFIG_BYTES = 256 * 1024

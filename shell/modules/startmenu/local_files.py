@@ -1,11 +1,10 @@
 """Descriptor-relative access for private maintenance files."""
 
-from contextlib import contextmanager
 import os
-from pathlib import Path
 import stat
 import tempfile
-
+from contextlib import contextmanager
+from pathlib import Path
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 READ_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW

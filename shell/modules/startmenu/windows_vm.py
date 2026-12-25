@@ -8,8 +8,6 @@ y la contraseña vive en un secreto de Podman, nunca en un argv ni en el archivo
 de estado.
 """
 
-from contextlib import contextmanager
-from pathlib import Path
 import fcntl
 import json
 import os
@@ -22,6 +20,8 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.config import atomic_json, configured_language, xdg_dir
@@ -212,7 +212,7 @@ def desktop_entry():
         f"Type=Application\nName={names['es']}\nName[en]={names['en']}\n"
         f"Exec=/usr/bin/python3 -IB {script} open\n"
         "Terminal=false\nIcon=computer\nCategories=System;\n"
-    ).encode("utf-8")
+    ).encode()
 
 
 def write_launcher():

@@ -1,18 +1,17 @@
 """WireGuard profiles managed by NetworkManager."""
 
-from collections import Counter
-from contextlib import ExitStack, suppress
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
 import sys
 import tempfile
-from threading import Thread
 import unicodedata
-
+from collections import Counter
+from contextlib import ExitStack, suppress
+from pathlib import Path
+from threading import Thread
 
 NMCLI = "/usr/bin/nmcli"
 WG = "/usr/bin/wg"

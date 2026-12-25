@@ -1,10 +1,9 @@
 """Check whether a Wayland output offers a gamma ramp, without setting one."""
 
 import os
-from pathlib import Path
 import socket
 import struct
-
+from pathlib import Path
 
 GAMMA_MANAGER = b"zwlr_gamma_control_manager_v1"
 OUTPUT = b"wl_output"

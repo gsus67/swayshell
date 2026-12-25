@@ -2,19 +2,28 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell.config import xdg_dir
-from swayshell.sway_config import ConfigBusy, config_lock
-from swayshell.sway_reload import LOCK_TIMEOUT
-from swayshell.wallpapers import (
-    WallpaperError, catalog, change, current_wallpapers, has_active_lock_state, lock_dependencies,
-    lock_session, lock_session_fallback, session_command, write_lock_state,
+# The project imports below need `lib` on sys.path first, so they carry `noqa: E402`.
+from swayshell.config import xdg_dir  # noqa: E402
+from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402
+from swayshell.sway_reload import LOCK_TIMEOUT  # noqa: E402
+from swayshell.wallpapers import (  # noqa: E402
+    WallpaperError,
+    catalog,
+    change,
+    current_wallpapers,
+    has_active_lock_state,
+    lock_dependencies,
+    lock_session,
+    lock_session_fallback,
+    session_command,
+    write_lock_state,
 )
 
 

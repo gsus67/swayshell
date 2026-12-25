@@ -1,23 +1,22 @@
 """Fetch and cache bounded, same-origin favicons over HTTPS using system curl."""
 
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
-from html.parser import HTMLParser
-from itertools import chain
 import json
 import math
 import os
-from pathlib import Path
 import re
 import stat
 import struct
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+from itertools import chain
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from xml.parsers import expat
 
 from icon_colors import MAX_EDGE, PNG_SIGNATURE, classify_icon, whole_ico, whole_png
-
 
 CURL = "/usr/bin/curl"
 HTML_MAX_BYTES = 512 * 1024
@@ -455,7 +454,7 @@ def _page_links(curl, page, valid_url, links, primary):
         if not target or target in seen:
             continue
         named_variant = ("prefers-color-scheme" in media.lower()
-                         or re.search(r"(?:^|[_.-])(?:black|white)(?=[_.-]|$)", Path(urlsplit(target).path).name, re.I))
+                         or re.search(r"(?:^|[_.-])(?:black|white)(?=[_.-]|$)", Path(urlsplit(target).path).name, re.IGNORECASE))
         if primary and not named_variant:
             continue
         seen.add(target)

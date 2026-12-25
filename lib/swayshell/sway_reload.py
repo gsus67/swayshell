@@ -8,16 +8,16 @@ start to check anything, so the configuration is not to blame and nothing is
 held back.
 """
 
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
 import subprocess
-from tempfile import NamedTemporaryFile
 import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 # The callers wait longer than the sum of these; VALIDATE_TIMEOUT covers every file together.
 LOCK_TIMEOUT = 10  # for the callers that give up on the configuration lock
@@ -69,12 +69,13 @@ def candidate_file(path, content):
     process is killed. Yields None when no file can be written there: the check after
     writing still applies.
     """
-    try:
-        candidate = NamedTemporaryFile(dir=path.parent, prefix=".swayshell-check-", suffix=".conf")
-    except OSError:
-        yield None
-        return
-    with candidate:
+    with ExitStack() as stack:
+        try:
+            candidate = stack.enter_context(
+                NamedTemporaryFile(dir=path.parent, prefix=".swayshell-check-", suffix=".conf"))
+        except OSError:
+            yield None
+            return
         candidate.write(content)
         candidate.flush()
         yield Path(candidate.name)

@@ -2,12 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import pwd
 import re
 import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 try:
