@@ -23,6 +23,7 @@ from tests.unit.probe_process import (
     lock_within,
     popen_in_group,
     probe_clock,
+    quiet_since_last_mark,
     read_line,
     read_until_closed,
     reap,
@@ -303,6 +304,30 @@ class ProbeProcessTests(unittest.TestCase):
         self.assertTrue(before <= int(clock["PROBE_LAUNCHED_AT"]) <= after)
         self.assertEqual(clock["PROBE_LIMIT_MS"], "7000")
         self.assertTrue(all(isinstance(value, str) for value in clock.values()))
+
+    def test_the_quiet_without_marks_is_the_time_spent_by_the_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "other.txt").touch()
+            self.assertAlmostEqual(quiet_since_last_mark(directory, ("*.mark",), 700), 700, delta=60)
+
+    def test_the_quiet_is_measured_from_the_newest_mark(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = time.time()
+            for name, age in (("old.mark", 900), ("new.mark", 300)):
+                path = Path(directory, name)
+                path.touch()
+                os.utime(path, (now - age, now - age))
+            self.assertAlmostEqual(quiet_since_last_mark(directory, ("*.mark",), 5000), 300, delta=60)
+
+    def test_the_quiet_counts_the_newest_mark_of_any_pattern_and_ignores_other_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = time.time()
+            for name, age in (("a.one", 900), ("b.two", 400), ("c.other", 10)):
+                path = Path(directory, name)
+                path.touch()
+                os.utime(path, (now - age, now - age))
+            self.assertAlmostEqual(quiet_since_last_mark(directory, ("*.one", "*.two"), 5000), 400, delta=60)
+            self.assertAlmostEqual(quiet_since_last_mark(directory, ("*.one",), 5000), 900, delta=60)
 
     def test_the_probe_clock_refuses_a_limit_that_is_not_below_the_timeout(self):
         for limit, timeout in ((15, 15), (16, 15)):
