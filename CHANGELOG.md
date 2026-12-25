@@ -12,17 +12,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **`AGENTS.md` describe ahora qué comandos eleva el código de verdad (#396).** La regla 1 decía que
   el RPM se instala «con `sudo dnf5`», pero para los RPM descargados (ChatGPT y umu-launcher) el
   mantenimiento ejecuta `/usr/bin/sudo -- /usr/bin/python3 -I -c` con un programa fijo que, ya como
-  root, comprueba el SHA-256 y es quien ejecuta `dnf5`; el resto de operaciones con `dnf5` o `dnf` se
-  lanzan directamente con `/usr/bin/sudo --`. El usuario aprobó dos frases nuevas: la regla 1(e) dice
-  ahora «con `dnf5`, ejecutado como root por un programa fijo del repositorio lanzado con `sudo`», y
-  la regla 3 dice «ni ejecutar el shell como root; solo se eleva un comando concreto tras una acción
-  del usuario» (antes, «ni ejecutar como root»); `APPROVED_RULE_1` de
-  `tests/unit/test_project_rules.py` se actualiza con la primera. Un párrafo corto enuncia el
-  principio (el shell corre como el usuario y «solo se eleva un comando concreto tras una acción del
-  usuario») y las tres vías (`sudo`, `pkexec` y las peticiones que Polkit autoriza), con ejemplos
-  declarados como tales y no como lista completa. En Arch aclara que `pacman` se lanza directo o a
-  través de `makepkg --install` y del ayudante AUR, y que `paccache` se eleva con `pkexec`. Solo
-  describe lo que el código ya hacía: no añade ni permite ninguna elevación.
+  root, comprueba el SHA-256 y es quien ejecuta `dnf5`; en el mantenimiento las demás operaciones
+  con `dnf5` o `dnf` van directas con `/usr/bin/sudo --`, y la limpieza las eleva con `pkexec`. El
+  usuario aprobó dos frases nuevas: la regla 1(e) dice ahora «con `dnf5`, ejecutado como root por un
+  programa fijo del repositorio lanzado con `sudo`», y la regla 3 dice «ni ejecutar el shell como
+  root; solo se eleva un comando concreto tras una acción del usuario» (antes, «ni ejecutar como
+  root»); `APPROVED_RULE_1` de `tests/unit/test_project_rules.py` se actualiza con la primera. Un
+  párrafo corto enuncia el principio (el shell corre como el usuario y «solo se eleva un comando
+  concreto tras una acción del usuario») y las tres vías (`sudo`, `pkexec` y las peticiones que
+  Polkit autoriza), con ejemplos declarados como tales y no como lista completa. En Arch aclara que
+  `pacman` se eleva con `sudo` o `pkexec`, directo o a través de `makepkg --install` y del ayudante
+  AUR, y que `paccache` se eleva con `pkexec`. Solo describe lo que el código ya hacía: no añade ni
+  permite ninguna elevación.
 
 - **Pantallas: la lista ya no muestra «Unknown Unknown» (#478).** Cuando Sway no conoce la marca o el
   modelo de un monitor los da como «Unknown» y la lista de Pantallas lo enseñaba tal cual. Ahora se

@@ -77,8 +77,9 @@ código):
   servicio, sin `sudo` ni `pkexec`: por ejemplo firewalld y systemd por D-Bus,
   `flatpak --system`, `udisksctl`, `nmcli` o la energía con logind.
 
-Solo en Arch, protegido por la regla 8: `pacman` (directo, o a través de
-`makepkg --install` y del ayudante AUR) y `paccache`.
+Solo en Arch, protegido por la regla 8: `pacman` (con `sudo` o `pkexec`,
+directo o a través de `makepkg --install` y del ayudante AUR) y `paccache`
+(con `pkexec`).
 
 `tests/unit/test_project_rules.py` comprueba automáticamente la regla 1 sobre los
 archivos versionados de `.github/`, `bin/`, `config/`, `docs/`, `examples/`,
