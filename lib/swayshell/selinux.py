@@ -74,7 +74,7 @@ CONTEXT_TIMEOUT_SECONDS = PERMANENT_TIMEOUT_SECONDS
 RELABEL_TIMEOUT_SECONDS = 300
 # `sealert` asks the troubleshooting service to analyse its whole log.
 ALERTS_TIMEOUT_SECONDS = 60
-ALERTS_OUTPUT_LIMIT = 1024 * 1024  # the most its parser accepts (selinux_alerts.MAX_INPUT_CHARS)
+ALERTS_OUTPUT_LIMIT = 16 * 1024 * 1024  # the most its parser accepts (selinux_alerts.MAX_INPUT_CHARS)
 # The Fedora package of `sealert`.
 ALERTS_PACKAGE = "setroubleshoot-server"
 OUTPUT_LIMIT = 256 * 1024

@@ -12,11 +12,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **SELinux: los avisos salen del más reciente al más antiguo y el recorte descarta los más
   antiguos (#466).** El lector de `sealert -l '*'` conservaba el orden de `sealert` y, con más de
   200 avisos, se quedaba con los primeros, así que podían perderse los más recientes. Ahora se leen
-  todos los de la salida, se ordenan por `lastSeen` (de más reciente a más antiguo; el nombre de la
-  zona se ignora, un aviso sin fecha legible va al final y con fechas iguales se conserva el orden
-  de `sealert`) y se guardan los 200 primeros; `id` es el índice en la respuesta ordenada y
-  `truncated` sigue indicando que falta algo. Si la salida pasa de 1 MiB, solo se ordena lo leído.
-  No hay sondeos al arrancar ni nuevo texto de interfaz.
+  todos los de la salida, se ordenan por `lastSeen` (de más reciente a más antiguo; con el nombre de
+  la zona se distingue la hora de verano de la de invierno, un aviso con fecha ausente o imposible
+  como `2026-99-99 99:99:99` va al final y con fechas iguales se conserva el orden de `sealert`) y se
+  guardan los 200 más recientes; `id` es el índice en la respuesta ordenada y `truncated` sigue
+  indicando que falta algo. El tope de lectura sube de 1 a 16 MiB y el analizador solo guarda los 200
+  más recientes; si la salida aún lo pasa, solo se ordena lo leído. `Alert Count`, `First Seen` y
+  `Last Seen` son la última línea con ese nombre, así que un campo con un salto de línea (una ruta)
+  no puede falsear el orden. No hay sondeos al arrancar ni nuevo texto de interfaz.
 - **El instalador ya no pinta de rojo un tema con transparencia (#460).** Los temas admiten el fondo
   `base` como `#RRGGBB` o `#AARRGGBB`, y la vista previa de temas del instalador recortaba el valor
   a siete caracteres: `#e6000000` (el de `retro-terminal`) quedaba como `#e60000`, un rojo. Ahora se

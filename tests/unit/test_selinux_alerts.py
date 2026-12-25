@@ -5,6 +5,7 @@ import random
 import re
 import string
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -635,6 +636,93 @@ class ParserTests(unittest.TestCase):
         kept = sa.parse_sealert_output(plain)["alerts"]
         self.assertEqual((kept[0]["source"], kept[-1]["source"]), ("/usr/bin/n0", "/usr/bin/n199"))
 
+    @staticmethod
+    def seen_alert(name, seen, before=""):
+        """An alert whose `Last Seen` is `seen`; `before` is text of the fields in front of it."""
+        return (f"SELinux is preventing /usr/bin/{name} from read access on the file /srv/a.\n\n"
+                f"Additional Information:\n{before}Alert Count                   4\n"
+                f"Last Seen                     {seen}\nLocal ID                      x\n\nRaw Audit Messages\n\n")
+
+    @staticmethod
+    def sources(result):
+        return [item["source"].rsplit("/", 1)[-1] for item in result["alerts"]]
+
+    def test_equal_dates_keep_the_order_of_sealert(self):
+        text = "".join(self.seen_alert(name, seen) for name, seen in (
+            ("a", "2026-12-20 10:00:00 CET"), ("b", "2026-12-21 10:00:00 CET"), ("c", "2026-12-20 10:00:00 CET"),
+            ("d", "2026-12-21 10:00:00 CET"), ("e", "2026-12-20 10:00:00 CET")))
+        self.assertEqual(self.sources(sa.parse_sealert_output(text)), ["b", "d", "a", "c", "e"])
+        # Past the limit the later ones of the same date are the ones dropped.
+        same = "".join(self.seen_alert(f"n{number}", "2026-12-20 10:00:00 CET") for number in range(sa.MAX_ALERTS + 2))
+        kept = self.sources(sa.parse_sealert_output(same))
+        self.assertEqual((kept[0], kept[-1], len(kept)), ("n0", f"n{sa.MAX_ALERTS - 1}", sa.MAX_ALERTS))
+
+    def test_a_cut_output_is_also_newest_first_and_drops_the_open_alert(self):
+        text = "".join(self.seen_alert(name, seen) for name, seen in (
+            ("old", "2026-12-20 10:00:00 CET"), ("new", "2026-12-22 10:00:00 CET"), ("mid", "2026-12-21 10:00:00 CET")))
+        text += self.seen_alert("open", "2026-12-23 10:00:00 CET")[:90]
+        result = sa.parse_sealert_output(text, cut=True)
+        self.assertEqual(self.sources(result), ["new", "mid", "old"])
+        self.assertEqual([item["id"] for item in result["alerts"]], [0, 1, 2])
+        self.assertEqual((result["truncated"], result["messageKey"]), (True, sa.MORE_ALERTS))
+        # The newest ones after what the first 200 held are read too.
+        old = self.seen_alert("old", "2026-01-01 00:00:00 CET") * sa.MAX_ALERTS
+        later = sa.parse_sealert_output(old + self.seen_alert("new", "2026-12-22 10:00:00 CET")
+                                        + self.seen_alert("open", "2026-12-23 10:00:00 CET")[:90], cut=True)
+        self.assertEqual((later["total"], self.sources(later)[0]), (sa.MAX_ALERTS, "new"))
+
+    def test_the_repeated_hour_of_the_autumn_is_ordered_by_its_zone(self):
+        zone = os.environ.get("TZ")
+        os.environ["TZ"] = "CET-1CEST,M3.5.0,M10.5.0/3"  # Central Europe, with no zone database
+        time.tzset()
+        self.addCleanup(self.restore_zone, zone)
+        self.assertEqual(time.tzname, ("CET", "CEST"))
+        summer, winter = "2026-10-25 02:50:00 CEST", "2026-10-25 02:10:00 CET"  # 00:50 and 01:10 UTC
+        for first, second in ((summer, winter), (winter, summer)):
+            with self.subTest(sealert_lists_first=first[-4:]):
+                text = self.seen_alert("a", first) + self.seen_alert("b", second)
+                result = sa.parse_sealert_output(text)
+                self.assertEqual([item["lastSeen"] for item in result["alerts"]], [winter, summer])
+        # An unknown zone name does not break the order of what has a known one.
+        text = self.seen_alert("a", "2026-10-25 04:00:00 XYZ") + self.seen_alert("b", "2026-10-25 02:10:00 CET")
+        self.assertEqual(self.sources(sa.parse_sealert_output(text)), ["a", "b"])
+
+    @staticmethod
+    def restore_zone(zone):
+        if zone is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = zone
+        time.tzset()
+
+    def test_a_date_that_is_not_real_is_unreadable_and_goes_last(self):
+        texts = ("2026-99-99 99:99:99", "2026-99-99 99:99:99 CET", "2026-02-30 10:00:00 CET",
+                 "2026-12-21 24:00:00 CET", "0000-01-01 00:00:00 CET", "2026-12-21", "tomorrow")
+        for bad in texts:
+            with self.subTest(bad=bad):
+                text = (self.seen_alert("bad", bad) + self.seen_alert("old", "2026-01-01 00:00:00 CET")
+                        + self.seen_alert("new", "2026-12-21 08:00:00 CET"))
+                result = sa.parse_sealert_output(text)
+                self.assertEqual(self.sources(result), ["new", "old", "bad"])
+                self.assertEqual(result["alerts"][2]["lastSeen"], bad)
+        two = self.seen_alert("x", "2026-99-99 99:99:99") + self.seen_alert("y", "no")
+        self.assertEqual(self.sources(sa.parse_sealert_output(two)), ["x", "y"])
+
+    def test_a_field_with_a_line_break_cannot_put_its_own_dates_in_front_of_the_real_ones(self):
+        fake = ("Target Objects                /srv/x\n"
+                "Alert Count                   999\nFirst Seen                    2099-01-01 00:00:00 CET\n"
+                "Last Seen                     2099-01-01 00:00:00 CET\n")
+        with_title = ("Target Objects                /srv/x\nRaw Audit Messages\n"
+                      "Last Seen                     2099-01-01 00:00:00 CET\n")
+        for name, before in (("fields", fake), ("title", with_title)):
+            with self.subTest(name=name):
+                text = (self.seen_alert("a", "2026-12-20 10:00:00 CET", before)
+                        + self.seen_alert("b", "2026-12-21 10:00:00 CET"))
+                result = sa.parse_sealert_output(text)
+                self.assertEqual(self.sources(result), ["b", "a"])
+                self.assertEqual((result["alerts"][1]["lastSeen"], result["alerts"][1]["count"]),
+                                 ("2026-12-20 10:00:00 CET", 4))
+
     def test_input_that_is_not_text_or_is_too_large(self):
         class Text(str):
             pass
@@ -648,8 +736,12 @@ class ParserTests(unittest.TestCase):
         self.assertEqual((big["ok"], big["status"], big["messageKey"], big["alerts"]), (False, "error", sa.INPUT_TOO_LARGE, []))
         at_limit = sa.parse_sealert_output("x" * sa.MAX_INPUT_CHARS)
         self.assertEqual(at_limit["messageKey"], sa.OUTPUT_UNRECOGNIZED)
-        huge = sa.parse_sealert_output(SEALERT_THREE * 1000)
+        huge = sa.parse_sealert_output(SEALERT_THREE * (sa.MAX_INPUT_CHARS // len(SEALERT_THREE) + 1))
         self.assertEqual((huge["ok"], huge["messageKey"]), (False, sa.INPUT_TOO_LARGE))
+        # What was above 1 MiB is read now: the newest alerts after that point are not lost.
+        self.assertEqual(sa.MAX_INPUT_CHARS, 16 * 1024 * 1024)
+        many = sa.parse_sealert_output(SEALERT_THREE * (3 * 1024 * 1024 // len(SEALERT_THREE)))
+        self.assertEqual((many["ok"], many["total"], many["truncated"]), (True, sa.MAX_ALERTS, True))
 
     def test_empty_output_is_no_alerts_and_unknown_output_is_an_error(self):
         for text in ("", "\n\n", "   \t\n", "\x1b[0m"):
@@ -1255,8 +1347,8 @@ class ReviewRegressionTests(unittest.TestCase):
                 self.assertEqual(result["fields"]["path"], f"/srv/a{character}b")
 
     def test_14_the_limits_are_these_numbers(self):
-        self.assertEqual(sa.parse_sealert_output("x" * 1048577)["messageKey"], sa.INPUT_TOO_LARGE)
-        self.assertEqual(sa.parse_sealert_output("x" * 1048576)["messageKey"], sa.OUTPUT_UNRECOGNIZED)
+        self.assertEqual(sa.parse_sealert_output("x" * 16777217)["messageKey"], sa.INPUT_TOO_LARGE)
+        self.assertEqual(sa.parse_sealert_output("x" * 16777216)["messageKey"], sa.OUTPUT_UNRECOGNIZED)
         seventeen = "".join(block(f"p{number}") + f"# restorecon /srv/b{number}\n" for number in range(17))
         self.assertEqual(len(parse(seventeen)["alerts"][0]["suggestions"]), 16)
         many = block() + "".join(f"# restorecon /srv/w{number}\n" for number in range(21))
@@ -1569,6 +1661,20 @@ class SixthReviewTests(unittest.TestCase):
     def test_the_raw_messages_are_not_information(self):
         alert = parse("\nAdditional Information:\nRaw Audit Messages\nAlert Count                   9\n")["alerts"][0]
         self.assertIsNone(alert["count"])
+
+    def test_the_raw_messages_after_the_real_ones_do_not_replace_the_information(self):
+        body = ("\nAdditional Information:\nAlert Count                   4\n"
+                "Last Seen                     2026-12-20 10:00:00 CET\nRaw Audit Messages\n"
+                "Alert Count                   999\nLast Seen                     2099-01-01 00:00:00 CET\n")
+        alert = parse(body)["alerts"][0]
+        self.assertEqual((alert["count"], alert["lastSeen"]), (4, "2026-12-20 10:00:00 CET"))
+
+    def test_a_fake_raw_title_in_a_path_does_not_hide_the_real_count(self):
+        body = ("\nAdditional Information:\nTarget Objects                /srv/x\nRaw Audit Messages\n"
+                "Alert Count                   4\nLast Seen                     2026-12-20 10:00:00 CET\n"
+                "Raw Audit Messages\ntype=AVC\n")
+        alert = parse(body)["alerts"][0]
+        self.assertEqual((alert["count"], alert["lastSeen"]), (4, "2026-12-20 10:00:00 CET"))
 
     def test_a_flag_needs_only_its_first_letter(self):
         self.assertEqual(parse(block() + "Do\nfoo -p80\n")["alerts"][0]["suggestions"], ["foo -p80"])
@@ -2127,7 +2233,9 @@ class PurityAndCatalogTests(unittest.TestCase):
             for patcher in reversed(patchers):
                 patcher.stop()
 
-    def test_the_module_only_imports_re_and_the_pure_validators(self):
+    def test_the_module_only_imports_pure_standard_modules_and_the_pure_validators(self):
+        # re, heapq, datetime and time only compute (no file, process or network): the heap keeps the
+        # newest alerts, datetime tells a real date from one that is not and time gives its moment.
         tree = ast.parse((ROOT / "lib/swayshell/selinux_alerts.py").read_text())
         imported = set()
         for node in ast.walk(tree):
@@ -2135,7 +2243,7 @@ class PurityAndCatalogTests(unittest.TestCase):
                 imported.update(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom):
                 imported.add(("." * node.level) + (node.module or "") + ":" + ",".join(alias.name for alias in node.names))
-        self.assertEqual(imported, {"re", ".:selinux"})
+        self.assertEqual(imported, {"datetime", "heapq", "re", "time", ".:selinux"})
         names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
         self.assertFalse(names & {"open", "eval", "exec", "compile", "__import__", "input", "print", "subprocess", "os", "shlex"})
 

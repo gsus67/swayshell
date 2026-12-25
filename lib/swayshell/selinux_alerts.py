@@ -1,6 +1,7 @@
 """SELinux denial alerts: a defensive parser of `sealert -l '*'` and the suggestion adapter.
 
-Everything here is pure: no input or output, no subprocess, no clock, no environment, no file.
+Everything here is pure: no input or output, no subprocess, no clock, no environment, no file
+(the order of the alerts only reads the zone names of the local time, to tell summer from winter).
 The text of `sealert` is third-party text and is never trusted: control characters, ANSI
 sequences and invisible formatting characters are removed from what is displayed and marked inside
 commands, every field has a length limit, the number of alerts and of suggestions is bounded and
@@ -17,12 +18,16 @@ validators of `selinux.py` (the single grammar of every write), so a field the a
 the validator rejects is also read-only. The reasons and the normalisations are i18n keys only.
 """
 
+import datetime
+import heapq
 import re
+import time
 
 from . import selinux as se
 
 # Limits of the parser.
-MAX_INPUT_CHARS = 1024 * 1024
+MAX_INPUT_CHARS = 16 * 1024 * 1024  # linear: every line is cut and only the 200 newest alerts stay
+_UNREADABLE = float("-inf")  # the sort key of a date that is missing or not real
 MAX_ALERTS = 200
 MAX_SUGGESTIONS = 20
 MAX_BLOCKS = 16
@@ -127,6 +132,7 @@ PLACEHOLDER_RE = re.compile(r"[A-Z][A-Z0-9_]*", re.ASCII)
 HEADER_PREFIX = "SELinux is preventing "
 INFO_TITLE = "Additional Information"
 RAW_TITLE = "Raw Audit Messages"
+DATED_KEYS = frozenset({"Alert Count", "Count", "First Seen", "Last Seen"})
 
 QUOTES = frozenset("'\"")
 SAFE_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/@+:=-")
@@ -523,6 +529,9 @@ class _Alert:
         self.block = None
         self.after_marker = False
         self.info = {}
+        self.dated = {}  # the last line of each of DATED_KEYS after `Additional Information`
+        self.dated_before_raw = None  # `dated` as it was at the last `Raw Audit Messages` title
+        self.in_info = False
         self.pending = None  # (text, body, source, overlong) of a line that ends with a backslash
         self.label_rule = False
         self.chain = []  # the lines continued so far, as they came, to find a split `fcontext`
@@ -546,6 +555,8 @@ class _Alert:
     def feed(self, raw, text, overlong, continued):
         """One line: `raw` is at most MAX_LINE_CHARS characters, `text` is how it is displayed
         (stripped) and `continued` tells whether the whole line ends with a backslash."""
+        if self.in_info:
+            self._dated_line(text)
         plugin = _parse_plugin(text)
         if plugin is not None:
             self.flush()
@@ -559,10 +570,12 @@ class _Alert:
                 self.omitted = True
         elif text.rstrip(":") == INFO_TITLE:
             self.flush()
-            self.section, self.block = "info", None
+            self.section, self.block, self.in_info = "info", None, True
         elif text.startswith(RAW_TITLE):
             self.flush()
             self.section, self.block = "raw", None
+            if self.in_info:  # a title before the information ends nothing of it
+                self.dated_before_raw = dict(self.dated)
         elif self.section == "plugin" and self.block is not None:
             if text:
                 self._join(text, raw, overlong, continued)
@@ -625,19 +638,33 @@ class _Alert:
         if value:
             self.info.setdefault(key, value)
 
+    def _dated_line(self, text):
+        """Keep the last line of each key of DATED_KEYS, whatever the section: they come last in the
+        information, after the fields that carry text of the system (a path with a line break could
+        otherwise put its own `Last Seen` line, or a title that ends the section, in front of the
+        real one). `finish` only takes what was kept up to the LAST `Raw Audit Messages` title: the
+        raw messages are not information, and a fake title put earlier does not hide the real
+        lines."""
+        cut = text.find("  ")
+        if cut > 0:
+            key, value = text[:cut].strip(), text[cut:].strip()
+            if key in DATED_KEYS and value:
+                self.dated[key] = value
+
     def finish(self):
         self.flush()
         self.check_chain()
         fields, info = dict(self.fields), self.info
         if not fields["target"] and info.get("Target Objects"):
             fields["target"] = _field(info["Target Objects"].split(" [")[0], FIELD_LIMITS["target"])
-        count = info.get("Alert Count", info.get("Count", ""))
+        dated = self.dated if self.dated_before_raw is None else self.dated_before_raw
+        count = dated.get("Alert Count", dated.get("Count", ""))
         if count.isascii() and count.isdigit():
             fields["count"] = MAX_COUNT if len(count) > 9 else min(int(count), MAX_COUNT)
         else:
             fields["count"] = None
         for key, name in (("firstSeen", "First Seen"), ("lastSeen", "Last Seen")):
-            fields[key] = _field(info[name], FIELD_LIMITS["seen"]) if info.get(name) else None
+            fields[key] = _field(dated[name], FIELD_LIMITS["seen"]) if dated.get(name) else None
         best = None
         for block in self.blocks:
             if best is None or (block["confidence"] if block["confidence"] is not None else -1) > (
@@ -660,14 +687,25 @@ class _Alert:
         return fields
 
 
-_SEEN_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})", re.ASCII)
+_SEEN_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\s+(\S+))?", re.ASCII)
 
 
 def _seen_key(seen):
-    """The sort key of a `Last Seen` text: its `YYYY-MM-DD HH:MM:SS` start as numbers (the zone
-    name after it is ignored), or `()` (older than any date) when there is none."""
+    """The sort key of a `Last Seen` text: its moment in seconds. `sealert` prints the local time
+    and the zone name after it tells summer time from winter time, so the repeated hour of the
+    autumn keeps its order. A date that is missing or not real (`2026-99-99 99:99:99`) is
+    unreadable: older than any date."""
     match = _SEEN_DATE.match(seen) if isinstance(seen, str) else None
-    return tuple(map(int, match.groups())) if match else ()
+    if match is None:
+        return _UNREADABLE
+    *parts, zone = match.groups()
+    numbers = tuple(map(int, parts))
+    try:
+        datetime.datetime(*numbers)
+        std, dst = time.tzname
+        return time.mktime((*numbers, 0, 0, 1 if zone == dst != std else 0 if zone == std else -1))
+    except (ValueError, OverflowError, OSError):
+        return _UNREADABLE
 
 
 def _failure(message_key):
@@ -684,14 +722,16 @@ def parse_sealert_output(text, cut=False):
     it are kept and `truncated` is set with `selinux.alert.more_alerts`. If no complete alert is
     left, that is `selinux.alert.input_too_large`.
 
-    Defensive and pure: the input must be a `str` of at most 1 MiB (otherwise `ok` is false with
+    Defensive and pure: the input must be a `str` of at most 16 MiB (otherwise `ok` is false with
     `selinux.alert.input_invalid` or `selinux.alert.input_too_large`); a non-empty output without
     any readable `SELinux is preventing …` line is `selinux.alert.output_unrecognized`; an empty one
     is no alerts. Lines end only at LF: the caller decodes the output without translating the CR.
     Every such line closes the alert before it, also when it cannot be read. The alerts come newest
-    first by `lastSeen` (its `YYYY-MM-DD HH:MM:SS` start; the zone name is ignored; an alert without
-    a readable date goes last; equal dates keep the order of `sealert`), and past 200 the oldest are
-    dropped. At most 20 suggestions per alert are read; `truncated` says that something is missing, with
+    first by `lastSeen` (its `YYYY-MM-DD HH:MM:SS` start, in the local time, with its zone name to
+    tell summer from winter time; an alert whose date is missing or not real goes last; equal dates
+    keep the order of `sealert`), and past 200 the oldest of what was read are dropped. The count and
+    the dates are the last lines of their name after `Additional Information`, so a path with a line
+    break cannot put its own in front of the real ones. At most 20 suggestions per alert are read; `truncated` says that something is missing, with
     `selinux.alert.more_alerts` (alerts) or `selinux.alert.more_suggestions` (suggestions or
     plugins of an alert, or a command or continued line that is too long).
 
@@ -712,45 +752,55 @@ def parse_sealert_output(text, cut=False):
         return _failure(INPUT_INVALID)
     if len(text) > MAX_INPUT_CHARS:
         return _failure(INPUT_TOO_LARGE)
-    alerts, current, unread, content = [], None, False, False
+    # Only the MAX_ALERTS newest alerts stay (a heap of `(moment, -position, fields, omitted)`; the
+    # smallest is the oldest and, among equal moments, the last one of sealert), so the memory does
+    # not grow with the output; each alert is finished when the next header closes it.
+    kept, read, current, unread, content = [], 0, None, False, False
+
+    def keep(alert):
+        nonlocal read, unread
+        fields = alert.finish()
+        entry = (_seen_key(fields["lastSeen"]), -read, fields, alert.omitted)
+        read += 1
+        if len(kept) < MAX_ALERTS:
+            heapq.heappush(kept, entry)
+        else:
+            unread = True
+            heapq.heappushpop(kept, entry)
+
     for line in text.split("\n"):
         overlong = len(line) > MAX_LINE_CHARS
         raw = line[:MAX_LINE_CHARS]
         stripped = _visible(raw).strip()
         content = content or bool(stripped)
         if stripped.startswith(HEADER_PREFIX):
+            if current is not None:
+                keep(current)
             current = None
             header = _parse_header(stripped)
             if header is None:
                 unread = True
                 continue
-            current = _Alert(len(alerts), header)
-            alerts.append(current)
+            current = _Alert(read, header)
         elif current is not None:
             # The whole line: what is cut off still counts for the label rule and the backslash.
             continued = _visible(line).rstrip().endswith("\\")
             current.look_for_label_rule(line, continued)
             current.feed(raw, stripped, overlong, continued)
     if cut:
-        unread = True
-        if current is not None:
-            alerts.pop()  # the last header was readable and its alert may be missing lines
-        if not alerts:
-            return _failure(INPUT_TOO_LARGE)
-    if not alerts and content:
+        unread = True  # the last header was readable and its alert may be missing lines: it is dropped
+    elif current is not None:
+        keep(current)
+    if cut and not read:
+        return _failure(INPUT_TOO_LARGE)
+    if not read and content:
         return _failure(OUTPUT_UNRECOGNIZED)
-    # Newest first, so the trim below drops the oldest; the stable sort keeps the order of sealert
-    # between equal or unreadable dates, and `id` is the index in this answer.
-    built = sorted(((alert.finish(), alert) for alert in alerts),
-                   key=lambda pair: _seen_key(pair[0]["lastSeen"]), reverse=True)
-    if len(built) > MAX_ALERTS:
-        unread = True
-        built = built[:MAX_ALERTS]
-    alerts = [alert for _, alert in built]
-    built = [fields for fields, _ in built]
+    # Newest first; equal or unreadable dates keep the order of sealert. `id` is the index in this answer.
+    ordered = sorted(kept, reverse=True)
+    built = [entry[2] for entry in ordered]
     for index, fields in enumerate(built):
         fields["id"] = index
-    omitted = any(alert.omitted for alert in alerts)
+    omitted = any(entry[3] for entry in ordered)
     message_key = MORE_ALERTS if unread else MORE_SUGGESTIONS if omitted else ""
     return {"ok": True, "status": "ok", "messageKey": message_key, "alerts": built, "total": len(built),
             "truncated": unread or omitted}
