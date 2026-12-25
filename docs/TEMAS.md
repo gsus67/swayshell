@@ -219,14 +219,14 @@ Una versión anterior rechaza este campo: borra `panels.animation` de
 
 ## Tamaño del texto
 
-Ajustes → Pantalla → «Tamaño del texto de la interfaz» (o `swayshellctl
-appearance textScale 130`) escala el texto de swayshell al 100 % (por defecto),
+Inicio → Sistema → Ajustes → Pantalla → «Tamaño del texto de la interfaz» (o
+`swayshellctl appearance textScale 130`) escala el texto de swayshell al 100 % (por defecto),
 115 %, 130 % o 150 %. Los paneles y los menús se dimensionan desde el texto,
 así que crecen con él. La barra también crece: su altura es `bar.height` al
 100 % y, con más texto, `bar.height` multiplicada por el porcentaje (con 96
 como máximo), y el texto de la barra sigue a esa altura, así que no se corta.
 `bar.height` en `config.json` no cambia: solo cambia la altura con la que se
-dibuja la barra, y por eso elegir un tamaño en Ajustes no cierra el panel. El
+dibuja la barra, y por eso elegir un tamaño en Ajustes no cierra el panel de Inicio. El
 cambio se aplica al instante, sin reiniciar, en todos los temas, y «Por defecto»
 (`100`) lo restaura. También crece el texto de las terminales flotantes
 temáticas (el administrador de tareas y la información del sistema, entre
