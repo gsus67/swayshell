@@ -242,6 +242,12 @@ class BarMarginsAndGapTests(unittest.TestCase):
         self.assertIn("los márgenes del fondo y la pastilla crecen solo con el tamaño del texto", themes)
         modules = " ".join((DOCS / "MODULOS.md").read_text(encoding="utf-8").split())
         self.assertIn("(2 px y 5×5 px con 150 %)", modules)
+        self.assertIn("los huecos y los iconos de los controles crecen también con su altura", themes)
+        self.assertIn("los anchos mínimos de los botones (Inicio, con Eleven y Crystal), del menú del sistema", themes)
+
+    def test_the_taskbar_indicator_radius_is_capped_by_half_its_height(self):
+        source = code(SHELL / "modules/tasks/Widget.qml")
+        self.assertIn("radius: Math.min(height / 2, (Theme.eleven ? 1.5 : 1) * Theme.textScale / 100)", source)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar las medidas de la barra")
     def test_quickshell_control_height_and_section_gap_follow_the_text_scale_at_one_hundred_and_one_fifty(self):

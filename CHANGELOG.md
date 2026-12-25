@@ -18,7 +18,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   aplica el mayor entre el porcentaje y su altura, que ya lo incluye, así que no se cuenta dos veces,
   y también crece con una altura de barra menor de 32 px; los iconos y los huecos usan ese factor
   mayor, pero el relleno de la barra y la píldora y los márgenes de la barra de tareas siguen solo
-  el tamaño del texto. Los anchos mínimos de los botones de Inicio, menú del sistema y Ajustes
+  el tamaño del texto. Los anchos mínimos de los botones (Inicio, con Eleven y Crystal), menú del sistema y Ajustes
   rápidos, el margen de los espacios de trabajo con nombre, el tope de 24 px, el mínimo de 12 px y
   el margen de 8 px de los iconos de Eleven crecen igual que el texto. Con `catppuccin` el texto y
   los iconos se derivan de la altura, y el relleno (la mitad de `spacing`, 4 px en los temas

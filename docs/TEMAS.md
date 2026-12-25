@@ -234,11 +234,11 @@ tamaños fijos de la barra crecen con el mismo porcentaje en todos los temas:
 los huecos y los iconos de los controles, la marca y el hueco de los espacios
 de trabajo y el relleno de la barra (con 150 %, un espacio de trabajo pasa de
 19 a 29 px de paso). En todos los aspectos crecen además los anchos mínimos de
-los botones de Inicio, del menú del sistema y de Ajustes rápidos, la marca de
+los botones (Inicio, con Eleven y Crystal), del menú del sistema y de Ajustes rápidos, la marca de
 estado de los botones (1 px de grosor a 100 %; véase
 [Estilo de barra](MODULOS.md#estilo-de-barra)) y el hueco mínimo entre las
 secciones de la barra (`spacing`). En Eleven los huecos
-y los iconos crecen también con su altura, que ya incluye el porcentaje: se
+y los iconos de los controles crecen también con su altura, que ya incluye el porcentaje: se
 aplica el mayor de los dos factores, nunca los dos multiplicados; el relleno de
 la barra y la píldora y los márgenes de la barra de tareas siguen solo el
 tamaño del texto. A 100 % no cambia ninguna medida, con ninguna altura de
