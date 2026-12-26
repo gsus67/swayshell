@@ -1,8 +1,10 @@
+import contextlib
 import json
 import os
 import pty
 import re
 import runpy
+import select
 import shutil
 import signal
 import stat
@@ -2664,9 +2666,8 @@ class InstallTests(unittest.TestCase):
     # whatever became of the command.
     KMS_SWAY_OUTPUT = "launcher started\nstarted as sway\nlauncher done"
 
-    def login_shell_result(self, shell, profile, programs=("tty", "sway", "kmscon-launch-gui"), scripts=None,
-                           **variables):
-        """A login shell reading the profile, with only `programs` (and `sh`) on its PATH."""
+    def login_shell_environment(self, programs=("tty", "sway", "kmscon-launch-gui"), scripts=None, **variables):
+        """The environment of a login shell with only `programs` (and `sh`, `true`) on its PATH."""
         stubs = self.home / "login-path"
         shutil.rmtree(stubs, ignore_errors=True)
         stubs.mkdir()
@@ -2674,17 +2675,70 @@ class InstallTests(unittest.TestCase):
                   "sway": 'printf "started as %s\\n" "$XDG_CURRENT_DESKTOP"\n',
                   "kmscon-launch-gui": 'printf "launcher started\\n"\n"$@"\nprintf "launcher done\\n"\n',
                   **(scripts or {})}
-        for name in dict.fromkeys((*programs, "sh")):
+        # The block ends the session with `exec true`: the real program, as on the system.
+        for name in dict.fromkeys((*programs, "sh", "true")):
             path = stubs / name
-            if name in ("sh", "sleep"):
+            if name in ("sh", "sleep", "true"):
                 path.symlink_to(shutil.which(name))
                 continue
             path.write_text("#!/bin/sh\n" + bodies[name], encoding="utf-8")
             path.chmod(0o700)
-        environment = {**self.env, "PATH": str(stubs), "XDG_CURRENT_DESKTOP": "test-desktop",
-                       "TEST_TTY": "/dev/tty2", **variables}
+        return {**self.env, "PATH": str(stubs), "XDG_CURRENT_DESKTOP": "test-desktop",
+                "TEST_TTY": "/dev/tty2", **variables}
+
+    def login_shell_result(self, shell, profile, **options):
+        """A login shell reading the profile (see `login_shell_environment` for the options)."""
+        environment = self.login_shell_environment(**options)
         return run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
                             env=environment, timeout=15)
+
+    def interactive_login_shell(self, shell, profile, **options):
+        """An interactive shell on a terminal, with a job in the background, that reads the profile.
+
+        Returns what it printed and whether it ended. The job is ended by its PID (printed by the shell).
+        """
+        flags = {"zsh": ["-f", "-i"], "bash": ["--norc", "--noprofile", "-i"]}[Path(shell).name]
+        environment = self.login_shell_environment(programs=("tty", "sway", "kmscon-launch-gui", "sleep"), **options)
+        environment["PS1"] = environment["PROMPT"] = ""
+        pid, master = pty.fork()
+        if pid == 0:
+            os.execve(shell, [shell, *flags], environment)  # noqa: S606 - the shell under test, no user input
+        output = b""
+        ended = False
+
+        def read_available(wait):
+            nonlocal output
+            try:
+                if select.select([master], [], [], wait)[0]:
+                    output += os.read(master, 4096)
+            except OSError:  # the terminal has no other side: the shell ended
+                pass
+
+        try:
+            # The markers are built by printf: the echo of the typed lines is not taken for them.
+            os.write(master, b"sleep 300 & printf 'JOB=%s\\n' $!\n")
+            os.write(master, f". '{profile}'\n".encode())
+            os.write(master, b"printf 'CONT%s\\n' INUED\n")
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and b"CONTINUED" not in output:
+                ended = os.waitpid(pid, os.WNOHANG)[0] != 0
+                read_available(0.1)
+                if ended:
+                    break
+            for _ in range(5):
+                read_available(0.05)
+            return output.decode("utf-8", "replace"), ended
+        finally:
+            found = re.search(rb"JOB=(\d+)", output)
+            if found:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(found.group(1)), signal.SIGKILL)
+            if not ended:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+                with contextlib.suppress(ChildProcessError):
+                    os.waitpid(pid, 0)
+            os.close(master)
 
     def login_shell_output(self, shell, profile, **options):
         """What a login shell prints when it reads the profile and goes on to the next command."""
@@ -2746,6 +2800,29 @@ class InstallTests(unittest.TestCase):
                 result = self.login_shell_result(path, profile, programs=("tty", "sway", "kmscon-launch-gui", "sleep"),
                                                  scripts={"sway": body}, **self.KMS_CONSOLE)
                 self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
+
+    def test_tty_login_on_kmscon_ends_an_interactive_shell_that_has_a_background_job(self):
+        profile = self.installed_login_profile()
+        # zsh's `exit` only warns about a running job (and bash's can too): the shell must be replaced.
+        for shell, path in self.login_shells().items():
+            if shell not in ("bash", "zsh"):
+                continue
+            with self.subTest(shell=shell):
+                output, ended = self.interactive_login_shell(path, profile, **self.KMS_CONSOLE)
+                self.assertIn("started as sway", output)
+                self.assertIn("launcher done", output)
+                self.assertNotIn("CONTINUED", output)
+                self.assertTrue(ended, output)
+
+    def test_tty_login_on_kmscon_keeps_the_status_of_sway_when_the_launcher_ends_with_127(self):
+        profile = self.installed_login_profile()
+        scripts = {"kmscon-launch-gui": 'printf "launcher started\\n"\n"$@"\nexit 127\n',
+                   "sway": 'printf "started as sway\\n"\nexit 139\n'}
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell):
+                # Sway fell with 139: the 127 of the launcher itself does not keep the login open.
+                result = self.login_shell_result(path, profile, scripts=scripts, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), "launcher started\nstarted as sway")
 
     def test_tty_login_on_kmscon_keeps_the_login_open_when_a_program_is_missing(self):
         profile = self.installed_login_profile()

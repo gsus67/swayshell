@@ -19,12 +19,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `/usr/bin/kmscon-launch-gui`). El lanzador termina con 0 aunque falte `sway`, así que el bloque
   recoge el estado de `sway` por el descriptor 4 (que `sway` y sus hijos no heredan): la sesión se
   cierra siempre salvo con 127 (falta `sway` o el lanzador), y entonces el inicio de sesión sigue
-  abierto. El bloque no sondea nada con `command -v` (regla 2: la configuración declara lo que hay);
+  abierto. La sesión se cierra con `exec true` (en zsh, `exit` con un trabajo en segundo plano solo
+  avisaba y dejaba la consola abierta), y el 127 del propio lanzador solo cuenta si `sway` no dio
+  estado (no oculta una caída de `sway`, p. ej. 139). El bloque no sondea nada con `command -v` (regla 2: la configuración declara lo que hay);
   funciona en sh, bash, zsh, dash y ksh. `scripts/install.sh` refresca el bloque de una instalación
   anterior, en su sitio (las líneas del usuario que lo siguen no cambian de orden), en cada perfil
   donde esté, también con finales de línea CRLF, cuando no se preguntó (sin terminal, con un gestor
-  gráfico activo, fin de entrada); con `--yes` y terminal sí se pregunta. Si se responde que no (o se
-  desmarca la opción de la ventana), los bloques antiguos quedan como estaban. Un perfil con el bloque mal formado, de solo
+  gráfico activo, con una shell de entrada no soportada, con la ventana del instalador cuando no
+  ofreció la opción, fin de entrada); con `--yes` y terminal sí se pregunta. Si se responde que no (o
+  se desmarca la opción de la ventana), los bloques antiguos quedan como estaban. La pregunta acepta
+  Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas, sin espacios alrededor). Un perfil con el bloque mal formado, de solo
   lectura o que no se puede escribir no aborta la instalación: avisa (`install.tty_login_refresh_skipped`)
   y sigue. `--uninstall` lo retira. La prueba de humo (`tests/smoke/run-vm.sh`) acepta también la
   sesión en el terminal virtual 1, pero exige que sea de Sway. Los textos dicen «en la primera consola

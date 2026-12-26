@@ -575,7 +575,8 @@ manual desde Sway, usa `I3SOCK="$SWAYSOCK" quickshell -p shell/shell.qml`.
 En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
 arrancar Sway automáticamente al iniciar sesión en la primera consola
 (`tty1`). La pregunta se hace también con `--yes` si hay terminal. Intro, `s`,
-`sí`, `y` y `yes` aceptan; cualquier otra respuesta rechaza. El fin de entrada
+`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas, y sin espacios alrededor)
+aceptan; cualquier otra respuesta rechaza. El fin de entrada
 y la ejecución sin terminal no añaden el bloque.
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
@@ -594,17 +595,22 @@ que hay). El lanzador termina con estado 0 aunque falte `sway`, así que el
 bloque recoge el estado de `sway` por un canal aparte (el descriptor 4, que
 `sway` y sus procesos hijos no heredan, de modo que uno que sobreviva no
 retrase el cierre); la salida de `sway` y del lanzador va al terminal. Al salir
-de Sway, sea con estado 0, con error o por una señal, la sesión se cierra y
-vuelves al inicio de sesión de la consola. Si falta `sway` o el lanzador (estado
-127), el inicio de sesión sigue abierto y el perfil continúa. La opción usa la
+de Sway, sea con estado 0, con error o por una señal, la sesión se cierra (el
+shell se sustituye con `exec true`, así que también se cierra si tenía trabajos
+en segundo plano) y vuelves al inicio de sesión de la consola. Si falta `sway`
+o el lanzador (estado 127), el inicio de sesión sigue abierto y el perfil
+continúa. El estado del lanzador solo cuenta cuando `sway` no dio ninguno: un
+127 del propio lanzador no oculta cómo terminó `sway`. La opción usa la
 consola del sistema y prescinde de un gestor gráfico.
 
 Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
-gestor gráfico activo o con el fin de entrada como respuesta), un bloque
-escrito por una versión anterior se reemplaza por el actual, en su sitio, en
-cada perfil donde esté, también en un perfil con finales de línea CRLF; las
-líneas que lo siguen no cambian de orden. Si respondes que no (o desmarcas la
-opción en la ventana del instalador), esos bloques quedan como estaban. Un
+gestor gráfico activo, con una shell de entrada no soportada, con la ventana
+del instalador cuando no ofreció la opción o con el fin de entrada como
+respuesta), un bloque escrito por una versión anterior se reemplaza por el
+actual, en su sitio, en cada perfil donde esté, también en un perfil con
+finales de línea CRLF; las líneas que lo siguen no cambian de orden. Si
+respondes que no (o desmarcas la opción en la ventana del instalador), esos
+bloques quedan como estaban. Un
 perfil cuyo bloque está mal formado, que es de solo lectura o que no se puede
 escribir no detiene la instalación: se avisa y se sigue. `--uninstall` retira
 el bloque.
@@ -612,8 +618,11 @@ el bloque.
 Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
 (fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana
 gráfica no muestra la opción y, en la terminal, lo dice con un aviso que nombra
-tu shell y sigue sin tocar ningún perfil. En ese caso, añade tú el arranque de
-Sway al archivo de entrada de tu shell.
+tu shell y sigue sin añadir ningún bloque nuevo; como no se preguntó, un bloque
+de una instalación anterior sí se refresca donde esté. En ese caso, añade tú el
+arranque de Sway al archivo de entrada de tu shell. La ventana tampoco ofrece la
+opción con un gestor gráfico activo; ahí tampoco se pregunta, y los bloques
+antiguos se refrescan igual.
 
 ### Migrar desde `include /etc/sway/config`
 

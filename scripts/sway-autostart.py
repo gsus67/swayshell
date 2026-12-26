@@ -85,7 +85,10 @@ CREATED_PROFILE = b"# swayshell created this profile"
 # The launcher ends with status 0 even when sway is missing, so the console would close and open
 # again in a loop; sway's own status travels on fd 4 (closed for sway and its children, so a child
 # that outlives it cannot hold the substitution). The session ends in every case but 127: sway or
-# the launcher does not exist and the login stays open. The output of both goes to the terminal.
+# the launcher does not exist and the login stays open. The launcher's own status only stands in
+# when sway reported none, so a 127 of the launcher after sway fell does not hide how sway ended.
+# The shell is replaced (exec true), not left with exit: with a job in the background zsh's exit
+# only warns and the console would stay open. The output of both goes to the terminal.
 TTY_LOGIN = (
     b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
     b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
@@ -96,8 +99,8 @@ TTY_LOGIN = (
     b'         [ -z "${SSH_CONNECTION:-}" ]; then',
     b'        export XDG_CURRENT_DESKTOP=sway',
     b'        { swayshell_sway=$(kmscon-launch-gui sh -c \'sway 4>&-; echo "$?" >&4\' 4>&1 >&3 3>&-) ||',
-    b'          swayshell_sway=$?; } 3>&1',
-    b'        [ "$swayshell_sway" = 127 ] || exit',
+    b'          swayshell_sway=${swayshell_sway:-$?}; } 3>&1',
+    b'        [ "$swayshell_sway" = 127 ] || exec true',
     b'        unset swayshell_sway',
     b'    fi',
     b'fi',
