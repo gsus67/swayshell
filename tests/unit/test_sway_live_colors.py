@@ -114,5 +114,77 @@ class SwayLiveColorTests(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), b"# personal\n")
 
 
+class WindowRulesTests(unittest.TestCase):
+    """--window-rules at startup: no queries to Sway, and the user's file only changes when it must."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.log = self.root / "swaymsg.log"
+        self.config = self.root / "sway/config"
+        self.config.parent.mkdir()
+        self.config.write_bytes(BEGIN + b"\n" + END + b"\n")
+        fake = self.root / "bin/swaymsg"
+        fake.parent.mkdir()
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{self.log}'\nexit ${{FAKE_STATUS:-0}}\n")
+        fake.chmod(0o700)
+
+    def window_rules(self, *args, status=0):
+        env = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root),
+               "XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"),
+               "PATH": f"{self.root / 'bin'}:{os.environ.get('PATH', '')}", "FAKE_STATUS": str(status)}
+        return subprocess.run(  # noqa: S603 - fixed local test script and arguments
+            [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--window-rules", *args],
+            env=env, capture_output=True, text=True, timeout=60, check=False)
+
+    def test_startup_sends_the_rules_without_querying_sway(self):
+        result = self.window_rules()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text().splitlines()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].startswith("-q for_window "), calls)
+        self.assertNotIn("get_version", calls[0])
+        self.assertIn(b"border csd", self.config.read_bytes())
+
+    def test_a_file_that_already_has_the_rules_is_not_written_again(self):
+        self.assertEqual(self.window_rules().returncode, 0)
+        before = self.config.stat()
+        self.assertEqual(self.window_rules().returncode, 0)
+        after = self.config.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
+    def test_the_legacy_location_is_updated_too(self):
+        legacy = self.root / ".sway/config"
+        legacy.parent.mkdir()
+        legacy.write_bytes(BEGIN + b"\n" + END + b"\n")
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertIn(b"border csd", legacy.read_bytes())
+
+    def test_a_config_without_the_managed_block_is_left_alone(self):
+        self.config.write_bytes(b"# personal\n")
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertEqual(self.config.read_bytes(), b"# personal\n")
+
+    def test_an_error_without_a_path_does_not_name_none(self):
+        for args, status in (("--window-rules", 1), ("--colors-only", 0)):
+            with self.subTest(args=args):
+                if args == "--colors-only":
+                    self.config.unlink()
+                    self.config.mkdir()  # not a regular file: refused
+                result = subprocess.run(  # noqa: S603 - fixed local test script and arguments
+                    [sys.executable, str(ROOT / "scripts/sway-autostart.py"), args],
+                    env={"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root),
+                         "XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"),
+                         "PATH": f"{self.root / 'bin'}:{os.environ.get('PATH', '')}", "FAKE_STATUS": str(status)},
+                    capture_output=True, text=True, timeout=60, check=False)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.strip())
+                self.assertNotIn("None", result.stderr)
+
+    def test_an_error_with_a_path_still_names_it(self):
+        result = self.window_rules(str(self.root / "missing/dir/config"), status=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(self.root / "missing/dir/config"), result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

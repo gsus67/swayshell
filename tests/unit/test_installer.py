@@ -22,7 +22,7 @@ from tests.unit.profile_env import isolate_profile, isolated_environment
 
 sys.path.insert(0, str(ROOT / "lib"))
 HELPER = runpy.run_path(str(ROOT / "scripts/installer_ui.py"))
-from tests.unit.probe_process import popen_in_group, run_in_group
+from tests.unit.probe_process import popen_in_group, read_line, run_in_group
 
 CATALOG = {
     "lang": "es", "theme": "eleven", "ttyLogin": True,
@@ -108,6 +108,28 @@ class InstallerProtocolTests(unittest.TestCase):
         for expected in (0, 3):
             result = self.helper("wait", str(self.directory), str(os.getpid()), **timeout)
             self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_the_answer_timeout_only_accepts_finite_numbers_of_zero_or_more(self):
+        default = HELPER["ANSWER_TIMEOUT"]
+        for value, expected in (("0", 0), ("2.5", 2.5), ("nan", default), ("inf", default), ("-inf", default),
+                                ("-1", default), ("1e999", default), ("soon", default), ("", default)):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"SWAYSHELL_INSTALLER_TIMEOUT": value}):
+                self.assertEqual(HELPER["answer_timeout"](), expected)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SWAYSHELL_INSTALLER_TIMEOUT", None)
+            self.assertEqual(HELPER["answer_timeout"](), default)
+
+    def test_a_window_that_ignores_the_request_is_forced_to_end_without_an_exception(self):
+        code = "import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('ready', flush=True)\ntime.sleep(60)\n"
+        for name in ("stop_window", "close_window"):
+            with self.subTest(name=name), popen_in_group(
+                [sys.executable, "-c", code], stdout=subprocess.PIPE,
+            ) as window:
+                self.assertEqual(read_line(window.stdout, timeout=30), b"ready\n")
+                result = HELPER[name](window, 0.3)
+                self.assertIsNotNone(window.poll())
+                if name == "close_window":
+                    self.assertEqual(result, window.returncode)
 
     def test_wait_command_reports_answers_timeout_and_closed_window(self):
         HELPER["atomic_json"](self.directory / "catalog.json", CATALOG)
@@ -587,7 +609,9 @@ class InstallScriptWindowTests(unittest.TestCase):
         log = self.home / "swaymsg.log"
         return log.read_text().splitlines() if log.exists() else []
 
-    def test_window_rule_is_added_once_per_sway_session_and_again_after_the_reload(self):
+    def test_window_rule_is_sent_on_every_run_without_leaving_a_marker(self):
+        # Sway discards a for_window rule that repeats the criteria and command of one it has, and a
+        # reload drops it: the installer keeps no record of what it sent.
         self.sway_session()
         marker = self.runtime / "swayshell-installer-rule"
 
@@ -595,19 +619,17 @@ class InstallScriptWindowTests(unittest.TestCase):
             return [call for call in self.swaymsg_calls() if "swayshell-installer$" in call]
 
         self.window({"action": "cancel"})
-        for _ in range(2):
+        for count in (1, 2):
             self.assertEqual(self.install_in_terminal()[0], 1)
-        self.assertEqual(len(rules()), 1, self.swaymsg_calls())
-        self.assertEqual(marker.read_text().strip(), self.env["SWAYSOCK"])
-        # A complete install ends with a reload, which discards the rule: the marker goes with it.
+            self.assertEqual(len(rules()), count, self.swaymsg_calls())
+            self.assertFalse(marker.exists())
+        self.assertEqual(len(set(rules())), 1)
         self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})
         code, output = self.install_in_terminal()
         self.assertEqual(code, 0, output)
         self.assertIn("reload", self.swaymsg_calls())
+        self.assertEqual(len(rules()), 3, self.swaymsg_calls())
         self.assertFalse(marker.exists())
-        self.window({"action": "cancel"})
-        self.assertEqual(self.install_in_terminal()[0], 1)
-        self.assertEqual(len(rules()), 2, self.swaymsg_calls())
 
     def test_window_opens_in_the_language_of_lc_all_over_lang(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"

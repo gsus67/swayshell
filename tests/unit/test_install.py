@@ -460,22 +460,26 @@ class InstallTests(unittest.TestCase):
         )
         socket_path = self.home / "sway.sock"
         os.mknod(socket_path, stat.S_IFSOCK | 0o600)
-        self.env.update(SWAYSOCK=str(socket_path), WAYLAND_DISPLAY="wayland-test", SWAY_CONFIG=str(self.sway_config))
-        self.executable("swaymsg", 'if [ "$*" = "-r -t get_version" ]; then\n'
-                        'printf \'{"loaded_config_file_name":"%s"}\\n\' "$SWAY_CONFIG"\n'
-                        'else printf "%s\\n" "$*" >> "$HOME/swaymsg.log"; fi\n')
+        self.env.update(SWAYSOCK=str(socket_path), WAYLAND_DISPLAY="wayland-test")
+        # Every call is logged: a query to find the configuration file would show up as an extra line.
+        self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
         expected = [
             'for_window [app_id="^swayshell-about$"] floating enable',
             'for_window [app_id="^swayshell-maintenance(-[a-z-]+)?$"] floating enable',
             'for_window [app_id="^swayshell-(task-manager|system-information)$"] floating enable',
             'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-manager|system-information)$"] border csd',
         ]
+        versions = []
         for _ in range(2):
             result = self.cli("apply", "--if-missing")
             self.assertEqual(result.returncode, 0, result.stderr)
             rules = self.sway_config.read_text().splitlines()
             self.assertEqual(rules, ["# BEGIN swayshell (scripts/install.sh)", *expected,
                                      "# END swayshell (scripts/install.sh)"])
+            version = self.sway_config.stat()
+            versions.append((version.st_ino, version.st_mtime_ns))
+        # The second start finds the rules in place and does not write the user's file again.
+        self.assertEqual(versions[0], versions[1])
         self.assertEqual((self.home / "swaymsg.log").read_text().splitlines(), ["-q " + "; ".join(expected)] * 2)
 
     def test_files_sends_open_thispc_to_the_active_shell(self):
