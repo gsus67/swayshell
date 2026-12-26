@@ -251,13 +251,13 @@ def refreshed(root):
                     failures.append(str(error))
         try:
             yield state
-        except BaseException:
+        except BaseException:  # reraises - print the pending failures, then let the failure or stop go on.
             for failure in failures:
                 print(failure, file=sys.stderr)
             raise
         if failures:
             raise ConfigError(" ".join(failures))
-    except BaseException:
+    except BaseException:  # reraises - undo the changed units, then let the failure or stop go on.
         if state.changed:
             try:
                 revert(state)

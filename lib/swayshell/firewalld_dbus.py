@@ -315,7 +315,7 @@ class FirewalldClient:
             raise FirewalldDBusError("timeout") from error
         except (ValueError, SyntaxError, TypeError, KeyError, RecursionError) as error:
             raise FirewalldDBusError("failed") from error
-        except Exception as error:
+        except Exception as error:  # reraises - every failure becomes a FirewalldDBusError, none is swallowed.
             # GLib.Error is optional, so classify without importing it globally.
             if writing and cancellable is not None and cancellable.is_cancelled():
                 raise FirewalldDBusError("timeout") from error

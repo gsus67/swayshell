@@ -640,7 +640,7 @@ def _store_icon(directory, key, extension, data):
             os.fchmod(fd, 0o600)
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
-        except BaseException:
+        except BaseException:  # reraises - drop the half-written temp file, then let the failure or stop go on.
             Path(temp_name).unlink(missing_ok=True)
             raise
         target = resolved / f"{key}{extension}"

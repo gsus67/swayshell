@@ -116,7 +116,7 @@ def apply(keys, before, content):
         result = check_reload()
         if blocks(result):
             return result if restore(target, content, original, mode) else f"{result}_unrestored"
-    except BaseException:
+    except BaseException:  # reraises - restore the file, then let the failure or stop go on.
         # Stopped before the answer, as at logout: nothing unchecked stays behind.
         restore(target, content, original, mode)
         raise

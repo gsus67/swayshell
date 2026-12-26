@@ -2403,7 +2403,7 @@ class ProjectRulesTests(unittest.TestCase):
 
     def test_legacy_panel_effects_strings_only_in_sway_autostart(self):
         # NEGATIVE test: LEGACY_PANEL_EFFECTS exists to delete the old SwayFX lines from already
-        # installed configs (scripts/sway-autostart.py:443); it never emits them. Everywhere else
+        # installed configs (LEGACY_PANEL_EFFECTS in scripts/sway-autostart.py); it never emits them. Everywhere else
         # the same strings are findings.
         for sample in ('    b"exec_always --no-startup-id swaymsg -q \'layer_effects swayshell-panel-glass blur enable\'",',
                        '    b" && swaymsg -q \'blur_radius 8\'",'):

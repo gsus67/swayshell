@@ -2550,7 +2550,7 @@ def archive_module(directory, name):
             try:
                 result = subprocess.run(  # noqa: S603 - current interpreter and bundled CLI, no shell
                     module_command("apply"), check=False).returncode
-            except BaseException:
+            except BaseException:  # reraises - put the backup back, then let the failure or stop go on.
                 os.rename(name, name, src_dir_fd=backup_fd, dst_dir_fd=fd)
                 raise
             if result != 0:

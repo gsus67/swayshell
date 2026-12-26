@@ -35,7 +35,7 @@ import sys  # noqa: E402 - after the signal handlers, so a signal while loading 
 from pathlib import Path  # noqa: E402 - after the signal handlers, so a signal while loading is noted
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-from swayshell.i18n import t, using_language  # noqa: E402 - lib goes on sys.path first
+from swayshell.i18n import t, using_language  # noqa: E402 - after the signal handlers, and lib goes on sys.path first
 
 DNF_INSTALL = ("/usr/bin/dnf", "install")
 

@@ -583,7 +583,7 @@ def argv_add_service(backend, service, *, zone="", binaries):
         zone_arg = optional_zone_arg(zone)
         firewall_cmd = _require_binary(binaries, "firewall_cmd")
         return [pkexec, firewall_cmd] + zone_arg + [
-            "".join(("--add-service=", entry["firewalld"])),
+            "--add-service=" + entry["firewalld"],
         ]
     if backend == "ufw":
         ufw = _require_binary(binaries, "ufw")

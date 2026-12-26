@@ -206,7 +206,7 @@ class CliReportTests(unittest.TestCase):
         def refreshed(_root):
             try:
                 yield
-            except BaseException:
+            except BaseException:  # reraises - record the undo and send the signals, then let the failure go on.
                 # What the user or the service manager may send while the units are being put back.
                 for signum in (signal.SIGINT, signal.SIGTERM):
                     os.kill(os.getpid(), signum)
