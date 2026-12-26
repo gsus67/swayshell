@@ -53,7 +53,8 @@ def _resolve(config, modules, errors, theme, installed, lang):
                     if enabled and installed is not None and not installed(package)
                     and not any(installed(other) for other in INTERCHANGEABLE_PACKAGES.get(package, ()))]
         entry = {
-            "id": module_id, "name": name, "network": module["network"], "enabled": enabled,
+            "id": module_id, "name": name, "kind": module.get("kind", "module"), "network": module["network"],
+            "enabled": enabled,
             "status": "disabled", "reason": t("resolve.disabled") if authorized else t("cli.module_trust_required", id=module_id),
             "external": module.get("external", False), "trusted": authorized,
             "missing": missing, "optional": optional,

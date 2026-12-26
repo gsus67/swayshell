@@ -9,6 +9,27 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de
+  módulos) gana «Instalar módulos y controladores» (`shell/core/ModuleManagerWindow.qml`): se indica
+  una URL `https` o una carpeta local, la ventana lista lo que contiene (también en subcarpetas y en
+  `drivers/`), muestra origen, paquetes, capacidades declaradas y SHA-256, e instala sin autorizar; si el
+  contenido cambia desde la revisión, aborta. Para autorizar abre una terminal con
+  `swayshellctl module trust ID --sha256=HASH`, donde hay que teclear el ID: nunca se autoriza sin
+  una persona. Desde la ventana se activa, desactiva y quita. Se ejecuta como usuario, solo llama a `swayshellctl` con argumentos en lista (sin `pkexec`
+  ni `sudo`; si un módulo necesita un paso de sistema, avisa de consultar su README), muestra todo
+  texto de terceros como texto plano y no consulta nada al arrancar. En `swayshellctl`: nuevo
+  `module scan ORIGEN` (solo lectura, JSON, sin ejecutar código ni seguir enlaces fuera del árbol),
+  `module install --path/--sha256/--commit/--no-overwrite` y `module trust ID --sha256` (que solo
+  aborta si el contenido cambió). `--commit` aborta si el repositorio ya no está en el commit
+  que se mostró al revisar (el escaneo y la instalación clonan por separado) y `--no-overwrite`
+  se aplica dentro del bloqueo, sin reemplazar un módulo que aparezca después. Al instalar o actualizar
+  desde un repositorio se muestran el commit completo y el SHA-256 antes de preguntar. La regla 1 pasa a
+  tener este origen como excepción (e) y las instalaciones elegidas como (f). `module scan` copia cada
+  candidato a una carpeta privada (una a la vez, borrada antes de copiar la siguiente), toma de esa
+  copia datos y SHA-256, y rechaza rutas que no puede mostrar tal cual. El manifiesto admite la clave
+  opcional `kind` (`"module"` por defecto o `"driver"`), validada. `module update` conserva la
+  subcarpeta de origen. Textos es/en y pruebas unitarias en `tests/unit/test_module_cli.py`.
+
 - **El bootstrap instala desde archivos locales y el instalador deja una marca de instalación completa (#482).**
   `scripts/bootstrap.sh --from-file TARBALL --sums SHA256SUMS` instala un release cuyo tarball y lista de
   digests ya están en el sistema (los deja un medio de instalación como swayshell-iso): no descarga nada ni
@@ -52,7 +73,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   mantenimiento ejecuta `/usr/bin/sudo -- /usr/bin/python3 -I -c` con un programa fijo que, ya como
   root, comprueba el SHA-256 y es quien ejecuta `dnf5`; en el mantenimiento las demás operaciones
   con `dnf5` o `dnf` van directas con `/usr/bin/sudo --`, y la limpieza las eleva con `pkexec`. El
-  usuario aprobó dos frases nuevas: la regla 1(e) dice ahora «con `dnf5`, ejecutado como root por un
+  usuario aprobó dos frases nuevas: la regla 1(e) (hoy 1(f)) dice ahora «con `dnf5`, ejecutado como root por un
   programa fijo del repositorio lanzado con `sudo`», y la regla 3 dice «ni ejecutar el shell como
   root; solo se eleva un comando concreto tras una acción del usuario» (antes, «ni ejecutar como
   root»); `APPROVED_RULE_1` de `tests/unit/test_project_rules.py` se actualiza con la primera. Un

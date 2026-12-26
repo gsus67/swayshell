@@ -101,7 +101,7 @@ class PackageInstalledTest(unittest.TestCase):
                 self.assertTrue(lines[2].endswith(": " + optional), lines)
 
     def test_module_information_uses_the_names_of_this_distribution(self):
-        module = {"id": "probe", "name": "Probe", "network": False, "permissions": [], "widget": "Widget.qml",
+        module = {"id": "probe", "name": "Probe", "kind": "module", "network": False, "permissions": [], "widget": "Widget.qml",
                   "panel": "", "defaultSection": "right", "defaultEnabled": False, "settings": {},
                   "packages": {"required": ["python3-gobject-base"], "optional": ["NetworkManager", "bluez"]}}
         arch = self.cli_output(True, lambda cli: cli["module_info"](module, "probe"))

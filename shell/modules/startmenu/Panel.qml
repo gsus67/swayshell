@@ -439,6 +439,8 @@ FocusScope {
             ...applicationRows
         ],
         modules: [item("groups", "startmenu.groups", "groups", "Module groups", true),
+            item("module-manager", "startmenu.module_manager", "package",
+                "Install modules drivers Instalar módulos controladores gestionar manage"),
             ...(configuration.data?.modules ?? []).map(entry => ({
                 id: entry.id, label: Theme.plainText(entry.name ?? entry.id, Theme.menuTextLimit),
                 module: entry, glyph: Icons.moduleGlyph(entry.id),
@@ -1722,6 +1724,12 @@ FocusScope {
                 maintenance.run("remove-game", entry.id);
             else
                 maintenance.run(entry.removalAction ?? entry.id, "");
+        } else if (entry.id === "module-manager") {
+            const manager = services?.moduleManager;
+            if (manager) {
+                manager.openOn(screen);
+                close();
+            }
         } else if (entry.id === "exe-saves") {
             const controller = services?.exeSaves;
             if (controller) {

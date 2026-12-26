@@ -361,6 +361,11 @@ activar o desactivar el módulo al instante. También puedes encontrar módulos 
 el buscador. La línea inferior muestra el resultado del guardado y las
 conmutaciones se bloquean hasta verificar la configuración actualizada.
 
+La fila **Instalar módulos y controladores** abre una ventana para añadir
+módulos externos desde una URL `https` o una carpeta local, activarlos,
+desactivarlos y quitarlos; ver [Instalar desde la ventana
+gráfica](MODULOS-EXTERNOS.md#instalar-desde-la-ventana-gráfica).
+
 ## Archivos
 
 **Este equipo**, la segunda entrada de **Aplicaciones**, abre `computer:///` en
