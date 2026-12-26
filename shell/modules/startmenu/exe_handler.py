@@ -3,20 +3,26 @@
 import fcntl
 import hashlib
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from default_apps import XDG_MIME, config_candidates, config_file, existing_config, xdg, xdg_environment
+from default_apps import (
+    XDG_MIME,
+    config_candidates,
+    config_file,
+    existing_config,
+    xdg,
+    xdg_environment,
+)
 from exe_thumbnail import run_extractor, user_path
 from swayshell.config import configured_language  # default_apps adds lib/ to the path.
 from swayshell.i18n import t, using_language
-
 
 RUN_EXE = Path(__file__).resolve().with_name("run-exe.sh")
 DESKTOP_ID = "swayshell-run-exe.desktop"
@@ -108,7 +114,7 @@ def desktop_entry():
         'Type=Application\nName=Ejecutar con Proton\nName[en]=Run with Proton\n'
         f'Exec={open_command()} %f\nMimeType={";".join(MIME_TYPES)};\n'
         'Terminal=false\nNoDisplay=true\nIcon=application-x-executable\nCategories=Game;\n'
-    ).encode("utf-8")
+    ).encode()
 
 
 def managed_file(path, marker):

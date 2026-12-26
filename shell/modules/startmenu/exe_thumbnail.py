@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-from pathlib import Path
 import resource
 import shlex
 import stat
@@ -10,9 +9,9 @@ import struct
 import subprocess
 import sys
 import tempfile
-from urllib.parse import quote
 import zlib
-
+from pathlib import Path
+from urllib.parse import quote
 
 BWRAP = "/usr/bin/bwrap"
 WRESTOOL = "/usr/bin/wrestool"

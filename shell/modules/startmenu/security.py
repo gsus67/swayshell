@@ -2,12 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import pwd
 import re
 import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 try:
@@ -161,10 +161,10 @@ def run_client(args, *, stdin, stdout, stderr, timeout):
         except subprocess.TimeoutExpired:
             process.kill()
             raise
-        except Exception as error:  # noqa: BLE001 - any failure of the wait means the change may have been made: report Interrupted.
+        except Exception as error:  # reraises - any failure of the wait means the change may have been made: report Interrupted.
             process.kill()
             raise Interrupted(type(error).__name__ + ": " + str(error)) from error
-        except BaseException:
+        except BaseException:  # reraises - stop the client and let the interruption go on.
             process.kill()
             raise
     return subprocess.CompletedProcess(args, process.returncode)

@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 """Lectura y ajuste de pantallas y distribución de teclado mediante swaymsg.
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
@@ -46,11 +45,9 @@ Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnin
 la lista de claves de los avisos sobre algo que sí se ha hecho).
 """
 
-from contextlib import contextmanager
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
@@ -58,12 +55,18 @@ import subprocess
 import sys
 import time
 import unicodedata
+from contextlib import contextmanager
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
-from swayshell import outputs_config, sway_reload  # noqa: E402
-from swayshell.config import xdg_dir  # noqa: E402
-from swayshell.sway_config import (  # noqa: E402
-    ConfigBusy, config_lock, expand_config, file_version, write_file,
+from swayshell import outputs_config, sway_reload
+from swayshell.config import xdg_dir
+from swayshell.sway_config import (
+    ConfigBusy,
+    config_lock,
+    expand_config,
+    file_version,
+    write_file,
 )
 
 SWAYMSG = "/usr/bin/swaymsg"
@@ -103,8 +106,8 @@ INTERNAL_PATTERN = re.compile(r"(eDP|LVDS|DSI)-\d{1,3}", re.ASCII)
 DEVICE_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", re.ASCII)
 BUS_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
 PERCENT_PATTERN = re.compile(r"\d{1,3}", re.ASCII)
-DETECT_BUS = re.compile(r"^\s+I2C bus:\s+/dev/i2c-(\d{1,3})\s*$", re.M | re.ASCII)
-DETECT_CONNECTOR = re.compile(r"^\s+DRM[_ ]connector:\s+card\d+-([A-Za-z0-9._:-]{1,40})\s*$", re.M | re.ASCII)
+DETECT_BUS = re.compile(r"^\s+I2C bus:\s+/dev/i2c-(\d{1,3})\s*$", re.MULTILINE | re.ASCII)
+DETECT_CONNECTOR = re.compile(r"^\s+DRM[_ ]connector:\s+card\d+-([A-Za-z0-9._:-]{1,40})\s*$", re.MULTILINE | re.ASCII)
 # Lectura de `ddcutil getvcp 10` sin --brief:
 # «VCP code 0x10 (Brightness): current value = 30, max value = 100».
 BRIGHTNESS_VCP = re.compile(r"current value =\s*(\d{1,5}),\s*max value =\s*(\d{1,5})", re.ASCII)
@@ -1051,11 +1054,11 @@ def change_outputs(executor, entries, resized=None, unplaced=False, probing=Fals
             reflow(tracked, executor, before, resized, wanted)
         if unplaced:
             find_places(tracked, executor, before, entries, wanted)
-    except DisplayError as error:
+    except DisplayError:
         # Sin ningún comando enviado no hay nada que restaurar.
         if sent and not restore(executor, before, scales, custom, set(configure) | set(disable)):
             raise DisplayError(ERROR_RESTORE) from None
-        raise error
+        raise
     return True
 
 
@@ -1241,8 +1244,12 @@ def save_layout(executor):
     # Las variables de la configuración valen también en outputs.conf, que se incluye en ella.
     variables = {}
     own = (config.encode("utf-8", "replace"), before, after)
-    # La lista, y no un generador: cada parte define variables para las siguientes.
-    if any([outputs_config.sets_geometry(part, variables) for part in own]):
+    # Se recorren todas las partes, sin cortar en la primera: cada una define variables para las siguientes.
+    sets_geometry = False
+    for part in own:
+        if outputs_config.sets_geometry(part, variables):
+            sets_geometry = True
+    if sets_geometry:
         warnings.append(WARN_USER_OUTPUTS)
     return warnings
 
@@ -1601,7 +1608,7 @@ def default_tool(argv, timeout=TIMEOUT_SECONDS, unsupported_ok=False):
     """
     try:
         result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            argv, stdin=subprocess.DEVNULL, capture_output=True,
             timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -1712,7 +1719,7 @@ def parse_detect(text, valid=True):
     """
     buses = {}
     header = r"Display \d{1,3}\s*$" if valid else r"Invalid display\s*$"
-    for block in re.split(r"^(?=\S)", text if isinstance(text, str) else "", flags=re.M):
+    for block in re.split(r"^(?=\S)", text if isinstance(text, str) else "", flags=re.MULTILINE):
         if not re.match(header, block.split("\n", 1)[0]):
             continue
         bus, connector = DETECT_BUS.search(block), DETECT_CONNECTOR.search(block)

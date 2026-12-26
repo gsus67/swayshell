@@ -2,16 +2,15 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import sys
-
+from pathlib import Path
 
 LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
-from swayshell.firewall import (
+from swayshell.firewall import (  # noqa: E402 - lib goes on sys.path first
     BACKENDS,
     FIREWALLD_RULE_ACTIONS,
     FirewallError,
@@ -22,9 +21,8 @@ from swayshell.firewall import (
     read_activity,
     read_status,
 )
-from swayshell.firewalld_dbus import ERROR_MESSAGES
-from swayshell.i18n import LANGUAGES, t, using_language
-
+from swayshell.firewalld_dbus import ERROR_MESSAGES  # noqa: E402 - lib goes on sys.path first
+from swayshell.i18n import LANGUAGES, t, using_language  # noqa: E402 - lib goes on sys.path first
 
 # What the terminal helper may run, never a preview or a passive read:
 # action -> (fewest, most) arguments after the action, not counting the scope flag.
@@ -75,7 +73,7 @@ def _main(arguments, **options):
         return perform_action(arguments[0], arguments[1:], backend=backend, **options)
     except FirewallError as error:
         return {"ok": False, "messageKey": str(error)}
-    except Exception:
+    except Exception:  # noqa: BLE001 - whatever breaks becomes a message key, never a traceback in the terminal
         # A change that broke here may already have been made: it is not a plain failure.
         reading = not arguments or arguments[0] in ("status", "status-auth", "connections", "logs", "preview")
         return {"ok": False, "messageKey": "firewall.action_failed" if reading else "firewall.change_uncertain"}

@@ -1,3 +1,7 @@
+# El conjunto de reglas por defecto cambia entre versiones menores de ruff (la CI usa 0.17.7 en
+# `.github/workflows/security.yml`): `ruff check .` exige una versión compatible.
+required-version = ">=0.17.7,<0.18"
+
 [lint]
 # La CI solo ejecuta `ruff check --select S .`. E402 y E731 se activan aquí porque el código ya lleva
 # `noqa: E402` y `noqa: E731` (p. ej. `shell/core/sway_reload.py`, `scripts/bundle-icons.py` y

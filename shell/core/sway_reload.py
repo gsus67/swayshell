@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Validate the Sway configuration and reload it, for the installer and Settings.
 
 The installer passes the edited file as an optional argument: it is validated besides
@@ -9,13 +8,13 @@ goes to stdout as an i18n key, and each caller words it for what it did. The exi
 status is 1 when Sway was not reloaded.
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True  # the installer runs this from the installed tree
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402
-from swayshell.sway_reload import LOCK_TIMEOUT, blocks, reload_config  # noqa: E402
+from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402 - lib goes on sys.path first
+from swayshell.sway_reload import LOCK_TIMEOUT, blocks, reload_config  # noqa: E402 - lib goes on sys.path first
 
 
 def main(arguments):

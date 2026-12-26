@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Draw the CrystalShell wallpaper: a dusk gradient under translucent glass facets.
 
 Standard library only. The PNG holds IHDR, IDAT and IEND, so it carries no metadata.

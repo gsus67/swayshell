@@ -1,24 +1,29 @@
 """Discovery and schema-1 validation for bundled and user modules."""
 
-from contextlib import contextmanager
 import ctypes
 import hashlib
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import subprocess
 import tempfile
 import unicodedata
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import (
-    ConfigError, RETIRED_MODULES, SECTIONS, atomic_json, identifier, load_json, object_fields,
+    RETIRED_MODULES,
+    SECTIONS,
+    ConfigError,
+    atomic_json,
+    identifier,
+    load_json,
+    object_fields,
     sync_directory,
 )
 from .i18n import t
-
 
 QML_NAME = re.compile(r"[A-Z][A-Za-z0-9_]{0,63}\.qml")
 PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}")

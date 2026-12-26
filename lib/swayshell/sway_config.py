@@ -1,20 +1,19 @@
 """Storage shared by the installer and the Sway integration."""
 
-from contextlib import contextmanager
 import fcntl
 import glob
-from itertools import islice
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
-from tempfile import NamedTemporaryFile
 import time
+from contextlib import contextmanager
+from itertools import islice
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from swayshell.config import xdg_dir
 from swayshell.i18n import t
-
 
 BEGIN = b"# BEGIN swayshell (scripts/install.sh)"
 END = b"# END swayshell (scripts/install.sh)"

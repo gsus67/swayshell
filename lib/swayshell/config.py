@@ -1,23 +1,28 @@
 """Validation and private, atomic storage for swayshell JSON files."""
 
 import fcntl
-from copy import deepcopy
-from functools import cache
 import json
 import logging
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import sys
 import tempfile
+from copy import deepcopy
+from functools import cache
+from pathlib import Path
 
 from .i18n import (
-    DEFAULT_LANGUAGE, LANGUAGES, language_or_system, normalize_language, system_language, t, using_language,
+    DEFAULT_LANGUAGE,
+    LANGUAGES,
+    language_or_system,
+    normalize_language,
+    system_language,
+    t,
+    using_language,
 )
-
 
 SECTIONS = ("left", "center-left", "center", "center-right", "right")
 RETIRED_MODULES = {"about", "settings"}
@@ -583,9 +588,8 @@ def invalid_appearance(key, value, named_accents=None):
     elif key == "background.color":
         if not isinstance(value, str) or (value not in ("auto", "black") and not RGB_PATTERN.fullmatch(value)):
             return t("cli.expected_color")
-    elif key in ("font", "iconFont"):
-        if not isinstance(value, str) or not ICON_FONT_PATTERN.fullmatch(value):
-            return t("cli.expected_font")
+    elif key in ("font", "iconFont") and (not isinstance(value, str) or not ICON_FONT_PATTERN.fullmatch(value)):
+        return t("cli.expected_font")
     return None
 
 

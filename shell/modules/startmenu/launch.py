@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 
-
 STARTUP_TIMEOUT = 8
 SESSION_VARIABLES = ("WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP")
 
@@ -53,11 +52,11 @@ def main(path, window=False):
     if not os.path.isabs(path) or not path.endswith(".desktop"):
         return 1
     systemd_run = shutil.which("systemd-run")
-    options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   timeout=STARTUP_TIMEOUT + 1, check=False)
+    options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "timeout": STARTUP_TIMEOUT + 1,
+               "check": False}
     try:
         if systemd_run is not None:
-            result = subprocess.run(  # noqa: S603 - resolved executable and delimited desktop path, no shell
+            result = subprocess.run(  # noqa: S603, PLW1510 - resolved executable and delimited desktop path, no shell; check=False comes from options
                 launch_command(path, systemd_run, os.environ, window), stderr=subprocess.PIPE,
                 env={**os.environ, "LC_ALL": "C"}, **options,
             )
@@ -71,7 +70,7 @@ def main(path, window=False):
             ):
                 return result.returncode
         print("fallback", flush=True)
-        return subprocess.run(  # noqa: S603 - fixed executable and delimited desktop path, no shell
+        return subprocess.run(  # noqa: S603, PLW1510 - fixed executable and delimited desktop path, no shell; check=False comes from options
             launch_command(path, None, os.environ, window), stderr=subprocess.DEVNULL, **options,
         ).returncode
     except (OSError, subprocess.TimeoutExpired):

@@ -3,12 +3,12 @@
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 # In isolated mode (-I) the script folder is not on the path: add what is imported below.
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from apps import discover
 from swayshell.config import ConfigError, atomic_bytes, xdg_dir
 from swayshell.i18n import t, using_language
-
 
 XDG_MIME = "/usr/bin/xdg-mime"
 XDG_SETTINGS = "/usr/bin/xdg-settings"

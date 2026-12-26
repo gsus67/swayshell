@@ -315,7 +315,7 @@ class FirewalldClient:
             raise FirewalldDBusError("timeout") from error
         except (ValueError, SyntaxError, TypeError, KeyError, RecursionError) as error:
             raise FirewalldDBusError("failed") from error
-        except Exception as error:
+        except Exception as error:  # reraises - every failure becomes a FirewalldDBusError, none is swallowed.
             # GLib.Error is optional, so classify without importing it globally.
             if writing and cancellable is not None and cancellable.is_cancelled():
                 raise FirewalldDBusError("timeout") from error
@@ -357,7 +357,7 @@ class FirewalldClient:
     @staticmethod
     def _port_args(zone, port, protocol):
         # Lazy import avoids the firewall/client module cycle.
-        from .firewall import FirewallError, validate_firewalld_port_spec, validate_protocol, validate_zone
+        from .firewall import FirewallError, validate_firewalld_port_spec, validate_protocol, validate_zone  # noqa: I001 - one line: docs/DISENO-SELINUX-FIREWALL.md cites the lines below
         zone = validate_zone(zone)
         protocol = validate_protocol(protocol)
         if not isinstance(port, str):

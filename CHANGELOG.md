@@ -9,6 +9,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **`ruff check .` queda sin errores y sus manejadores amplios se justifican (#480).** Se quitan los
+  `noqa: PTH123` de `lib/swayshell/selinux_preflight.py` (esa regla no está activa, así que RUF100 los
+  marcaba como «no usados») y `ruff.toml` fija `required-version = ">=0.17.7,<0.18"`. La prueba de
+  `tests/unit/test_startmenu_security.py` imita a ruff (BLE001): no entra en `try` anidados, acepta
+  `raise <nombre capturado>` y no cuenta el `except:` sin tipo (E722); además exige que la etiqueta
+  del comentario (`# reraises` o `# logs`) sea la que corresponde al manejador. `CONTRIBUTING.md`
+  describe el conjunto de reglas exigido. Dos cambios de comportamiento menores: `candidate_file`
+  (`lib/swayshell/sway_reload.py`) ya no encadena el `OSError` de la creación del temporal como
+  `__context__` de un error del cuerpo del `with`, y `UnexpectedOutput`
+  (`lib/swayshell/audio_ports.py`) e `InvalidOpacityType` (`scripts/gtk-appearance.py`) son
+  subclases de `TypeError` y `ValueError` a la vez, de modo que quien captura cualquiera de las dos
+  sigue recibiéndolas.
+
 - **ShellCheck revisa también `run-exe.sh` y una prueba impide que un script de shell quede fuera (#481).**
   El trabajo `shellcheck` de la integración continua (`.github/workflows/security.yml`) no incluía
   `run-exe.sh`, así que ese script llegaba sin análisis. Ahora está en la lista, y

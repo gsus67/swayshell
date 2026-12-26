@@ -1,12 +1,11 @@
 """Classify bounded favicon pixels and SVG paints without image dependencies."""
 
-from itertools import islice
 import re
 import struct
+import zlib
+from itertools import islice
 from xml.etree import ElementTree
 from xml.parsers import expat
-import zlib
-
 
 MAX_EDGE = 512
 MAX_ICO_IMAGES = 32

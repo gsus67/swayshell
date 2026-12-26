@@ -1,16 +1,15 @@
 """Facts about the installed system: the package check and the Fastfetch report."""
 
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
 
 from swayshell.distro import is_arch
 from swayshell.i18n import t
-
 
 PALETTE = re.compile(r"#[0-9a-fA-F]{6}")
 # Module manifests name Fedora packages; these are the ones Arch names or splits differently.
@@ -70,7 +69,7 @@ def latest_update(distribution):
 def system_age():
     stamp = command_output(["/usr/bin/stat", "--format=%W", "/"])
     if stamp.isdecimal() and int(stamp):
-        days = (datetime.now(timezone.utc) - datetime.fromtimestamp(int(stamp), timezone.utc)).days
+        days = (datetime.now(UTC) - datetime.fromtimestamp(int(stamp), UTC)).days
         if days >= 0:
             return t("startmenu.info_days", days=days)
     return t("startmenu.info_unknown")

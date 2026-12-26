@@ -1,9 +1,11 @@
 """SDDM opt-in tests: temporary files and injected runners only."""
 
+import ast
 import io
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -326,6 +328,137 @@ class SecurityTests(unittest.TestCase):
             self.assertIn(error, json.loads((ROOT / f"i18n/{language}.json").read_text()))
 
 
+def is_logger_candidate(expr):
+    """Whether `expr` is what ruff takes for a logger: `logging`, `log`, or a name ending in `logger`.
+
+    Ruff also resolves the `logging` module through imports and reads its `logger-objects` setting; neither is
+    modelled here, only the name heuristic.
+    """
+    name = expr.id if isinstance(expr, ast.Name) else expr.attr if isinstance(expr, ast.Attribute) else ""
+    return name.lower() in {"logging", "log"} or name.lower().endswith("logger")
+
+
+def logs_traceback(call, caught):
+    """Whether `call` is `<logger>.exception(...)` or `<logger>.error(..., exc_info=<truthy>)`, which ruff accepts.
+
+    `exception` counts unless it passes a falsy constant `exc_info`; `error` counts only with a truthy `exc_info`:
+    a truthy constant such as `True`, the caught name or `sys.exc_info()`. Other levels do not count.
+    """
+    if not (isinstance(call.func, ast.Attribute) and is_logger_candidate(call.func.value)):
+        return False
+    exc_info = next((keyword.value for keyword in call.keywords if keyword.arg == "exc_info"), None)
+    if call.func.attr == "exception":
+        return not (isinstance(exc_info, ast.Constant) and not exc_info.value)
+    return call.func.attr == "error" and exc_info is not None and (
+        (isinstance(exc_info, ast.Constant) and bool(exc_info.value))
+        or (isinstance(exc_info, ast.Name) and exc_info.id == caught)
+        or (isinstance(exc_info, ast.Call) and ast.unparse(exc_info.func) == "sys.exc_info"))
+
+
+def ruff_exemptions(handler):
+    """Why ruff (BLE001) leaves the handler alone: {"reraises"} and/or {"logs"}; empty when it flags it.
+
+    Counts a bare `raise`, `raise <the caught name>` and `raise ... from <the caught name>` (ruff still flags
+    `raise Other()` without that cause), and a statement `logging.exception(...)` or
+    `logging.error(..., exc_info=True)` (see `logs_traceback`). Like ruff, it does not look into nested `try`
+    statements (`Try` and `TryStar`) or nested scopes: a `raise` or a log call there leaves the handler flagged,
+    so such a handler needs its `noqa`.
+    """
+
+    def is_caught(expr):
+        return handler.name is not None and isinstance(expr, ast.Name) and expr.id == handler.name
+
+    kinds = set()
+    pending = list(handler.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Raise) and (node.exc is None or is_caught(node.exc) or is_caught(node.cause)):
+            kinds.add("reraises")
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and logs_traceback(
+                node.value, handler.name):
+            kinds.add("logs")
+        if not isinstance(node, (ast.Try, ast.TryStar, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
+                                 ast.ClassDef)):
+            pending.extend(ast.iter_child_nodes(node))
+    return kinds
+
+
+def justification_problem(line, exemptions):
+    """What is wrong with the comment on an `except` line, or "" when it states the right reason.
+
+    A handler ruff exempts takes `# reraises - <reason>` or `# logs - <reason>`, the one that is true of it, and
+    no `noqa` (it would be unused, RUF100); a handler ruff flags takes `# noqa: BLE001 - <reason>`.
+    """
+    if not exemptions:
+        return "" if re.search(r"# noqa: BLE001 - \S", line) else "needs `# noqa: BLE001 - <reason>`"
+    if "noqa" in line:
+        return "has a noqa that ruff would report as unused"
+    label = re.search(r"# (reraises|logs) - \S", line)
+    if label is None:
+        return "needs `# reraises - <reason>` or `# logs - <reason>`"
+    if label.group(1) not in exemptions:
+        return f"says `{label.group(1)}` but the handler only {' and '.join(sorted(exemptions))}"
+    return ""
+
+
+class RuffExemptionModelTests(unittest.TestCase):
+    """The model of ruff's BLE001 exemption used by the handler test below, one handler per case."""
+
+    @staticmethod
+    def handler(body, name="error"):
+        source = f"try:\n    pass\nexcept Exception as {name}:\n" + "".join(
+            f"    {line}\n" for line in body.splitlines())
+        return next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ExceptHandler))
+
+    def test_exempt_handlers(self):
+        for body in ("raise", "raise error", "raise Other() from error", "logging.exception('x')",
+                     "log.exception('x')", "self.logger.exception('x')", "logging.exception('x', exc_info=True)",
+                     "logging.error('x', exc_info=True)", "logger.error('x', exc_info=error)",
+                     "logger.error('x', exc_info=sys.exc_info())", "if error:\n    logging.exception('x')"):
+            with self.subTest(body=body):
+                self.assertTrue(ruff_exemptions(self.handler(body)))
+
+    def test_flagged_handlers(self):
+        for body in ("pass", "raise Other()", "logging.error('x')", "logging.error('x', exc_info=False)",
+                     "logging.warning('x', exc_info=True)", "logging.exception('x', exc_info=False)",
+                     "print('x', exc_info=True)", "audit.exception('x')", "unrelated.error('x', exc_info=True)",
+                     "logger.error('x', exc_info=other)",
+                     "try:\n    logging.exception('x')\nexcept OSError:\n    pass",
+                     "def inner():\n    logging.exception('x')", "callback = lambda: logging.exception('x')"):
+            with self.subTest(body=body):
+                self.assertFalse(ruff_exemptions(self.handler(body)))
+
+    def test_exemption_kind(self):
+        for body, kinds in (("raise", {"reraises"}), ("raise Other() from error", {"reraises"}),
+                            ("logging.exception('x')", {"logs"}),
+                            ("logging.exception('x')\nraise", {"logs", "reraises"})):
+            with self.subTest(body=body):
+                self.assertEqual(kinds, ruff_exemptions(self.handler(body)))
+
+    def test_justification_must_name_the_exemption_that_applies(self):
+        reraising, logging_ = self.handler("raise"), self.handler("logging.exception('x')")
+        flagged, both = self.handler("pass"), self.handler("logging.exception('x')\nraise")
+        for handler, line in ((reraising, "except Exception as error:  # reraises - stop"),
+                              (logging_, "except Exception as error:  # logs - record it"),
+                              (both, "except Exception as error:  # logs - record it"),
+                              (both, "except Exception as error:  # reraises - stop"),
+                              (flagged, "except Exception as error:  # noqa: BLE001 - last resort")):
+            with self.subTest(line=line):
+                self.assertEqual("", justification_problem(line, ruff_exemptions(handler)))
+        # Negative cases: the label of the other exemption, a missing reason, an unused noqa.
+        for handler, line in ((reraising, "except Exception as error:  # logs - record it"),
+                              (logging_, "except Exception as error:  # reraises - stop"),
+                              (flagged, "except Exception as error:  # reraises - stop"),
+                              (flagged, "except Exception as error:  # logs - record it"),
+                              (reraising, "except Exception as error:  # noqa: BLE001 - stop"),
+                              (reraising, "except Exception as error:  # reraises"),
+                              (reraising, "except Exception as error:"),
+                              (flagged, "except Exception as error:  # noqa: BLE001"),
+                              (flagged, "except Exception as error:")):
+            with self.subTest(line=line):
+                self.assertNotEqual("", justification_problem(line, ruff_exemptions(handler)))
+
+
 class SecurityMainTests(unittest.TestCase):
     def run_main(self, argv, uid=1000):
         output, diagnostics = io.StringIO(), io.StringIO()
@@ -363,10 +496,24 @@ class SecurityMainTests(unittest.TestCase):
 
     def test_broad_exception_handlers_state_their_reason(self):
         source = (ROOT / "shell/modules/startmenu/security.py").read_text()
-        handlers = [line.strip() for line in source.splitlines() if "except Exception" in line]
+        lines = source.splitlines()
+
+        def is_broad(handler):
+            """Whether ruff reports it as BLE001: `Exception` or `BaseException`; a bare `except:` is E722."""
+            if handler.type is None:
+                return False
+            kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            return any(isinstance(kind, ast.Name) and kind.id in {"Exception", "BaseException"} for kind in kinds)
+
+        handlers = [node for node in ast.walk(ast.parse(source))
+                    if isinstance(node, ast.ExceptHandler) and is_broad(node)]
         self.assertTrue(handlers)
         for handler in handlers:
-            self.assertRegex(handler, r"# noqa: BLE001 - \S")
+            line = lines[handler.lineno - 1].strip()
+            with self.subTest(line=handler.lineno):
+                # Ruff does not flag a handler that re-raises or logs the traceback: a noqa there would be
+                # unused (RUF100), and its label has to name what the handler really does.
+                self.assertEqual("", justification_problem(line, ruff_exemptions(handler)))
 
     def test_change_exceptions_are_reported_as_json(self):
         undecodable = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
