@@ -188,6 +188,14 @@ Al tocar pruebas, deja además limpio `ruff check tests/unit`: `ruff.toml` activ
 más reglas que la CI (E402 y E731, para que RUF100 no marque sus `noqa`) y ordena
 las importaciones con la sección `[lint.isort]`.
 
+Conjunto de reglas de ruff que se exige: el de `ruff.toml` (`ruff check .`: las
+reglas por defecto de la versión fijada de ruff más `S`, `E402` y `E731` por
+`extend-select`; E402 no aplica a `tests/**`) y la pasada `ruff check --select S .`
+de la CI. No se activan más reglas. Los `noqa` de otras reglas (p. ej. `PTH123` o
+`BLE001`) no activan esa regla: aclaran por qué el código es seguro o intencionado,
+y no hay que quitarlos ni imponer esas reglas; solo se exigen los que una prueba
+comprueba.
+
 Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones.
 No publiques valores secretos si una herramienta los detecta. Un análisis de
 dependencias puede necesitar red; informa de fallos de consulta y de herramientas

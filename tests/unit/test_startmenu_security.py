@@ -367,11 +367,18 @@ class SecurityMainTests(unittest.TestCase):
         lines = source.splitlines()
 
         def raises(handler):
-            """Whether the handler raises, without looking into nested scopes."""
+            """Whether the handler re-raises, without looking into nested scopes.
+
+            Only a bare `raise` or a `raise ... from <the caught exception>` counts: ruff (BLE001) still flags
+            `raise Other()` without that cause, so such a handler needs its `noqa`.
+            """
             pending = list(handler.body)
             while pending:
                 node = pending.pop()
-                if isinstance(node, ast.Raise):
+                if isinstance(node, ast.Raise) and (
+                        node.exc is None
+                        or (handler.name is not None and isinstance(node.cause, ast.Name)
+                            and node.cause.id == handler.name)):
                     return True
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
                     pending.extend(ast.iter_child_nodes(node))
@@ -389,7 +396,7 @@ class SecurityMainTests(unittest.TestCase):
             line = lines[handler.lineno - 1].strip()
             with self.subTest(line=handler.lineno):
                 if raises(handler):
-                    # Ruff does not flag a handler that raises: a noqa there would be unused (RUF100).
+                    # Ruff does not flag a handler that re-raises: a noqa there would be unused (RUF100).
                     self.assertRegex(line, r"# reraises - \S")
                     self.assertNotIn("noqa", line)
                 else:

@@ -102,7 +102,7 @@ def check_mode(binaries, run):
 
 def read_text(path):
     """The text of a file, bounded; an unreadable or oversized file raises OSError."""
-    with open(path, "rb") as handle:
+    with open(path, "rb") as handle:  # noqa: PTH123 - read only, bounded below
         data = handle.read(FILE_LIMIT + 1)
     if len(data) > FILE_LIMIT:
         raise OSError("file too large")
@@ -312,7 +312,7 @@ def _unescape(field):
 
 def read_mounts():
     """The text of /proc/self/mounts, bounded; an unreadable or oversized file raises OSError."""
-    with open(MOUNTS_PATH, "rb") as handle:
+    with open(MOUNTS_PATH, "rb") as handle:  # noqa: PTH123 - read only, bounded below
         data = handle.read(MOUNTS_LIMIT + 1)
     if len(data) > MOUNTS_LIMIT:
         raise OSError("mounts too large")

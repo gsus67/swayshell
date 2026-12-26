@@ -346,7 +346,7 @@ def validate_palette(palette):
 
 
 class InvalidOpacityType(TypeError, ValueError):
-    """An opacity of a type that is none: still a ValueError for the callers that catch it."""
+    """An opacity of none of the accepted types (a bool, or not str/int/float): still a ValueError for the callers that catch it."""
 
 
 def normalize_opacity(value):
