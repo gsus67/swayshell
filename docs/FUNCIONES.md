@@ -144,6 +144,15 @@ carpeta y compruébala con `swayshellctl module validate saludo`. Puedes
 publicarla en Git e instalarla desde la URL HTTPS del repositorio.
 Consulta [la guía para crear e instalar un módulo](MODULOS.md#crear-e-instalar-un-módulo).
 
+También puedes hacerlo con ratón: en el menú de inicio, página de módulos,
+«Instalar módulos y controladores» abre una ventana donde indicas una URL
+`https` o una carpeta local, eliges entre los módulos y controladores que
+contiene (`swayshellctl module scan`), revisas origen, paquetes, capacidades
+declaradas y SHA-256, y confirmas la confianza ligada a ese SHA-256. Desde la
+misma ventana activas, desactivas o quitas los instalados. No usa permisos de
+administrador. Detalles en
+[Instalar desde la ventana gráfica](MODULOS-EXTERNOS.md#instalar-desde-la-ventana-gráfica).
+
 ## Documentación
 
 - [Instalación, actualización, recuperación y desinstalación](INSTALACION.md)

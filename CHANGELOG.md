@@ -9,6 +9,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de
+  módulos) gana «Instalar módulos y controladores» (`shell/core/ModuleManagerWindow.qml`): se indica
+  una URL `https` o una carpeta local, la ventana lista lo que contiene (también en subcarpetas y en
+  `drivers/`), muestra origen, paquetes, capacidades declaradas y SHA-256, y pide una confirmación de
+  confianza ligada a ese SHA-256; si el contenido cambia, aborta. Desde ella se activa, desactiva y
+  quita. Se ejecuta como usuario, solo llama a `swayshellctl` con argumentos en lista (sin `pkexec`
+  ni `sudo`; si un módulo necesita un paso de sistema, avisa de consultar su README), muestra todo
+  texto de terceros como texto plano y no consulta nada al arrancar. En `swayshellctl`: nuevo
+  `module scan ORIGEN` (solo lectura, JSON, sin ejecutar código ni seguir enlaces fuera del árbol),
+  `module install --path/--sha256/--trust` y `module trust ID --sha256`. El manifiesto admite la clave
+  opcional `kind` (`"module"` por defecto o `"driver"`), validada. `module update` conserva la
+  subcarpeta de origen. Textos es/en y pruebas unitarias en `tests/unit/test_module_cli.py`.
+
 - **`ruff check .` queda sin errores y sus manejadores amplios se justifican (#480).** Se quitan los
   `noqa: PTH123` de `lib/swayshell/selinux_preflight.py` (esa regla no está activa, así que RUF100 los
   marcaba como «no usados») y `ruff.toml` fija `required-version = ">=0.17.7,<0.18"`. La prueba de

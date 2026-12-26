@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unicodedata
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from .config import (
@@ -30,12 +30,16 @@ PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}")
 SETTING_TYPES = {"bool": bool, "int": int, "string": str}
 MANIFEST_FIELDS = {
     "schema", "id", "name", "nameKey", "widget", "panel", "packages", "network",
-    "defaultEnabled", "defaultSection", "settings", "permissions",
+    "defaultEnabled", "defaultSection", "settings", "permissions", "kind",
 }
+MODULE_KINDS = ("module", "driver")
 MODULE_MAX_FILES = 500
 MODULE_MAX_DIRECTORIES = 500
 MODULE_MAX_MIB = 5
 MODULE_MAX_DEPTH = 8
+SCAN_MAX_DEPTH = 4
+SCAN_MAX_DIRECTORIES = 2000
+SCAN_MAX_MODULES = 50
 MODULE_SOURCE_FILE = ".source.json"
 MODULE_GIT_PROTOCOLS = ("https",)
 GIT_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -88,6 +92,9 @@ def validate_manifest(data, directory, *, check_directory_name=True):
     name_key = data.get("nameKey")
     if "nameKey" in data and name_key != f"module.{module_id}.name":
         raise ConfigError(t("manifest.name_key", id=module_id))
+    kind = data.get("kind", "module")
+    if not isinstance(kind, str) or kind not in MODULE_KINDS:
+        raise ConfigError(t("manifest.kind"))
     network = data.get("network", False)
     enabled = data.get("defaultEnabled")
     if type(network) is not bool or type(enabled) is not bool:
@@ -120,16 +127,16 @@ def validate_manifest(data, directory, *, check_directory_name=True):
     for key, rule in settings.items():
         identifier(key)
         object_fields(rule, {"type", "default", "min", "max"}, key)
-        kind = rule.get("type")
-        if not isinstance(kind, str) or kind not in SETTING_TYPES or "default" not in rule:
+        setting_type = rule.get("type")
+        if not isinstance(setting_type, str) or setting_type not in SETTING_TYPES or "default" not in rule:
             raise ConfigError(t("manifest.setting_definition", key=key))
         for bound in ("min", "max"):
-            if bound in rule and (kind != "int" or type(rule[bound]) is not int):
+            if bound in rule and (setting_type != "int" or type(rule[bound]) is not int):
                 raise ConfigError(t("manifest.setting_bound", key=key))
         setting_value(key, rule, rule["default"])
 
     return {
-        "id": module_id, "name": plain_text(name, 80),
+        "id": module_id, "name": plain_text(name, 80), "kind": kind,
         **({"nameKey": name_key} if name_key is not None else {}),
         "widget": _qml(directory.absolute(), data.get("widget")),
         "panel": _qml(directory.absolute(), data["panel"]) if "panel" in data else "",
@@ -412,11 +419,98 @@ def read_module_source(directory):
     if not stat.S_ISREG(info.st_mode) or info.st_size > 32 * 1024:
         raise ConfigError(error)
     source = load_json(path)
-    if (not isinstance(source, dict) or source.keys() != {"url", "commit"}
+    if (not isinstance(source, dict) or source.keys() not in ({"url", "commit"}, {"url", "commit", "path"})
             or not isinstance(source["url"], str) or not isinstance(source["commit"], str)
             or not GIT_COMMIT.fullmatch(source["commit"])):
         raise ConfigError(error)
+    if "path" in source:
+        try:
+            clean_subpath(source["path"])
+        except ConfigError as exc:
+            raise ConfigError(error) from exc
     return source
+
+
+def clean_subpath(value):
+    """Return the relative POSIX path of a module folder inside a source, or raise."""
+    error = t("cli.module_path_invalid")
+    if (not isinstance(value, str) or not value or len(value) > 512 or value != plain_text(value, 512)
+            or "\\" in value):
+        raise ConfigError(error)
+    parts = PurePosixPath(value).parts
+    if value.startswith("/") or not parts or any(part in {".", ".."} or part.startswith(".") for part in parts):
+        raise ConfigError(error)
+    return PurePosixPath(*parts).as_posix()
+
+
+def module_subdirectory(root, relative):
+    """Return the module folder `relative` inside root, without crossing a link on the way."""
+    if relative in (None, "", "."):
+        return root
+    directory = root
+    for part in PurePosixPath(clean_subpath(relative)).parts:
+        directory = directory / part
+        if directory.is_symlink() or not directory.is_dir():
+            raise ConfigError(t("cli.module_path_invalid"))
+    if not directory.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
+        raise ConfigError(t("cli.module_outside_dir"))
+    return directory
+
+
+def scan_modules(root, *, bundled_root=None):
+    """List the module folders under root without running or following anything.
+
+    Each folder with a regular module.json counts as one module (its own subfolders are not searched).
+    Links are never followed and folders whose name starts with a dot are skipped. A folder that does
+    not validate is listed with its error, so one broken module does not hide the others.
+    """
+    if root.is_symlink():
+        raise ConfigError(t("cli.module_source_symlink"))
+    if not root.is_dir():
+        raise ConfigError(t("cli.module_source_missing"))
+    root = root.resolve(strict=True)
+    found = []
+    queue = [(root, 0)]
+    visited = 0
+    truncated = False
+    while queue:
+        directory, depth = queue.pop(0)
+        visited += 1
+        if visited > SCAN_MAX_DIRECTORIES:
+            truncated = True
+            break
+        if os.path.lexists(directory / "module.json"):
+            if len(found) >= SCAN_MAX_MODULES:
+                truncated = True
+                break
+            found.append(directory)
+            continue
+        if depth >= SCAN_MAX_DEPTH:
+            continue
+        try:
+            with os.scandir(directory) as entries:
+                children = sorted(entry.name for entry in entries
+                                  if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False))
+        except OSError:
+            continue
+        queue.extend((directory / name, depth + 1) for name in children)
+    modules = []
+    for directory in found:
+        relative = directory.relative_to(root).as_posix()
+        entry = {"path": plain_text(relative, 240)}
+        try:
+            source_root, module = validate_module_source(directory, bundled_root=bundled_root)
+            fingerprint = module_fingerprint(source_root)
+        except (ConfigError, OSError) as exc:
+            entry["error"] = plain_text(str(exc), 240)
+        else:
+            entry.update(
+                id=module["id"], name=module["name"], kind=module["kind"], network=module["network"],
+                packages={key: module["packages"].get(key, []) for key in ("required", "optional")},
+                permissions=module["permissions"], sha256=fingerprint["sha256"],
+            )
+        modules.append(entry)
+    return {"modules": modules, "truncated": truncated}
 
 
 def validate_module_source(source, *, bundled_root=None):
@@ -459,8 +553,12 @@ def _exchange_module_directories(staging, target):
         os.close(directory)
 
 
-def install_module_tree(source_root, modules_dir, module_id, *, overwrite=False, origin=None, snapshot=False):
-    """Copy a validated module directory into modules_dir/<id> atomically."""
+def install_module_tree(source_root, modules_dir, module_id, *, overwrite=False, origin=None, snapshot=False,
+                        expected_sha256=None):
+    """Copy a validated module directory into modules_dir/<id> atomically.
+
+    With expected_sha256 the copy is compared with the reviewed hash before it is published.
+    """
     if not snapshot:
         identifier(module_id)
     elif not re.fullmatch(r"[0-9a-f]{64}", module_id):
@@ -485,6 +583,8 @@ def install_module_tree(source_root, modules_dir, module_id, *, overwrite=False,
         module = validate_manifest(load_json(staging / "module.json"), staging, check_directory_name=False)
         if not snapshot and module["id"] != module_id:
             raise ConfigError(t("cli.module_id_changed", old=module_id, new=module["id"]))
+        if expected_sha256 is not None and module_fingerprint(staging)["sha256"] != expected_sha256:
+            raise ConfigError(t("cli.module_sha_mismatch"))
         if origin is not None:
             atomic_json(staging / MODULE_SOURCE_FILE, origin)
         if target.is_symlink():

@@ -23,10 +23,13 @@ GLOBALS = CLI["main"].__globals__
 from swayshell.config import ConfigError, load_json
 from swayshell.i18n import using_language
 from swayshell.manifest import (
+    SCAN_MAX_MODULES,
     authorize_module,
+    clean_subpath,
     discover,
     install_module_tree,
     module_fingerprint,
+    module_subdirectory,
     validate_module_source,
 )
 
@@ -835,6 +838,255 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("module", "remove", "taskbar", answer="")[0], 0)
         self.assertFalse((self.modules_dir / "taskbar").exists())
         self.assertNotIn("taskbar", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def scan(self, source):
+        code, stdout = self.run_cli("module", "scan", str(source), isatty=False)
+        self.assertEqual(code, 0)
+        return json.loads(stdout)
+
+    def install_reviewed(self, source, sha256, *extra, path=None, isatty=False):
+        """What the graphical window runs: confirmed hash, no terminal, no questions."""
+        args = ["module", "install", "--yes", "--trust", f"--sha256={sha256}", *extra]
+        if path is not None:
+            args.append(f"--path={path}")
+        return self.run_cli(*args, "--", str(source), isatty=isatty,
+                            input_side_effect=AssertionError("asked"))
+
+    def test_kind_defaults_to_module_accepts_driver_and_rejects_anything_else(self):
+        bundled = ROOT / "shell/modules"
+        for index, (declared, expected) in enumerate(((None, "module"), ("module", "module"), ("driver", "driver"))):
+            with self.subTest(kind=declared):
+                manifest = self.base_manifest() if declared is None else self.base_manifest(kind=declared)
+                source = make_module(self.root / f"kind-{index}", manifest)
+                self.assertEqual(validate_module_source(source, bundled_root=bundled)[1]["kind"], expected)
+        for index, declared in enumerate(("plugin", "Driver", "", 3, None, ["driver"])):
+            with self.subTest(invalid=declared):
+                source = make_module(self.root / f"bad-kind-{index}", self.base_manifest(kind=declared))
+                with self.assertRaises(ConfigError):
+                    validate_module_source(source, bundled_root=bundled)
+
+    def test_kind_is_not_overwritten_by_the_type_of_a_setting(self):
+        bundled = ROOT / "shell/modules"
+        settings = {"limit": {"type": "int", "default": 1, "min": 0}, "flag": {"type": "bool", "default": False}}
+        for declared in ("module", "driver"):
+            with self.subTest(kind=declared):
+                source = make_module(self.root / f"typed-{declared}",
+                                     self.base_manifest(kind=declared, settings=settings))
+                self.assertEqual(validate_module_source(source, bundled_root=bundled)[1]["kind"], declared)
+
+    def test_report_and_module_block_tell_a_driver_from_a_module(self):
+        source = make_module(self.root / "drv", self.base_manifest(id="drv", kind="driver"))
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        (self.config_dir / "config.json").write_text(json.dumps({"lang": "en"}), encoding="utf-8")
+        with using_language("en"):
+            code, stdout = self.run_cli("module", "install", str(source), answer="")
+            self.assertEqual(code, 0)
+            self.assertIn("Kind: Driver", stdout)
+            code, stdout = self.run_cli("list", "--json")
+        self.assertEqual(code, 0)
+        # `list --json` prints the report as a list of entries, one per module, each with its id.
+        entries = json.loads([line for line in stdout.splitlines() if line.startswith("[")][-1])
+        report = {entry["id"]: entry for entry in entries}
+        self.assertEqual(report["drv"]["kind"], "driver")
+        others = [entry for name, entry in report.items() if name != "drv" and "kind" in entry]
+        self.assertTrue(others)
+        self.assertEqual({entry["kind"] for entry in others}, {"module"})
+
+    def test_scan_lists_modules_and_drivers_without_running_or_following_anything(self):
+        source = self.root / "repository"
+        make_module(source / "alpha", self.base_manifest(id="alpha", name="Alpha"))
+        make_module(source / "drivers/beta", self.base_manifest(
+            id="beta", kind="driver", network=True, permissions=["network"],
+            packages={"required": ["pkg-a"], "optional": ["pkg-b"]}))
+        make_module(source / "drivers/broken", "{not json")
+        make_module(source / ".hidden/gamma", self.base_manifest(id="gamma"))
+        # A module found does not hide what is inside it, and a link is never followed.
+        make_module(source / "alpha/nested", self.base_manifest(id="nested"))
+        outside = make_module(self.root / "outside", self.base_manifest(id="outside"))
+        (source / "linked").symlink_to(outside, target_is_directory=True)
+        (source / "alpha/Run.py").write_text("raise SystemExit('executed')\n", encoding="utf-8")
+
+        result = self.scan(source)
+        self.assertEqual([entry["path"] for entry in result["modules"]], ["alpha", "drivers/beta", "drivers/broken"])
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["commit"], "")
+        alpha, beta, broken = result["modules"]
+        self.assertEqual((alpha["id"], alpha["kind"], alpha["network"]), ("alpha", "module", False))
+        self.assertEqual((beta["id"], beta["kind"], beta["network"]), ("beta", "driver", True))
+        self.assertEqual(beta["packages"], {"required": ["pkg-a"], "optional": ["pkg-b"]})
+        self.assertEqual(beta["permissions"], ["network"])
+        self.assertEqual(alpha["sha256"], module_fingerprint(source / "alpha")["sha256"])
+        self.assertIn("error", broken)
+        self.assertNotIn("id", broken)
+        self.assertFalse(self.modules_dir.exists())
+
+    def test_scan_stops_at_its_limits_and_rejects_bad_roots(self):
+        deep = self.root / "deep"
+        make_module(deep / "a/b/c/d", self.base_manifest(id="found"))
+        make_module(deep / "p/q/r/s/t", self.base_manifest(id="toodeep"))
+        make_module(deep / "x/y/z/w/v", self.base_manifest(id="beyond"))
+        self.assertEqual([entry["path"] for entry in self.scan(deep)["modules"]], ["a/b/c/d"])
+
+        crowded = self.root / "crowded"
+        for number in range(SCAN_MAX_MODULES + 1):
+            make_module(crowded / f"m{number:03d}", self.base_manifest(id=f"m{number:03d}"))
+        result = self.scan(crowded)
+        self.assertEqual(len(result["modules"]), SCAN_MAX_MODULES)
+        self.assertTrue(result["truncated"])
+
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "scan", str(self.root / "missing"))
+        (self.root / "link").symlink_to(crowded, target_is_directory=True)
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "scan", str(self.root / "link"))
+
+    def test_subfolder_paths_cannot_leave_the_source_or_cross_a_link(self):
+        for good in ("a", "a/b", "drivers/beta-1"):
+            with self.subTest(good=good):
+                self.assertEqual(clean_subpath(good), good)
+        for bad in ("", ".", "..", "../a", "a/../b", "/a", ".hidden/a", "a/.hidden", "a\\b", "a\nb", 5, None, "x" * 600):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                clean_subpath(bad)
+        source = self.root / "source"
+        make_module(source / "real", self.base_manifest(id="real"))
+        (source / "link").symlink_to(source / "real", target_is_directory=True)
+        self.assertEqual(module_subdirectory(source, "real"), source / "real")
+        self.assertEqual(module_subdirectory(source, None), source)
+        with self.assertRaises(ConfigError):
+            module_subdirectory(source, "link")
+        with self.assertRaises(ConfigError):
+            module_subdirectory(source, "missing")
+        for bad in ("../source/real", "/etc", ".git/x", "link"):
+            with self.subTest(install=bad), self.assertRaises(ConfigError):
+                self.run_cli("module", "install", "--yes", f"--path={bad}", "--", str(source))
+        self.assertFalse(self.modules_dir.exists())
+
+    def test_reviewed_install_authorizes_exactly_the_hash_the_window_showed(self):
+        source = self.root / "repository"
+        make_module(source / "drivers/beta", self.base_manifest(id="beta", kind="driver"))
+        entry = self.scan(source)["modules"][0]
+        code, stdout = self.install_reviewed(source, entry["sha256"], path=entry["path"])
+        self.assertEqual(code, 0)
+        self.assertIn(entry["sha256"], stdout)
+        installed = self.modules_dir / "beta"
+        self.assertEqual(module_fingerprint(installed)["sha256"], entry["sha256"])
+        modules, errors = discover(self.modules_dir, trust_dir=self.state_dir / "module-trust")
+        self.assertFalse(errors)
+        self.assertTrue(modules["beta"]["trusted"])
+        self.assertEqual(modules["beta"]["kind"], "driver")
+        # Installing from a subfolder of a local folder does not write origin metadata.
+        self.assertFalse((installed / ".source.json").exists())
+
+        enabled = make_module(source / "other", self.base_manifest(id="other"))
+        code, _ = self.install_reviewed(source, module_fingerprint(enabled)["sha256"], "--enable", path="other")
+        self.assertEqual(code, 0)
+        self.assertIn("other", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_changed_content_aborts_install_and_authorization(self):
+        source = make_module(self.root / "source", self.base_manifest())
+        reviewed = module_fingerprint(source)["sha256"]
+        (source / "Widget.qml").write_text("import QtQuick\nimport qs.core\nBarModule { text: 'swapped' }\n",
+                                           encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            self.install_reviewed(source, reviewed)
+        with self.assertRaises(ConfigError):
+            self.install_reviewed(source, "0" * 64)
+        self.assertFalse((self.modules_dir / "demo").exists())
+        self.assertFalse((self.state_dir / "module-trust/demo.json").exists())
+
+        # An installed module that changed after the review is not authorized either.
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(source))[0], 0)
+        shown = module_fingerprint(self.modules_dir / "demo")["sha256"]
+        (self.modules_dir / "demo/Widget.qml").write_text("changed after the review", encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "trust", f"--sha256={shown}", "--", "demo", isatty=False)
+        self.assertFalse((self.state_dir / "module-trust/demo.json").exists())
+
+    def test_trust_with_a_reviewed_hash_needs_no_terminal_and_the_flag_needs_a_hash(self):
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        shown = module_fingerprint(self.modules_dir / "demo")["sha256"]
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "trust", "--sha256=" + "f" * 64, "--", "demo", isatty=False)
+        code, _ = self.run_cli("module", "trust", f"--sha256={shown}", "--", "demo", isatty=False,
+                               input_side_effect=AssertionError("asked"))
+        self.assertEqual(code, 0)
+        modules, _ = discover(self.modules_dir, trust_dir=self.state_dir / "module-trust")
+        self.assertTrue(modules["demo"]["trusted"])
+        for arguments in (("module", "install", "--trust", "--", str(self.root)),
+                          ("module", "install", "--sha256=nothex", "--", str(self.root)),
+                          ("module", "trust", "--sha256=" + "A" * 64, "--", "demo")):
+            with self.subTest(arguments=arguments), self.assertRaises(SystemExit), \
+                    patch("sys.stderr", StringIO()):
+                self.run_cli(*arguments)
+
+    def test_git_module_from_a_subfolder_is_updated_from_that_subfolder(self):
+        repo = make_module(self.root / "repository", self.base_manifest(id="decoy"))
+        make_module(repo / "drivers/beta", self.base_manifest(id="beta", kind="driver"))
+        self.git(repo, "init", "--quiet")
+        first = self.git_revision(repo)
+        url = repo.as_uri()
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                patch("tempfile.tempdir", self.root):
+            result = self.run_cli("module", "scan", url, isatty=False)
+            listed = json.loads(result[1])
+            self.assertEqual(listed["commit"], first)
+            self.assertEqual(listed["source"], url)
+            self.assertEqual([entry["path"] for entry in listed["modules"]], ["."])
+            beta = make_module(repo / "drivers/beta", self.base_manifest(id="beta", kind="driver"))
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--path=drivers/beta", "--", url)[0], 0)
+            installed = self.modules_dir / "beta"
+            self.assertEqual(load_json(installed / ".source.json"),
+                             {"url": url, "commit": first, "path": "drivers/beta"})
+            self.assertFalse((self.modules_dir / "decoy").exists())
+
+            (beta / "Widget.qml").write_text("import qs.core\nBarModule { text: 'v2' }\n", encoding="utf-8")
+            second = self.git_revision(repo, first)
+            self.assertEqual(self.run_cli("module", "update", "beta", "--yes", isatty=False)[0], 0)
+            self.assertIn("v2", (installed / "Widget.qml").read_text(encoding="utf-8"))
+            self.assertEqual(load_json(installed / ".source.json"),
+                             {"url": url, "commit": second, "path": "drivers/beta"})
+            self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+
+    def test_module_manager_window_runs_only_swayshellctl_as_the_user_and_shows_third_party_text_as_text(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        code = re.sub(r"//[^\n]*", "", window)
+        for forbidden in ("sudo", "pkexec", "bash", "\"sh\"", "-c\"", "Timer", "callLater", "Component.onCompleted",
+                          "textFormat: Text.RichText", "Text.StyledText", "Text.AutoText", "running: true"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, code)
+        # The only Text type is the plain one; a second one would need its own PlainText.
+        self.assertEqual(len(re.findall(r"\bText\s*\{", code)), 1)
+        self.assertIn("component StatusText: Text {\n        color: Theme.muted\n        textFormat: Text.PlainText", code)
+        self.assertEqual(code.count("Quickshell.shellPath("), 1)
+        self.assertIn('Quickshell.shellPath("../bin/swayshellctl"), ...args]', code)
+        self.assertIn('"/usr/bin/systemd-run", "--user"', code)
+        # The confirmed hash travels to swayshellctl, which compares it before installing or authorizing.
+        self.assertIn('"module", "install", "--yes", "--trust", "--sha256=" + chosen.sha256', code)
+        self.assertIn('"module", "trust", "--sha256=" + chosen.sha256, "--", chosen.id', code)
+        self.assertIn('run("install", [...args, "--", foundSource])', code)
+        # Nothing of a module or repository reaches the screen without plainText.
+        shown = set(re.findall(r"window\.plain\(modelData\.(\w+)", code))
+        self.assertLessEqual({"name", "path", "id", "error"}, shown)
+        for field in ("name", "path"):
+            bare = re.findall(rf"(?<!plain\()modelData\.{field}\b", code)
+            self.assertEqual(bare, [], field)
+        keys = set(re.findall(r'I18n\.t\("(modules_manager\.[a-z_]+)"', code))
+        keys |= set(re.findall(r'"(modules_manager\.[a-z_]+)"', code))
+        self.assertTrue(keys)
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertFalse(keys - catalog.keys(), (language, sorted(keys - catalog.keys())))
+            for name in ("modules_manager.kind_module", "modules_manager.kind_driver", "startmenu.module_manager"):
+                self.assertIn(name, catalog)
+        self.assertIn("ModuleManagerWindow 1.0 ModuleManagerWindow.qml",
+                      (ROOT / "shell/core/qmldir").read_text(encoding="utf-8"))
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        self.assertIn("moduleManager: moduleManagerWindow", shell)
+        self.assertIn("ModuleManagerWindow { id: moduleManagerWindow }", shell)
+        menu = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('item("module-manager", "startmenu.module_manager", "package",', menu)
+        self.assertIn('services?.moduleManager', menu)
 
     def test_module_cli_i18n_keys_are_symmetric_and_license_exists(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
