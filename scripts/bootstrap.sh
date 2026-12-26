@@ -300,27 +300,90 @@ update_main() {
     source_git merge --ff-only --no-overwrite-ignore FETCH_HEAD
 }
 
+# Downloads the release tarball and its digest list into $work, then checks the published signature
+# (if any). It uses main's variables: base, archive, work, allow_unsigned and require_signature.
+fetch_release() {
+    download "$base/$archive" "$work/$archive"
+    download "$base/SHA256SUMS" "$work/SHA256SUMS"
+    # A failed transfer is distinct from an absent signature: query the status explicitly.
+    local signature status verifier verified=false published=false
+    for signature in minisig asc; do
+        status=$(curl --disable --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --tlsv1.2 --output "$work/SHA256SUMS.$signature" --write-out '%{http_code}' \
+            "$base/SHA256SUMS.$signature") || exit 1
+        case $status in
+            404) continue ;;
+            200) ;;
+            *) fail 'No se pudo comprobar la firma.' 'Could not check the signature.' ;;
+        esac
+        published=true
+        verifier=gpg
+        [[ $signature != minisig ]] || verifier=minisign
+        if ! type -P "$verifier" >/dev/null; then
+            if $allow_unsigned && ! $require_signature; then continue; fi
+            fail "Firma publicada: falta $verifier. Instálalo o usa --allow-unsigned explícitamente." \
+                "Published signature: $verifier is missing. Install it or explicitly use --allow-unsigned."
+        fi
+        if [[ $signature == minisig ]]; then
+            [[ -n ${SWAYSHELL_MINISIGN_KEY:-} ]] ||
+                fail 'Configura una clave pública de confianza.' 'Configure a trusted public key.'
+            minisign -Vm "$work/SHA256SUMS" -x "$work/SHA256SUMS.minisig" -P "$SWAYSHELL_MINISIGN_KEY"
+        else
+            [[ ${SWAYSHELL_GPG_KEYRING:-} == /* && -f $SWAYSHELL_GPG_KEYRING ]] ||
+                fail 'Configura un llavero público de confianza.' 'Configure a trusted public keyring.'
+            gpg --batch --no-options --no-auto-key-retrieve --no-default-keyring --keyring "$SWAYSHELL_GPG_KEYRING" \
+                --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS"
+        fi
+        verified=true
+    done
+    if $require_signature && ! $verified; then
+        fail 'Se exige una firma verificable; no hay ninguna disponible.' \
+            'A verifiable signature is required; none is available.'
+    fi
+    if ! $verified; then
+        if $published; then
+            say $'Firma omitida con --allow-unsigned.\n' $'Signature skipped with --allow-unsigned.\n' >&2
+        fi
+        say $'SHA256SUMS del mismo origen solo detecta corrupción; no autentica el release.\n' \
+            $'SHA256SUMS from the same origin only detects corruption; it does not authenticate the release.\n' >&2
+    fi
+}
+
 main() {
     local yes=false dry_run=false source git_bin argument updating=false channel
     local release=${SWAYSHELL_RELEASE:-} base archive digest extra name actual
-    local allow_unsigned=false require_signature=false
-    # release_only names what was asked for that only the release flow honors.
-    local -a installer_args=() release_only=()
-    [[ -z $release ]] || release_only+=(SWAYSHELL_RELEASE)
+    local allow_unsigned=false require_signature=false local_files=false from_file='' sums_file='' status
+    # release_only names what was asked for that only the release flow honors (a published release or a
+    # local file); remote_only, what only a download honors, so a local file refuses it.
+    local -a installer_args=() release_only=() remote_only=()
+    [[ -z $release ]] || { release_only+=(SWAYSHELL_RELEASE); remote_only+=(SWAYSHELL_RELEASE); }
     while (( $# )); do
         argument=$1
         shift
         case $argument in
             --yes) yes=true; installer_args+=(--yes) ;;
             --dry-run) dry_run=true; installer_args+=(--dry-run) ;;
-            --allow-unsigned) allow_unsigned=true; release_only+=("$argument") ;;
-            --require-signature) require_signature=true; release_only+=("$argument") ;;
+            --allow-unsigned) allow_unsigned=true; release_only+=("$argument"); remote_only+=("$argument") ;;
+            --require-signature) require_signature=true; release_only+=("$argument"); remote_only+=("$argument") ;;
             --release) (( $# )) || fail 'Falta la etiqueta.' 'Missing release tag.'
-                release=$1; release_only+=("$argument"); shift ;;
-            *) fail 'Uso: bootstrap.sh [--release ETIQUETA] [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' \
-                'Usage: bootstrap.sh [--release TAG] [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' ;;
+                release=$1; release_only+=("$argument"); remote_only+=("$argument"); shift ;;
+            --from-file) (( $# )) || fail 'Falta la ruta del tarball.' 'Missing tarball path.'
+                from_file=$1; local_files=true; release_only+=("$argument"); shift ;;
+            --sums) (( $# )) || fail 'Falta la ruta de SHA256SUMS.' 'Missing SHA256SUMS path.'
+                sums_file=$1; local_files=true; release_only+=("$argument"); shift ;;
+            *) fail 'Uso: bootstrap.sh [--release ETIQUETA | --from-file TARBALL --sums SHA256SUMS] [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' \
+                'Usage: bootstrap.sh [--release TAG | --from-file TARBALL --sums SHA256SUMS] [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' ;;
         esac
     done
+    # A local file and its digest list go together, and nothing is downloaded or signature-checked for them.
+    if $local_files; then
+        [[ -n $from_file && -n $sums_file ]] || fail 'Usa --from-file y --sums juntos, cada uno con una ruta.' \
+            'Use --from-file and --sums together, each with a path.'
+        if (( ${#remote_only[@]} )); then
+            fail "Con --from-file no se descarga nada ni se comprueban firmas; no se admite: ${remote_only[*]}." \
+                "With --from-file nothing is downloaded and no signature is checked; not supported: ${remote_only[*]}."
+        fi
+    fi
     while [[ ${HOME:-} == */ ]]; do HOME=${HOME%/}; done
     [[ -n ${HOME:-} && $HOME == /* ]] || fail 'HOME debe ser una ruta absoluta distinta de /.' 'HOME must be an absolute path other than /.'
     [[ -d $HOME ]] || fail 'HOME debe existir y ser un directorio.' 'HOME must exist and be a directory.'
@@ -370,64 +433,48 @@ main() {
         run_installer
         return
     fi
+    if $local_files; then
+        [[ -f $from_file && ! -L $from_file && -f $sums_file && ! -L $sums_file ]] ||
+            fail 'El tarball y SHA256SUMS deben ser archivos regulares, no enlaces.' \
+                'The tarball and SHA256SUMS must be regular files, not links.'
+        archive=${from_file##*/}
+        [[ $archive =~ ^swayshell-[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar\.gz$ ]] ||
+            fail 'El tarball debe llamarse swayshell-ETIQUETA.tar.gz.' \
+                'The tarball must be named swayshell-TAG.tar.gz.'
+    fi
     if $dry_run; then
-        say "Se verificaría un release etiquetado y se prepararía $source desde $origin." \
-            "A tagged release would be verified and prepared at $source from $origin."
+        if $local_files; then
+            say "Se verificaría $archive contra $sums_file y se prepararía $source, sin descargar nada." \
+                "$archive would be verified against $sums_file and prepared at $source, without downloading anything."
+        else
+            say "Se verificaría un release etiquetado y se prepararía $source desde $origin." \
+                "A tagged release would be verified and prepared at $source from $origin."
+        fi
         printf '\n'
         return
     fi
-    [[ $release =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $release != main && $release != HEAD &&
-        $release != latest ]] || fail 'Indica una etiqueta con --release.' 'Specify a tag with --release.'
+    if ! $local_files; then
+        [[ $release =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $release != main && $release != HEAD &&
+            $release != latest ]] || fail 'Indica una etiqueta con --release.' 'Specify a tag with --release.'
+    fi
     type -P python3 >/dev/null || fail 'Falta python3. Instálalo antes de continuar.' \
         'python3 is missing. Install it before continuing.'
-    base=${origin%.git}/releases/download/$release
-    archive=swayshell-$release.tar.gz
+    if ! $local_files; then
+        base=${origin%.git}/releases/download/$release
+        archive=swayshell-$release.tar.gz
+    fi
     mkdir -p -- "${source%/*}"
     work=$(mktemp -d -- "${source%/*}/.swayshell-release.XXXXXXXX")
     trap 'rm -rf -- "$work"' EXIT
-    download "$base/$archive" "$work/$archive"
-    download "$base/SHA256SUMS" "$work/SHA256SUMS"
-    # A failed transfer is distinct from an absent signature: query the status explicitly.
-    local signature status verifier verified=false published=false
-    for signature in minisig asc; do
-        status=$(curl --disable --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --tlsv1.2 --output "$work/SHA256SUMS.$signature" --write-out '%{http_code}' \
-            "$base/SHA256SUMS.$signature") || exit 1
-        case $status in
-            404) continue ;;
-            200) ;;
-            *) fail 'No se pudo comprobar la firma.' 'Could not check the signature.' ;;
-        esac
-        published=true
-        verifier=gpg
-        [[ $signature != minisig ]] || verifier=minisign
-        if ! type -P "$verifier" >/dev/null; then
-            if $allow_unsigned && ! $require_signature; then continue; fi
-            fail "Firma publicada: falta $verifier. Instálalo o usa --allow-unsigned explícitamente." \
-                "Published signature: $verifier is missing. Install it or explicitly use --allow-unsigned."
-        fi
-        if [[ $signature == minisig ]]; then
-            [[ -n ${SWAYSHELL_MINISIGN_KEY:-} ]] ||
-                fail 'Configura una clave pública de confianza.' 'Configure a trusted public key.'
-            minisign -Vm "$work/SHA256SUMS" -x "$work/SHA256SUMS.minisig" -P "$SWAYSHELL_MINISIGN_KEY"
-        else
-            [[ ${SWAYSHELL_GPG_KEYRING:-} == /* && -f $SWAYSHELL_GPG_KEYRING ]] ||
-                fail 'Configura un llavero público de confianza.' 'Configure a trusted public keyring.'
-            gpg --batch --no-options --no-auto-key-retrieve --no-default-keyring --keyring "$SWAYSHELL_GPG_KEYRING" \
-                --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS"
-        fi
-        verified=true
-    done
-    if $require_signature && ! $verified; then
-        fail 'Se exige una firma verificable; no hay ninguna disponible.' \
-            'A verifiable signature is required; none is available.'
-    fi
-    if ! $verified; then
-        if $published; then
-            say $'Firma omitida con --allow-unsigned.\n' $'Signature skipped with --allow-unsigned.\n' >&2
-        fi
-        say $'SHA256SUMS del mismo origen solo detecta corrupción; no autentica el release.\n' \
-            $'SHA256SUMS from the same origin only detects corruption; it does not authenticate the release.\n' >&2
+    if $local_files; then
+        # Work on private copies: what is checked below is exactly what is extracted, even if the
+        # originals change in between. Nothing is downloaded and no signature is looked up.
+        cp -- "$from_file" "$work/$archive"
+        cp -- "$sums_file" "$work/SHA256SUMS"
+        say $'SHA256SUMS del mismo medio solo detecta corrupción; no autentica el release.\n' \
+            $'SHA256SUMS from the same medium only detects corruption; it does not authenticate the release.\n' >&2
+    else
+        fetch_release
     fi
     digest=
     while read -r actual name extra || [[ -n $actual$name$extra ]]; do
