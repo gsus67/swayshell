@@ -580,6 +580,8 @@
   "manifest.setting_type": "{label}: tipo de ajuste incorrecto",
   "manifest.settings_object": "settings: se esperaba un objeto",
   "install.cli_path": "Aviso: añade {path} a PATH para usar swayshellctl por su nombre.",
+  "install.complete_mark_failed": "Aviso: no se pudo escribir la marca de instalación completada ({path}). La instalación sí terminó, pero el primer inicio de sesión de la ISO volverá a ofrecerla.",
+  "install.complete_mark_remove_failed": "Aviso: no se pudo borrar la marca de instalación completada ({path}). Bórrala a mano: mientras exista, el primer inicio de sesión de la ISO no volverá a ofrecer la instalación.",
   "install.ui_continue": "Continúa en la ventana del instalador. Si la cierras, la instalación sigue aquí en modo texto.",
   "install.ui_cancelled": "Instalación cancelada.",
   "install.ui_apply_failed": "No se pudo aplicar una de las opciones elegidas. Puedes cambiarla después en Ajustes.",

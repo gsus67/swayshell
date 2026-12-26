@@ -25,6 +25,14 @@ from tests.unit.test_install_ownership import OLD_BAR_UNITS
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
+
+def mark_function_source():
+    """The complete_mark_path function of scripts/install.sh, to run it on its own."""
+    lines = (ROOT / "scripts/install.sh").read_text(encoding="utf-8").splitlines(keepends=True)
+    first = lines.index("complete_mark_path() {\n")
+    last = lines.index("}\n", first)
+    return "".join(lines[first:last + 1])
+
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
 BASE_SYSTEM = {
@@ -55,6 +63,8 @@ class InstallTests(unittest.TestCase):
         self.home = Path(temporary.name)
         self.config_home = self.home / "config"
         self.state_home = self.home / "state"
+        # Where install.sh writes the mark of a finished installation: fixed, whatever XDG_STATE_HOME says.
+        self.mark = self.home / ".local/state/swayshell/instalacion-completa"
         self.env = {
             **isolated_environment(self.home),
             "XDG_CONFIG_HOME": str(self.config_home),
@@ -647,6 +657,76 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.said("install.tty_login_unsupported", result.stderr, login_shell="fish"),
                          result.stderr)
+
+    def test_only_a_finished_install_leaves_the_completed_mark_the_iso_first_login_reads(self):
+        mark = self.mark
+        self.assertEqual(self.install("--dry-run").returncode, 0)
+        self.assertFalse(mark.exists())
+        result = self.install("--yes", "--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(mark.is_file())
+        mark.unlink()
+        # An installation that stops halfway (the user manager fails before anything is changed) leaves none.
+        self.executable("systemctl", "exit 1\n")
+        failed = self.install("--yes", "--no-reload")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(mark.exists())
+
+    def test_a_mark_that_cannot_be_written_is_reported_without_failing_a_finished_install(self):
+        self.mark.mkdir(parents=True)
+        result = self.install("--yes", "--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.said("install.complete_mark_failed", result.stderr, path=str(self.mark)), result.stderr)
+
+    def test_uninstall_takes_back_the_completed_mark_but_a_dry_run_does_not(self):
+        mark = self.mark
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        self.assertTrue(mark.is_file())
+        dry = self.install("--uninstall", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(mark.is_file())
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(mark.exists())
+        self.assertFalse(self.said("install.complete_mark_remove_failed", result.stderr, path=str(mark)), result.stderr)
+        # Without a mark there is nothing to say, and installing again writes it again.
+        again = self.install("--uninstall")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertFalse(self.said("install.complete_mark_remove_failed", again.stderr, path=str(mark)), again.stderr)
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        self.assertTrue(mark.is_file())
+
+    def test_uninstall_keeps_the_completed_mark_of_another_copy_of_the_app(self):
+        mark = self.mark
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        app = self.config_dir / "app"
+        app.unlink()
+        app.symlink_to(self.home / "gone-checkout")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(mark.is_file())
+
+    def test_a_completed_mark_that_cannot_be_deleted_is_reported_without_failing_the_uninstall(self):
+        mark = self.mark
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        mark.unlink()
+        mark.mkdir()
+        (mark / "keep").write_text("x", encoding="utf-8")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.said("install.complete_mark_remove_failed", result.stderr, path=str(mark)), result.stderr)
+        self.assertTrue((mark / "keep").is_file())
+
+    def test_the_mark_path_ignores_xdg_state_home_like_the_iso_first_login_prompt(self):
+        # The prompt (config/iso/swayshell-primer-inicio.sh) runs from /etc/profile.d, before the user's own
+        # startup files can export XDG_STATE_HOME, so both use the same fixed path.
+        for state in ("/", "relative", "", "/var/state"):
+            with self.subTest(state=state):
+                result = run_in_group(
+                    ["/bin/sh", "-c", mark_function_source() + "\ncomplete_mark_path"],
+                    env={"HOME": "/home/u", "XDG_STATE_HOME": state}, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "/home/u/.local/state/swayshell/instalacion-completa\n")
 
     def test_install_retires_an_edited_legacy_unit_of_an_old_git_checkout_with_a_copy(self):
         self.unit_dir.mkdir(parents=True)

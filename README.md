@@ -22,10 +22,10 @@ instalador pide la contraseña de `sudo` en la terminal, abre una ventana donde
 eliges idioma, tema, módulos y paquetes opcionales, y muestra el avance. Al
 terminar, cierra la sesión y entra con Sway.
 
-Para instalar una versión publicada con SHA-256 y firmas, sigue la
-[instalación verificada (firmas)](docs/INSTALACION.md#instalación-verificada-firmas).
-Para otras opciones (`--dry-run`, desinstalar, recuperar) consulta la
-[guía de instalación](docs/INSTALACION.md).
+Versión con firmas: [verificada](docs/INSTALACION.md#instalación-verificada-firmas).
+Si prefieres una ISO, swayshell no publica ninguna: la creas tú en tu equipo con
+la oficial de Fedora, para tu uso propio (no la redistribuyas): [Instalar desde la
+ISO](docs/INSTALACION.md#instalar-desde-la-iso). Más: [guía](docs/INSTALACION.md).
 
 ## Primeros pasos
 

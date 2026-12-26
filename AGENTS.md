@@ -40,6 +40,11 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
    Añadir una herramienta o cambiar su método o su URL exige la aprobación del
    usuario.
+
+   (f) La ISO oficial de instalación de Fedora puede usarse como base de una ISO de
+   swayshell creada por el usuario en su propio equipo, a partir de un archivo que
+   el usuario descarga, tras comprobar la firma de Fedora y su suma SHA-256; el
+   proyecto ni la descarga ni publica ninguna ISO.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
@@ -161,6 +166,13 @@ partida en varias líneas, escrita con escapes de cadena, con uno de esos finale
 antes de la extensión, cuya extensión o esquema salgan de una variable, con otro
 esquema o codificada dos veces, ni una URL sin extensión de archivo o con una
 extensión no citada seguida de más ruta.
+
+Como el proyecto no descarga ninguna ISO, cualquier URL que nombre un archivo
+`.iso` (en cualquier parte de la URL, con o sin codificación `%XX` o variables)
+en los archivos que revisa la prueba de la regla 1 (los de la raíz y los de los
+directorios que recorre, salvo `AGENTS.md` y `CHANGELOG.md`; no `tests/`) es un
+hallazgo, sin excepciones. Un esquema disfrazado con corchetes o barras
+invertidas (`https:[/][/]`, `https:\/\/`) se lee como la URL que es.
 Además,
 en el código Python de `bin/`, `lib/`, `scripts/` y `shell/`, lo que nombra como
 orden un programa de esta lista cerrada: descarga (`curl`, `wget`, `wget2`,
@@ -240,7 +252,7 @@ Casos de las listas blancas que no se detectan (ejemplos, no exhaustivos):
   `which("evil")` tras `from shutil import *`.
 - una tabla nueva de módulo ligada sin `=` ni `:=`, que no se exige en
   `PROGRAM_HOLDERS`: `for T in ({"a": "npm"},):`.
-- una URL escrita con escapes de cadena: `"https:\/\/evil.example/i.sh"`,
+- una URL con la extensión escrita con escapes de cadena:
   `"https://evil.example/i.\x73h"`, `"https://evil.example/i\u002esh"`.
 - una ruta precedida sin separación por una letra, un número, `_`, `.`, `~` o `-`,
   como la pegada a su opción: `"-x/usr/bin/evil"`.

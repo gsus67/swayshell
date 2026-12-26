@@ -168,6 +168,37 @@ class CiPolicyTest(unittest.TestCase):
         self.assertIn('sha256sum "$archive" > SHA256SUMS', text)
         self.assertIn('"$work/$archive" "$work/SHA256SUMS"', text)
 
+    def release_steps(self):
+        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        body = jobs(text)["release"]
+        parts = re.split(r"^      - ", body.split("    steps:\n", 1)[1], flags=re.MULTILINE)
+        return text, [part for part in parts if part.strip()]
+
+    def test_release_publishes_only_the_tarball_and_one_sha256sums(self):
+        text, steps = self.release_steps()
+        self.assertEqual(len(re.findall(r'sha256sum "\$archive" > SHA256SUMS', text)), 1)
+        self.assertEqual(text.count("gh release create"), 1)
+        self.assertEqual(len([s for s in steps if "gh release create" in s]), 1)
+
+    def test_release_has_nothing_to_do_with_an_iso(self):
+        # The project neither downloads nor publishes an ISO (AGENTS.md rule 1, item f): each user builds it.
+        text, _ = self.release_steps()
+        for forbidden in (".iso", "build-iso", "test-iso-boot", "ISO_FULL_INSTALL_TESTED", "docker", "podman",
+                          "qemu", "upload-artifact", "fedoraproject", "vars.", "curl", "wget", "workflow_dispatch"):
+            self.assertNotIn(forbidden, text.lower() if forbidden.islower() else text, forbidden)
+        self.assertNotRegex(text, r"(?i)\biso\b")
+        for name in ("scripts/test-iso-boot.sh", "tests/unit/test_iso_boot.py", "config/iso/base.env"):
+            self.assertFalse((ROOT / name).exists(), name)
+
+    def test_release_only_the_last_step_has_the_token(self):
+        _, steps = self.release_steps()
+        for step in steps[:-1]:
+            self.assertNotIn("GH_TOKEN", step)
+            self.assertNotIn("github.token", step)
+            self.assertNotIn("secrets.", step)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", steps[-1])
+        self.assertIn("gh release create", steps[-1])
+
     def test_release_fails_when_tag_differs_from_version(self):
         text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         self.assertIn("< VERSION", text)

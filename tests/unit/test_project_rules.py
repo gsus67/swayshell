@@ -860,6 +860,11 @@ descargado (con `npm`, que descarga él mismo, se muestra el comando completo).
 Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
 Añadir una herramienta o cambiar su método o su URL exige la aprobación del
 usuario.
+
+(f) La ISO oficial de instalación de Fedora puede usarse como base de una ISO de
+swayshell creada por el usuario en su propio equipo, a partir de un archivo que
+el usuario descarga, tras comprobar la firma de Fedora y su suma SHA-256; el
+proyecto ni la descarga ni publica ninguna ISO.
 """
 # The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
 APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}
@@ -1025,12 +1030,11 @@ WHITELIST_LIMITS = (
      ('a new module table bound without `=` or `:=`, which PROGRAM_HOLDERS is not required to list: '
       '`for T in ({"a": "npm"},):`.'),
      ('for T in ({"a": "npm"},):\n    subprocess.run([T["a"], u])',)),
-    ((r'una URL escrita con escapes de cadena: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
+    ((r'una URL con la extensión escrita con escapes de cadena: `"https://evil.example/i.\x73h"`, '
       r'`"https://evil.example/i\u002esh"`.'),
-     (r'a URL written with string escapes: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
+     (r'a URL with its extension written with string escapes: `"https://evil.example/i.\x73h"`, '
       r'`"https://evil.example/i\u002esh"`.'),
-     (r'u = "https:\/\/evil.example/i.sh"', r'u = "https://evil.example/i.\x73h"',
-      r'u = "https://evil.example/i\u002esh"')),
+     (r'u = "https://evil.example/i.\x73h"', r'u = "https://evil.example/i\u002esh"')),
     (('una ruta precedida sin separación por una letra, un número, `_`, `.`, `~` o `-`, como la pegada a su '
       'opción: `"-x/usr/bin/evil"`.'),
      ('a path right after a letter, a digit, `_`, `.`, `~` or `-`, such as one stuck to its option: '
@@ -1043,6 +1047,17 @@ WHITELIST_LIMITS = (
      ('argv = ["/opt/evil", u]\nsubprocess.run(argv)',)),
 )
 URL_START = re.compile(r"(?:https?|ftps?)://", re.IGNORECASE)
+# Ways to write the `:` and the `/` of a scheme so that `://` never appears: a character class (`[/]`, as in a
+# regular expression, which also hides `https:[/][/]host`) and a backslash before the slash (`\/`, as JSON or a
+# JavaScript string does). The detectors read the line with them turned back into the plain character.
+DISGUISED_URL_CHARACTER = re.compile(r"\[([:/])\]|\\(?=/)")
+
+
+def undisguised(line):
+    """The line with `[/]`, `[:]` and `\\/` written as the plain `/` and `:` they stand for."""
+    return DISGUISED_URL_CHARACTER.sub(lambda match: match.group(1) or "", line)
+
+
 URL_DELIMITERS = "\"'`<>}"  # besides whitespace and an unpaired `)`; an unpaired `}` closes what holds the URL
 INSTALLER_NAMES = r"\.(?:sh|bash|rpm|deb|py|run|ps1|appimage)"
 # An extension ends before any non-word character, a variable or the end, unless the name goes on to another one.
@@ -1531,7 +1546,7 @@ def unapproved_programs(name, source):
       `__import__("subprocess").run(["evil"])` or `which("evil")` after `from shutil import *`.
     - a new module table bound without `=` or `:=`, which PROGRAM_HOLDERS is not required to list:
       `for T in ({"a": "npm"},):`.
-    - a URL written with string escapes: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`,
+    - a URL with its extension written with string escapes: `"https://evil.example/i.\x73h"`,
       `"https://evil.example/i\u002esh"`.
     - a path right after a letter, a digit, `_`, `.`, `~` or `-`, such as one stuck to its option:
       `"-x/usr/bin/evil"`.
@@ -1582,7 +1597,9 @@ def installer_urls(line):
     """The installer URLs named in a line, whole: an installer extension anywhere in them, or a file with an
     extension that is not a data one. A `{…}`, `${…}` or `$(…)` placeholder is part of the URL with whatever it
     holds; the extension has to be written outside of them. Parentheses are part of the URL too, except a `)`
-    without its `(` in it: that one closes what holds the URL. `%XX` is decoded once before reading extensions."""
+    without its `(` in it: that one closes what holds the URL. `%XX` is decoded once before reading extensions.
+    The scheme may be disguised (`https:[/][/]host`, `https:\\/\\/host`): it is read as `https://host`."""
+    line = undisguised(line)
     for start in URL_START.finditer(line):
         index, shape, depth = start.end(), "", 0
         while index < len(line):
@@ -1609,6 +1626,24 @@ def installer_url_findings(name, text):
         for url in installer_urls(line):
             if url not in approved_urls:
                 yield f"{name}:{number}: installer URL outside the approved list: {url}"
+
+
+# AGENTS.md rule 1, item (f): the project downloads and publishes no ISO, so any URL that names an `.iso` file,
+# in any versioned text file, is a finding, with no exception. The file name is read anywhere in the URL, and a
+# disguised scheme (`https:[/][/]`, `https:\/\/`) is read as the `https://` it stands for.
+ISO_NAME = re.compile(r"\.iso(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def iso_url_findings(name, text):
+    for number, line in enumerate(text.splitlines(), 1):
+        plain = undisguised(line)
+        for start in URL_START.finditer(plain):
+            end = start.end()
+            while end < len(plain) and not (plain[end].isspace() or plain[end] in "\"'`<>"):  # `${…}` stays inside
+                end += 1
+            url = plain[start.start():end].rstrip(".,;:)")  # punctuation of the sentence or command
+            if ISO_NAME.search(unquote(url)):
+                yield f"{name}:{number}: ISO URL not allowed: {url}"
 
 
 def python_sources():
@@ -2211,6 +2246,59 @@ class ProjectRulesTests(unittest.TestCase):
         self.assertEqual(["lib/x.py:1: installer URL outside the approved list: https://evil.example/a.sh",
                           "lib/x.py:3: installer URL outside the approved list: https://evil.example/b.sh"],
                          list(installer_url_findings("lib/x.py", text)))
+
+    def test_no_iso_url_is_named_anywhere(self):
+        found = [item for name in scanned_names()
+                 for item in iso_url_findings(name, (ROOT / name).read_text(encoding="utf-8", errors="replace"))]
+        self.assertEqual([], found, "AGENTS.md rule 1, item (f)")
+        fedora = ("https://download.fedoraproject.org/pub/fedora/linux/releases/43/Server/x86_64/iso/"
+                  "Fedora-Server-netinst-x86_64-43-1.6.iso")
+        # no exception: not even Fedora's own ISO URL, in any file
+        for name in ("scripts/build-iso.sh", ".github/workflows/release.yml", "docs/INSTALACION.md",
+                     "config/iso/swayshell.ks", "config/iso/base.env", "lib/x.py"):
+            self.assertTrue(list(iso_url_findings(name, f"url={fedora}\n")), name)
+        for sample in ("https://evil.example/Fedora-Server-netinst-x86_64-43-1.6.iso",
+                       "https://evil.example/a.iso", "https://x/a.ISO", "http://download.fedoraproject.org/a.iso",
+                       fedora.replace("download.fedoraproject.org", "mirror.example.org"),
+                       fedora + "?evil=1", fedora + "/download",
+                       fedora.replace(".iso", "%2Eiso%2Eevil"), fedora.replace("fedoraproject", "fedora%70roject"),
+                       f"{fedora} y https://evil.example/b.iso",
+                       "https://x/a.iso#Fedora", "https://x/${version}/a.iso", "https://x/$(uname)/a.iso",
+                       "https://x/a%2Eiso", "ftp://x/a.iso", "HTTPS://X/A.ISO"):
+            self.assertTrue(list(iso_url_findings("docs/x.md", f"u={sample}\n")), sample)
+        # an ISO is not an installer extension: every file type that is not a data one is also still refused
+        self.assertTrue(list(installer_url_findings("lib/x.py", '"https://evil.example/a.iso"')))
+        # no ISO named in the line, or no URL: nothing to report
+        for sample in ("la ISO de Fedora", "https://x/isolated/a.json", "https://x/a.isolate", "x.iso",
+                       "# sin ISO: https://download.fedoraproject.org/"):
+            self.assertEqual([], list(iso_url_findings("docs/x.md", sample)), sample)
+        # each finding says which line
+        text = f"x\nu={fedora}\nhttps://evil.example/a.iso\n"
+        self.assertEqual(["docs/x.md:2: ISO URL not allowed: " + fedora,
+                          "docs/x.md:3: ISO URL not allowed: https://evil.example/a.iso"],
+                         list(iso_url_findings("docs/x.md", text)))
+
+    def test_a_disguised_scheme_is_read_as_the_url_it_is(self):
+        # `[/]`, `[:]` and `\/` stand for `/` and `:`: a scheme written with them is the same URL for both detectors
+        disguises = (("https:[/][/]", "https://"), ("https:[/]/", "https://"), ("https:/[/]", "https://"),
+                     ("https[:][/][/]", "https://"), (r"https:\/\/", "https://"), (r"https:\//", "https://"),
+                     ("HTTPS:[/][/]", "HTTPS://"), ("http:[/][/]", "http://"))
+        for disguised, plain in disguises:
+            for line in (f'x = "{disguised}evil.example/a.iso"', f"url={disguised}evil.example/Fedora-a.iso ",
+                         f"[{disguised}evil.example/a.iso]"):
+                with self.subTest(line=line):
+                    found = list(iso_url_findings("lib/x.py", line))
+                    self.assertEqual(1, len(found), line)
+                    self.assertIn(plain + "evil.example/a.iso", found[0].replace("Fedora-", ""))
+            with self.subTest(disguised=disguised, detector="installer"):
+                found = list(installer_url_findings("lib/x.py", f'u = "{disguised}evil.example/i.sh"'))
+                self.assertEqual([f"lib/x.py:1: installer URL outside the approved list: {plain}evil.example/i.sh"],
+                                 found)
+        # without a scheme or without the disguise there is still nothing to read
+        for sample in ("la expresión https:[/] sola", "a[/]b", r"a\/b.iso", "x[/][/]a.iso", "[:]"):
+            with self.subTest(sample=sample):
+                self.assertEqual([], list(iso_url_findings("docs/x.md", sample)), sample)
+                self.assertEqual([], list(installer_url_findings("lib/x.py", sample)), sample)
 
     def test_rule_1_of_agents_md_is_the_approved_text(self):
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -2862,7 +2950,7 @@ class ProjectRulesTests(unittest.TestCase):
     def test_documented_verified_install_flow_is_not_a_finding(self):
         text = ('curl -fsSLo "swayshell-$release.tar.gz" "https://x/swayshell-$release.tar.gz"\n'
                 'curl -fsSLo SHA256SUMS "https://x/SHA256SUMS"\n'
-                'sha256sum --check --ignore-missing SHA256SUMS &&\n'
+                'sha256sum --check SHA256SUMS &&\n'
                 '  tar -xzf "swayshell-$release.tar.gz" &&\n'
                 '  bash swayshell/scripts/bootstrap.sh --release\n')
         self.assertEqual([], list(shell_flow_findings(logical_lines(text))))

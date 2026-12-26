@@ -93,6 +93,141 @@ omitir explícitamente ese caso; no permite firmas inválidas ni errores de red.
 prioridad sobre `--allow-unsigned`. SHA256SUMS del mismo origen solo detecta
 corrupción; no autentica el release.
 
+### Instalar desde archivos locales
+
+Cuando el tarball y su `SHA256SUMS` ya están en el equipo (los deja la ISO de
+swayshell en `/usr/share/swayshell`), el bootstrap los instala sin red:
+
+```bash
+bash scripts/bootstrap.sh --from-file swayshell-vX.Y.Z.tar.gz --sums SHA256SUMS
+```
+
+- Las dos opciones van juntas y el tarball se llama `swayshell-ETIQUETA.tar.gz`;
+  ambos deben ser archivos regulares, no enlaces.
+- No descarga nada ni consulta firmas: trabaja sobre copias privadas, comprueba
+  el SHA-256 de esa copia y aplica la misma extracción segura que un release
+  descargado. Un tarball alterado se rechaza antes de extraer nada. Como el
+  `SHA256SUMS` viene del mismo medio, solo detecta corrupción; no autentica el
+  release.
+- No se combina con `--release`, `SWAYSHELL_RELEASE`, `--allow-unsigned` ni
+  `--require-signature`, ni se admite sobre una copia Git existente.
+- Es idempotente (un árbol idéntico se conserva) y, como el resto del bootstrap,
+  se niega a ejecutarse como root.
+
+En el primer inicio de sesión en `tty1` de un usuario que no tiene swayshell
+instalado, `/etc/profile.d/swayshell-primer-inicio.sh` pregunta si instalarlo y
+ejecuta esa orden con el usuario. Una respuesta negativa se recuerda en
+`~/.local/state/swayshell/primer-inicio-omitido` y no se vuelve a preguntar.
+Solo cuenta como instalado lo que deja la marca
+`~/.local/state/swayshell/instalacion-completa`, que `install.sh` escribe como
+último paso: el bootstrap publica `~/.local/share/swayshell-src` antes de
+ejecutar `install.sh`, así que si la instalación falla o se interrumpe esa copia
+queda sin la marca, el aviso lo dice y se ofrece de nuevo en el siguiente inicio
+de sesión (una copia Git o un enlace en `swayshell-src` no se tocan: el
+bootstrap los rechaza).
+
+## Instalar desde la ISO
+
+swayshell no publica ninguna ISO ni descarga la de Fedora por ti. Si quieres
+instalar desde una ISO, la creas tú en tu propio equipo con
+`scripts/build-iso.sh`, a partir de la ISO oficial de instalación de Fedora que
+descargas tú. La ISO resultante es solo para tu uso: no la redistribuyas ni la
+subas a ningún sitio.
+
+Necesitas, en Fedora y con tu usuario normal (el script se niega a ejecutarse
+como root), `git`, las claves de Fedora del sistema (paquete `fedora-gpg-keys`)
+y, de los repositorios oficiales de Fedora, `lorax` (da `mkksiso`),
+`pykickstart` (da `ksvalidator`), `xorriso` y `mtools` (dan `xorriso`, `mcopy` y
+`mtype`, que escriben la imagen de arranque UEFI sin montar nada ni usar root) e
+`isomd5sum` (da `implantisomd5` y `checkisomd5`, para la suma MD5 con la que la
+entrada de arranque por defecto comprueba el medio), más `sfdisk` y `dd` (de
+`util-linux` y `coreutils`, que ya vienen con Fedora). El equipo en que la
+creas debe tener la misma versión de Fedora que la ISO o una más nueva: si es
+más antigua, `ksvalidator` y las claves del sistema no conocen la versión de la
+ISO y el script se detiene; actualiza antes `fedora-gpg-keys`, `pykickstart` y
+`lorax`, o crea la ISO en un equipo con esa versión. Hacen falta unas cuatro
+veces el tamaño de la ISO de Fedora libres en el directorio de salida: el script
+trabaja allí (en una carpeta oculta que borra al terminar) y no en `/tmp`, que
+suele estar en memoria. El espacio libre no se comprueba: si falta, el script
+falla al escribir y no deja nada. Ese directorio debe estar en un sistema de
+archivos que admita enlaces duros (no FAT ni exFAT, como el de muchos USB). El
+script no descarga nada. Al empezar comprueba que ese directorio admite enlaces
+duros: primero lee `VERSION` y mira el estado de git, luego crea su carpeta de
+trabajo allí y prueba un enlace duro, antes de copiar la ISO, `CHECKSUM` o el
+kickstart. Si no los admite, se detiene y te pide otro directorio con
+`--output`.
+
+1. En la web oficial de Fedora, descarga en una carpeta vacía, sin cambiarles el
+   nombre, la ISO de instalación (netinst) de la edición Server o Everything
+   ([descargas de Fedora Server](https://fedoraproject.org/server/download)) y
+   el archivo `CHECKSUM` de esa misma versión y arquitectura (enlace de
+   verificación de la misma página, o
+   [fedoraproject.org/security](https://fedoraproject.org/security)).
+2. Clona swayshell en la etiqueta del release que quieres (`vX.Y.Z`; sin
+   `--branch` obtendrías el último commit de `main`, que no es un release,
+   aunque la ISO lleve el nombre de la versión) y crea la ISO con las rutas de
+   esos dos archivos:
+
+   ```sh
+   git clone --depth 1 --branch vX.Y.Z https://github.com/gsus67/swayshell.git
+   cd swayshell
+   bash scripts/build-iso.sh --iso RUTA/Fedora-Everything-netinst-x86_64-VERSION-N.iso \
+     --checksum RUTA/Fedora-Everything-VERSION-N-x86_64-CHECKSUM --output RUTA
+   ```
+
+   El script no usa la red. Antes de tocar la ISO comprueba que `CHECKSUM` es un
+   único mensaje firmado con una clave de Fedora del sistema y que la suma
+   SHA-256 de la ISO es la que ese archivo firmado da; si algo no coincide,
+   termina con error y no deja nada. El contenido de swayshell sale de ese clon
+   (lo confirmado en `HEAD`, sin cambios pendientes). El kickstart se pasa a
+   `mkksiso` como una copia privada llamada `ks.cfg`, porque `mkksiso` escribe
+   en los menús `inst.ks=hd:LABEL=ETIQUETA:/` seguido del nombre del archivo que
+   recibe. `mkksiso` corre siempre con `--skip-mkefiboot`: `mkefiboot` necesita
+   root antes de `lorax` 46.3, y así el resultado es el mismo con cualquier
+   versión. Por eso `mkksiso` no edita la imagen de arranque UEFI: el script la
+   saca de la ISO, le copia los menús UEFI ya editados (con `mtools` en un
+   entorno fijo: `HOME` apunta a un directorio vacío de la carpeta de trabajo,
+   así que no lee el `~/.mtoolsrc` del usuario, y no hay comprobación de
+   sectores por pista) y escribe la ISO de nuevo. Dónde está esa imagen depende
+   de la arquitectura: en x86_64 es la partición EFI añadida (la 2), que no es
+   un archivo del árbol de la ISO, y se escribe con `-boot_image any replay` y,
+   después, `-append_partition`; en aarch64 es el archivo `images/efiboot.img`
+   del árbol y se escribe con `-map` antes de ese `replay`. Si el script no
+   reconoce el formato (falta la partición, no es una partición EFI o no cabe en
+   el archivo), se detiene. Antes de publicarla vuelve a leer la ISO final en el
+   mismo sitio y comprueba que la imagen UEFI es la editada y lleva sus menús, y
+   que los menús de arranque UEFI (y BIOS, en x86_64) de la ISO final llevan
+   `inst.ks=hd:LABEL` (si no, arrancaría sin el kickstart). Esa segunda
+   escritura no conserva la suma MD5 del medio: `mkksiso` corre con
+   `--no-md5sum` y el script la implanta con `implantisomd5 --force` en la ISO
+   final, después del último `xorriso` y antes de comprobar nada, y la verifica
+   con `checkisomd5` sobre ese mismo archivo (sin ella, la entrada por defecto
+   de los menús, «Test this media & install», no podría comprobar el medio y
+   abortaría); si algo falla, no deja nada. Deja
+   `swayshell-vX.Y.Z-ARQUITECTURA.iso` en el directorio de salida y no
+   sobrescribe una ISO que ya exista, tampoco una que aparezca mientras se crea.
+3. Graba la ISO en un soporte y arranca desde él. Anaconda sigue preguntando el
+   idioma, el disco y la cuenta de usuario: el kickstart no fija contraseñas,
+   claves SSH ni particiones, y deja SELinux y el cortafuegos activos. SSH queda
+   cerrado: el cortafuegos no permite el servicio `ssh` y `sshd` no se activa;
+   quien lo quiera lo activa después, a propósito.
+4. Los paquetes se instalan por la red desde los repositorios oficiales de
+   Fedora: el de la versión (`url --metalink`, el origen de la instalación) y
+   `updates`. Al terminar, el sistema deja el tarball del repositorio y su
+   `SHA256SUMS` en `/usr/share/swayshell`; si no encuentra el soporte de la ISO,
+   la instalación falla en lugar de seguir sin ellos.
+5. En el primer inicio de sesión en `tty1`, swayshell pregunta si instalarse
+   para ese usuario con [`--from-file`](#instalar-desde-archivos-locales), sin
+   descargar nada.
+
+`SHA256SUMS` solo detecta corrupción: lo genera el propio script y viaja en la
+misma ISO. El `%post` del kickstart aún no se ha probado en una instalación
+completa real: pruébala antes en una máquina virtual, dos veces, arrancando en
+modo BIOS y en modo UEFI (QEMU con OVMF). En las dos debe aparecer el kickstart
+aplicado (repositorios oficiales de Fedora, SELinux y cortafuegos activos) y
+`/run/install/repo` debe existir durante `%post --nochroot`. La instalación
+directa descrita arriba sigue disponible y no depende de la ISO.
+
 ## Volver a un release anterior
 
 Este procedimiento solo sirve desde `v0.1.16`: los releases anteriores
@@ -141,9 +276,11 @@ actualización hecha desde el menú sin dejar de usar Git, consulta la
 
 El workflow `release.yml` se ejecuta al publicar una etiqueta `v*`. Genera
 el tarball desde ese commit con `git archive`, calcula `sha256sum` y publica
-el tarball y `SHA256SUMS` como assets del mismo release. No reemplaces assets
-de un release publicado: corrige mediante una etiqueta nueva. Las acciones
-están fijadas por SHA y solo el trabajo de publicación tiene escritura.
+el tarball y `SHA256SUMS` como assets del mismo release. No publica ninguna ISO
+(véase [Instalar desde la ISO](#instalar-desde-la-iso)): quien la quiera la crea
+en su equipo. No reemplaces assets de un release publicado: corrige mediante
+una etiqueta nueva. Las acciones están fijadas por SHA y solo el trabajo de
+publicación tiene escritura.
 
 SHA-256 detecta corrupción; descargar el resumen del mismo origen requiere
 confiar en ese origen. Para autenticarlo, el responsable puede firmar
@@ -633,6 +770,30 @@ copia, un archivo o directorio normal o un enlace roto), lo conserva y lo
 incluye en el aviso general de lo que se conserva, sin su ruta.
 La carpeta `xdg-desktop-portal` no se borra, y la previsualización indica si
 quitaría el archivo o lo conservaría.
+
+La instalación termina escribiendo la marca
+`$HOME/.local/state/swayshell/instalacion-completa`, que lee el aviso del primer
+inicio de sesión de la ISO. La desinstalación (sin `--dry-run`) la borra, para
+que ese aviso vuelva a ofrecer la instalación en lugar de dar por instalado lo
+que ya no lo está; si no puede borrarla, lo avisa con su ruta y hay que borrarla
+a mano. No la borra si `app` apunta a otra copia (véase arriba), porque entonces
+no ha quitado nada. La ruta es siempre esa, con `XDG_STATE_HOME` o sin él, igual
+en el aviso y en el instalador.
+
+Si instalaste desde la ISO, `--uninstall` no toca lo que la ISO dejó en el
+sistema, porque es del sistema y ningún paquete RPM lo posee:
+`/etc/profile.d/swayshell-primer-inicio.sh` y la carpeta `/usr/share/swayshell`
+(tarball, `SHA256SUMS` y `bootstrap.sh`). Para retirarlos, ejecuta como
+administrador:
+
+```sh
+sudo rm -- /etc/profile.d/swayshell-primer-inicio.sh
+sudo rm -r -- /usr/share/swayshell
+```
+
+Mientras sigan ahí, el aviso de `tty1` volverá a ofrecer instalar swayshell en
+el siguiente inicio de sesión de cada usuario que no lo tenga instalado (salvo
+que haya respondido que no).
 
 La desinstalación no toca `gsettings`: si cambiaste el tamaño del texto (Inicio →
 Sistema → Ajustes → Pantalla), el `text-scaling-factor` de GTK que fijó swayshell se queda como estaba.

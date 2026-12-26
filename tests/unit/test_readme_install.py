@@ -112,8 +112,16 @@ class ReadmeTest(unittest.TestCase):
         quick = guide.index("## Instalación rápida")
         verified = guide.index(f"## {VERIFIED_HEADING}")
         self.assertLess(quick, verified)
+        # The release SHA256SUMS lists only the tarball, so the plain check is enough.
         self.assertIn("sha256sum --check SHA256SUMS", guide[verified:])
+        self.assertNotIn("--ignore-missing", guide)
         self.assertIn("--release \"$release\"", guide[verified:])
+
+    def test_the_readme_links_to_the_iso_install_section_of_the_guide(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("](docs/INSTALACION.md#instalar-desde-la-iso)", readme)
+        guide = (ROOT / "docs/INSTALACION.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Instalar desde la ISO\n", guide)
 
     def test_detail_moved_out_of_the_readme_is_in_the_docs(self):
         functions = (ROOT / "docs/FUNCIONES.md").read_text(encoding="utf-8")

@@ -9,6 +9,73 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **ISO de swayshell creada por cada usuario en su equipo (#482).** Por razones legales (no
+  redistribuir Fedora), GitHub no publica ni sube ninguna ISO: ni release ni artefacto de CI.
+  `scripts/build-iso.sh` la crea en el equipo del usuario, con su usuario normal (se niega a
+  ejecutarse como root) y sin usar la red, a partir de la ISO oficial netinst de Fedora que el
+  usuario descarga y del archivo `CHECKSUM` firmado que descarga con ella (`--iso`, `--checksum`,
+  `--output`). Antes de usar la ISO comprueba con `gpgv` que `CHECKSUM` es un único mensaje firmado
+  con una clave de Fedora del sistema (`/etc/pki/rpm-gpg`, paquete `fedora-gpg-keys`) y que la suma
+  SHA-256 de la ISO es la que ese archivo firmado da; esa suma y `mkksiso` usan la misma copia
+  privada de la ISO (y el límite de tamaño de `CHECKSUM` se aplica a su copia). Falla cerrado:
+  trabaja en una carpeta oculta del directorio de salida (no en `/tmp`, que suele estar en memoria;
+  hacen falta unas cuatro veces el tamaño de la ISO libres) y la borra siempre, y publica con un
+  enlace duro que no sobrescribe nada, tampoco una ISO que aparezca mientras se crea; al empezar
+  comprueba con un enlace de prueba que el directorio de salida admite enlaces duros (no FAT ni
+  exFAT) y, si no, se detiene. Pasa el kickstart a `mkksiso` como copia privada llamada `ks.cfg`,
+  que es el nombre que `mkksiso` escribe en `inst.ks=hd:LABEL=ETIQUETA:/ks.cfg`. `mkksiso`
+  (`lorax`) corre siempre con `--skip-mkefiboot` (`mkefiboot` necesita root antes de `lorax` 46.3;
+  así el resultado es igual con cualquier versión), por lo que no edita la imagen UEFI: el script
+  la saca de la ISO, le copia los menús UEFI (`mtools`) y escribe la ISO de nuevo con `xorriso`
+  sin montar nada, según la arquitectura. En x86_64 la imagen es la partición EFI añadida (la 2,
+  que se lee con `sfdisk` y `dd` y no está en el árbol de la ISO): se escribe con
+  `-boot_image any replay` y, después, `-append_partition`. En aarch64 es el archivo
+  `images/efiboot.img` del árbol: se escribe con `-map` antes de ese `replay`. Si no reconoce el
+  formato, se detiene. Vuelve a leer la ISO final en el mismo sitio y comprueba que la imagen UEFI
+  es la editada y lleva sus menús, y que los menús UEFI (y BIOS en x86_64: `isolinux/isolinux.cfg`
+  y `boot/grub2/grub.cfg`) llevan `inst.ks=hd:LABEL` con la misma etiqueta; si no, no deja nada.
+  Esa segunda escritura no conserva la suma MD5 del medio, que la entrada de arranque por defecto
+  («Test this media & install», `rd.live.check`) necesita: `mkksiso` corre con `--no-md5sum`, el
+  script implanta la suma con `implantisomd5 --force` en la ISO final tras el último `xorriso` y
+  antes de comprobar nada, y la verifica con `checkisomd5` sobre ese mismo archivo, con `/dev/null`
+  como entrada para que no tome el terminal (paquete `isomd5sum`, que el script exige al empezar);
+  si falla una de las dos, no deja nada. `mcopy` y `mtype` corren con `MTOOLS_SKIP_CHECK=1`,
+  `MTOOLSRC=/dev/null` y `HOME` apuntando a un directorio vacío de la carpeta de trabajo
+  (`MTOOLSRC` solo sustituye al tercer archivo de configuración; `~/.mtoolsrc` se leería igual),
+  así que ni el `~/.mtoolsrc` del usuario ni la comprobación de sectores por pista influyen. El
+  espacio libre necesario no se comprueba: si falta, falla al escribir y no deja nada. Solo usa
+  paquetes de los repositorios oficiales de Fedora.
+  El contenido de swayshell sale del clon (`git archive` de `HEAD`, sin cambios pendientes) y viaja
+  con su `SHA256SUMS`.
+  `config/iso/swayshell.ks`: deja SELinux y firewalld activos, **cierra ssh** (`firewall --enabled
+  --remove-service=ssh` y `services --disabled=sshd`), usa solo los repositorios oficiales de
+  Fedora (`url --metalink` de `fedora-$releasever` y `repo --name=updates`), instala únicamente
+  paquetes de la tabla de `install.sh` y guarda en `/usr/share/swayshell` el tarball del
+  repositorio y su `SHA256SUMS` (comprobados) sin contraseñas ni órdenes de disco; el `%post`
+  comprueba que el soporte de la ISO y el sistema instalado existen y, si no, falla sin escribir
+  nada; los dos `%post` llevan `--erroronfail` (también el del chroot, que etiqueta SELinux).
+  `scripts/bootstrap.sh` admite `--from-file TARBALL --sums SHA256SUMS`: no descarga nada,
+  comprueba el SHA-256 sobre copias privadas y reutiliza la extracción segura; no se combina con
+  las opciones de descarga ni con una copia Git.
+  `config/iso/swayshell-primer-inicio.sh` ofrece instalarlo en el primer inicio de sesión en `tty1`
+  (acepta «SÍ», repite la pregunta tres veces como máximo, recuerda una negativa y muestra la orden
+  para instalar más tarde) con comprobaciones que no ejecutan ningún programa externo (la función
+  corre en un subshell del propio intérprete) y lanza `id -u` solo cuando va a ofrecer la
+  instalación. Solo cuenta como instalado lo que deja la marca
+  `$HOME/.local/state/swayshell/instalacion-completa` (ruta fija, igual en el aviso y en el
+  instalador, sea cual sea `XDG_STATE_HOME`), que `install.sh` escribe como último paso (avisos
+  `install.complete_mark_failed` e `install.complete_mark_remove_failed`) y que `--uninstall`
+  borra. La guía explica cómo retirar con `sudo` lo que la ISO deja en el sistema.
+  La regla 1 de `AGENTS.md` admite la ISO creada por el usuario y la prueba de reglas rechaza
+  cualquier URL `.iso`; shellcheck cubre también `config/iso/*.sh`; el README enlaza «Instalar
+  desde la ISO»; `docs/INSTALACION.md` explica dónde descargar la ISO y el `CHECKSUM` en la web
+  oficial de Fedora, que la ISO es para uso propio y no se redistribuye, que se clona la etiqueta
+  del release (`--branch vX.Y.Z`), que el equipo debe tener la misma versión de Fedora o una más
+  nueva y cómo probar el arranque BIOS y UEFI. La instalación directa sin ISO y `release.yml`
+  (solo tarball y `SHA256SUMS`) no cambian. Límites: el `SHA256SUMS` de la ISO solo detecta
+  corrupción, no autentica el release, y el `%post` del kickstart aún no se ha probado en una
+  instalación completa real.
+
 - **`ruff check .` queda sin errores y sus manejadores amplios se justifican (#480).** Se quitan los
   `noqa: PTH123` de `lib/swayshell/selinux_preflight.py` (esa regla no está activa, así que RUF100 los
   marcaba como «no usados») y `ruff.toml` fija `required-version = ">=0.17.7,<0.18"`. La prueba de

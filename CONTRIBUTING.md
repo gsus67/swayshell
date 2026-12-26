@@ -180,7 +180,7 @@ La configuración de CI está en `.github/workflows/`; `ruff` está fijado a
 ```sh
 gitleaks detect --no-banner --redact --source .
 osv-scanner scan --recursive .
-shellcheck scripts/*.sh tests/smoke/*.sh shell/modules/startmenu/run-exe.sh
+shellcheck scripts/*.sh config/iso/*.sh tests/smoke/*.sh shell/modules/startmenu/run-exe.sh
 ruff check --select S .
 ```
 

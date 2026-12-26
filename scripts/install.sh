@@ -1202,6 +1202,14 @@ in_sway() {
     [[ -n ${WAYLAND_DISPLAY:-} && -n ${SWAYSOCK:-} && -S $SWAYSOCK ]]
 }
 
+# The mark of a finished installation: written by the install, taken back by the uninstall and read by
+# the ISO first-login prompt (config/iso/swayshell-primer-inicio.sh). Both use the same fixed path under
+# $HOME/.local/state and ignore XDG_STATE_HOME: the prompt runs from /etc/profile.d, before the user's own
+# startup files can export that variable, so it could not agree with an installer that honoured it.
+complete_mark_path() {
+    printf '%s\n' "$HOME/.local/state/swayshell/instalacion-completa"
+}
+
 if $uninstall; then
     # Only a notice: uninstalling never runs Podman, so the virtual machine and its data stay.
     case ${XDG_STATE_HOME:-} in
@@ -1358,6 +1366,15 @@ if $uninstall; then
     # with the app of another copy it and its entries in the lists stay with that copy.
     if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
+    fi
+    # The installation is gone: its mark goes too, so the ISO first-login prompt offers it again instead
+    # of treating the user as installed. With the app of another copy nothing of ours was removed, so the
+    # mark stays with that copy.
+    if ! $blocks_kept; then
+        complete_mark=$(complete_mark_path)
+        if exists "$complete_mark" && ! rm -f -- "$complete_mark"; then
+            message install.complete_mark_remove_failed "path=$complete_mark" >&2
+        fi
     fi
     if $foot_failed; then exit 1; fi
     message install.uninstalled
@@ -1610,4 +1627,12 @@ fi
 ui_step service "done"
 if [[ :$PATH: != *":${cli%/*}:"* ]]; then
     message install.cli_path "path=${cli%/*}" >&2
+fi
+# The mark of a finished installation, written only here, once every step above has succeeded (set -e
+# stops the script before it otherwise). The ISO first-login prompt (config/iso/swayshell-primer-inicio.sh)
+# reads it: the source copy that the bootstrap publishes before running this script is not proof that the
+# installation finished.
+complete_mark=$(complete_mark_path)
+if ! { mkdir -p -- "${complete_mark%/*}" && : >"$complete_mark"; }; then
+    message install.complete_mark_failed "path=$complete_mark" >&2
 fi

@@ -36,7 +36,8 @@ validan cada cambio y algunos ejecutan revisiones semanales:
 - `security.yml`: detección de secretos con Gitleaks, reglas de seguridad de
   Python con Ruff (`--select S`), revisión de scripts shell con ShellCheck y
   control de términos prohibidos en el árbol. El trabajo `shellcheck` revisa
-  `scripts/*.sh`, `tests/smoke/*.sh` y `shell/modules/startmenu/run-exe.sh`.
+  `scripts/*.sh`, `config/iso/*.sh`, `tests/smoke/*.sh` y
+  `shell/modules/startmenu/run-exe.sh`.
   La prueba `test_shellcheck_covers_every_versioned_shell_script`
   (`tests/unit/test_ci_workflows.py`) falla si un script de shell versionado
   (extensión `.sh`, `.bash`, `.zsh` o `.ksh`, o primera línea con shebang de
@@ -97,8 +98,11 @@ validan cada cambio y algunos ejecutan revisiones semanales:
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
 - `release.yml`: publicación de la versión, solo con un `push` de un tag `v*`
   (no en PR, en `push` a `main` ni programada). Comprueba que el tag coincide
-  con `VERSION` (`vX.Y.Z`) y publica el archivo `swayshell-<tag>.tar.gz` y
-  `SHA256SUMS` en la release de GitHub.
+  con `VERSION` (`vX.Y.Z`) y publica el archivo `swayshell-<tag>.tar.gz` y su
+  `SHA256SUMS` en la release de GitHub. No construye ni publica ninguna ISO ni
+  la sube como artefacto: cada usuario crea la suya en su equipo con
+  `scripts/build-iso.sh` (`docs/INSTALACION.md`, «Instalar desde la ISO»). Solo
+  el último paso recibe el token.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
 La etiqueta `patch` no omite comprobaciones ni modifica esta política.
