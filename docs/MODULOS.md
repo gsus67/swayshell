@@ -34,6 +34,11 @@ y `string`; los enteros admiten `min` y `max`. Las cadenas admiten hasta 256
 caracteres imprimibles. Si el módulo usa red, declara `network: true` y
 `defaultEnabled: false`. El usuario puede activarlo explícitamente.
 
+`kind` es opcional y admite `"module"` (por defecto) o `"driver"`. Solo clasifica
+el elemento en `swayshellctl module info`, en `list --json` y en la ventana de
+instalación; un controlador se instala, autoriza y activa igual que un módulo.
+Cualquier otro valor se rechaza al validar.
+
 `packages` admite dos listas de nombres de paquetes RPM, `required` y
 `optional`. La CLI omite el módulo si está habilitado y falta un paquete
 requerido. Informa de los paquetes ausentes para que el usuario decida si
@@ -82,6 +87,22 @@ bin/swayshellctl module remove taskbar
   La CLI hace una clonación superficial, muestra el commit abreviado y guarda
   la URL y el commit completo en `.source.json`. La copia instalada excluye
   `.git`.
+- `module scan <url-https|dir>` lista, como una línea JSON, los módulos y
+  controladores que contiene un origen (`path`, `id`, `name`, `kind`, `network`,
+  `packages`, `permissions`, `sha256`) sin ejecutar su código ni seguir enlaces
+  simbólicos. Recorre hasta 4 niveles, 2000 carpetas y 50 módulos; si alcanza un
+  límite marca `truncated`. Cada candidato inválido aparece con su `error`.
+  `module install --path SUBCARPETA` instala solo ese módulo del origen y
+  `module update` vuelve a usar la misma subcarpeta.
+- `module install --sha256 HASH` aborta, antes de publicar, si el contenido
+  preparado no coincide con el SHA-256 revisado; `module trust <id> --sha256 HASH`
+  aborta igual si el contenido cambió, pero nunca autoriza sin terminal: el ID se
+  teclea siempre en una terminal interactiva. `module install --no-overwrite` se
+  niega a reemplazar un módulo ya instalado. Es lo que usa la ventana gráfica
+  («Instalar módulos y controladores» en el menú de inicio): instala sin autorizar
+  y, para autorizar, abre una terminal con `module trust`. No usa `pkexec` ni
+  `sudo`: si un módulo necesita un paso de sistema, solo avisa de consultar su
+  README.
 - `module update [id] [--yes]` consulta el repositorio de cada módulo
   instalado desde Git, o solo el del ID indicado. Muestra el commit anterior
   y el nuevo antes de reemplazar el módulo de forma atómica. Conserva su
