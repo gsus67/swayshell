@@ -1,7 +1,6 @@
 """Actualizar el bloque de swayshell en la configuración de Sway."""
 
 import argparse
-import json
 import os
 import re
 import shlex
@@ -562,25 +561,26 @@ def apply_client_colors(colors):
         pass
 
 
+def default_sway_configs():
+    """The files where the installer writes the managed block."""
+    return (xdg_dir("XDG_CONFIG_HOME", ".config").with_name("sway") / "config", Path.home() / ".sway/config")
+
+
 def apply_window_rules(path):
     swaymsg = shutil.which("swaymsg")
     if not swaymsg:
         raise RuntimeError(t("cli.sway_window_rules_failed"))
-    # Sway deduplicates identical criteria and commands, including rules from its config.
+    # Sway discards a rule whose criteria and command match one it already has, including those
+    # of its configuration (criteria_already_exists in sway/commands/for_window.c).
     subprocess.run(  # noqa: S603 - fixed Sway IPC commands
         [swaymsg, "-q", "; ".join(rule.decode() for rule in WINDOW_RULES)], check=True, timeout=3,
     )
-    if path is None:
-        version = subprocess.run(  # noqa: S603 - fixed read-only Sway IPC query
-            [swaymsg, "-r", "-t", "get_version"], check=True, timeout=3, capture_output=True,
-        )
-        config_name = json.loads(version.stdout).get("loaded_config_file_name")
-        if not isinstance(config_name, str) or not Path(config_name).is_absolute():
-            return
-        path = Path(config_name)
-    # The running session is ready. Persist the rules in our block for subsequent reloads.
+    # The running session is ready. Persist the rules in our block for subsequent reloads. Nothing
+    # is asked of Sway to find the file: the block lives where the installer wrote it, and a file
+    # that already has the rules is not written again.
     with config_lock():
-        update_client_colors(path)
+        for config in default_sway_configs() if path is None else (path,):
+            update_client_colors(config)
 
 
 def require_valid_reload(target, restore=None, *, replaced=None, notify=False, stopped=()):
@@ -789,8 +789,7 @@ def main():
                     config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
                     palette = sway_palette(config_dir)
                     colors = client_colors(palette)
-                    paths = (args.path,) if args.path else (config_dir.with_name("sway") / "config",
-                                                            Path.home() / ".sway/config")
+                    paths = (args.path,) if args.path else default_sway_configs()
                     wallpaper = theme_wallpaper(palette)
                     results = [update_client_colors(path, colors, preview=preview, wallpaper=wallpaper)
                                for path in paths]
@@ -820,7 +819,8 @@ def main():
                            check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings,
                            validate=args.validate)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            print(f"{str(args.path)!r}: {str(error)!r}", file=sys.stderr)
+            # --colors-only and --window-rules may come without a path: then there is no file to name.
+            print(f"{str(args.path)!r}: {str(error)!r}" if args.path else str(error), file=sys.stderr)
             return 1
     return 0
 
