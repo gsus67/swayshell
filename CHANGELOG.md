@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.122
+
 - **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de
   módulos) gana «Instalar módulos y controladores» (`shell/core/ModuleManagerWindow.qml`): se indica
   una URL `https` o una carpeta local, la ventana lista lo que contiene (también en subcarpetas y en
