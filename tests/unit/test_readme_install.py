@@ -25,7 +25,8 @@ VERSION_TAG = re.compile(r"\bv?\d+\.\d+\.\d+\b")
 README_MAX_LINES = 60
 VERIFIED_HEADING = "Instalación verificada (firmas)"
 VERIFIED_LINK = "docs/INSTALACION.md#instalación-verificada-firmas"
-TARBALL_CHECK = 'grep -F -- "  swayshell-$release.tar.gz" SHA256SUMS | sha256sum --check'
+TARBALL_CHECK = ('awk -v f="swayshell-$release.tar.gz" \'$2 == f || $2 == "*" f\' SHA256SUMS'
+                 " | sha256sum --check")
 
 
 def quick_commands(name):
@@ -131,7 +132,12 @@ class ReadmeTest(unittest.TestCase):
         cases = (
             # (SHA256SUMS contents, tarball contents, expected exit status)
             (f"{digest}  swayshell-vX.Y.Z.tar.gz\n{other}  swayshell-iso.iso\n", b"tarball", 0),
+            (f"{digest} *swayshell-vX.Y.Z.tar.gz\n", b"tarball", 0),
             (f"{other}  swayshell-iso.iso\n", b"tarball", 1),
+            # A name that only starts with the tarball name is not the tarball.
+            (f"{digest}  swayshell-vX.Y.Z.tar.gz.sig\n", b"tarball", 1),
+            (f"{digest}  swayshell-vX.Y.Z.tar.gz.algo\n{other}  swayshell-iso.iso\n", b"tarball", 1),
+            (f"{digest} *swayshell-vX.Y.Z.tar.gz.algo\n", b"tarball", 1),
             ("", b"tarball", 1),
             (f"{digest}  swayshell-vX.Y.Z.tar.gz\n", b"changed", 1),
         )
