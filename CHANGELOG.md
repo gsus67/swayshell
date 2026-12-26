@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Autoarranque de Sway en la consola `kmscon` de Fedora (#496).** En Fedora 45 la consola es
+  `kmscon` (el terminal es `/dev/pts/N`, no `/dev/tty1`, y `kmscon` es la dueña de la pantalla), así
+  que el bloque de `~/.profile` o equivalente escrito por `scripts/sway-autostart.py` no arrancaba
+  Sway. Ahora, sin sesión Wayland ni X11, arranca Sway en `tty1` con `exec sway` o, con
+  `KMS_START_SCRIPT=kmscon-launch-gui`, `XDG_VTNR=1`, sin `TMUX`, `STY` ni `SSH_CONNECTION`, con
+  `exec kmscon-launch-gui sway` (nombre fijo: nunca se ejecuta el valor de la variable). Antes de
+  `exec` comprueba con `command -v` que existen `sway` y el lanzador, para que un programa ausente no
+  cierre el inicio de sesión; funciona en sh, bash, zsh, dash y ksh. `scripts/install.sh` refresca el
+  bloque de una instalación anterior en cada perfil donde esté, aunque se rechace la oferta o no haya
+  terminal (antes solo se reescribía al aceptarla), y `--uninstall` lo retira. La prueba de humo
+  (`tests/smoke/run-vm.sh`) acepta también la sesión en el terminal virtual 1.
+
 - **Revisión de `main` (#492).** (1) El comentario de `update_stable` en `scripts/bootstrap.sh` decía
   que `swayshellctl update` salta las etiquetas que no apuntan a un commit; no es así: ambos toman la
   etiqueta `vX.Y.Z` más alta y, si no es un commit, se detienen con un error. Se corrige el comentario

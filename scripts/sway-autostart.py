@@ -78,11 +78,24 @@ SYSTEM_CONFIG = b"/etc/sway/config"
 PROFILE_BEGIN = b"# BEGIN swayshell (Sway on tty1)"
 PROFILE_END = b"# END swayshell (Sway on tty1)"
 CREATED_PROFILE = b"# swayshell created this profile"
+# Sway starts on the classic console (tty1) or, where kmscon owns the screen (the Fedora console),
+# through its launcher: only in the first virtual terminal and never in tmux, screen or ssh. The
+# launcher is named here, never taken from KMS_START_SCRIPT; a program that is missing leaves the
+# login as it is.
 TTY_LOGIN = (
-    b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] &&',
-    b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
-    b'    export XDG_CURRENT_DESKTOP=sway',
-    b'    exec sway',
+    b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
+    b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
+    b'        if command -v sway >/dev/null 2>&1; then',
+    b'            export XDG_CURRENT_DESKTOP=sway',
+    b'            exec sway',
+    b'        fi',
+    b'    elif [ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ] && [ "${XDG_VTNR:-}" = 1 ] &&',
+    b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${SSH_CONNECTION:-}" ]; then',
+    b'        if command -v sway >/dev/null 2>&1 && command -v kmscon-launch-gui >/dev/null 2>&1; then',
+    b'            export XDG_CURRENT_DESKTOP=sway',
+    b'            exec kmscon-launch-gui sway',
+    b'        fi',
+    b'    fi',
     b'fi',
 )
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")

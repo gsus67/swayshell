@@ -66,9 +66,11 @@ trap finish EXIT
 
 session=$(loginctl show-seat seat0 --property=ActiveSession --value)
 [[ -n $session ]] || fail 'No hay sesión activa en seat0.'
-[[ $(loginctl show-session "$session" --property=TTY --value) == tty1 &&
+# Con kmscon la sesión no tiene /dev/tty1 como TTY: vale también el terminal virtual 1.
+[[ ( $(loginctl show-session "$session" --property=TTY --value) == tty1 ||
+     $(loginctl show-session "$session" --property=VTNr --value) == 1 ) &&
    $(loginctl show-session "$session" --property=User --value) == "$(id -u)" ]] ||
-    fail 'Inicia Sway en tty1 con el mismo usuario que usa fedora-vm ssh.'
+    fail 'Inicia Sway en tty1 (o en el terminal virtual 1) con el mismo usuario que usa fedora-vm ssh.'
 XDG_RUNTIME_DIR=$(loginctl show-user "$(id -u)" --property=RuntimePath --value)
 [[ $XDG_RUNTIME_DIR == /* && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]] ||
     fail 'No se pudo determinar XDG_RUNTIME_DIR de la sesión.'

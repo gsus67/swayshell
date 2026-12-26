@@ -693,6 +693,23 @@ login_profile() {
     esac
 }
 
+# login_profile_candidates prints every profile where an install may have written the Sway block.
+login_profile_candidates() {
+    printf '%s\n' "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zprofile"
+    if [[ -n ${ZDOTDIR:-} && $ZDOTDIR != "$HOME" ]]; then printf '%s\n' "$HOME/.zprofile"; fi
+}
+
+# refresh_login_profiles prints the profiles, other than the one given, that already hold the block
+# of an earlier install: they get the current block whatever was answered, so it never goes stale.
+refresh_login_profiles() {
+    local path
+    while IFS= read -r path; do
+        if [[ $path != "$1" && -f $path ]] && grep -qxF -- '# BEGIN swayshell (Sway on tty1)' "$path" 2>/dev/null; then
+            printf '%s\n' "$path"
+        fi
+    done < <(login_profile_candidates)
+}
+
 start_installer_ui() {
     local sudo_bin dependency attempt index label
     local -a needed=() options=()
@@ -1227,9 +1244,7 @@ if $uninstall; then
     # install.blocks_kept says how to finish.
     blocks_kept=false
     if app_elsewhere; then blocks_kept=true; fi
-    login_profiles=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"
-                    "${ZDOTDIR:-$HOME}/.zprofile")
-    if [[ -n ${ZDOTDIR:-} && $ZDOTDIR != "$HOME" ]]; then login_profiles+=("$HOME/.zprofile"); fi
+    mapfile -t login_profiles < <(login_profile_candidates)
     if ! $blocks_kept; then
         for path in "${sway_configs[@]}"; do
             edit_sway "$path" --uninstall --dry-run
@@ -1507,6 +1522,9 @@ elif ! offer_tty_login; then
     profile=
 fi
 if [[ -n $profile ]]; then edit_login "$profile" --check; fi
+# A block from an earlier install is refreshed even where nothing was offered or the offer was declined.
+mapfile -t stale_profiles < <(refresh_login_profiles "$profile")
+for path in "${stale_profiles[@]}"; do edit_login "$path" --check; done
 
 # Check the manager before making changes, even when installing outside Sway.
 systemctl --user show-environment >/dev/null
@@ -1591,6 +1609,7 @@ systemctl --user daemon-reload
 systemctl --user enable "$polkit_unit"
 systemctl --user enable "$unit"
 if [[ -n $profile ]]; then edit_login "$profile"; fi
+for path in "${stale_profiles[@]}"; do edit_login "$path"; done
 if $gui; then apply_installer_answers; fi
 
 if in_sway; then

@@ -577,9 +577,21 @@ arrancar Sway automáticamente al iniciar sesión en `tty1`. Intro y `s`
 aceptan. `n`, el fin de entrada y la ejecución sin terminal omiten el cambio.
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
-dash y ksh. En `tty1`, si no hay una sesión Wayland ni X11, exporta
-`XDG_CURRENT_DESKTOP=sway` y ejecuta `exec sway`. La opción usa la consola
-del sistema y prescinde de un gestor gráfico.
+dash y ksh. Si no hay una sesión Wayland ni X11, el bloque exporta
+`XDG_CURRENT_DESKTOP=sway` y arranca Sway en dos casos: en `tty1` (consola
+clásica) con `exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
+de la pantalla, por lo que `sway` directo falla) con
+`exec kmscon-launch-gui sway`, solo si el inicio de sesión es el del terminal
+virtual 1 (`XDG_VTNR=1`), `KMS_START_SCRIPT` vale `kmscon-launch-gui` y no
+estás dentro de `tmux`, `screen` ni de una conexión `ssh`. Se ejecuta siempre
+el nombre fijo `kmscon-launch-gui`, nunca el valor de `KMS_START_SCRIPT`. Si
+`sway` o `kmscon-launch-gui` no están instalados, el inicio de sesión sigue
+como estaba. Al salir de Sway vuelves al inicio de sesión. La opción usa la
+consola del sistema y prescinde de un gestor gráfico.
+
+Al reinstalar o actualizar, un bloque escrito por una versión anterior se
+reemplaza por el actual en cada perfil donde esté, aunque no se acepte la
+oferta ni haya terminal; `--uninstall` lo retira.
 
 Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
 (fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana
@@ -657,7 +669,7 @@ con la forma de terminar: desinstalar desde la copia a la que apunta `app` o,
 si esa copia ya no existe (enlace roto), borrar `app` y repetir `--uninstall`.
 
 Si no, la desinstalación retira los bloques de autoarranque y de login
-en `tty1`, restaura las directivas comentadas y deshabilita, detiene y elimina
+en la consola (`tty1` o `kmscon`), restaura las directivas comentadas y deshabilita, detiene y elimina
 las unidades `swayshell.service` y `swayshell-polkit.service` que reconoce como
 publicadas por el proyecto. Si las modificaste o las sustituiste por un enlace,
 también las quita cuando el enlace `app` apunta a este repositorio, porque
