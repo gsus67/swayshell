@@ -112,7 +112,10 @@ class ReadmeTest(unittest.TestCase):
         quick = guide.index("## Instalación rápida")
         verified = guide.index(f"## {VERIFIED_HEADING}")
         self.assertLess(quick, verified)
-        self.assertIn("sha256sum --check SHA256SUMS", guide[verified:])
+        # The release sums may list files that are not downloaded (the ISO of swayshell-iso).
+        self.assertIn("sha256sum --check --ignore-missing SHA256SUMS", guide[verified:])
+        self.assertEqual(2, guide.count("sha256sum --check --ignore-missing SHA256SUMS"))
+        self.assertNotIn("sha256sum --check SHA256SUMS", guide)
         self.assertIn("--release \"$release\"", guide[verified:])
 
     def test_detail_moved_out_of_the_readme_is_in_the_docs(self):

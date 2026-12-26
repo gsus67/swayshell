@@ -580,6 +580,8 @@
   "manifest.setting_type": "{label}: incorrect setting type",
   "manifest.settings_object": "settings: expected an object",
   "install.cli_path": "Warning: add {path} to PATH to run swayshellctl by name.",
+  "install.complete_mark_failed": "Warning: could not write the completed-installation mark ({path}). The installation did finish, but the swayshell-iso first-login notice will offer it again.",
+  "install.complete_mark_remove_failed": "Warning: could not delete the completed-installation mark ({path}). Delete it by hand: while it exists, the swayshell-iso first-login notice will not offer the installation again.",
   "install.ui_continue": "Continue in the installer window. If you close it, the installation goes on here in text mode.",
   "install.ui_cancelled": "Installation cancelled.",
   "install.ui_apply_failed": "One of the chosen options could not be applied. You can change it later in Settings.",
