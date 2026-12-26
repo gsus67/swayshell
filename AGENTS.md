@@ -39,7 +39,9 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    descargado (con `npm`, que descarga él mismo, se muestra el comando completo).
    Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
    Añadir una herramienta o cambiar su método o su URL exige la aprobación del
-   usuario.
+   usuario. (f) Los orígenes `https` de módulos externos que el usuario escribe y
+   pide instalar: nada automático ni al arrancar, y nunca se autoriza su código sin
+   una persona.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,

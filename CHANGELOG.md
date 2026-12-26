@@ -12,13 +12,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de
   módulos) gana «Instalar módulos y controladores» (`shell/core/ModuleManagerWindow.qml`): se indica
   una URL `https` o una carpeta local, la ventana lista lo que contiene (también en subcarpetas y en
-  `drivers/`), muestra origen, paquetes, capacidades declaradas y SHA-256, y pide una confirmación de
-  confianza ligada a ese SHA-256; si el contenido cambia, aborta. Desde ella se activa, desactiva y
-  quita. Se ejecuta como usuario, solo llama a `swayshellctl` con argumentos en lista (sin `pkexec`
+  `drivers/`), muestra origen, paquetes, capacidades declaradas y SHA-256, e instala sin autorizar; si el
+  contenido cambia desde la revisión, aborta. Para autorizar abre una terminal con
+  `swayshellctl module trust ID --sha256=HASH`, donde hay que teclear el ID: nunca se autoriza sin
+  una persona. Desde la ventana se activa, desactiva y quita. Se ejecuta como usuario, solo llama a `swayshellctl` con argumentos en lista (sin `pkexec`
   ni `sudo`; si un módulo necesita un paso de sistema, avisa de consultar su README), muestra todo
   texto de terceros como texto plano y no consulta nada al arrancar. En `swayshellctl`: nuevo
   `module scan ORIGEN` (solo lectura, JSON, sin ejecutar código ni seguir enlaces fuera del árbol),
-  `module install --path/--sha256/--trust` y `module trust ID --sha256`. El manifiesto admite la clave
+  `module install --path/--sha256/--no-overwrite` y `module trust ID --sha256` (que solo aborta si el
+  contenido cambió). `module scan` copia cada candidato a una carpeta privada, toma de esa copia
+  datos y SHA-256, y rechaza rutas que no puede mostrar tal cual. El manifiesto admite la clave
   opcional `kind` (`"module"` por defecto o `"driver"`), validada. `module update` conserva la
   subcarpeta de origen. Textos es/en y pruebas unitarias en `tests/unit/test_module_cli.py`.
 

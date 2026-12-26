@@ -859,7 +859,9 @@ nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
 descargado (con `npm`, que descarga él mismo, se muestra el comando completo).
 Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
 Añadir una herramienta o cambiar su método o su URL exige la aprobación del
-usuario.
+usuario. (f) Los orígenes `https` de módulos externos que el usuario escribe y
+pide instalar: nada automático ni al arrancar, y nunca se autoriza su código sin
+una persona.
 """
 # The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
 APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}

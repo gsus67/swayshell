@@ -1100,7 +1100,10 @@ def module_info(module, source):
 
 
 def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_sha256=None):
-    """Authorize the installed content; with expected_sha256 the caller already showed it and asked."""
+    """Authorize the installed content after the user types its ID in a terminal.
+
+    expected_sha256 (the hash the graphical window showed) can only abort: it never replaces the question.
+    """
     if os.geteuid() == 0:
         raise ConfigError(t("cli.module_as_root"))
     if isinstance(module_id, str) and ("/" in module_id or module_id.startswith(".")):
@@ -1113,15 +1116,10 @@ def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_s
     if show_info:
         module_info(module, target)
     print(t("cli.module_info_hash", sha256=reviewed["sha256"]))
-    if expected_sha256 is not None:
-        # The window showed this hash and the user confirmed exactly that content: if it changed, abort.
-        if reviewed["sha256"] != expected_sha256:
-            raise ConfigError(t("cli.module_sha_mismatch"))
-        with state_lock(state_dir):
-            authorize_module(target, state_dir / "module-trust", reviewed)
-        print(t("cli.module_trusted", id=module_id))
-        return 0
-    # Installation's --yes and an empty answer never authorize executable code.
+    # The window showed this hash: if the content is no longer exactly that one, nothing is asked or authorized.
+    if expected_sha256 is not None and reviewed["sha256"] != expected_sha256:
+        raise ConfigError(t("cli.module_sha_mismatch"))
+    # Installation's --yes, --sha256 and an empty answer never authorize executable code: a person types the ID.
     if sys.stdin is None or not sys.stdin.isatty():
         print(t("cli.module_trust_tty", id=module_id))
         return 1
@@ -1154,7 +1152,8 @@ def module_scan(source):
     return 0
 
 
-def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None, trust=False):
+def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
+                   no_overwrite=False):
     if os.geteuid() == 0:
         raise ConfigError(t("cli.module_as_root"))
     modules_dir = config_dir / "modules"
@@ -1164,6 +1163,9 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         source_root, module = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
         module_id = module["id"]
         target = module_target(modules_dir, module_id)
+        # The graphical window never replaces a module: it does not depend on its own (possibly failed) list.
+        if no_overwrite and (target.exists() or target.is_symlink()):
+            raise ConfigError(t("cli.module_exists", id=module_id))
         if origin and subpath:
             origin = {**origin, "path": subpath}
         shown = (f"{origin['url']} ({subpath})" if subpath else origin["url"]) if origin else source_root
@@ -1184,10 +1186,9 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
     print(t("cli.module_installed", id=module_id, path=installed_path))
     if overwrite:
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
-    # The data block was shown above, before the confirmation: only the hash is new. With
-    # --trust the caller confirmed exactly that hash (the graphical window); else a terminal asks.
-    if (trust or enable) and module_trust(module_id, config_dir, state_dir, show_info=False,
-                                          expected_sha256=sha256 if trust else None) != 0:
+    # The data block was shown above, before the confirmation: only the hash is new. Installing never
+    # authorizes: only --enable goes on to the question in a terminal (the graphical window never passes it).
+    if enable and module_trust(module_id, config_dir, state_dir, show_info=False, expected_sha256=sha256) != 0:
         print(t("cli.module_installed_not_enabled", id=module_id), file=sys.stderr)
         return 1
     if enable:
@@ -1479,8 +1480,8 @@ def parse_args():
     install_cmd.add_argument("--yes", action="store_true", help=t("cli.module_yes_help"))
     install_cmd.add_argument("--path", metavar=t("cli.module_path_metavar"), help=t("cli.module_path_help"))
     install_cmd.add_argument("--sha256", type=sha256_text, metavar="SHA256", help=t("cli.module_sha256_help"))
-    install_cmd.add_argument("--trust", action="store_true", help=t("cli.module_trust_flag_help"))
-    scan_cmd = module_commands.add_parser("scan", help=t("cli.module_scan_help"))
+    install_cmd.add_argument("--no-overwrite", action="store_true", help=t("cli.module_no_overwrite_help"))
+    scan_cmd = module_commands.add_parser("scan",help=t("cli.module_scan_help"))
     scan_cmd.add_argument("source", metavar=t("cli.module_source_argument"))
     update_cmd = module_commands.add_parser("update", help=t("cli.module_update_help"))
     update_cmd.add_argument("id", nargs="?", metavar=id_metavar, help=t("cli.module_update_id_help"))
@@ -1498,9 +1499,6 @@ def parse_args():
     choices_of(module_commands)
     choices_of(commands)
     args = parser.parse_args()
-    if (args.action == "module" and args.module_action == "install" and args.trust
-            and args.sha256 is None):
-        install_cmd.error(t("cli.module_trust_needs_sha256"))
     if args.action == "apply":
         changes = args.appearance or args.enable or args.disable or args.setting
         if (args.if_missing and changes) or set(args.enable) & set(args.disable):
@@ -1683,7 +1681,7 @@ def execute(args, config_dir):
                 return module_trust(args.id, config_dir, state_dir, expected_sha256=args.sha256)
             if args.module_action == "install":
                 return module_install(args.source, config_dir, state_dir, enable=args.enable, yes=args.yes,
-                                      path=args.path, sha256=args.sha256, trust=args.trust)
+                                      path=args.path, sha256=args.sha256, no_overwrite=args.no_overwrite)
             if args.module_action == "update":
                 return module_update(args.id, config_dir, state_dir, yes=args.yes)
         return module_remove(args.id, config_dir, state_dir, executable, yes=args.yes)

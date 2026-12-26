@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.ui
+import "ThemedTerminal.js" as ThemedTerminal
 
 // Install, authorize, enable, disable and remove external modules and drivers.
 //
@@ -13,6 +14,10 @@ import qs.ui
 // executed) until the user confirms the SHA-256 shown: the confirmation is passed back to swayshellctl, which
 // aborts if the content is no longer exactly that one. Nothing is read when the shell starts; the window looks
 // at the installed modules only when it is opened, and at a source only when the user asks.
+//
+// Installing never authorizes the code to run. Authorizing needs a person: the window opens a terminal that
+// runs `swayshellctl module trust ID --sha256=HASH`, where the ID has to be typed (the hash only makes it
+// abort if the content changed since the review). Nothing in this window can authorize without that step.
 FloatingWindow {
     id: window
 
@@ -24,11 +29,15 @@ FloatingWindow {
     property bool reviewingInstalled: false
     property string foundSource: ""
     property string selectedId: ""
+    // The module being installed: once it is installed it is the one selected, so it can be authorized next.
+    property string justInstalled: ""
     property string confirming: ""
+    // Only set while reviewing an installed module: enable it once the terminal has authorized it.
     property bool enableAfter: false
     property string notice: ""
     property string detail: ""
-    readonly property bool busy: runner.running || lister.running
+    readonly property string controller: Quickshell.shellPath("../bin/swayshellctl")
+    readonly property bool busy: runner.running || lister.running || authorizer.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
 
     title: I18n.t("startmenu.module_manager")
@@ -49,6 +58,7 @@ FloatingWindow {
         visible = false;
         confirming = "";
         chosen = null;
+        enableAfter = false;
         found = null;
         notice = "";
         detail = "";
@@ -100,11 +110,24 @@ FloatingWindow {
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--expand-environment=no", "-p", "NoNewPrivileges=yes", "-p", "UMask=0077",
             "-p", "RuntimeMaxSec=180s", ...environment, "--",
-            Quickshell.shellPath("../bin/swayshellctl"), ...args];
+            controller, ...args];
+    }
+
+    // The terminal where a person authorizes the code: the arguments are a list, nothing goes through a shell.
+    function terminalCommand(args: var): var {
+        const session = ["WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP",
+            "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"]
+            .map(name => [name, Quickshell.env(name)])
+            .filter(pair => pair[1])
+            .map(pair => "--setenv=" + pair.join("="));
+        return ["/usr/bin/systemd-run", "--user", "--wait", "--collect", "--expand-environment=no",
+            "-p", "Type=exec", "-p", "NoNewPrivileges=yes", "-p", "UMask=0077", ...session, "--",
+            ...ThemedTerminal.command("swayshell-maintenance-module-trust", I18n.t("modules_manager.authorize"), Theme),
+            "--hold", "--", controller, ...args];
     }
 
     function run(operation: string, args: var): void {
-        if (busy)
+        if (runner.running)
             return;
         notice = "";
         detail = "";
@@ -138,36 +161,49 @@ FloatingWindow {
     function review(entry: var): void {
         chosen = entry;
         reviewingInstalled = false;
+        enableAfter = false;
         confirming = "";
         notice = "";
         detail = "";
     }
 
     function reviewInstalled(): void {
+        enableAfter = false;
         if (current)
             run("inspect", ["module", "scan", "--", Theme.configHome + "/swayshell/modules/" + current.id]);
     }
 
     function leaveReview(): void {
         chosen = null;
+        enableAfter = false;
         confirming = "";
     }
 
+    // Installs the reviewed content without authorizing it: the code does not run until it is authorized
+    // in a terminal. --no-overwrite makes swayshellctl itself refuse to replace a module that exists.
     function confirm(): void {
         const operation = confirming;
         confirming = "";
-        if (!chosen || !/^[0-9a-f]{64}$/.test(chosen.sha256 ?? ""))
+        if (operation !== "install" || !chosen || !/^[0-9a-f]{64}$/.test(chosen.sha256 ?? ""))
             return;
-        if (operation === "install") {
-            const args = ["module", "install", "--yes", "--trust", "--sha256=" + chosen.sha256];
-            if (enableAfter)
-                args.push("--enable");
-            if ((chosen.path ?? ".") !== ".")
-                args.push("--path=" + chosen.path);
-            run("install", [...args, "--", foundSource]);
-        } else if (operation === "authorize") {
-            run("trust", ["module", "trust", "--sha256=" + chosen.sha256, "--", chosen.id]);
-        }
+        const args = ["module", "install", "--yes", "--no-overwrite", "--sha256=" + chosen.sha256];
+        if ((chosen.path ?? ".") !== ".")
+            args.push("--path=" + chosen.path);
+        justInstalled = chosen.id;
+        run("install", [...args, "--", foundSource]);
+    }
+
+    // Opens the terminal where the ID is typed to authorize the installed module the user reviewed.
+    function authorize(): void {
+        if (busy || !chosen || !reviewingInstalled || !/^[0-9a-f]{64}$/.test(chosen.sha256 ?? "")
+                || !/^[a-z][a-z0-9-]{0,63}$/.test(chosen.id ?? ""))
+            return;
+        notice = "";
+        detail = "";
+        authorizer.moduleId = chosen.id;
+        authorizer.enableOnSuccess = enableAfter;
+        authorizer.command = terminalCommand(["module", "trust", "--sha256=" + chosen.sha256, "--", chosen.id]);
+        authorizer.running = true;
     }
 
     function finish(operation: string, ok: bool, output: string, errors: string): void {
@@ -202,15 +238,14 @@ FloatingWindow {
         }
         confirming = "";
         notice = {
-            install: "modules_manager.installed_ok", trust: "modules_manager.authorized_ok",
-            enable: "modules_manager.enabled_ok", disable: "modules_manager.disabled_ok",
-            remove: "modules_manager.removed_ok"
+            install: "modules_manager.installed_ok", enable: "modules_manager.enabled_ok",
+            disable: "modules_manager.disabled_ok", remove: "modules_manager.removed_ok"
         }[operation] ?? "";
         if (operation === "install") {
             found = null;
             chosen = null;
-        } else if (operation === "trust") {
-            chosen = null;
+            enableAfter = false;
+            selectedId = justInstalled;
         } else if (operation === "remove") {
             selectedId = "";
         }
@@ -244,6 +279,30 @@ FloatingWindow {
         stderr: StdioCollector { id: errors }
         onExited: (code, exitStatus) => window.finish(runner.operation, code === 0 && exitStatus === 0,
             output.text, errors.text)
+    }
+
+    // The terminal where the person types the module's ID. It starts only when asked.
+    Process {
+        id: authorizer
+        property string moduleId: ""
+        property bool enableOnSuccess: false
+        stdinEnabled: false
+        onExited: (code, exitStatus) => {
+            const authorized = code === 0 && exitStatus === 0;
+            window.notice = authorized ? "modules_manager.authorized_ok" : "modules_manager.authorize_failed";
+            if (authorized) {
+                window.chosen = null;
+                window.confirming = "";
+                window.enableAfter = false;
+                if (enableOnSuccess) {
+                    // The authorization was typed and accepted in the terminal: only now it can be enabled.
+                    window.run("enable", ["apply", "--enable=" + moduleId]);
+                    window.notice = "modules_manager.authorized_ok";
+                    return;
+                }
+            }
+            window.reload();
+        }
     }
 
     Item {
@@ -319,26 +378,26 @@ FloatingWindow {
             ListView {
                 id: candidates
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(count, 4) * Theme.menuRowHeight
+                Layout.preferredHeight: Math.min(count, 4) * Theme.menuDetailHeight
                 visible: !window.chosen && count > 0
                 clip: true
                 model: window.found?.modules ?? []
                 ScrollBar.vertical: ThemedScrollBar {}
-                delegate: IconButton {
+                // The name is the first line (cut at the end when it is long); the ID, the type and the state
+                // or the error are always on the second one, so a long name never hides them.
+                delegate: ModuleRow {
                     id: candidateRow
                     required property var modelData
-                    readonly property bool usable: !modelData.error && !!modelData.sha256
-                        && !window.isInstalled(modelData.id)
                     width: candidates.width
-                    height: Theme.menuRowHeight
-                    label: modelData.error
-                        ? window.plain(modelData.path, 120) + ": " + I18n.t("modules_manager.cannot_install")
-                            + " (" + window.plain(modelData.error, 120) + ")"
-                        : window.plain(modelData.name, 80) + " · " + window.kindLabel(modelData.kind) + " · "
-                            + window.plain(modelData.id, 64)
-                            + (window.isInstalled(modelData.id) ? " · " + I18n.t("modules_manager.already_installed") : "")
-                    enabled: !window.busy && usable
-                    onClicked: window.review(candidateRow.modelData)
+                    usable: !window.busy && !modelData.error && !!modelData.sha256
+                        && !window.isInstalled(modelData.id)
+                    label: modelData.error ? window.plain(modelData.path, 120) : window.plain(modelData.name, 80)
+                    contextLabel: modelData.error
+                        ? I18n.t("modules_manager.cannot_install") + ": " + window.plain(modelData.error, 120)
+                        : window.plain(modelData.id, 64) + " · " + window.kindLabel(modelData.kind)
+                            + (window.isInstalled(modelData.id)
+                                ? " · " + I18n.t("modules_manager.already_installed") : "")
+                    onActivated: window.review(candidateRow.modelData)
                 }
             }
 
@@ -367,19 +426,18 @@ FloatingWindow {
                 clip: true
                 model: window.installed
                 ScrollBar.vertical: ThemedScrollBar {}
-                delegate: IconButton {
+                delegate: ModuleRow {
                     id: installedRow
                     required property var modelData
                     width: installedList.width
-                    height: Theme.menuRowHeight
-                    label: window.plain(modelData.name ?? modelData.id, 80) + " · "
-                        + window.kindLabel(modelData.kind) + " · "
+                    usable: !window.busy
+                    selected: window.selectedId === modelData.id
+                    label: window.plain(modelData.name ?? modelData.id, 80)
+                    contextLabel: window.plain(modelData.id, 64) + " · " + window.kindLabel(modelData.kind) + " · "
                         + I18n.t(modelData.trusted !== true ? "modules_manager.state_untrusted"
                             : modelData.enabled === true ? "modules_manager.state_enabled"
                             : "modules_manager.state_disabled")
-                    highlighted: window.selectedId === modelData.id
-                    enabled: !window.busy
-                    onClicked: {
+                    onActivated: {
                         window.notice = "";
                         window.selectedId = installedRow.modelData.id;
                     }
@@ -491,8 +549,9 @@ FloatingWindow {
                 text: {
                     if (window.confirming !== "")
                         return I18n.t(window.confirming === "install" ? "modules_manager.confirm_install"
-                            : window.confirming === "authorize" ? "modules_manager.confirm_authorize"
                             : "modules_manager.confirm_remove");
+                    if (authorizer.running)
+                        return I18n.t("modules_manager.waiting_terminal");
                     const message = window.notice ? I18n.t(window.notice)
                         : window.busy ? I18n.t("settings.working") : "";
                     return window.detail ? message + " " + window.detail : message;
@@ -523,7 +582,7 @@ FloatingWindow {
 
                 IconButton {
                     label: I18n.t("modules_manager.enable_after")
-                    visible: !window.reviewingInstalled
+                    visible: window.reviewingInstalled
                     highlighted: window.enableAfter
                     enabled: !window.busy
                     onClicked: window.enableAfter = !window.enableAfter
@@ -536,10 +595,14 @@ FloatingWindow {
                 }
 
                 IconButton {
-                    label: I18n.t(window.reviewingInstalled ? "modules_manager.authorize"
-                        : "modules_manager.install_trust")
+                    label: I18n.t(window.reviewingInstalled ? "modules_manager.authorize" : "modules_manager.install")
                     enabled: !window.busy
-                    onClicked: window.confirming = window.reviewingInstalled ? "authorize" : "install"
+                    onClicked: {
+                        if (window.reviewingInstalled)
+                            window.authorize();
+                        else
+                            window.confirming = "install";
+                    }
                 }
             }
 
@@ -581,6 +644,38 @@ FloatingWindow {
         textFormat: Text.PlainText
         font.family: Theme.fontFamily
         font.pixelSize: Theme.bodyFontSize
+    }
+
+    // A row of a list: the name on the left (cut at its end) and, under it, the line with the ID, the type and
+    // the state or the error. The whole row is the control, with the pointer, the keyboard and a screen reader.
+    component ModuleRow: ListRow {
+        id: moduleRow
+        property bool usable: true
+        property bool selected: false
+        signal activated()
+
+        height: Theme.menuDetailHeight
+        menuStyle: true
+        actionable: usable
+        focusHighlight: true
+        unavailable: !usable
+        showDetailWhenUnavailable: true
+        activeFocusOnTab: usable
+        detail: selected ? "✓" : ""
+        accessibleDescription: contextLabel
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: if (usable) activated()
+        Keys.onReturnPressed: if (usable) activated()
+        Keys.onEnterPressed: if (usable) activated()
+        Keys.onSpacePressed: event => {
+            if (usable && !event.isAutoRepeat)
+                activated();
+        }
+
+        TapHandler {
+            enabled: moduleRow.usable
+            onTapped: moduleRow.activated()
+        }
     }
 
     // One line of the review: the label and the (third-party) value as plain text.

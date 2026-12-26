@@ -95,11 +95,13 @@ bin/swayshellctl module remove taskbar
   `module install --path SUBCARPETA` instala solo ese módulo del origen y
   `module update` vuelve a usar la misma subcarpeta.
 - `module install --sha256 HASH` aborta, antes de publicar, si el contenido
-  preparado no coincide con el SHA-256 revisado. `--trust` (exige `--sha256`)
-  autoriza exactamente ese contenido sin terminal; `module trust <id> --sha256 HASH`
-  hace lo mismo para uno ya instalado. Es lo que usa la ventana gráfica
-  («Instalar módulos y controladores» en el menú de inicio), que no usa `pkexec`
-  ni `sudo`: si un módulo necesita un paso de sistema, solo avisa de consultar su
+  preparado no coincide con el SHA-256 revisado; `module trust <id> --sha256 HASH`
+  aborta igual si el contenido cambió, pero nunca autoriza sin terminal: el ID se
+  teclea siempre en una terminal interactiva. `module install --no-overwrite` se
+  niega a reemplazar un módulo ya instalado. Es lo que usa la ventana gráfica
+  («Instalar módulos y controladores» en el menú de inicio): instala sin autorizar
+  y, para autorizar, abre una terminal con `module trust`. No usa `pkexec` ni
+  `sudo`: si un módulo necesita un paso de sistema, solo avisa de consultar su
   README.
 - `module update [id] [--yes]` consulta el repositorio de cada módulo
   instalado desde Git, o solo el del ID indicado. Muestra el commit anterior

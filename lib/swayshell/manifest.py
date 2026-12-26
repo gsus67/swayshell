@@ -40,6 +40,7 @@ MODULE_MAX_DEPTH = 8
 SCAN_MAX_DEPTH = 4
 SCAN_MAX_DIRECTORIES = 2000
 SCAN_MAX_MODULES = 50
+SCAN_PATH_LIMIT = 240
 MODULE_SOURCE_FILE = ".source.json"
 MODULE_GIT_PROTOCOLS = ("https",)
 GIT_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -445,6 +446,9 @@ def clean_subpath(value):
 
 def module_subdirectory(root, relative):
     """Return the module folder `relative` inside root, without crossing a link on the way."""
+    # The source root is treated the same way by `scan` and by `install --path`: a link is refused.
+    if root.is_symlink():
+        raise ConfigError(t("cli.module_source_symlink"))
     if relative in (None, "", "."):
         return root
     directory = root
@@ -497,11 +501,13 @@ def scan_modules(root, *, bundled_root=None):
     modules = []
     for directory in found:
         relative = directory.relative_to(root).as_posix()
-        entry = {"path": plain_text(relative, 240)}
+        entry = {"path": relative}
         try:
-            source_root, module = validate_module_source(directory, bundled_root=bundled_root)
-            fingerprint = module_fingerprint(source_root)
+            _check_scan_path(relative)
+            module, fingerprint = _scan_candidate(directory, root, bundled_root)
         except (ConfigError, OSError) as exc:
+            # A path that cannot be shown exactly as it is is never offered: only the error says why.
+            entry["path"] = plain_text(relative, SCAN_PATH_LIMIT)
             entry["error"] = plain_text(str(exc), 240)
         else:
             entry.update(
@@ -511,6 +517,47 @@ def scan_modules(root, *, bundled_root=None):
             )
         modules.append(entry)
     return {"modules": modules, "truncated": truncated}
+
+
+def _check_scan_path(relative):
+    """The path of a candidate is shown and later passed back as --path: it must be both, unchanged."""
+    try:
+        if relative != ".":
+            clean_subpath(relative)
+        safe = len(relative) <= SCAN_PATH_LIMIT and relative == plain_text(relative, SCAN_PATH_LIMIT)
+    except ConfigError:
+        safe = False
+    if not safe:
+        raise ConfigError(t("cli.module_scan_path_unsafe"))
+
+
+def _scan_candidate(directory, scan_root, bundled_root):
+    """Read one candidate once: copy it into a private folder, then take the data and the hash from the copy.
+
+    The manifest shown and the SHA-256 the user confirms come from the same bytes, so the source cannot
+    change between the two reads. The copy is deleted when this returns.
+    """
+    resolved = directory.resolve(strict=True)
+    if directory.is_symlink() or not resolved.is_relative_to(scan_root):
+        raise ConfigError(t("cli.module_outside_dir"))
+    with tempfile.TemporaryDirectory(prefix="swayshell-scan-") as holder:
+        staging = Path(holder) / "module"
+        staging.mkdir(mode=0o700)
+        _process_module_tree(resolved, staging)
+        manifest = staging / "module.json"
+        if manifest.is_symlink() or not manifest.is_file():
+            raise ConfigError(t("manifest.missing"))
+        module = validate_manifest(load_json(manifest), staging, check_directory_name=False)
+        _reject_bundled_conflict(module["id"], bundled_root)
+        return module, module_fingerprint(staging)
+
+
+def _reject_bundled_conflict(module_id, bundled_root):
+    if module_id in RETIRED_MODULES or (
+        bundled_root is not None
+        and ((bundled_root / module_id).exists() or (bundled_root / module_id).is_symlink())
+    ):
+        raise ConfigError(t("cli.module_bundled_conflict", id=module_id))
 
 
 def validate_module_source(source, *, bundled_root=None):
@@ -528,12 +575,7 @@ def validate_module_source(source, *, bundled_root=None):
     if not manifest_path.resolve(strict=True).is_relative_to(source_root):
         raise ConfigError(t("cli.module_outside_dir"))
     module = validate_manifest(load_json(manifest_path), source_root, check_directory_name=False)
-    module_id = module["id"]
-    if module_id in RETIRED_MODULES or (
-        bundled_root is not None
-        and ((bundled_root / module_id).exists() or (bundled_root / module_id).is_symlink())
-    ):
-        raise ConfigError(t("cli.module_bundled_conflict", id=module_id))
+    _reject_bundled_conflict(module["id"], bundled_root)
     return source_root, module
 
 

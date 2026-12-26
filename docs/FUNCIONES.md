@@ -148,8 +148,9 @@ También puedes hacerlo con ratón: en el menú de inicio, página de módulos,
 «Instalar módulos y controladores» abre una ventana donde indicas una URL
 `https` o una carpeta local, eliges entre los módulos y controladores que
 contiene (`swayshellctl module scan`), revisas origen, paquetes, capacidades
-declaradas y SHA-256, y confirmas la confianza ligada a ese SHA-256. Desde la
-misma ventana activas, desactivas o quitas los instalados. No usa permisos de
+declaradas y SHA-256, e instalas; autorizar el código se hace después en una
+terminal, donde tecleas el ID. Desde la misma ventana activas, desactivas o
+quitas los instalados. No usa permisos de
 administrador. Detalles en
 [Instalar desde la ventana gráfica](MODULOS-EXTERNOS.md#instalar-desde-la-ventana-gráfica).
 
