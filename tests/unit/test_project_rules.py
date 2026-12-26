@@ -2872,7 +2872,8 @@ class ProjectRulesTests(unittest.TestCase):
     def test_documented_verified_install_flow_is_not_a_finding(self):
         text = ('curl -fsSLo "swayshell-$release.tar.gz" "https://x/swayshell-$release.tar.gz"\n'
                 'curl -fsSLo SHA256SUMS "https://x/SHA256SUMS"\n'
-                'sha256sum --check --ignore-missing SHA256SUMS &&\n'
+                'awk -v f="swayshell-$release.tar.gz" \'$2 == f || $2 == "*" f\' SHA256SUMS'
+                ' | sha256sum --check &&\n'
                 '  tar -xzf "swayshell-$release.tar.gz" &&\n'
                 '  bash swayshell/scripts/bootstrap.sh --release\n')
         self.assertEqual([], list(shell_flow_findings(logical_lines(text))))

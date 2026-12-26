@@ -30,6 +30,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   opcional `kind` (`"module"` por defecto o `"driver"`), validada. `module update` conserva la
   subcarpeta de origen. Textos es/en y pruebas unitarias en `tests/unit/test_module_cli.py`.
 
+- **El bootstrap instala desde archivos locales y el instalador deja una marca de instalación completa (#482).**
+  `scripts/bootstrap.sh --from-file TARBALL --sums SHA256SUMS` instala un release cuyo tarball y lista de
+  digests ya están en el sistema (los deja un medio de instalación como swayshell-iso): no descarga nada ni
+  consulta firmas, trabaja sobre copias privadas de ambos archivos, aplica las mismas comprobaciones que a un
+  release descargado (SHA-256 del tarball y validación de cada miembro antes de extraer) y rechaza
+  `--release`, `SWAYSHELL_RELEASE`, `--require-signature` y `--allow-unsigned`. Las líneas de otros archivos
+  en `SHA256SUMS` se ignoran en cualquier orden y nunca valen para el tarball. Al terminar con éxito,
+  `scripts/install.sh` escribe `~/.local/state/swayshell/instalacion-completa` (ruta fija, sin
+  `XDG_STATE_HOME`) y `--uninstall` la retira; si no se puede escribir o borrar, avisa sin fallar
+  (`install.complete_mark_failed` y `install.complete_mark_remove_failed`, en es y en). La instalación
+  verificada comprueba ahora solo la línea del tarball (`grep -F … SHA256SUMS | sha256sum --check`),
+  porque `SHA256SUMS` puede enumerar otros archivos del release y la comprobación debe fallar si falta
+  la del tarball. `docs/INSTALACION.md` documenta los archivos locales, la marca y el
+  contrato estable para swayshell-iso, que construye la ISO y su aviso de primer inicio en otro
+  repositorio; este no construye ISO.
+
 - **`ruff check .` queda sin errores y sus manejadores amplios se justifican (#480).** Se quitan los
   `noqa: PTH123` de `lib/swayshell/selinux_preflight.py` (esa regla no está activa, así que RUF100 los
   marcaba como «no usados») y `ruff.toml` fija `required-version = ">=0.17.7,<0.18"`. La prueba de
