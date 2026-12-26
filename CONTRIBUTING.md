@@ -189,12 +189,17 @@ más reglas que la CI (E402 y E731, para que RUF100 no marque sus `noqa`) y orde
 las importaciones con la sección `[lint.isort]`.
 
 Conjunto de reglas de ruff que se exige: el de `ruff.toml` (`ruff check .`: las
-reglas por defecto de la versión fijada de ruff más `S`, `E402` y `E731` por
-`extend-select`; E402 no aplica a `tests/**`) y la pasada `ruff check --select S .`
-de la CI. No se activan más reglas. Los `noqa` de otras reglas (p. ej. `PTH123` o
-`BLE001`) no activan esa regla: aclaran por qué el código es seguro o intencionado,
-y no hay que quitarlos ni imponer esas reglas; solo se exigen los que una prueba
-comprueba.
+reglas por defecto de ruff, que incluyen entre otras RUF100, BLE001, C408, PLW1510,
+SIM, FLY e I, más `S`, `E402` y `E731` por `extend-select`; E402 no aplica a
+`tests/**`) y la pasada `ruff check --select S .` de la CI. No se activan más reglas.
+`ruff.toml` fija `required-version = ">=0.17.7,<0.18"` porque el conjunto por
+defecto cambia entre versiones menores (la CI usa `0.17.7` en `security.yml`).
+Como RUF100 forma parte de ese conjunto, un `noqa` de una regla que no está activa
+(p. ej. `PTH123`) se marca como «no usado»: quítalo y deja el motivo en un comentario
+normal. Un `noqa` de una regla activa (p. ej. `BLE001`, `E402`, `E731` o `S…`) debe
+llevar su motivo tras ` - `; en un manejador que relanza la excepción no hace falta
+`noqa` (ruff no lo marca) y basta el comentario `# reraises - motivo`, que
+`tests/unit/test_startmenu_security.py` comprueba con las mismas reglas que ruff.
 
 Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones: añade cada
 script nuevo a `files=(...)` en `.github/workflows/security.yml`, como exige el test

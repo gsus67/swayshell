@@ -367,27 +367,33 @@ class SecurityMainTests(unittest.TestCase):
         lines = source.splitlines()
 
         def raises(handler):
-            """Whether the handler re-raises, without looking into nested scopes.
+            """Whether the handler re-raises, as ruff (BLE001) decides it.
 
-            Only a bare `raise` or a `raise ... from <the caught exception>` counts: ruff (BLE001) still flags
-            `raise Other()` without that cause, so such a handler needs its `noqa`.
+            Counts a bare `raise`, `raise <the caught name>` and `raise ... from <the caught name>`; ruff still
+            flags `raise Other()` without that cause. Like ruff, it does not look into nested `try` statements
+            (`Try` and `TryStar`) or nested scopes: a `raise` there leaves the handler flagged, so such a
+            handler needs its `noqa`.
             """
+
+            def is_caught(expr):
+                return handler.name is not None and isinstance(expr, ast.Name) and expr.id == handler.name
+
             pending = list(handler.body)
             while pending:
                 node = pending.pop()
-                if isinstance(node, ast.Raise) and (
-                        node.exc is None
-                        or (handler.name is not None and isinstance(node.cause, ast.Name)
-                            and node.cause.id == handler.name)):
+                if isinstance(node, ast.Raise) and (node.exc is None or is_caught(node.exc) or is_caught(node.cause)):
                     return True
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                if not isinstance(node, (ast.Try, ast.TryStar, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
+                                         ast.ClassDef)):
                     pending.extend(ast.iter_child_nodes(node))
             return False
 
         def is_broad(handler):
+            """Whether ruff reports it as BLE001: `Exception` or `BaseException`; a bare `except:` is E722."""
+            if handler.type is None:
+                return False
             kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-            return any(kind is None or (isinstance(kind, ast.Name) and kind.id in {"Exception", "BaseException"})
-                       for kind in kinds)
+            return any(isinstance(kind, ast.Name) and kind.id in {"Exception", "BaseException"} for kind in kinds)
 
         handlers = [node for node in ast.walk(ast.parse(source))
                     if isinstance(node, ast.ExceptHandler) and is_broad(node)]
