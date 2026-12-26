@@ -33,11 +33,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   gráfico activo, con una shell de entrada no soportada, con la ventana del instalador cuando no
   ofreció la opción, fin de entrada); con `--yes` y terminal sí se pregunta. Si se responde que no
   (o se desmarca la opción de la ventana), los bloques antiguos quedan como estaban. La pregunta
-  acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas; se ignoran los espacios y tabuladores alrededor).
+  acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas; se ignora todo el espacio en blanco alrededor).
   `--dry-run` hace la misma comprobación que la instalación, sin escribir: anuncia
   (`install.dry_refresh_login`) solo los perfiles cuyo bloque antiguo cambiaría, y no dice nada de
   uno que ya es el actual. Un perfil con el bloque mal formado, de solo lectura o que no se
   puede escribir no aborta la instalación: avisa (`install.tty_login_refresh_skipped`) y sigue.
+  La excepción es el perfil por el que se pregunta, si se responde que sí: con el bloque mal
+  formado la instalación se detiene, y `--dry-run`, que no pregunta y toma la respuesta de Intro
+  (sí), se detiene igual con el mismo error.
   En la consola `kmscon`, `XDG_CURRENT_DESKTOP=sway` se pone solo para `sway`, delante de su orden:
   la shell que sustituye al inicio de sesión cuando falta `sway` (127) no la hereda. En `tty1`
   se exporta como antes.

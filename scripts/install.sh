@@ -1220,9 +1220,15 @@ refresh_stale_login() {
     return 1
 }
 
-offer_tty_login() {
+# tty_login_asked says whether the install asks about starting Sway on tty1: only on a terminal and
+# without a display manager. The dry run uses it to predict the same.
+tty_login_asked() {
     [[ -t 0 ]] || return 1
-    if systemctl is-active --quiet display-manager.service; then return 1; fi
+    ! systemctl is-active --quiet display-manager.service
+}
+
+offer_tty_login() {
+    tty_login_asked || return 1
     local status=0
     confirm_default_yes install.tty_login_prompt || status=$?
     # Only an answer that is not yes declines: an old login block then stays as it was.
@@ -1447,8 +1453,12 @@ if $dry_run; then
     message install.dry_configure_sway "legacy_unit=$legacy_unit" "path=$sway_config"
     # A real install refreshes the block of an earlier install in every profile that holds it, unless
     # the first-console question is answered no: a dry run asks nothing and says so. It makes the same
-    # check as the install, without writing: a block that is current says nothing, one that cannot be
+    # checks as the install, without writing, and takes the answer Enter gives (yes) where the install
+    # would ask: the profile asked about is checked as the install does, so a damaged block in it ends
+    # the dry run too. After that, a block that is current says nothing, one that cannot be
     # refreshed is a warning with its reason, and only one that would change is announced.
+    profile=$(login_profile)
+    if [[ -n $profile ]] && tty_login_asked; then edit_login "$profile" --check; fi
     while IFS= read -r path; do
         if refresh_stale_login "$path" --check && [[ -n $(edit_login "$path" --dry-run) ]]; then
             message install.dry_refresh_login "path=$path"
@@ -1553,9 +1563,10 @@ elif ! offer_tty_login; then
     profile=
 fi
 if [[ -n $profile ]]; then edit_login "$profile" --check; fi
-# A block from an earlier install is refreshed where nothing was asked (--yes, no terminal), unless
-# the user said no. What stops it (a block that is damaged, a read-only profile, a link to
-# somewhere else) is reported and the install goes on.
+# A block from an earlier install is refreshed where nothing was asked (no terminal, a display manager,
+# a shell without a profile, end of input), unless the user said no; --yes does not skip the question.
+# What stops it (a block that is damaged, a read-only profile, a link to somewhere else) is reported
+# and the install goes on.
 stale_profiles=()
 if ! $tty_login_declined; then mapfile -t stale_profiles < <(refresh_login_profiles "$profile"); fi
 refreshable_profiles=()

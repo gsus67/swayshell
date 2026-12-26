@@ -139,10 +139,10 @@ class InstallTests(unittest.TestCase):
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
 
-    def install_with_login_answer(self, answer, typed_ahead=b""):
+    def install_with_login_answer(self, answer, typed_ahead=b"", options=("--yes",)):
         """Run the installer in a terminal and type the answer once the tty1 question is on screen."""
         master, terminal = pty.openpty()
-        command = [str(ROOT / "scripts/install.sh"), "--yes"]
+        command = [str(ROOT / "scripts/install.sh"), *options]
         try:
             os.write(master, typed_ahead)
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -3175,6 +3175,27 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(profile.read_bytes(), damaged)
         self.assertNotRegex(result.stderr, "no se actualizó el bloque|was not updated")
+
+    def test_the_dry_run_predicts_what_the_install_does_with_a_damaged_block_in_the_profile_asked_about(self):
+        profile = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        profile.write_bytes(damaged)
+        self.env["SHELL"] = "/bin/sh"
+        # Answering yes the install stops at the damaged block; the dry run, which asks nothing, stops too.
+        real = self.install_with_login_answer(b"\n")
+        dry = self.install_with_login_answer(b"", options=("--dry-run",))
+        self.assertNotEqual(real.returncode, 0, real.stderr)
+        self.assertEqual(dry.returncode, real.returncode, dry.stderr)
+        for result in (real, dry):
+            self.assertIn(str(profile), result.stderr)
+            self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertNotRegex(dry.stdout, self.ANNOUNCED_REFRESH)
+        self.assertEqual(profile.read_bytes(), damaged)
+        # Where nothing is asked (no terminal) both warn and go on.
+        self.assertEqual(self.install("--yes").returncode, 0)
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stderr, self.SKIPPED_REFRESH)
 
     def test_the_old_login_block_is_updated_in_another_profile_than_the_one_offered(self):
         # A .bash_profile made later does not take over the block an earlier install wrote in .profile.

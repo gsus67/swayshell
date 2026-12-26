@@ -575,7 +575,7 @@ manual desde Sway, usa `I3SOCK="$SWAYSOCK" quickshell -p shell/shell.qml`.
 En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
 arrancar Sway automáticamente al iniciar sesión en la primera consola
 (`tty1`). La pregunta se hace también con `--yes` si hay terminal. Intro, `s`,
-`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas; se ignoran los espacios y tabuladores alrededor)
+`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas; se ignora todo el espacio en blanco alrededor)
 aceptan; cualquier otra respuesta rechaza. El fin de entrada
 y la ejecución sin terminal no añaden el bloque.
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
