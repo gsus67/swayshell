@@ -390,9 +390,10 @@ detect_package_manager() {
 }
 
 # confirm_default_yes returns 0 for yes, 1 for an answer that is not yes and 2 when nobody answered
-# (no input at all).
+# (no input at all). Text typed and ended by end of input instead of Enter (n, Ctrl-D, Ctrl-D) is an
+# answer: read fails on it but leaves the text in answer.
 confirm_default_yes() {
-    local answer
+    local answer=""
     # Enter accepts, so one typed before the question is on screen must not answer it.
     if [[ -t 0 ]]; then
         discard_typed_input
@@ -401,9 +402,9 @@ confirm_default_yes() {
     fi
     message "$@" >&2
     if [[ -t 0 ]]; then
-        IFS= read -r answer || return 2
+        IFS= read -r answer || [[ -n $answer ]] || return 2
     else
-        { IFS= read -r answer </dev/tty; } 2>/dev/null || return 2
+        { IFS= read -r answer </dev/tty; } 2>/dev/null || [[ -n $answer ]] || return 2
     fi
     answer=${answer#"${answer%%[![:space:]]*}"}
     answer=${answer%"${answer##*[![:space:]]}"}
@@ -1211,11 +1212,16 @@ edit_login() {
 }
 
 # refresh_stale_login updates, or with --check only checks, the block of an earlier install in a profile
-# nobody was asked about. A failure is a warning with the reason, never the end of the install.
+# other than the one asked about (the dry run uses it on that one too). A failure is a warning with the
+# reason, never the end of the install.
 refresh_stale_login() {
     local path=$1 reason
     shift
     if reason=$(edit_login "$path" "$@" 2>&1 >/dev/null); then return 0; fi
+    # edit_login says "path: reason" and a read-only profile ends the reason with its path again: the
+    # warning names the path once. A different path (a link target) stays.
+    reason=${reason#"$path: "}
+    reason=${reason%": $path"}
     message install.tty_login_refresh_skipped "path=$path" "reason=$reason" >&2
     return 1
 }

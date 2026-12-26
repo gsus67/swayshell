@@ -3086,6 +3086,20 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(profile.read_bytes(), b"# user profile\nexport AFTER=1\n")
 
+    def test_declining_with_an_answer_ended_by_end_of_input_leaves_an_old_login_block_as_it_was(self):
+        # "n" without Enter, then Ctrl-D twice (the first only hands the text over): it is an answer, not
+        # the end of input with nothing typed, so the block of an earlier install is not refreshed.
+        original = b"# user profile\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n"
+        profile = self.home / ".profile"
+        self.env["SHELL"] = "/bin/sh"
+        profile.write_bytes(original)
+        other = self.home / ".bash_login"
+        other.write_bytes(self.OLD_TTY_LOGIN)
+        result = self.install_with_login_answer(b"n\x04\x04")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), original)
+        self.assertEqual(other.read_bytes(), self.OLD_TTY_LOGIN)
+
     def test_an_old_login_block_is_replaced_where_it_is(self):
         profile = self.home / ".profile"
         profile.write_bytes(b"# before\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n")
@@ -3162,6 +3176,11 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(bad.read_bytes(), content)
                 self.assertIn(str(bad), result.stderr)
                 self.assertRegex(result.stderr, "no se actualizó el bloque|was not updated")
+                # The reason is plain text: no Python quotes around the path, no "path: reason" pair.
+                self.assertNotIn(f"'{bad}'", result.stderr)
+                self.assertNotIn(f"{bad}: ", result.stderr)
+                # The path appears once, also when the reason is a read-only profile.
+                self.assertEqual(result.stderr.count(str(bad)), 1, result.stderr)
                 # The other profile is refreshed all the same.
                 self.assertIn(b"kmscon-launch-gui sh -c", good.read_bytes())
                 bad.chmod(0o600)

@@ -863,7 +863,13 @@ def main():
                            validate=args.validate)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             # --colors-only and --window-rules may come without a path: then there is no file to name.
-            print(f"{str(args.path)!r}: {str(error)!r}" if args.path else str(error), file=sys.stderr)
+            # With --login-profile the installer reads "path: reason" (plain text: it takes the path off
+            # to warn with the reason alone); the reason is the system's own (strerror) when the error
+            # comes from it, else the message.
+            if args.login_profile:
+                print(f"{args.path}: {getattr(error, 'strerror', None) or error}", file=sys.stderr)
+            else:
+                print(f"{str(args.path)!r}: {str(error)!r}" if args.path else str(error), file=sys.stderr)
             return 1
     return 0
 

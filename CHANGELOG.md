@@ -31,16 +31,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   anterior, en su sitio (las líneas del usuario que lo siguen no cambian de orden), en cada perfil
   donde esté, también con finales de línea CRLF, cuando no se preguntó (sin terminal, con un gestor
   gráfico activo, con una shell de entrada no soportada, con la ventana del instalador cuando no
-  ofreció la opción, fin de entrada); con `--yes` y terminal sí se pregunta. Si se responde que no
-  (o se desmarca la opción de la ventana), los bloques antiguos quedan como estaban. La pregunta
-  acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas; se ignora todo el espacio en blanco alrededor).
+  ofreció la opción, fin de entrada sin escribir nada); con `--yes` y terminal sí se pregunta. Si se
+  responde que no (o se desmarca la opción de la ventana), los bloques antiguos quedan como estaban,
+  también si la respuesta se escribió sin Intro y se cerró con el fin de entrada (`n`, Ctrl-D,
+  Ctrl-D). La pregunta acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas); antes
+  y después de la respuesta se quitan los caracteres de la clase `[:space:]` de la configuración
+  regional (con `LC_ALL=C`, solo espacio, tabulador, salto de línea, tabulador vertical, salto de
+  página y retorno de carro).
   `--dry-run` hace la misma comprobación que la instalación, sin escribir: anuncia
   (`install.dry_refresh_login`) solo los perfiles cuyo bloque antiguo cambiaría, y no dice nada de
   uno que ya es el actual. Un perfil con el bloque mal formado, de solo lectura o que no se
   puede escribir no aborta la instalación: avisa (`install.tty_login_refresh_skipped`) y sigue.
-  La excepción es el perfil por el que se pregunta, si se responde que sí: con el bloque mal
-  formado la instalación se detiene, y `--dry-run`, que no pregunta y toma la respuesta de Intro
-  (sí), se detiene igual con el mismo error.
+  La excepción es el perfil por el que se pregunta, si se responde que sí: si su bloque está mal
+  formado, es de solo lectura o no se puede escribir, la instalación se detiene, y `--dry-run`,
+  que no pregunta y toma la respuesta de Intro (sí), se detiene igual con el mismo error.
   En la consola `kmscon`, `XDG_CURRENT_DESKTOP=sway` se pone solo para `sway`, delante de su orden:
   la shell que sustituye al inicio de sesión cuando falta `sway` (127) no la hereda. En `tty1`
   se exporta como antes.

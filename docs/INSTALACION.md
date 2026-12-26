@@ -575,8 +575,11 @@ manual desde Sway, usa `I3SOCK="$SWAYSOCK" quickshell -p shell/shell.qml`.
 En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
 arrancar Sway automáticamente al iniciar sesión en la primera consola
 (`tty1`). La pregunta se hace también con `--yes` si hay terminal. Intro, `s`,
-`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas; se ignora todo el espacio en blanco alrededor)
-aceptan; cualquier otra respuesta rechaza. El fin de entrada
+`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas) aceptan; antes y después de la
+respuesta se quitan los caracteres de la clase `[:space:]` de la configuración regional
+(con `LC_ALL=C`, solo espacio, tabulador, salto de línea, tabulador vertical, salto de página y
+retorno de carro). Cualquier otra respuesta rechaza, también una escrita sin Intro y cerrada con
+el fin de entrada (`n`, Ctrl-D, Ctrl-D). El fin de entrada sin escribir nada
 y la ejecución sin terminal no añaden el bloque.
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
@@ -621,8 +624,13 @@ finales de línea CRLF; las líneas que lo siguen no cambian de orden. Si
 respondes que no (o desmarcas la opción en la ventana del instalador), esos
 bloques quedan como estaban. Un
 perfil cuyo bloque está mal formado, que es de solo lectura o que no se puede
-escribir no detiene la instalación: se avisa y se sigue. `--uninstall` retira
-el bloque.
+escribir no detiene la instalación: se avisa y se sigue. La excepción es el
+perfil por el que se pregunta, si respondes que sí: si su bloque está mal
+formado, es de solo lectura o no se puede escribir, la instalación se detiene
+con el error. `--dry-run` no pregunta: donde el instalador preguntaría, toma
+la respuesta de Intro (sí), hace la misma comprobación y se detiene igual con
+el mismo error. `--uninstall`
+retira el bloque.
 
 Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
 (fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana
