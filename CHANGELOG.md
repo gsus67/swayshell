@@ -19,6 +19,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   buscaba `git` en el `PATH`; ahora lanza `/usr/bin/git`, como `swayshell.shell_update`, y avisa de
   que Git no está disponible si ese archivo no es ejecutable.
 
+- **Instalador y arranque: seis hallazgos (#493).** (1) `scripts/install.sh` ya no guarda el
+  marcador `$XDG_RUNTIME_DIR/swayshell-installer-rule`: Sway descarta una regla `for_window`
+  repetida (mismos criterios y mismo comando), así que se envía en cada ejecución y el comentario
+  falso desaparece. (2) El nombre del paquete de `ss` en la lista opcional elige `iproute2` solo en
+  un sistema Arch sin `dnf` (regla 8), no por la mera ausencia de `dnf`. (3) `sway-autostart.py
+  --window-rules` (el `ExecStartPre` del servicio) ya no ejecuta `swaymsg -t get_version` al arrancar
+  (regla 2): busca el bloque en los archivos donde lo escribe el instalador
+  (`~/.config/sway/config` y `~/.sway/config`), igual que `--colors-only`, y no reescribe el archivo
+  del usuario si las reglas de ventana ya están; las reglas se siguen enviando a la sesión viva.
+  (4) Con `--colors-only` o `--window-rules` sin ruta, el error ya no sale como `'None': '…'`.
+  (5) `SWAYSHELL_INSTALLER_TIMEOUT` solo acepta un número finito mayor o igual que cero; `nan`, `inf`
+  y los negativos usan el valor por defecto (`nan` nunca vencía). (6) `installer-preview` ya no lanza
+  `TimeoutExpired` si la ventana no se cierra en 10 s: la termina y, si no cede, la mata.
+
 ## v0.1.122
 
 - **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de

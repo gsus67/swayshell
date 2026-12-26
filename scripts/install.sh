@@ -532,11 +532,12 @@ collect_optionals() {
     collect_optional hotspot qrencode wl-copy:wl-clipboard
     collect_optional network nmcli:NetworkManager curl ping:iputils
     collect_optional wireguard wg:WireGuard
-    # ss comes from iproute2 in Arch and from iproute in Fedora.
-    if has_command dnf; then
-        collect_optional firewall firewall-cmd:firewalld ss:iproute
-    else
+    # ss comes from iproute in Fedora and from iproute2 in Arch. The Arch name is shown only on an Arch
+    # host (rule 8), and only where dnf is not the adapter that detect_package_manager picks first.
+    if ! has_command dnf && is_arch; then
         collect_optional firewall firewall-cmd:firewalld ss:iproute2
+    else
+        collect_optional firewall firewall-cmd:firewalld ss:iproute
     fi
     collect_optional drivers lspci:pciutils
     collect_optional firmware fwupdmgr:fwupd
@@ -693,7 +694,7 @@ login_profile() {
 }
 
 start_installer_ui() {
-    local sudo_bin dependency attempt index rule_mark marked label
+    local sudo_bin dependency attempt index label
     local -a needed=() options=()
     local -A listed=()
     sudo_bin=$(type -P sudo) || return 0
@@ -737,13 +738,9 @@ start_installer_ui() {
         return 0
     fi
     if [[ -S ${SWAYSOCK:-} ]] && has_command swaymsg; then
-        # Sway keeps every for_window rule it receives: add this one once per Sway session.
-        rule_mark=$XDG_RUNTIME_DIR/swayshell-installer-rule
-        { read -r marked <"$rule_mark"; } 2>/dev/null || marked=
-        if [[ $marked != "$SWAYSOCK" ]] &&
-            swaymsg -q 'for_window [title="^swayshell-installer$"] floating enable, move position center'; then
-            { printf '%s\n' "$SWAYSOCK" >"$rule_mark"; } 2>/dev/null || true
-        fi
+        # Sway discards a for_window rule whose criteria and command repeat one it already has
+        # (criteria_already_exists), so sending it on every run adds it once; a reload drops it.
+        swaymsg -q 'for_window [title="^swayshell-installer$"] floating enable, move position center' || true
     fi
     # Ignored signals: Ctrl+C or a closed terminal are for the installer, not for its window.
     (
@@ -1610,9 +1607,6 @@ if in_sway; then
         # The helper validates the configuration first and prints a key when there is something to say.
         # Nothing is restored here: the messages of the installer must not claim that it was.
         if reason=$("$translator" -I "$root/shell/core/sway_reload.py" "$sway_config"); then
-            # A reload discards the for_window rules added over IPC: forget the marker (see
-            # start_installer_ui) so that running the installer again in this session adds the rule again.
-            if [[ ${XDG_RUNTIME_DIR:-} == /* ]]; then rm -f -- "$XDG_RUNTIME_DIR/swayshell-installer-rule"; fi
             if [[ -n $reason ]]; then message "$reason" >&2; fi
         else
             case $reason in

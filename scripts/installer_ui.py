@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+import math
 import os
 import re
 import select
@@ -162,6 +163,16 @@ def process_alive(pid):
     return status.rpartition(")")[2].split()[0] != "Z"
 
 
+def answer_timeout():
+    """Seconds to wait for the answers: SWAYSHELL_INSTALLER_TIMEOUT if it is a finite number of
+    zero or more, the default otherwise (`nan` would never expire, a negative has no meaning)."""
+    try:
+        timeout = float(os.environ.get("SWAYSHELL_INSTALLER_TIMEOUT", ANSWER_TIMEOUT))
+    except ValueError:
+        return ANSWER_TIMEOUT
+    return timeout if math.isfinite(timeout) and timeout >= 0 else ANSWER_TIMEOUT
+
+
 def wait_answers(directory, catalog, alive, timeout):
     """Return the answers, or None if the window went away or nobody answered in time."""
     path = Path(directory) / "answers.json"
@@ -269,6 +280,27 @@ def relay(directory, log_path, source=0, output=1):
                 pass
 
 
+def stop_window(window, grace=10):
+    """End the window: ask first, and force it if it still runs after `grace` seconds."""
+    if window.poll() is not None:
+        return
+    window.terminate()
+    try:
+        window.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        window.kill()
+        window.wait()
+
+
+def close_window(window, grace=10):
+    """Return the exit code of a window that is closing by itself; end it if it does not."""
+    try:
+        return window.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        stop_window(window, grace)
+        return window.returncode
+
+
 def preview():
     """Open the window with demonstration data. Nothing is installed or configured."""
     executable = shutil.which("quickshell")
@@ -290,7 +322,7 @@ def preview():
             answers = wait_answers(directory, catalog, lambda: window.poll() is None, ANSWER_TIMEOUT)
             if answers is None or answers["action"] == "cancel":
                 update(directory, phase="cancelled")
-                return window.wait(timeout=10)
+                return close_window(window)
             log = []
             update(directory, phase="install")
             for step in STEPS[1:]:
@@ -301,9 +333,7 @@ def preview():
             update(directory, phase="done", logPath="~/.local/state/swayshell/install.log")
             return window.wait()
         finally:
-            if window.poll() is None:
-                window.terminate()
-                window.wait(timeout=10)
+            stop_window(window)
 
 
 def main(argv=None):
@@ -342,12 +372,8 @@ def main(argv=None):
     elif args.command == "set":
         update(directory, **{args.key: args.value == "1" if args.key == "password" else args.value})
     elif args.command == "wait":
-        try:
-            timeout = float(os.environ.get("SWAYSHELL_INSTALLER_TIMEOUT", ANSWER_TIMEOUT))
-        except ValueError:
-            timeout = ANSWER_TIMEOUT
         answers = wait_answers(directory, read_object(directory / "catalog.json"),
-                               lambda: process_alive(args.pid), timeout)
+                               lambda: process_alive(args.pid), answer_timeout())
         if answers is None:
             return 3
         for key, value in answers.items():

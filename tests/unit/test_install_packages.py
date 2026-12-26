@@ -1777,6 +1777,16 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.assertIn(package, arguments)
                 self.assertNotIn(other, arguments)
 
+    def test_the_arch_ss_label_needs_an_arch_host_not_just_the_lack_of_dnf(self):
+        # A Fedora host without dnf (an image-based one, say) must not be shown Arch's package name.
+        self.gobject_system("fedora")
+        for name in ("dnf", "rpm", "firewall-cmd", "ss"):
+            (self.bin / name).unlink(missing_ok=True)
+        self.pacman_without("nothing")
+        result = self.install("--dry-run")
+        self.assertIn("  - firewalld + iproute. ", result.stderr)
+        self.assertNotIn("iproute2", result.stderr)
+
     def test_fedora_offers_only_bluez_for_bluetoothctl(self):
         self.gobject_system("fedora")
         (self.bin / "bluetoothctl").unlink()
