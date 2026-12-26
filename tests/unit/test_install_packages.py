@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import pty
+import re
 import select
 import shlex
 import shutil
@@ -277,6 +278,15 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertIn("installer <%s>", (backups[0] / "scripts/install.sh").read_text())
         self.assertIn(str(backups[0]), result.stderr)
 
+    def test_every_bootstrap_function_that_sets_status_declares_it_local(self):
+        # An undeclared `status=$?` is a global: it leaks into, and out of, the other functions.
+        text = self.bootstrap_script.read_text(encoding="utf-8")
+        functions = re.findall(r"^([a-z_]+)\(\) \{\n(.*?)^\}$", text, re.MULTILINE | re.DOTALL)
+        self.assertIn("main", [name for name, _ in functions])
+        for name, body in functions:
+            if re.search(r"^\s*status=", body, re.MULTILINE):
+                self.assertRegex(body, r"(?m)^\s*local\b[^\n]*\bstatus\b", name)
+
     def test_nonexistent_home_fails_promptly_in_both_languages(self):
         self.env["HOME"] = "/nonexistent/x"
         for language, message in (("es", "HOME debe existir"), ("en", "HOME must exist")):
@@ -447,6 +457,179 @@ class InstallerPackagesTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(message, result.stderr)
             self.assertFalse(self.source.exists())
+
+    # Installing from files already on the system (swayshell-iso leaves them): the checks of a release,
+    # nothing downloaded.
+    def local_release(self, *args):
+        """Run the bootstrap on the release that make_release built, with curl failing if it is ever called."""
+        self.env.pop("SWAYSHELL_RELEASE", None)
+        self.stub("curl", "exit 99\n")
+        return self.bootstrap("--yes", "--from-file", str(self.release_assets / "swayshell-v1.tar.gz"),
+                              "--sums", str(self.release_assets / "SHA256SUMS"), *args)
+
+    def test_from_file_installs_without_downloading_anything(self):
+        for language, warning in (("es", "solo detecta corrupción"), ("en", "only detects corruption")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.local_release()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(warning, result.stderr)
+                self.assertTrue((self.source / "scripts/install.sh").is_file())
+                self.assertEqual(list(self.source.parent.glob(".swayshell-release.*")), [])
+        self.assertEqual(self.log.read_text(), "installer <--yes>\n" * 2)
+
+    def test_from_file_is_idempotent(self):
+        for _ in range(3):
+            result = self.local_release()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text(), "installer <--yes>\n" * 3)
+        self.assertEqual(list(self.source.parent.glob("swayshell-src.previous.*")), [])
+
+    def test_from_file_ignores_lines_of_other_files_in_the_sums(self):
+        sums = self.release_assets / "SHA256SUMS"
+        sums.write_text(f"{'0' * 64}  swayshell.iso\n{sums.read_text()}")
+        result = self.local_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text(), "installer <--yes>\n")
+
+    def test_from_file_tolerates_the_line_of_the_other_release_file_in_any_order(self):
+        sums = self.release_assets / "SHA256SUMS"
+        tarball_line = sums.read_text()
+        iso_line = f"{hashlib.sha256(b'iso').hexdigest()}  swayshell-v1-x86_64.iso\n"
+        for label, text in (("iso-last", tarball_line + iso_line), ("iso-first", iso_line + tarball_line)):
+            with self.subTest(order=label):
+                if self.log.exists():
+                    self.log.unlink()
+                sums.write_text(text)
+                result = self.local_release()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log.read_text(), "installer <--yes>\n")
+
+    def test_from_file_does_not_trust_the_line_of_another_file_for_the_tarball(self):
+        sums = self.release_assets / "SHA256SUMS"
+        digest = hashlib.sha256(b"not the tarball").hexdigest()
+        sums.write_text(f"{digest}  swayshell-v1-x86_64.iso\n")
+        result = self.local_release()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Falta SHA-256 del release", result.stderr)
+        self.assertFalse(self.source.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_from_file_rejects_a_tampered_tarball_in_both_languages(self):
+        archive = self.release_assets / "swayshell-v1.tar.gz"
+        archive.write_bytes(archive.read_bytes() + b"x")
+        for language, message in (("es", "SHA-256 no coincide"), ("en", "SHA-256 mismatch")):
+            with self.subTest(language=language):
+                self.env["LANG"] = language
+                result = self.local_release()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.source.exists())
+                self.assertFalse(self.log.exists())
+
+    def test_from_file_rejects_a_missing_or_wrong_digest_line(self):
+        sums = self.release_assets / "SHA256SUMS"
+        good = sums.read_text()
+        for text, message in (("", "Falta SHA-256 del release"), (f"{'a' * 64}  other.tar.gz\n", "Falta SHA-256 del release"),
+                              (good + good, "SHA-256 duplicado"), (f"{'a' * 63}  swayshell-v1.tar.gz\n", "SHA-256 malformado"),
+                              (f"{'0' * 64}  swayshell-v1.tar.gz\n", "SHA-256 no coincide")):
+            with self.subTest(text=text):
+                sums.write_text(text)
+                result = self.local_release()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.source.exists())
+                self.assertFalse(self.log.exists())
+
+    def test_from_file_rejects_archive_links_before_extraction(self):
+        archive = self.release_assets / "swayshell-v1.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            member = tarfile.TarInfo("swayshell/escape")
+            member.type = tarfile.SYMTYPE
+            member.linkname = str(self.home)
+            bundle.addfile(member)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (self.release_assets / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
+        result = self.local_release()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Archivo de release inseguro", result.stderr)
+        self.assertFalse(self.source.exists())
+
+    def test_from_file_and_sums_go_together_and_refuse_the_download_options(self):
+        archive = str(self.release_assets / "swayshell-v1.tar.gz")
+        sums = str(self.release_assets / "SHA256SUMS")
+        both = ("--from-file", archive, "--sums", sums)
+        cases = (
+            (("--from-file", archive), {}, "Usa --from-file y --sums juntos", "Use --from-file and --sums together"),
+            (("--sums", sums), {}, "Usa --from-file y --sums juntos", "Use --from-file and --sums together"),
+            (("--from-file", "", "--sums", sums), {}, "Usa --from-file y --sums juntos", "Use --from-file and --sums together"),
+            (("--from-file",), {}, "Falta la ruta del tarball", "Missing tarball path"),
+            (("--sums",), {}, "Falta la ruta de SHA256SUMS", "Missing SHA256SUMS path"),
+            ((*both, "--release", "v1"), {}, ": --release.", ": --release."),
+            ((*both, "--allow-unsigned"), {}, ": --allow-unsigned.", ": --allow-unsigned."),
+            ((*both, "--require-signature"), {}, ": --require-signature.", ": --require-signature."),
+            (both, {"SWAYSHELL_RELEASE": "v1"}, ": SWAYSHELL_RELEASE.", ": SWAYSHELL_RELEASE."),
+        )
+        self.stub("curl", "exit 99\n")
+        base = dict(self.env)
+        base.pop("SWAYSHELL_RELEASE", None)
+        for args, extra, spanish, english in cases:
+            for language, message in (("es", spanish), ("en", english)):
+                with self.subTest(args=args, extra=extra, language=language):
+                    self.env = {**base, **extra, "LANG": language}
+                    result = self.bootstrap("--yes", *args)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse(self.source.exists())
+                    self.assertFalse(self.log.exists())
+
+    def test_from_file_needs_regular_files_with_the_release_name(self):
+        archive = self.release_assets / "swayshell-v1.tar.gz"
+        sums = self.release_assets / "SHA256SUMS"
+        link = self.home / "swayshell-v2.tar.gz"
+        link.symlink_to(archive)
+        sums_link = self.home / "SUMS-LINK"
+        sums_link.symlink_to(sums)
+        renamed = self.home / "release.tar.gz"
+        shutil.copy(archive, renamed)
+        directory = self.home / "swayshell-v3.tar.gz"
+        directory.mkdir()
+        self.env.pop("SWAYSHELL_RELEASE", None)
+        self.stub("curl", "exit 99\n")
+        cases = (
+            ((str(self.home / "missing.tar.gz"), str(sums)), "archivos regulares"),
+            ((str(link), str(sums)), "archivos regulares"),
+            ((str(archive), str(sums_link)), "archivos regulares"),
+            ((str(directory), str(sums)), "archivos regulares"),
+            ((str(renamed), str(sums)), "swayshell-ETIQUETA.tar.gz"),
+        )
+        for (tarball, digests), message in cases:
+            for mode in ("--yes", "--dry-run"):
+                with self.subTest(tarball=tarball, sums=digests, mode=mode):
+                    result = self.bootstrap(mode, "--from-file", tarball, "--sums", digests)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse(self.source.exists())
+                    self.assertFalse(self.log.exists())
+
+    def test_from_file_dry_run_names_the_plan_and_changes_nothing(self):
+        result = self.local_release("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sin descargar nada", result.stdout)
+        self.assertFalse(self.source.exists())
+        self.assertFalse(self.log.exists())
+        self.env["LANG"] = "en"
+        result = self.local_release("--dry-run")
+        self.assertIn("without downloading anything", result.stdout)
+
+    def test_from_file_is_refused_over_a_git_checkout(self):
+        self.existing_source()
+        self.fake_git()
+        result = self.local_release()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("ya contiene una copia Git", result.stderr)
+        self.assertIn(": --from-file --sums.", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_bootstrap_accepts_parent_link_resolving_to_home(self):
         self.fake_git()

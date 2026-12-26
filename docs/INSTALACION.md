@@ -58,12 +58,17 @@ release=vX.Y.Z
 base=https://github.com/gsus67/swayshell/releases/download/$release
 curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz"
 curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
-sha256sum --check SHA256SUMS &&
+awk -v f="swayshell-$release.tar.gz" '$2 == f || $2 == "*" f' SHA256SUMS | sha256sum --check &&
   tar --extract --gzip --file "swayshell-$release.tar.gz" &&
   bash swayshell/scripts/bootstrap.sh --release "$release"
 ```
 
-Revisa que `SHA256SUMS` enumere únicamente el tarball esperado. El bootstrap
+`SHA256SUMS` puede enumerar también otros archivos del release (por ejemplo,
+la imagen ISO de swayshell-iso); `awk` deja solo las líneas cuyo nombre de
+archivo es exactamente el del tarball (con o sin el `*` del modo binario, de
+modo que `swayshell-$release.tar.gz.algo` no se cuela) y
+`sha256sum --check` falla si esa línea no existe o no coincide, de modo que la
+comprobación no pasa en vacío cuando falta el tarball. El bootstrap
 vuelve a descargar y verificar el release antes de instalarlo en
 `~/.local/share/swayshell-src`. Una discrepancia aborta antes de extraer o
 arrancar el instalador. Usa `--dry-run` para mostrar el plan sin descargar ni
@@ -93,6 +98,61 @@ omitir explícitamente ese caso; no permite firmas inválidas ni errores de red.
 prioridad sobre `--allow-unsigned`. SHA256SUMS del mismo origen solo detecta
 corrupción; no autentica el release.
 
+## Instalar desde archivos locales
+
+Cuando el tarball del release y su `SHA256SUMS` ya están en el sistema (los
+deja ahí un medio de instalación como swayshell-iso), el bootstrap los usa sin
+descargar nada:
+
+```sh
+bash scripts/bootstrap.sh --from-file /ruta/swayshell-vX.Y.Z.tar.gz \
+  --sums /ruta/SHA256SUMS --yes
+```
+
+- `--from-file` y `--sums` van siempre juntos, cada uno con una ruta.
+- Ambos deben ser archivos regulares, no enlaces, y el tarball se llama
+  `swayshell-ETIQUETA.tar.gz`.
+- Se aplican las mismas comprobaciones que a un release descargado: busca
+  la línea del tarball en `SHA256SUMS`, compara su SHA-256 y valida cada
+  miembro antes de extraer. Las líneas de otros archivos (la imagen ISO, por
+  ejemplo) se ignoran, en cualquier orden, y nunca valen para el tarball.
+- No se descarga nada ni se consultan firmas, así que `--release`, la variable
+  `SWAYSHELL_RELEASE`, `--require-signature` y `--allow-unsigned` se rechazan.
+  `SHA256SUMS` del mismo medio solo detecta corrupción; no autentica el
+  release.
+- Igual que con un release descargado, una copia Git existente en
+  `~/.local/share/swayshell-src` no admite estas opciones: se rechazan sin
+  tocar nada.
+- `--dry-run` muestra el plan sin extraer ni modificar archivos.
+
+### Marca de instalación completa
+
+Al terminar todos sus pasos con éxito, `scripts/install.sh` escribe la marca
+`~/.local/state/swayshell/instalacion-completa`; `--uninstall` la retira. Su
+ruta es fija: ignora `XDG_STATE_HOME`, porque quien la lee puede ejecutarse
+desde `/etc/profile.d`, antes de que los archivos de inicio del usuario
+exporten esa variable. La copia de `swayshell-src` que publica el bootstrap
+antes de ejecutar el instalador no prueba que la instalación terminara; la
+marca sí. Si no se puede escribir o borrar, el instalador avisa sin fallar.
+`--uninstall` la retira al principio, antes de desmontar nada: si un paso
+posterior falla, queda como «sin instalar» y no como una instalación completa a
+medias. `--uninstall --dry-run` anuncia que la quitaría, sin quitarla. Con la
+aplicación de otra copia, la desinstalación no toca la marca.
+
+### Contrato estable para swayshell-iso
+
+swayshell-iso (otro repositorio) depende de estos puntos, que no cambian sin
+avisar en el [historial de cambios](../CHANGELOG.md):
+
+- `scripts/bootstrap.sh --from-file TARBALL --sums SHA256SUMS`, con las
+  garantías anteriores.
+- `SHA256SUMS` del release puede incluir líneas de otros archivos, y el
+  bootstrap las ignora.
+- La marca `~/.local/state/swayshell/instalacion-completa`: existe solo tras
+  una instalación terminada y desaparece al desinstalar.
+- El aviso de primer inicio de swayshell-iso lee esa marca; este repositorio no
+  construye ISO ni contiene ese aviso.
+
 ## Volver a un release anterior
 
 Este procedimiento solo sirve desde `v0.1.16`: los releases anteriores
@@ -113,7 +173,7 @@ release=vX.Y.Z
 base=https://github.com/gsus67/swayshell/releases/download/$release
 curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz" &&
   curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS" &&
-  sha256sum --check SHA256SUMS &&
+  awk -v f="swayshell-$release.tar.gz" '$2 == f || $2 == "*" f' SHA256SUMS | sha256sum --check &&
   tar --extract --gzip --file "swayshell-$release.tar.gz" &&
   mv -T ~/.local/share/swayshell-src ~/.local/share/swayshell-src.git-copy &&
   bash swayshell/scripts/bootstrap.sh --release "$release"

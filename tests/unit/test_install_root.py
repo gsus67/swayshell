@@ -30,7 +30,7 @@ class InstallRootTests(unittest.TestCase):
                 source = (ROOT / "scripts" / name).read_text(encoding="utf-8")
                 # Exercise the root branch without requiring elevated test privileges.
                 source = re.sub(r"\bEUID\b", "0", source)
-                for arguments in ((), ("--help",), ("--invalid",)):
+                for arguments in ((), ("--help",), ("--invalid",), ("--from-file", "/x", "--sums", "/y")):
                     with self.subTest(arguments=arguments):
                         result = subprocess.run(  # noqa: S603 - fixed Bash and repository script
                             ["/bin/bash", "--noprofile", "--norc", "-c", source, name, *arguments],

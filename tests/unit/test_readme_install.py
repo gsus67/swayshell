@@ -4,9 +4,12 @@ It always installs the latest version: it clones the official repository without
 branch, so the copy lands on `main` tracking origin, which the menu update and the bootstrap require.
 """
 
+import hashlib
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -22,6 +25,8 @@ VERSION_TAG = re.compile(r"\bv?\d+\.\d+\.\d+\b")
 README_MAX_LINES = 60
 VERIFIED_HEADING = "Instalación verificada (firmas)"
 VERIFIED_LINK = "docs/INSTALACION.md#instalación-verificada-firmas"
+TARBALL_CHECK = ('awk -v f="swayshell-$release.tar.gz" \'$2 == f || $2 == "*" f\' SHA256SUMS'
+                 " | sha256sum --check")
 
 
 def quick_commands(name):
@@ -112,8 +117,38 @@ class ReadmeTest(unittest.TestCase):
         quick = guide.index("## Instalación rápida")
         verified = guide.index(f"## {VERIFIED_HEADING}")
         self.assertLess(quick, verified)
-        self.assertIn("sha256sum --check SHA256SUMS", guide[verified:])
+        # The release sums may list files that are not downloaded (the ISO of swayshell-iso), and
+        # `--ignore-missing` would pass without checking anything when the tarball line is absent: only
+        # the line of the tarball is checked, and an absent line fails.
+        self.assertNotIn("--ignore-missing", guide)
+        self.assertEqual(2, guide.count(TARBALL_CHECK))
+        self.assertIn(TARBALL_CHECK, guide[verified:])
+        self.assertNotIn("sha256sum --check SHA256SUMS", guide)
         self.assertIn("--release \"$release\"", guide[verified:])
+
+    def test_the_documented_checksum_check_fails_when_the_tarball_line_is_missing(self):
+        digest = hashlib.sha256(b"tarball").hexdigest()
+        other = hashlib.sha256(b"iso").hexdigest()
+        cases = (
+            # (SHA256SUMS contents, tarball contents, expected exit status)
+            (f"{digest}  swayshell-vX.Y.Z.tar.gz\n{other}  swayshell-iso.iso\n", b"tarball", 0),
+            (f"{digest} *swayshell-vX.Y.Z.tar.gz\n", b"tarball", 0),
+            (f"{other}  swayshell-iso.iso\n", b"tarball", 1),
+            # A name that only starts with the tarball name is not the tarball.
+            (f"{digest}  swayshell-vX.Y.Z.tar.gz.sig\n", b"tarball", 1),
+            (f"{digest}  swayshell-vX.Y.Z.tar.gz.algo\n{other}  swayshell-iso.iso\n", b"tarball", 1),
+            (f"{digest} *swayshell-vX.Y.Z.tar.gz.algo\n", b"tarball", 1),
+            ("", b"tarball", 1),
+            (f"{digest}  swayshell-vX.Y.Z.tar.gz\n", b"changed", 1),
+        )
+        for sums, content, expected in cases:
+            with self.subTest(sums=sums, content=content), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "SHA256SUMS").write_text(sums, encoding="utf-8")
+                (Path(directory) / "swayshell-vX.Y.Z.tar.gz").write_bytes(content)
+                result = subprocess.run(  # noqa: S603 - fixed local shell and a documented line
+                    ["/usr/bin/bash", "-c", TARBALL_CHECK], cwd=directory, env={"release": "vX.Y.Z", "PATH": "/usr/bin"},
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=15)
+                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_detail_moved_out_of_the_readme_is_in_the_docs(self):
         functions = (ROOT / "docs/FUNCIONES.md").read_text(encoding="utf-8")

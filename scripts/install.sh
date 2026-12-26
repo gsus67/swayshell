@@ -1202,6 +1202,14 @@ in_sway() {
     [[ -n ${WAYLAND_DISPLAY:-} && -n ${SWAYSOCK:-} && -S $SWAYSOCK ]]
 }
 
+# The mark of a finished installation: written by the install, taken back by the uninstall and read by
+# the first-login notice of swayshell-iso. Both use the same fixed path under $HOME/.local/state and
+# ignore XDG_STATE_HOME: the notice runs from /etc/profile.d, before the user's own startup files can
+# export that variable, so it could not agree with an installer that honoured it.
+complete_mark_path() {
+    printf '%s\n' "$HOME/.local/state/swayshell/instalacion-completa"
+}
+
 if $uninstall; then
     # Only a notice: uninstalling never runs Podman, so the virtual machine and its data stay.
     case ${XDG_STATE_HOME:-} in
@@ -1255,6 +1263,10 @@ if $uninstall; then
                     message install.dry_portal_kept "path=$portal_config"
                 fi
             fi
+            complete_mark=$(complete_mark_path)
+            if exists "$complete_mark"; then
+                message install.dry_uninstall_mark "path=$complete_mark"
+            fi
         fi
         # Status 0: something of ours would be removed. 3: nothing of ours is registered. Any other
         # status is a failure to check, which the real run would meet too: it must not claim a removal.
@@ -1270,6 +1282,15 @@ if $uninstall; then
             message install.dry_uninstall_exe_unchecked
         fi
         exit 0
+    fi
+    # The mark goes first: if a later step fails and cuts the uninstall short (set -e), the first-login
+    # notice of swayshell-iso is left offering the installation, never treating a half-removed one as
+    # finished. With the app of another copy nothing of ours is removed, so the mark stays with that copy.
+    if ! $blocks_kept; then
+        complete_mark=$(complete_mark_path)
+        if exists "$complete_mark" && ! rm -f -- "$complete_mark"; then
+            message install.complete_mark_remove_failed "path=$complete_mark" >&2
+        fi
     fi
     # Both units depend on the app link removed below: when it is ours, edited or linked ones are
     # retired too.
@@ -1606,6 +1627,17 @@ if in_sway; then
     fi
 else
     message install.next_login
+fi
+# The mark of a finished installation, written only here, once every step above has succeeded (set -e
+# stops the script before it otherwise) and before the window is told "done": if the terminal is closed
+# at that point the installation is finished all the same, so the mark must already be there. The
+# first-login notice of swayshell-iso reads it: the source copy that the bootstrap publishes before
+# running this script is not proof that the installation finished. A symlink is refused and the file is
+# opened for appending, never truncated, so a link cannot make the installer empty another file (the
+# same guard as the install log).
+complete_mark=$(complete_mark_path)
+if [[ -L $complete_mark ]] || ! { mkdir -p -- "${complete_mark%/*}" && : >>"$complete_mark"; }; then
+    message install.complete_mark_failed "path=$complete_mark" >&2
 fi
 ui_step service "done"
 if [[ :$PATH: != *":${cli%/*}:"* ]]; then
