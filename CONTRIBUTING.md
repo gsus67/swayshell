@@ -180,7 +180,7 @@ La configuración de CI está en `.github/workflows/`; `ruff` está fijado a
 ```sh
 gitleaks detect --no-banner --redact --source .
 osv-scanner scan --recursive .
-shellcheck scripts/*.sh tests/smoke/*.sh
+shellcheck scripts/*.sh tests/smoke/*.sh shell/modules/startmenu/run-exe.sh
 ruff check --select S .
 ```
 
@@ -196,7 +196,9 @@ de la CI. No se activan más reglas. Los `noqa` de otras reglas (p. ej. `PTH123`
 y no hay que quitarlos ni imponer esas reglas; solo se exigen los que una prueba
 comprueba.
 
-Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones.
+Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones: añade cada
+script nuevo a `files=(...)` en `.github/workflows/security.yml`, como exige el test
+`test_shellcheck_covers_every_versioned_shell_script`.
 No publiques valores secretos si una herramienta los detecta. Un análisis de
 dependencias puede necesitar red; informa de fallos de consulta y de herramientas
 ausentes. Las etiquetas de parche no eximen de los trabajos de CI.
