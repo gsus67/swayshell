@@ -71,6 +71,15 @@ session=$(loginctl show-seat seat0 --property=ActiveSession --value)
      $(loginctl show-session "$session" --property=VTNr --value) == 1 ) &&
    $(loginctl show-session "$session" --property=User --value) == "$(id -u)" ]] ||
     fail 'Inicia Sway en tty1 (o en el terminal virtual 1) con el mismo usuario que usa fedora-vm ssh.'
+# La sesión del terminal virtual 1 tiene que ser la de Sway: un proceso sway del usuario en su ámbito.
+scope=$(loginctl show-session "$session" --property=Scope --value)
+[[ $scope =~ ^[A-Za-z0-9_.@:-]+\.scope$ ]] || fail 'No se pudo determinar el ámbito de la sesión.'
+mapfile -t sway_pids < <(pgrep -u "$(id -u)" -x sway || true)
+session_has_sway=false
+for sway_pid in "${sway_pids[@]}"; do
+    if grep -q -- "/$scope\$" "/proc/$sway_pid/cgroup" 2>/dev/null; then session_has_sway=true; fi
+done
+[[ $session_has_sway == true ]] || fail 'La sesión activa de seat0 no es una sesión de Sway.'
 XDG_RUNTIME_DIR=$(loginctl show-user "$(id -u)" --property=RuntimePath --value)
 [[ $XDG_RUNTIME_DIR == /* && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]] ||
     fail 'No se pudo determinar XDG_RUNTIME_DIR de la sesión.'

@@ -79,22 +79,19 @@ PROFILE_BEGIN = b"# BEGIN swayshell (Sway on tty1)"
 PROFILE_END = b"# END swayshell (Sway on tty1)"
 CREATED_PROFILE = b"# swayshell created this profile"
 # Sway starts on the classic console (tty1) or, where kmscon owns the screen (the Fedora console),
-# through its launcher: only in the first virtual terminal and never in tmux, screen or ssh. The
-# launcher is named here, never taken from KMS_START_SCRIPT; a program that is missing leaves the
-# login as it is.
+# through its launcher (kmscon-launch-gui, from Fedora's kmscon package): only in the first virtual
+# terminal and never in tmux, screen, zellij or ssh. The launcher is named here, never taken from
+# KMS_START_SCRIPT, and the block probes for no program: the configuration says what is there.
 TTY_LOGIN = (
     b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
     b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
-    b'        if command -v sway >/dev/null 2>&1; then',
-    b'            export XDG_CURRENT_DESKTOP=sway',
-    b'            exec sway',
-    b'        fi',
+    b'        export XDG_CURRENT_DESKTOP=sway',
+    b'        exec sway',
     b'    elif [ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ] && [ "${XDG_VTNR:-}" = 1 ] &&',
-    b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${SSH_CONNECTION:-}" ]; then',
-    b'        if command -v sway >/dev/null 2>&1 && command -v kmscon-launch-gui >/dev/null 2>&1; then',
-    b'            export XDG_CURRENT_DESKTOP=sway',
-    b'            exec kmscon-launch-gui sway',
-    b'        fi',
+    b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${ZELLIJ:-}" ] &&',
+    b'         [ -z "${SSH_CONNECTION:-}" ]; then',
+    b'        export XDG_CURRENT_DESKTOP=sway',
+    b'        exec kmscon-launch-gui sway',
     b'    fi',
     b'fi',
 )
@@ -457,7 +454,14 @@ def update_login_profile(path, *, uninstall, preview):
         start, end = block_bounds(lines, PROFILE_BEGIN, PROFILE_END)
         created = CREATED_PROFILE in (line.rstrip(b"\r\n") for line in lines[start + 1:end])
     header = (CREATED_PROFILE,) if created else ()
-    updated = content if uninstall else append_block(content, PROFILE_BEGIN, (*header, *TTY_LOGIN), PROFILE_END)
+    block = (*header, *TTY_LOGIN)
+    if uninstall:
+        updated = content
+    elif parts is None or not parts[1]:
+        updated = append_block(content, PROFILE_BEGIN, block, PROFILE_END)
+    else:
+        # An earlier block is replaced where it is: the lines after it must not start running first.
+        updated = parts[0] + append_block(b"", PROFILE_BEGIN, block, PROFILE_END) + parts[1]
     if updated == original:
         return
     remove_file = uninstall and created and not updated and not path.is_symlink()

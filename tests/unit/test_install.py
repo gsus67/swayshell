@@ -74,7 +74,7 @@ class InstallTests(unittest.TestCase):
         }
         self.env["SHELL"] = "/bin/bash"
         # What the login block reads to tell a console from a remote or nested session: never the host's.
-        for name in ("KMS_START_SCRIPT", "TMUX", "STY", "SSH_CONNECTION", "TERM_SESSION_TYPE"):
+        for name in ("KMS_START_SCRIPT", "TMUX", "STY", "ZELLIJ", "SSH_CONNECTION"):
             self.env.pop(name, None)
         # The texts of the installer follow the system language: fix it, whatever the host speaks, and
         # drop what would override LANG. A test that checks another language sets it on purpose.
@@ -146,7 +146,7 @@ class InstallTests(unittest.TestCase):
                 with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env) as process:
                     deadline = time.monotonic() + 15
                     while process.poll() is None and time.monotonic() < deadline:
-                        if answer and b"tty1? [S/n]" in os.pread(err.fileno(), 1 << 20, 0):
+                        if answer and b"(tty1)? [S/n]" in os.pread(err.fileno(), 1 << 20, 0):
                             os.write(master, answer)
                             answer = b""
                         time.sleep(0.02)
@@ -649,7 +649,7 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(self.said("install.tty_login_unsupported", result.stderr, login_shell=shell),
                                 result.stderr)
-                self.assertNotIn("tty1? [S/n]", result.stderr)
+                self.assertNotIn("(tty1)? [S/n]", result.stderr)
                 for name in profiles:
                     self.assertFalse((self.home / name).exists(), name)
         # With a display manager the question would not have been asked either: nothing to explain.
@@ -2546,7 +2546,7 @@ class InstallTests(unittest.TestCase):
         for _ in range(2):
             result = self.install_with_login_answer(b"\n")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("tty1? [S/n]", result.stderr)
+            self.assertIn("la primera consola (tty1)? [S/n]", result.stderr)
             self.assertEqual(profile.read_bytes().count(b"exec sway"), 1)
         self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.install("--uninstall", "--dry-run").returncode, 0)
@@ -2566,13 +2566,13 @@ class InstallTests(unittest.TestCase):
         (self.home / "display-manager").touch()
         result = self.install_with_login_answer(b"\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("tty1? [S/n]", result.stderr)
+        self.assertNotIn("(tty1)? [S/n]", result.stderr)
         self.assertFalse(profile.exists())
 
     def test_tty_login_discards_an_enter_typed_before_the_question(self):
         result = self.install_with_login_answer(b"n\n", typed_ahead=b"\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("tty1? [S/n]", result.stderr)
+        self.assertIn("(tty1)? [S/n]", result.stderr)
         self.assertFalse((self.home / ".bash_profile").exists())
 
     def test_tty_login_accepts_accented_yes(self):
@@ -2584,7 +2584,7 @@ class InstallTests(unittest.TestCase):
         self.env["LC_ALL"] = "C"
         result = self.install_with_login_answer("sí\n".encode())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("tty1? [S/n]", result.stderr)
+        self.assertIn("(tty1)? [S/n]", result.stderr)
         profile = self.home / ".bash_profile"
         self.assertTrue(profile.is_file(), result.stderr)
         self.assertIn(b"exec sway", profile.read_bytes())
@@ -2688,7 +2688,13 @@ class InstallTests(unittest.TestCase):
 
     def login_shells(self):
         shells = {name: shutil.which(name) for name in ("sh", "bash", "zsh", "dash", "ksh")}
-        self.assertTrue(shells["sh"] and shells["bash"], shells)
+        missing = [name for name, path in shells.items() if not path]
+        # CI installs every shell the login block supports: a missing one there is a failure, not a skip.
+        if missing and os.environ.get("CI"):
+            self.fail(f"login shells missing in CI: {missing}")
+        for name in missing:
+            with self.subTest(shell=name):
+                self.skipTest(f"{name} is not installed")
         return {name: path for name, path in shells.items() if path}
 
     def test_tty_login_starts_sway_through_the_kmscon_launcher_in_every_shell(self):
@@ -2709,6 +2715,7 @@ class InstallTests(unittest.TestCase):
             "no launcher": {"KMS_START_SCRIPT": ""},
             "tmux": {"TMUX": "tmux-1000/default,1,0"},
             "screen": {"STY": "1.pts-0.host"},
+            "zellij": {"ZELLIJ": "0"},
             "ssh": {"SSH_CONNECTION": "192.0.2.1 5000 192.0.2.2 22"},
             "wayland": {"WAYLAND_DISPLAY": "wayland-1"},
             "x11": {"DISPLAY": ":0"},
@@ -2719,8 +2726,18 @@ class InstallTests(unittest.TestCase):
                     self.assertEqual(self.login_shell_output(path, profile, **{**self.KMS_CONSOLE, **variables}),
                                      "continued")
 
-    def test_tty_login_never_runs_the_value_of_the_launcher_variable(self):
+    def test_tty_login_runs_the_fixed_launcher_name_and_never_the_launcher_variable(self):
         profile = self.installed_login_profile()
+        block = profile.read_bytes()
+        # The variable is only compared, once; the program that runs is the fixed name with a fixed argument.
+        self.assertEqual(block.count(b"KMS_START_SCRIPT"), 1)
+        self.assertIn(b'[ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ]', block)
+        self.assertIn(b"exec kmscon-launch-gui sway\n", block)
+        # The branch is entered (the launcher runs, with sway as its only argument), whatever the shell.
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell):
+                self.assertEqual(self.login_shell_output(path, profile, **self.KMS_CONSOLE),
+                                 "launched with sway\nstarted as sway")
         marker = self.home / "executed"
         for value in (f"touch {marker}", str(marker)):
             with self.subTest(value=value):
@@ -2729,24 +2746,18 @@ class InstallTests(unittest.TestCase):
                                  "continued")
         self.assertFalse(marker.exists())
 
-    def test_tty_login_keeps_the_login_when_a_program_is_missing(self):
-        profile = self.installed_login_profile()
-        for shell, path in self.login_shells().items():
-            with self.subTest(shell=shell):
-                self.assertEqual(self.login_shell_output(path, profile, ("tty", "kmscon-launch-gui"),
-                                                         **self.KMS_CONSOLE), "continued")
-                self.assertEqual(self.login_shell_output(path, profile, ("tty", "sway"), **self.KMS_CONSOLE),
-                                 "continued")
-                self.assertEqual(self.login_shell_output(path, profile, ("tty",), TEST_TTY="/dev/tty1"),
-                                 "continued")
+    def test_tty_login_probes_for_no_program(self):
+        block = self.installed_login_profile().read_bytes()
+        for probe in (b"command -v", b"which ", b"type ", b"hash "):
+            self.assertNotIn(probe, block)
 
-    def test_a_login_profile_with_the_old_block_gets_the_new_one_on_every_install(self):
+    def test_a_login_profile_with_the_old_block_gets_the_new_one_where_nothing_was_asked(self):
         original = b"# user profile\nexport KEEP=1\n"
         profile = self.home / ".profile"
         self.env["SHELL"] = "/bin/sh"
         for label, install in (
             ("without a terminal", lambda: self.install("--yes")),
-            ("declining the offer", lambda: self.install_with_login_answer(b"n\n")),
+            ("with no answer", lambda: self.install_with_login_answer(b"\x04")),
             ("accepting the offer", lambda: self.install_with_login_answer(b"s\n")),
         ):
             with self.subTest(label):
@@ -2760,6 +2771,83 @@ class InstallTests(unittest.TestCase):
                 self.assertTrue(content.startswith(original))
                 self.assertEqual(self.install("--uninstall").returncode, 0)
                 self.assertEqual(profile.read_bytes(), original)
+
+    def test_declining_the_offer_leaves_an_old_login_block_as_it_was(self):
+        original = b"# user profile\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n"
+        profile = self.home / ".profile"
+        self.env["SHELL"] = "/bin/sh"
+        profile.write_bytes(original)
+        other = self.home / ".bash_login"
+        other.write_bytes(self.OLD_TTY_LOGIN)
+        result = self.install_with_login_answer(b"n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), original)
+        self.assertEqual(other.read_bytes(), self.OLD_TTY_LOGIN)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(profile.read_bytes(), b"# user profile\nexport AFTER=1\n")
+
+    def test_an_old_login_block_is_replaced_where_it_is(self):
+        profile = self.home / ".profile"
+        profile.write_bytes(b"# before\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n")
+        self.env["SHELL"] = "/bin/sh"
+        self.assertEqual(self.install("--yes").returncode, 0)
+        content = profile.read_bytes()
+        self.assertTrue(content.startswith(b"# before\n# BEGIN swayshell (Sway on tty1)\n"), content)
+        self.assertTrue(content.endswith(b"# END swayshell (Sway on tty1)\nexport AFTER=1\n"), content)
+        self.assertIn(b"kmscon-launch-gui sway", content)
+        self.assertEqual(self.install("--yes").returncode, 0)
+        self.assertEqual(profile.read_bytes(), content)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(profile.read_bytes(), b"# before\nexport AFTER=1\n")
+
+    def test_an_old_login_block_in_a_profile_with_crlf_line_ends_is_found(self):
+        profile = self.home / ".profile"
+        old = self.OLD_TTY_LOGIN.replace(b"\n", b"\r\n")
+        profile.write_bytes(b"# mine\r\n" + old + b"export AFTER=1\r\n")
+        (self.home / ".bash_profile").write_bytes(b"# mine\n")
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = profile.read_bytes()
+        self.assertEqual(content.count(b"# BEGIN swayshell (Sway on tty1)"), 1)
+        self.assertIn(b"kmscon-launch-gui sway", content)
+        self.assertNotIn(b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then', content)
+        self.assertTrue(content.startswith(b"# mine\r\n"))
+        self.assertTrue(content.endswith(b"export AFTER=1\r\n"))
+
+    def test_a_profile_that_cannot_be_refreshed_is_reported_and_the_install_goes_on(self):
+        (self.home / ".bash_profile").write_bytes(b"# mine\n")
+        good = self.home / ".bash_login"
+        good.write_bytes(self.OLD_TTY_LOGIN)
+        bad = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        for label, content, mode in (("damaged block", damaged, 0o600),
+                                     ("read-only profile", self.OLD_TTY_LOGIN, 0o400)):
+            with self.subTest(label):
+                if mode == 0o400 and os.geteuid() == 0:
+                    self.skipTest("root writes read-only files")
+                good.write_bytes(self.OLD_TTY_LOGIN)
+                if bad.exists():
+                    bad.chmod(0o600)
+                bad.write_bytes(content)
+                bad.chmod(mode)
+                result = self.install("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(bad.read_bytes(), content)
+                self.assertIn(str(bad), result.stderr)
+                self.assertRegex(result.stderr, "no se actualizó el bloque|was not updated")
+                # The other profile is refreshed all the same.
+                self.assertIn(b"kmscon-launch-gui sway", good.read_bytes())
+                bad.chmod(0o600)
+
+    def test_a_profile_that_cannot_be_refreshed_does_not_stop_the_install_when_declined(self):
+        profile = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        profile.write_bytes(damaged)
+        self.env["SHELL"] = "/bin/sh"
+        result = self.install_with_login_answer(b"n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), damaged)
+        self.assertNotRegex(result.stderr, "no se actualizó el bloque|was not updated")
 
     def test_the_old_login_block_is_updated_in_another_profile_than_the_one_offered(self):
         # A .bash_profile made later does not take over the block an earlier install wrote in .profile.

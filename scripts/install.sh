@@ -389,6 +389,8 @@ detect_package_manager() {
     fi
 }
 
+# confirm_default_yes returns 0 for yes, 1 for an answer that is not yes and 2 when nobody answered
+# (no input at all).
 confirm_default_yes() {
     local answer
     # Enter accepts, so one typed before the question is on screen must not answer it.
@@ -399,9 +401,9 @@ confirm_default_yes() {
     fi
     message "$@" >&2
     if [[ -t 0 ]]; then
-        IFS= read -r answer || return 1
+        IFS= read -r answer || return 2
     else
-        { IFS= read -r answer </dev/tty; } 2>/dev/null || return 1
+        { IFS= read -r answer </dev/tty; } 2>/dev/null || return 2
     fi
     answer=${answer#"${answer%%[![:space:]]*}"}
     answer=${answer%"${answer##*[![:space:]]}"}
@@ -700,11 +702,13 @@ login_profile_candidates() {
 }
 
 # refresh_login_profiles prints the profiles, other than the one given, that already hold the block
-# of an earlier install: they get the current block whatever was answered, so it never goes stale.
+# of an earlier install: they get the current block unless the offer was declined, so it never goes
+# stale. A profile with CRLF line ends holds it too.
 refresh_login_profiles() {
     local path
     while IFS= read -r path; do
-        if [[ $path != "$1" && -f $path ]] && grep -qxF -- '# BEGIN swayshell (Sway on tty1)' "$path" 2>/dev/null; then
+        if [[ $path != "$1" && -f $path ]] &&
+           grep -qx -e "# BEGIN swayshell (Sway on tty1)"$'\r'"\{0,1\}" "$path" 2>/dev/null; then
             printf '%s\n' "$path"
         fi
     done < <(login_profile_candidates)
@@ -1206,10 +1210,24 @@ edit_login() {
     "$translator" -I "$root/scripts/sway-autostart.py" --login-profile "$@"
 }
 
+# refresh_stale_login updates, or with --check only checks, the block of an earlier install in a profile
+# nobody was asked about. A failure is a warning with the reason, never the end of the install.
+refresh_stale_login() {
+    local path=$1 reason
+    shift
+    if reason=$(edit_login "$path" "$@" 2>&1 >/dev/null); then return 0; fi
+    message install.tty_login_refresh_skipped "path=$path" "reason=$reason" >&2
+    return 1
+}
+
 offer_tty_login() {
     [[ -t 0 ]] || return 1
     if systemctl is-active --quiet display-manager.service; then return 1; fi
-    confirm_default_yes install.tty_login_prompt
+    local status=0
+    confirm_default_yes install.tty_login_prompt || status=$?
+    # Only an answer that is not yes declines: an old login block then stays as it was.
+    if (( status == 1 )); then tty_login_declined=true; fi
+    return "$status"
 }
 
 in_sway() {
@@ -1510,9 +1528,13 @@ adopt_release_clone() {
 adopt_release_clone
 
 profile=$(login_profile)
+tty_login_declined=false
 if $gui; then
-    # The window already asked.
-    if [[ $ui_tty != 1 ]]; then profile=; fi
+    # The window already asked, when it offered the option: it only does where the profile can be written.
+    if [[ $ui_tty != 1 ]]; then
+        if [[ -n $profile ]] && ! systemctl is-active --quiet display-manager.service; then tty_login_declined=true; fi
+        profile=
+    fi
 elif [[ -z $profile ]]; then
     # No profile for this shell: say so where the question would have been asked, never skip silently.
     if [[ -t 0 ]] && ! systemctl is-active --quiet display-manager.service; then
@@ -1522,9 +1544,15 @@ elif ! offer_tty_login; then
     profile=
 fi
 if [[ -n $profile ]]; then edit_login "$profile" --check; fi
-# A block from an earlier install is refreshed even where nothing was offered or the offer was declined.
-mapfile -t stale_profiles < <(refresh_login_profiles "$profile")
-for path in "${stale_profiles[@]}"; do edit_login "$path" --check; done
+# A block from an earlier install is refreshed where nothing was asked (--yes, no terminal), unless
+# the user said no. What stops it (a block that is damaged, a read-only profile, a link to
+# somewhere else) is reported and the install goes on.
+stale_profiles=()
+if ! $tty_login_declined; then mapfile -t stale_profiles < <(refresh_login_profiles "$profile"); fi
+refreshable_profiles=()
+for path in "${stale_profiles[@]}"; do
+    if refresh_stale_login "$path" --check; then refreshable_profiles+=("$path"); fi
+done
 
 # Check the manager before making changes, even when installing outside Sway.
 systemctl --user show-environment >/dev/null
@@ -1609,7 +1637,7 @@ systemctl --user daemon-reload
 systemctl --user enable "$polkit_unit"
 systemctl --user enable "$unit"
 if [[ -n $profile ]]; then edit_login "$profile"; fi
-for path in "${stale_profiles[@]}"; do edit_login "$path"; done
+for path in "${refreshable_profiles[@]}"; do refresh_stale_login "$path" || true; done
 if $gui; then apply_installer_answers; fi
 
 if in_sway; then
