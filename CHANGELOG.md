@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Revisión de `main` (#492).** (1) El comentario de `update_stable` en `scripts/bootstrap.sh` decía
+  que `swayshellctl update` salta las etiquetas que no apuntan a un commit; no es así: ambos toman la
+  etiqueta `vX.Y.Z` más alta y, si no es un commit, se detienen con un error. Se corrige el comentario
+  (el comportamiento, el más seguro, no cambia). (2) `identical()` del instalador por tarball
+  (`scripts/bootstrap.sh`) comparaba solo los bytes: un release con el mismo contenido y otro modo de
+  archivo (por ejemplo el bit de ejecución) se tomaba por idéntico y no se reemplazaba el árbol. Ahora
+  compara también los modos de archivos y carpetas. (3) `clone_module` (`lib/swayshell/manifest.py`)
+  buscaba `git` en el `PATH`; ahora lanza `/usr/bin/git`, como `swayshell.shell_update`, y avisa de
+  que Git no está disponible si ese archivo no es ejecutable.
+
 ## v0.1.122
 
 - **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de

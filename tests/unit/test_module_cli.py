@@ -20,8 +20,8 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["main"].__globals__
-from swayshell.config import ConfigError, load_json
 from swayshell import manifest as manifest_module
+from swayshell.config import ConfigError, load_json
 from swayshell.i18n import t, using_language
 from swayshell.manifest import (
     SCAN_MAX_MODULES,
@@ -108,6 +108,30 @@ class ModuleCliTests(unittest.TestCase):
         commit = self.git(repo, "commit-tree", self.git(repo, "write-tree"), *parents, "-m", "Test revision")
         self.git(repo, "update-ref", "HEAD", commit)
         return commit
+
+    def test_clone_runs_git_by_absolute_path_and_never_looks_it_up_in_path(self):
+        planted = self.root / "planted"
+        planted.mkdir()
+        fake = planted / "git"
+        fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake.chmod(0o700)
+        launched = []
+
+        def record(argv, **kwargs):
+            launched.append(argv[0])
+            return subprocess.CompletedProcess(argv, 0, stdout="a" * 40)
+
+        with patch.dict(os.environ, {"PATH": str(planted)}), \
+                patch("swayshell.manifest.subprocess.run", record), \
+                manifest_module.clone_module("https://example.invalid/repo.git") as (_, origin):
+            self.assertEqual(origin["commit"], "a" * 40)
+        self.assertEqual(launched, ["/usr/bin/git", "/usr/bin/git"])
+        # Without /usr/bin/git it reports Git as unavailable, whatever PATH holds.
+        with patch.dict(os.environ, {"PATH": str(planted)}), \
+                patch("swayshell.manifest.GIT", str(self.root / "absent/git")), \
+                self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_git_missing"))), \
+                manifest_module.clone_module("https://example.invalid/repo.git"):
+            pass
 
     def test_install_and_update_git_module(self):
         repo = make_module(self.root / "repo with spaces", self.base_manifest(),
@@ -1033,7 +1057,7 @@ class ModuleCliTests(unittest.TestCase):
         source = self.root / "repository"
         make_module(source / "drivers/beta", self.base_manifest(id="beta", kind="driver"))
         entry = self.scan(source)["modules"][0]
-        code, stdout = self.install_reviewed(source, entry["sha256"], path=entry["path"])
+        code, _stdout = self.install_reviewed(source, entry["sha256"], path=entry["path"])
         self.assertEqual(code, 0)
         # The hash is an input of install (what the window showed); trusting prints it again before asking.
         installed = self.modules_dir / "beta"
@@ -1094,9 +1118,9 @@ class ModuleCliTests(unittest.TestCase):
             real_info(module, shown)
             make_module(rival, self.base_manifest(name="Rival"))
 
-        with patch.dict(GLOBALS, module_info=another_install_wins_the_race):
-            with self.assertRaises(ConfigError) as caught:
-                self.install_reviewed(source, reviewed)
+        with patch.dict(GLOBALS, module_info=another_install_wins_the_race), \
+                self.assertRaises(ConfigError) as caught:
+            self.install_reviewed(source, reviewed)
         self.assertEqual(str(caught.exception), t("cli.module_exists", id="demo"))
         self.assertEqual(load_json(rival / "module.json")["name"], "Rival")
         self.assertEqual(list(self.modules_dir.glob(".demo.*")), [])
@@ -1296,7 +1320,7 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIn('"--hold", "--", controller, ...args]', code)
         # A review of another module, a new search and closing the window never inherit "enable afterwards".
         for function in ("close", "review", "reviewInstalled", "leaveReview"):
-            body = re.search(rf"function {function}\([^)]*\)[^{{]*\{{(.*?)\n    \}}", code, re.S)
+            body = re.search(rf"function {function}\([^)]*\)[^{{]*\{{(.*?)\n    \}}", code, re.DOTALL)
             with self.subTest(function=function):
                 self.assertIsNotNone(body)
                 self.assertIn("enableAfter = false", body.group(1))

@@ -226,10 +226,10 @@ version_greater() {
     return 1
 }
 
-# Stable: the highest published vX.Y.Z; never past it, never to main. Unlike `swayshellctl update`,
-# which skips tags that do not point to a commit and takes the highest of the rest, this takes the
-# highest tag first and stops if it is not a commit: the safer choice, it never settles for an older
-# release than the one published.
+# Stable: the highest published vX.Y.Z; never past it, never to main. Same rule as
+# `swayshellctl update` (lib/swayshell/shell_update.py): the highest tag is taken first and, if it
+# does not point to a commit, it stops with an error; neither one settles for an older release than
+# the one published.
 update_stable() {
     local tags ref tag release='' target status release_ref=refs/swayshell/release
     tags=$(source_git ls-remote --tags --refs "$origin" 'refs/tags/v*') ||
@@ -511,6 +511,10 @@ if not (tree / "scripts/install.sh").is_file():
 def identical(left, right):
     if left.is_symlink() or not left.is_dir():
         return False
+    # The file mode is part of the content: the same bytes with another mode (an executable bit)
+    # are another release.
+    if left.stat().st_mode & 0o7777 != right.stat().st_mode & 0o7777:
+        return False
     names = {path.name for path in left.iterdir() if path.name != "__pycache__"}
     if names != {path.name for path in right.iterdir()}:
         return False
@@ -521,7 +525,8 @@ def identical(left, right):
         if new.is_dir():
             if not identical(old, new):
                 return False
-        elif not old.is_file() or not filecmp.cmp(old, new, shallow=False):
+        elif (not old.is_file() or old.stat().st_mode & 0o7777 != new.stat().st_mode & 0o7777
+                or not filecmp.cmp(old, new, shallow=False)):
             return False
     return True
 if identical(Path(sys.argv[3]), tree):
