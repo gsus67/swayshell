@@ -13,8 +13,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # the installer runs this from the installed tree
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402
-from swayshell.sway_reload import LOCK_TIMEOUT, blocks, reload_config  # noqa: E402
+from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402 - lib goes on sys.path first
+from swayshell.sway_reload import LOCK_TIMEOUT, blocks, reload_config  # noqa: E402 - lib goes on sys.path first
 
 
 def main(arguments):

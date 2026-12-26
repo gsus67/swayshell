@@ -555,7 +555,7 @@ def argv_add_port(backend, port_value, protocol, *, zone="", binaries):
     if backend == "firewalld":
         zone_arg = optional_zone_arg(zone)
         firewall_cmd = _require_binary(binaries, "firewall_cmd")
-        return [pkexec, firewall_cmd] + zone_arg + ["".join(("--add-port=", spec))]  # noqa: FLY002 - no f-strings here
+        return [pkexec, firewall_cmd] + zone_arg + ["--add-port=" + spec]
     if backend == "ufw":
         ufw = _require_binary(binaries, "ufw")
         return [pkexec, ufw, "allow", spec]
@@ -568,7 +568,7 @@ def argv_remove_port(backend, spec, *, zone="", binaries):
         zone_arg = optional_zone_arg(zone)
         valid_spec = validate_firewalld_port_spec(spec)
         firewall_cmd = _require_binary(binaries, "firewall_cmd")
-        return [pkexec, firewall_cmd] + zone_arg + ["".join(("--remove-port=", valid_spec))]  # noqa: FLY002 - no f-strings here
+        return [pkexec, firewall_cmd] + zone_arg + ["--remove-port=" + valid_spec]
     if backend == "ufw":
         valid_target = validate_ufw_target(spec)
         ufw = _require_binary(binaries, "ufw")
@@ -600,7 +600,7 @@ def argv_remove_service(service, *, zone="", binaries):
     pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
     firewall_cmd = _require_binary(binaries, "firewall_cmd")
     return [pkexec, firewall_cmd] + zone_arg + [
-        "".join(("--remove-service=", valid_service)),  # noqa: FLY002 - no f-strings here
+        "--remove-service=" + valid_service,
     ]
 
 
@@ -653,7 +653,7 @@ def argv_privileged_status(backend, *, zone="", binaries):
         firewall_cmd = _require_binary(binaries, "firewall_cmd")
         if zone:
             valid_zone = validate_zone(zone)
-            return [pkexec, firewall_cmd, "".join(("--zone=", valid_zone)), "--list-all"]  # noqa: FLY002 - no f-strings here
+            return [pkexec, firewall_cmd, "--zone=" + valid_zone, "--list-all"]
         return [pkexec, firewall_cmd, "--list-all"]
     raise FirewallError("firewall.backend_unsupported")
 
@@ -684,7 +684,7 @@ def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None, timeout
     for key in SESSION_ENV_KEYS:
         value = source_env.get(key)
         if value:
-            env_flags.append("".join(("--setenv=", key, "=", value)))  # noqa: FLY002 - no f-strings here
+            env_flags.append("--setenv=" + key + "=" + value)
     env_flags.extend("--setenv=" + assignment for assignment in LANGUAGE_ENV)
     return [
         systemd_run,
@@ -788,7 +788,7 @@ def parse_firewalld_list_all(text):
             continue
         # Items listed under a key are indented further than the keys.
         if raw_line.startswith(("\t", "    ")):
-            unknown.append(": ".join((section, stripped)) if section else stripped)  # noqa: FLY002 - no f-strings here
+            unknown.append(section + ": " + stripped if section else stripped)
             continue
         key, separator, raw_value = stripped.partition(":")
         if not separator:
@@ -878,7 +878,7 @@ def parse_firewalld_list_all(text):
     for kind, value in settings:
         shown, cut = _read_text(value)
         rules.append({
-            "id": ":".join((kind, shown)) + _id_suffix(shown, value),  # noqa: FLY002 - no f-strings here
+            "id": kind + ":" + shown + _id_suffix(shown, value),
             "kind": kind,
             "target": shown,
             "removable": False,
@@ -2559,7 +2559,7 @@ def _masked_wrapped(argv, binaries, env):
     for item in wrapped:
         if item.startswith("--unit="):
             # A new random name on every launch: showing this one would not name the real unit.
-            item = "".join(("--unit=", privileged_unit.UNIT_PREFIX, "….service"))  # noqa: FLY002 - no f-strings here
+            item = "--unit=" + privileged_unit.UNIT_PREFIX + "….service"
             hidden = True
         if item.startswith("--setenv=") and item not in {"--setenv=" + fixed for fixed in LANGUAGE_ENV}:
             item = item.split("=", 2)[0] + "=" + item.split("=", 2)[1] + "=…"

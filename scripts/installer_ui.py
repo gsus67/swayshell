@@ -19,8 +19,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-# The project imports below need `lib` on sys.path first, so they carry `noqa: E402`.
-from swayshell.config import (  # noqa: E402
+from swayshell.config import (  # noqa: E402 - lib goes on sys.path first
     RETIRED_MODULES,
     TEXT_SCALE_CHOICES,
     ConfigError,
@@ -32,7 +31,7 @@ from swayshell.config import (  # noqa: E402
     load_theme_strict,
     xdg_dir,
 )
-from swayshell.i18n import LANGUAGES, t  # noqa: E402
+from swayshell.i18n import LANGUAGES, t  # noqa: E402 - lib goes on sys.path first
 
 QML = ROOT / "shell/installer/installer.qml"
 # install.log grows with every run; past this size the next run starts a new one (the old is kept as .1).

@@ -10,8 +10,7 @@ LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
-# The project imports below need `lib` on sys.path first, so they carry `noqa: E402`.
-from swayshell.firewall import (  # noqa: E402
+from swayshell.firewall import (  # noqa: E402 - lib goes on sys.path first
     BACKENDS,
     FIREWALLD_RULE_ACTIONS,
     FirewallError,
@@ -22,8 +21,8 @@ from swayshell.firewall import (  # noqa: E402
     read_activity,
     read_status,
 )
-from swayshell.firewalld_dbus import ERROR_MESSAGES  # noqa: E402
-from swayshell.i18n import LANGUAGES, t, using_language  # noqa: E402
+from swayshell.firewalld_dbus import ERROR_MESSAGES  # noqa: E402 - lib goes on sys.path first
+from swayshell.i18n import LANGUAGES, t, using_language  # noqa: E402 - lib goes on sys.path first
 
 # What the terminal helper may run, never a preview or a passive read:
 # action -> (fewest, most) arguments after the action, not counting the scope flag.

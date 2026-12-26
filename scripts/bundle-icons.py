@@ -28,8 +28,8 @@ STARTMENU = ROOT / "shell" / "modules" / "startmenu"
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(STARTMENU))
 
-import maintenance  # noqa: E402
-import webicons  # noqa: E402
+import maintenance  # noqa: E402 - the startmenu dir goes on sys.path first
+import webicons  # noqa: E402 - the startmenu dir goes on sys.path first
 
 FLATPAK_ICON = ("https://flatpak.org/img/apple-touch-icon.png",)
 ARCH_ICON = ("https://archlinux.org/static/archlinux_common_style/apple-touch-icon-144x144.png",)

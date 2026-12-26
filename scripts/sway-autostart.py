@@ -16,8 +16,7 @@ from tempfile import NamedTemporaryFile
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-# The project imports below need `lib` on sys.path first, so they carry `noqa: E402`.
-from swayshell.config import (  # noqa: E402
+from swayshell.config import (  # noqa: E402 - lib goes on sys.path first
     DEFAULT_THEME,
     RGB_PATTERN,
     ConfigError,
@@ -30,16 +29,16 @@ from swayshell.config import (  # noqa: E402
     validate_config,
     xdg_dir,
 )
-from swayshell.foot_theme import apply_foot_theme  # noqa: E402
-from swayshell.i18n import (  # noqa: E402
+from swayshell.foot_theme import apply_foot_theme  # noqa: E402 - lib goes on sys.path first
+from swayshell.i18n import (  # noqa: E402 - lib goes on sys.path first
     LANGUAGES,
     argparse_messages,
     language_or_system,
     t,
     using_language,
 )
-from swayshell.outputs_config import FILE_NAME as OUTPUTS_FILE  # noqa: E402
-from swayshell.sway_config import (  # noqa: E402
+from swayshell.outputs_config import FILE_NAME as OUTPUTS_FILE  # noqa: E402 - lib goes on sys.path first
+from swayshell.sway_config import (  # noqa: E402 - lib goes on sys.path first
     BEGIN,
     DEFAULT_WALLPAPER,
     END,
@@ -54,14 +53,14 @@ from swayshell.sway_config import (  # noqa: E402
     split_block,
     write_file,
 )
-from swayshell.sway_reload import (  # noqa: E402
+from swayshell.sway_reload import (  # noqa: E402 - lib goes on sys.path first
     INTERRUPTED,
     blocks,
     check_reload,
     deferred_stop,
     in_session,
 )
-from swayshell.wallpapers import (  # noqa: E402
+from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
     DEFAULT_IMAGE,
     WallpaperError,
     default_desktop_line,

@@ -9,11 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
 
-# The project imports below need `lib` on sys.path first, so they carry `noqa: E402`.
-from swayshell.config import xdg_dir  # noqa: E402
-from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402
-from swayshell.sway_reload import LOCK_TIMEOUT  # noqa: E402
-from swayshell.wallpapers import (  # noqa: E402
+from swayshell.config import xdg_dir  # noqa: E402 - lib goes on sys.path first
+from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402 - lib goes on sys.path first
+from swayshell.sway_reload import LOCK_TIMEOUT  # noqa: E402 - lib goes on sys.path first
+from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
     WallpaperError,
     catalog,
     change,
