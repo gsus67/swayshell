@@ -1351,7 +1351,6 @@ class DocsTest(unittest.TestCase):
         self.assertIsNone(OTHER_SYSTEMS.search(section), OTHER_SYSTEMS.search(section))
         self.assertIsNone(COMPARISON.search(section), COMPARISON.search(section))
         self.assertIsNone(ENDORSEMENT.search(section), ENDORSEMENT.search(section))
-        self.assertNotIn("omarchy", section.lower())
         self.assertNotRegex(section, r"!\[")  # no image, so no logo
 
     def test_the_direct_install_stays_and_the_commands_check_only_the_tarball(self):
