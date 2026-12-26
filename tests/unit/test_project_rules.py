@@ -979,7 +979,7 @@ OS_PROGRAM_CALL = re.compile(r"(?:exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)")
 PROGRAM_HOLDERS = ("AI_TOOLS", "COMPONENTS", "CORE_PACKAGES")
 APPROVED_HOLDER_READS = {
     (MAINTENANCE, "capabilities"): ("for name in AI_TOOLS",),
-    (MAINTENANCE, "component_command"): ("binary, _, packages = COMPONENTS[component]",),
+    (MAINTENANCE, "component_command"): ("_binary, _, packages = COMPONENTS[component]",),
     (MAINTENANCE, "component_available"): ("binary, _, packages = COMPONENTS[component]",),
     (MAINTENANCE, "install_umu_rpm"): ("COMPONENTS['umu'][1]",),
     (MAINTENANCE, "install_umu_zipapp"): ("COMPONENTS['umu'][1]",),

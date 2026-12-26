@@ -763,7 +763,7 @@ def dnf_install_context():
 
 
 def component_command(component):
-    binary, _, packages = COMPONENTS[component]  # noqa: RUF059 - the read the rules test approves, as it is written
+    _binary, _, packages = COMPONENTS[component]
     if not component_available(component) and available(SUDO) and (context := package_context(True)):
         if context[0] == PACMAN and component == "thunar":
             packages = ("thunar", *packages[1:])
