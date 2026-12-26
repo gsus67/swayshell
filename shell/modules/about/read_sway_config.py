@@ -1,9 +1,9 @@
 """Read the active Sway config and expand ordinary include paths for the shortcut editor."""
 
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.sway_config import expand_config

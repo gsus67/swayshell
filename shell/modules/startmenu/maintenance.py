@@ -1,6 +1,5 @@
 """Probe maintenance actions and run the selected action from an unprivileged terminal."""
 
-from contextlib import contextmanager
 import configparser
 import fcntl
 import glob
@@ -9,7 +8,6 @@ import hashlib
 import ipaddress
 import json
 import os
-from pathlib import Path
 import platform
 import pwd
 import re
@@ -24,24 +22,31 @@ import tarfile
 import tempfile
 import time
 import unicodedata
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from apps import discover as desktop_applications
-from default_apps import RECOMMENDED, set_recommended, xdg_environment
 import disks
 import exe_handler
 import exe_thumbnail
 import windows_vm
-from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
+from apps import discover as desktop_applications
+from default_apps import RECOMMENDED, set_recommended, xdg_environment
 from swayshell import distro, shell_update, vpn
-from swayshell.config import atomic_json, configured_language, identifier, load_json, xdg_dir
+from swayshell.config import (
+    atomic_json,
+    configured_language,
+    identifier,
+    load_json,
+    xdg_dir,
+)
 from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
-
+from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
 
 SUDO = "/usr/bin/sudo"
 TIMEDATECTL = "/usr/bin/timedatectl"
@@ -758,7 +763,7 @@ def dnf_install_context():
 
 
 def component_command(component):
-    binary, _, packages = COMPONENTS[component]
+    _binary, _, packages = COMPONENTS[component]
     if not component_available(component) and available(SUDO) and (context := package_context(True)):
         if context[0] == PACMAN and component == "thunar":
             packages = ("thunar", *packages[1:])
@@ -2545,7 +2550,7 @@ def archive_module(directory, name):
             try:
                 result = subprocess.run(  # noqa: S603 - current interpreter and bundled CLI, no shell
                     module_command("apply"), check=False).returncode
-            except BaseException:
+            except BaseException:  # reraises - put the backup back, then let the failure or stop go on.
                 os.rename(name, name, src_dir_fd=backup_fd, dst_dir_fd=fd)
                 raise
             if result != 0:
@@ -3179,9 +3184,8 @@ def execute(action, value):
             return 2
 
         def ensure_exe_icon_tools():
-            if not component_available("icoutils"):
-                if ensure_component("icoutils") != 0:
-                    raise shell_update.UpdateError("startmenu.shell_update_icon_tools_failed")
+            if not component_available("icoutils") and ensure_component("icoutils") != 0:
+                raise shell_update.UpdateError("startmenu.shell_update_icon_tools_failed")
 
         return shell_update.update(installed_checkout(), on_success=ensure_exe_icon_tools,
                                   channel="main" if action == "shell-update-main" else None,

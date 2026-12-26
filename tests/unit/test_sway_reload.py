@@ -248,6 +248,25 @@ class SwayReloadTests(unittest.TestCase):
         self.assertIn("sway --validate -c /dev/null", self.calls())
         self.assertIn("swaymsg reload", self.calls())
 
+    def test_an_error_of_the_body_does_not_inherit_the_failure_of_the_temporary_file(self):
+        # The body runs outside the `except OSError`: its error must not say "During handling of ...".
+        with (patch.object(sway_reload, "NamedTemporaryFile", side_effect=FileNotFoundError("gone")),
+              self.assertRaises(RuntimeError) as raised,
+              sway_reload.candidate_file(self.config, b"x") as candidate):
+            self.assertIsNone(candidate)
+            raise RuntimeError("body")
+        self.assertIsNone(raised.exception.__context__)
+        self.assertIsNone(raised.exception.__cause__)
+
+    def test_a_temporary_file_that_cannot_be_made_yields_none_and_a_written_one_yields_its_path(self):
+        with (patch.object(sway_reload, "NamedTemporaryFile", side_effect=PermissionError("denied")),
+              sway_reload.candidate_file(self.config, b"x") as candidate):
+            self.assertIsNone(candidate)
+        with sway_reload.candidate_file(self.config, b"include x\n") as candidate:
+            self.assertEqual(candidate.read_bytes(), b"include x\n")
+            self.assertEqual(candidate.parent, self.config.parent)
+        self.assertFalse(candidate.exists())
+
     def test_only_the_validator_gets_the_headless_backend(self):
         os.environ.pop("WLR_BACKENDS", None)
         os.environ.pop("WLR_RENDERER", None)

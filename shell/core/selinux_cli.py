@@ -9,8 +9,8 @@ LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
-from swayshell.i18n import LANGUAGES, t, using_language  # noqa: E402
-from swayshell.selinux import (  # noqa: E402
+from swayshell.i18n import LANGUAGES, t, using_language  # noqa: E402 - lib goes on sys.path first
+from swayshell.selinux import (  # noqa: E402 - lib goes on sys.path first
     SelinuxError,
     apply_alert_fix,
     check_label,

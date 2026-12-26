@@ -3,17 +3,16 @@
 import json
 import math
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from swayshell.config import atomic_bytes, xdg_dir
-
 
 BEGIN = b"/* BEGIN swayshell */"
 END = b"/* END swayshell */"
@@ -346,11 +345,15 @@ def validate_palette(palette):
         raise ValueError("Invalid GTK palette")
 
 
+class InvalidOpacityType(TypeError, ValueError):
+    """An opacity of none of the accepted types (a bool, or not str/int/float): still a ValueError for the callers that catch it."""
+
+
 def normalize_opacity(value):
     if value is None:
         return 1.0
     if isinstance(value, bool):
-        raise ValueError("Invalid GTK opacity")
+        raise InvalidOpacityType("Invalid GTK opacity")
     if isinstance(value, str):
         if not re.fullmatch(r"(?:0(?:\.[0-9]{1,4})?|1(?:\.0{1,4})?)", value):
             raise ValueError("Invalid GTK opacity")
@@ -358,7 +361,7 @@ def normalize_opacity(value):
     elif isinstance(value, (int, float)):
         numeric = float(value)
     else:
-        raise ValueError("Invalid GTK opacity")
+        raise InvalidOpacityType("Invalid GTK opacity")
     if not math.isfinite(numeric) or not MIN_OPACITY <= numeric <= 1.0:
         raise ValueError("Invalid GTK opacity")
     return round(numeric, 2)
@@ -687,7 +690,7 @@ def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
             sync_icons = False
             errors.append(error)
         try:
-            update_file(directory / "gtk.css", lambda current: replace_css(current, block))
+            update_file(directory / "gtk.css", lambda current, block=block: replace_css(current, block))
         except (OSError, ValueError) as error:
             errors.append(error)
     if sync_icons:

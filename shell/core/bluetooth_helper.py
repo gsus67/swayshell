@@ -15,7 +15,6 @@ import os
 import re
 import sys
 
-
 ADDRESS = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
 PIN = re.compile(r"[0-9A-Za-z]{1,16}")
 PASSKEY = re.compile(r"[0-9]{1,6}")
@@ -158,7 +157,7 @@ class Session:
         elif not self.target_path or not arguments or arguments[0] != self.target_path:
             request.reject()
         elif method == "RequestConfirmation":
-            self.ask("confirm", request, "%06d" % arguments[1])
+            self.ask("confirm", request, f"{arguments[1]:06d}")
         elif method == "RequestAuthorization":
             self.ask("authorize", request)
         elif method == "RequestPinCode":
@@ -168,7 +167,7 @@ class Session:
         elif method == "DisplayPinCode":
             self.show(request, "".join(PIN.findall(clean(arguments[1])))[:16])
         elif method == "DisplayPasskey":
-            self.show(request, "%06d" % arguments[1])
+            self.show(request, f"{arguments[1]:06d}")
         else:
             # AuthorizeService: the device is trusted before connecting, so BlueZ has no reason to ask.
             request.reject()

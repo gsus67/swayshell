@@ -1,9 +1,8 @@
 """Build the runtime model and report why each module is active or omitted."""
 
-from .config import ConfigError, MAX_ORDER, SECTIONS
+from .config import MAX_ORDER, SECTIONS, ConfigError
 from .i18n import language_or_system, t, using_language
 from .manifest import setting_value
-
 
 # Optional packages that do the same job: having either one is enough to drop the notice.
 INTERCHANGEABLE_PACKAGES = {"wlsunset": ("gammastep",), "gammastep": ("wlsunset",)}

@@ -1,12 +1,8 @@
 """On-demand disk cleanup for the start menu and its confirmation terminal."""
 
-from collections import Counter
-from contextlib import contextmanager
-from dataclasses import dataclass, field
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
@@ -15,11 +11,14 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.config import xdg_dir
 from swayshell.i18n import discard_typed_input, t, using_language
-
 
 DAY = 24 * 60 * 60
 LARGE = 100 * 1024 * 1024
@@ -162,9 +161,8 @@ def open_targets(proc):
                     process_paths(base, paths)
             except MISSING:
                 try:
-                    if ours or base.stat().st_uid == os.getuid():
-                        if base.exists():
-                            return None
+                    if (ours or base.stat().st_uid == os.getuid()) and base.exists():
+                        return None
                 except MISSING:
                     continue
             except PermissionError:
@@ -610,7 +608,7 @@ def core_plan():
 def journal_plan():
     all_files, selected = {}, {}
     for root in JOURNALS:
-        current = category_files(root, lambda path: path.parent.parent == root
+        current = category_files(root, lambda path, root=root: path.parent.parent == root
                                  and path.name.endswith((".journal", ".journal~")), 1)
         all_files.update(current)
         journals = {}
@@ -684,13 +682,13 @@ def listing():
     platform = distro()
     rows = []
     for action in LOCAL:
-        plan = optional(lambda: local_plan(action, targets, marks))
+        plan = optional(lambda action=action: local_plan(action, targets, marks))
         if action == "cache" and folders:
             rows.append({"id": action, "size": plan.size if plan else 0, "marked": any(f["marked"] for f in folders)})
         elif action == "tmp" and plan and plan.planned:
             rows.append({"id": action, "size": plan.size})
     for action in SYSTEM:
-        plan = optional(lambda: system_plan(action, platform))
+        plan = optional(lambda action=action: system_plan(action, platform))
         if plan and plan.count:
             title = f"packages_{platform}" if action == "packages" else action
             rows.append({"id": action, "title": title, "size": plan.size})
@@ -716,7 +714,7 @@ def report(result, failed=False):
         try:
             # Fixed notifier, plain text (no HTML). notify-send interprets backslash
             # escapes, so each backslash is doubled and the user sees it once.
-            subprocess.run((NOTIFY, "--", t("startmenu.cleanup"), body.replace("\\", "\\\\")),  # noqa: S603
+            subprocess.run((NOTIFY, "--", t("startmenu.cleanup"), body.replace("\\", "\\\\")),  # noqa: S603 - fixed notifier, argument list, no shell
                            check=False, timeout=5)
         except (OSError, subprocess.SubprocessError):
             pass

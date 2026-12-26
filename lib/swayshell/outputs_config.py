@@ -4,10 +4,10 @@ The display module saves them (shell/modules/display) and the installer includes
 file in the Sway configuration (scripts/sway-autostart.py). Nothing here runs Sway.
 """
 
-from collections import Counter
 import os
 import re
 import stat
+from collections import Counter
 
 from swayshell.sway_config import SEPARATOR, append_block, block_bounds, logical_lines
 

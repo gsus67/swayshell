@@ -1,11 +1,8 @@
-#!/usr/bin/env python3
 """Protocolo por archivos entre scripts/install.sh y la ventana del instalador."""
 
 import argparse
-from collections import deque
 import fcntl
 import os
-from pathlib import Path
 import re
 import select
 import shutil
@@ -15,16 +12,26 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import deque
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell.config import (
-    RETIRED_MODULES, TEXT_SCALE_CHOICES, ConfigError, atomic_json, canonical_theme_name, configured_language,
-    discover_themes, load_json, load_theme_strict, xdg_dir,
+from swayshell.config import (  # noqa: E402 - lib goes on sys.path first
+    RETIRED_MODULES,
+    TEXT_SCALE_CHOICES,
+    ConfigError,
+    atomic_json,
+    canonical_theme_name,
+    configured_language,
+    discover_themes,
+    load_json,
+    load_theme_strict,
+    xdg_dir,
 )
-from swayshell.i18n import LANGUAGES, t
+from swayshell.i18n import LANGUAGES, t  # noqa: E402 - lib goes on sys.path first
 
 QML = ROOT / "shell/installer/installer.qml"
 # install.log grows with every run; past this size the next run starts a new one (the old is kept as .1).

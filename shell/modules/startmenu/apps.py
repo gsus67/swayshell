@@ -2,14 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import sys
 import unicodedata
+from pathlib import Path
 
 from gi.repository import GioUnix, GLib
-
 
 GROUP = "Desktop Entry"
 MAX_FILE_BYTES = 256 * 1024

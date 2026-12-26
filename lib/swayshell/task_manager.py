@@ -2,15 +2,14 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .config import BUNDLED_THEMES_DIR, DEFAULT_THEME, load_json, xdg_dir
 from .sway_config import write_file
-
 
 PALETTE_KEYS = ("base", "surface", "text", "muted", "accent", "accentText", "warning", "critical")
 RGB = re.compile(r"#[0-9a-fA-F]{6}")

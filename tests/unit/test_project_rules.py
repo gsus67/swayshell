@@ -979,7 +979,7 @@ OS_PROGRAM_CALL = re.compile(r"(?:exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)")
 PROGRAM_HOLDERS = ("AI_TOOLS", "COMPONENTS", "CORE_PACKAGES")
 APPROVED_HOLDER_READS = {
     (MAINTENANCE, "capabilities"): ("for name in AI_TOOLS",),
-    (MAINTENANCE, "component_command"): ("binary, _, packages = COMPONENTS[component]",),
+    (MAINTENANCE, "component_command"): ("_binary, _, packages = COMPONENTS[component]",),
     (MAINTENANCE, "component_available"): ("binary, _, packages = COMPONENTS[component]",),
     (MAINTENANCE, "install_umu_rpm"): ("COMPONENTS['umu'][1]",),
     (MAINTENANCE, "install_umu_zipapp"): ("COMPONENTS['umu'][1]",),
@@ -2403,7 +2403,7 @@ class ProjectRulesTests(unittest.TestCase):
 
     def test_legacy_panel_effects_strings_only_in_sway_autostart(self):
         # NEGATIVE test: LEGACY_PANEL_EFFECTS exists to delete the old SwayFX lines from already
-        # installed configs (scripts/sway-autostart.py:443); it never emits them. Everywhere else
+        # installed configs (LEGACY_PANEL_EFFECTS in scripts/sway-autostart.py); it never emits them. Everywhere else
         # the same strings are findings.
         for sample in ('    b"exec_always --no-startup-id swaymsg -q \'layer_effects swayshell-panel-glass blur enable\'",',
                        '    b" && swaymsg -q \'blur_radius 8\'",'):

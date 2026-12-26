@@ -2,13 +2,9 @@
 
 import argparse
 import base64
-from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import signal
@@ -18,12 +14,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 
 from swayshell import units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
 from swayshell.units import recovery_guard
-
 
 GIT = "/usr/bin/git"
 ORIGIN = "https://github.com/gsus67/swayshell.git"
@@ -433,7 +432,7 @@ def _restore_checkpoint(repo, data, directory):
     current = commit(repo.args, "HEAD")
     ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, target), accepted=(0, 1))
     if ancestry.returncode:
-        backup = "swayshell-backup-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        backup = "swayshell-backup-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run_git(git_args(*repo.args, "branch", "--", backup, current),
                 error="startmenu.shell_update_recovery_failed")
         print(t("startmenu.shell_update_backup", branch=backup))

@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 """Download web icons into shell/icons/web so swayshell can use them offline.
 
-Usage: scripts/bundle-icons.py [--force] [entry-id ...]
+Usage: python3 scripts/bundle-icons.py [--force] [entry-id ...]
 
 Needs network access and the system curl. For each entry the candidate direct
 image URLs (CANDIDATES) are tried first, then the entry's own site (page icons,
@@ -17,21 +16,20 @@ recolours them per theme (needs rsvg-convert and magick for those entries).
 """
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from urllib.parse import urlsplit
-
 
 ROOT = Path(__file__).resolve().parents[1]
 STARTMENU = ROOT / "shell" / "modules" / "startmenu"
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(STARTMENU))
 
-import maintenance  # noqa: E402
-import webicons  # noqa: E402
+import maintenance  # noqa: E402 - the startmenu dir goes on sys.path first
+import webicons  # noqa: E402 - the startmenu dir goes on sys.path first
 
 FLATPAK_ICON = ("https://flatpak.org/img/apple-touch-icon.png",)
 ARCH_ICON = ("https://archlinux.org/static/archlinux_common_style/apple-touch-icon-144x144.png",)
@@ -100,7 +98,7 @@ def usable(extension, data):
 def sources(entry_id, url):
     """Source groups in priority order: the pinned candidates, then discovery on the entry's site."""
     parts = urlsplit(url)
-    origin = "%s://%s" % (parts.scheme, parts.netloc)
+    origin = f"{parts.scheme}://{parts.netloc}"
     return (CANDIDATES.get(entry_id, ()), (url, *(origin + path for path in WELL_KNOWN)))
 
 

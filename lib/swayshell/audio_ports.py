@@ -36,6 +36,10 @@ NOT_YET = (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError)
 CHANGE_ERRORS = (OSError, subprocess.SubprocessError, ValueError)
 
 
+class UnexpectedOutput(TypeError, ValueError):
+    """A JSON value of another type than pactl writes: still caught as unreadable (ValueError)."""
+
+
 def run_pactl(arguments):
     return subprocess.run(  # noqa: S603 - fixed executable, argument list, no shell
         [PACTL, *arguments], capture_output=True, encoding="utf-8", errors="replace",
@@ -70,7 +74,7 @@ def _named(value):
 def _load(run, listing):
     data = json.loads(run(["-f", "json", "list", listing]))
     if not isinstance(data, list):
-        raise ValueError("unexpected pactl output")
+        raise UnexpectedOutput("unexpected pactl output")
     return [item for item in data if isinstance(item, dict)]
 
 
