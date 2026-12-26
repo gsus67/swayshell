@@ -616,6 +616,7 @@
   "installer.close": "Close",
   "install.disable_failed": "Could not disable {unit}.",
   "install.dry_configure_sway": "The installer would remove {legacy_unit} if it exists and configure autostart in {path}.",
+  "install.dry_refresh_login": "The installer would update the Sway start block of an earlier install in {path} (unless you answer no to the question about the first console, tty1).",
   "install.dry_install": "The installer would prepare {config} and its modules, create the {cli} link, and install {unit}.",
   "install.foot_edit_failed": "Could not remove the foot theme include= line from {path}/foot.ini; the file is left untouched and the foot theme is kept. The rest of the uninstall is already done: fix the problem and run --uninstall again.",
   "install.foot_theme_kept": "Kept customized or unrecognized foot theme: {path}",

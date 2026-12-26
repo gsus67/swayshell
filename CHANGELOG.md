@@ -14,25 +14,33 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que el bloque de `~/.profile` o equivalente escrito por `scripts/sway-autostart.py` no arrancaba
   Sway. Ahora, sin sesión Wayland ni X11, arranca Sway en `tty1` con `exec sway` o, con
   `KMS_START_SCRIPT=kmscon-launch-gui`, `XDG_VTNR=1`, sin `TMUX`, `STY`, `ZELLIJ` ni
-  `SSH_CONNECTION`, con `kmscon-launch-gui sh -c 'sway …'` (nombre fijo: nunca se ejecuta el valor de
-  la variable; `kmscon-launch-gui` es el lanzador del paquete oficial `kmscon` de Fedora,
-  `/usr/bin/kmscon-launch-gui`). El lanzador termina con 0 aunque falte `sway`, así que el bloque
-  recoge el estado de `sway` por el descriptor 4 (que `sway` y sus hijos no heredan): la sesión se
-  cierra siempre salvo con 127 (falta `sway` o el lanzador), y entonces el inicio de sesión sigue
-  abierto. La sesión se cierra con `exec true` (en zsh, `exit` con un trabajo en segundo plano solo
-  avisaba y dejaba la consola abierta), y el 127 del propio lanzador solo cuenta si `sway` no dio
-  estado (no oculta una caída de `sway`, p. ej. 139). El bloque no sondea nada con `command -v` (regla 2: la configuración declara lo que hay);
+  `SSH_CONNECTION`, con `kmscon-launch-gui sh -c 'sway …'` (nombre fijo: nunca se ejecuta el valor
+  de la variable; `kmscon-launch-gui` es el lanzador del paquete oficial `kmscon` de Fedora,
+  `/usr/bin/kmscon-launch-gui`). En esa consola el bloque sustituye (`exec`) la shell de inicio de
+  sesión por un `/bin/sh` no interactivo que lo hace todo, sin trampas ni código propio de cada
+  shell (los parches sobre la shell de login fallaban de una forma distinta en cada una: `exit` con
+  trabajos en zsh, `^C` mientras lee el perfil). El lanzador termina con 0 aunque falte `sway`, así
+  que ese `sh` recoge el estado de `sway` por el descriptor 4 (que `sway` y sus hijos no heredan):
+  la sesión se cierra siempre (también con un `^C`) salvo con 127 (falta `sway` o el lanzador), y
+  entonces el `sh` se sustituye por `"${SHELL:-/bin/sh}" -l` con `SWAYSHELL_AUTOSTART=off`
+  exportada, que la condición del bloque comprueba para no entrar en bucle: esa shell lee el perfil
+  otra vez (las líneas anteriores al bloque se ejecutan de nuevo) y ejecuta las que lo siguen. El
+  127 del propio lanzador solo cuenta si `sway` no dio estado (no oculta una caída de `sway`, p. ej.
+  139). El bloque no sondea nada con `command -v` (regla 2: la configuración declara lo que hay);
   funciona en sh, bash, zsh, dash y ksh. `scripts/install.sh` refresca el bloque de una instalación
   anterior, en su sitio (las líneas del usuario que lo siguen no cambian de orden), en cada perfil
   donde esté, también con finales de línea CRLF, cuando no se preguntó (sin terminal, con un gestor
   gráfico activo, con una shell de entrada no soportada, con la ventana del instalador cuando no
-  ofreció la opción, fin de entrada); con `--yes` y terminal sí se pregunta. Si se responde que no (o
-  se desmarca la opción de la ventana), los bloques antiguos quedan como estaban. La pregunta acepta
-  Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas, sin espacios alrededor). Un perfil con el bloque mal formado, de solo
-  lectura o que no se puede escribir no aborta la instalación: avisa (`install.tty_login_refresh_skipped`)
-  y sigue. `--uninstall` lo retira. La prueba de humo (`tests/smoke/run-vm.sh`) acepta también la
-  sesión en el terminal virtual 1, pero exige que sea de Sway. Los textos dicen «en la primera consola
-  (tty1)». Las pruebas exigen en CI `zsh`, `dash` y `ksh` (instalados en `.github/workflows/unit.yml`).
+  ofreció la opción, fin de entrada); con `--yes` y terminal sí se pregunta. Si se responde que no
+  (o se desmarca la opción de la ventana), los bloques antiguos quedan como estaban. La pregunta
+  acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas, sin espacios alrededor).
+  `--dry-run` anuncia, por cada perfil con un bloque antiguo, que se actualizaría
+  (`install.dry_refresh_login`). Un perfil con el bloque mal formado, de solo lectura o que no se
+  puede escribir no aborta la instalación: avisa (`install.tty_login_refresh_skipped`) y sigue.
+  `--uninstall` lo retira. La prueba de humo (`tests/smoke/run-vm.sh`) acepta también la sesión en
+  el terminal virtual 1, pero exige que sea de Sway. Los textos dicen «en la primera consola
+  (tty1)». Las pruebas exigen en CI `zsh`, `dash` y `ksh` (instalados en
+  `.github/workflows/unit.yml`).
 
 - **Revisión de `main` (#492).** (1) El comentario de `update_stable` en `scripts/bootstrap.sh` decía
   que `swayshellctl update` salta las etiquetas que no apuntan a un commit; no es así: ambos toman la

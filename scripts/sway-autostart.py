@@ -87,8 +87,14 @@ CREATED_PROFILE = b"# swayshell created this profile"
 # that outlives it cannot hold the substitution). The session ends in every case but 127: sway or
 # the launcher does not exist and the login stays open. The launcher's own status only stands in
 # when sway reported none, so a 127 of the launcher after sway fell does not hide how sway ended.
-# The shell is replaced (exec true), not left with exit: with a job in the background zsh's exit
-# only warns and the console would stay open. The output of both goes to the terminal.
+# Every one of those steps is done by a non-interactive /bin/sh that replaces the login shell (exec),
+# so nothing depends on how each shell (bash, zsh, dash, ksh) treats exit, background jobs, traps or
+# a ^C while it reads the profile: the session ends with that sh, and a ^C ends it too. The login
+# stays open (127) by replacing that sh with the shell of the user as a login shell (-l, which bash,
+# zsh, dash and ksh accept); SWAYSHELL_AUTOSTART=off, exported, is what the condition looks at so
+# that the profile, read again from its start, does not run the launcher again. The output of the
+# launcher and of sway goes to the terminal. The script is in single quotes and its own quotes are
+# written '\'' : plain text that every shell reading the profile (also zsh as sh, and ksh) accepts.
 TTY_LOGIN = (
     b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
     b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
@@ -96,12 +102,16 @@ TTY_LOGIN = (
     b'        exec sway',
     b'    elif [ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ] && [ "${XDG_VTNR:-}" = 1 ] &&',
     b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${ZELLIJ:-}" ] &&',
-    b'         [ -z "${SSH_CONNECTION:-}" ]; then',
+    b'         [ -z "${SSH_CONNECTION:-}" ] && [ "${SWAYSHELL_AUTOSTART:-}" != off ]; then',
     b'        export XDG_CURRENT_DESKTOP=sway',
-    b'        { swayshell_sway=$(kmscon-launch-gui sh -c \'sway 4>&-; echo "$?" >&4\' 4>&1 >&3 3>&-) ||',
-    b'          swayshell_sway=${swayshell_sway:-$?}; } 3>&1',
-    b'        [ "$swayshell_sway" = 127 ] || exec true',
-    b'        unset swayshell_sway',
+    b"        exec /bin/sh -c '",
+    rb'''            { swayshell_sway=$(kmscon-launch-gui sh -c '\''sway 4>&-; echo "$?" >&4'\'' 4>&1 >&3 3>&-) ||''',
+    b'              swayshell_sway=${swayshell_sway:-$?}; } 3>&1',
+    b'            [ "$swayshell_sway" = 127 ] || exit 0',
+    b'            SWAYSHELL_AUTOSTART=off',
+    b'            export SWAYSHELL_AUTOSTART',
+    b'            exec "${SHELL:-/bin/sh}" -l',
+    b"        '",
     b'    fi',
     b'fi',
 )

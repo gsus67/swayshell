@@ -584,24 +584,31 @@ dash y ksh. Si no hay una sesión Wayland ni X11, el bloque exporta
 `XDG_CURRENT_DESKTOP=sway` y arranca Sway en dos casos: en `tty1` (consola
 clásica) con `exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
 de la pantalla, por lo que `sway` directo falla) con
-`kmscon-launch-gui sh -c 'sway …'` (sin `exec`), solo si el inicio de sesión es
+`kmscon-launch-gui sh -c 'sway …'`, solo si el inicio de sesión es
 el del terminal virtual 1 (`XDG_VTNR=1`), `KMS_START_SCRIPT` vale
-`kmscon-launch-gui` y no estás dentro de `tmux`, `screen`, `zellij` ni de una
-conexión `ssh`. `kmscon-launch-gui` es el lanzador del paquete oficial `kmscon`
-de Fedora (`/usr/bin/kmscon-launch-gui`). Se ejecuta siempre el nombre fijo
-`kmscon-launch-gui`, nunca el valor de `KMS_START_SCRIPT`, y el bloque no
-comprueba antes si `sway` o el lanzador existen (la configuración declara lo
-que hay). El lanzador termina con estado 0 aunque falte `sway`, así que el
-bloque recoge el estado de `sway` por un canal aparte (el descriptor 4, que
-`sway` y sus procesos hijos no heredan, de modo que uno que sobreviva no
-retrase el cierre); la salida de `sway` y del lanzador va al terminal. Al salir
-de Sway, sea con estado 0, con error o por una señal, la sesión se cierra (el
-shell se sustituye con `exec true`, así que también se cierra si tenía trabajos
-en segundo plano) y vuelves al inicio de sesión de la consola. Si falta `sway`
-o el lanzador (estado 127), el inicio de sesión sigue abierto y el perfil
-continúa. El estado del lanzador solo cuenta cuando `sway` no dio ninguno: un
-127 del propio lanzador no oculta cómo terminó `sway`. La opción usa la
-consola del sistema y prescinde de un gestor gráfico.
+`kmscon-launch-gui`, no estás dentro de `tmux`, `screen`, `zellij` ni de una
+conexión `ssh` y `SWAYSHELL_AUTOSTART` no vale `off`. `kmscon-launch-gui` es el
+lanzador del paquete oficial `kmscon` de Fedora (`/usr/bin/kmscon-launch-gui`).
+Se ejecuta siempre el nombre fijo `kmscon-launch-gui`, nunca el valor de
+`KMS_START_SCRIPT`, y el bloque no comprueba antes si `sway` o el lanzador
+existen (la configuración declara lo que hay). En esta consola el bloque
+sustituye (`exec`) la shell de inicio de sesión por un `/bin/sh` no interactivo
+que hace todo, de modo que el resultado no depende de cómo trate cada shell
+(bash, zsh, dash, ksh) `exit`, los trabajos en segundo plano, las trampas ni un
+`^C` mientras lee el perfil. El lanzador termina con estado 0 aunque falte
+`sway`, así que ese `sh` recoge el estado de `sway` por un canal aparte (el
+descriptor 4, que `sway` y sus procesos hijos no heredan, de modo que uno que
+sobreviva no retrase el cierre); la salida de `sway` y del lanzador va al
+terminal. Al salir de Sway, sea con estado 0, con error o por una señal, la
+sesión se cierra, y también con un `^C`; vuelves al inicio de sesión de la
+consola. Si falta `sway` o el lanzador (estado 127), el inicio de sesión sigue
+abierto: el `sh` se sustituye por tu shell (`$SHELL`, o `/bin/sh` si no está
+definida) como shell de inicio de sesión (`-l`), con `SWAYSHELL_AUTOSTART=off`
+exportada para que el bloque no vuelva a ejecutarse. Esa shell lee el perfil
+otra vez desde el principio (las líneas anteriores al bloque se ejecutan de
+nuevo) y ejecuta las que siguen al bloque. El estado del lanzador solo cuenta
+cuando `sway` no dio ninguno: un 127 del propio lanzador no oculta cómo terminó
+`sway`. La opción usa la consola del sistema y prescinde de un gestor gráfico.
 
 Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
 gestor gráfico activo, con una shell de entrada no soportada, con la ventana
