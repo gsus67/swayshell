@@ -43,6 +43,7 @@ SCAN_MAX_MODULES = 50
 SCAN_PATH_LIMIT = 240
 MODULE_SOURCE_FILE = ".source.json"
 MODULE_GIT_PROTOCOLS = ("https",)
+GIT = "/usr/bin/git"
 GIT_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
@@ -382,8 +383,9 @@ def _module_git_protocol(url):
 @contextmanager
 def clone_module(url):
     protocol = _module_git_protocol(url)
-    executable = shutil.which("git")
-    if executable is None:
+    # Absolute path, like swayshell.shell_update: a Git planted earlier in PATH is never run.
+    executable = GIT
+    if not os.access(executable, os.X_OK):
         raise ConfigError(t("cli.module_git_missing"))
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=protocol,
@@ -391,7 +393,7 @@ def clone_module(url):
     with tempfile.TemporaryDirectory(prefix="swayshell-module-") as temporary:
         checkout = Path(temporary) / "checkout"
         try:
-            subprocess.run(  # noqa: S603 - Git resolved on PATH, validated URL after --
+            subprocess.run(  # noqa: S603 - Git by absolute path, validated URL after --
                 [executable, "-c", "http.followRedirects=false", "clone", "--depth", "1",
                  "--template=", "--", url, str(checkout)],
                 cwd=temporary, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

@@ -114,14 +114,14 @@ class InstallerPackagesTests(unittest.TestCase):
                   'if $status; then printf 200; fi\n'
                   'else if $status; then printf 404; else exit 22; fi; fi\n')
 
-    def make_release(self, body=None):
+    def make_release(self, body=None, mode=0o700):
         if body is None:
             body = 'printf "installer <%s>\\n" "$@" >> "$LOG"\n'
         data = body.encode()
         archive = self.release_assets / "swayshell-v1.tar.gz"
         with tarfile.open(archive, "w:gz") as bundle:
             member = tarfile.TarInfo("swayshell/scripts/install.sh")
-            member.mode = 0o700
+            member.mode = mode
             member.size = len(data)
             bundle.addfile(member, io.BytesIO(data))
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -277,6 +277,20 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertIn("installer <%s>", (backups[0] / "scripts/install.sh").read_text())
         self.assertIn(str(backups[0]), result.stderr)
+
+    def test_release_with_the_same_content_but_other_file_modes_replaces_the_tree(self):
+        # Identical bytes with a different mode are not an identical release: the new modes must land.
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installer = self.source / "scripts/install.sh"
+        self.assertEqual(installer.stat().st_mode & 0o777, 0o700)
+        self.make_release(mode=0o750)
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(installer.stat().st_mode & 0o777, 0o750)
+        backups = list(self.source.parent.glob("swayshell-src.previous.*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual((backups[0] / "scripts/install.sh").stat().st_mode & 0o777, 0o700)
 
     def test_every_bootstrap_function_that_sets_status_declares_it_local(self):
         # An undeclared `status=$?` is a global: it leaks into, and out of, the other functions.
