@@ -327,6 +327,88 @@ class SecurityTests(unittest.TestCase):
             self.assertIn(error, json.loads((ROOT / f"i18n/{language}.json").read_text()))
 
 
+def is_logger_candidate(expr):
+    """Whether `expr` is what ruff takes for a logger: `logging`, `log`, or a name ending in `logger`.
+
+    Ruff also resolves the `logging` module through imports and reads its `logger-objects` setting; neither is
+    modelled here, only the name heuristic.
+    """
+    name = expr.id if isinstance(expr, ast.Name) else expr.attr if isinstance(expr, ast.Attribute) else ""
+    return name.lower() in {"logging", "log"} or name.lower().endswith("logger")
+
+
+def logs_traceback(call, caught):
+    """Whether `call` is `<logger>.exception(...)` or `<logger>.error(..., exc_info=<truthy>)`, which ruff accepts.
+
+    `exception` counts unless it passes a falsy constant `exc_info`; `error` counts only with a truthy `exc_info`:
+    a truthy constant such as `True`, the caught name or `sys.exc_info()`. Other levels do not count.
+    """
+    if not (isinstance(call.func, ast.Attribute) and is_logger_candidate(call.func.value)):
+        return False
+    exc_info = next((keyword.value for keyword in call.keywords if keyword.arg == "exc_info"), None)
+    if call.func.attr == "exception":
+        return not (isinstance(exc_info, ast.Constant) and not exc_info.value)
+    return call.func.attr == "error" and exc_info is not None and (
+        (isinstance(exc_info, ast.Constant) and bool(exc_info.value))
+        or (isinstance(exc_info, ast.Name) and exc_info.id == caught)
+        or (isinstance(exc_info, ast.Call) and ast.unparse(exc_info.func) == "sys.exc_info"))
+
+
+def ruff_exempts(handler):
+    """Whether ruff (BLE001) leaves the handler alone because it re-raises or logs the traceback.
+
+    Counts a bare `raise`, `raise <the caught name>` and `raise ... from <the caught name>` (ruff still flags
+    `raise Other()` without that cause), and a statement `logging.exception(...)` or
+    `logging.error(..., exc_info=True)` (see `logs_traceback`). Like ruff, it does not look into nested `try`
+    statements (`Try` and `TryStar`) or nested scopes: a `raise` or a log call there leaves the handler flagged,
+    so such a handler needs its `noqa`.
+    """
+
+    def is_caught(expr):
+        return handler.name is not None and isinstance(expr, ast.Name) and expr.id == handler.name
+
+    pending = list(handler.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Raise) and (node.exc is None or is_caught(node.exc) or is_caught(node.cause)):
+            return True
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and logs_traceback(
+                node.value, handler.name):
+            return True
+        if not isinstance(node, (ast.Try, ast.TryStar, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
+                                 ast.ClassDef)):
+            pending.extend(ast.iter_child_nodes(node))
+    return False
+
+
+class RuffExemptionModelTests(unittest.TestCase):
+    """The model of ruff's BLE001 exemption used by the handler test below, one handler per case."""
+
+    @staticmethod
+    def handler(body, name="error"):
+        source = f"try:\n    pass\nexcept Exception as {name}:\n" + "".join(
+            f"    {line}\n" for line in body.splitlines())
+        return next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ExceptHandler))
+
+    def test_exempt_handlers(self):
+        for body in ("raise", "raise error", "raise Other() from error", "logging.exception('x')",
+                     "log.exception('x')", "self.logger.exception('x')", "logging.exception('x', exc_info=True)",
+                     "logging.error('x', exc_info=True)", "logger.error('x', exc_info=error)",
+                     "logger.error('x', exc_info=sys.exc_info())", "if error:\n    logging.exception('x')"):
+            with self.subTest(body=body):
+                self.assertTrue(ruff_exempts(self.handler(body)))
+
+    def test_flagged_handlers(self):
+        for body in ("pass", "raise Other()", "logging.error('x')", "logging.error('x', exc_info=False)",
+                     "logging.warning('x', exc_info=True)", "logging.exception('x', exc_info=False)",
+                     "print('x', exc_info=True)", "audit.exception('x')", "unrelated.error('x', exc_info=True)",
+                     "logger.error('x', exc_info=other)",
+                     "try:\n    logging.exception('x')\nexcept OSError:\n    pass",
+                     "def inner():\n    logging.exception('x')", "callback = lambda: logging.exception('x')"):
+            with self.subTest(body=body):
+                self.assertFalse(ruff_exempts(self.handler(body)))
+
+
 class SecurityMainTests(unittest.TestCase):
     def run_main(self, argv, uid=1000):
         output, diagnostics = io.StringIO(), io.StringIO()
@@ -366,28 +448,6 @@ class SecurityMainTests(unittest.TestCase):
         source = (ROOT / "shell/modules/startmenu/security.py").read_text()
         lines = source.splitlines()
 
-        def raises(handler):
-            """Whether the handler re-raises, as ruff (BLE001) decides it.
-
-            Counts a bare `raise`, `raise <the caught name>` and `raise ... from <the caught name>`; ruff still
-            flags `raise Other()` without that cause. Like ruff, it does not look into nested `try` statements
-            (`Try` and `TryStar`) or nested scopes: a `raise` there leaves the handler flagged, so such a
-            handler needs its `noqa`.
-            """
-
-            def is_caught(expr):
-                return handler.name is not None and isinstance(expr, ast.Name) and expr.id == handler.name
-
-            pending = list(handler.body)
-            while pending:
-                node = pending.pop()
-                if isinstance(node, ast.Raise) and (node.exc is None or is_caught(node.exc) or is_caught(node.cause)):
-                    return True
-                if not isinstance(node, (ast.Try, ast.TryStar, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
-                                         ast.ClassDef)):
-                    pending.extend(ast.iter_child_nodes(node))
-            return False
-
         def is_broad(handler):
             """Whether ruff reports it as BLE001: `Exception` or `BaseException`; a bare `except:` is E722."""
             if handler.type is None:
@@ -401,9 +461,10 @@ class SecurityMainTests(unittest.TestCase):
         for handler in handlers:
             line = lines[handler.lineno - 1].strip()
             with self.subTest(line=handler.lineno):
-                if raises(handler):
-                    # Ruff does not flag a handler that re-raises: a noqa there would be unused (RUF100).
-                    self.assertRegex(line, r"# reraises - \S")
+                if ruff_exempts(handler):
+                    # Ruff does not flag a handler that re-raises or logs the traceback: a noqa there would be
+                    # unused (RUF100).
+                    self.assertRegex(line, r"# (reraises|logs) - \S")
                     self.assertNotIn("noqa", line)
                 else:
                     self.assertRegex(line, r"# noqa: BLE001 - \S")

@@ -197,9 +197,11 @@ defecto cambia entre versiones menores (la CI usa `0.17.7` en `security.yml`).
 Como RUF100 forma parte de ese conjunto, un `noqa` de una regla que no está activa
 (p. ej. `PTH123`) se marca como «no usado»: quítalo y deja el motivo en un comentario
 normal. Un `noqa` de una regla activa (p. ej. `BLE001`, `E402`, `E731` o `S…`) debe
-llevar su motivo tras ` - `; en un manejador que relanza la excepción no hace falta
-`noqa` (ruff no lo marca) y basta el comentario `# reraises - motivo`, que
-`tests/unit/test_startmenu_security.py` comprueba con las mismas reglas que ruff.
+llevar su motivo tras ` - `; en un manejador que relanza la excepción o que registra su
+traza con `logging.exception(...)` o `logging.error(..., exc_info=True)` no hace falta
+`noqa` (ruff no lo marca) y basta el comentario `# reraises - motivo` o `# logs - motivo`.
+`tests/unit/test_startmenu_security.py` comprueba esos comentarios con las mismas reglas que
+ruff, pero solo en `shell/modules/startmenu/security.py`: en el resto del proyecto solo ruff lo vigila.
 
 Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones: añade cada
 script nuevo a `files=(...)` en `.github/workflows/security.yml`, como exige el test

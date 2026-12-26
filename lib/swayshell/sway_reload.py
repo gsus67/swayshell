@@ -74,6 +74,9 @@ def candidate_file(path, content):
             candidate = stack.enter_context(
                 NamedTemporaryFile(dir=path.parent, prefix=".swayshell-check-", suffix=".conf"))
         except OSError:
+            candidate = None
+        # Outside the handler: an error of the `with` body must not carry this OSError as its __context__.
+        if candidate is None:
             yield None
             return
         candidate.write(content)

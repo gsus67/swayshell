@@ -52,9 +52,8 @@ def main(path, window=False):
     if not os.path.isabs(path) or not path.endswith(".desktop"):
         return 1
     systemd_run = shutil.which("systemd-run")
-    # `dict(...)` and not a literal on purpose: the rules test reads the two calls below as approved only then.
-    options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # noqa: C408 - see the comment above
-                   timeout=STARTUP_TIMEOUT + 1, check=False)
+    options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "timeout": STARTUP_TIMEOUT + 1,
+               "check": False}
     try:
         if systemd_run is not None:
             result = subprocess.run(  # noqa: S603, PLW1510 - resolved executable and delimited desktop path, no shell; check=False comes from options
