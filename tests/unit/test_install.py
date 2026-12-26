@@ -107,7 +107,8 @@ class InstallTests(unittest.TestCase):
             '  is-active) [ -f "$HOME/active" ] && exit 0; exit 3 ;;\n'
             '  list-unit-files) [ "$#" = 4 ] || exit 1; '
             'if [ -f "$HOME/enabled" ]; then printf "swayshell.service enabled disabled\\n"; fi ;;\n'
-            '  disable) if [ "$*" = "--user disable --now sway-bar.service" ]; then '
+            '  disable) if [ -f "$HOME/disable-fails" ]; then exit 1; fi; '
+            'if [ "$*" = "--user disable --now sway-bar.service" ]; then '
             'if [ -L "$XDG_CONFIG_HOME/systemd/user/sway-bar.service" ]; then exit 1; fi; '
             'rm -f -- "$XDG_CONFIG_HOME/systemd/user/sway-session.target.wants/sway-bar.service"; fi ;;\n'
             '  reset-failed) [ ! -f "$HOME/reset-fails" ] ;;\n'
@@ -720,15 +721,45 @@ class InstallTests(unittest.TestCase):
         dry = self.install("--uninstall", "--dry-run")
         self.assertEqual(dry.returncode, 0, dry.stderr)
         self.assertTrue(mark.is_file())
+        # The dry run announces the removal in its plan, and only while there is a mark to take back.
+        self.assertTrue(self.said("install.dry_uninstall_mark", dry.stdout, path=str(mark)), dry.stdout)
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(mark.exists())
+        self.assertFalse(self.said("install.dry_uninstall_mark", result.stdout, path=str(mark)), result.stdout)
+        markless = self.install("--uninstall", "--dry-run")
+        self.assertEqual(markless.returncode, 0, markless.stderr)
+        self.assertFalse(self.said("install.dry_uninstall_mark", markless.stdout, path=str(mark)), markless.stdout)
         self.assertFalse(self.said("install.complete_mark_remove_failed", result.stderr, path=str(mark)), result.stderr)
         # Without a mark there is nothing to say, and installing again writes it again.
         again = self.install("--uninstall")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertFalse(self.said("install.complete_mark_remove_failed", again.stderr, path=str(mark)), again.stderr)
         self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        self.assertTrue(mark.is_file())
+
+    def test_a_failed_uninstall_has_already_taken_back_the_completed_mark(self):
+        # A step after the mark fails and cuts the uninstall short: the half-removed installation must
+        # not stay marked as finished for the first-login notice of swayshell-iso.
+        mark = self.mark
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        self.assertTrue(mark.is_file())
+        (self.home / "disable-fails").write_text("", encoding="utf-8")
+        result = self.install("--uninstall")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(any(self.said("install.disable_failed", result.stderr, unit=unit)
+                            for unit in ("swayshell-polkit.service", "swayshell.service")), result.stderr)
+        self.assertFalse(mark.exists())
+
+    def test_a_dry_run_that_stops_nothing_keeps_the_mark_of_another_copy_of_the_app(self):
+        mark = self.mark
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        app = self.config_dir / "app"
+        app.unlink()
+        app.symlink_to(self.home / "gone-checkout")
+        dry = self.install("--uninstall", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertFalse(self.said("install.dry_uninstall_mark", dry.stdout, path=str(mark)), dry.stdout)
         self.assertTrue(mark.is_file())
 
     def test_uninstall_keeps_the_completed_mark_of_another_copy_of_the_app(self):

@@ -689,6 +689,7 @@
   "install.dry_reload": "Se recargaría la configuración de Sway con swaymsg reload.",
   "install.dry_start": "Se importaría el entorno de Sway y se iniciaría o reiniciaría {unit}.",
   "install.dry_uninstall_links": "Se quitarían los enlaces {app} y {cli} si están gestionados.",
+  "install.dry_uninstall_mark": "Se quitaría la marca de instalación completada ({path}).",
   "install.dry_uninstall_unit": "Se quitaría la unidad {unit}.",
   "install.dry_unit_kept": "Se conservaría {unit}: {app} existe y no es un enlace a este repositorio (otra copia, un archivo o directorio normal o un enlace roto), así que puede ser de otra copia o tuya, o bien {app} no existe y la unidad tiene cambios tuyos o es un enlace. Para quitarla, desinstala desde la copia a la que apunta {app} o, si esa copia ya no existe, borra {app} y repite --uninstall; solo si {app} no existe y la unidad tiene cambios tuyos o es un enlace, se quita a mano.",
   "install.unit_kept": "Se conserva {unit}: {app} existe y no es un enlace a este repositorio (otra copia, un archivo o directorio normal o un enlace roto), así que puede ser de otra copia o tuya, o bien {app} no existe y la unidad tiene cambios tuyos o es un enlace. Para quitarla, desinstala desde la copia a la que apunta {app} o, si esa copia ya no existe, borra {app} y repite --uninstall; solo si {app} no existe y la unidad tiene cambios tuyos o es un enlace, se quita a mano.",

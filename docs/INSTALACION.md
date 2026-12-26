@@ -132,7 +132,10 @@ desde `/etc/profile.d`, antes de que los archivos de inicio del usuario
 exporten esa variable. La copia de `swayshell-src` que publica el bootstrap
 antes de ejecutar el instalador no prueba que la instalación terminara; la
 marca sí. Si no se puede escribir o borrar, el instalador avisa sin fallar.
-Con la aplicación de otra copia, la desinstalación no toca la marca.
+`--uninstall` la retira al principio, antes de desmontar nada: si un paso
+posterior falla, queda como «sin instalar» y no como una instalación completa a
+medias. `--uninstall --dry-run` anuncia que la quitaría, sin quitarla. Con la
+aplicación de otra copia, la desinstalación no toca la marca.
 
 ### Contrato estable para swayshell-iso
 

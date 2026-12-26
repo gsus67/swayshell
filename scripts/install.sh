@@ -1263,6 +1263,10 @@ if $uninstall; then
                     message install.dry_portal_kept "path=$portal_config"
                 fi
             fi
+            complete_mark=$(complete_mark_path)
+            if exists "$complete_mark"; then
+                message install.dry_uninstall_mark "path=$complete_mark"
+            fi
         fi
         # Status 0: something of ours would be removed. 3: nothing of ours is registered. Any other
         # status is a failure to check, which the real run would meet too: it must not claim a removal.
@@ -1278,6 +1282,15 @@ if $uninstall; then
             message install.dry_uninstall_exe_unchecked
         fi
         exit 0
+    fi
+    # The mark goes first: if a later step fails and cuts the uninstall short (set -e), the first-login
+    # notice of swayshell-iso is left offering the installation, never treating a half-removed one as
+    # finished. With the app of another copy nothing of ours is removed, so the mark stays with that copy.
+    if ! $blocks_kept; then
+        complete_mark=$(complete_mark_path)
+        if exists "$complete_mark" && ! rm -f -- "$complete_mark"; then
+            message install.complete_mark_remove_failed "path=$complete_mark" >&2
+        fi
     fi
     # Both units depend on the app link removed below: when it is ours, edited or linked ones are
     # retired too.
@@ -1366,15 +1379,6 @@ if $uninstall; then
     # with the app of another copy it and its entries in the lists stay with that copy.
     if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
-    fi
-    # The installation is gone: its mark goes too, so the first-login notice of swayshell-iso offers it
-    # again instead of treating the user as installed. With the app of another copy nothing of ours was
-    # removed, so the mark stays with that copy.
-    if ! $blocks_kept; then
-        complete_mark=$(complete_mark_path)
-        if exists "$complete_mark" && ! rm -f -- "$complete_mark"; then
-            message install.complete_mark_remove_failed "path=$complete_mark" >&2
-        fi
     fi
     if $foot_failed; then exit 1; fi
     message install.uninstalled
