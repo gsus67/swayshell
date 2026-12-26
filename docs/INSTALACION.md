@@ -574,32 +574,40 @@ manual desde Sway, usa `I3SOCK="$SWAYSOCK" quickshell -p shell/shell.qml`.
 
 En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
 arrancar Sway automáticamente al iniciar sesión en la primera consola
-(`tty1`). Intro y `s` aceptan. `n`, el fin de entrada y la ejecución sin
-terminal omiten el cambio.
+(`tty1`). La pregunta se hace también con `--yes` si hay terminal. Intro, `s`,
+`sí`, `y` y `yes` aceptan; cualquier otra respuesta rechaza. El fin de entrada
+y la ejecución sin terminal no añaden el bloque.
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
 dash y ksh. Si no hay una sesión Wayland ni X11, el bloque exporta
 `XDG_CURRENT_DESKTOP=sway` y arranca Sway en dos casos: en `tty1` (consola
 clásica) con `exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
 de la pantalla, por lo que `sway` directo falla) con
-`exec kmscon-launch-gui sway`, solo si el inicio de sesión es el del terminal
-virtual 1 (`XDG_VTNR=1`), `KMS_START_SCRIPT` vale `kmscon-launch-gui` y no
-estás dentro de `tmux`, `screen`, `zellij` ni de una conexión `ssh`.
-`kmscon-launch-gui` es el lanzador del paquete oficial `kmscon` de Fedora
-(`/usr/bin/kmscon-launch-gui`). Se ejecuta siempre el nombre fijo
+`kmscon-launch-gui sh -c 'sway …'` (sin `exec`), solo si el inicio de sesión es
+el del terminal virtual 1 (`XDG_VTNR=1`), `KMS_START_SCRIPT` vale
+`kmscon-launch-gui` y no estás dentro de `tmux`, `screen`, `zellij` ni de una
+conexión `ssh`. `kmscon-launch-gui` es el lanzador del paquete oficial `kmscon`
+de Fedora (`/usr/bin/kmscon-launch-gui`). Se ejecuta siempre el nombre fijo
 `kmscon-launch-gui`, nunca el valor de `KMS_START_SCRIPT`, y el bloque no
 comprueba antes si `sway` o el lanzador existen (la configuración declara lo
-que hay): si falta uno, el `exec` falla. Al salir de Sway vuelves al inicio de
-sesión. La opción usa la consola del sistema y prescinde de un gestor gráfico.
+que hay). El lanzador termina con estado 0 aunque falte `sway`, así que el
+bloque recoge el estado de `sway` por un canal aparte (el descriptor 4, que
+`sway` y sus procesos hijos no heredan, de modo que uno que sobreviva no
+retrase el cierre); la salida de `sway` y del lanzador va al terminal. Al salir
+de Sway, sea con estado 0, con error o por una señal, la sesión se cierra y
+vuelves al inicio de sesión de la consola. Si falta `sway` o el lanzador (estado
+127), el inicio de sesión sigue abierto y el perfil continúa. La opción usa la
+consola del sistema y prescinde de un gestor gráfico.
 
-Al reinstalar o actualizar sin que se haya preguntado (con `--yes`, sin
-terminal o sin respuesta), un bloque escrito por una versión anterior se
-reemplaza por el actual, en su sitio, en cada perfil donde esté, también en un
-perfil con finales de línea CRLF; las líneas que lo siguen no cambian de
-orden. Si respondes `n` (o desmarcas la opción en la ventana del instalador),
-esos bloques quedan como estaban. Un perfil cuyo bloque está mal formado, que
-es de solo lectura o que no se puede escribir no detiene la instalación: se
-avisa y se sigue. `--uninstall` retira el bloque.
+Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
+gestor gráfico activo o con el fin de entrada como respuesta), un bloque
+escrito por una versión anterior se reemplaza por el actual, en su sitio, en
+cada perfil donde esté, también en un perfil con finales de línea CRLF; las
+líneas que lo siguen no cambian de orden. Si respondes que no (o desmarcas la
+opción en la ventana del instalador), esos bloques quedan como estaban. Un
+perfil cuyo bloque está mal formado, que es de solo lectura o que no se puede
+escribir no detiene la instalación: se avisa y se sigue. `--uninstall` retira
+el bloque.
 
 Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
 (fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana

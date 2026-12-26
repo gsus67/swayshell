@@ -77,7 +77,10 @@ scope=$(loginctl show-session "$session" --property=Scope --value)
 mapfile -t sway_pids < <(pgrep -u "$(id -u)" -x sway || true)
 session_has_sway=false
 for sway_pid in "${sway_pids[@]}"; do
-    if grep -q -- "/$scope\$" "/proc/$sway_pid/cgroup" 2>/dev/null; then session_has_sway=true; fi
+    # Comparación literal de cada línea con el final «/ámbito»: el punto del nombre no es un comodín.
+    while IFS= read -r cgroup_line; do
+        if [[ $cgroup_line == *"/$scope" ]]; then session_has_sway=true; fi
+    done < <(cat "/proc/$sway_pid/cgroup" 2>/dev/null || true)
 done
 [[ $session_has_sway == true ]] || fail 'La sesión activa de seat0 no es una sesión de Sway.'
 XDG_RUNTIME_DIR=$(loginctl show-user "$(id -u)" --property=RuntimePath --value)

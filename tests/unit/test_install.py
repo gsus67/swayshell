@@ -2660,22 +2660,35 @@ class InstallTests(unittest.TestCase):
                      b'fi\n'
                      b'# END swayshell (Sway on tty1)\n')
 
-    def login_shell_output(self, shell, profile, programs=("tty", "sway", "kmscon-launch-gui"), **variables):
-        """What a login shell prints when it reads the profile, with only `programs` on its PATH."""
+    # What the Fedora launcher does: it runs the command and ends with a printf, so its status is 0
+    # whatever became of the command.
+    KMS_SWAY_OUTPUT = "launcher started\nstarted as sway\nlauncher done"
+
+    def login_shell_result(self, shell, profile, programs=("tty", "sway", "kmscon-launch-gui"), scripts=None,
+                           **variables):
+        """A login shell reading the profile, with only `programs` (and `sh`) on its PATH."""
         stubs = self.home / "login-path"
         shutil.rmtree(stubs, ignore_errors=True)
         stubs.mkdir()
-        scripts = {"tty": 'printf "%s\\n" "$TEST_TTY"\n',
-                   "sway": 'printf "started as %s\\n" "$XDG_CURRENT_DESKTOP"\n',
-                   "kmscon-launch-gui": 'printf "launched with %s\\n" "$*"\nexec "$@"\n'}
-        for name in programs:
+        bodies = {"tty": 'printf "%s\\n" "$TEST_TTY"\n',
+                  "sway": 'printf "started as %s\\n" "$XDG_CURRENT_DESKTOP"\n',
+                  "kmscon-launch-gui": 'printf "launcher started\\n"\n"$@"\nprintf "launcher done\\n"\n',
+                  **(scripts or {})}
+        for name in dict.fromkeys((*programs, "sh")):
             path = stubs / name
-            path.write_text("#!/bin/sh\n" + scripts[name], encoding="utf-8")
+            if name in ("sh", "sleep"):
+                path.symlink_to(shutil.which(name))
+                continue
+            path.write_text("#!/bin/sh\n" + bodies[name], encoding="utf-8")
             path.chmod(0o700)
         environment = {**self.env, "PATH": str(stubs), "XDG_CURRENT_DESKTOP": "test-desktop",
                        "TEST_TTY": "/dev/tty2", **variables}
-        result = run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
-                              env=environment, timeout=15)
+        return run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
+                            env=environment, timeout=15)
+
+    def login_shell_output(self, shell, profile, **options):
+        """What a login shell prints when it reads the profile and goes on to the next command."""
+        result = self.login_shell_result(shell, profile, **options)
         result.check_returncode()
         return result.stdout.strip()
 
@@ -2690,7 +2703,7 @@ class InstallTests(unittest.TestCase):
         shells = {name: shutil.which(name) for name in ("sh", "bash", "zsh", "dash", "ksh")}
         missing = [name for name, path in shells.items() if not path]
         # CI installs every shell the login block supports: a missing one there is a failure, not a skip.
-        if missing and os.environ.get("CI"):
+        if missing and os.environ.get("GITHUB_ACTIONS") == "true":
             self.fail(f"login shells missing in CI: {missing}")
         for name in missing:
             with self.subTest(shell=name):
@@ -2701,10 +2714,53 @@ class InstallTests(unittest.TestCase):
         profile = self.installed_login_profile()
         for shell, path in self.login_shells().items():
             with self.subTest(shell=shell):
-                self.assertEqual(self.login_shell_output(path, profile, **self.KMS_CONSOLE),
-                                 "launched with sway\nstarted as sway")
+                result = self.login_shell_result(path, profile, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
                 self.assertEqual(self.login_shell_output(path, profile, TEST_TTY="/dev/tty1"), "started as sway")
                 self.assertEqual(self.login_shell_output(path, profile), "continued")
+
+    def test_tty_login_on_kmscon_ends_the_session_however_sway_ends(self):
+        profile = self.installed_login_profile()
+        started = 'printf "started as sway\\n"\n'
+        # The launcher ends with status 0 in all of them: only sway's own status tells how it ended.
+        cases = {
+            "exit 0": started,
+            "exit 1": started + "exit 1\n",
+            "exit 2": started + "exit 2\n",
+            "killed by a signal": started + "kill -TERM $$\n",
+            "killed outright": started + "kill -KILL $$\n",
+        }
+        for shell, path in self.login_shells().items():
+            for name, body in cases.items():
+                with self.subTest(shell=shell, case=name):
+                    result = self.login_shell_result(path, profile, scripts={"sway": body}, **self.KMS_CONSOLE)
+                    # Neither the console nor the next command of the profile is left to run.
+                    self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
+
+    def test_tty_login_on_kmscon_does_not_wait_for_a_child_that_outlives_sway(self):
+        profile = self.installed_login_profile()
+        body = 'printf "started as sway\\n"\nsleep 60 &\n'
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell):
+                # The child may not hold the status channel: the run ends well before the child (or the timeout).
+                result = self.login_shell_result(path, profile, programs=("tty", "sway", "kmscon-launch-gui", "sleep"),
+                                                 scripts={"sway": body}, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
+
+    def test_tty_login_on_kmscon_keeps_the_login_open_when_a_program_is_missing(self):
+        profile = self.installed_login_profile()
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell, missing="sway"):
+                # The launcher still ends with status 0; what it prints is not taken for sway's status.
+                self.assertEqual(self.login_shell_output(path, profile, programs=("tty", "kmscon-launch-gui"),
+                                                         **self.KMS_CONSOLE),
+                                 "launcher started\nlauncher done\ncontinued")
+            with self.subTest(shell=shell, missing="launcher"):
+                self.assertEqual(self.login_shell_output(path, profile, programs=("tty", "sway"), **self.KMS_CONSOLE),
+                                 "continued")
+            with self.subTest(shell=shell, missing="both"):
+                self.assertEqual(self.login_shell_output(path, profile, programs=("tty",), **self.KMS_CONSOLE),
+                                 "continued")
 
     def test_tty_login_on_kmscon_needs_every_condition(self):
         profile = self.installed_login_profile()
@@ -2732,12 +2788,13 @@ class InstallTests(unittest.TestCase):
         # The variable is only compared, once; the program that runs is the fixed name with a fixed argument.
         self.assertEqual(block.count(b"KMS_START_SCRIPT"), 1)
         self.assertIn(b'[ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ]', block)
-        self.assertIn(b"exec kmscon-launch-gui sway\n", block)
-        # The branch is entered (the launcher runs, with sway as its only argument), whatever the shell.
+        self.assertIn(b"""(kmscon-launch-gui sh -c 'sway 4>&-; echo "$?" >&4' 4>&1 >&3 3>&-)""", block)
+        self.assertNotIn(b"exec kmscon-launch-gui", block)
+        # The branch is entered (the launcher runs sway through a fixed program), whatever the shell.
         for shell, path in self.login_shells().items():
             with self.subTest(shell=shell):
-                self.assertEqual(self.login_shell_output(path, profile, **self.KMS_CONSOLE),
-                                 "launched with sway\nstarted as sway")
+                result = self.login_shell_result(path, profile, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
         marker = self.home / "executed"
         for value in (f"touch {marker}", str(marker)):
             with self.subTest(value=value):
@@ -2767,7 +2824,7 @@ class InstallTests(unittest.TestCase):
                 content = profile.read_bytes()
                 self.assertEqual(content.count(b"# BEGIN swayshell (Sway on tty1)"), 1)
                 self.assertEqual(content.count(b"# END swayshell (Sway on tty1)"), 1)
-                self.assertIn(b"kmscon-launch-gui sway", content)
+                self.assertIn(b"kmscon-launch-gui sh -c", content)
                 self.assertTrue(content.startswith(original))
                 self.assertEqual(self.install("--uninstall").returncode, 0)
                 self.assertEqual(profile.read_bytes(), original)
@@ -2794,7 +2851,7 @@ class InstallTests(unittest.TestCase):
         content = profile.read_bytes()
         self.assertTrue(content.startswith(b"# before\n# BEGIN swayshell (Sway on tty1)\n"), content)
         self.assertTrue(content.endswith(b"# END swayshell (Sway on tty1)\nexport AFTER=1\n"), content)
-        self.assertIn(b"kmscon-launch-gui sway", content)
+        self.assertIn(b"kmscon-launch-gui sh -c", content)
         self.assertEqual(self.install("--yes").returncode, 0)
         self.assertEqual(profile.read_bytes(), content)
         self.assertEqual(self.install("--uninstall").returncode, 0)
@@ -2809,7 +2866,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         content = profile.read_bytes()
         self.assertEqual(content.count(b"# BEGIN swayshell (Sway on tty1)"), 1)
-        self.assertIn(b"kmscon-launch-gui sway", content)
+        self.assertIn(b"kmscon-launch-gui sh -c", content)
         self.assertNotIn(b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then', content)
         self.assertTrue(content.startswith(b"# mine\r\n"))
         self.assertTrue(content.endswith(b"export AFTER=1\r\n"))
@@ -2836,7 +2893,7 @@ class InstallTests(unittest.TestCase):
                 self.assertIn(str(bad), result.stderr)
                 self.assertRegex(result.stderr, "no se actualizó el bloque|was not updated")
                 # The other profile is refreshed all the same.
-                self.assertIn(b"kmscon-launch-gui sway", good.read_bytes())
+                self.assertIn(b"kmscon-launch-gui sh -c", good.read_bytes())
                 bad.chmod(0o600)
 
     def test_a_profile_that_cannot_be_refreshed_does_not_stop_the_install_when_declined(self):
@@ -2856,7 +2913,7 @@ class InstallTests(unittest.TestCase):
         (self.home / ".bash_profile").write_bytes(b"# mine\n")
         result = self.install("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(b"kmscon-launch-gui sway", profile.read_bytes())
+        self.assertIn(b"kmscon-launch-gui sh -c", profile.read_bytes())
         self.assertEqual((self.home / ".bash_profile").read_bytes(), b"# mine\n")
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(profile.read_bytes(), b"")

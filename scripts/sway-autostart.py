@@ -82,6 +82,10 @@ CREATED_PROFILE = b"# swayshell created this profile"
 # through its launcher (kmscon-launch-gui, from Fedora's kmscon package): only in the first virtual
 # terminal and never in tmux, screen, zellij or ssh. The launcher is named here, never taken from
 # KMS_START_SCRIPT, and the block probes for no program: the configuration says what is there.
+# The launcher ends with status 0 even when sway is missing, so the console would close and open
+# again in a loop; sway's own status travels on fd 4 (closed for sway and its children, so a child
+# that outlives it cannot hold the substitution). The session ends in every case but 127: sway or
+# the launcher does not exist and the login stays open. The output of both goes to the terminal.
 TTY_LOGIN = (
     b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
     b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
@@ -91,7 +95,10 @@ TTY_LOGIN = (
     b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${ZELLIJ:-}" ] &&',
     b'         [ -z "${SSH_CONNECTION:-}" ]; then',
     b'        export XDG_CURRENT_DESKTOP=sway',
-    b'        exec kmscon-launch-gui sway',
+    b'        { swayshell_sway=$(kmscon-launch-gui sh -c \'sway 4>&-; echo "$?" >&4\' 4>&1 >&3 3>&-) ||',
+    b'          swayshell_sway=$?; } 3>&1',
+    b'        [ "$swayshell_sway" = 127 ] || exit',
+    b'        unset swayshell_sway',
     b'    fi',
     b'fi',
 )
