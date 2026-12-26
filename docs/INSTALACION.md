@@ -575,14 +575,14 @@ manual desde Sway, usa `I3SOCK="$SWAYSOCK" quickshell -p shell/shell.qml`.
 En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
 arrancar Sway automáticamente al iniciar sesión en la primera consola
 (`tty1`). La pregunta se hace también con `--yes` si hay terminal. Intro, `s`,
-`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas, y sin espacios alrededor)
+`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas; se ignoran los espacios y tabuladores alrededor)
 aceptan; cualquier otra respuesta rechaza. El fin de entrada
 y la ejecución sin terminal no añaden el bloque.
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
-dash y ksh. Si no hay una sesión Wayland ni X11, el bloque exporta
-`XDG_CURRENT_DESKTOP=sway` y arranca Sway en dos casos: en `tty1` (consola
-clásica) con `exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
+dash y ksh. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
+casos: en `tty1` (consola clásica) exportando `XDG_CURRENT_DESKTOP=sway` y con
+`exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
 de la pantalla, por lo que `sway` directo falla) con
 `kmscon-launch-gui sh -c 'sway …'`, solo si el inicio de sesión es
 el del terminal virtual 1 (`XDG_VTNR=1`), `KMS_START_SCRIPT` vale
@@ -608,7 +608,9 @@ exportada para que el bloque no vuelva a ejecutarse. Esa shell lee el perfil
 otra vez desde el principio (las líneas anteriores al bloque se ejecutan de
 nuevo) y ejecuta las que siguen al bloque. El estado del lanzador solo cuenta
 cuando `sway` no dio ninguno: un 127 del propio lanzador no oculta cómo terminó
-`sway`. La opción usa la consola del sistema y prescinde de un gestor gráfico.
+`sway`. En esta consola `XDG_CURRENT_DESKTOP=sway` se pone solo para `sway`,
+delante de su orden, de modo que esa shell de reemplazo no la hereda. La opción
+usa la consola del sistema y prescinde de un gestor gráfico.
 
 Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
 gestor gráfico activo, con una shell de entrada no soportada, con la ventana

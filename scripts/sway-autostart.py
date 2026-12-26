@@ -95,6 +95,8 @@ CREATED_PROFILE = b"# swayshell created this profile"
 # that the profile, read again from its start, does not run the launcher again. The output of the
 # launcher and of sway goes to the terminal. The script is in single quotes and its own quotes are
 # written '\'' : plain text that every shell reading the profile (also zsh as sh, and ksh) accepts.
+# XDG_CURRENT_DESKTOP=sway is set for sway alone, in front of its command: the shell that replaces the
+# login when sway is missing does not inherit it.
 TTY_LOGIN = (
     b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
     b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
@@ -103,9 +105,8 @@ TTY_LOGIN = (
     b'    elif [ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ] && [ "${XDG_VTNR:-}" = 1 ] &&',
     b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${ZELLIJ:-}" ] &&',
     b'         [ -z "${SSH_CONNECTION:-}" ] && [ "${SWAYSHELL_AUTOSTART:-}" != off ]; then',
-    b'        export XDG_CURRENT_DESKTOP=sway',
     b"        exec /bin/sh -c '",
-    rb'''            { swayshell_sway=$(kmscon-launch-gui sh -c '\''sway 4>&-; echo "$?" >&4'\'' 4>&1 >&3 3>&-) ||''',
+    rb'''            { swayshell_sway=$(kmscon-launch-gui sh -c '\''XDG_CURRENT_DESKTOP=sway sway 4>&-; echo "$?" >&4'\'' 4>&1 >&3 3>&-) ||''',
     b'              swayshell_sway=${swayshell_sway:-$?}; } 3>&1',
     b'            [ "$swayshell_sway" = 127 ] || exit 0',
     b'            SWAYSHELL_AUTOSTART=off',
@@ -483,7 +484,7 @@ def update_login_profile(path, *, uninstall, preview):
         # An earlier block is replaced where it is: the lines after it must not start running first.
         updated = parts[0] + append_block(b"", PROFILE_BEGIN, block, PROFILE_END) + parts[1]
     if updated == original:
-        return
+        return False
     remove_file = uninstall and created and not updated and not path.is_symlink()
     if exists and not remove_file and not os.access(target, os.W_OK):
         raise PermissionError(t("autostart.file_writable", target=target))
@@ -493,6 +494,7 @@ def update_login_profile(path, *, uninstall, preview):
             target.unlink()
         else:
             write_file(target, updated, mode)
+    return True
 
 
 def check_writable_directory(path):
@@ -850,7 +852,11 @@ def main():
                             if foot_status == "kept" and foot_changed:
                                 print(t("cli.foot_user_config"), file=sys.stderr)
                 elif args.login_profile:
-                    update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
+                    changed = update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
+                    # The installer's --dry-run asks whether a refresh would change the block: the path
+                    # (data, not text) is printed only then.
+                    if args.dry_run and not args.uninstall and changed:
+                        print(args.path)
                 else:
                     update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
                            check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings,

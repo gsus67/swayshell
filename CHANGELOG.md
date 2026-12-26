@@ -33,10 +33,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   gráfico activo, con una shell de entrada no soportada, con la ventana del instalador cuando no
   ofreció la opción, fin de entrada); con `--yes` y terminal sí se pregunta. Si se responde que no
   (o se desmarca la opción de la ventana), los bloques antiguos quedan como estaban. La pregunta
-  acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas, sin espacios alrededor).
-  `--dry-run` anuncia, por cada perfil con un bloque antiguo, que se actualizaría
-  (`install.dry_refresh_login`). Un perfil con el bloque mal formado, de solo lectura o que no se
+  acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas; se ignoran los espacios y tabuladores alrededor).
+  `--dry-run` hace la misma comprobación que la instalación, sin escribir: anuncia
+  (`install.dry_refresh_login`) solo los perfiles cuyo bloque antiguo cambiaría, y no dice nada de
+  uno que ya es el actual. Un perfil con el bloque mal formado, de solo lectura o que no se
   puede escribir no aborta la instalación: avisa (`install.tty_login_refresh_skipped`) y sigue.
+  En la consola `kmscon`, `XDG_CURRENT_DESKTOP=sway` se pone solo para `sway`, delante de su orden:
+  la shell que sustituye al inicio de sesión cuando falta `sway` (127) no la hereda. En `tty1`
+  se exporta como antes.
   `--uninstall` lo retira. La prueba de humo (`tests/smoke/run-vm.sh`) acepta también la sesión en
   el terminal virtual 1, pero exige que sea de Sway. Los textos dicen «en la primera consola
   (tty1)». Las pruebas exigen en CI `zsh`, `dash` y `ksh` (instalados en

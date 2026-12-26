@@ -1446,9 +1446,13 @@ if $dry_run; then
     message install.dry_install "config=$config_dir" "cli=$cli" "unit=$unit_path"
     message install.dry_configure_sway "legacy_unit=$legacy_unit" "path=$sway_config"
     # A real install refreshes the block of an earlier install in every profile that holds it, unless
-    # the first-console question is answered no: a dry run asks nothing and says so.
+    # the first-console question is answered no: a dry run asks nothing and says so. It makes the same
+    # check as the install, without writing: a block that is current says nothing, one that cannot be
+    # refreshed is a warning with its reason, and only one that would change is announced.
     while IFS= read -r path; do
-        message install.dry_refresh_login "path=$path"
+        if refresh_stale_login "$path" --check && [[ -n $(edit_login "$path" --dry-run) ]]; then
+            message install.dry_refresh_login "path=$path"
+        fi
     done < <(refresh_login_profiles "")
     if in_sway; then
         message install.dry_start "unit=$unit"

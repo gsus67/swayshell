@@ -2697,6 +2697,23 @@ class InstallTests(unittest.TestCase):
     LOGIN_MARKS: ClassVar = ("launcher started", "started as sway", "launcher done", "after the block",
                              "login open", "continued")
 
+    def interactive_shell_wrapper(self, shell):
+        """A program named like `shell` that starts it interactive (-i): the path to use as SHELL.
+
+        The login that stays open is interactive, as on the console: a non-interactive dash dies in the
+        profile.d scripts of Fedora, an interactive one goes on. The shell that reads the profile stays the
+        real one; only the shell that replaces it goes through the wrapper.
+        """
+        wrapper = self.home / Path(shell).name
+        wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(shell)} -i "$@"\n', encoding="utf-8")
+        wrapper.chmod(0o700)
+        return str(wrapper)
+
+    @staticmethod
+    def without_osc(output):
+        """The output without the OSC sequences that the profile.d scripts of an interactive bash print."""
+        return re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", output)
+
     def open_login_marks(self, shell, profile, **options):
         """The marked lines printed by a login shell that reads the profile (see `login_shell_environment`).
 
@@ -2707,19 +2724,12 @@ class InstallTests(unittest.TestCase):
         (self.home / ".zprofile").write_bytes(profile.read_bytes())
         typed = self.home / "typed"
         typed.write_text('printf "login open\\n"\n', encoding="utf-8")
-        # The login that stays open is interactive, as on the console: a non-interactive dash dies in the
-        # profile.d scripts of Fedora, an interactive one goes on. So SHELL is a wrapper named like the shell
-        # that starts the real one with -i; the shell reading the profile is still the real one.
-        wrapper = self.home / Path(shell).name
-        wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(shell)} -i "$@"\n', encoding="utf-8")
-        wrapper.chmod(0o700)
-        environment = self.login_shell_environment(SHELL=str(wrapper), **options)
+        environment = self.login_shell_environment(SHELL=self.interactive_shell_wrapper(shell), **options)
         environment["PS1"] = environment["PROMPT"] = ""
         with typed.open("rb") as stdin:
             result = run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
                                   env=environment, timeout=15, stdin=stdin)
-        # An interactive bash loads profile.d scripts that print OSC sequences without a newline: drop them.
-        output = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", result.stdout)
+        output = self.without_osc(result.stdout)
         return [line for line in output.splitlines() if line in self.LOGIN_MARKS]
 
     def interactive_login_shell(self, shell, profile, interrupt_after=None, **options):
@@ -2957,6 +2967,52 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn("start block", result.stdout)
         self.assertNotIn("bloque de arranque", result.stdout)
 
+    ANNOUNCED_REFRESH: ClassVar = "Se actualizaría el bloque de arranque|would update the Sway start block"
+    SKIPPED_REFRESH: ClassVar = "no se actualizó el bloque|was not updated"
+
+    def test_dry_run_says_nothing_about_a_login_block_that_is_already_current(self):
+        profile = self.installed_login_profile()
+        before = profile.read_bytes()
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_REFRESH)
+        self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertEqual(profile.read_bytes(), before)
+
+    def test_dry_run_warns_about_a_login_block_that_cannot_be_refreshed(self):
+        profile = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        profile.write_bytes(damaged)
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertIn(str(profile), result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_REFRESH)
+        self.assertEqual(profile.read_bytes(), damaged)
+
+    def test_tty_login_on_kmscon_gives_the_desktop_name_to_sway_alone(self):
+        profile = self.installed_login_profile()
+        typed = self.home / "typed"
+        typed.write_text('printf "desktop=%s\\n" "${XDG_CURRENT_DESKTOP:-unset}"\n', encoding="utf-8")
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell, case="missing sway"):
+                # Sway is missing (127): the shell that replaces the login does not inherit the name.
+                environment = self.login_shell_environment(programs=("tty", "kmscon-launch-gui"),
+                                                           SHELL=self.interactive_shell_wrapper(path),
+                                                           **self.KMS_CONSOLE)
+                environment["PS1"] = environment["PROMPT"] = ""
+                del environment["XDG_CURRENT_DESKTOP"]
+                with typed.open("rb") as stdin:
+                    result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
+                                          env=environment, timeout=15, stdin=stdin)
+                self.assertIn("desktop=unset", self.without_osc(result.stdout).splitlines())
+            with self.subTest(shell=shell, case="sway present"):
+                environment = self.login_shell_environment(SHELL=path, **self.KMS_CONSOLE)
+                del environment["XDG_CURRENT_DESKTOP"]
+                result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
+                                      env=environment, timeout=15)
+                self.assertIn("started as sway", result.stdout.splitlines())
+
     def test_tty_login_runs_the_fixed_launcher_name_and_never_the_launcher_variable(self):
         profile = self.installed_login_profile()
         block = profile.read_bytes()
@@ -2964,7 +3020,9 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(block.count(b"KMS_START_SCRIPT"), 1)
         self.assertIn(b'[ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ]', block)
         # Inside the single quotes of the script of /bin/sh the quotes of the launcher's argument are '\\''.
-        self.assertIn(b"""(kmscon-launch-gui sh -c '\\''sway 4>&-; echo "$?" >&4'\\'' 4>&1 >&3 3>&-)""", block)
+        self.assertIn(b"""(kmscon-launch-gui sh -c '\\''XDG_CURRENT_DESKTOP=sway sway 4>&-; echo "$?" >&4'\\'' 4>&1 >&3 3>&-)""", block)
+        # The desktop name is exported once, for tty1 alone: the kmscon branch gives it to sway only.
+        self.assertEqual(block.count(b"export XDG_CURRENT_DESKTOP=sway"), 1)
         self.assertNotIn(b"exec kmscon-launch-gui", block)
         # The login shell is replaced by a non-interactive sh that does it all: no traps, no shell-specific code.
         self.assertIn(b"exec /bin/sh -c '", block)
