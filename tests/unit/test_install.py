@@ -678,6 +678,41 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.said("install.complete_mark_failed", result.stderr, path=str(self.mark)), result.stderr)
 
+    def test_a_mark_that_is_a_symlink_is_refused_and_its_target_is_left_alone(self):
+        target = self.home / "precious"
+        target.write_text("keep me\n", encoding="utf-8")
+        self.mark.parent.mkdir(parents=True)
+        for destination in (target, self.home / "nowhere"):
+            with self.subTest(destination=destination.name):
+                self.mark.symlink_to(destination)
+                result = self.install("--yes", "--no-reload")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.said("install.complete_mark_failed", result.stderr, path=str(self.mark)),
+                                result.stderr)
+                self.assertTrue(self.mark.is_symlink())
+                self.assertEqual(target.read_text(encoding="utf-8"), "keep me\n")
+                self.assertEqual(destination.exists(), destination == target)
+                self.mark.unlink()
+
+    def test_the_mark_is_written_before_the_window_is_told_the_installation_is_done(self):
+        # Closing the terminal at "done" must not leave a finished installation without its mark.
+        lines = (ROOT / "scripts/install.sh").read_text(encoding="utf-8").splitlines()
+        write = next(n for n, line in enumerate(lines) if ': >>"$complete_mark"' in line)
+        done = [n for n, line in enumerate(lines) if line == 'ui_step service "done"']
+        self.assertEqual(len(done), 1)
+        self.assertLess(write, done[0])
+
+    def test_uninstall_removes_a_mark_that_is_a_symlink_without_touching_its_target(self):
+        target = self.home / "precious"
+        target.write_text("keep me\n", encoding="utf-8")
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        self.mark.unlink()
+        self.mark.symlink_to(target)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.mark.is_symlink())
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me\n")
+
     def test_uninstall_takes_back_the_completed_mark_but_a_dry_run_does_not(self):
         mark = self.mark
         self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)

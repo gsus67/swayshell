@@ -352,7 +352,7 @@ fetch_release() {
 main() {
     local yes=false dry_run=false source git_bin argument updating=false channel
     local release=${SWAYSHELL_RELEASE:-} base archive digest extra name actual
-    local allow_unsigned=false require_signature=false local_files=false from_file='' sums_file=''
+    local allow_unsigned=false require_signature=false local_files=false from_file='' sums_file='' status
     # release_only names what was asked for that only the release flow honors (a published release or a
     # local file); remote_only, what only a download honors, so a local file refuses it.
     local -a installer_args=() release_only=() remote_only=()

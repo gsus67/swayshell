@@ -19,8 +19,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `scripts/install.sh` escribe `~/.local/state/swayshell/instalacion-completa` (ruta fija, sin
   `XDG_STATE_HOME`) y `--uninstall` la retira; si no se puede escribir o borrar, avisa sin fallar
   (`install.complete_mark_failed` y `install.complete_mark_remove_failed`, en es y en). La instalación
-  verificada usa ahora `sha256sum --check --ignore-missing SHA256SUMS`, porque `SHA256SUMS` puede
-  enumerar otros archivos del release. `docs/INSTALACION.md` documenta los archivos locales, la marca y el
+  verificada comprueba ahora solo la línea del tarball (`grep -F … SHA256SUMS | sha256sum --check`),
+  porque `SHA256SUMS` puede enumerar otros archivos del release y la comprobación debe fallar si falta
+  la del tarball. `docs/INSTALACION.md` documenta los archivos locales, la marca y el
   contrato estable para swayshell-iso, que construye la ISO y su aviso de primer inicio en otro
   repositorio; este no construye ISO.
 

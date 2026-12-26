@@ -58,14 +58,15 @@ release=vX.Y.Z
 base=https://github.com/gsus67/swayshell/releases/download/$release
 curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz"
 curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
-sha256sum --check --ignore-missing SHA256SUMS &&
+grep -F -- "  swayshell-$release.tar.gz" SHA256SUMS | sha256sum --check &&
   tar --extract --gzip --file "swayshell-$release.tar.gz" &&
   bash swayshell/scripts/bootstrap.sh --release "$release"
 ```
 
 `SHA256SUMS` puede enumerar también otros archivos del release (por ejemplo,
-la imagen ISO de swayshell-iso); `--ignore-missing` hace que `sha256sum` solo
-compruebe los que has descargado. Revisa que incluya el tarball. El bootstrap
+la imagen ISO de swayshell-iso); `grep -F` deja solo la línea del tarball y
+`sha256sum --check` falla si esa línea no existe o no coincide, de modo que la
+comprobación no pasa en vacío cuando falta el tarball. El bootstrap
 vuelve a descargar y verificar el release antes de instalarlo en
 `~/.local/share/swayshell-src`. Una discrepancia aborta antes de extraer o
 arrancar el instalador. Usa `--dry-run` para mostrar el plan sin descargar ni
@@ -167,7 +168,7 @@ release=vX.Y.Z
 base=https://github.com/gsus67/swayshell/releases/download/$release
 curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz" &&
   curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS" &&
-  sha256sum --check --ignore-missing SHA256SUMS &&
+  grep -F -- "  swayshell-$release.tar.gz" SHA256SUMS | sha256sum --check &&
   tar --extract --gzip --file "swayshell-$release.tar.gz" &&
   mv -T ~/.local/share/swayshell-src ~/.local/share/swayshell-src.git-copy &&
   bash swayshell/scripts/bootstrap.sh --release "$release"

@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import pty
+import re
 import select
 import shlex
 import shutil
@@ -276,6 +277,15 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertIn("installer <%s>", (backups[0] / "scripts/install.sh").read_text())
         self.assertIn(str(backups[0]), result.stderr)
+
+    def test_every_bootstrap_function_that_sets_status_declares_it_local(self):
+        # An undeclared `status=$?` is a global: it leaks into, and out of, the other functions.
+        text = self.bootstrap_script.read_text(encoding="utf-8")
+        functions = re.findall(r"^([a-z_]+)\(\) \{\n(.*?)^\}$", text, re.MULTILINE | re.DOTALL)
+        self.assertIn("main", [name for name, _ in functions])
+        for name, body in functions:
+            if re.search(r"^\s*status=", body, re.MULTILINE):
+                self.assertRegex(body, r"(?m)^\s*local\b[^\n]*\bstatus\b", name)
 
     def test_nonexistent_home_fails_promptly_in_both_languages(self):
         self.env["HOME"] = "/nonexistent/x"

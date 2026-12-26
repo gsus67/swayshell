@@ -1624,15 +1624,18 @@ if in_sway; then
 else
     message install.next_login
 fi
+# The mark of a finished installation, written only here, once every step above has succeeded (set -e
+# stops the script before it otherwise) and before the window is told "done": if the terminal is closed
+# at that point the installation is finished all the same, so the mark must already be there. The
+# first-login notice of swayshell-iso reads it: the source copy that the bootstrap publishes before
+# running this script is not proof that the installation finished. A symlink is refused and the file is
+# opened for appending, never truncated, so a link cannot make the installer empty another file (the
+# same guard as the install log).
+complete_mark=$(complete_mark_path)
+if [[ -L $complete_mark ]] || ! { mkdir -p -- "${complete_mark%/*}" && : >>"$complete_mark"; }; then
+    message install.complete_mark_failed "path=$complete_mark" >&2
+fi
 ui_step service "done"
 if [[ :$PATH: != *":${cli%/*}:"* ]]; then
     message install.cli_path "path=${cli%/*}" >&2
-fi
-# The mark of a finished installation, written only here, once every step above has succeeded (set -e
-# stops the script before it otherwise). The first-login notice of swayshell-iso reads it: the source
-# copy that the bootstrap publishes before running this script is not proof that the installation
-# finished.
-complete_mark=$(complete_mark_path)
-if ! { mkdir -p -- "${complete_mark%/*}" && : >"$complete_mark"; }; then
-    message install.complete_mark_failed "path=$complete_mark" >&2
 fi
