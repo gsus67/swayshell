@@ -499,6 +499,8 @@ def scan_modules(root, *, bundled_root=None):
             continue
         queue.extend((directory / name, depth + 1) for name in children)
     modules = []
+    # Each candidate is copied into /tmp (usually tmpfs, i.e. memory) and the copy is deleted before the next
+    # one is copied: the most a scan holds at once is one module (MODULE_MAX_MIB), not SCAN_MAX_MODULES of them.
     for directory in found:
         relative = directory.relative_to(root).as_posix()
         entry = {"path": relative}

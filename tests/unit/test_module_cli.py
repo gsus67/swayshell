@@ -22,7 +22,7 @@ CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["main"].__globals__
 from swayshell.config import ConfigError, load_json
 from swayshell import manifest as manifest_module
-from swayshell.i18n import using_language
+from swayshell.i18n import t, using_language
 from swayshell.manifest import (
     SCAN_MAX_MODULES,
     authorize_module,
@@ -1084,6 +1084,102 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(source))[0], 0)
         self.assertNotEqual(module_fingerprint(installed)["sha256"], before)
 
+    def test_no_overwrite_is_enforced_under_the_lock_even_if_the_module_appears_after_the_first_check(self):
+        source = make_module(self.root / "source", self.base_manifest())
+        reviewed = module_fingerprint(source)["sha256"]
+        rival = self.modules_dir / "demo"
+        real_info = GLOBALS["module_info"]
+
+        def another_install_wins_the_race(module, shown):
+            real_info(module, shown)
+            make_module(rival, self.base_manifest(name="Rival"))
+
+        with patch.dict(GLOBALS, module_info=another_install_wins_the_race):
+            with self.assertRaises(ConfigError) as caught:
+                self.install_reviewed(source, reviewed)
+        self.assertEqual(str(caught.exception), t("cli.module_exists", id="demo"))
+        self.assertEqual(load_json(rival / "module.json")["name"], "Rival")
+        self.assertEqual(list(self.modules_dir.glob(".demo.*")), [])
+        # Without the flag the module that appeared is still replaced, after the usual confirmation.
+        with patch.dict(GLOBALS, module_info=another_install_wins_the_race):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(source))[0], 0)
+        self.assertEqual(load_json(rival / "module.json")["name"], "Demo")
+
+    def test_install_aborts_when_the_repository_is_not_at_the_commit_that_was_reviewed(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        self.git(repo, "init", "--quiet")
+        first = self.git_revision(repo)
+        url = repo.as_uri()
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                patch("tempfile.tempdir", self.root):
+            reviewed = self.scan(url)
+            self.assertEqual(reviewed["commit"], first)
+            # The repository moves between the scan and the install, which clone separately.
+            (repo / "Widget.qml").write_text("import QtQuick\nimport qs.core\nBarModule { text: 'v2' }\n",
+                                             encoding="utf-8")
+            second = self.git_revision(repo, first)
+            with self.assertRaises(ConfigError) as caught:
+                self.install_reviewed(url, reviewed["modules"][0]["sha256"], f"--commit={first}")
+            self.assertEqual(str(caught.exception), t("cli.module_commit_mismatch"))
+            self.assertFalse((self.modules_dir / "demo").exists())
+            # A commit given for a local folder cannot match either: nothing is installed.
+            local = make_module(self.root / "local", self.base_manifest(id="local"))
+            with self.assertRaises(ConfigError):
+                self.install_reviewed(local, module_fingerprint(local)["sha256"], f"--commit={first}")
+            self.assertFalse((self.modules_dir / "local").exists())
+            # Reviewing the new state and installing it with its own commit works and records that commit.
+            again = self.scan(url)
+            self.assertEqual(again["commit"], second)
+            code, _ = self.install_reviewed(url, again["modules"][0]["sha256"], f"--commit={second}")
+            self.assertEqual(code, 0)
+            self.assertEqual(load_json(self.modules_dir / "demo/.source.json"), {"url": url, "commit": second})
+            self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+        for value in ("abc1234", "G" * 40, first.upper()):
+            with self.subTest(commit=value), self.assertRaises(SystemExit), patch("sys.stderr", StringIO()):
+                self.run_cli("module", "install", f"--commit={value}", "--", str(self.root))
+
+    def test_a_git_install_shows_the_whole_commit_and_the_content_hash_before_asking(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        self.git(repo, "init", "--quiet")
+        commit = self.git_revision(repo)
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        asked = []
+
+        def decline(_prompt):
+            asked.append(True)
+            return "n"
+
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                patch("tempfile.tempdir", self.root):
+            code, stdout = self.run_cli("module", "install", repo.as_uri(), input_side_effect=decline)
+        self.assertEqual((code, asked), (1, [True]))
+        self.assertIn(commit, stdout)
+        self.assertIn(module_fingerprint(repo)["sha256"], stdout)
+
+    def test_a_scan_never_keeps_more_than_one_private_copy_in_the_temporary_folder(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        source = self.root / "repository"
+        for number in range(4):
+            make_module(source / f"m{number}", self.base_manifest(id=f"m{number}"))
+        # A candidate that fails halfway through the copy must not leave its copy behind either.
+        make_module(source / "m1b", self.base_manifest(id="m1b"), extra={"big.bin": "0" * (6 * 1024 * 1024)})
+        real_copy = manifest_module._process_module_tree
+        copies_at_once = []
+
+        def count_copies(root, target=None, **options):
+            if target is not None:
+                copies_at_once.append(len(list(scratch.glob("swayshell-scan-*"))))
+            return real_copy(root, target, **options)
+
+        with patch("tempfile.tempdir", scratch), patch.object(manifest_module, "_process_module_tree", count_copies):
+            modules = manifest_module.scan_modules(source)["modules"]
+        self.assertEqual(len(modules), 5)
+        self.assertEqual([entry["path"] for entry in modules if "error" in entry], ["m1b"])
+        self.assertEqual(copies_at_once, [1] * 5)
+        self.assertEqual(list(scratch.iterdir()), [])
+
     def test_changed_content_aborts_install_and_authorization(self):
         source = make_module(self.root / "source", self.base_manifest())
         reviewed = module_fingerprint(source)["sha256"]
@@ -1185,6 +1281,12 @@ class ModuleCliTests(unittest.TestCase):
         # installs without authorizing and never replaces a module that exists.
         self.assertIn('"module", "install", "--yes", "--no-overwrite", "--sha256=" + chosen.sha256', code)
         self.assertIn('run("install", [...args, "--", foundSource])', code)
+        # The commit shown in the review travels too: the install clones again and aborts if it differs.
+        self.assertIn('args.push("--commit=" + commit)', code)
+        self.assertIn("const commit = found?.commit ?? \"\"", code)
+        # The review of an installed module is refused unless it is the module asked for.
+        self.assertIn("inspectingId = current.id", code)
+        self.assertIn("entry.id !== inspectingId || entry.id !== current?.id", code)
         for authorizing in ("--trust", "\"--enable\"", "--enable=\" + chosen"):
             self.assertNotIn(authorizing, code)
         # Authorizing is a person typing the ID in a terminal (argv as a list, no shell): the window only opens it.

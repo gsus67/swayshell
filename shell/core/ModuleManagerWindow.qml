@@ -29,6 +29,8 @@ FloatingWindow {
     property bool reviewingInstalled: false
     property string foundSource: ""
     property string selectedId: ""
+    // The installed module whose review was asked for: what comes back has to be exactly that one.
+    property string inspectingId: ""
     // The module being installed: once it is installed it is the one selected, so it can be authorized next.
     property string justInstalled: ""
     property string confirming: ""
@@ -169,8 +171,10 @@ FloatingWindow {
 
     function reviewInstalled(): void {
         enableAfter = false;
-        if (current)
+        if (current) {
+            inspectingId = current.id;
             run("inspect", ["module", "scan", "--", Theme.configHome + "/swayshell/modules/" + current.id]);
+        }
     }
 
     function leaveReview(): void {
@@ -187,6 +191,15 @@ FloatingWindow {
         if (operation !== "install" || !chosen || !/^[0-9a-f]{64}$/.test(chosen.sha256 ?? ""))
             return;
         const args = ["module", "install", "--yes", "--no-overwrite", "--sha256=" + chosen.sha256];
+        // A repository is cloned again to install: it has to be at the commit that was shown in the review.
+        const commit = found?.commit ?? "";
+        if (commit !== "") {
+            if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
+                notice = "modules_manager.failed";
+                return;
+            }
+            args.push("--commit=" + commit);
+        }
         if ((chosen.path ?? ".") !== ".")
             args.push("--path=" + chosen.path);
         justInstalled = chosen.id;
@@ -227,7 +240,8 @@ FloatingWindow {
                 return;
             }
             const entry = data.modules[0];
-            if (!entry || entry.error || !entry.sha256) {
+            // The folder is named after the module, but its manifest is what gets authorized: both must agree.
+            if (!entry || entry.error || !entry.sha256 || entry.id !== inspectingId || entry.id !== current?.id) {
                 notice = "modules_manager.review_failed";
                 detail = entry?.error ? plain(entry.error, 240) : "";
                 return;

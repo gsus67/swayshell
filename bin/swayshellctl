@@ -34,7 +34,7 @@ from swayshell.config import (
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
-    MODULE_SOURCE_FILE, authorize_module, clean_subpath, clone_module, discover, install_module_tree,
+    GIT_COMMIT, MODULE_SOURCE_FILE, authorize_module, clean_subpath, clone_module, discover, install_module_tree,
     plain_text, module_fingerprint, module_subdirectory, read_module_source, revoke_trust, scan_modules,
     setting_value, validate_module_source,
 )
@@ -1153,17 +1153,21 @@ def module_scan(source):
 
 
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
-                   no_overwrite=False):
+                   no_overwrite=False, commit=None):
     if os.geteuid() == 0:
         raise ConfigError(t("cli.module_as_root"))
     modules_dir = config_dir / "modules"
     subpath = clean_subpath(path) if path is not None else None
     with module_source(source) as (checkout, origin):
+        # The scan and this install clone separately: the commit the person reviewed has to be the one installed.
+        if commit is not None and (origin is None or origin["commit"] != commit):
+            raise ConfigError(t("cli.module_commit_mismatch"))
         directory = module_subdirectory(checkout, subpath)
         source_root, module = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
         module_id = module["id"]
         target = module_target(modules_dir, module_id)
         # The graphical window never replaces a module: it does not depend on its own (possibly failed) list.
+        # This early check only avoids showing and asking; the one that counts runs under the lock below.
         if no_overwrite and (target.exists() or target.is_symlink()):
             raise ConfigError(t("cli.module_exists", id=module_id))
         if origin and subpath:
@@ -1171,10 +1175,14 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         shown = (f"{origin['url']} ({subpath})" if subpath else origin["url"]) if origin else source_root
         module_info(module, shown)
         if origin:
-            print(t("cli.module_info_commit", commit=origin["commit"][:7]))
+            # What a repository gives is shown before the question: the whole commit and the hash of the content.
+            print(t("cli.module_info_commit", commit=origin["commit"]))
+            print(t("cli.module_info_hash", sha256=module_fingerprint(source_root)["sha256"]))
         if not enable:
             print(t("cli.module_default_enabled" if module["defaultEnabled"] else "cli.module_default_disabled"))
-        overwrite = target.exists()
+        # With --no-overwrite nothing is replaced, not even a module that appears after the check above:
+        # install_module_tree refuses it inside the lock.
+        overwrite = False if no_overwrite else target.exists()
         prompt_key = "cli.module_overwrite_confirm" if overwrite else "cli.module_install_confirm"
         if not yes and not confirm(prompt_key, id=module_id):
             print(t("cli.module_cancelled"))
@@ -1218,6 +1226,8 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
             return 0
         module_info(module, origin["url"])
         print(t("cli.module_commit_change", old=previous["commit"][:7], new=origin["commit"][:7]))
+        print(t("cli.module_info_commit", commit=origin["commit"]))
+        print(t("cli.module_info_hash", sha256=module_fingerprint(source_root)["sha256"]))
         if not yes and not confirm("cli.module_update_confirm", id=module_id):
             print(t("cli.module_cancelled"))
             return 1
@@ -1374,6 +1384,13 @@ def parse_args():
 
     sha256_text.__name__ = t("cli.type_sha256")
 
+    def commit_text(text):
+        if not GIT_COMMIT.fullmatch(text):
+            raise ValueError(text)
+        return text
+
+    commit_text.__name__ = t("cli.type_commit")
+
     def choices_of(group):
         # Shown in usage and in "required" errors instead of the internal destination name.
         group.metavar = "{" + ",".join(group.choices) + "}"
@@ -1481,7 +1498,8 @@ def parse_args():
     install_cmd.add_argument("--path", metavar=t("cli.module_path_metavar"), help=t("cli.module_path_help"))
     install_cmd.add_argument("--sha256", type=sha256_text, metavar="SHA256", help=t("cli.module_sha256_help"))
     install_cmd.add_argument("--no-overwrite", action="store_true", help=t("cli.module_no_overwrite_help"))
-    scan_cmd = module_commands.add_parser("scan",help=t("cli.module_scan_help"))
+    install_cmd.add_argument("--commit", type=commit_text, metavar="SHA", help=t("cli.module_commit_help"))
+    scan_cmd = module_commands.add_parser("scan", help=t("cli.module_scan_help"))
     scan_cmd.add_argument("source", metavar=t("cli.module_source_argument"))
     update_cmd = module_commands.add_parser("update", help=t("cli.module_update_help"))
     update_cmd.add_argument("id", nargs="?", metavar=id_metavar, help=t("cli.module_update_id_help"))
@@ -1681,7 +1699,8 @@ def execute(args, config_dir):
                 return module_trust(args.id, config_dir, state_dir, expected_sha256=args.sha256)
             if args.module_action == "install":
                 return module_install(args.source, config_dir, state_dir, enable=args.enable, yes=args.yes,
-                                      path=args.path, sha256=args.sha256, no_overwrite=args.no_overwrite)
+                                      path=args.path, sha256=args.sha256, no_overwrite=args.no_overwrite,
+                                      commit=args.commit)
             if args.module_action == "update":
                 return module_update(args.id, config_dir, state_dir, yes=args.yes)
         return module_remove(args.id, config_dir, state_dir, executable, yes=args.yes)

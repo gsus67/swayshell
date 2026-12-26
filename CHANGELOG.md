@@ -19,9 +19,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ni `sudo`; si un módulo necesita un paso de sistema, avisa de consultar su README), muestra todo
   texto de terceros como texto plano y no consulta nada al arrancar. En `swayshellctl`: nuevo
   `module scan ORIGEN` (solo lectura, JSON, sin ejecutar código ni seguir enlaces fuera del árbol),
-  `module install --path/--sha256/--no-overwrite` y `module trust ID --sha256` (que solo aborta si el
-  contenido cambió). `module scan` copia cada candidato a una carpeta privada, toma de esa copia
-  datos y SHA-256, y rechaza rutas que no puede mostrar tal cual. El manifiesto admite la clave
+  `module install --path/--sha256/--commit/--no-overwrite` y `module trust ID --sha256` (que solo
+  aborta si el contenido cambió). `--commit` aborta si el repositorio ya no está en la revisión
+  que se mostró en la revisión (el escaneo y la instalación clonan por separado) y `--no-overwrite`
+  se aplica dentro del bloqueo, sin reemplazar un módulo que aparezca después. Al instalar o actualizar
+  desde un repositorio se muestran el commit completo y el SHA-256 antes de preguntar. La regla 1 pasa a
+  tener este origen como excepción (e) y las instalaciones elegidas como (f). `module scan` copia cada
+  candidato a una carpeta privada (una a la vez, borrada antes de copiar la siguiente), toma de esa
+  copia datos y SHA-256, y rechaza rutas que no puede mostrar tal cual. El manifiesto admite la clave
   opcional `kind` (`"module"` por defecto o `"driver"`), validada. `module update` conserva la
   subcarpeta de origen. Textos es/en y pruebas unitarias en `tests/unit/test_module_cli.py`.
 

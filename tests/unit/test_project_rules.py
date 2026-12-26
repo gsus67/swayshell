@@ -807,7 +807,7 @@ def findings(name):
         yield f"{name}: {guard}"
 
 
-# AGENTS.md rule 1(e): the AI tools the user may choose to install, with their exact method and source.
+# AGENTS.md rule 1(f): the AI tools the user may choose to install, with their exact method and source.
 # Adding or changing one needs the user's approval, written both here and in AGENTS.md.
 APPROVED_AI_TOOLS = {
     "antigravity": ("bash", "https://antigravity.google/cli/install.sh"),
@@ -830,8 +830,15 @@ el usuario son estas (lista única; la prueba y el resto del texto remiten a ell
 explícita del usuario con aviso; (b) umu-launcher, solo por instalación fácil
 iniciada por el usuario, con SHA256 fijado, nunca automática; (c) el test de
 velocidad, solo al pulsarlo el usuario; (d) código futuro de Arch, solo
-protegido por la detección de distribución (regla 8); (e) las instalaciones que
-el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
+protegido por la detección de distribución (regla 8); (e) los orígenes de
+módulos externos, solo cuando la persona escribe la URL y pide instalar o
+actualizar: `git clone --depth 1` únicamente por `https` (`GIT_ALLOW_PROTOCOL`),
+sin redirecciones (`http.followRedirects=false`), sin plantillas
+(`--template=`) y sin configuración global ni del sistema
+(`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), en un directorio
+temporal privado, mostrando el commit y el SHA-256 del contenido antes de
+instalar; nada automático ni al arrancar, y nunca se autoriza su código sin
+una persona; (f) las instalaciones que el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
 (`.flatpakref` construido con la constante `FLATHUB`), Proton-GE, la imagen de
 la máquina virtual de Windows (`podman pull …@sha256:…`, fijada por digest en
 `shell/modules/startmenu/windows_vm.py`) y las herramientas de IA de la lista
@@ -859,9 +866,7 @@ nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
 descargado (con `npm`, que descarga él mismo, se muestra el comando completo).
 Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
 Añadir una herramienta o cambiar su método o su URL exige la aprobación del
-usuario. (f) Los orígenes `https` de módulos externos que el usuario escribe y
-pide instalar: nada automático ni al arrancar, y nunca se autoriza su código sin
-una persona.
+usuario.
 """
 # The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
 APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}
