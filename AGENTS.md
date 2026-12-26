@@ -11,8 +11,10 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    iniciada por el usuario, con SHA256 fijado, nunca automática; (c) el test de
    velocidad, solo al pulsarlo el usuario; (d) código futuro de Arch, solo
    protegido por la detección de distribución (regla 8); (e) los orígenes de
-   módulos externos, solo cuando la persona escribe la URL y pide instalar o
-   actualizar: `git clone --depth 1` únicamente por `https` (`GIT_ALLOW_PROTOCOL`),
+   módulos externos, solo cuando la persona escribe la URL y pide buscar, listar,
+   instalar o actualizar (`module scan URL` y el botón «Buscar módulos» también
+   clonan; al actualizar, la URL es la que la persona escribió al instalar,
+   guardada en `.source.json`): `git clone --depth 1` únicamente por `https` (`GIT_ALLOW_PROTOCOL`),
    sin redirecciones (`http.followRedirects=false`), sin plantillas
    (`--template=`) y sin configuración global ni del sistema
    (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), en un directorio

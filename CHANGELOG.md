@@ -20,8 +20,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   texto de terceros como texto plano y no consulta nada al arrancar. En `swayshellctl`: nuevo
   `module scan ORIGEN` (solo lectura, JSON, sin ejecutar código ni seguir enlaces fuera del árbol),
   `module install --path/--sha256/--commit/--no-overwrite` y `module trust ID --sha256` (que solo
-  aborta si el contenido cambió). `--commit` aborta si el repositorio ya no está en la revisión
-  que se mostró en la revisión (el escaneo y la instalación clonan por separado) y `--no-overwrite`
+  aborta si el contenido cambió). `--commit` aborta si el repositorio ya no está en el commit
+  que se mostró al revisar (el escaneo y la instalación clonan por separado) y `--no-overwrite`
   se aplica dentro del bloqueo, sin reemplazar un módulo que aparezca después. Al instalar o actualizar
   desde un repositorio se muestran el commit completo y el SHA-256 antes de preguntar. La regla 1 pasa a
   tener este origen como excepción (e) y las instalaciones elegidas como (f). `module scan` copia cada
@@ -57,7 +57,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   mantenimiento ejecuta `/usr/bin/sudo -- /usr/bin/python3 -I -c` con un programa fijo que, ya como
   root, comprueba el SHA-256 y es quien ejecuta `dnf5`; en el mantenimiento las demás operaciones
   con `dnf5` o `dnf` van directas con `/usr/bin/sudo --`, y la limpieza las eleva con `pkexec`. El
-  usuario aprobó dos frases nuevas: la regla 1(e) dice ahora «con `dnf5`, ejecutado como root por un
+  usuario aprobó dos frases nuevas: la regla 1(e) (hoy 1(f)) dice ahora «con `dnf5`, ejecutado como root por un
   programa fijo del repositorio lanzado con `sudo`», y la regla 3 dice «ni ejecutar el shell como
   root; solo se eleva un comando concreto tras una acción del usuario» (antes, «ni ejecutar como
   root»); `APPROVED_RULE_1` de `tests/unit/test_project_rules.py` se actualiza con la primera. Un
