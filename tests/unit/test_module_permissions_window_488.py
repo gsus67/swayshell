@@ -87,6 +87,29 @@ class UdevApplyArgumentsTests(unittest.TestCase):
         # Nothing was started: no JSON answer of `change` was printed.
         self.assertEqual(result.stdout, "")
 
+    def test_an_installation_without_a_hash_asks_for_it_instead_of_saying_the_rule_changed(self):
+        # Without --sha256 nothing was reviewed: "the rule changed" would be false. An empty hash is no hash either:
+        # the type of the option refuses it first, with its own (true) message.
+        base = ("--subsystem", "usb", "--vendor", "0416", "--product", "5302")
+        missing = self.run_ctl(*base)
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertRegex(missing.stderr, re.compile(r"--sha256.*(obligatorio|required)", re.DOTALL))
+        self.assertEqual(missing.stdout, "")
+        empty = self.run_ctl(*base, "--sha256", "")
+        self.assertEqual(empty.returncode, 2, empty.stderr)
+        self.assertRegex(empty.stderr, re.compile(r"--sha256", re.DOTALL))
+        self.assertEqual(empty.stdout, "")
+        for result in (missing, empty):
+            self.assertNotRegex(result.stderr, re.compile(r"ya no coincide|no longer match", re.DOTALL))
+
+    def test_the_messages_about_the_hash_exist_in_both_languages_with_a_space_after_the_colon(self):
+        for language in ("es", "en"):
+            data = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("cli.module_udev_remove_sha256", "cli.module_udev_sha256_required"):
+                self.assertIn(key, data)
+                self.assertRegex(data[key], re.compile(r"^--sha256.*?: \S", re.DOTALL))
+                self.assertNotRegex(data[key], re.compile(r":\S", re.DOTALL))
+
 
 if __name__ == "__main__":
     unittest.main()

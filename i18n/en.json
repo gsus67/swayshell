@@ -2620,6 +2620,7 @@
   "cli.module_udev_vendor_help": "idVendor, 4 lowercase hexadecimal digits",
   "cli.module_udev_product_help": "idProduct, 4 lowercase hexadecimal digits",
   "cli.module_udev_remove_sha256": "--sha256 cannot be used with --remove: removing a rule has no digest to check",
+  "cli.module_udev_sha256_required": "--sha256 is required: installing a rule needs the SHA-256 of the rule you reviewed (use --remove to remove it)",
   "cli.module_udev_sha256_help": "SHA-256 of the rule shown; the helper checks it only as a consistency test (the real limit is its closed list of devices, its fixed template and its strict arguments)",
   "udev_helper.usage": "Usage: udev_helper_setup.py install [--yes] | remove [--yes | --check]",
   "udev_helper.unreadable": "The helper files in the repository cannot be read.",

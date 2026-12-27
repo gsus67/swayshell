@@ -1564,6 +1564,9 @@ def parse_args():
     if args.action == "module" and args.module_action == "udev-apply" and args.remove and args.sha256 is not None:
         # A removal checks no digest: accepting one would look as if it had been checked.
         udev_apply_cmd.error(t("cli.module_udev_remove_sha256"))
+    if args.action == "module" and args.module_action == "udev-apply" and not args.remove and not args.sha256:
+        # An installation needs the digest of the rule that was reviewed: without it the rule cannot "have changed".
+        udev_apply_cmd.error(t("cli.module_udev_sha256_required"))
     if args.action == "appearance" and args.value is None and args.key != "theme":
         appearance.error(t("cli.appearance_value_required", key=args.key))
     return args
