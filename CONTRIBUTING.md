@@ -182,16 +182,18 @@ gitleaks detect --no-banner --redact --source .
 osv-scanner scan --recursive .
 shellcheck scripts/*.sh tests/smoke/*.sh shell/modules/startmenu/run-exe.sh
 ruff check --select S .
+ruff check .
 ```
 
-Al tocar pruebas, deja además limpio `ruff check tests/unit`: `ruff.toml` activa
-más reglas que la CI (E402 y E731, para que RUF100 no marque sus `noqa`) y ordena
-las importaciones con la sección `[lint.isort]`.
+La CI ejecuta las dos pasadas de ruff. `ruff.toml` activa además E402 y E731 (para
+que RUF100 no marque sus `noqa`) y ordena las importaciones con la sección
+`[lint.isort]`.
 
 Conjunto de reglas de ruff que se exige: el de `ruff.toml` (`ruff check .`: las
 reglas por defecto de ruff, que incluyen entre otras RUF100, BLE001, C408, PLW1510,
 SIM, FLY e I, más `S`, `E402` y `E731` por `extend-select`; E402 no aplica a
-`tests/**`) y la pasada `ruff check --select S .` de la CI. No se activan más reglas.
+`tests/**`). La CI ejecuta esa pasada y además `ruff check --select S .`
+(solo las reglas de seguridad). No se activan más reglas.
 `ruff.toml` fija `required-version = ">=0.17.7,<0.18"` porque el conjunto por
 defecto cambia entre versiones menores (la CI usa `0.17.7` en `security.yml`).
 Como RUF100 forma parte de ese conjunto, un `noqa` de una regla que no está activa
