@@ -2744,7 +2744,8 @@ class InstallTests(unittest.TestCase):
 
     def test_include_of_the_system_config_loads_the_session_file_only_through_its_config_d_include(self):
         # An include of /etc/sway/config is followed: it loads 10-systemd-session.conf only if that
-        # file includes config.d. When it does not (an edited /etc/sway/config) nothing loads the file
+        # file includes it, by name or with config.d/*. When
+        # it does not (an edited /etc/sway/config) nothing loads the file
         # and the block adds no include of its own (the user's include counts as the wiring), so the
         # target is never started and the bar needs the restart, even with sway-systemd installed.
         autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
