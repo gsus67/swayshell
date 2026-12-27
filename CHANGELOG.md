@@ -9,6 +9,115 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Con el paquete opcional `sway-systemd` instalado, el arranque de la sesión ya no registra «Failed to
+  register with host portal» (#522).** Sin ese paquete (y sin un `exec` propio que arranque
+  `sway-session.target`) los portales siguen fallando (ver #518 más abajo) y el registro puede
+  mostrar «Dependency failed» al arrancar la barra: swayshell no arranca `sway-session.target` por su
+  cuenta (el script de sesión de `sway-systemd` termina si el objetivo ya está activo). Si
+  `xdg-desktop-portal` aún no
+  estaba en marcha cuando arrancaba Quickshell, Qt lo activaba por
+  D-Bus y lo llamaba antes de que atendiera `Registry.Register`, y el registro mostraba
+  `qt.qpa.services: Failed to register with host portal ... Connection already associated with an
+  application ID`. Las unidades `swayshell.service` y `swayshell-polkit.service` declaran ahora
+  `Wants=` y `After=xdg-desktop-portal.service`: con el portal instalado y `graphical-session.target`
+  activo, systemd arranca el portal antes que la barra y que el agente polkit (sin scripts, sondeos
+  ni variables de entorno). Sin `graphical-session.target` activo (sin `sway-systemd`) la unidad del
+  portal de Fedora no arranca y esa ordenación no evita el fallo; tampoco aplica si el portal no está
+  instalado. Si el portal se cuelga, esperan hasta el
+  `TimeoutStartSec` del portal tanto la barra como el agente polkit. Causa: la línea de
+  autoarranque del bloque gestionado ejecutaba `systemctl --user restart swayshell.service` antes de
+  que `sway-session.target` estuviera en la cola; ese `restart` arrastra por `Wants=` al agente
+  polkit y al portal sin `graphical-session.target` y el portal falla con «Dependency failed»,
+  sin que `After=` ordene nada. Ahora la línea usa `try-restart` cuando la configuración arranca el
+  objetivo y el objetivo arranca las unidades en orden. Solo hay dos líneas fijas (`restart` y
+  `try-restart`), sin ninguna comprobación al ejecutarse (sin sondeos: la configuración declara lo que
+  hay), y la elección se hace al instalar: `try-restart` si un `exec` arranca el objetivo (uno tuyo, en
+  tu archivo o en uno que incluyes, o el script de sesión de `sway-systemd`, que llega por un `include`
+  de `/etc/sway/config.d/*`), o si la configuración carga `10-systemd-session.conf` (con tu `include` o
+  con el del bloque) y ese archivo existe al instalar (paquete `sway-systemd`); si no, `restart` (en
+  Arch, `50-systemd-user.conf` solo importa el entorno), o la barra no arrancaría nunca. Un `include`
+  carga ese archivo si su patrón, ya resuelto (variables, `~` y ruta relativa al archivo que lo
+  contiene), lo casa como un glob: `*` no cruza `/` ni casa con un punto inicial (`include /etc/sway/*`
+  no lo carga). Las rutas se comparan como rutas reales, como hace Sway: un patrón con `..` o con un
+  enlace simbólico cuenta, y un mismo archivo no se carga dos veces. Un `include /etc/sway/config`
+  cuenta si ese archivo tiene un `include` así. El de Fedora,
+  `$(/usr/libexec/sway/layered-include …)`, no se ejecuta, pero se sigue solo leyendo: sus argumentos
+  (con o sin comillas) son los patrones (con `${VAR:-defecto}` resuelto), se leen como mucho 63
+  archivos incluidos en toda la configuración, por orden de carga (los siguientes no se leen; el tope cuenta cada archivo incluido cuya ruta
+  se puede resolver, menos el de atajos de swayshell: un directorio o un archivo sin permiso de lectura
+  también ocupa puesto; un include con más de 64 patrones, o un patrón con más de 1024 archivos, no se
+  sigue) y un `exec` que arranque el objetivo, o el script de sesión, en
+  `~/.config/sway/config.d` o en `/etc/sway/config.d` cuenta como cualquier otro. Los archivos con el
+  mismo nombre se cargan una vez, el del último patrón, y por orden de nombre: un
+  `10-systemd-session.conf` vacío en `~/.config/sway/config.d` enmascara el del sistema (ese no se carga
+  y, si nada más arranca el objetivo, se escribe `restart`), pero una copia tuya con el script lo
+  sustituye y cuenta. Solo se acepta `/usr/libexec/sway/layered-include`: otro comando, o un argumento con
+  sintaxis de shell (`;`, `|`, `&`, `<`, `>`, comillas invertidas o paréntesis), no declara nada.
+  **Después de instalar o quitar `sway-systemd` hay que volver a ejecutar `scripts/install.sh`**: si
+  se quita sin hacerlo, la línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no
+  arranca. `try-restart`, `try-reload-or-restart` o un `start` de `sway-session.target-foo` no arrancan
+  el objetivo y ya no cuentan. Con solo uno de los dos cambios el aviso seguía. En una máquina virtual
+  Fedora con el portal parado, el aviso salía en 6 de 6 arranques y con los dos cambios en 0 de 6. Las
+  instalaciones existentes migran al volver a ejecutar `scripts/install.sh` (que ya habilita las
+  unidades en `sway-session.target`); desinstalar y refrescar quitan el bloque con cualquiera de las
+  dos líneas y con las variantes de versiones anteriores. Al actualizar
+  se reemplazan las unidades instaladas que no editaste; la lista de versiones publicadas
+  (`units.SHIPPED`) incluye las nuevas. Pruebas: `test_both_units_start_after_the_desktop_portal`,
+  `test_bar_start_follows_how_the_session_target_is_started` (con un directorio de sistema falso, con y
+  sin `sway-systemd`),
+  `test_include_of_the_system_config_loads_the_session_file_only_through_its_config_d_include` (un
+  `/etc/sway/config` falso, con el archivo de sesión con y sin el script: usa `try-restart` si incluye
+  `config.d/*`, `10-systemd-session.conf` o el `layered-include` de Fedora, y `restart` si no incluye
+  nada de `config.d`, solo `50-systemd-user.conf` o solo `/etc/sway/*`),
+  `test_include_patterns_are_resolved_and_matched_as_a_glob` (variables, rutas relativas, `*` por
+  componente, punto inicial y `layered-include`),
+  `test_layered_include_is_followed_by_reading_its_files` (un `exec` en el `config.d` del usuario o
+  del sistema, y una copia del usuario con o sin el script),
+  `test_only_the_layered_include_of_fedora_is_followed_and_without_shell_syntax` (otro comando o sintaxis
+  de shell no declaran nada y no se ejecuta nada),
+  `test_include_patterns_are_compared_by_real_path` (`..`, enlaces simbólicos y un archivo incluido dos
+  veces),
+  `test_include_patterns_are_matched_with_a_bounded_glob` (ningún glob se lee más allá de 1025 resultados),
+  `test_an_include_follows_the_first_files_in_load_order` (con 100 archivos se siguen los 63 primeros por
+  orden de carga, sea cual sea el orden en que el sistema lista el directorio),
+  `test_a_file_of_a_later_pattern_masks_an_earlier_one_beyond_the_limit` (un archivo de un patrón
+  posterior enmascara al anterior aunque esté más allá del puesto 64),
+  `test_an_include_with_too_many_patterns_is_still_visited` (65 patrones: el include cuenta como conectado),
+  `test_the_layered_include_of_fedora_is_read_and_never_run` (`display_cli save` ve las pantallas de un
+  `config.d` incluido así y no ejecuta nada) y
+  `test_layered_include_in_the_user_config_loads_the_session_file_once` (el bloque no repite el
+  `include` y la línea sigue siendo `try-restart` si el archivo existe),
+  `test_default_of_a_variable_in_an_include_pattern_is_resolved` (`${VAR:-defecto}`) y
+  `test_file_of_a_layered_include_replaced_by_one_of_the_same_name_is_not_loaded` (el archivo
+  enmascarado no cuenta: `restart`),
+  `test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing` (la línea escrita no sondea
+  nada),
+  `test_existing_installation_migrates_the_bar_start_and_uninstall_knows_every_variant`,
+  `test_systemd_session_include_looks_inside_own_includes_and_only_counts_start` (cuenta solo
+  `start`, `restart`, `reload-or-restart` y el script de sesión) y el assert cambiado de
+  `test_install_migrates_before_linking_and_retires_owned_unit_once` (una sola línea de la barra).
+- **La sesión de Sway arranca `sway-session.target` y los portales ya no fallan (#518).** La
+  configuración que genera swayshell sustituye a `/etc/sway/config` y no cargaba
+  `/etc/sway/config.d/10-systemd-session.conf` (paquete `sway-systemd` de Fedora), así que
+  `sway-session.target` y `graphical-session.target` quedaban inactivos y `xdg-desktop-portal`
+  fallaba con «Dependency failed». El bloque gestionado de `scripts/sway-autostart.py` añade ahora
+  `include /etc/sway/config.d/*-systemd-*.conf`, que en Fedora carga los dos archivos de
+  `sway-systemd`: `10-systemd-session.conf` (arranca `sway-session.target`) y
+  `10-systemd-cgroups.conf` (coloca cada aplicación que lanza Sway en su propio ámbito de systemd);
+  en Arch encaja con `50-systemd-user.conf`, que solo
+  importa el entorno y no arranca `sway-session.target`; si ningún archivo coincide, Sway no muestra
+  error. No lo repite si tu configuración ya incluye `/etc/sway/config`, `/etc/sway/config.d/*` o
+  esos archivos, ni si ya arranca `sway-session.target` con un `exec` propio (solo `start`,
+  `restart` o `reload-or-restart` de ese objetivo, o el script de sesión de `sway-systemd`; `try-restart`
+  no lo arranca), también a través de tus propios `include`, incluidos los de sistema anidados en
+  ellos. Las
+  instalaciones existentes lo reciben al volver a ejecutar `scripts/install.sh` y surte efecto al
+  reiniciar Sway (los `exec` no se repiten con `swaymsg reload`). El instalador ofrece además
+  `sway-systemd` entre los paquetes opcionales de Fedora (grupo de integración con el escritorio).
+  Pruebas: `test_sway_managed_block_loads_the_systemd_session_wiring`,
+  `test_existing_installation_gets_the_systemd_session_include_on_reinstall`,
+  `test_systemd_session_include_is_not_repeated_when_the_config_already_loads_it` y
+  `test_fedora_maps_every_portal_keyring_and_emoji_package`.
 - **El CSS de GTK 3 ya no provoca «Theme parsing error» (#519).** `scripts/gtk-appearance.py`
   escribía en `~/.config/gtk-3.0/gtk.css` las propiedades de estilo obsoletas
   `-GtkWidget-focus-line-width` y `-GtkWidget-focus-padding`, que GTK 3 señala con un aviso

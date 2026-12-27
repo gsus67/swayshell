@@ -1,6 +1,7 @@
 """Storage shared by the installer and the Sway integration."""
 
 import fcntl
+import fnmatch
 import glob
 import os
 import re
@@ -30,6 +31,51 @@ IDLE = re.compile(
 
 MAX_CONFIG_BYTES = 128 * 1024
 MAX_CONFIG_FILES = 64
+# Matches of a pattern read to sort them: a bound on the walk of the disk, never a list that is followed.
+MAX_GLOB_MATCHES = 1024
+# The one dynamic include followed, reading only (it is never run): the system config of Fedora loads its
+# drop-ins with `$(/usr/libexec/sway/layered-include PATTERN...)`, and its arguments are the patterns it
+# declares. Any other command, or an argument with shell syntax (`;|&<>`, a backquote, parentheses),
+# declares nothing.
+LAYERED_INCLUDE = re.compile(r"\$\(\s*/usr/libexec/sway/layered-include\s+([^;|&<>`()]*?)\s*\)")
+
+
+def pattern_matches(pattern, path):
+    """Whether the glob `pattern` matches the real path `path`, component by component, as the include does.
+
+    `*` does not cross `/` and does not match a leading dot. The head of the pattern without wildcards is
+    resolved first (`..`, symbolic links), as Sway resolves what it loads, so a file that is not there
+    yet is named by the same pattern that would load it.
+    """
+    parts = pattern.split("/")
+    size = next((index for index, part in enumerate(parts) if glob.has_magic(part)), len(parts))
+    head = os.path.realpath("/".join(parts[:size]) or ("/" if size else "."))
+    if size == len(parts):
+        return path == head
+    prefix = head.rstrip("/") + "/"
+    names = path[len(prefix):].split("/")
+    return path.startswith(prefix) and len(names) == len(parts) - size and all(
+        fnmatch.fnmatchcase(name, part) and (part.startswith(".") or not name.startswith("."))
+        for part, name in zip(parts[size:], names, strict=True)
+    )
+
+
+def file_loader(patterns, layered, paths):
+    """`loads(path)`: whether an include with these `patterns` loads `path`.
+
+    `paths` are the files it loads now, in order. A file loads when it is one of them or, if it does not
+    exist, when a pattern names it; in a layered include a file of the same name that wins replaces it.
+    """
+    real = {os.path.realpath(path) for path in paths}
+    winners = {os.path.basename(path): os.path.realpath(path) for path in paths} if layered else {}
+
+    def loads(path):
+        target = os.path.realpath(path)
+        if winners.get(os.path.basename(path), target) != target:
+            return False
+        return target in real or any(pattern_matches(pattern, target) for pattern in patterns)
+
+    return loads
 
 
 def config_lines(text):
@@ -44,12 +90,32 @@ def config_lines(text):
         yield pending
 
 
-def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BYTES):
+def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BYTES, visit=None):
     """`text` with its includes in place, and whether `keys_path` is one of them.
 
     `limit` bounds the bytes of all the files together. With `partial`, what cannot be
     followed (a dynamic include, a file that cannot be read or does not fit) is left out
-    and the rest is still expanded; without it, any of those raises.
+    and the rest is still expanded; without it, any of those raises. The expansion replaces each
+    include line with the files it loads now, computed here as Sway does (glob, sorted, the real path
+    of a file read once), or with nothing when none exists. At most MAX_CONFIG_FILES - 1 included files
+    are read in the whole configuration, in load order: past that `partial` leaves them out and without
+    it they raise. The cap counts every included
+    path that resolves, except the keys file: a directory or a file without read permission takes a
+    place too. An include with more than MAX_CONFIG_FILES patterns, or a pattern with more than
+    MAX_GLOB_MATCHES matches, is not followed at all (never a subset), though `visit` still sees it, and
+    `visit` and the masking of a layered include see every match, not only the files read.
+    A dynamic include loads nothing, except Fedora's
+    `$(/usr/libexec/sway/layered-include PATTERN...)`: it is not run, its arguments are the patterns, a
+    file of a later pattern replaces the file of the same name of an earlier one and the files load
+    sorted by name. Includes of the system (`/etc/sway/config.d/*`) are followed like any other: an
+    `exec` in the drop-ins that exist on this host (the session script of sway-systemd) is seen through
+    them as if it were in the file.
+
+    `visit`, when given, is called with a function `loads(path)` for every include found (also inside the
+    included files, and also when its files cannot be listed: then with its patterns and no files):
+    whether that include loads `path`. A file that exists counts when it is one of the
+    files loaded (links and `..` resolved; in a layered include, when no other file of its name wins),
+    and one that does not exist when a pattern names it (the configuration declares what it loads).
     """
     seen = {source.resolve()}
     keys_path = Path(os.path.abspath(keys_path)) if keys_path is not None else None
@@ -59,19 +125,43 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     variables = dict(os.environ)
     failures = (OSError, ValueError, RuntimeError)
 
-    def named(expression, directory):
-        """The paths an include names, in order."""
+    def resolved(token):
+        """`token` with `$NAME`, `${NAME}` and `${NAME:-default}` (unset or empty: the default) replaced.
+
+        The default may have variables, one level of braces deep (`${XDG_CONFIG_HOME:-${HOME}/.config}`).
+        """
+        def value(match):
+            current = variables.get(match[1] or match[3])
+            if match[2] is not None and not current:
+                return resolved(match[2])
+            return match[0] if current is None else current
+
+        return re.sub(r"\${([A-Za-z_]\w*)(?::-((?:[^{}]|\${[^{}]*})*))?}|\$([A-Za-z_]\w*)", value, token)
+
+    def declared(expression, directory):
+        """(patterns, layered, dynamic): what an include declares, resolved (variables, `~`, its directory)."""
+        tokens = shlex.split(expression, comments=True)
+        layered = len(tokens) == 1 and LAYERED_INCLUDE.fullmatch(tokens[0])
+        if layered:
+            tokens = shlex.split(layered[1])
         # Shell commands in include expressions are never evaluated.
-        if "$(" in expression or "`" in expression:
-            raise ValueError("dynamic include")
-        for token in shlex.split(expression, comments=True):
-            token = re.sub(r"\${([A-Za-z_]\w*)}|\$([A-Za-z_]\w*)",
-                           lambda match: variables.get(match[1] or match[2], match[0]), token)
-            pattern = directory / os.path.expanduser(token)
-            matches = list(islice(glob.iglob(str(pattern)), MAX_CONFIG_FILES + 1))
-            if len(matches) > MAX_CONFIG_FILES and not partial:
+        elif "$(" in expression or "`" in expression:
+            return [], False, True
+        return [str(directory / os.path.expanduser(resolved(token))) for token in tokens], bool(layered), False
+
+    def listed(patterns, layered):
+        """The files that exist for the patterns of an include, in the order Sway loads them."""
+        if len(patterns) > MAX_CONFIG_FILES:
+            raise ValueError("too many includes")
+        found = {}
+        for pattern in patterns:
+            matches = sorted(map(Path, islice(glob.iglob(pattern), MAX_GLOB_MATCHES + 1)))
+            if len(matches) > MAX_GLOB_MATCHES:
                 raise ValueError("too many includes")
-            yield from sorted(map(Path, matches))
+            for match in matches:
+                # Layered: one file for each name, the one of the last pattern.
+                found[match.name if layered else match] = match
+        return [found[name] for name in sorted(found)] if layered else list(found.values())
 
     def load(candidate):
         """(text, directory) of an included file, or None when there is nothing new to read."""
@@ -106,11 +196,23 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
             setting = re.fullmatch(r"set\s+\$([\w-]+)\s+(.+)", directive)
             if setting:
                 variables[setting[1]] = setting[2].strip("\"'")
-            if not re.match(r"^include\s+", directive):
+            if not re.match(r"^include\s+", directive, re.IGNORECASE):
                 yield line
                 continue
+            expression = directive.split(None, 1)[1]
             try:
-                for candidate in named(directive.split(None, 1)[1], directory):
+                patterns, layered, dynamic = declared(expression, directory)
+                try:
+                    paths = listed(patterns, layered)
+                except failures:
+                    if not partial:
+                        raise
+                    paths = []
+                if visit is not None:
+                    visit(file_loader(patterns, layered, paths))
+                if dynamic:
+                    raise ValueError("dynamic include")
+                for candidate in paths:
                     try:
                         found = load(candidate)
                     except failures:

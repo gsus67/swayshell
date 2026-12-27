@@ -289,7 +289,7 @@ available() {
             ;;
         bluez) if split_bluez; then pacman -Qq -- bluez >/dev/null 2>&1; else has_command bluetoothctl; fi ;;
         bluez-utils) has_command bluetoothctl ;;
-        xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
+        sway-systemd|xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
         python3-gobject-base|glib2)
             local package=$1
@@ -340,6 +340,7 @@ detect_package_manager() {
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
         packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python3
             [python3-gobject-base]=python3-gobject-base [glib2]=glib2
+            [sway-systemd]=sway-systemd
             [xdg-desktop-portal]=xdg-desktop-portal [xdg-desktop-portal-wlr]=xdg-desktop-portal-wlr
             [xdg-desktop-portal-gtk]=xdg-desktop-portal-gtk [gnome-keyring]=gnome-keyring [libsecret]=libsecret
             [google-noto-color-emoji-fonts]=google-noto-color-emoji-fonts
@@ -548,7 +549,7 @@ collect_optionals() {
     # These package names and RPM probes belong to the Fedora adapter.
     if has_command dnf; then
         collect_optional fonts 'google-noto-color-emoji-fonts:Noto Color Emoji'
-        collect_optional desktop_integration xdg-desktop-portal xdg-desktop-portal-wlr \
+        collect_optional desktop_integration sway-systemd xdg-desktop-portal xdg-desktop-portal-wlr \
             xdg-desktop-portal-gtk gnome-keyring libsecret
     fi
     collect_optional chromium chromium:Chromium

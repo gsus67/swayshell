@@ -259,7 +259,7 @@ jobs:
             ['./docs/STARTMENU.md']="${bt}${agy_cli}${bt},"
             ['./i18n/en.json']="$dns_i18n"
             ['./i18n/es.json']="$dns_i18n"
-            ['./scripts/install.sh']="${chrome}|\[${g}-noto-color-emoji-fonts\]=${g}-noto-color-emoji-fonts|\[symbols-font\]=${g}-noto-sans-symbols-2-fonts|'${g}-noto-color-emoji-fonts:Noto|xdg-desktop-portal[|]xdg-desktop-portal-wlr[|]xdg-desktop-portal-gtk[|]gnome-keyring[|]libsecret[|]${g}-noto-color-emoji-fonts\)"
+            ['./scripts/install.sh']="${chrome}|\[${g}-noto-color-emoji-fonts\]=${g}-noto-color-emoji-fonts|\[symbols-font\]=${g}-noto-sans-symbols-2-fonts|'${g}-noto-color-emoji-fonts:Noto|sway-systemd[|]xdg-desktop-portal[|]xdg-desktop-portal-wlr[|]xdg-desktop-portal-gtk[|]gnome-keyring[|]libsecret[|]${g}-noto-color-emoji-fonts\)"
             ['./shell/icons/CREDITS']="$agy_root"
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='Goo[g]le'
             ['./shell/core/SpeedModel.js']="$speed_js"

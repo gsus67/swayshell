@@ -440,6 +440,19 @@ class ShippedUnitTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(units.shipped(name, ROOT / "systemd" / name))
 
+    def test_both_units_start_after_the_desktop_portal(self):
+        # Qt registers with the portal at start-up; if the portal is still activating on D-Bus the
+        # registration fails with "Connection already associated with an application ID" (#522).
+        for name in units.UNITS:
+            with self.subTest(name=name):
+                section = (ROOT / "systemd" / name).read_text(encoding="utf-8").split("[Service]")[0]
+                lines = [line.strip() for line in section.splitlines()]
+                self.assertIn("[Unit]", lines)
+                for key in ("Wants", "After"):
+                    values = [word for line in lines if line.startswith(f"{key}=")
+                              for word in line.partition("=")[2].split()]
+                    self.assertIn("xdg-desktop-portal.service", values)
+
     def test_every_committed_version_is_listed_as_shipped(self):
         if not Path("/usr/bin/git").is_file():
             self.skipTest("Git is required")

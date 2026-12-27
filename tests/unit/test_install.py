@@ -1,4 +1,5 @@
 import contextlib
+import glob
 import json
 import os
 import pty
@@ -28,6 +29,7 @@ from tests.unit.test_install_ownership import OLD_BAR_UNITS
 
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
+from swayshell.sway_config import MAX_CONFIG_FILES, MAX_GLOB_MATCHES
 
 
 def mark_function_source():
@@ -1243,7 +1245,12 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.config_dir / "modules").is_dir())
         self.assertEqual(json.loads(self.state_path.read_bytes())["bar"]["height"], 34)
         installed = self.sway_config.read_bytes()
-        self.assertEqual(installed.count(b"systemctl --user restart swayshell.service"), 1)
+        # Which verb the line uses depends on whether the host has sway-systemd (decided when installing,
+        # and checked with a fake system in test_bar_start_follows_how_the_session_target_is_started): here only that
+        # there is one start line, with one verb and nothing probed.
+        self.assertEqual(len(re.findall(rb" && systemctl --user (?:try-)?restart swayshell\.service\n", installed)), 1)
+        self.assertEqual(len(re.findall(rb"systemctl --user (?:try-)?restart swayshell\.service", installed)), 1)
+        self.assertNotIn(b"test -e", installed)
         self.assertEqual(self.sway_config.stat().st_mode & 0o777, 0o640)
         backup = self.sway_config.with_name("config.swayshell.bak")
         self.assertEqual(backup.read_bytes(), original)
@@ -1356,8 +1363,12 @@ class InstallTests(unittest.TestCase):
         current = (ROOT / "systemd/swayshell-polkit.service").read_text(encoding="utf-8")
         added = ("# A killed agent leaves its control socket behind; remove it so the next start can listen again.\n"
                  "ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock\n")
-        self.assertIn(added, current)
-        return current.replace(added, "").encode()
+        portal = ("# Start after the portal so Qt does not register with it while it is still activating.\n"
+                  "Wants=xdg-desktop-portal.service\nAfter=xdg-desktop-portal.service\n")
+        for block in (added, portal):
+            self.assertIn(block, current)
+            current = current.replace(block, "")
+        return current.encode()
 
     def test_reinstall_and_uninstall_recognise_a_previously_shipped_agent_unit(self):
         self.write_sway_config(b"# Sway config\n")
@@ -2341,7 +2352,7 @@ class InstallTests(unittest.TestCase):
         default_bg = os.fsencode(f'output * bg "{ROOT / "assets/wallpapers/swayshell-maple-1.png"}" fill')
         self.assertIn(b"/config/sway-base.conf", installed)
         self.assertIn(b"# swayshell default wallpaper\n" + default_bg + b"\n", installed)
-        self.assertNotIn(b"/etc/sway/config", installed)
+        self.assert_only_systemd_include_names_system_config(installed)
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(self.sway_config.read_bytes(), installed)
         result = self.install("--uninstall")
@@ -2526,6 +2537,679 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(self.sway_config.read_bytes(), original)
 
+    SYSTEMD_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf\n"
+
+    def assert_only_systemd_include_names_system_config(self, content):
+        """The session include appears exactly once and nothing else names /etc/sway/config."""
+        self.assertEqual(content.count(self.SYSTEMD_INCLUDE), 1)
+        rest = content.replace(self.SYSTEMD_INCLUDE, b"", 1)
+        self.assertNotIn(b"/etc/sway/config", rest)
+
+    def managed_block(self):
+        return self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
+
+    def test_sway_managed_block_loads_the_systemd_session_wiring(self):
+        # The generated configuration replaces /etc/sway/config, so without this include
+        # 10-systemd-session.conf never starts sway-session.target and the portals fail (#518).
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+        installed = self.sway_config.read_bytes()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), installed)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertNotIn(self.SYSTEMD_INCLUDE, self.sway_config.read_bytes() if self.sway_config.exists() else b"")
+
+    def test_existing_installation_gets_the_systemd_session_include_on_reinstall(self):
+        original = b"set $mod Mod4\n"
+        self.write_sway_config(original)
+        self.assertEqual(self.install().returncode, 0)
+        # The block an earlier release wrote has no such line.
+        self.write_sway_config(self.sway_config.read_bytes().replace(self.SYSTEMD_INCLUDE, b""))
+        self.assertNotIn(self.SYSTEMD_INCLUDE, self.sway_config.read_bytes())
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_systemd_session_include_is_not_repeated_when_the_config_already_loads_it(self):
+        user_file = self.config_home / "sway/session.conf"
+        user_file.parent.mkdir(parents=True, exist_ok=True)
+        user_file.write_text("exec systemctl --user start sway-session.target\n", encoding="utf-8")
+        loading = {
+            "system config": b'include "/etc/sway/config"\n',
+            "all system drop-ins": b"include /etc/sway/config.d/*\n",
+            "drop-ins by extension": b"include /etc/sway/config.d/*.conf\n",
+            "the exact file": b"include /etc/sway/config.d/10-systemd-session.conf\n",
+            "the same pattern": b"include /etc/sway/config.d/*-systemd-*.conf\n",
+            "own exec": b"exec systemctl --user start sway-session.target\n",
+            "own file": f"include {user_file}\n".encode(),
+            "layered-include of the system config": self.LAYERED_INCLUDE,
+        }
+        for name, line in loading.items():
+            with self.subTest(name):
+                original = b"set $mod Mod4\n" + line
+                self.write_sway_config(original)
+                result = self.install("--keep-original-bar")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.sway_config.read_bytes().count(b"-systemd-*.conf"),
+                                 1 if name == "the same pattern" else 0)
+                self.assertEqual(self.install("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+        # Without --keep-original-bar the installer disables the system includes, so it adds its own.
+        self.write_sway_config(b"include /etc/sway/config.d/*\n")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertIn(b"#swayshell-disabled# include /etc/sway/config.d/*\n", self.sway_config.read_bytes())
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+        # A commented line or a dropped include does not count as loaded.
+        self.write_sway_config(b"# include /etc/sway/config.d/*\n# exec systemctl --user start sway-session.target\n")
+        self.assertEqual(self.install("--keep-original-bar").returncode, 0)
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+
+    def test_systemd_session_include_looks_inside_own_includes_and_only_counts_start(self):
+        sway_dir = self.config_home / "sway"
+        sway_dir.mkdir(parents=True, exist_ok=True)
+        outer = sway_dir / "outer.conf"
+        inner = sway_dir / "inner.conf"
+        inner.write_bytes(b"include /etc/sway/config.d/*\n")
+        outer.write_bytes(f"include {inner}\n".encode())
+        started = sway_dir / "restart.conf"
+        started.write_bytes(b"exec_always systemctl --user --no-block restart sway-session.target\n")
+        stopped = sway_dir / "stop.conf"
+        stopped.write_bytes(b"exec_always systemctl --user stop sway-session.target\n")
+        wiring = {
+            "system include nested in an own file": (f"include {inner}\n".encode(), 0),
+            "system include two files deep": (f"include {outer}\n".encode(), 0),
+            "own file that restarts the target": (f"include {started}\n".encode(), 0),
+            "restart in an own exec": (b"exec_always systemctl --user restart sway-session.target\n", 0),
+            "stop in an own exec": (b"exec systemctl --user stop sway-session.target\n", 1),
+            "stop in an own file": (f"include {stopped}\n".encode(), 1),
+            "stop before another start": ((b"exec systemctl --user stop sway-session.target; "
+                                           b"systemctl --user start other.target\n"), 1),
+            # These do not start the target: try-restart does nothing while it is stopped.
+            "try-restart in an own exec": (b"exec systemctl --user try-restart sway-session.target\n", 1),
+            "try-reload-or-restart in an own exec": (
+                b"exec systemctl --user try-reload-or-restart sway-session.target\n", 1),
+            "start of another unit named alike": (b"exec systemctl --user start sway-session.target-foo\n", 1),
+            "start of a unit that ends alike": (b"exec systemctl --user start my-sway-session.target\n", 1),
+            "start of another script": (b"exec /usr/libexec/sway-systemd/session.sh.bak\n", 1),
+            "reload-or-restart in an own exec": (
+                b"exec systemctl --user reload-or-restart sway-session.target\n", 0),
+            "session script of sway-systemd": (b"exec /usr/libexec/sway-systemd/session.sh\n", 0),
+            "session script without startup notification": (
+                b"exec_always --no-startup-id /usr/libexec/sway-systemd/session.sh\n", 0),
+        }
+        for name, (line, includes) in wiring.items():
+            with self.subTest(name):
+                original = b"set $mod Mod4\n" + line
+                self.write_sway_config(original)
+                result = self.install("--keep-original-bar")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), includes)
+                self.assertEqual(self.install("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+
+    # The two lines of the bar start in the managed block (see AUTOSTART in sway-autostart.py).
+    RESTART_BAR = b" && systemctl --user restart swayshell.service\n"
+    TRY_RESTART_BAR = b" && systemctl --user try-restart swayshell.service\n"
+    # The line an unreleased build wrote: it looked at the file when it ran. A refresh replaces it and
+    # uninstall removes it with the rest of the block.
+    LEGACY_FILE_BAR = (b" && (test -e /etc/sway/config.d/10-systemd-session.conf"
+                       b" && systemctl --user try-restart swayshell.service"
+                       b" || systemctl --user restart swayshell.service)\n")
+    SESSION_WIRING = b"include /etc/sway/config.d/"
+    OWN_START = b"exec systemctl --user start sway-session.target\n"
+    SESSION_SCRIPT = b"exec /usr/libexec/sway-systemd/session.sh\n"
+    # The line of the /etc/sway/config of Fedora that loads the drop-ins: it is never run, its quoted
+    # arguments are the patterns it declares.
+    LAYERED_INCLUDE = (
+        b"include '$(/usr/libexec/sway/layered-include \"/usr/share/sway/config.d/*.conf\""
+        b" \"/etc/sway/config.d/*.conf\" \"${XDG_CONFIG_HOME:-$HOME/.config}/sway/config.d/*.conf\")'\n")
+    # The /etc/sway/config.d of the system the installer runs on, never the host's: with the package
+    # sway-systemd (10-systemd-session.conf runs its session script), with that file but no script in
+    # it (the file alone decides), without the package, and with only the environment file
+    # (50-systemd-user.conf).
+    SYSTEM_DROP_INS: ClassVar[dict[str, dict[str, bytes]]] = {
+        "with sway-systemd": {"10-systemd-session.conf": SESSION_SCRIPT, "10-systemd-cgroups.conf": b"# cgroups\n"},
+        "session file without the script": {"10-systemd-session.conf": b"# starts the target\n"},
+        "without sway-systemd": {"00-local.conf": b"set $local 1\n"},
+        "only 50-systemd-user.conf": {"50-systemd-user.conf": b"# environment\n"},
+    }
+
+    @contextlib.contextmanager
+    def system_sway(self, drop_ins, config=b"include /etc/sway/config.d/*\n"):
+        """A made-up /etc/sway with `drop_ins` in place of the host's; yields its 10-systemd-session.conf path.
+
+        `config` is its /etc/sway/config (by default it includes the drop-ins, as the package's does).
+        HOME and XDG_CONFIG_HOME are the ones of the made-up user too: the layered-include of Fedora
+        reads the directory of the user.
+        """
+        etc = self.home / "system-etc"
+        shutil.rmtree(etc, ignore_errors=True)
+        directory = etc / "sway/config.d"
+        directory.mkdir(parents=True)
+        (etc / "sway/config").write_bytes(config)
+        for name, content in drop_ins.items():
+            (directory / name).write_bytes(content)
+        real_iglob = glob.iglob
+
+        def iglob(pattern, *args, **kwargs):
+            if pattern == "/etc" or pattern.startswith("/etc/"):
+                pattern = str(etc) + pattern[len("/etc"):]
+            return real_iglob(pattern, *args, **kwargs)
+
+        with patch("glob.iglob", iglob), self.user_environment():
+            yield directory / "10-systemd-session.conf"
+
+    def autostart(self, *args):
+        """Run sway-autostart.py as install.sh does."""
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        return run_in_group(
+            [sys.executable, "-I", str(ROOT / "scripts/sway-autostart.py"), str(self.sway_config),
+             "--keybindings", str(self.config_dir / "keybindings.conf"), *args],
+            timeout=60, env=self.env,
+        )
+
+    def bar_start_variants(self, managed):
+        return {name: managed.count(line) for name, line in (
+            ("restart", self.RESTART_BAR), ("try-restart", self.TRY_RESTART_BAR))}
+
+    def test_bar_start_follows_how_the_session_target_is_started(self):
+        # Before sway-session.target is queued, a restart drags the polkit agent and the portal in
+        # without graphical-session.target and the portal fails (#522). Without the target nothing
+        # else starts the bar, so the restart stays. The choice is made when installing, from the
+        # configuration and from whether the file of sway-systemd is there (a made-up /etc/sway here,
+        # so the host's does not matter). An include of /etc/sway/config.d/* reaches the session
+        # script of sway-systemd through the include: it is no exec of the user.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        lines = {"restart": autostart["AUTOSTART"], "try-restart": autostart["AUTOSTART_EXEC"]}
+        self.assertTrue(lines["restart"].endswith(self.RESTART_BAR.rstrip(b"\n")))
+        self.assertTrue(lines["try-restart"].endswith(self.TRY_RESTART_BAR.rstrip(b"\n")))
+        wiring = self.SESSION_WIRING
+        always, never = ("try-restart",) * 4, ("restart",) * 4
+        # (a line of the configuration, the choice for each of SYSTEM_DROP_INS)
+        cases = {
+            "no wiring: the include of the block": (b"", ("try-restart", "try-restart", "restart", "restart")),
+            "own exec of the target": (self.OWN_START, always),
+            "own exec that restarts the target": (b"exec systemctl --user restart sway-session.target\n", always),
+            "session script of sway-systemd": (self.SESSION_SCRIPT, always),
+            "only the environment file": (wiring + b"50-systemd-user.conf\n", never),
+            "the file of the session": (wiring + b"10-systemd-session.conf\n",
+                                        ("try-restart", "try-restart", "restart", "restart")),
+            "all the drop-ins": (wiring + b"*\n", ("try-restart", "try-restart", "restart", "restart")),
+            "the config of the system": (b'include "/etc/sway/config"\n',
+                                         ("try-restart", "try-restart", "restart", "restart")),
+            "try-restart of the target is no start": (
+                b"exec systemctl --user try-restart sway-session.target\n",
+                ("try-restart", "try-restart", "restart", "restart")),
+            "the layered-include of the system": (self.LAYERED_INCLUDE,
+                                                  ("try-restart", "try-restart", "restart", "restart")),
+        }
+        for name, (line, expected) in cases.items():
+            for (system, drop_ins), choice in zip(self.SYSTEM_DROP_INS.items(), expected, strict=True):
+                with self.subTest(name, system=system), self.system_sway(drop_ins) as session_file:
+                    content = b"set $mod Mod4\n" + line
+                    self.assertEqual(autostart["session_target_start"](content, self.sway_config, str(session_file)),
+                                     lines[choice])
+
+    def test_include_of_the_system_config_loads_the_session_file_only_through_its_config_d_include(self):
+        # An include of /etc/sway/config is followed: it loads 10-systemd-session.conf only if that
+        # file has an include whose resolved pattern matches it. When it does not (an edited
+        # /etc/sway/config) nothing loads the file and the block adds no include of its own (the
+        # user's include counts as the wiring), so the target is never started and the bar needs the
+        # restart, even with sway-systemd installed. The config of Fedora loads its drop-ins with a
+        # layered-include: it is not run, the patterns in its arguments are the ones declared. With a
+        # session file without the script no exec is seen: only that nested include makes the choice.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        content = b"set $mod Mod4\ninclude /etc/sway/config\n"
+        layered = b"include '$(/usr/libexec/sway/layered-include \"/usr/share/sway/config.d/*.conf\")'\n"
+        for system in ("with sway-systemd", "session file without the script"):
+            for name, config, expected in (
+                ("without config.d", b"set $local 1\n", "AUTOSTART"),
+                ("only the environment file", b"include /etc/sway/config.d/50-systemd-user.conf\n", "AUTOSTART"),
+                ("with config.d", b"include /etc/sway/config.d/*\n", "AUTOSTART_EXEC"),
+                ("with the session file", b"include /etc/sway/config.d/10-systemd-session.conf\n",
+                 "AUTOSTART_EXEC"),
+                ("with the directory of the config only", b"include /etc/sway/*\n", "AUTOSTART"),
+                ("with the layered-include of Fedora", self.LAYERED_INCLUDE, "AUTOSTART_EXEC"),
+                ("with a layered-include without config.d", layered, "AUTOSTART"),
+            ):
+                with self.subTest(name, system=system), \
+                        self.system_sway(self.SYSTEM_DROP_INS[system], config) as session_file:
+                    self.assertTrue(session_file.is_file())
+                    self.assertEqual(
+                        autostart["session_target_start"](content, self.sway_config, str(session_file)),
+                        autostart[expected])
+                    # The block adds no include in any of them: the system config is the user's wiring.
+                    self.assertTrue(autostart["loads_systemd_session"](content, self.sway_config))
+
+    def test_include_patterns_are_resolved_and_matched_as_a_glob(self):
+        # What counts is the pattern Sway loads: its variables and ~ resolved, relative to the directory
+        # of the file that includes it, and matched by component (`*` does not cross `/` and does not
+        # match a leading dot). Nothing runs: a command in an include declares no pattern.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        directory = self.sway_config.parent
+        relative = f"{directory}/config.d/10-a.conf"
+        system = "/etc/sway/config.d/10-systemd-session.conf"
+        hidden = "/etc/sway/config.d/.10-hidden.conf"
+        fedora = self.LAYERED_INCLUDE.decode()
+        other = "include '$(/usr/libexec/sway/layered-include \"/usr/share/sway/config.d/*.conf\")'\n"
+        quote = "include '$(/usr/libexec/sway/layered-include \"/etc/sway/config.d/*.conf)'\n"
+        echo = "include '$(/usr/bin/echo \"/etc/sway/config.d/*.conf\")'\n"
+        variables = f"set $dir {directory}/config.d\n"
+        # An /etc/sway/config without includes: what is followed adds no pattern.
+        with self.system_sway({}, b"set $local 1\n"):
+            for name, line, path, expected in (
+                ("relative to the file", "include config.d/*\n", relative, True),
+                ("relative to another directory", "include other.d/*\n", relative, False),
+                ("relative, at another depth", "include *.conf\n", relative, False),
+                ("variable", variables + "include $dir/*.conf\n", relative, True),
+                ("variable with braces", variables + "include ${dir}/10-*\n", relative, True),
+                ("variable that is not set", "include $nothing/*\n", relative, False),
+                ("the drop-ins", "include /etc/sway/config.d/*\n", system, True),
+                ("a star in the middle", "include /etc/*/config.d/*.conf\n", system, True),
+                ("the directory of the drop-ins", "include /etc/sway/*\n", system, False),
+                ("the star does not cross /", "include /etc/*\n", system, False),
+                ("another extension", "include /etc/sway/config.d/*.sh\n", system, False),
+                ("the star and a leading dot", "include /etc/sway/config.d/*\n", hidden, False),
+                ("a leading dot in the pattern", "include /etc/sway/config.d/.*\n", hidden, True),
+                ("the layered-include of Fedora", fedora, system, True),
+                ("a layered-include of other directories", other, system, False),
+                ("a layered-include with a bad quote", quote, system, False),
+                ("another command", echo, system, False),
+                ("a command and then the pattern", "include $(echo /etc/sway/config.d/*)\n", system, False),
+                ("a backquote", "include `echo /etc/sway/config.d/*`\n", system, False),
+                ("the name of the directive in capitals", "INCLUDE /etc/sway/config.d/*\n", system, True),
+                ("a comment", "# include /etc/sway/config.d/*\n", system, False),
+            ):
+                with self.subTest(name):
+                    named, _ = autostart["session_wiring"](
+                        line.encode(), self.sway_config, (path,), system_config=False)
+                    self.assertEqual(named, expected)
+            # Without a list of names, only an include that loads the system config counts (a glob that
+            # matches it does, as in Sway).
+            for line, expected in (
+                ("include /etc/sway/config\n", True), ('include "/etc/sway/config"\n', True),
+                ("include /etc/sway/*\n", True), ("include /etc/sway/config.d\n", False),
+                ("include /etc/sway/../sway/config\n", True),
+            ):
+                with self.subTest(line):
+                    named, _ = autostart["session_wiring"](line.encode(), self.sway_config, ())
+                    self.assertEqual(named, expected)
+
+    def test_layered_include_in_the_user_config_loads_the_session_file_once(self):
+        # A file of the user with the line of the config of Fedora loads the drop-ins itself: the block
+        # adds no include of its own (no second copy of the session script), and the bar start is still
+        # try-restart when the session file exists. The line is not run (no command, no probe).
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        content = b"set $mod Mod4\n" + self.LAYERED_INCLUDE
+        self.assertTrue(autostart["loads_systemd_session"](content, self.sway_config))
+        for system, drop_ins in self.SYSTEM_DROP_INS.items():
+            with self.subTest(system), self.system_sway(drop_ins) as session_file:
+                expected = autostart["AUTOSTART_EXEC" if session_file.is_file() else "AUTOSTART"]
+                self.assertEqual(autostart["session_target_start"](content, self.sway_config, str(session_file)),
+                                 expected)
+
+    @contextlib.contextmanager
+    def user_environment(self, **variables):
+        """HOME and XDG_CONFIG_HOME of the made-up user, never the host's; a value of None unsets one."""
+        with patch.dict(os.environ, {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.config_home)}):
+            for name, value in variables.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+            yield
+
+    def test_default_of_a_variable_in_an_include_pattern_is_resolved(self):
+        # `${NAME:-default}` is the default when NAME is unset or empty, and the default may have
+        # variables (the layered-include of Fedora ends in ${XDG_CONFIG_HOME:-$HOME/.config}). Nothing runs.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        configured = f"{self.config_home}/sway/config.d/10-a.conf"
+        default = f"{self.home}/.config/sway/config.d/10-a.conf"
+        pattern = "${XDG_CONFIG_HOME:-$HOME/.config}/sway/config.d/*.conf"
+        braces = "${XDG_CONFIG_HOME:-${HOME}/.config}/sway/config.d/*.conf"
+        for name, variables, text, path, expected in (
+            ("set", {}, pattern, configured, True),
+            ("set, not the default", {}, pattern, default, False),
+            ("unset", {"XDG_CONFIG_HOME": None}, pattern, default, True),
+            ("unset, not the value", {"XDG_CONFIG_HOME": None}, pattern, configured, False),
+            ("empty", {"XDG_CONFIG_HOME": ""}, pattern, default, True),
+            ("braces in the default", {"XDG_CONFIG_HOME": None}, braces, default, True),
+            ("braces, set", {}, braces, configured, True),
+            ("an empty default", {"NOTHING": None}, f"${{NOTHING:-}}{self.home}/*", f"{self.home}/a", True),
+            ("no default, unset", {"NOTHING": None}, f"${{NOTHING}}{self.home}/*", f"{self.home}/a", False),
+        ):
+            for form, line in (("plain", f"include {text}\n"),
+                               ("layered", f"include '$(/usr/libexec/sway/layered-include \"{text}\")'\n")):
+                with self.subTest(name, form=form), self.user_environment(**variables):
+                    named, _ = autostart["session_wiring"](
+                        line.encode(), self.sway_config, (path,), system_config=False)
+                    self.assertEqual(named, expected)
+
+    def test_file_of_a_layered_include_replaced_by_one_of_the_same_name_is_not_loaded(self):
+        # Fedora's layered-include loads one file for each name: a file that matches a later pattern
+        # replaces the earlier one of the same name (basename). An empty 10-systemd-session.conf of the
+        # user masks the one of the system: nothing loads the session file, so the target is not started
+        # (restart) when nothing else does, with the line of the user or through /etc/sway/config. Only
+        # files that exist count (glob, nothing runs), and an earlier pattern replaces nothing.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        user_dir = self.config_home / "sway/config.d"
+        user_dir.mkdir(parents=True, exist_ok=True)
+        earlier = (b"include '$(/usr/libexec/sway/layered-include \"" + str(user_dir).encode()
+                   + b"/*.conf\" \"/etc/sway/config.d/*.conf\")'\n")
+        session, environment = "10-systemd-session.conf", "50-systemd-user.conf"
+
+        def start(content, session_file):
+            return autostart["session_target_start"](
+                b"set $mod Mod4\n" + content, self.sway_config, str(session_file))
+
+        # (the line, the /etc/sway/config, the files of the user, the bar start when they exist)
+        for name, content, config, masks, expected in (
+            ("masked", self.LAYERED_INCLUDE, None, (session,), "AUTOSTART"),
+            ("masked, through /etc/sway/config", b"include /etc/sway/config\n", self.LAYERED_INCLUDE,
+             (session,), "AUTOSTART"),
+            ("another name", self.LAYERED_INCLUDE, None, ("10-other.conf",), "AUTOSTART_EXEC"),
+            ("another extension", self.LAYERED_INCLUDE, None, (session + ".bak",), "AUTOSTART_EXEC"),
+            ("the file of the user is the earlier pattern", earlier, None, (session,), "AUTOSTART_EXEC"),
+            ("both session files masked: the block adds its include", self.LAYERED_INCLUDE, None,
+             (session, environment), "AUTOSTART_EXEC"),
+        ):
+            with self.subTest(name), self.system_sway(
+                    self.SYSTEM_DROP_INS["with sway-systemd"],
+                    config or b"include /etc/sway/config.d/*\n") as session_file:
+                self.assertEqual(start(content, session_file), autostart["AUTOSTART_EXEC"])
+                try:
+                    for mask in masks:
+                        (user_dir / mask).write_bytes(b"")
+                    self.assertEqual(start(content, session_file), autostart[expected])
+                finally:
+                    for mask in masks:
+                        (user_dir / mask).unlink(missing_ok=True)
+
+    def test_layered_include_is_followed_by_reading_its_files(self):
+        # The line of /etc/sway/config of Fedora is never run, but the files its patterns match are read:
+        # an exec in the config.d of the user or of the system (sway-systemd's script, or the start of the
+        # target by hand) is seen, and so is a copy of 10-systemd-session.conf of the user that replaces
+        # the one of the system (the last pattern wins for each name).
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        user_dir = self.config_home / "sway/config.d"
+        user_dir.mkdir(parents=True, exist_ok=True)
+        session = "10-systemd-session.conf"
+        start = b"exec systemctl --user start sway-session.target\n"
+        content = b"set $mod Mod4\n" + self.LAYERED_INCLUDE
+        none = {"00-local.conf": b"set $local 1\n"}
+        # (system drop-ins, files of the user, the bar start)
+        for name, drop_ins, user_files, expected in (
+            ("start in the config.d of the user", none, {"20-start.conf": start}, "AUTOSTART_EXEC"),
+            ("start in the config.d of the system", {"20-start.conf": start}, {}, "AUTOSTART_EXEC"),
+            ("script in the copy of the user", self.SYSTEM_DROP_INS["session file without the script"],
+             {session: self.SESSION_SCRIPT}, "AUTOSTART_EXEC"),
+            ("script of the system replaced by a copy without it", self.SYSTEM_DROP_INS["with sway-systemd"],
+             {session: b"# my own\n"}, "AUTOSTART"),
+            ("start of the system replaced by an empty copy", {session: start}, {session: b""}, "AUTOSTART"),
+            ("nothing starts the target", none, {"20-other.conf": b"set $x 1\n"}, "AUTOSTART"),
+        ):
+            with self.subTest(name), self.system_sway(drop_ins) as session_file:
+                try:
+                    for file_name, data in user_files.items():
+                        (user_dir / file_name).write_bytes(data)
+                    self.assertEqual(
+                        autostart["session_target_start"](content, self.sway_config, str(session_file)),
+                        autostart[expected])
+                finally:
+                    for file_name in user_files:
+                        (user_dir / file_name).unlink(missing_ok=True)
+
+    def test_only_the_layered_include_of_fedora_is_followed_and_without_shell_syntax(self):
+        # Another command (or the same one by another path) declares nothing, and neither does an argument
+        # with `;`, `|`, `&`, `<`, `>`, a backquote or parentheses (a command or a redirection of the
+        # shell). Nothing is run: the files it would have written or read stay untouched.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        path = "/etc/sway/config.d/10-systemd-session.conf"
+        marker = self.home / "ran"
+        good = '/usr/libexec/sway/layered-include "/etc/sway/config.d/*.conf"'
+        for name, command, expected in (
+            ("the command of Fedora", good, True),
+            ("without quotes", "/usr/libexec/sway/layered-include /etc/sway/config.d/*.conf", True),
+            ("another directory", '/opt/layered-include "/etc/sway/config.d/*.conf"', False),
+            ("a relative command", 'layered-include "/etc/sway/config.d/*.conf"', False),
+            ("another name", '/usr/libexec/sway/layered-include-x "/etc/sway/config.d/*.conf"', False),
+            ("a semicolon", f'{good}; touch {marker}', False),
+            ("a pipe", f'{good} | tee {marker}', False),
+            ("an ampersand", f'{good} & touch {marker}', False),
+            ("a redirection", f'{good} > {marker}', False),
+            ("an input redirection", f'{good} < {marker}', False),
+            ("a backquote", f'{good} `touch {marker}`', False),
+            ("a substitution", f'{good} $(touch {marker})', False),
+            ("a subshell", f'{good} (touch {marker})', False),
+        ):
+            with self.subTest(name), self.system_sway({}, b"set $local 1\n"):
+                line = f"include '$({command})'\n"
+                named, _ = autostart["session_wiring"](line.encode(), self.sway_config, (path,), system_config=False)
+                self.assertEqual(named, expected)
+                self.assertFalse(marker.exists())
+
+    def test_include_patterns_are_compared_by_real_path(self):
+        # Sway resolves what it loads: a pattern with `..` or through a symbolic link names the file as the
+        # direct one does, whether the file exists or not, and a file included twice is read once.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        base = self.home / "real-paths"
+        shutil.rmtree(base, ignore_errors=True)
+        (base / "other").mkdir(parents=True)
+        (base / "config.d").mkdir()
+        (base / "link").symlink_to(base / "config.d")
+        direct = base / "config.d/10-a.conf"
+        for exists in (False, True):
+            if exists:
+                direct.write_text("# marker\n", encoding="utf-8")
+            for name, pattern, path in (
+                ("dot-dot", f"{base}/other/../config.d/*.conf", direct),
+                ("dot-dot in the file", f"{base}/other/../config.d/10-a.conf", direct),
+                ("a link in the pattern", f"{base}/link/*.conf", direct),
+                ("a link in the path", f"{base}/config.d/*.conf", base / "link/10-a.conf"),
+                ("a link and dot-dot", f"{base}/link/../config.d/*.conf", direct),
+                ("not that directory", f"{base}/other/*.conf", direct),
+                ("dot-dot elsewhere", f"{base}/other/../other/*.conf", direct),
+            ):
+                for form, line in (("plain", f"include {pattern}\n"),
+                                   ("layered", f"include '$(/usr/libexec/sway/layered-include \"{pattern}\")'\n")):
+                    with self.subTest(name, form=form, exists=exists):
+                        named, _ = autostart["session_wiring"](
+                            line.encode(), self.sway_config, (str(path),), system_config=False)
+                        self.assertEqual(named, not name.startswith(("not ", "dot-dot elsewhere")))
+        text = f"include {direct}\ninclude {base}/other/../config.d/10-a.conf\ninclude {base}/link/*.conf\n"
+        expanded = autostart["expand_config"](text, self.sway_config, None)["config"]
+        self.assertEqual(expanded.count("# marker"), 1)
+
+    def test_include_patterns_are_matched_with_a_bounded_glob(self):
+        # Whatever the include (a wildcard directory, a layered one with later patterns), no glob is read
+        # past MAX_GLOB_MATCHES + 1 matches: the disk is never walked without limit.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        limit = MAX_GLOB_MATCHES
+        layered = "include '$(/usr/libexec/sway/layered-include \"/nowhere/*/a/*.conf\" \"/nowhere/*/b/*.conf\")'\n"
+        for form, line in (("plain", "include /nowhere/*/a/*.conf /nowhere/*/b/*.conf\n"), ("layered", layered)):
+            produced = []
+
+            def iglob(pattern, *args, produced=produced, **kwargs):
+                for index in range(10 * limit):
+                    produced.append(index + 1)
+                    yield f"{pattern}-{index}"
+
+            with self.subTest(form), patch("glob.iglob", iglob):
+                named, _ = autostart["session_wiring"](
+                    line.encode(), self.sway_config, ("/elsewhere/10-session.conf",), system_config=False)
+                self.assertFalse(named)
+                self.assertTrue(produced)
+                self.assertLessEqual(max(produced), limit + 1)
+
+    @staticmethod
+    def reversed_listing():
+        """glob.iglob that lists backwards: nothing may depend on the order the file system gives."""
+        real = glob.iglob
+        return patch("glob.iglob", lambda *args, **kwargs: iter(sorted(real(*args, **kwargs), reverse=True)))
+
+    def test_an_include_follows_the_first_files_in_load_order(self):
+        # At most MAX_CONFIG_FILES - 1 included files are read in the whole configuration: the first ones
+        # of the sorted list, not the first the directory returns (it is listed backwards here). The last
+        # one that is read (f063) counts and the first one that is not (f064) does not.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        start = self.OWN_START.decode()
+        base = self.home / "many-files"
+        shutil.rmtree(base, ignore_errors=True)
+        base.mkdir()
+        last_read = MAX_CONFIG_FILES - 1
+        for number in range(1, 101):
+            (base / f"f{number:03}.conf").write_text("# empty\n", encoding="utf-8")
+        for form, line in (("plain", f"include {base}/*.conf\n"),
+                           ("layered", f"include '$(/usr/libexec/sway/layered-include \"{base}/*.conf\")'\n")):
+            for number, expected in ((1, True), (last_read, True), (last_read + 1, False), (100, False)):
+                path = base / f"f{number:03}.conf"
+                with self.subTest(form, number=number), self.reversed_listing():
+                    path.write_text(start, encoding="utf-8")
+                    try:
+                        _, started = autostart["session_wiring"](
+                            line.encode(), self.sway_config, (), system_config=False)
+                    finally:
+                        path.write_text("# empty\n", encoding="utf-8")
+                    self.assertEqual(started, expected)
+            # A directory that matches takes one place, though nothing is read from it, and the files
+            # after it are still read: f062 counts and f063 no longer does.
+            (base / "a.conf").mkdir()
+            for number, expected in ((last_read - 1, True), (last_read, False)):
+                path = base / f"f{number:03}.conf"
+                with self.subTest(form, taken_by="directory", number=number), self.reversed_listing():
+                    path.write_text(start, encoding="utf-8")
+                    try:
+                        _, started = autostart["session_wiring"](
+                            line.encode(), self.sway_config, (), system_config=False)
+                    finally:
+                        path.write_text("# empty\n", encoding="utf-8")
+                    self.assertEqual(started, expected)
+            (base / "a.conf").rmdir()
+            # Without `partial` more than the limit is an error, not a subset.
+            with self.subTest(form), self.reversed_listing(), self.assertRaises(ValueError):
+                autostart["expand_config"](line, self.sway_config, None)
+
+    def test_a_file_of_a_later_pattern_masks_an_earlier_one_beyond_the_limit(self):
+        # In a layered include a file of a later pattern replaces the file of the same name of an earlier
+        # one wherever it is in the sorted list, also past the files that are read: 64 files 00-* of the
+        # user come before an empty 10-systemd-session.conf, which still masks the one of the system.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        system, user = self.home / "masking/system", self.home / "masking/user"
+        shutil.rmtree(self.home / "masking", ignore_errors=True)
+        system.mkdir(parents=True)
+        user.mkdir()
+        (system / "10-systemd-session.conf").write_bytes(self.OWN_START)
+        for number in range(MAX_CONFIG_FILES):
+            (user / f"00-{number:03}.conf").write_text("# empty\n", encoding="utf-8")
+        line = f"include '$(/usr/libexec/sway/layered-include \"{system}/*.conf\" \"{user}/*.conf\")'\n"
+        masking = user / "10-systemd-session.conf"
+        for name, masks, expected in (("not masked", False, True), ("masked", True, False)):
+            with self.subTest(name), self.reversed_listing():
+                if masks:
+                    masking.write_bytes(b"")
+                try:
+                    named, _ = autostart["session_wiring"](
+                        line.encode(), self.sway_config, (str(system / "10-systemd-session.conf"),),
+                        system_config=False)
+                finally:
+                    masking.unlink(missing_ok=True)
+                # `named` is the connection the configuration declares: it sees every file, also past
+                # the ones that are read. `started` says nothing here: the system file is past the cap.
+                self.assertEqual(named, expected)
+
+    def test_an_include_with_too_many_patterns_is_still_visited(self):
+        # More than MAX_CONFIG_FILES patterns cannot be listed, but the include still declares them: the
+        # one that names the session file counts as connected, in a plain and in a layered include.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        target = self.home / "patterns/10-session.conf"
+        names = [f'"{self.home}/patterns/{number}.conf"' for number in range(MAX_CONFIG_FILES)]
+        patterns = " ".join(names)
+        for form, line in (("plain", f"include {patterns} {target}\n"),
+                           ("layered", f"include '$(/usr/libexec/sway/layered-include {patterns} \"{target}\")'\n")):
+            with self.subTest(form):
+                named, started = autostart["session_wiring"](
+                    line.encode(), self.sway_config, (str(target),), system_config=False)
+                self.assertTrue(named)
+                self.assertFalse(started)
+
+    def test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing(self):
+        # The package sway-systemd can be installed or removed after the block was written: that is
+        # the installer's to run again, not a check of the line (rule 2: no probes). Both lines are
+        # fixed, run the same commands whatever the host has, and the system file is named in neither.
+        original = b"set $mod Mod4\n"
+        for name, wiring in (("restart", self.SESSION_WIRING + b"50-systemd-user.conf\n"),
+                             ("try-restart", self.OWN_START)):
+            with self.subTest(name):
+                self.write_sway_config(original + wiring)
+                self.assertEqual(self.autostart("--keep-original-bar").returncode, 0)
+                managed = self.managed_block()
+                self.assertEqual(self.bar_start_variants(managed),
+                                 {key: int(key == name) for key in ("restart", "try-restart")})
+                self.assertNotIn(b"test -e", managed)
+                self.assertNotIn(b"10-systemd-session.conf", managed)
+                start = next(line for line in managed.splitlines() if b"reset-failed swayshell.service" in line)
+                self.log.unlink(missing_ok=True)
+                result = run_in_group(["/bin/sh", "-c", start.removeprefix(b"exec --no-startup-id ").decode()],
+                                      env=self.env, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), [
+                    "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
+                    "--user reset-failed swayshell.service", f"--user {name} swayshell.service"])
+                self.assertEqual(self.autostart("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original + wiring)
+
+    def test_existing_installation_migrates_the_bar_start_and_uninstall_knows_every_variant(self):
+        original = b"set $mod Mod4\n"
+        # Wirings whose choice does not depend on the host: the one that chooses by the file of
+        # sway-systemd is checked with a made-up system in test_bar_start_follows_how_...
+        wirings = {"restart": self.SESSION_WIRING + b"50-systemd-user.conf\n", "try-restart": self.OWN_START}
+        lines = {"restart": self.RESTART_BAR, "try-restart": self.TRY_RESTART_BAR}
+        for first, first_wiring in wirings.items():
+            for second, second_wiring in wirings.items():
+                if first == second:
+                    continue
+                with self.subTest(first=first, second=second):
+                    self.write_sway_config(original + first_wiring)
+                    self.assertEqual(self.autostart("--keep-original-bar").returncode, 0)
+                    self.assertEqual(self.managed_block().count(lines[first]), 1)
+                    # Running the installer again with another wiring replaces the line, never adds one.
+                    self.write_sway_config(self.sway_config.read_bytes().replace(first_wiring, second_wiring, 1))
+                    self.assertEqual(self.autostart("--keep-original-bar").returncode, 0)
+                    managed = self.managed_block()
+                    self.assertEqual(managed.count(lines[second]), 1)
+                    self.assertEqual(managed.count(lines[first]), 0)
+                    self.assertEqual(managed.count(b"reset-failed swayshell.service"), 1)
+                    refreshed = self.sway_config.read_bytes()
+                    self.assertEqual(self.autostart("--keep-original-bar").returncode, 0)
+                    self.assertEqual(self.sway_config.read_bytes(), refreshed)
+                    self.assertEqual(self.autostart("--uninstall").returncode, 0)
+                    self.assertEqual(self.sway_config.read_bytes(), original + second_wiring)
+        # The blocks an earlier build wrote (the line that looked at the file when it ran, or the other
+        # fixed line) are replaced by the line that fits and removed on uninstall, whatever else the
+        # installer would write now.
+        current = self.TRY_RESTART_BAR
+        for name, old in (("file", self.LEGACY_FILE_BAR), ("restart", self.RESTART_BAR)):
+            with self.subTest(previous=name):
+                self.write_sway_config(original + self.OWN_START)
+                self.assertEqual(self.autostart("--keep-original-bar").returncode, 0)
+                self.write_sway_config(self.sway_config.read_bytes().replace(current, old, 1))
+                self.assertEqual(self.managed_block().count(old), 1)
+                self.assertEqual(self.autostart("--keep-original-bar").returncode, 0)
+                managed = self.managed_block()
+                self.assertEqual(managed.count(current), 1)
+                self.assertEqual(managed.count(old), 0)
+                self.assertNotIn(b"test -e", managed)
+                self.assertEqual(self.autostart("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original + self.OWN_START)
+                self.write_sway_config(original + self.OWN_START)
+                self.assertEqual(self.autostart("--keep-original-bar").returncode, 0)
+                self.write_sway_config(self.sway_config.read_bytes().replace(current, old, 1))
+                self.assertEqual(self.autostart("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original + self.OWN_START)
+
     def test_replaces_system_includes_and_restores_personal_config(self):
         original = (b'# user settings\r\ninclude "/etc/sway/config"\r\n'
                     b"include /etc/sway/config.d/\\\r\n*.conf\r\n"
@@ -2556,7 +3240,7 @@ class InstallTests(unittest.TestCase):
                                b"# END swayshell (scripts/install.sh)\n")
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(b"/etc/sway/config", self.sway_config.read_bytes())
+        self.assert_only_systemd_include_names_system_config(self.sway_config.read_bytes())
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertFalse(self.sway_config.exists())
 

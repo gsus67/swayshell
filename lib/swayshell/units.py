@@ -33,6 +33,7 @@ SHIPPED = {
     "swayshell-polkit.service": frozenset({
         "8d6ea15754ef0f6488f18e2bda9d2903334e26842a6c74ec722806da97aafcdd",
         "b0f3f1d310edc4833019558882e442a39c1fc2cfacbf4cbc54f9585b37c46ad8",
+        "dc926176049eb918b765eec437ca5287b6a4b30f72a27a9b51fbe5152d92b07b",
     }),
     MAIN_UNIT: frozenset({
         "ba7eb4aaf3e8745c3b7a5723cbcf1d8523345c72177ea3f4fdb9d20b6dac8376",
@@ -41,6 +42,7 @@ SHIPPED = {
         "9475ea8e72e0e2c9b261a4e5957ab054e1ddbca4d6a5d73c4be953e9b9b82f51",
         "af072f18f61f39a470fb95b50267fefdf13fb560e355f046f56d0432151e99ea",
         "5aba269c2eee749bf0c395189e77a48a9d47482886612eff57b5cdccf83463a2",
+        "759bbd72c490898b8b0a3cf5df8ab9e22d172192642bca6fad8ac8c39a9f53c3",
     }),
     LEGACY_UNIT: frozenset({
         "a66fd35cf038e9ca1baed52e531e0db7e8bf5a773af8b7571dd2cb88ba6f1c12",
