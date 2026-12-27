@@ -1303,7 +1303,7 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIn('"/usr/bin/systemd-run", "--user"', code)
         # The confirmed hash travels to swayshellctl, which compares it before installing; the window
         # installs without authorizing and never replaces a module that exists.
-        self.assertIn('"module", "install", "--yes", "--no-overwrite", "--sha256=" + chosen.sha256', code)
+        self.assertIn('"module", "install", "--yes", "--no-overwrite", "--sha256=" + reviewed', code)
         self.assertIn('run("install", [...args, "--", foundSource])', code)
         # The commit shown in the review travels too: the install clones again and aborts if it differs.
         self.assertIn('args.push("--commit=" + commit)', code)
