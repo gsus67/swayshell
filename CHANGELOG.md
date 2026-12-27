@@ -9,6 +9,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El CSS de GTK 3 ya no provoca «Theme parsing error» (#519).** `scripts/gtk-appearance.py`
+  escribía en `~/.config/gtk-3.0/gtk.css` las propiedades de estilo obsoletas
+  `-GtkWidget-focus-line-width` y `-GtkWidget-focus-padding` (vista de iconos de Thunar) y
+  `-GtkTreeView-vertical-separator` (panel lateral), que GTK 3 rechaza con un aviso al abrir
+  cualquier aplicación. Se sustituyen por CSS válido: `outline-width: 3px` y `outline-offset: 4px`
+  para el foco de `iconview, XfceIconView`, y `padding-top`/`padding-bottom: 3px` en las celdas
+  del panel lateral. Las personas ya instaladas lo reciben al actualizar: swayshell reescribe su
+  bloque `BEGIN/END swayshell` en cada arranque y cambio de tema y deja intacto el resto del
+  archivo. Pruebas: `test_css_has_no_deprecated_gtk_style_properties`,
+  `test_installed_users_get_the_css_without_deprecated_properties_on_update` y
+  `test_gtk_css_providers_parse_the_css_without_warnings`, que carga el CSS de GTK 3 y GTK 4 en
+  `Gtk.CssProvider` y exige cero avisos de análisis (se omite si no hay PyGObject).
+
 - **swayshell ya no descarga iconos de sitios externos por su cuenta (#516).** El menú de inicio y
   la ventana de paquetes podían pedir por red, al abrir sus páginas, el favicon de una aplicación web
   (mensajería, Gaming, IA, herramientas, controladores) sin icono empaquetado válido, y los

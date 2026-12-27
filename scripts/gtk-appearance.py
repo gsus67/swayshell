@@ -40,8 +40,9 @@ window.thunar menubar {
   padding: 0;
   opacity: 0;
 }
-window .sidebar treeview.view {
-  -GtkTreeView-vertical-separator: 6;
+window .sidebar treeview.view.cell {
+  padding-top: 3px;
+  padding-bottom: 3px;
 }
 window .sidebar treeview.view.cell:selected {
   background-color: alpha(@swayshell_accent, 0.18);
@@ -84,8 +85,8 @@ statusbar label {
 }
 iconview, XfceIconView {
   background-color: @swayshell_view_bg;
-  -GtkWidget-focus-line-width: 3;
-  -GtkWidget-focus-padding: 4;
+  outline-width: 3px;
+  outline-offset: 4px;
   font-family: inherit;
 }
 """

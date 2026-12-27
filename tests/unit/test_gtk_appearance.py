@@ -177,7 +177,70 @@ class GtkAppearanceTests(unittest.TestCase):
             self.assertIn(selector, css)
         self.assertRegex(css, r"treeview\.view\.cell:selected \{[^}]*background-clip: padding-box;[^}]*border-radius:")
         self.assertRegex(css, r"statusbar \{[^}]*padding: 2px 8px;[^}]*alpha\(@swayshell_text, 0\.66\);")
-        self.assertIn("-GtkWidget-focus-line-width: 3;", css)
+        self.assertRegex(css, r"iconview, XfceIconView \{[^}]*outline-width: 3px;[^}]*outline-offset: 4px;")
+
+    def test_css_has_no_deprecated_gtk_style_properties(self):
+        # GTK 3 reports every `-Gtk<Widget>-<property>` as "Theme parsing error" (#519).
+        for gtk3 in (True, False):
+            css = self.gtk["render_css"](PALETTE, gtk3=gtk3).decode()
+            self.assertNotRegex(css, r"-Gtk[A-Za-z]*-[a-z-]+\s*:")
+        css = self.gtk["render_css"](PALETTE, gtk3=True).decode()
+        self.assertRegex(css, r"treeview\.view\.cell \{[^}]*padding-top: 3px;[^}]*padding-bottom: 3px;")
+
+    def test_installed_users_get_the_css_without_deprecated_properties_on_update(self):
+        old = (b"/* personal */\n" + self.gtk["BEGIN"] + b"\n@define-color swayshell_base #101010;\n"
+               b"iconview, XfceIconView {\n  -GtkWidget-focus-line-width: 3;\n  -GtkWidget-focus-padding: 4;\n}\n"
+               b"window .sidebar treeview.view {\n  -GtkTreeView-vertical-separator: 6;\n}\n"
+               + self.gtk["END"] + b"\n/* after */\n")
+        directory = self.root / "gtk-3.0"
+        directory.mkdir()
+        (directory / "gtk.css").write_bytes(old)
+        with patch("os.access", return_value=False):
+            self.gtk["configure_gtk"](PALETTE)
+        result = (directory / "gtk.css").read_bytes()
+        self.assertNotIn(b"-Gtk", result)
+        self.assertIn(b"outline-width: 3px;", result)
+        self.assertTrue(result.startswith(b"/* personal */\n"))
+        self.assertTrue(result.endswith(b"/* after */\n"))
+        self.assertEqual(result.count(self.gtk["BEGIN"]), 1)
+        self.assertEqual((directory / "gtk.css.swayshell.bak").read_bytes(), old)
+
+    def test_gtk_css_providers_parse_the_css_without_warnings(self):
+        missing = 77
+        code = (
+            "import sys\n"
+            "try:\n"
+            "    import gi\n"
+            "    gi.require_version('Gtk', sys.argv[1])\n"
+            "    from gi.repository import Gtk, GLib\n"
+            f"except (ImportError, ValueError):\n    sys.exit({missing})\n"
+            "provider = Gtk.CssProvider()\n"
+            "errors = []\n"
+            "provider.connect('parsing-error', lambda _p, section, error: errors.append(error.message))\n"
+            "data = sys.stdin.buffer.read()\n"
+            "try:\n"
+            "    try:\n"
+            "        provider.load_from_data(data)\n"
+            "    except TypeError:\n"
+            "        provider.load_from_data(data.decode())\n"
+            "except GLib.Error as error:\n"
+            "    errors.append(error.message)\n"
+            "print('\\n'.join(errors))\n"
+        )
+        checked = 0
+        for version, gtk3 in (("3.0", True), ("4.0", False)):
+            for opacity in (1.0, 0.8):
+                css = self.gtk["render_css"](PALETTE, gtk3=gtk3, opacity=opacity, sway_opacity=True)
+                result = subprocess.run(  # noqa: S603 - fixed interpreter and code under test
+                    ["/usr/bin/python3", "-c", code, version], input=css, capture_output=True, timeout=30,
+                    check=False)
+                if result.returncode == missing:
+                    break  # PyGObject or this GTK version is not installed
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                checked += 1
+                self.assertEqual(result.stdout.decode().strip(), "", f"GTK {version} opacity {opacity}")
+        if not checked:
+            self.skipTest("PyGObject with GTK 3 or 4 is not available")
 
     def test_color_scheme_follows_base_luminance_and_tolerates_missing_gsettings(self):
         light = {**PALETTE, "base": "#fafafa"}
