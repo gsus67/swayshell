@@ -9,6 +9,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El CSS de GTK 3 ya no provoca «Theme parsing error» (#519).** `scripts/gtk-appearance.py`
+  escribía en `~/.config/gtk-3.0/gtk.css` las propiedades de estilo obsoletas
+  `-GtkWidget-focus-line-width` y `-GtkWidget-focus-padding`, que GTK 3 señala con un aviso
+  «Theme parsing error» al abrir cualquier aplicación. Estaban en la regla
+  `iconview, XfceIconView`, que alcanza a todas las vistas de iconos de GTK 3 de cualquier
+  aplicación, no solo a la de Thunar. Se eliminan sin sustituto (el `outline-width` y
+  `outline-offset` equivalente dibujaba el foco cortado y grueso en GTK 3.24): esas vistas pasan a
+  usar el foco y el espaciado predeterminados del tema (antes línea 3 y margen 4); su fondo y su
+  fuente (`background-color`, `font-family`) se conservan. Las personas ya instaladas lo reciben al
+  actualizar: swayshell reescribe su bloque `BEGIN/END swayshell` en cada arranque y cambio de tema
+  y deja intacto el resto del archivo.
+  La CI instala ahora `gtk3`, `gtk4` y `gobject-introspection` (`.github/workflows/unit.yml`) para
+  que la prueba de análisis cargue ambos CSS; el último aporta las descripciones de tipos `xlib-2.0`
+  y `cairo-1.0`, que GTK necesita para importarse desde Python y que `gtk3` no arrastra.
+  Pruebas: `test_css_has_no_deprecated_gtk_style_properties`,
+  `test_installed_users_get_the_css_without_deprecated_properties_on_update` y
+  `test_gtk_css_providers_parse_the_css_without_warnings`, que carga el CSS de GTK 3 y GTK 4 en
+  `Gtk.CssProvider` y exige cero avisos de análisis. Solo se omite si PyGObject no está
+  instalado; si lo está, faltar GTK 3 o GTK 4 hace fallar la prueba.
+
 - **swayshell ya no descarga iconos de sitios externos por su cuenta (#516).** El menú de inicio y
   la ventana de paquetes podían pedir por red, al abrir sus páginas, el favicon de una aplicación web
   (mensajería, Gaming, IA, herramientas, controladores) sin icono empaquetado válido, y los
