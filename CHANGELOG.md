@@ -47,10 +47,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se reemplazan las unidades instaladas que no editaste; la lista de versiones publicadas
   (`units.SHIPPED`) incluye las nuevas. Pruebas: `test_both_units_start_after_the_desktop_portal`,
   `test_bar_start_follows_how_the_session_target_is_started` (con un directorio de sistema falso, con y
-  sin `sway-systemd`), `test_include_of_the_system_config_loads_the_session_file_only_through_its_config_d_include`
-  (un `/etc/sway/config` falso: usa `try-restart` si incluye `config.d/*` o `10-systemd-session.conf`, y `restart`
-  si no incluye nada de `config.d` o solo `50-systemd-user.conf`),
-  `test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing` (la línea escrita no sondea nada),
+  sin `sway-systemd`),
+  `test_include_of_the_system_config_loads_the_session_file_only_through_its_config_d_include` (un
+  `/etc/sway/config` falso: usa `try-restart` si incluye `config.d/*` o `10-systemd-session.conf`, y
+  `restart` si no incluye nada de `config.d` o solo `50-systemd-user.conf`),
+  `test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing` (la línea escrita no sondea
+  nada),
   `test_existing_installation_migrates_the_bar_start_and_uninstall_knows_every_variant`,
   `test_systemd_session_include_looks_inside_own_includes_and_only_counts_start` (cuenta solo
   `start`, `restart`, `reload-or-restart` y el script de sesión) y el assert cambiado de

@@ -323,8 +323,9 @@ def session_target_start(content, source, session_file=SESSION_TARGET_FILE):
     (of the user, or the one the block adds) loads it and it exists now. The choice is made here, when
     the block is written; the line written probes nothing when it runs.
     """
-    # An include of /etc/sway/config loads the file only if that one includes it, by name or
-    # config.d/*: the expansion follows it and finds that include, so including it alone is no wiring here.
+    # An include of /etc/sway/config loads the file only if that one has an include whose pattern
+    # matches it (by name, config.d/*, ...): the expansion follows it and finds that include, so
+    # including /etc/sway/config alone is no wiring here.
     named, executed = session_wiring(content, source, (SESSION_TARGET_FILE,), system_config=False)
     if executed:
         return AUTOSTART_EXEC
