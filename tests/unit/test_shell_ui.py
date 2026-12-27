@@ -282,7 +282,8 @@ class ShellSourceTests(unittest.TestCase):
         # must stay dim) and never checkable alone (a box or a switch dims when it cannot be used).
         # `usable` is `interactive && enabled` (#502): a disabled button dims like an unavailable one.
         self.assertRegex(own, r"readonly property bool usable:\s*interactive\s*&&\s*enabled\b")
-        self.assertRegex(own, r"opacity:\s*staticDisplay\s*\|\|\s*usable\s*\|\|"
+        # dimmedByParent (#503) is for a parent that already dims its whole content.
+        self.assertRegex(own, r"opacity:\s*dimmedByParent\s*\|\|\s*staticDisplay\s*\|\|\s*usable\s*\|\|"
                               r"\s*\(groupChoice\s*&&\s*checkable\s*&&\s*checked\)"
                               r"\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity")
         for path in sorted((ROOT / "shell").rglob("*.qml")):
@@ -991,6 +992,104 @@ ShellRoot {
             self.assertEqual(opacities, [1, dimmed, 1, 1, dimmed, dimmed, dimmed])
             self.assertEqual(notes, ["", note, "", note, note, note, note])
             self.assertEqual((again_opacity, again_note), (1, ""))
+
+    def test_ipv4_form_buttons_are_dimmed_once(self):
+        # #503: a disabled form dims as a whole and its buttons do not dim again; with the form
+        # enabled, a button that cannot be used dims by itself. Either way the effective opacity is
+        # that of any disabled button and of the rest of the form, and it still reads as unavailable.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text('''
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+ShellRoot {
+    QtObject {
+        id: service
+        property bool available: true
+        property bool busy: false
+        property var pendingIpv4: ({uuid: "pending"})
+        signal ipv4Saved(string uuid)
+        property var ipv4Profiles: ({
+            pending: {method: "auto", address: "", gateway: "", dns: ""},
+            loaded: {method: "auto", address: "", gateway: "", dns: ""}
+        })
+        function ipv4Ready() { return true }
+        function needsIpv4() { return false }
+        function readIpv4() {}
+        function applyIpv4() {}
+    }
+    Item {
+        IconButton { id: alone; label: "Alone"; enabled: false }
+        Ipv4Form { id: empty; network: service; uuid: "" }
+        Ipv4Form { id: pending; network: service; uuid: "pending" }
+        Ipv4Form { id: loading; network: service; uuid: "unread" }
+        Ipv4Form { id: loaded; network: service; uuid: "loaded" }
+    }
+    function effective(item) {
+        let value = 1;
+        for (let node = item; node; node = node.parent)
+            value *= node.opacity;
+        return value;
+    }
+    function describe(form) {
+        const fields = form.children[0];
+        const buttons = [fields.children[1].children[0], fields.children[1].children[1], fields.children[4]];
+        return {
+            form: effective(form), field: effective(fields.children[2].children[1]),
+            buttons: buttons.map(button => effective(button)),
+            notes: buttons.map(button => button.Accessible.description)
+        };
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            for (const form of [empty, pending, loading, loaded])
+                form.draftMethod = "manual";
+            console.log("RESULT " + JSON.stringify([effective(alone), Theme.disabledControlOpacity,
+                I18n.t("ui.control_unavailable"),
+                [describe(empty), describe(pending), describe(loading), describe(loaded)]]));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("WARN", output)
+            payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
+            alone, dimmed, note, forms = json.loads(payload)
+            empty, pending, loading, loaded = forms
+            self.assertLess(dimmed, 1)
+            self.assertEqual(alone, dimmed)
+            # No profile uuid or an apply in progress: the whole form dims once, buttons included.
+            for state in (empty, pending):
+                self.assertEqual(state["form"], dimmed)
+                self.assertEqual(state["field"], dimmed)
+                self.assertEqual(state["buttons"], [dimmed] * 3)
+                self.assertEqual(state["notes"], [note] * 3)
+            # Profile not read yet: the form is full; the unselected method dims by itself, once, and
+            # the selected one stays full like the selected option of any group.
+            self.assertEqual((loading["form"], loading["field"]), (1, 1))
+            self.assertEqual(loading["buttons"][:2], [dimmed, 1])
+            self.assertEqual(loading["notes"][:2], [note] * 2)
+            # Profile read: the methods are usable and the apply button is usable too.
+            self.assertEqual((loaded["form"], loaded["field"], loaded["buttons"]), (1, 1, [1, 1, 1]))
+            self.assertEqual(loaded["notes"], [""] * 3)
 
     def test_power_panel_requires_deliberate_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
