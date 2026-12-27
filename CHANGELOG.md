@@ -2,8 +2,8 @@
 
 Resumen de las etiquetas locales y del código correspondiente: las secciones
 v0.1.8–v0.1.14, v0.1.80 y v0.1.119–v0.1.122. v0.1.80 reúne los cambios posteriores a
-v0.1.14 y v0.1.119 los posteriores a v0.1.80; las etiquetas intermedias entre esas no tienen
-sección propia.
+v0.1.14 y v0.1.119 los posteriores a v0.1.80; v0.1.120, v0.1.121 y v0.1.122 reúnen cada una los
+posteriores a la anterior. Las demás etiquetas no tienen sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
@@ -15,6 +15,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ejecutaba `ruff check --select S .`, así que un error de las reglas de `ruff.toml` (por ejemplo
   el orden de las importaciones, I001) podía llegar a `main`. Ahora ejecuta también
   `ruff check .` con la misma versión fijada (`ruff==0.17.7`); el trabajo conserva su nombre.
+  El error I001 que había llegado así a `main` se corrigió aparte (#511, #512).
   Prueba: `test_ruff_job_runs_security_rules_and_repository_rules`.
 
 - **Los botones del formulario IPv4 se atenúan una sola vez (#503).** Sin perfil (`uuid` vacío) se
@@ -77,6 +78,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `catalog` pasa la validación) y
   `test_a_catalog_written_from_a_theme_name_with_a_line_break_is_usable` (un `config.json` con un
   nombre de tema con salto de línea, que `validate_config` acepta, no invalida el catálogo).
+
+- **Las pruebas de CI se reparten en cuatro shards (#500).** Con tres, el primero tardaba 20-24 min
+  en `main` y rozaba el límite de 30 min del trabajo. `unit.yml` usa ahora cuatro y
+  `tests/ci_shards.py` reparte con los tiempos medidos módulo a módulo.
 
 - **Un `IconButton` con `enabled: false` se ve y se anuncia como no disponible (#502).** El botón
   solo se atenuaba y decía «no disponible» (`Accessible.description`) con `interactive: false`; con
