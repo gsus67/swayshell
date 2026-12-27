@@ -91,6 +91,18 @@ recuperada con `--help` y se intenta reiniciarla. Se informa de la restauración
 la actualización devuelve error. Si la recuperación falla, se indica claramente
 que debe revisarse el checkout y el archivo de estado.
 
+### Sin recarga en caliente de los archivos
+
+Quickshell no vigila los archivos de `shell/`: las tres raíces `ShellRoot` declaran
+`settings.watchFiles: false`. Una actualización cambia los archivos con la barra en marcha y
+termina en `swayshellctl restart`, así que no hay recarga a mitad de la actualización ni el aviso
+«Config reloaded» de Quickshell. Al editar el QML a mano, ejecuta `swayshellctl restart` para
+ver el cambio. Los datos se siguen releyendo al cambiar: `resolved.json` y las copias para
+deshacer `$XDG_STATE_HOME/swayshell/eleven-layout.json` y `crystal-layout.json`; con `swayshell`
+como origen del tema, además `~/.config/swayshell/palette.json` y `theme.json`; y el tema propio
+elegido en `~/.config/swayshell/themes/` solo como respaldo, cuando `resolved.json` no trae tema.
+Un cambio en `config.json` llega al regenerar `resolved.json` con `swayshellctl apply`.
+
 ### Unidades de usuario
 
 `swayshellctl restart`, ejecutado desde el checkout instalado, compara
