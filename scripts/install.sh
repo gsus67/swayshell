@@ -176,7 +176,8 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           config / "mimeapps.list", config / "sway-mimeapps.list",
           config / "swayshell/exe-handler-opt-out"]
 paths.append(Path(os.environ.get("ZDOTDIR") or str(home)) / ".zprofile")
-for path in paths:
+# A path listed twice (ZDOTDIR is HOME) is checked, and told about, once.
+for path in dict.fromkeys(paths):
     try:
         resolved = path.resolve()
     except (OSError, RuntimeError) as error:
@@ -390,10 +391,12 @@ detect_package_manager() {
 }
 
 # confirm_default_yes returns 0 for yes, 1 for an answer that is not yes and 2 when nobody answered
-# (no input at all). Text typed and ended by end of input instead of Enter (n, Ctrl-D, Ctrl-D) is an
-# answer: read fails on it but leaves the text in answer.
+# (no input at all). Only an answer closed with Enter can be yes. Text typed and ended by end of input
+# instead of Enter (n, Ctrl-D, Ctrl-D) is not closed: read fails on it but leaves the text in answer. It
+# declines (1) when it is anything but yes or empty, and yes or only spaces without Enter is not an answer
+# to act on (2), so a package install or the login block never starts from it.
 confirm_default_yes() {
-    local answer=""
+    local answer="" closed=true
     # Enter accepts, so one typed before the question is on screen must not answer it.
     if [[ -t 0 ]]; then
         discard_typed_input
@@ -402,14 +405,18 @@ confirm_default_yes() {
     fi
     message "$@" >&2
     if [[ -t 0 ]]; then
-        IFS= read -r answer || [[ -n $answer ]] || return 2
+        IFS= read -r answer || closed=false
     else
-        { IFS= read -r answer </dev/tty; } 2>/dev/null || [[ -n $answer ]] || return 2
+        { IFS= read -r answer </dev/tty; } 2>/dev/null || closed=false
     fi
+    if ! $closed && [[ -z $answer ]]; then return 2; fi
     answer=${answer#"${answer%%[![:space:]]*}"}
     answer=${answer%"${answer##*[![:space:]]}"}
     case $answer in
-        ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS]) return 0 ;;
+        ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS])
+            if $closed; then return 0; fi
+            return 2
+            ;;
         *) return 1 ;;
     esac
 }
@@ -679,27 +686,55 @@ exists() {
     [[ -e $1 || -L $1 ]]
 }
 
+# normalize_dir prints a directory path the way Path writes it in the autostart script: repeated slashes,
+# "." components and a trailing slash are dropped (the root becomes empty, so "$dir/name" stays right).
+# The profile paths then come out as the script prints them, so a warning can take its copy of the path off.
+normalize_dir() {
+    local path=$1 previous=
+    while [[ $path != "$previous" ]]; do
+        previous=$path
+        path=${path//\/\//\/}
+        path=${path//\/.\//\/}
+        path=${path%/.}
+        path=${path%/}
+        if [[ $path == ./?* ]]; then path=${path#./}; fi
+    done
+    printf '%s\n' "$path"
+}
+
 # login_profile prints the profile that starts Sway on tty1 for the login shell, nothing for a shell
 # without one (fish, tcsh, nu...). The window asks for the option only when this is not empty.
 login_profile() {
-    local login_shell=${SHELL:-bash}
+    local login_shell=${SHELL:-bash} home zdotdir
+    home=$(normalize_dir "$HOME")
+    zdotdir=$(normalize_dir "${ZDOTDIR:-$HOME}")
     case ${login_shell##*/} in
         bash|'')
             local profile
             for profile in .bash_profile .bash_login .profile; do
-                if exists "$HOME/$profile"; then printf '%s\n' "$HOME/$profile"; return; fi
+                if exists "$home/$profile"; then printf '%s\n' "$home/$profile"; return; fi
             done
-            printf '%s\n' "$HOME/.bash_profile"
+            printf '%s\n' "$home/.bash_profile"
             ;;
-        zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zprofile" ;;
-        sh|dash|ksh) printf '%s\n' "$HOME/.profile" ;;
+        zsh) printf '%s\n' "$zdotdir/.zprofile" ;;
+        sh|dash|ksh) printf '%s\n' "$home/.profile" ;;
     esac
 }
 
-# login_profile_candidates prints every profile where an install may have written the Sway block.
+# login_profile_candidates prints every profile where an install may have written the Sway block, each
+# one once: two names for the same file (ZDOTDIR=$HOME/, or a link) would warn and refresh it twice.
 login_profile_candidates() {
-    printf '%s\n' "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zprofile"
-    if [[ -n ${ZDOTDIR:-} && $ZDOTDIR != "$HOME" ]]; then printf '%s\n' "$HOME/.zprofile"; fi
+    local home zdotdir path seen
+    local -a listed_profiles=()
+    home=$(normalize_dir "$HOME")
+    zdotdir=$(normalize_dir "${ZDOTDIR:-$HOME}")
+    for path in "$home/.bash_profile" "$home/.bash_login" "$home/.profile" "$zdotdir/.zprofile" "$home/.zprofile"; do
+        for seen in ${listed_profiles[@]+"${listed_profiles[@]}"}; do
+            if [[ $path == "$seen" || $path -ef $seen ]]; then continue 2; fi
+        done
+        listed_profiles+=("$path")
+        printf '%s\n' "$path"
+    done
 }
 
 # refresh_login_profiles prints the profiles, other than the one given, that already hold the block
@@ -708,7 +743,7 @@ login_profile_candidates() {
 refresh_login_profiles() {
     local path
     while IFS= read -r path; do
-        if [[ $path != "$1" && -f $path ]] &&
+        if [[ $path != "$1" && ! $path -ef $1 && -f $path ]] &&
            grep -qx -e "# BEGIN swayshell (Sway on tty1)"$'\r'"\{0,1\}" "$path" 2>/dev/null; then
             printf '%s\n' "$path"
         fi

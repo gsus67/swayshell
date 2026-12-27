@@ -1,6 +1,7 @@
 """Actualizar el bloque de swayshell en la configuración de Sway."""
 
 import argparse
+import errno
 import os
 import re
 import shlex
@@ -813,6 +814,34 @@ def parse_args():
     return args
 
 
+# The system errors a profile can meet, by number: the text of the system (strerror) is English, so the
+# reason is taken from the catalog.
+SYSTEM_ERRORS = {
+    errno.EACCES: "autostart.error_access",
+    errno.EBUSY: "autostart.error_busy",
+    errno.EDQUOT: "autostart.error_quota",
+    errno.EIO: "autostart.error_io",
+    errno.EISDIR: "autostart.error_is_directory",
+    errno.ELOOP: "autostart.error_loop",
+    errno.ENAMETOOLONG: "autostart.error_name_too_long",
+    errno.ENOENT: "autostart.error_missing",
+    errno.ENOSPC: "autostart.error_no_space",
+    errno.ENOTDIR: "autostart.error_not_directory",
+    errno.EPERM: "autostart.error_permission",
+    errno.EROFS: "autostart.error_read_only",
+}
+
+
+def failure_reason(error):
+    """Why it failed, in the language of the texts: a system error by its number, any other by its message."""
+    if not isinstance(error, OSError) or error.errno is None:
+        return str(error)
+    key = SYSTEM_ERRORS.get(error.errno)
+    if key is not None:
+        return t(key)
+    return t("autostart.error_system", name=errno.errorcode.get(error.errno, error.errno))
+
+
 def main():
     with using_language(configured_language()):
         with argparse_messages():
@@ -864,10 +893,10 @@ def main():
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             # --colors-only and --window-rules may come without a path: then there is no file to name.
             # With --login-profile the installer reads "path: reason" (plain text: it takes the path off
-            # to warn with the reason alone); the reason is the system's own (strerror) when the error
-            # comes from it, else the message.
+            # to warn with the reason alone); the reason comes from the catalog, in the language of the
+            # texts, also when the error is the system's.
             if args.login_profile:
-                print(f"{args.path}: {getattr(error, 'strerror', None) or error}", file=sys.stderr)
+                print(f"{args.path}: {failure_reason(error)}", file=sys.stderr)
             else:
                 print(f"{str(args.path)!r}: {str(error)!r}" if args.path else str(error), file=sys.stderr)
             return 1

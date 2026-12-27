@@ -441,7 +441,9 @@ contraseña al pedir autorización; si la sesión ya tiene otro agente, se deja 
 agente y se usa el ya registrado. La shell informa una vez si no pudo registrar
 el suyo, sin asumir la causa del fallo. Puedes rechazar
 cualquiera y continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El
-fin de entrada o la ausencia de terminal interactiva cancela la propuesta.
+fin de entrada o la ausencia de terminal interactiva cancela la propuesta, también si
+la respuesta se escribió sin Intro y se cerró con el fin de entrada (`s`, Ctrl-D,
+Ctrl-D): una respuesta no cerrada con Intro nunca cuenta como sí.
 El instalador muestra el comando antes de
 ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
@@ -579,7 +581,8 @@ arrancar Sway automáticamente al iniciar sesión en la primera consola
 respuesta se quitan los caracteres de la clase `[:space:]` de la configuración regional
 (con `LC_ALL=C`, solo espacio, tabulador, salto de línea, tabulador vertical, salto de página y
 retorno de carro). Cualquier otra respuesta rechaza, también una escrita sin Intro y cerrada con
-el fin de entrada (`n`, Ctrl-D, Ctrl-D). El fin de entrada sin escribir nada
+el fin de entrada (`n`, Ctrl-D, Ctrl-D). Una respuesta afirmativa o vacía no cerrada con
+Intro (`s`, Ctrl-D, Ctrl-D) no cuenta como sí. El fin de entrada sin escribir nada
 y la ejecución sin terminal no añaden el bloque.
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,

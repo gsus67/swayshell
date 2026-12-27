@@ -37,7 +37,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Ctrl-D). La pregunta acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas); antes
   y después de la respuesta se quitan los caracteres de la clase `[:space:]` de la configuración
   regional (con `LC_ALL=C`, solo espacio, tabulador, salto de línea, tabulador vertical, salto de
-  página y retorno de carro).
+  página y retorno de carro). Una respuesta no cerrada con Intro nunca cuenta como sí, en ninguna
+  pregunta del instalador (también las propuestas de paquetes): si, tras quitar los espacios, es
+  afirmativa o está vacía (`s`, Ctrl-D, Ctrl-D) no es una respuesta y no se instala nada ni se
+  añade el bloque (como el fin de entrada sin escribir nada); cualquier otra rechaza. Los perfiles
+  candidatos (`login_profile_candidates`) se normalizan (barras repetidas o finales en `HOME` o
+  `ZDOTDIR`, componentes `.`) y se quita el que sea el mismo archivo que otro (`ZDOTDIR=$HOME/`), de modo
+  que cada perfil sale una sola vez en los avisos y en `--dry-run`, también si es de solo lectura. La
+  razón de un fallo del perfil sale en el idioma de los textos (`autostart.error_*`), no con el
+  `strerror` del sistema en inglés.
   `--dry-run` hace la misma comprobación que la instalación, sin escribir: anuncia
   (`install.dry_refresh_login`) solo los perfiles cuyo bloque antiguo cambiaría, y no dice nada de
   uno que ya es el actual. Un perfil con el bloque mal formado, de solo lectura o que no se

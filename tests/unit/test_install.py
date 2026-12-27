@@ -37,6 +37,17 @@ def mark_function_source():
     last = lines.index("}\n", first)
     return "".join(lines[first:last + 1])
 
+
+def shell_functions(*names):
+    """The named functions of scripts/install.sh (a `{ }` or `( )` body), to run them on their own."""
+    lines = (ROOT / "scripts/install.sh").read_text(encoding="utf-8").splitlines(keepends=True)
+    parts = []
+    for name in names:
+        first = next(index for index, line in enumerate(lines) if line.startswith(f"{name}() "))
+        closing = "}\n" if lines[first].rstrip().endswith("{") else ")\n"
+        parts.append("".join(lines[first:lines.index(closing, first) + 1]))
+    return "\n".join(parts)
+
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
 BASE_SYSTEM = {
@@ -141,15 +152,19 @@ class InstallTests(unittest.TestCase):
 
     def install_with_login_answer(self, answer, typed_ahead=b"", options=("--yes",)):
         """Run the installer in a terminal and type the answer once the tty1 question is on screen."""
+        return self.run_with_answer([str(ROOT / "scripts/install.sh"), *options], answer, b"(tty1)? [S/n]",
+                                    typed_ahead)
+
+    def run_with_answer(self, command, answer, question, typed_ahead=b""):
+        """Run the command in a terminal and type the answer once the question is on screen."""
         master, terminal = pty.openpty()
-        command = [str(ROOT / "scripts/install.sh"), *options]
         try:
             os.write(master, typed_ahead)
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env) as process:
                     deadline = time.monotonic() + 15
                     while process.poll() is None and time.monotonic() < deadline:
-                        if answer and b"(tty1)? [S/n]" in os.pread(err.fileno(), 1 << 20, 0):
+                        if answer and question in os.pread(err.fileno(), 1 << 20, 0):
                             os.write(master, answer)
                             answer = b""
                         time.sleep(0.02)
@@ -2577,6 +2592,93 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("(tty1)? [S/n]", result.stderr)
         self.assertFalse((self.home / ".bash_profile").exists())
+
+    def test_an_answer_not_closed_with_enter_is_never_yes(self):
+        profile = self.home / ".bash_profile"
+        for answer in (b"n\x04\x04", b"s\x04\x04", b"  \x04\x04", b"x\x04\x04"):
+            with self.subTest(answer=answer):
+                result = self.install_with_login_answer(answer)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(profile.exists())
+
+    def test_a_package_proposal_answered_without_enter_installs_nothing(self):
+        installer = self.home / "package-manager"
+        installer.write_text('#!/bin/sh\nprintf "run\\n" >> "$HOME/package-manager.log"\n', encoding="utf-8")
+        installer.chmod(0o700)
+        script = "\n".join((
+            "set -euo pipefail",
+            shell_functions("confirm_default_yes", "discard_typed_input", "offer_packages"),
+            "message() { printf '%s\\n' \"$1\"; }",
+            'translator=""',
+            "yes=false gui=false dry_run=false",
+            f"manager_command=({shlex.quote(str(installer))} install)",
+            "declare -A packages=([foot]=foot)",
+            "status=0",
+            "offer_packages required foot || status=$?",
+            'printf "status=%s\\n" "$status"',
+        ))
+        for answer, installed in ((b"s\x04\x04", False), (b"  \x04\x04", False), (b"n\x04\x04", False),
+                                  (b"s\n", True)):
+            with self.subTest(answer=answer):
+                (self.home / "package-manager.log").unlink(missing_ok=True)
+                result = self.run_with_answer(["/bin/bash", "-c", script], answer, b"install.required_prompt")
+                self.assertEqual((self.home / "package-manager.log").exists(), installed, result.stderr)
+                self.assertIn("status=0" if installed else "status=1", result.stdout)
+
+    def test_login_profiles_are_listed_once_whatever_the_slashes(self):
+        script = shell_functions("normalize_dir", "login_profile_candidates") + "\nlogin_profile_candidates\n"
+        home = str(self.home)
+        names = (".bash_profile", ".bash_login", ".profile", ".zprofile")
+        for label, variables, expected in (
+            ("slash at the end of HOME", {"HOME": f"{home}/"}, names),
+            ("several slashes at the end of HOME", {"HOME": f"{home}//"}, names),
+            ("ZDOTDIR with a slash, the same as HOME", {"ZDOTDIR": f"{home}/"}, names),
+            ("ZDOTDIR with dot components, the same as HOME", {"ZDOTDIR": f"{home}/./"}, names),
+            ("ZDOTDIR apart, with a slash", {"ZDOTDIR": f"{home}/zsh//"}, (*names, "zsh/.zprofile")),
+        ):
+            with self.subTest(label):
+                environment = {**self.env, **variables}
+                if "ZDOTDIR" not in variables:
+                    environment.pop("ZDOTDIR", None)
+                result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"], env=environment,
+                                      timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                listed = result.stdout.splitlines()
+                self.assertEqual(len(listed), len(set(listed)), listed)
+                self.assertCountEqual(listed, [f"{home}/{name}" for name in expected])
+
+    def test_a_read_only_profile_is_named_once_when_home_and_zdotdir_end_in_a_slash(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes read-only files")
+        profile = self.home / ".zprofile"
+        profile.write_bytes(self.OLD_TTY_LOGIN)
+        profile.chmod(0o400)
+        self.addCleanup(profile.chmod, 0o600)
+        self.env["HOME"] = f"{self.home}/"
+        self.env["ZDOTDIR"] = f"{self.home}/"
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), self.OLD_TTY_LOGIN)
+        self.assertEqual(result.stderr.count(str(profile)), 1, result.stderr)
+        self.assertEqual(len(re.findall("no se actualizó el bloque", result.stderr)), 1, result.stderr)
+        dry = self.install("--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(dry.stderr.count(str(profile)), 1, dry.stderr)
+
+    def test_the_reason_a_login_profile_fails_is_in_the_language_of_the_texts(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any file")
+        profile = self.home / ".profile"
+        profile.write_bytes(b"# mine\n")
+        profile.chmod(0)
+        self.addCleanup(profile.chmod, 0o600)
+        for language, expected in (("es_ES.UTF-8", "permiso denegado"), ("en_US.UTF-8", "permission denied")):
+            with self.subTest(language):
+                self.env["LANG"] = language
+                result = self.run_command(Path(sys.executable), str(ROOT / "scripts/sway-autostart.py"),
+                                          "--login-profile", str(profile))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), f"{profile}: {expected}")
 
     def test_tty_login_accepts_accented_yes(self):
         result = self.install_with_login_answer("  Sí \n".encode())
