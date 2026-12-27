@@ -28,6 +28,8 @@ Rectangle {
     // Whether the button can be used now: `interactive` and not disabled (`enabled: false`, its own or
     // inherited), which dims and is announced the same way as `interactive: false`.
     readonly property bool usable: interactive && enabled
+    // Set only under a parent that dims itself while disabled; see `opacity` below.
+    property bool dimmedByParent: false
     // For actions that move the keyboard elsewhere: a held key must not fire the next one.
     property bool ignoreAutoRepeat: false
     // A label or indicator that is never a control (it has no action at all).
@@ -103,8 +105,10 @@ Rectangle {
     // A control that cannot be used now looks it; a staticDisplay label was never a control, and
     // the option already selected in a group (groupChoice, checkable and checked) stays full: it
     // is not usable only because it is the current one. A checkbox or a switch has no such
-    // exception. An instance that sets its own opacity replaces this one.
-    opacity: staticDisplay || usable || (groupChoice && checkable && checked)
+    // exception. An instance that sets its own opacity replaces this one. dimmedByParent is for a
+    // parent that already dims everything it holds: the button then stays full so it is not dimmed
+    // twice (it still reads as unavailable and does not react).
+    opacity: dimmedByParent || staticDisplay || usable || (groupChoice && checkable && checked)
         ? 1 : Theme.disabledControlOpacity
     Accessible.role: staticDisplay ? Accessible.StaticText : Accessible.Button
     Accessible.name: Theme.plainText(description || label, accessibleNameLimit)
