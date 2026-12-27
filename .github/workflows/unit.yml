@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h). Con 3 shards el primero tardaba
     # 20-24 min en main (#500). Con 4 y los tiempos medidos módulo a módulo, el mayor es test_install solo (715 s en
-    # local, donde CI tardaba hasta un tercio más): 30 min dejan margen sin dejar el job colgado horas.
+    # local; en CI el shard 1 llegó a tardar un 45 % más que en local, run 52066292146): 30 min dejan margen sin dejar el job colgado horas.
     timeout-minutes: 30
     strategy:
       # Si un shard falla, los otros siguen: así se ven todos los fallos de una vez.
