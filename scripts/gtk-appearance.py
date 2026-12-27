@@ -40,9 +40,8 @@ window.thunar menubar {
   padding: 0;
   opacity: 0;
 }
-window .sidebar treeview.view.cell {
-  padding-top: 3px;
-  padding-bottom: 3px;
+window .sidebar treeview.view {
+  -GtkTreeView-vertical-separator: 6;
 }
 window .sidebar treeview.view.cell:selected {
   background-color: alpha(@swayshell_accent, 0.18);
