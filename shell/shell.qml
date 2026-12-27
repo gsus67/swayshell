@@ -12,6 +12,10 @@ import "core/Resolved.js" as Resolved
 ShellRoot {
     id: root
 
+    // The files only change through an update, which ends in `swayshellctl restart`: no hot reload of the
+    // QML (and no Quickshell "Config reloaded" popup) over a half-updated tree.
+    settings.watchFiles: false
+
     property var runtime: ({
         lang: "es",
         bar: {position: "top", height: 26, margin: 4, look: "swayshell", style: "plano", dragReorder: true},

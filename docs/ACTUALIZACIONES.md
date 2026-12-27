@@ -91,6 +91,14 @@ recuperada con `--help` y se intenta reiniciarla. Se informa de la restauración
 la actualización devuelve error. Si la recuperación falla, se indica claramente
 que debe revisarse el checkout y el archivo de estado.
 
+### Sin recarga en caliente de los archivos
+
+Quickshell no vigila los archivos de `shell/`: las tres raíces `ShellRoot` declaran
+`settings.watchFiles: false`. Una actualización cambia los archivos con la barra en marcha y
+termina en `swayshellctl restart`, así que no hay recarga a mitad de la actualización ni el aviso
+«Config reloaded» de Quickshell. Al editar el QML a mano, ejecuta `swayshellctl restart` para
+ver el cambio. Los datos (`config.json`, `resolved.json`) se siguen releyendo al cambiar.
+
 ### Unidades de usuario
 
 `swayshellctl restart`, ejecutado desde el checkout instalado, compara

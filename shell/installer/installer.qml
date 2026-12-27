@@ -8,6 +8,9 @@ import Quickshell.Io
 ShellRoot {
     id: root
 
+    // A short-lived window: nothing reloads it while the installer is still writing the tree.
+    settings.watchFiles: false
+
     readonly property string directory: String(Quickshell.env("SWAYSHELL_INSTALLER_DIR") || "")
     // Demonstration and tests: answer by itself and close when done.
     readonly property bool automatic: !!Quickshell.env("SWAYSHELL_INSTALLER_AUTO")
