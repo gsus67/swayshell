@@ -76,8 +76,10 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
 - **Lista cerrada de dispositivos.** El paso solo se ofrece, y el ayudante de root solo lo
   ejecuta, para estos dispositivos (subsistema, `idVendor:idProduct`) y para ningún otro,
   los declare o no el controlador:
-  `usb 0416:5302` (pantalla Thermalright Trofeo), `hidraw 1b1c:2b0d` (Corsair) y
-  `hidraw 5131:2007` (pantalla CyberPowerPC). La lista está fijada en el propio ayudante
+  `usb 0416:5302` (pantalla Thermalright Trofeo) y `hidraw 5131:2007` (pantalla
+  CyberPowerPC). Un teclado no está en la lista ni recibe permiso, tampoco solo en algunas de
+  sus interfaces: su nodo hidraw dejaría a cualquier proceso del usuario leer las teclas en
+  crudo, también la contraseña de administrador. La lista está fijada en el propio ayudante
   (`scripts/udev_uaccess_helper.py`) y se repite en el cliente
   (`lib/swayshell/udev_uaccess.py`); una prueba comprueba que son idénticas. **Añadir un
   dispositivo exige cambiar swayshell (las dos listas) y volver a instalar el ayudante**
@@ -92,11 +94,29 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   `OWNER` o `GROUP`, un `MODE` más permisivo que 0660, otro atributo, o una línea que no
   reconoce. Nunca se copia la regla del fabricante.
 - Muestra la regla que **genera ella misma** con una plantilla fija y su SHA-256, y pide
-  confirmación. Para `usb` es solo el dispositivo, nunca lo que cuelga de él (discos,
-  entrada, sonido):
-  `SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="…", ATTR{idProduct}=="…", ATTR{bDeviceClass}!="e0|09|08", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"`;
-  para hidraw y tty, `SUBSYSTEM=="hidraw"` o `"tty"` con
-  `IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="…", ENV{ID_MODEL_ID}=="…", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"`: `usb_id` da los
+  confirmación. Estas son las tres reglas tal como se escriben, con `VVVV` y `PPPP` en lugar
+  del `idVendor` y el `idProduct`. Para `usb` es solo el dispositivo, nunca lo que cuelga de
+  él (discos, entrada, sonido):
+  ```
+  SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="VVVV", ATTR{idProduct}=="PPPP", ATTR{bDeviceClass}!="e0|09|08", IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="VVVV:PPPP"
+  SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="VVVV", ATTR{idProduct}=="PPPP", ATTR{bDeviceClass}!="e0|09|08", ENV{.SWAYSHELL_USB_ID}=="VVVV:PPPP", ENV{ID_USB_INTERFACES}=="*:??????:", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"
+  ```
+  Para hidraw:
+  ```
+  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="VVVV:PPPP"
+  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", ENV{.SWAYSHELL_USB_ID}=="VVVV:PPPP", ENV{ID_VENDOR_ID}=="VVVV", ENV{ID_MODEL_ID}=="PPPP", ENV{ID_USB_INTERFACES}=="*:??????:", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"
+  ```
+  Para tty:
+  ```
+  SUBSYSTEM=="tty", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="VVVV:PPPP"
+  SUBSYSTEM=="tty", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", ENV{.SWAYSHELL_USB_ID}=="VVVV:PPPP", ENV{ID_VENDOR_ID}=="VVVV", ENV{ID_MODEL_ID}=="PPPP", ENV{ID_USB_INTERFACES}=="*:??????:", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"
+  ```
+  Son dos líneas porque udev no evalúa una línea en el orden en que está escrita: todas sus
+  comparaciones `ENV` se evalúan antes que sus `ATTR`, `ATTRS` e `IMPORT`, así que en una sola
+  línea compararían lo que dejó una regla anterior. La primera línea importa con `usb_id` y,
+  solo si toda ella coincide, pone la propiedad privada `.SWAYSHELL_USB_ID` (no se guarda); la
+  segunda la exige (si la importación no salió bien no da acceso), repite la restricción al
+  dispositivo y compara lo importado. `usb_id` da los
   identificadores del dispositivo USB más cercano al nodo, así que la regla no alcanza a los
   nodos de **otro** dispositivo que cuelgue de uno con esos identificadores (con `ATTRS`, que
   recorre todos los ancestros, un concentrador con esos ids daría `uaccess` a todo lo de
@@ -188,7 +208,8 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   recibe el acceso. En las reglas `hidraw` y `tty`, `ATTRS{idVendor}` y `ATTRS{idProduct}`
   son solo un filtro barato antes de `usb_id` (dejan pasar todo nodo con esos ids en algún
   antecesor, un superconjunto de lo que `usb_id` acepta); lo que decide es
-  `ENV{ID_VENDOR_ID}` e `ENV{ID_MODEL_ID}` después de la importación. Los ids **no
+  `ENV{ID_VENDOR_ID}` e `ENV{ID_MODEL_ID}` en la segunda línea de la regla, después de que la
+  primera haya importado. Los ids **no
   autentican nada** y no son únicos: `5131:2007` (la pantalla de la lista) es también el id
   que `usb.ids` registra para un lector de tarjetas magnéticas que se comporta como un
   teclado; **si** ese lector declara el protocolo de arranque de teclado (clase 03,

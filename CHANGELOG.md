@@ -133,8 +133,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   dispositivo»: la interfaz solo analiza (nunca ejecuta) esos archivos, rechaza `RUN`, `PROGRAM`,
   `IMPORT`, `ENV`, `GOTO`, `OWNER`, `GROUP` y un `MODE` por encima de 0660, y muestra la regla que
   genera ella misma con su SHA-256. **El paso solo existe para una lista cerrada de dispositivos**
-  (`ALLOWED_DEVICES`: `usb 0416:5302`, pantalla Thermalright Trofeo; `hidraw 1b1c:2b0d`, Corsair;
-  `hidraw 5131:2007`, pantalla CyberPowerPC), fijada en el propio ayudante de root
+  (`ALLOWED_DEVICES`: `usb 0416:5302`, pantalla Thermalright Trofeo, y `hidraw 5131:2007`,
+  pantalla CyberPowerPC; ningún teclado entra, ni solo en algunas de sus interfaces, porque su
+  nodo hidraw dejaría leer las teclas en crudo), fijada en el propio ayudante de root
   (`scripts/udev_uaccess_helper.py`) y repetida en el cliente (`lib/swayshell/udev_uaccess.py`; una
   prueba comprueba que son idénticas). Para instalar, el ayudante la comprueba como root antes de leer sysfs
   o escribir nada y termina con el estado propio 9 si el dispositivo no está; el cliente rechaza igual
@@ -148,7 +149,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{…}`), nunca lo que cuelga de él; las de hidraw y tty
   toman los ids de `IMPORT{builtin}="usb_id"` (el dispositivo USB más cercano al nodo) y no de `ATTRS`, que
   alcanzaría a lo que cuelga de un concentrador con esos ids, y una petición de hidraw o tty nunca genera la
-  regla usbfs. La interfaz lee de
+  regla usbfs. Cada regla son dos líneas, porque udev evalúa las comparaciones `ENV` de una línea antes que
+  su `IMPORT`: la primera importa y solo entonces marca el evento, y la segunda exige la marca y compara (si
+  la importación falla no da acceso). La ventana distingue una regla con su nombre y otro texto y ofrece
+  quitarla, y si falta el ayudante dice cómo instalarlo en vez de «Se canceló la autorización». La interfaz lee de
   sysfs, como usuario, la identidad del dispositivo conectado, la muestra y rechaza, sin forma de saltarlo,
   el almacenamiento masivo (clase 08), los concentradores (clase 09) y cualquier interfaz de teclado HID
   (clase 03, protocolo 01) y los controladores inalámbricos (clase e0, un adaptador Bluetooth), también en un
@@ -160,8 +164,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   anidado (`0003:…/0003:…`), y esos nodos también se rechazan (las pruebas usan esa topología real, en el
   ayudante y en el cliente; `plan()` se prueba con la lista real); el ayudante lo repite como root (estados 3, 5, 6, 7 y 8;
   la clase `e0` se sigue rechazando de forma explícita, con el estado 7, también para un dispositivo de la lista).
-  Riesgos que quedan, documentados en `docs/MODULOS-EXTERNOS.md`: la regla es solo por
-  `idVendor:idProduct` (un dispositivo falsificado conectado después recibe el acceso, y un puente sin
+  Riesgos que quedan, documentados en `docs/MODULOS-EXTERNOS.md`: la regla depende del fabricante, del
+  producto, de las clases de las interfaces y, en `usb`, de `bDeviceClass`, y nada de eso autentica el
+  dispositivo (uno falsificado conectado después recibe el acceso, y un puente sin
   hijos HID al comprobar puede ganarlos después), usbfs permite cambiar
   la configuración del dispositivo y el ACL persiste hasta desconectarlo. Al confirmar, `swayshellctl module udev-apply` lanza
   `pkexec /usr/libexec/swayshell/udev-uaccess` en una unidad `systemd-run --user`; el ayudante de root

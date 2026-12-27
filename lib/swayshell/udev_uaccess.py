@@ -18,7 +18,9 @@ node decides with the identifiers that the `usb_id` builtin reads from the neare
 not with those of every parent (as `ATTRS`, which climbs through every parent, would), so it never reaches
 the nodes of another USB device that hangs below a device with those identifiers (`ATTRS{idVendor}` and
 `ATTRS{idProduct}` only come first as a cheap filter, so that the builtin runs for the nodes that have those
-identifiers above them and not for every node of the system). `usb_id` does not stop at another bus, though: a
+identifiers above them and not for every node of the system). Each rule is two lines, because udev evaluates
+the `ENV` matches of a line before its `IMPORT`: one imports, the next one compares (see `rule_text`).
+`usb_id` does not stop at another bus, though: a
 Bluetooth or I2C node below a USB adapter or bridge gets the identifiers of the adapter or bridge. A request
 for hidraw or tty never produces the usbfs rule, even when the vendor's rule also says `SUBSYSTEMS=="usb"`.
 
@@ -95,6 +97,8 @@ from swayshell.manifest import plain_text
 SCRIPT_NAME = "instalar-permisos.sh"
 RULES_SUFFIX = ".rules"
 HELPER = "/usr/libexec/swayshell/udev-uaccess"
+# What `installed_rule` answers for a file with the name of the rule and another text.
+OTHER_TEXT = "other"
 PKEXEC = "/usr/bin/pkexec"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 RULES_DIRECTORY = "/etc/udev/rules.d"
@@ -148,9 +152,10 @@ HELPER_INCOMPLETE = 10
 # root (scripts/udev_uaccess_helper.py; a test compares them).
 ALLOWED_DEVICES = frozenset({
     ("usb", "0416", "5302"),     # Thermalright Trofeo display
-    ("hidraw", "1b1c", "2b0d"),  # Corsair
     ("hidraw", "5131", "2007"),  # CyberPowerPC display
 })
+# No keyboard goes on the list, not even to open only some of its interfaces: its hidraw node would let any
+# process of the user read the keys as they are typed, the administrator password too.
 
 FORBIDDEN_KEYS = frozenset({"RUN", "PROGRAM", "IMPORT", "ENV", "GOTO", "OWNER", "GROUP"})
 # Keys that only narrow what the vendor's rule matches: the generated rule is the device's, so they are not carried over.
@@ -168,7 +173,7 @@ class Rejected(Exception):
 
 
 def rule_text(subsystem, vendor, product):
-    """The only rule that is ever written (the same template as scripts/udev_uaccess_helper.py).
+    """The only rule that is ever written, two lines (the same template as scripts/udev_uaccess_helper.py).
 
     For `usb` it is the device itself: with `SUBSYSTEMS=="usb"` and `ATTRS` it would also tag every node that
     hangs from the device (disks, input, sound), which the vendor's rule did not. For `hidraw` and `tty` the
@@ -177,24 +182,35 @@ def rule_text(subsystem, vendor, product):
     it would tag every node below the hub. Before the builtin, though, `ATTRS{idVendor}` and
     `ATTRS{idProduct}` are only a cheap filter: they let through every node with those identifiers somewhere
     above it (the nearest USB device or one farther up), which is a superset of what `usb_id` accepts, so the
-    builtin runs only for those nodes and the exact comparison after it is what decides; the filter never
-    tags anything by itself.
+    builtin runs only for those nodes and the exact comparison in the second line is what decides; the filter
+    never tags anything by itself.
     Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
     `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
     identifiers and is connected later is not tagged. Before that comparison the list has to be whole
     (`COMPLETE_INTERFACES`: at least one interface and a final `:`), so an empty, missing or cut list (a
-    corrupt descriptor) fails closed instead of passing the refusal. In every rule the cheap comparisons
-    (`ATTR` for `usb`, `ATTRS` for the others) go before `usb_id`.
+    corrupt descriptor) fails closed instead of passing the refusal.
+
+    The rule has two lines because udev does not evaluate a line in the order it is written: every `ENV` match
+    of a line is evaluated before its `ATTR`, `ATTRS` and `IMPORT`, so in one line the comparisons would see
+    what an earlier rule left, not what `usb_id` reads. The first line has the cheap comparisons (`ATTR` for
+    `usb`, `ATTRS` for the others) and the import, and only when all of it matches does it set the private
+    property `.SWAYSHELL_USB_ID` (a name with a dot is not stored). The second line requires that property, so
+    it fails closed when the import did not succeed, repeats the restriction to the device and compares what
+    was imported.
     """
-    interfaces = ('ENV{ID_USB_INTERFACES}=="' + COMPLETE_INTERFACES + '", ENV{ID_USB_INTERFACES}!="'
-                  + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
+    device = vendor + ":" + product
     if subsystem == "usb":
-        return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
-                + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
-                + '", IMPORT{builtin}="usb_id", ' + interfaces)
-    return ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="' + product
-            + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product
-            + '", ' + interfaces)
+        matches = ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
+                   + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES + '", ')
+        identity = ""
+    else:
+        matches = ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="'
+                   + product + '", ')
+        identity = 'ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product + '", '
+    return (matches + 'IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="' + device + '"\n'
+            + matches + 'ENV{.SWAYSHELL_USB_ID}=="' + device + '", ' + identity
+            + 'ENV{ID_USB_INTERFACES}=="' + COMPLETE_INTERFACES + '", ENV{ID_USB_INTERFACES}!="'
+            + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
 
 
 def rule_name(subsystem, vendor, product):
@@ -353,8 +369,9 @@ def read_once(directory_fd, name):
 
 
 def installed_rule(subsystem, vendor, product, directory=RULES_DIRECTORY):
-    """Whether the generated rule is in place: True (a regular file with exactly that text), False (no file,
-    or another text) or None when that cannot be known (it cannot be read, or it is not a regular file)."""
+    """Whether the generated rule is in place: True (a regular file with exactly that text), False (no file),
+    `OTHER_TEXT` (a regular file of that name with another text: an older rule or a change made by hand, which
+    can be removed) or None when that cannot be known (it cannot be read, or it is not a regular file)."""
     path = os.path.join(directory, rule_name(subsystem, vendor, product))
     expected = rule_text(subsystem, vendor, product).encode("ascii")
     try:
@@ -371,7 +388,22 @@ def installed_rule(subsystem, vendor, product, directory=RULES_DIRECTORY):
         return None
     finally:
         os.close(descriptor)
-    return data == expected
+    return True if data == expected else OTHER_TEXT
+
+
+def helper_missing():
+    """True only when the privileged helper is certainly not there (it is installed by hand, once).
+
+    `pkexec` answers 127 both when it cannot run the program and when the person was not authorized, so a
+    missing helper is told apart before starting anything. Any other error leaves the answer to `pkexec`.
+    """
+    try:
+        os.stat(HELPER)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def sysfs_value(directory, name):
@@ -465,8 +497,9 @@ def refusal_key(device, subsystem):
 
     Mass storage (and a class that cannot be read), a hub, a HID keyboard and a wireless controller are
     refused for every subsystem, and a HID node that is not a plain USB one also for hidraw, with no way round
-    it: usbfs would give a process of the user the disk, the bus below the hub, the keys that are typed or the
-    radio, and the identifiers of an adapter or bridge would also reach the Bluetooth or I2C nodes below it.
+    it: usbfs would give a process of the user the disk, the power and reset of the ports of the hub, the keys
+    that are typed or the radio, and the identifiers of an adapter or bridge would also reach the Bluetooth or
+    I2C nodes below it.
     """
     if device["storage"]:
         return "udev.storage"
@@ -541,6 +574,7 @@ def plan(module_directory, *, rules_directory=RULES_DIRECTORY, sysfs=SYSFS_USB):
 
     {"available": bool, "rejected": [text], "devices": [{subsystem, vendor, product, name, rule,
     sha256, installed, connected, identity, blocked}], "script": {name, sha256}, "rules": [{name, sha256}]}.
+    `installed` is what `installed_rule` answers: true, false, "other" or null.
     `connected` and `identity` come from sysfs; `blocked` is "" or the reason the device is refused
     (not on `ALLOWED_DEVICES`, whether it is connected or not, or else mass storage, a hub, a HID keyboard, a
     wireless controller or, for hidraw, a HID node that is not a plain USB one). It only limits installing:
@@ -647,6 +681,9 @@ def prepare(remove, subsystem, vendor, product, sha256="", *, sysfs=SYSFS_USB):
     if not remove and (not DIGEST.fullmatch(sha256) or sha256 != rule_digest(subsystem, vendor, product)):
         # What was reviewed is not what would be written: nothing is started.
         return "udev.changed"
+    if helper_missing():
+        # For installing and for removing: without the helper `pkexec` would answer as a cancelled dialog.
+        return "udev.helper_missing"
     if not remove:
         # The same check that the helper repeats as root: the person is not asked for a rule that it would refuse.
         connected = connected_devices(vendor, product, sysfs)

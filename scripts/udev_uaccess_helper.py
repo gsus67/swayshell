@@ -24,7 +24,9 @@ device even when another bus lies in between (a Bluetooth or I2C node below a US
 identifiers of that adapter or bridge), not with `ATTRS`, which climbs through every parent and would reach
 what hangs below a hub with those identifiers. `ATTRS{idVendor}` and `ATTRS{idProduct}` only come first as a
 cheap filter, so that the builtin runs for the nodes that have those identifiers above them and not for every
-node of the system; the comparison with what `usb_id` exports is what decides.
+node of the system; the comparison with what `usb_id` exports is what decides. Each rule is two lines, because
+udev evaluates the `ENV` matches of a line before its `IMPORT`: one imports, the next one compares (see
+`rule_text`).
 
 The client is not trusted, so, before writing anything and once the arguments are validated, the list is
 checked here as root to install (status 9; a removal is not checked against the list). Then it reads sysfs
@@ -125,9 +127,10 @@ SUBSYSTEMS = ("usb", "hidraw", "tty")
 # the rules of a driver are not trusted. lib/swayshell/udev_uaccess.py keeps the same list (a test compares them).
 ALLOWED_DEVICES = frozenset({
     ("usb", "0416", "5302"),     # Thermalright Trofeo display
-    ("hidraw", "1b1c", "2b0d"),  # Corsair
     ("hidraw", "5131", "2007"),  # CyberPowerPC display
 })
+# No keyboard goes on the list, not even to open only some of its interfaces: its hidraw node would let any
+# process of the user read the keys as they are typed, the administrator password too.
 # What every event of the rule refuses, the same classes as the check at install time. `usb_id` writes
 # `ID_USB_INTERFACES` as `:CCSSPP:CCSSPP:` (class, subclass, protocol of each interface, lowercase): a HID
 # keyboard (class 03, protocol 01), a wireless controller (e0), mass storage (08) and a hub (09). For `usb`
@@ -166,31 +169,42 @@ class Incomplete(Exception):
 
 
 def rule_text(subsystem, vendor, product):
-    """The only rule this program writes (the device itself for `usb`, never what hangs from it).
+    """The only rule this program writes, two lines (the device itself for `usb`, never what hangs from it).
 
     For `hidraw` and `tty` the identity that decides comes from `usb_id`, which reads the USB device nearest to
     the node (`ENV{ID_VENDOR_ID}` and `ENV{ID_MODEL_ID}`): `ATTRS` matches any parent, so with the identifiers
     of a hub it would tag every node below the hub. Before the builtin, though, `ATTRS{idVendor}` and
     `ATTRS{idProduct}` are only a cheap filter: they let through every node with those identifiers somewhere
     above it (the nearest USB device or one farther up), which is a superset of what `usb_id` accepts, so the
-    builtin runs only for those nodes and the exact comparison after it is what decides; the filter never
-    tags anything by itself.
+    builtin runs only for those nodes and the exact comparison in the second line is what decides; the filter
+    never tags anything by itself.
     Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
     `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
     identifiers and is connected later is not tagged. Before that comparison the list has to be whole
     (`COMPLETE_INTERFACES`: at least one interface and a final `:`), so an empty, missing or cut list (a
-    corrupt descriptor) fails closed instead of passing the refusal. In every rule the cheap comparisons
-    (`ATTR` for `usb`, `ATTRS` for the others) go before `usb_id`.
+    corrupt descriptor) fails closed instead of passing the refusal.
+
+    The rule has two lines because udev does not evaluate a line in the order it is written: every `ENV` match
+    of a line is evaluated before its `ATTR`, `ATTRS` and `IMPORT`, so in one line the comparisons would see
+    what an earlier rule left, not what `usb_id` reads. The first line has the cheap comparisons (`ATTR` for
+    `usb`, `ATTRS` for the others) and the import, and only when all of it matches does it set the private
+    property `.SWAYSHELL_USB_ID` (a name with a dot is not stored). The second line requires that property, so
+    it fails closed when the import did not succeed, repeats the restriction to the device and compares what
+    was imported.
     """
-    interfaces = ('ENV{ID_USB_INTERFACES}=="' + COMPLETE_INTERFACES + '", ENV{ID_USB_INTERFACES}!="'
-                  + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
+    device = vendor + ":" + product
     if subsystem == "usb":
-        return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
-                + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
-                + '", IMPORT{builtin}="usb_id", ' + interfaces)
-    return ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="' + product
-            + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product
-            + '", ' + interfaces)
+        matches = ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
+                   + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES + '", ')
+        identity = ""
+    else:
+        matches = ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="'
+                   + product + '", ')
+        identity = 'ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product + '", '
+    return (matches + 'IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="' + device + '"\n'
+            + matches + 'ENV{.SWAYSHELL_USB_ID}=="' + device + '", ' + identity
+            + 'ENV{ID_USB_INTERFACES}=="' + COMPLETE_INTERFACES + '", ENV{ID_USB_INTERFACES}!="'
+            + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
 
 
 def rule_name(subsystem, vendor, product):

@@ -14,10 +14,11 @@ import "ThemedTerminal.js" as ThemedTerminal
 // driver: it never runs the vendor's script, it only reads it, and `swayshellctl module udev-apply` asks
 // pkexec for a helper that writes a udev uaccess rule generated from a fixed template, after the user has
 // seen that rule, the identity of the connected device (read from sysfs) and its SHA-256 and confirmed (the
-// helper's real limit is its fixed template and its strict arguments, not the hash). The source is only read (never
-// executed) until the user confirms the SHA-256 shown: the confirmation is passed back to swayshellctl, which
-// aborts if the content is no longer exactly that one. Nothing is read when the shell starts; the window looks
-// at the installed modules only when it is opened, and at a source only when the user asks.
+// helper's real limit is its closed list of devices, its fixed template and its strict arguments, not the
+// hash). The source is only read (never executed) until the user confirms the SHA-256 shown: the confirmation
+// is passed back to swayshellctl, which aborts if the content is no longer exactly that one. Nothing is read
+// when the shell starts; the window looks at the installed modules only when it is opened, and at a source
+// only when the user asks.
 //
 // Installing never authorizes the code to run. Authorizing needs a person: the window opens a terminal that
 // runs `swayshellctl module trust ID --sha256=HASH`, where the ID has to be typed (the hash only makes it
@@ -780,7 +781,10 @@ FloatingWindow {
 
                             Field {
                                 label: I18n.t("modules_manager.permission_rule")
-                                value: window.plain(deviceBlock.modelData.rule, 400)
+                                // `plain` strips line breaks: each line of the rule is made plain on its own, so
+                                // that what is reviewed is the whole text, line by line.
+                                value: String(deviceBlock.modelData.rule ?? "").trim().split("\n")
+                                    .map(line => window.plain(line, 400)).join("\n")
                             }
 
                             Field {
@@ -790,12 +794,15 @@ FloatingWindow {
 
                             Field {
                                 label: I18n.t("modules_manager.permission_state")
-                                // `installed` is null when the rule could not be read: it is never shown as absent.
+                                // `installed` is null when the rule could not be read and "other" when the file has
+                                // another text: neither is shown as absent, and both offer to remove it.
                                 value: I18n.t(deviceBlock.modelData.installed === true
                                     ? "modules_manager.permission_in_place"
                                     : deviceBlock.modelData.installed === false
                                         ? "modules_manager.permission_not_in_place"
-                                        : "modules_manager.permission_state_unknown")
+                                        : deviceBlock.modelData.installed === "other"
+                                            ? "modules_manager.permission_other_text"
+                                            : "modules_manager.permission_state_unknown")
                             }
 
                             IconButton {

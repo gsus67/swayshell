@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -48,8 +49,8 @@ GLOBALS = CLI["main"].__globals__
 SUBSYSTEMS_UNDER_TEST = ("usb", "hidraw", "tty")
 REAL_ALLOWED = udev_uaccess.ALLOWED_DEVICES
 REAL_HELPER_ALLOWED = helper.ALLOWED_DEVICES
-THE_DEVICES_OF_THE_LIST = frozenset({("usb", "0416", "5302"), ("hidraw", "1b1c", "2b0d"),
-                                     ("hidraw", "5131", "2007")})
+REAL_HELPER_MISSING = udev_uaccess.helper_missing
+THE_DEVICES_OF_THE_LIST = frozenset({("usb", "0416", "5302"), ("hidraw", "5131", "2007")})
 LISTED_RULE = 'SUBSYSTEMS=="usb", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="5302", MODE="0660", TAG+="uaccess"\n'
 
 
@@ -72,6 +73,10 @@ def setUpModule():
         patcher = patch.object(module, "ALLOWED_DEVICES", EveryDevice())
         patcher.start()
         _PATCHES.append(patcher)
+    # The machine that runs the tests has no helper installed; its absence has its own test.
+    patcher = patch.object(udev_uaccess, "helper_missing", return_value=False)
+    patcher.start()
+    _PATCHES.append(patcher)
 
 
 def tearDownModule():
@@ -171,40 +176,63 @@ class RuleTemplateTests(unittest.TestCase):
         self.assertEqual(udev_uaccess.SUBSYSTEMS, helper.SUBSYSTEMS)
 
     def test_the_rule_is_the_fixed_template_with_only_the_two_identifiers(self):
+        refusal = ('ENV{ID_USB_INTERFACES}=="*:??????:", '
+                   'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"\n')
+        usb = ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", '
+               'ATTR{idProduct}=="5722", ATTR{bDeviceClass}!="e0|09|08", ')
+        imports = 'IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="1a86:5722"\n'
+        marked = 'ENV{.SWAYSHELL_USB_ID}=="1a86:5722", '
+        identity = 'ENV{ID_VENDOR_ID}=="1a86", ENV{ID_MODEL_ID}=="5722", '
         for module in (helper, udev_uaccess):
-            self.assertEqual(module.rule_text("usb", "1a86", "5722"),
-                             'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", '
-                             'ATTR{idProduct}=="5722", ATTR{bDeviceClass}!="e0|09|08", '
-                             'IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}=="*:??????:", '
-                             'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
-                             'TAG+="uaccess"\n')
-            self.assertEqual(module.rule_text("hidraw", "1a86", "5722"),
-                             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", '
-                             'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
-                             'ENV{ID_MODEL_ID}=="5722", ENV{ID_USB_INTERFACES}=="*:??????:", '
-                             'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
-                             'TAG+="uaccess"\n')
-            self.assertEqual(module.rule_text("tty", "1a86", "5722"),
-                             'SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", '
-                             'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
-                             'ENV{ID_MODEL_ID}=="5722", ENV{ID_USB_INTERFACES}=="*:??????:", '
-                             'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
-                             'TAG+="uaccess"\n')
+            self.assertEqual(module.rule_text("usb", "1a86", "5722"), usb + imports + usb + marked + refusal)
+            for subsystem in ("hidraw", "tty"):
+                node = 'SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", '
+                self.assertEqual(module.rule_text(subsystem, "1a86", "5722"),
+                                 node + imports + node + marked + identity + refusal)
         self.assertEqual(helper.rule_name("usb", "1a86", "5722"), "70-swayshell-1a86-5722.rules")
         self.assertEqual(helper.rule_name("tty", "1a86", "5722"), "70-swayshell-tty-1a86-5722.rules")
         for subsystem in SUBSYSTEMS_UNDER_TEST:
             text = helper.rule_text(subsystem, "1a86", "5722")
             for key in ("RUN", "PROGRAM", "GOTO", "OWNER", "GROUP", "MODE"):
                 self.assertNotRegex(text, rf"\b{key}\b")
-            # The only IMPORT is the builtin `usb_id` (in the three rules); no ENV is ever assigned.
+            # The only IMPORT is the builtin `usb_id` (in the three rules); the only ENV ever assigned is the
+            # private mark of the import.
             self.assertEqual(re.findall(r"IMPORT\{[^}]*\}=\S*", text), ['IMPORT{builtin}="usb_id",'])
-            complete = 'ENV{ID_USB_INTERFACES}=="*:??????:",'
-            interfaces = 'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*",'
-            self.assertEqual(re.findall(r"ENV\{[^}]*\}\S*", text),
-                             ['ENV{DEVTYPE}=="usb_device",', complete, interfaces] if subsystem == "usb"
-                             else ['ENV{ID_VENDOR_ID}=="1a86",', 'ENV{ID_MODEL_ID}=="5722",', complete,
-                                   interfaces])
-            self.assertIsNone(re.search(r"ENV\{[^}]*\}\s*[+:]?=(?!=)", text))
+            self.assertEqual(re.findall(r"ENV\{([^}]*)\}\s*[+:]?=(?!=)", text), [".SWAYSHELL_USB_ID"])
+
+    def test_the_import_and_the_comparisons_are_on_different_lines_because_udev_reorders_a_line(self):
+        # udev evaluates every `ENV` match of a line before its `ATTR`, `ATTRS` and `IMPORT`: in one line the
+        # comparisons would see what an earlier rule left, not what `usb_id` reads.
+        for module in (udev_uaccess, helper):
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.subTest(module=module.__name__, subsystem=subsystem):
+                    text = module.rule_text(subsystem, "1a86", "5722")
+                    self.assertTrue(text.endswith("\n"))
+                    lines = [line.split(", ") for line in text.splitlines()]
+                    self.assertEqual(len(lines), 2)
+                    imports, compares = lines
+                    self.assertEqual(imports[-2:],
+                                     ['IMPORT{builtin}="usb_id"', 'ENV{.SWAYSHELL_USB_ID}="1a86:5722"'])
+                    self.assertFalse([token for token in imports if token.startswith(("ENV{ID_", "TAG"))])
+                    self.assertFalse([token for token in compares if token.startswith("IMPORT")])
+                    # The second line repeats the restriction to the device and needs the mark of the first one.
+                    restriction = imports[:-2]
+                    self.assertEqual(compares[:len(restriction)], restriction)
+                    self.assertEqual(compares[len(restriction)], 'ENV{.SWAYSHELL_USB_ID}=="1a86:5722"')
+                    self.assertEqual(compares[-1], 'TAG+="uaccess"')
+                    self.assertIn('ENV{ID_USB_INTERFACES}=="*:??????:"', compares)
+                    if subsystem != "usb":
+                        self.assertIn('ENV{ID_VENDOR_ID}=="1a86"', compares)
+                        self.assertIn('ENV{ID_MODEL_ID}=="5722"', compares)
+                    # The window makes each line plain with this limit: nothing of the review is cut.
+                    self.assertLessEqual(max(map(len, text.splitlines())), 400)
+
+    def test_the_documentation_quotes_the_three_rules_exactly_as_written(self):
+        docs = (ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8")
+        for subsystem in SUBSYSTEMS_UNDER_TEST:
+            with self.subTest(subsystem=subsystem):
+                block = "```\n" + helper.rule_text(subsystem, "VVVV", "PPPP") + "```\n"
+                self.assertIn(textwrap.indent(block, "  "), docs)
 
     def test_the_usb_rule_matches_only_the_device_and_never_what_hangs_from_it(self):
         # `SUBSYSTEMS=="usb"` with `ATTRS` would tag every node below the device (disks, input, sound).
@@ -229,10 +257,10 @@ class RuleTemplateTests(unittest.TestCase):
                     self.assertNotIn("ATTR{", text)
                     self.assertTrue(text.startswith('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="1a86", '
                                                     'ATTRS{idProduct}=="5722", IMPORT{builtin}="usb_id", '))
-                    # Exactly the two identifiers are filtered, and both before the import.
+                    # Exactly the two identifiers are filtered, in each line, and both before the import.
                     self.assertEqual(re.findall(r"ATTRS\{[^}]*\}\S*", text),
-                                     ['ATTRS{idVendor}=="1a86",', 'ATTRS{idProduct}=="5722",'])
-                    self.assertLess(text.rindex("ATTRS"), text.index("IMPORT"))
+                                     ['ATTRS{idVendor}=="1a86",', 'ATTRS{idProduct}=="5722",'] * 2)
+                    self.assertLess(text.splitlines()[0].rindex("ATTRS"), text.index("IMPORT"))
                     # The import comes before the comparisons that use what it sets, and those decide.
                     self.assertLess(text.index("IMPORT"), text.index("ENV{ID_VENDOR_ID}"))
                     self.assertLess(text.index("IMPORT"), text.index("ENV{ID_MODEL_ID}"))
@@ -266,7 +294,8 @@ class RuleTemplateTests(unittest.TestCase):
                     for pattern in ("*:03??01:*", "*:e0????:*", "*:08????:*", "*:09????:*"):
                         self.assertIn(pattern, text)
                     if subsystem == "usb":
-                        self.assertEqual(text.count('ATTR{bDeviceClass}!="e0|09|08"'), 1)
+                        self.assertEqual([line.count('ATTR{bDeviceClass}!="e0|09|08"')
+                                          for line in text.splitlines()], [1, 1])
                         self.assertLess(text.index("ATTR{idProduct}"), text.index("ATTR{bDeviceClass}"))
                         self.assertLess(text.index("ATTR{bDeviceClass}"), text.index("IMPORT{builtin}"))
                     else:
@@ -337,6 +366,9 @@ class RuleTemplateTests(unittest.TestCase):
                              'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="5131", '
                              'ENV{ID_MODEL_ID}=="2007", ' + refusal)
         old["tty"].append(old["hidraw"][1].replace("hidraw", "tty"))
+        # One line with the import and the comparisons (udev evaluated the `ENV` ones before the import).
+        for texts in old.values():
+            texts.append(texts[1].replace(refusal, 'ENV{ID_USB_INTERFACES}=="*:??????:", ' + refusal))
         for subsystem, texts in old.items():
             with self.subTest(subsystem=subsystem):
                 for text in texts:
@@ -840,8 +872,11 @@ class AnalysisTests(Folder):
         (self.rules_directory / "70-swayshell-1a86-5722.rules").write_text(
             helper.rule_text("usb", "1a86", "5722"), encoding="ascii")
         self.assertTrue(self.plan()["devices"][0]["installed"])
+        # A file with our name and another text is not "not installed": it is there and can be removed.
         (self.rules_directory / "70-swayshell-1a86-5722.rules").write_text("other\n", encoding="ascii")
-        self.assertFalse(self.plan()["devices"][0]["installed"])
+        self.assertEqual(self.plan()["devices"][0]["installed"], "other")
+        (self.rules_directory / "70-swayshell-1a86-5722.rules").unlink()
+        self.assertIs(self.plan()["devices"][0]["installed"], False)
 
     def test_nothing_of_the_module_is_executed_and_it_is_read_once(self):
         self.write()
@@ -1022,6 +1057,28 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(
                 udev_uaccess.change(True, "usb", "1a86", "5722", runner=runner_with(code)), "udev.failed")
         self.assertEqual(len(calls), 6)
+
+    def test_a_helper_that_is_not_installed_says_how_to_install_it_and_nothing_is_started(self):
+        # `pkexec` answers 127 for a program that is not there too: it must not read as a cancelled dialog.
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return answer(127)
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "udev-uaccess"
+        with patch.object(udev_uaccess, "helper_missing", REAL_HELPER_MISSING), \
+                patch.object(udev_uaccess, "HELPER", str(path)):
+            for remove, digest in ((False, self.digest), (True, "")):
+                self.assertEqual(udev_uaccess.change(remove, "usb", "1a86", "5722", digest, sysfs=self.sysfs,
+                                                     runner=runner), "udev.helper_missing")
+            self.assertEqual(calls, [])
+            # With the helper in place, 127 is still the person not authorizing.
+            path.write_text("", encoding="ascii")
+            self.assertEqual(udev_uaccess.change(True, "usb", "1a86", "5722", runner=runner), "udev.cancelled")
+            self.assertEqual(len(calls), 1)
+        for language in ("es", "en"):
+            with using_language(language):
+                self.assertIn("scripts/install.sh --driver-permissions", udev_uaccess.t("udev.helper_missing"))
 
     def test_criterion_6_a_timeout_or_an_interruption_stops_the_unit_and_answers_uncertain(self):
         for error in (subprocess.TimeoutExpired(["x"], 1), udev_uaccess.Interrupted("boom")):
@@ -1886,7 +1943,7 @@ class HelperTests(unittest.TestCase):
 
 
 class ClosedListTests(unittest.TestCase):
-    """The closed list of devices (#488): the root helper and the client serve only these three, no others."""
+    """The closed list of devices (#488): the root helper and the client serve only these two, no others."""
 
     def setUp(self):
         self.enterContext(using_language("en"))
@@ -1908,7 +1965,7 @@ class ClosedListTests(unittest.TestCase):
         return helper.execute(request, directory=str(self.directory), runner=self.runner,
                               sysfs=str(self.usb.sysfs), prefix=self.usb.prefix)
 
-    def test_the_list_is_the_three_devices_and_the_helper_and_the_client_have_the_same_one(self):
+    def test_the_list_is_the_two_devices_and_the_helper_and_the_client_have_the_same_one(self):
         self.assertEqual(REAL_HELPER_ALLOWED, THE_DEVICES_OF_THE_LIST)
         self.assertEqual(REAL_ALLOWED, THE_DEVICES_OF_THE_LIST)
         self.assertEqual(REAL_ALLOWED, REAL_HELPER_ALLOWED)
@@ -1918,9 +1975,40 @@ class ClosedListTests(unittest.TestCase):
             for device in THE_DEVICES_OF_THE_LIST:
                 self.assertIn(device, allowed)
             for device in (("tty", "0416", "5302"), ("hidraw", "0416", "5302"), ("usb", "1b1c", "2b0d"),
-                           ("usb", "0416", "5303"), ("usb", "1a86", "5722"), ("hidraw", "5131", "2008")):
+                           ("usb", "0416", "5303"), ("usb", "1a86", "5722"), ("hidraw", "5131", "2008"),
+                           ("hidraw", "1b1c", "2b0d")):
                 with self.subTest(device=device):
                     self.assertNotIn(device, allowed)
+
+    def test_the_keyboard_1b1c_2b0d_is_refused_and_gets_no_rule(self):
+        # A CORSAIR VANGUARD 96, four HID interfaces (030102, 030101, 030000, 030000): its hidraw nodes would
+        # let any process of the user read the keys as typed. No interface of it is opened either.
+        self.usb.add(vendor="1b1c", product="2b0d", classes=("03",) * 4, protocols=("02", "01", "00", "00"))
+        for subsystem in SUBSYSTEMS_UNDER_TEST:
+            digest = helper.rule_digest(subsystem, "1b1c", "2b0d")
+            with self.subTest(subsystem=subsystem):
+                with self.assertRaises(helper.Refused) as raised:
+                    self.execute(False, subsystem, "1b1c", "2b0d")
+                self.assertEqual(raised.exception.status, helper.EXIT_NOT_ALLOWED)
+                self.assertEqual(udev_uaccess.change(False, subsystem, "1b1c", "2b0d", digest, runner=self.runner,
+                                                     sysfs=str(self.usb.sysfs)), "udev.not_allowed")
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(self.commands, [])
+        docs = " ".join((ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8").split())
+        self.assertIn("Un teclado no está en la lista ni recibe permiso", docs)
+        self.assertNotIn("1b1c", docs)
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("modules_manager.permission_intro", "udev.not_allowed"):
+                self.assertNotIn("1b1c", catalog[key], (language, key))
+
+    def test_a_rule_file_with_another_text_is_told_apart_and_the_helper_removes_it(self):
+        self.directory.mkdir()
+        path = self.directory / helper.rule_name("hidraw", "5131", "2007")
+        path.write_text('SUBSYSTEM=="hidraw", TAG+="uaccess"\n', encoding="ascii")
+        self.assertEqual(udev_uaccess.installed_rule("hidraw", "5131", "2007", str(self.directory)), "other")
+        self.assertEqual(self.execute(True, "hidraw", "5131", "2007"), 0)
+        self.assertFalse(path.exists())
 
     def test_every_device_of_the_list_is_accepted_by_the_helper_when_it_passes_the_class_checks(self):
         for subsystem, vendor, product in sorted(THE_DEVICES_OF_THE_LIST):
@@ -2125,12 +2213,12 @@ class ClosedListClientTests(unittest.TestCase):
         self.assertEqual(blocked[("1a86", "5722")], udev_uaccess.t("udev.not_allowed"))
 
     def test_a_device_of_the_list_is_started_with_pkexec(self):
-        self.usb.add(vendor="1b1c", product="2b0d", classes=("03",))
-        digest = udev_uaccess.rule_digest("hidraw", "1b1c", "2b0d")
-        self.assertEqual(udev_uaccess.change(False, "hidraw", "1b1c", "2b0d", digest, runner=self.runner,
+        self.usb.add(vendor="5131", product="2007", classes=("03",))
+        digest = udev_uaccess.rule_digest("hidraw", "5131", "2007")
+        self.assertEqual(udev_uaccess.change(False, "hidraw", "5131", "2007", digest, runner=self.runner,
                                              sysfs=str(self.usb.sysfs)), "")
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual(udev_uaccess.change(True, "hidraw", "1b1c", "2b0d", runner=self.runner), "")
+        self.assertEqual(udev_uaccess.change(True, "hidraw", "5131", "2007", runner=self.runner), "")
         self.assertEqual(len(self.calls), 2)
 
     def test_the_message_exists_in_both_languages_and_names_the_way_to_add_a_device(self):
@@ -2141,7 +2229,7 @@ class ClosedListClientTests(unittest.TestCase):
             self.assertNotEqual(texts[language], "udev.not_allowed")
         self.assertNotEqual(texts["es"], texts["en"])
         for text in texts.values():
-            for name in ("0416:5302", "1b1c:2b0d", "5131:2007"):
+            for name in ("0416:5302", "5131:2007"):
                 self.assertIn(name, text)
 
 
@@ -2670,8 +2758,10 @@ class WindowAndInstallerTests(unittest.TestCase):
         self.assertNotIn("Component.onCompleted", code)
 
     def test_the_review_shows_the_generated_rule_and_its_hash_as_plain_text(self):
-        for field in ("deviceBlock.modelData.rule", "deviceBlock.modelData.sha256"):
-            self.assertIn(f"window.plain({field}", self.code)
+        self.assertIn("window.plain(deviceBlock.modelData.sha256", self.code)
+        # `plain` strips line breaks: each line of the rule is made plain on its own.
+        self.assertRegex(self.code, r'String\(deviceBlock\.modelData\.rule \?\? ""\)\.trim\(\)\.split\("\\n"\)\s*'
+                                    r'\.map\(line => window\.plain\(line, 400\)\)\.join\("\\n"\)')
         self.assertIn("window.plain(modelData, 400)", self.code)
         self.assertIn('window.current?.kind === "driver"', self.code)
 
@@ -2691,6 +2781,35 @@ class WindowAndInstallerTests(unittest.TestCase):
             for key in ("modules_manager.permission_intro", "modules_manager.confirm_permit",
                         "cli.module_udev_sha256_help"):
                 self.assertNotRegex(catalog[key].lower(), r"(binds|vincula|garantiza|guarantees)", (language, key))
+
+    def test_a_rule_with_another_text_has_its_own_state_in_the_window(self):
+        self.assertRegex(self.code,
+                         r'installed === "other"\s*\?\s*"modules_manager\.permission_other_text"')
+
+    def test_the_header_comment_counts_the_closed_list_among_the_limits_of_the_helper(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        comments = " ".join(re.sub(r"\n\s*//", " ", window).split())
+        self.assertIn("real limit is its closed list of devices, its fixed template and its strict arguments",
+                      comments)
+
+    def test_the_texts_do_not_say_that_the_rule_depends_only_on_the_vendor_and_the_product(self):
+        for language, claim in (("es", "solo depende"), ("en", "depends only")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            intro = catalog["modules_manager.permission_intro"]
+            self.assertNotIn(claim, intro)
+            self.assertIn("bDeviceClass", intro)
+        changelog = " ".join((ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split())
+        self.assertNotIn("solo por `idVendor:idProduct`", changelog)
+        self.assertIn("la regla depende del fabricante, del producto, de las clases de las interfaces", changelog)
+
+    def test_the_refusal_of_a_hub_gives_its_real_reason(self):
+        # The rule of a device never reaches what hangs from it: the reason is what access to a hub allows.
+        for language, reason, false_reason in (
+                ("es", "cortar la alimentación o reiniciar sus puertos", "la regla alcanzaría"),
+                ("en", "ports can be powered off or reset", "the rule would also reach what")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn(reason, catalog["udev.hub"])
+            self.assertNotIn(false_reason, catalog["udev.hub"])
 
     def test_every_window_and_installer_key_exists_in_both_languages(self):
         keys = set(re.findall(r'"(modules_manager\.permission[a-z_]*|modules_manager\.permissions|'
