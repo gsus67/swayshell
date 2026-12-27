@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 PACKAGES = (
-    "xdg-desktop-portal", "xdg-desktop-portal-wlr", "xdg-desktop-portal-gtk",
+    "sway-systemd", "xdg-desktop-portal", "xdg-desktop-portal-wlr", "xdg-desktop-portal-gtk",
     "gnome-keyring", "libsecret",
 )
 

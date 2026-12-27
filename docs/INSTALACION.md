@@ -365,7 +365,7 @@ son los de Fedora y Arch):
 | Capturas | `grim`, `slurp` | Capturas de pantalla completa y de regiones |
 | Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
 | Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
-| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
+| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `sway-systemd`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico
 
@@ -549,7 +549,57 @@ El instalador habilita la unidad de usuario `swayshell.service` en
 `sway-session.target`. El bloque importa `WAYLAND_DISPLAY` y `SWAYSOCK` a
 systemd y arranca la unidad al entrar en Sway, también en sesiones que se
 inician desde una consola. El bloque también publica el entorno de Sway
-en D-Bus y systemd para que se puedan activar los portales. Si ambas variables
+en D-Bus y systemd para que se puedan activar los portales.
+Como la configuración generada sustituye a `/etc/sway/config`, el bloque añade
+`include /etc/sway/config.d/*-systemd-*.conf`: carga los archivos del paquete
+`sway-systemd` de Fedora que encajan, `10-systemd-session.conf` (arranca
+`sway-session.target` y con él `graphical-session.target`, del que dependen
+`xdg-desktop-portal` y los portales) y `10-systemd-cgroups.conf` (coloca cada aplicación
+que lanza Sway en su propio ámbito de systemd).
+En Arch encaja con `50-systemd-user.conf`, que solo importa el entorno en systemd y
+D-Bus y no arranca `sway-session.target`. Sin `10-systemd-session.conf` los portales
+fallan con «Dependency failed». Si ningún archivo coincide con el patrón, Sway no
+muestra ningún error. El bloque no repite la línea si tu configuración ya incluye
+`/etc/sway/config`, `/etc/sway/config.d/*` o esos archivos, ni si ya arranca
+`sway-session.target` con un `exec` de tu archivo o de uno que incluyes (`start`, `restart` o
+`reload-or-restart` de ese objetivo, o el script de sesión de `sway-systemd`, que también llega por un
+`include` de `/etc/sway/config.d/*`; `try-restart` no lo arranca); en las instalaciones existentes se
+añade al volver a ejecutar `scripts/install.sh` y surte efecto al reiniciar Sway
+(los `exec` solo se ejecutan al arrancar, no con `swaymsg reload`). El instalador
+ofrece `sway-systemd` entre los paquetes opcionales de Fedora. La línea que arranca
+la barra usa `systemctl --user try-restart swayshell.service` cuando el objetivo `sway-session.target`
+está en la cola: el objetivo arranca las unidades en orden y el portal ya no falla con
+«Dependency failed» (#522). Hay solo dos líneas fijas (`restart` y `try-restart`) y la elección se hace
+al instalar, en la configuración: la línea no comprueba nada al ejecutarse. Se escribe `try-restart`
+si un `exec` arranca el objetivo, ya sea tuyo (en tu archivo o en uno que incluyes) o el script de
+sesión de `sway-systemd` que llega a través de un `include` de `/etc/sway/config.d/*`, o si la
+configuración carga `10-systemd-session.conf` (con tu `include` o con el del bloque) y ese archivo
+existe en ese momento, es decir, `sway-systemd` está instalado. Un `include` carga ese archivo si su
+patrón, ya resuelto (variables, `~` y ruta relativa al archivo que lo contiene), lo casa como un glob:
+`*` no cruza `/` ni casa con un punto inicial. Las rutas se comparan como rutas reales, como hace Sway
+(`..` y enlaces simbólicos cuentan; un mismo archivo no se carga dos veces). Un `include /etc/sway/config`
+solo cuenta si ese archivo tiene un `include` así (se sigue la inclusión). El de Fedora es un
+`$(/usr/libexec/sway/layered-include …)`: no se ejecuta, se sigue solo leyendo. Sus argumentos (con o sin
+comillas) son los patrones (con `${VAR:-defecto}` resuelto) y se leen como mucho 63 archivos incluidos
+en toda la configuración, por orden de carga (los
+siguientes no se leen; el tope cuenta cada archivo incluido cuya ruta
+se puede resolver, menos el de atajos de swayshell: un directorio o un archivo sin permiso de lectura
+también ocupa puesto; un include con más de 64
+patrones, o un patrón con más de 1024 archivos, no se sigue), de modo que un `exec` del objetivo, o el script de sesión, en `~/.config/sway/config.d` o en
+`/etc/sway/config.d` cuenta. De los archivos con el mismo nombre se carga el del último patrón, por
+orden de nombre: un `10-systemd-session.conf` vacío en `~/.config/sway/config.d` sustituye al del
+sistema y ese no se carga, mientras que una copia tuya con el script cuenta. Solo se acepta
+`/usr/libexec/sway/layered-include`: otro comando, o un argumento con `;`, `|`, `&`, `<`, `>`, comillas
+invertidas o paréntesis, no declara nada. En cualquier otro caso se
+escribe `restart` (también
+en Arch, donde `50-systemd-user.conf` solo importa el entorno): ahí nada arranca el objetivo y la barra
+no arrancaría nunca con `try-restart`. **Después de instalar o quitar `sway-systemd` hay que volver a
+ejecutar `scripts/install.sh`** para que el bloque pase a la línea que corresponde. Si se quita el
+paquete sin hacerlo, la línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no
+arranca; si se instala sin hacerlo, la línea sigue siendo `restart` y los portales pueden mostrar
+«Dependency failed». swayshell no arranca `sway-session.target` por su cuenta (el script de sesión de
+`sway-systemd` termina si el objetivo ya está activo). La desinstalación retira el bloque completo,
+con cualquiera de las dos líneas y las variantes de versiones anteriores. Si ambas variables
 están definidas y `SWAYSOCK` apunta a un socket Unix, el instalador importa el
 entorno, limpia el estado de fallo del servicio y lo inicia o lo reinicia si
 ya está activo.

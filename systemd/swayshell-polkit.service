@@ -2,6 +2,9 @@
 Description=swayshell authentication agent
 PartOf=sway-session.target
 After=graphical-session-pre.target
+# Start after the portal so Qt does not register with it while it is still activating.
+Wants=xdg-desktop-portal.service
+After=xdg-desktop-portal.service
 StartLimitIntervalSec=30
 StartLimitBurst=5
 

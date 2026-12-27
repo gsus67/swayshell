@@ -696,7 +696,7 @@
   "install.optional_screenshots": "Habilita capturas de pantalla completa y de regiones.",
   "install.optional_lock": "Habilita la pantalla de bloqueo y el bloqueo por inactividad.",
   "install.optional_notifications": "Habilita las notificaciones de escritorio de las tareas de mantenimiento.",
-  "install.optional_desktop_integration": "Permite registrar aplicaciones predeterminadas, lanzar aplicaciones, ajustar la apariencia y gestionar programas de Windows.",
+  "install.optional_desktop_integration": "Permite registrar aplicaciones predeterminadas, lanzar aplicaciones, ajustar la apariencia, gestionar programas de Windows y arrancar los objetivos de sesión de los que dependen los portales del escritorio.",
   "install.uninstalled": "Autoarranque y archivos de instalación retirados. Se conservan la configuración y el estado.",
   "install.windows_vm_kept": "Aviso: la máquina virtual de Windows y sus datos se conservan en Podman. Conviene quitarla antes desde Inicio › Eliminar › Herramientas; si ya has desinstalado swayshell, vuelve a instalarlo para quitarla desde ahí.",
   "install.unknown_option": "Opción desconocida: {option}",

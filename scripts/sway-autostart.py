@@ -118,15 +118,66 @@ TTY_LOGIN = (
     b'fi',
 )
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")
-AUTOSTART = (
-    b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
-    # An installed unit may not be loaded yet on the first login.
-    b" && (systemctl --user reset-failed swayshell.service || true)"
-    b" && systemctl --user restart swayshell.service"
-)
+
+
+def autostart_line(start):
+    return (
+        b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
+        # An installed unit may not be loaded yet on the first login.
+        b" && (systemctl --user reset-failed swayshell.service || true)"
+        b" && " + start
+    )
+
+
+# Before sway-session.target is queued, a `restart` pulls the polkit agent and the portal in through
+# Wants= without graphical-session.target, and the portal fails with "Dependency failed" (#522). With the
+# target queued, `try-restart` leaves the start of the units to it, in their order. Without that target
+# nothing else starts the bar, so `restart` stays. Two fixed lines, no probe when they run (the
+# configuration declares what there is): the choice is made here, when the block is written, and the block
+# is replaced whole on every refresh and removed on uninstall (a block of the earlier variants too).
+# `try-restart` is written when the target is started by:
+# - an exec reached from the configuration: an exec of the user (in the file or in a file it includes),
+#   or the session script of sway-systemd (/usr/libexec/sway-systemd/session.sh) reached through an
+#   include of /etc/sway/config.d/*, which the expansion of the includes follows;
+# - SESSION_TARGET_FILE, loaded by an include of the user or by the one of the block, only if that file
+#   exists now, when the block is written (it is the file of the package sway-systemd). An include loads
+#   it as expand_config computes (sway_config.py): its pattern, resolved, matches the path (`*` does not
+#   cross `/`; `..` and links count by real path); an include of /etc/sway/config does when that file
+#   has such an include (Fedora's `layered-include` is followed by reading, never run), unless a file
+#   of the same name, matching a later pattern of that layered-include, replaces it.
+# In any other case (the file is missing, or only 50-systemd-user.conf, which imports the environment, loads)
+# nothing starts the target and `restart` is written, or the bar would not start.
+# Installing or removing sway-systemd afterwards changes none of that: run the installer again. If the
+# package is removed without doing it, `try-restart` does nothing (the target is no longer started) and
+# the bar does not start. swayshell never starts the target: session.sh of sway-systemd ends if it is
+# already active.
+RESTART_BAR = b"systemctl --user restart swayshell.service"
+TRY_RESTART_BAR = b"systemctl --user try-restart swayshell.service"
+SESSION_TARGET_FILE = "/etc/sway/config.d/10-systemd-session.conf"
+AUTOSTART = autostart_line(RESTART_BAR)
+AUTOSTART_EXEC = autostart_line(TRY_RESTART_BAR)
 PORTAL_ENVIRONMENT = (
     b"exec dbus-update-activation-environment --systemd "
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
+)
+# The distribution's session wiring: sway-systemd's 10-systemd-session.conf (Fedora) starts
+# sway-session.target, which the portals need; the sway package of Arch ships 50-systemd-user.conf.
+# The configuration generated here replaces /etc/sway/config, so it loads them itself. Without
+# a matching file the include loads nothing. Only with --validate (install.sh, inside Sway and without
+# --dry-run or --no-reload) is the result checked with sway before it is written.
+SYSTEMD_SESSION_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf"
+# SESSION_TARGET_FILE starts the target; 50-systemd-user.conf only imports the environment.
+SYSTEMD_SESSION_FILES = (SESSION_TARGET_FILE, "/etc/sway/config.d/50-systemd-user.conf")
+# Only `start`, `restart` and `reload-or-restart` of that very unit count: a `stop` (cleanup) does not
+# bring the session up, `try-restart` and `try-reload-or-restart` do nothing while it is stopped and
+# `sway-session.target-foo` is another unit. The session script of sway-systemd, which starts it, counts too.
+_UNIT_EDGE = r"[\w.@:-]"
+SESSION_TARGET_EXEC = re.compile(
+    r"(?m)^[ \t]*exec(?:_always)?[ \t](?:"
+    r".*\bsystemctl\b[^;&|\n]*(?<![\w-])(?:start|restart|reload-or-restart)(?![\w-])"
+    rf"[^;&|\n]*(?<!{_UNIT_EDGE})sway-session\.target(?!{_UNIT_EDGE})"
+    r"|(?:--no-startup-id[ \t]+)?(?:/[\w.-]+)*/sway-systemd/session\.sh(?![\w.-])"
+    r")",
 )
 EXE_SAVES_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl exe-saves-startup"
 # Opens Start on the introduction until it is dismissed; only at login, not on reload.
@@ -232,10 +283,63 @@ def sway_palette(config_dir):
     return palette
 
 
-def with_block(content, keybindings, colors, wallpaper_lines, *, bindings):
+def session_wiring(content, source, files=SYSTEMD_SESSION_FILES, *, system_config=True):
+    """Whether the configuration includes one of `files` and whether it starts the target by an exec.
+
+    With `system_config`, an include of /etc/sway/config counts as naming them (it normally includes the
+    drop-ins). Without it only the includes that name them count, those inside /etc/sway/config too.
+    Whether an include loads a file is decided by expand_config (`loads`): its pattern, resolved
+    (variables, `~`, relative to the file that has the include, `..` and links), matches the path as a
+    glob does, and in a layered-include no file of the same name that exists now replaces it.
+    """
+    wanted = (*files, *((os.fsdecode(SYSTEM_CONFIG),) if system_config else ()))
+    found = []
+    try:
+        # Includes of the file and of the files it includes, which may themselves include the system ones
+        # or reach the session wiring by other means. The expansion drops include lines, so they are seen
+        # as visited.
+        expanded = expand_config(
+            content.decode(errors="replace"), source, None, partial=True,
+            visit=lambda loads: found.append(any(map(loads, wanted))),
+        )["config"]
+    except (OSError, ValueError, RuntimeError):
+        return any(found), False
+    return any(found), SESSION_TARGET_EXEC.search(expanded) is not None
+
+
+def loads_systemd_session(content, source):
+    """Whether the configuration already loads the distribution's session wiring (no second copy)."""
+    return any(session_wiring(content, source))
+
+
+def session_target_start(content, source, session_file=SESSION_TARGET_FILE):
+    """The bar start (AUTOSTART or AUTOSTART_EXEC) for whether the target is started.
+
+    It is started by an exec reached from the configuration (an exec of the user, or the session script
+    of sway-systemd through an include of /etc/sway/config.d/*), or by `session_file` when an include
+    (of the user, or the one the block adds) loads it and it exists now. The choice is made here, when
+    the block is written; the line written probes nothing when it runs.
+    """
+    # An include of /etc/sway/config loads the file only if that one has an include that loads it: the
+    # expansion follows the include and sees that one, so including /etc/sway/config alone is no wiring
+    # here. The one of Fedora is a `$(layered-include PATTERN...)`: it is not run, its patterns (like
+    # /etc/sway/config.d/*.conf) are the ones declared and the files they match are read, so an exec in
+    # them, or in the config.d of the user, is seen. A file of the user with the same name (an empty
+    # 10-systemd-session.conf) replaces the system one, which then loads nothing.
+    named, executed = session_wiring(content, source, (str(session_file),), system_config=False)
+    if executed:
+        return AUTOSTART_EXEC
+    # Without a wiring of the user the block adds its own include (*-systemd-*.conf), which loads the file too.
+    if (named or not loads_systemd_session(content, source)) and Path(session_file).is_file():
+        return AUTOSTART_EXEC
+    return AUTOSTART
+
+
+def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, systemd_session=True,
+               autostart=AUTOSTART):
     include = shlex.quote(str(keybindings))
-    block = [PORTAL_ENVIRONMENT, AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP,
-             *WINDOW_RULES]
+    block = [PORTAL_ENVIRONMENT, *([SYSTEMD_SESSION_INCLUDE] if systemd_session else []),
+             autostart, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP, *WINDOW_RULES]
     block.extend(bindings)
     outputs = shlex.quote(str(keybindings.with_name(OUTPUTS_FILE)))
     block.extend((b"include " + os.fsencode(include), b"include " + os.fsencode(outputs), *colors, *wallpaper_lines))
@@ -727,7 +831,9 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                       else upgraded_listener_lines(upgrade))
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
-                             bindings=missing_default_bindings(converted, target, keybindings))
+                             bindings=missing_default_bindings(converted, target, keybindings),
+                             systemd_session=not loads_systemd_session(converted, target),
+                             autostart=session_target_start(converted, target))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))
