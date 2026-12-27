@@ -784,11 +784,17 @@ login_profile_candidates() {
 refresh_login_profiles() {
     local path
     while IFS= read -r path; do
-        if [[ $path != "$1" && ! $path -ef $1 && -f $path ]] &&
-           grep -qx -e "# BEGIN swayshell (Sway on tty1)"$'\r'"\{0,1\}" "$path" 2>/dev/null; then
+        if [[ $path != "$1" && ! $path -ef $1 ]] && login_block_present "$path"; then
             printf '%s\n' "$path"
         fi
     done < <(login_profile_candidates)
+}
+
+# login_block_present says whether a profile already holds the block of an earlier install (a profile
+# with CRLF line ends too).
+login_block_present() {
+    [[ -f $1 ]] &&
+        grep -qx -e "# BEGIN swayshell (Sway on tty1)"$'\r'"\{0,1\}" "$1" 2>/dev/null
 }
 
 start_installer_ui() {
@@ -1545,7 +1551,15 @@ if $dry_run; then
     # the dry run too. After that, a block that is current says nothing, one that cannot be
     # refreshed is a warning with its reason, and only one that would change is announced.
     profile=$(login_profile)
-    if [[ -n $profile ]] && tty_login_asked; then edit_login "$profile" --check; fi
+    if [[ -n $profile ]] && tty_login_asked; then
+        edit_login "$profile" --check
+        # The question is asked on a terminal without a display manager, in the window or in text, and
+        # Enter is yes. A profile without the block would get it: said here, with the path. One that
+        # holds it is announced by the refresh below, and when nothing is asked nothing is added.
+        if ! login_block_present "$profile" && [[ -n $(edit_login "$profile" --dry-run) ]]; then
+            message install.dry_add_login "path=$profile"
+        fi
+    fi
     while IFS= read -r path; do
         if refresh_stale_login "$path" --check && [[ -n $(edit_login "$path" --dry-run) ]]; then
             message install.dry_refresh_login "path=$path"

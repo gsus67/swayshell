@@ -3235,6 +3235,76 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn("start block", result.stdout)
         self.assertNotIn("bloque de arranque", result.stdout)
 
+    ANNOUNCED_ADD: ClassVar = "el bloque que arranca Sway|block that starts Sway"
+
+    def dry_run_in_terminal(self, *options):
+        return self.install_with_login_answer(b"", options=(*options, "--dry-run"))
+
+    def test_dry_run_announces_that_it_would_add_the_login_block_to_the_profile_it_would_ask_about(self):
+        settings = self.config_home / "swayshell/config.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        for language, text in (("es", "Se añadiría a {path} el bloque que arranca Sway al iniciar sesión en la"),
+                               ("en", "The installer would add to {path} the block that starts Sway when you")):
+            # The window is only offered in a Wayland session; the dry run opens none and says the same.
+            for wayland, options in ((False, ("--yes",)), (False, ()), (True, ())):
+                with self.subTest(language=language, wayland=wayland, options=options):
+                    settings.write_text(f'{{"lang": "{language}"}}')
+                    if wayland:
+                        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+                    # Bash takes the first profile that exists: a new .bash_profile, then an existing .profile.
+                    for name in (".bash_profile", ".profile"):
+                        profile = self.home / name
+                        if name == ".profile":
+                            profile.write_bytes(b"# user profile without the block\n")
+                        before = profile.read_bytes() if profile.exists() else None
+                        result = self.dry_run_in_terminal(*options)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(text.format(path=profile), result.stdout)
+                        self.assertNotIn("(tty1)? [S/n]", result.stderr)
+                        self.assertEqual(profile.read_bytes() if profile.exists() else None, before)
+                    (self.home / ".profile").unlink()
+                    self.env.pop("WAYLAND_DISPLAY", None)
+
+    def test_dry_run_adds_the_login_block_only_where_the_install_would_offer_it(self):
+        profile = self.home / ".bash_profile"
+        # No terminal: the install asks nothing and adds nothing.
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_ADD)
+        # A display manager is active: the install does not offer it.
+        (self.home / "display-manager").write_text("", encoding="utf-8")
+        result = self.dry_run_in_terminal()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_ADD)
+        (self.home / "display-manager").unlink()
+        # A shell without a profile for it: nothing to add.
+        self.env["SHELL"] = "/usr/bin/fish"
+        result = self.dry_run_in_terminal()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_ADD)
+        self.env["SHELL"] = "/bin/bash"
+        # The uninstall never adds it.
+        result = self.dry_run_in_terminal("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_ADD)
+        self.assertFalse(profile.exists())
+
+    def test_dry_run_does_not_add_the_login_block_to_a_profile_that_already_holds_it(self):
+        held = self.installed_login_profile()
+        before = held.read_bytes()
+        result = self.dry_run_in_terminal()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_ADD)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_REFRESH)
+        # An older block in it is a refresh, announced once and never as an addition.
+        held.write_bytes(b"# user profile\n" + self.OLD_TTY_LOGIN)
+        before = held.read_bytes()
+        result = self.dry_run_in_terminal()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_ADD)
+        self.assertEqual(len(re.findall(self.ANNOUNCED_REFRESH, result.stdout)), 1, result.stdout)
+        self.assertEqual(held.read_bytes(), before)
+
     ANNOUNCED_REFRESH: ClassVar = "Se actualizaría el bloque de arranque|would update the Sway start block"
     SKIPPED_REFRESH: ClassVar = "no se actualizó el bloque|was not updated"
     DRY_SKIPPED_REFRESH: ClassVar = "no actualizaría el bloque|would not update the Sway start block"

@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **`scripts/install.sh --dry-run` anuncia que añadiría el bloque de arranque de Sway (#497).**
+  Cuando el perfil de la primera consola (`tty1`) aún no tiene el bloque de swayshell, la
+  instalación real pregunta (Intro es sí) y lo añade, pero el `--dry-run` no decía nada. Ahora, sin
+  escribir ni preguntar, anuncia (`install.dry_add_login`, es/en) que añadiría el bloque a ese
+  perfil, con su ruta, donde la instalación ofrecería la pregunta (terminal y sin gestor gráfico, en
+  texto o en la ventana). No lo anuncia si el perfil ya tiene el bloque (lo cubre
+  `install.dry_refresh_login`), ni sin terminal, con gestor gráfico, con un shell sin perfil
+  soportado o con `--uninstall`.
+
 - **Autoarranque de Sway en la consola `kmscon` de Fedora (#496).** En Fedora 45 la consola es
   `kmscon` (el terminal es `/dev/pts/N`, no `/dev/tty1`, y `kmscon` es la dueña de la pantalla), así
   que el bloque de `~/.profile` o equivalente escrito por `scripts/sway-autostart.py` no arrancaba
