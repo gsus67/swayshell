@@ -296,7 +296,16 @@ class ShellSourceTests(unittest.TestCase):
 
     def test_dimmed_by_parent_is_only_set_under_a_parent_that_dims(self):
         # #503: dimmedByParent keeps a button full, so it must follow the `enabled` of a parent that
-        # dims itself on that same condition; anywhere else it would leave a dead button looking alive.
+        # dims itself on that same condition. That parent has to be the file's root object, which holds
+        # every button in the file: its own id and opacity, not those of some other element.
+        def root_properties(source):
+            depth, kept = 0, []
+            for char in re.sub(r'"(?:\\.|[^"\\\n])*"', '""', source):
+                depth += (char == "{") - (char == "}")
+                if depth == 1 and char != "}":
+                    kept.append(char)
+            return "".join(kept)
+
         for path in sorted((ROOT / "shell").rglob("*.qml")):
             source = strip_qml_comments(path.read_text(encoding="utf-8"))
             # The declaration's default is not a use.
@@ -305,8 +314,11 @@ class ShellSourceTests(unittest.TestCase):
                 with self.subTest(path=str(path.relative_to(ROOT)), value=value):
                     parent = re.fullmatch(r"!(\w+)\.enabled", value.strip())
                     self.assertIsNotNone(parent)
-                    self.assertRegex(source, r"\bid:\s*" + parent.group(1) + r"\b")
-                    self.assertRegex(source, r"\bopacity:\s*enabled\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity")
+                    own = root_properties(source)
+                    self.assertRegex(own, r"\bid:\s*" + parent.group(1) + r"\b")
+                    self.assertRegex(own, r"\bopacity:\s*enabled\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity\b")
+                    # An inline component is instantiated elsewhere, outside the root that dims.
+                    self.assertNotRegex(source, r"\bcomponent\s+\w+\s*:")
 
     def test_no_icon_button_sets_an_opacity_that_hides_that_it_is_unavailable(self):
         # #366: an instance's own opacity replaces the button's. One that repeats the dimming
