@@ -1,13 +1,15 @@
 # Historial de cambios
 
 Resumen de las etiquetas locales y del código correspondiente: las secciones
-v0.1.8–v0.1.14, v0.1.80 y v0.1.119. v0.1.80 reúne los cambios posteriores a
-v0.1.14 y v0.1.119 los posteriores a v0.1.80; las etiquetas intermedias no tienen
+v0.1.8–v0.1.14, v0.1.80 y v0.1.119–v0.1.122. v0.1.80 reúne los cambios posteriores a
+v0.1.14 y v0.1.119 los posteriores a v0.1.80; las etiquetas intermedias entre esas no tienen
 sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
 ## Sin publicar
+
+## v0.1.122
 
 - **El CI también ejecuta `ruff check .` (#513).** El trabajo `ruff-s` de `security.yml` solo
   ejecutaba `ruff check --select S .`, así que un error de las reglas de `ruff.toml` (por ejemplo
@@ -248,8 +250,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Acción Polkit `org.swayshell.udev-uaccess` con `auth_admin`. Se instala con
   `scripts/install.sh --driver-permissions` y la desinstalación lo quita. Nuevos `module udev-plan` y
   `module udev-apply`, textos es/en y pruebas en `tests/unit/test_udev_uaccess.py`.
-
-## v0.1.122
 
 - **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de
   módulos) gana «Instalar módulos y controladores» (`shell/core/ModuleManagerWindow.qml`): se indica
