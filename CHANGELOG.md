@@ -12,10 +12,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **El CSS de GTK 3 ya no provoca «Theme parsing error» (#519).** `scripts/gtk-appearance.py`
   escribía en `~/.config/gtk-3.0/gtk.css` las propiedades de estilo obsoletas
   `-GtkWidget-focus-line-width` y `-GtkWidget-focus-padding` (vista de iconos de Thunar), que
-  GTK 3 rechaza con un aviso al abrir cualquier aplicación. Se sustituyen por CSS válido:
-  `outline-width: 3px` y `outline-offset: 4px` para el foco de `iconview, XfceIconView`. Las
+  GTK 3 marca como obsoletas con un aviso «Theme parsing error» al abrir cualquier aplicación.
+  Se eliminan sin sustituto (el `outline-width`/`outline-offset` equivalente dibujaba el foco
+  cortado y grueso en GTK 3.24): la vista de iconos de Thunar (`XfceIconView`) pasa a usar el
+  foco y el espaciado predeterminados del tema (antes línea 3 y margen 4); su fondo y su fuente
+  (`background-color`, `font-family`) se conservan. Las
   personas ya instaladas lo reciben al actualizar: swayshell reescribe su bloque
   `BEGIN/END swayshell` en cada arranque y cambio de tema y deja intacto el resto del archivo.
+  El CI instala ahora `gtk3` y `gtk4` (`.github/workflows/unit.yml`) para que la prueba de
+  análisis cargue ambos CSS.
   Pruebas: `test_css_has_no_deprecated_gtk_style_properties`,
   `test_installed_users_get_the_css_without_deprecated_properties_on_update` y
   `test_gtk_css_providers_parse_the_css_without_warnings`, que carga el CSS de GTK 3 y GTK 4 en

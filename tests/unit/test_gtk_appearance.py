@@ -177,13 +177,19 @@ class GtkAppearanceTests(unittest.TestCase):
             self.assertIn(selector, css)
         self.assertRegex(css, r"treeview\.view\.cell:selected \{[^}]*background-clip: padding-box;[^}]*border-radius:")
         self.assertRegex(css, r"statusbar \{[^}]*padding: 2px 8px;[^}]*alpha\(@swayshell_text, 0\.66\);")
-        self.assertRegex(css, r"iconview, XfceIconView \{[^}]*outline-width: 3px;[^}]*outline-offset: 4px;")
 
     def test_css_has_no_deprecated_gtk_style_properties(self):
-        # GTK 3 reports `-GtkWidget-focus-*` as "Theme parsing error" (#519).
+        # GTK 3 reports `-GtkWidget-focus-*` as "Theme parsing error" (#519), and the `outline-*`
+        # replacement drew a clipped, thick focus ring in GTK 3.24: Thunar's icon view keeps the theme's.
         for gtk3 in (True, False):
             css = self.gtk["render_css"](PALETTE, gtk3=gtk3).decode()
             self.assertNotRegex(css, r"-GtkWidget-focus-[a-z-]+\s*:")
+            self.assertNotRegex(css, r"outline-(?:width|offset)\s*:\s*[34]px")
+            if gtk3:  # the GTK 4 stylesheet has no Thunar icon view
+                block = re.search(r"iconview, XfceIconView \{([^}]*)\}", css).group(1)
+                self.assertIn("background-color: @swayshell_view_bg;", block)
+                self.assertIn("font-family: inherit;", block)
+                self.assertNotIn("outline", block)
 
     def test_installed_users_get_the_css_without_deprecated_properties_on_update(self):
         old = (b"/* personal */\n" + self.gtk["BEGIN"] + b"\n@define-color swayshell_base #101010;\n"
@@ -197,7 +203,8 @@ class GtkAppearanceTests(unittest.TestCase):
             self.gtk["configure_gtk"](PALETTE)
         result = (directory / "gtk.css").read_bytes()
         self.assertNotIn(b"-GtkWidget-focus", result)
-        self.assertIn(b"outline-width: 3px;", result)
+        self.assertNotIn(b"outline-width: 3px;", result)
+        self.assertNotIn(b"outline-offset: 4px;", result)
         self.assertTrue(result.startswith(b"/* personal */\n"))
         self.assertTrue(result.endswith(b"/* after */\n"))
         self.assertEqual(result.count(self.gtk["BEGIN"]), 1)

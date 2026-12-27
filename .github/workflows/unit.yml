@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           dnf install -y --setopt=install_weak_deps=False \
-            git python3 python3-gobject-base nodejs quickshell qt6-qtdeclarative-devel \
+            git python3 python3-gobject-base nodejs quickshell qt6-qtdeclarative-devel gtk3 gtk4 \
             bash coreutils diffutils findutils tar gzip procps-ng util-linux shadow-utils which \
             xdg-utils desktop-file-utils firewalld zsh dash ksh
           command -v quickshell
