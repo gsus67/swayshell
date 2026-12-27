@@ -1234,7 +1234,7 @@ comprueba que `webicons.py` y `maintenance.py` ya no tienen las funciones de la 
 favicons ni el subcomando `web-icons`, y que `Panel.qml` y la ventana de paquetes no mencionan
 `web-icons`, `curl` ni los ejecutores de iconos. Además lo comprueba por ejecución: `web-icons` ya no es un subcomando (`main` devuelve 2) y no
 lanza el `curl` falso, y `probe` (las capacidades que consulta el menú), con `subprocess.run`
-parcheado para que falle, no pide ningún programa llamado `curl`. Otra prueba
+parcheado para que falle, no le pide ni el `curl` real ni el falso, y el falso no registra llamadas. Otra prueba
 (`test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl`) instala
 WhatsApp, Corsair Hub, Xbox Cloud Gaming y GeForce NOW, con el icono empaquetado y sin él, con
 `subprocess.run` parcheado para que falle si algo lanza un programa, y exige el icono empaquetado

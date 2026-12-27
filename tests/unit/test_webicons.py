@@ -788,8 +788,12 @@ class WebIconsTests(unittest.TestCase):
             self.assertEqual(main(["probe"]), 0)
         self.assertIsInstance(json.loads(output.getvalue()), dict)
         self.assertTrue(asked)
-        # Any curl, not only the fake one: webicons has its own default path to the real program.
-        self.assertNotIn("curl", [Path(argv[0]).name for argv in asked])
+        # Any curl: the real one (webicons has its own default path) and the fake one of maintenance.
+        programs = [Path(argv[0]).name for argv in asked]
+        self.assertNotIn("curl", programs)
+        self.assertNotIn(self.fake_curl.name, programs)
+        # Nor the fake one run by any other way than subprocess.run (Popen, os.system).
+        self.assertEqual(self.curl_calls(), [])
         # The menu and the package window have no runner that asks for icons.
         for relative in ("shell/modules/startmenu/Panel.qml", "shell/core/PackageWindow.qml"):
             source = (ROOT / relative).read_text(encoding="utf-8")
