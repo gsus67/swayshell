@@ -575,7 +575,8 @@ si un `exec` arranca el objetivo, ya sea tuyo (en tu archivo o en uno que incluy
 sesión de `sway-systemd` que llega a través de un `include` de `/etc/sway/config.d/*`, o si la
 configuración carga `10-systemd-session.conf` (con tu `include` o con el del bloque) y ese archivo
 existe en ese momento, es decir, `sway-systemd` está instalado. Un `include /etc/sway/config` solo
-cuenta si ese archivo incluye a su vez `config.d` (se sigue la inclusión). En cualquier otro caso se
+cuenta si ese archivo incluye a su vez `10-systemd-session.conf` (por ejemplo, con
+`include /etc/sway/config.d/*`; se sigue la inclusión). En cualquier otro caso se
 escribe `restart` (también
 en Arch, donde `50-systemd-user.conf` solo importa el entorno): ahí nada arranca el objetivo y la barra
 no arrancaría nunca con `try-restart`. **Después de instalar o quitar `sway-systemd` hay que volver a
