@@ -586,6 +586,17 @@ antiguos se conservan), también una escrita sin Intro y cerrada con el fin de e
 Ctrl-D, Ctrl-D; espacios, Ctrl-D, Ctrl-D) no cuenta como sí ni como no: es «sin respuesta», como
 el fin de entrada sin escribir nada y la ejecución sin terminal. No añade el bloque, pero
 sí refresca los bloques antiguos, también el del perfil por el que se preguntó (ver más abajo).
+`--dry-run` no escribe ni pregunta y toma la respuesta que da Intro (sí): donde la instalación
+ofrecería la pregunta (terminal y sin gestor gráfico, en texto o en la ventana) y el perfil por el
+que se pregunta aún no tiene el bloque, anuncia con su ruta que lo añadiría
+(`install.dry_add_login`; el texto dice que se añade si respondes que sí, porque sin respuesta la
+instalación no lo añade). No lo anuncia si el perfil ya lo tiene (entonces solo anuncia, si
+cambiaría, que lo actualizaría; la detección del bloque lee las líneas como el programa que lo
+escribe, así que cuenta también un perfil con finales de línea CRLF o CR), si no hay terminal, si
+hay gestor gráfico ni con `--uninstall`. Con un shell sin perfil soportado, donde la instalación
+ofrecería la pregunta (terminal y sin gestor gráfico, en texto o en la ventana, que no ofrece la
+opción para ese shell), muestra el mismo aviso que ella (`install.tty_login_unsupported`; la
+instalación hecha desde la ventana lo escribe en su registro).
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `$ZDOTDIR/.zprofile` en Zsh o `~/.profile` en sh,
 dash y ksh. En Zsh, con `ZDOTDIR` sin definir el perfil es `~/.zprofile`; uno relativo se toma

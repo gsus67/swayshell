@@ -630,6 +630,7 @@
   "install.disable_failed": "No se pudo deshabilitar {unit}.",
   "install.dry_configure_sway": "Se retiraría {legacy_unit} si existe y se configuraría el autoarranque en {path}.",
   "install.dry_refresh_login": "Se actualizaría el bloque de arranque de Sway de una instalación anterior en {path} (salvo que el instalador pregunte por la primera consola, tty1, y respondas que no).",
+  "install.dry_add_login": "Se añadiría a {path} el bloque que arranca Sway al iniciar sesión en la primera consola, tty1, si respondes que sí (Intro) cuando el instalador pregunte por ella.",
   "install.dry_install": "Se prepararía {config} y sus módulos, se crearía el enlace {cli} y se instalaría {unit}.",
   "install.foot_edit_failed": "No se pudo quitar la línea include= del tema de foot de {path}/foot.ini; el archivo queda intacto y se conserva el tema de foot. El resto de la desinstalación ya se ha hecho: corrige el problema y repite --uninstall.",
   "install.foot_theme_kept": "Se conserva el tema de foot personalizado o no reconocido: {path}",
