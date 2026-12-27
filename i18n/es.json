@@ -717,6 +717,7 @@
   "install.unit_dropins": "Aviso: la desinstalación no quita los ajustes adicionales de {path}. Bórralos si no los necesitas.",
   "install.dry_uninstall_exe": "El instalador quitaría lo que haya del controlador de programas de Windows (el lanzador, su generador de miniaturas, las copias antiguas del script y del lanzador, y solo su entrada en las aplicaciones predeterminadas); los archivos modificados o ajenos y tu elección de desactivarlo se conservan.",
   "install.dry_uninstall_exe_unchecked": "No se pudo comprobar si hay algo que quitar del lanzador de programas de Windows y de su generador de miniaturas (por ejemplo, la carpeta de configuración es un enlace, no es una carpeta o no se puede abrir, o una ruta no es válida; puede haber otras causas): la desinstalación real lo intentaría y, si algo falla, avisaría de que no pudo retirarlo del todo.",
+  "install.dry_uninstall_udev_helper_unchecked": "No se pudo comprobar si hay algo que quitar del ayudante de permisos de dispositivos de los drivers ni de sus reglas udev: la desinstalación real lo intentaría y, si algo falla, avisaría de que no pudo quitarlo del todo.",
   "install.exe_handler_remove_failed": "No se pudo retirar del todo el lanzador de programas de Windows o su generador de miniaturas; revisa los archivos de swayshell en tus carpetas de datos y de configuración.",
   "install.dry_uninstall_foot": "Se quitarían {path}/swayshell-theme.ini solo si es el generado y foot.ini solo si su contenido es exactamente el stub generado; un foot.ini con tus ajustes conserva todo salvo la línea include= del tema; un foot.ini que es un enlace simbólico no se toca nunca (al desinstalar, si el tema ya no existe y el enlace legible conserva la línea include=, se avisa).",
   "install.dry_uninstall_sway": "Se revisaría {path} para quitar el autoarranque gestionado y restaurar los bloques de barra comentados por swayshell.",
@@ -2559,6 +2560,7 @@
   "modules_manager.permission_state": "Estado",
   "modules_manager.permission_in_place": "Instalada",
   "modules_manager.permission_not_in_place": "No instalada",
+  "modules_manager.permission_state_unknown": "No se pudo comprobar: la regla puede estar instalada",
   "modules_manager.permission_install": "Instalar permiso",
   "modules_manager.permission_remove": "Quitar permiso",
   "modules_manager.permission_warning": "Pide la contraseña de administrador con el diálogo de Polkit, que muestra la orden exacta. Un programa que ya corre como tú podría pedir ese mismo diálogo con otros datos: la protección es la contraseña, no la ventana.",
@@ -2581,6 +2583,8 @@
   "udev.no_subsystem": "{file}, línea {line}: no indica el subsistema (usb, hidraw o tty).",
   "udev.unrecognised": "{file}, línea {line}: formato no reconocido.",
   "udev.unreadable": "{file}: no se puede leer.",
+  "udev.identity_unreadable": "No se pudo leer del sistema qué hay conectado, así que no se sabe si este dispositivo lo está.",
+  "udev.sysfs_unreadable": "No se pudo comprobar qué dispositivo es, así que no se ofrece instalar el permiso.",
   "udev.not_regular": "{file}: no es un archivo normal.",
   "udev.too_big": "{file}: es demasiado grande.",
   "udev.not_text": "{file}: no es texto UTF-8.",
@@ -2620,10 +2624,11 @@
   "udev_helper.installed": "Ayudante de permisos de dispositivos instalado.",
   "udev_helper.remove_review": "Se quitará como administrador lo siguiente (el ayudante, su acción de Polkit y las reglas udev que generó):\n{paths}",
   "udev_helper.confirm_remove": "¿Quitarlo? Se pedirá tu contraseña de administrador (Enter acepta).",
-  "udev_helper.remove_failed": "No se pudo quitar del todo el ayudante de permisos de dispositivos; revisa /usr/libexec/swayshell y /etc/udev/rules.d.",
+  "udev_helper.remove_failed": "No se pudo quitar del todo el ayudante de permisos de dispositivos; revisa /usr/libexec/swayshell y /etc/udev/rules.d. Desenchufa y vuelve a enchufar los dispositivos que tenían permiso: el acceso que ya tenían puede seguir.",
+  "udev_helper.state_unreadable": "No se pudo comprobar qué hay instalado del ayudante de permisos de dispositivos; no se ha quitado nada. Revisa /usr/libexec/swayshell, /usr/share/polkit-1/actions y /etc/udev/rules.d.",
   "udev_helper.removed": "Ayudante de permisos de dispositivos quitado.",
   "install.udev_helper_failed": "No se pudo instalar el ayudante de permisos de dispositivos de los drivers. El resto de la instalación sí terminó; puedes repetirlo con --driver-permissions.",
   "install.dry_udev_helper": "El instalador pediría tu contraseña de administrador para instalar el ayudante de permisos de dispositivos de los drivers (/usr/libexec/swayshell/udev-uaccess y su acción de Polkit), mostrando antes su SHA-256.",
   "install.dry_uninstall_udev_helper": "El instalador quitaría, con tu contraseña de administrador, el ayudante de permisos de dispositivos de los drivers, su acción de Polkit y las reglas udev que generó, si existen.",
-  "install.udev_helper_remove_failed": "No se pudo quitar del todo el ayudante de permisos de dispositivos de los drivers; revisa /usr/libexec/swayshell y /etc/udev/rules.d."
+  "install.udev_helper_remove_failed": "No se pudo quitar del todo el ayudante de permisos de dispositivos de los drivers; revisa /usr/libexec/swayshell y /etc/udev/rules.d. Desenchufa y vuelve a enchufar los dispositivos que tenían permiso: el acceso que ya tenían puede seguir."
 }

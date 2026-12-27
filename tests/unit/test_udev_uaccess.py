@@ -3,6 +3,7 @@
 Temporary directories and injected runners only: nothing here writes under /etc, runs pkexec or reads a file
 outside the temporary folder.
 """
+import errno
 import fnmatch
 import hashlib
 import importlib.util
@@ -856,7 +857,10 @@ class AnalysisTests(Folder):
                 patch("subprocess.Popen", side_effect=AssertionError("popen")), \
                 patch("os.system", side_effect=AssertionError("system")):
             self.plan()
-        self.assertEqual(sorted(name for name in opened if name.endswith((".rules", ".sh"))),
+        # The installed rule is also opened (to tell its state); it is not a file of the module.
+        installed = str(self.rules_directory) + os.sep
+        self.assertEqual(sorted(name for name in opened
+                                if name.endswith((".rules", ".sh")) and not name.startswith(installed)),
                          ["70-vendor.rules", udev_uaccess.SCRIPT_NAME])
 
     def test_criterion_1_a_file_changed_after_the_review_gives_a_different_rule_or_a_rejection(self):
@@ -2276,6 +2280,61 @@ class SetupTests(unittest.TestCase):
         for item in self.ran:
             self.assertFalse(any(part.startswith(("--attr-match", "--action=add")) for part in item), item)
 
+    def installed_for_removal(self):
+        """The root program with its helper installed, one generated rule and its device connected."""
+        space = self.program()
+        usb = FakeUsb(self.root)
+        usb.add("1-1", vendor="1a86", product="5722")
+        space.update(SYSFS_USB=str(usb.sysfs), SYSFS_DEVICES=usb.prefix)
+        self.run_install(space, self.payload())
+        rule = Path(space["RULES"]) / "70-swayshell-1a86-5722.rules"
+        rule.write_text("x\n")
+        self.ran.clear()
+        return space, usb, rule
+
+    def remove_as_root(self, space):
+        with patch("os.geteuid", return_value=0), patch("os.umask"), redirect_stderr(io.StringIO()):
+            return space["main"](["remove"])
+
+    def test_the_root_removal_fails_and_deletes_nothing_when_the_rules_cannot_be_listed(self):
+        space, _usb, rule = self.installed_for_removal()
+        with patch("os.listdir", failing_on(os.listdir, space["RULES"], errno.EACCES)):
+            self.assertEqual(self.remove_as_root(space), 1)
+        self.assertTrue(rule.exists())
+        self.assertTrue(Path(space["HELPER"]).exists())
+        self.assertEqual(self.ran, [])
+
+    def test_the_root_removal_is_a_failure_when_a_device_cannot_be_looked_up(self):
+        for name, target in (("listing", ()), ("identifier", ("1-1", "idVendor"))):
+            with self.subTest(name=name):
+                self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                space, usb, rule = self.installed_for_removal()
+                path = os.path.join(str(usb.sysfs), *target) if target else str(usb.sysfs)
+                what, real = ("builtins.open", open) if target else ("os.listdir", os.listdir)
+                with patch(what, failing_on(real, path)):
+                    self.assertEqual(self.remove_as_root(space), 1)
+                # The rule is gone and udev read that; only the devices were not told.
+                self.assertFalse(rule.exists())
+                self.assertEqual(self.ran, [["/usr/bin/udevadm", "control", "--reload"]])
+
+    def test_what_is_installed_is_never_reported_as_nothing_when_it_cannot_be_looked_up(self):
+        rules = self.root / "rules.d"
+        rules.mkdir()
+        absent = str(self.root / "no-helper")
+        with patch.object(setup, "HELPER_TARGET", absent), patch.object(setup, "POLICY_TARGET", absent):
+            self.assertEqual(setup.installed_paths(str(self.root / "no-rules")), [])
+            for what, real, target in (("os.listdir", os.listdir, str(rules)), ("os.lstat", os.lstat, absent)):
+                with self.subTest(what=what), patch(what, failing_on(real, target, errno.EACCES)), \
+                        self.assertRaises(OSError):
+                    setup.installed_paths(str(rules))
+        for check in (True, False):
+            with self.subTest(check=check), \
+                    patch.object(setup, "installed_paths", side_effect=PermissionError("rules.d")), \
+                    patch.object(setup.subprocess, "run", side_effect=AssertionError("sudo")), \
+                    redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(setup.remove(yes=True, check=check), 1)
+                self.assertTrue(stderr.getvalue().strip())
+
     def test_the_root_program_refuses_to_run_without_root_and_any_other_arguments(self):
         source = setup.ROOT_PROGRAM.rsplit("sys.exit(main(", 1)[0]
         space = {"__name__": "root_program"}
@@ -2427,6 +2486,165 @@ class CommandLineTests(unittest.TestCase):
         change.assert_not_called()
 
 
+def failing_on(real, target, code=errno.EIO):
+    """`real`, except for the path `target`, where it raises the `OSError` of `code`."""
+    def call(path=".", *args, **kwargs):
+        if str(path) == str(target):
+            raise OSError(code, os.strerror(code), str(path))
+        return real(path, *args, **kwargs)
+    return call
+
+
+class UnreadableSysfsTests(unittest.TestCase):
+    """What cannot be read is never taken as "there is nothing": it fails closed."""
+
+    def setUp(self):
+        self.enterContext(using_language("en"))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.directory = self.root / "rules.d"
+        self.directory.mkdir()
+        self.usb = FakeUsb(self.root)
+        self.device = self.usb.add("1-1")
+        self.sysfs = str(self.usb.sysfs)
+        self.identifier = os.path.join(self.sysfs, "1-1", "idVendor")
+        self.rule = self.directory / "70-swayshell-1a86-5722.rules"
+        self.commands = []
+
+    def runner(self, argv, **_kwargs):
+        self.commands.append(list(argv))
+        return answer(0)
+
+    def execute(self, remove=False):
+        request = {"remove": remove, "subsystem": "usb", "vendor": "1a86", "product": "5722",
+                   "sha256": "" if remove else helper.rule_digest("usb", "1a86", "5722")}
+        return helper.execute(request, directory=str(self.directory), runner=self.runner, sysfs=self.sysfs,
+                              prefix=self.usb.prefix)
+
+    def listing_fails_after(self, successes):
+        """The listing of the USB devices of sysfs works `successes` times and then fails."""
+        real = os.listdir
+        calls = []
+
+        def listdir(path="."):
+            if str(path) == self.sysfs:
+                calls.append(path)
+                if len(calls) > successes:
+                    raise OSError(errno.EIO, os.strerror(errno.EIO), self.sysfs)
+            return real(path)
+        return patch("os.listdir", listdir)
+
+    def test_a_listing_that_fails_after_the_check_undoes_the_rule_and_is_uncertain(self):
+        for previous in ("old\n", None):
+            with self.subTest(previous=previous):
+                self.commands.clear()
+                if previous is not None:
+                    self.rule.write_text(previous, encoding="ascii")
+                with self.listing_fails_after(1), self.assertRaises(helper.Incomplete):
+                    self.execute()
+                if previous is None:
+                    self.assertFalse(self.rule.exists())
+                else:
+                    self.assertEqual(self.rule.read_text(encoding="ascii"), previous)
+                    self.rule.unlink()
+                self.assertFalse(any("trigger" in argv for argv in self.commands))
+                self.assertEqual(self.commands[-1], ["/usr/bin/udevadm", "control", "--reload"])
+
+    def test_a_removal_that_cannot_list_the_devices_is_uncertain(self):
+        self.rule.write_text("old\n", encoding="ascii")
+        with self.listing_fails_after(0), self.assertRaises(helper.Incomplete):
+            self.execute(remove=True)
+        self.assertFalse(self.rule.exists())
+        self.assertEqual(self.commands, [["/usr/bin/udevadm", "control", "--reload"]])
+
+    def test_an_installation_that_cannot_list_the_devices_is_a_failure_that_changes_nothing(self):
+        with self.listing_fails_after(0), self.assertRaises(OSError):
+            self.execute()
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.assertEqual(self.commands, [])
+
+    def test_identifiers_that_cannot_be_read_are_an_error_in_both_copies(self):
+        for code in (errno.EIO, errno.EACCES):
+            for function in (helper.usb_devices, udev_uaccess.connected_devices):
+                with self.subTest(code=code, function=function.__name__), \
+                        patch("builtins.open", failing_on(open, self.identifier, code)), \
+                        self.assertRaises(OSError):
+                    function("1a86", "5722", self.sysfs)
+
+    def test_only_a_device_that_is_gone_is_left_out(self):
+        second = self.usb.add("1-2")
+        for code in (errno.ENOENT, errno.ENODEV):
+            with self.subTest(code=code), patch("builtins.open", failing_on(open, self.identifier, code)):
+                self.assertEqual([item["path"] for item in helper.usb_devices("1a86", "5722", self.sysfs)],
+                                 [second])
+                self.assertEqual(len(udev_uaccess.connected_devices("1a86", "5722", self.sysfs)), 1)
+
+    def test_a_path_that_cannot_be_resolved_is_an_error_unless_the_device_is_gone(self):
+        link = os.path.join(self.sysfs, "1-1")
+        real = os.path.realpath
+        with patch("os.path.realpath", failing_on(real, link, errno.EACCES)), self.assertRaises(OSError):
+            helper.usb_devices("1a86", "5722", self.sysfs)
+        with patch("os.path.realpath", failing_on(real, link, errno.ENOENT)):
+            self.assertEqual(helper.usb_devices("1a86", "5722", self.sysfs), [])
+
+    def test_a_target_that_cannot_be_looked_up_is_an_error(self):
+        with patch("os.stat", failing_on(os.stat, self.device, errno.EACCES)), \
+                patch.object(helper, "usb_devices", return_value=[{"path": self.device, "storage": False}]), \
+                self.assertRaises(OSError):
+            helper.trigger_targets("1a86", "5722", self.sysfs, self.usb.prefix)
+
+    def test_the_client_starts_no_installation_when_sysfs_cannot_be_read(self):
+        def runner(*_args, **_kwargs):
+            raise AssertionError("started")
+
+        digest = udev_uaccess.rule_digest("usb", "1a86", "5722")
+        with self.listing_fails_after(0), redirect_stderr(io.StringIO()):
+            self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", digest, runner=runner,
+                                                 sysfs=self.sysfs), "udev.failed")
+        # A removal does not depend on sysfs.
+        with self.listing_fails_after(0):
+            self.assertEqual(udev_uaccess.change(True, "usb", "1a86", "5722", sysfs=self.sysfs,
+                                                 runner=lambda *a, **k: answer(0)), "")
+
+
+class UnreadablePlanTests(Folder):
+    """The reading that the window shows never presents what it could not read as absent."""
+
+    def setUp(self):
+        super().setUp()
+        self.usb.add()
+        self.write()
+
+    def test_a_sysfs_that_cannot_be_read_blocks_the_installation_and_says_so(self):
+        with patch("os.listdir", failing_on(os.listdir, self.usb.sysfs)), redirect_stderr(io.StringIO()):
+            device = self.plan()["devices"][0]
+        self.assertFalse(device["connected"])
+        self.assertEqual(device["identity"], udev_uaccess.t("udev.identity_unreadable"))
+        self.assertEqual(device["blocked"], udev_uaccess.t("udev.sysfs_unreadable"))
+        self.assertIs(device["installed"], False)
+
+    def test_a_rule_that_cannot_be_read_has_an_unknown_state(self):
+        device = self.plan()["devices"][0]
+        path = self.rules_directory / device["name"]
+        with patch("os.open", failing_on(os.open, path, errno.EACCES)):
+            self.assertIsNone(self.plan()["devices"][0]["installed"])
+        path.mkdir()
+        self.assertIsNone(self.plan()["devices"][0]["installed"])
+        path.rmdir()
+        path.symlink_to(self.root / "elsewhere")
+        self.assertIsNone(self.plan()["devices"][0]["installed"])
+
+    def test_a_driver_folder_that_cannot_be_opened_is_rejected_and_an_absent_one_has_no_step(self):
+        with patch("os.open", failing_on(os.open, self.module, errno.EACCES)):
+            result = self.plan()
+        self.assertTrue(result["available"])
+        self.assertEqual(result["rejected"], [udev_uaccess.t("udev.unreadable", file="driver")])
+        self.assertEqual(result["devices"], [])
+        absent = udev_uaccess.plan(self.root / "nothing", rules_directory=str(self.rules_directory),
+                                   sysfs=str(self.usb.sysfs))
+        self.assertFalse(absent["available"])
+        self.assertEqual(absent["rejected"], [])
+
+
 class WindowAndInstallerTests(unittest.TestCase):
     def setUp(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
@@ -2461,9 +2679,12 @@ class WindowAndInstallerTests(unittest.TestCase):
         for field in ("deviceBlock.modelData.identity", "deviceBlock.modelData.blocked"):
             self.assertIn(f"window.plain({field}", self.code)
         self.assertIn('"modules_manager.permission_identity"', self.code)
-        # Permitting needs the device connected and not blocked; removing only needs the rule installed.
-        self.assertRegex(self.code, r"installed === true\s*\|\|\s*\(deviceBlock\.modelData\.connected === true\s*"
+        # Permitting needs the device connected and not blocked; removing only needs a rule that may be there.
+        self.assertRegex(self.code, r"installed !== false\s*\|\|\s*\(deviceBlock\.modelData\.connected === true\s*"
                                     r"&&\s*window\.plain\(deviceBlock\.modelData\.blocked, 400\) === \"\"\)")
+        # A state that could not be read (null) is neither shown as absent nor offered for installing.
+        self.assertIn('"modules_manager.permission_state_unknown"', self.code)
+        self.assertIn("window.askPermission(deviceBlock.index, deviceBlock.modelData.installed !== false)", self.code)
         # No claim that the hash binds what root runs.
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
@@ -2503,7 +2724,12 @@ class WindowAndInstallerTests(unittest.TestCase):
         self.assertLess(script.rindex("if $driver_permissions; then", 0, install_call + 1),
                         install_call)
         self.assertIn("[--driver-permissions]", script)
+        # A dry run that could not check says so; only "nothing of ours" (3) is silent.
+        self.assertRegex(script, r"elif \(\( udev_status != 3 \)\); then\s+"
+                                 r"message install\.dry_uninstall_udev_helper_unchecked")
         for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn("install.dry_uninstall_udev_helper_unchecked", catalog)
             usage = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))["install.usage"]
             self.assertIn("[--driver-permissions]", usage)
 

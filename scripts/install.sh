@@ -1420,7 +1420,11 @@ if $uninstall; then
         if ! $blocks_kept; then
             udev_status=0
             "$translator" -IB "$root/scripts/udev_helper_setup.py" remove --check || udev_status=$?
-            if (( udev_status == 0 )); then message install.dry_uninstall_udev_helper; fi
+            if (( udev_status == 0 )); then
+                message install.dry_uninstall_udev_helper
+            elif (( udev_status != 3 )); then
+                message install.dry_uninstall_udev_helper_unchecked
+            fi
         fi
         exit 0
     fi

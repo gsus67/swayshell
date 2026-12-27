@@ -81,6 +81,7 @@ with the size of the file, not with what is left), so in those cases it fails cl
 Everything here uses only the standard library and absolute paths: the interpreter runs isolated (`-I`).
 """
 
+import errno
 import hashlib
 import os
 import re
@@ -269,13 +270,32 @@ def run_command(runner, argv):
         raise OSError(argv[0] + " failed")
 
 
+def sysfs_value(directory, name):
+    """A small attribute of sysfs (kernel text). Raises `OSError` when it cannot be read."""
+    with open(os.path.join(directory, name), "rb") as handle:
+        return handle.read(257).decode("utf-8", "replace").strip()
+
+
 def sysfs_text(directory, name):
-    """A small attribute of sysfs (kernel text), or None when it cannot be read."""
+    """The same, or None when it cannot be read: only for callers that treat None as the unsafe answer."""
     try:
-        with open(os.path.join(directory, name), "rb") as handle:
-            return handle.read(257).decode("utf-8", "replace").strip()
+        return sysfs_value(directory, name)
     except OSError:
         return None
+
+
+def same_ids(directory, vendor, product):
+    """True when the USB device in `directory` has those identifiers.
+
+    A device that is gone (unplugged since it was listed) has not. Any other read error raises `OSError`:
+    that device could be the one asked about, so it is never left out in silence.
+    """
+    try:
+        return sysfs_value(directory, "idVendor") == vendor and sysfs_value(directory, "idProduct") == product
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENODEV):
+            return False
+        raise
 
 
 def interface_classes(directory, device_name):
@@ -346,20 +366,25 @@ def usb_devices(vendor, product, sysfs=SYSFS_USB):
     protocol 01), `wireless` for class e0 (the device or an interface) and `foreign_hid` as `foreign_hid`
     says. A list longer than `MAX_SYSFS_ENTRIES` is not cut: it gives one entry without a path whose class
     cannot be read (`OVERFLOW`), so that an installation is refused as storage and a trigger fails.
+
+    An empty list means that no such device is connected, never that sysfs could not be read: a failure to
+    list it, to read the identifiers of a device or to resolve its path raises `OSError`. Only a device that
+    is gone since it was listed is left out.
     """
-    try:
-        names = sorted(name for name in os.listdir(sysfs) if ":" not in name)
-    except OSError:
-        return []
+    names = sorted(name for name in os.listdir(sysfs) if ":" not in name)
     if len(names) > MAX_SYSFS_ENTRIES:
         return [dict(OVERFLOW)]
     found = []
     for name in names:
         directory = os.path.join(sysfs, name)
-        if sysfs_text(directory, "idVendor") != vendor or sysfs_text(directory, "idProduct") != product:
+        if not same_ids(directory, vendor, product):
+            continue
+        try:
+            real = os.path.realpath(directory, strict=True)
+        except FileNotFoundError:
             continue
         classes, keyboard = interface_classes(directory, name)
-        found.append({"path": os.path.realpath(directory),
+        found.append({"path": real,
                       "storage": STORAGE_CLASS in classes or UNREADABLE_CLASS in classes,
                       "hub": HUB_CLASS in classes, "keyboard": keyboard, "wireless": WIRELESS_CLASS in classes,
                       "foreign_hid": foreign_hid(directory, name)})
@@ -397,14 +422,20 @@ def trigger_targets(vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES):
     """The sysfs paths of the connected devices with those ids to trigger `change` on.
 
     A path outside the kernel's device tree (or gone since it was listed) is never passed to udevadm. A
-    list too long to be read whole is an error (`OSError`), never a cut: a device that was not read would
-    keep what the rule gives or takes.
+    list that cannot be read, or too long to be read whole, is an error (`OSError`), never an empty or a cut
+    list: a device that was not read would keep what the rule gives or takes.
     """
     targets = []
     for device in usb_devices(vendor, product, sysfs):
         if not device["path"] and device["storage"]:
             raise OSError("sysfs lists more USB devices than this program reads")
-        if device["path"].startswith(prefix) and os.path.isdir(device["path"]):
+        if not device["path"].startswith(prefix):
+            continue
+        try:
+            mode = os.stat(device["path"]).st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(mode):
             targets.append(device["path"])
     return targets
 

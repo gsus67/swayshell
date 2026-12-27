@@ -43,10 +43,11 @@ NOTHING_TO_REMOVE = 3
 
 # This literal is passed to the system interpreter: root never runs or reads a writable script.
 ROOT_PROGRAM = r'''
-import glob
+import errno
 import hashlib
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -114,37 +115,51 @@ def install(helper_digest, policy_digest):
 
 
 def attribute(directory, name):
+    """An attribute of a sysfs entry; None only when it is not there (any more)."""
     try:
         with open(os.path.join(directory, name), "rb") as handle:
             return handle.read(257).decode("utf-8", "replace").strip()
-    except OSError:
-        return None
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENODEV):
+            return None
+        raise
 
 
 def device_paths(vendor, product):
-    """The real sysfs paths of the USB devices connected now with those identifiers."""
-    try:
-        names = sorted(os.listdir(SYSFS_USB))
-    except OSError:
-        return []
+    """The real sysfs paths of the USB devices connected now with those identifiers.
+
+    An empty list means that none is connected, never that sysfs could not be read: that raises OSError."""
+    names = sorted(name for name in os.listdir(SYSFS_USB) if ":" not in name)
+    if len(names) > 1024:
+        raise OSError("too many entries in " + SYSFS_USB)
     found = []
-    for name in names[:1024]:
+    for name in names:
         directory = os.path.join(SYSFS_USB, name)
-        if ":" not in name and attribute(directory, "idVendor") == vendor \
-                and attribute(directory, "idProduct") == product:
-            path = os.path.realpath(directory)
-            if path.startswith(SYSFS_DEVICES) and os.path.isdir(path):
-                found.append(path)
+        if attribute(directory, "idVendor") != vendor or attribute(directory, "idProduct") != product:
+            continue
+        try:
+            path = os.path.realpath(directory, strict=True)
+            if not path.startswith(SYSFS_DEVICES) or not stat.S_ISDIR(os.stat(path).st_mode):
+                continue
+        except FileNotFoundError:
+            continue
+        found.append(path)
     return found
 
 
 def remove():
+    """Delete the generated rules, the helper and its action. When the rules cannot be listed nothing is
+    deleted; a device that cannot be looked up or triggered afterwards makes the whole removal a failure."""
+    try:
+        names = sorted(os.listdir(RULES))
+    except FileNotFoundError:
+        names = []
     devices = set()
-    for path in glob.glob(RULES + "/70-swayshell-*.rules"):
-        found = GENERATED.fullmatch(os.path.basename(path))
+    for name in names:
+        found = GENERATED.fullmatch(name)
         if found:
             devices.add((found.group(1), found.group(2)))
-            os.unlink(path)
+            os.unlink(os.path.join(RULES, name))
     for path in (HELPER, POLICY):
         try:
             os.unlink(path)
@@ -196,11 +211,19 @@ def read_regular(path):
 
 
 def installed_paths(rules_directory=RULES_DIRECTORY):
-    """What of this step is on the system: the helper, its action and the generated rules."""
-    found = [path for path in (HELPER_TARGET, POLICY_TARGET) if os.path.lexists(path)]
+    """What of this step is on the system: the helper, its action and the generated rules.
+
+    An empty list means that nothing is there, never that it could not be looked up: that raises OSError."""
+    found = []
+    for path in (HELPER_TARGET, POLICY_TARGET):
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        found.append(path)
     try:
         names = sorted(os.listdir(rules_directory))
-    except OSError:
+    except FileNotFoundError:
         return found
     return found + [os.path.join(rules_directory, name) for name in names
                     if GENERATED_RULE.fullmatch(name)]
@@ -236,7 +259,11 @@ def install(*, yes=False):
 
 
 def remove(*, yes=False, check=False):
-    found = installed_paths()
+    try:
+        found = installed_paths()
+    except OSError:
+        print(t("udev_helper.state_unreadable"), file=sys.stderr)
+        return 1
     if not found:
         return NOTHING_TO_REMOVE if check else 0
     if check:

@@ -80,6 +80,7 @@ the product, and any line it does not recognise.
 Nothing here runs when the shell starts: it is called when the person asks for the step of a driver.
 """
 
+import errno
 import hashlib
 import os
 import re
@@ -352,23 +353,53 @@ def read_once(directory_fd, name):
 
 
 def installed_rule(subsystem, vendor, product, directory=RULES_DIRECTORY):
-    """Whether the generated rule is in place (a regular file with exactly that text)."""
+    """Whether the generated rule is in place: True (a regular file with exactly that text), False (no file,
+    or another text) or None when that cannot be known (it cannot be read, or it is not a regular file)."""
     path = os.path.join(directory, rule_name(subsystem, vendor, product))
+    expected = rule_text(subsystem, vendor, product).encode("ascii")
     try:
-        with open(path, "rb") as handle:
-            data = handle.read(len(rule_text(subsystem, vendor, product)) + 1)
-    except OSError:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
         return False
-    return data == rule_text(subsystem, vendor, product).encode("ascii")
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        data = os.read(descriptor, len(expected) + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    return data == expected
+
+
+def sysfs_value(directory, name):
+    """A small attribute of sysfs (kernel text). Raises `OSError` when it cannot be read."""
+    with open(os.path.join(directory, name), "rb") as handle:
+        return handle.read(257).decode("utf-8", "replace").strip()
 
 
 def sysfs_text(directory, name):
-    """A small attribute of sysfs (kernel text), or None when it cannot be read."""
+    """The same, or None when it cannot be read: only where None refuses or is shown as unknown."""
     try:
-        with open(os.path.join(directory, name), "rb") as handle:
-            return handle.read(257).decode("utf-8", "replace").strip()
+        return sysfs_value(directory, name)
     except OSError:
         return None
+
+
+def same_ids(directory, vendor, product):
+    """True when the USB device in `directory` has those identifiers.
+
+    A device that is gone (unplugged since it was listed) has not. Any other read error raises `OSError`:
+    that device could be the one asked about, so it is never left out in silence.
+    """
+    try:
+        return sysfs_value(directory, "idVendor") == vendor and sysfs_value(directory, "idProduct") == product
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENODEV):
+            return False
+        raise
 
 
 def interface_classes(directory, device_name):
@@ -460,17 +491,18 @@ def connected_devices(vendor, product, sysfs=SYSFS_USB):
     class e0 (the device or an interface) and `foreign_hid` as `foreign_hid` says. A list longer than
     `MAX_SYSFS_ENTRIES` is not cut: it gives one entry (`OVERFLOW`) whose class cannot be read, so that it is
     refused as storage.
+
+    An empty list means that no such device is connected, never that sysfs could not be read: a failure to
+    list it or to read the identifiers of a device raises `OSError`. Only a device that is gone since it was
+    listed is left out.
     """
-    try:
-        names = sorted(name for name in os.listdir(sysfs) if ":" not in name)
-    except OSError:
-        return []
+    names = sorted(name for name in os.listdir(sysfs) if ":" not in name)
     if len(names) > MAX_SYSFS_ENTRIES:
         return [dict(OVERFLOW)]
     found = []
     for name in names:
         directory = os.path.join(sysfs, name)
-        if sysfs_text(directory, "idVendor") != vendor or sysfs_text(directory, "idProduct") != product:
+        if not same_ids(directory, vendor, product):
             continue
         classes, keyboard = interface_classes(directory, name)
         found.append({
@@ -513,11 +545,20 @@ def plan(module_directory, *, rules_directory=RULES_DIRECTORY, sysfs=SYSFS_USB):
     (not on `ALLOWED_DEVICES`, whether it is connected or not, or else mass storage, a hub, a HID keyboard, a
     wireless controller or, for hidraw, a HID node that is not a plain USB one). It only limits installing:
     removing a rule that is in place is always possible. Nothing is written or run.
+
+    What cannot be read is never shown as absent: `installed` is None when the state of the rule is unknown;
+    when sysfs cannot be read `connected` is false and `identity` and `blocked` say so; and a module folder
+    that is there but cannot be opened is `rejected`.
     """
     result = {"available": False, "rejected": [], "devices": [], "script": None, "rules": []}
     try:
         folder = os.open(module_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return result  # there is no folder there (a link is not followed): the driver has no step
+        result["available"] = True
+        name = plain_text(os.path.basename(str(module_directory)), 80)
+        result["rejected"].append(t("udev.unreadable", file=name))
         return result
     try:
         with os.scandir(folder) as entries:
@@ -552,15 +593,21 @@ def plan(module_directory, *, rules_directory=RULES_DIRECTORY, sysfs=SYSFS_USB):
             result["rejected"].append(str(error))
             return result
         for subsystem, vendor, product in sorted(found):
-            connected = connected_devices(vendor, product, sysfs)
+            try:
+                connected = connected_devices(vendor, product, sysfs)
+                identity, blocked = identity_text(connected), blocked_text(connected, subsystem)
+            except OSError:
+                traceback.print_exc()
+                connected = []
+                identity, blocked = t("udev.identity_unreadable"), t("udev.sysfs_unreadable")
             result["devices"].append({
                 "subsystem": subsystem, "vendor": vendor, "product": product,
                 "name": rule_name(subsystem, vendor, product), "rule": rule_text(subsystem, vendor, product),
                 "sha256": rule_digest(subsystem, vendor, product),
                 "installed": installed_rule(subsystem, vendor, product, rules_directory),
-                "connected": bool(connected), "identity": identity_text(connected),
+                "connected": bool(connected), "identity": identity,
                 "blocked": (t("udev.not_allowed") if (subsystem, vendor, product) not in ALLOWED_DEVICES
-                            else blocked_text(connected, subsystem)),
+                            else blocked),
             })
         return result
     finally:

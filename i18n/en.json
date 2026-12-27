@@ -717,6 +717,7 @@
   "install.unit_dropins": "Warning: uninstalling does not remove the additional settings in {path}. Delete them if you do not need them.",
   "install.dry_uninstall_exe": "The installer would remove whatever there is of the Windows-program handler (the launcher, its thumbnailer, old copies of the script and the launcher, and only its entry in the default applications); changed or foreign files and your choice to disable it are kept.",
   "install.dry_uninstall_exe_unchecked": "Could not check whether there is anything to remove of the Windows-program launcher and its thumbnailer (for example, the configuration folder is a link, is not a folder or cannot be opened, or a path is not valid; there may be other causes): the real uninstall would try and, if something fails, report that it could not remove it completely.",
+  "install.dry_uninstall_udev_helper_unchecked": "Could not check whether there is anything to remove of the device permissions helper of the drivers or its udev rules: the real uninstall would try and, if something fails, report that it could not remove it completely.",
   "install.exe_handler_remove_failed": "Could not fully remove the Windows-program launcher or its thumbnailer; check the swayshell files in your data and configuration folders.",
   "install.dry_uninstall_foot": "The installer would remove {path}/swayshell-theme.ini only when it is the generated one and foot.ini only when its content is exactly the generated stub; a foot.ini with your own settings keeps everything but the theme include= line; a foot.ini that is a symbolic link is never touched (when uninstalling, if the theme no longer exists and the readable link keeps the include= line, you are warned).",
   "install.dry_uninstall_sway": "The installer would check {path}, remove managed autostart, and restore bar blocks commented out by swayshell.",
@@ -2559,6 +2560,7 @@
   "modules_manager.permission_state": "State",
   "modules_manager.permission_in_place": "Installed",
   "modules_manager.permission_not_in_place": "Not installed",
+  "modules_manager.permission_state_unknown": "It could not be checked: the rule may be installed",
   "modules_manager.permission_install": "Install permission",
   "modules_manager.permission_remove": "Remove permission",
   "modules_manager.permission_warning": "It asks for the administrator password in the Polkit dialog, which shows the exact command. A program that already runs as you could ask for that same dialog with other data: the protection is the password, not this window.",
@@ -2581,6 +2583,8 @@
   "udev.no_subsystem": "{file}, line {line}: it does not give the subsystem (usb, hidraw or tty).",
   "udev.unrecognised": "{file}, line {line}: unrecognised format.",
   "udev.unreadable": "{file}: it cannot be read.",
+  "udev.identity_unreadable": "What is connected could not be read from the system, so it is not known whether this device is.",
+  "udev.sysfs_unreadable": "It could not be checked which device it is, so installing the permission is not offered.",
   "udev.not_regular": "{file}: it is not a regular file.",
   "udev.too_big": "{file}: it is too big.",
   "udev.not_text": "{file}: it is not UTF-8 text.",
@@ -2620,10 +2624,11 @@
   "udev_helper.installed": "Device permissions helper installed.",
   "udev_helper.remove_review": "As administrator it will remove the following (the helper, its Polkit action and the udev rules it generated):\n{paths}",
   "udev_helper.confirm_remove": "Remove it? Your administrator password will be asked (Enter accepts).",
-  "udev_helper.remove_failed": "The device permissions helper could not be fully removed; check /usr/libexec/swayshell and /etc/udev/rules.d.",
+  "udev_helper.remove_failed": "The device permissions helper could not be fully removed; check /usr/libexec/swayshell and /etc/udev/rules.d. Unplug the devices that had a permission and plug them in again: the access they already had may remain.",
+  "udev_helper.state_unreadable": "What is installed of the device permissions helper could not be checked; nothing was removed. Check /usr/libexec/swayshell, /usr/share/polkit-1/actions and /etc/udev/rules.d.",
   "udev_helper.removed": "Device permissions helper removed.",
   "install.udev_helper_failed": "The device permissions helper of the drivers could not be installed. The rest of the installation did finish; you can repeat it with --driver-permissions.",
   "install.dry_udev_helper": "The installer would ask for your administrator password to install the device permissions helper of the drivers (/usr/libexec/swayshell/udev-uaccess and its Polkit action), showing their SHA-256 first.",
   "install.dry_uninstall_udev_helper": "The installer would remove, with your administrator password, the device permissions helper of the drivers, its Polkit action and the udev rules it generated, if they exist.",
-  "install.udev_helper_remove_failed": "The device permissions helper of the drivers could not be fully removed; check /usr/libexec/swayshell and /etc/udev/rules.d."
+  "install.udev_helper_remove_failed": "The device permissions helper of the drivers could not be fully removed; check /usr/libexec/swayshell and /etc/udev/rules.d. Unplug the devices that had a permission and plug them in again: the access they already had may remain."
 }

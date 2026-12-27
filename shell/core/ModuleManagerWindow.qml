@@ -790,23 +790,28 @@ FloatingWindow {
 
                             Field {
                                 label: I18n.t("modules_manager.permission_state")
+                                // `installed` is null when the rule could not be read: it is never shown as absent.
                                 value: I18n.t(deviceBlock.modelData.installed === true
-                                    ? "modules_manager.permission_in_place" : "modules_manager.permission_not_in_place")
+                                    ? "modules_manager.permission_in_place"
+                                    : deviceBlock.modelData.installed === false
+                                        ? "modules_manager.permission_not_in_place"
+                                        : "modules_manager.permission_state_unknown")
                             }
 
                             IconButton {
                                 Layout.alignment: Qt.AlignRight
-                                label: I18n.t(deviceBlock.modelData.installed === true
+                                label: I18n.t(deviceBlock.modelData.installed !== false
                                     ? "modules_manager.permission_remove" : "modules_manager.permission_install")
                                 // Installing needs the device connected (its identity is read) and not refused (not on
                                 // the closed list, mass storage, hub, HID keyboard, wireless controller, foreign HID
-                                // node). Removing is always possible: it needs no connected device nor the closed list
-                                // (it never widens access). The helper checks the installation again as root.
+                                // node). Removing is always possible, also when the state of the rule is unknown: it
+                                // needs no connected device nor the closed list (it never widens access). The helper
+                                // checks the installation again as root.
                                 enabled: !window.busy && window.confirming === ""
-                                    && (deviceBlock.modelData.installed === true
+                                    && (deviceBlock.modelData.installed !== false
                                         || (deviceBlock.modelData.connected === true
                                             && window.plain(deviceBlock.modelData.blocked, 400) === ""))
-                                onClicked: window.askPermission(deviceBlock.index, deviceBlock.modelData.installed === true)
+                                onClicked: window.askPermission(deviceBlock.index, deviceBlock.modelData.installed !== false)
                             }
                         }
                     }
