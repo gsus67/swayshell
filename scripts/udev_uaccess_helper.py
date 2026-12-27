@@ -54,11 +54,14 @@ connected later is not tagged, whatever it declares at that moment. The identifi
 it only if it declares the boot protocol of a keyboard, 03/xx/01, and if it does not it is one more case of
 the next risk). What remains: a device that shares the identifiers and does not declare the boot protocol
 of a keyboard gets the access too; a bridge without HID children when it is checked may get one later (the
-check reads what is connected now); `usb_id` reads the descriptors of the device with a fixed-size buffer
-(some 512 bytes) and stops at a descriptor that is malformed (a length under 3), so a device made for it
-could leave an interface out of `ID_USB_INTERFACES` and so pass the condition of the rule (the check at
-install time reads sysfs and is not fooled by that); and through usbfs a process of the user can change the
-configuration of the device (see docs/MODULOS-EXTERNOS.md).
+check reads what is connected now); `usb_id` reads the `descriptors` file of the device into a buffer of
+18 + 65535 bytes, and the 512 bytes are the list it produces (`ID_USB_INTERFACES`, some 72 different
+interfaces), so a device made for it with more different interfaces than fit there could leave one out of a
+list that is still whole and so pass the condition of the rule (the check at install time reads sysfs and is
+not fooled by that); and through usbfs a process of the user can change the configuration of the device (see
+docs/MODULOS-EXTERNOS.md). A list that is empty, missing or cut (a descriptor whose length is larger than what
+is left leaves the list without its final `:`) is not one of those risks: the rule requires a whole list
+(`ID_USB_INTERFACES=="*:??????:"`) before the refusal, so it fails closed and tags nothing.
 Everything here uses only the standard library and absolute paths: the interpreter runs isolated (`-I`).
 """
 
@@ -113,6 +116,11 @@ ALLOWED_DEVICES = frozenset({
 # the class of the device itself is refused too (`bDeviceClass`, two lowercase digits).
 REFUSED_INTERFACES = "*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"
 REFUSED_DEVICE_CLASSES = "e0|09|08"
+# The rule also requires the list to be whole: at least one interface and a final `:`. `usb_id` cuts the list
+# when a descriptor has a corrupt length (it leaves `:030101`, without the final `:`) and a list that is empty or
+# missing matches no refusal either, so without this condition the `!=` above would let a keyboard through.
+# A value that does not end in `:CCSSPP:` (or an unset one) does not match, so the rule stops there: it fails closed.
+COMPLETE_INTERFACES = "*:??????:"
 HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"}
@@ -149,17 +157,20 @@ def rule_text(subsystem, vendor, product):
     tags anything by itself.
     Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
     `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
-    identifiers and is connected later is not tagged. In every rule the cheap comparisons (`ATTR` for `usb`,
-    `ATTRS` for the others) go before `usb_id`.
+    identifiers and is connected later is not tagged. Before that comparison the list has to be whole
+    (`COMPLETE_INTERFACES`: at least one interface and a final `:`), so an empty, missing or cut list (a
+    corrupt descriptor) fails closed instead of passing the refusal. In every rule the cheap comparisons
+    (`ATTR` for `usb`, `ATTRS` for the others) go before `usb_id`.
     """
+    interfaces = ('ENV{ID_USB_INTERFACES}=="' + COMPLETE_INTERFACES + '", ENV{ID_USB_INTERFACES}!="'
+                  + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
     if subsystem == "usb":
         return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
                 + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
-                + '", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
-                + '", TAG+="uaccess"\n')
+                + '", IMPORT{builtin}="usb_id", ' + interfaces)
     return ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="' + product
             + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product
-            + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
+            + '", ' + interfaces)
 
 
 def rule_name(subsystem, vendor, product):
@@ -203,8 +214,12 @@ def parse(argv):
             "product": values["--product"], "sha256": values.get("--sha256", "")}
 
 
-def write_atomically(directory, name, data):
-    """Write `data` as `name` (root 0644) so a reader sees the old file or the whole new one."""
+def write_atomically(directory, name, data, placed=None):
+    """Write `data` as `name` (root 0644) so a reader sees the old file or the whole new one.
+
+    `placed`, when it is given, receives `name` right after the rename: from then on the new file is in place, so
+    a failure of the sync of the directory that follows has to be undone, while one before it changed nothing.
+    """
     os.makedirs(directory, mode=0o755, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".swayshell-", suffix=".tmp", dir=directory)
     try:
@@ -220,6 +235,8 @@ def write_atomically(directory, name, data):
         except FileNotFoundError:
             pass
         raise
+    if placed is not None:
+        placed.append(name)
     folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(folder)
@@ -389,10 +406,12 @@ def reload_rules(runner, vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES,
 def read_rule(path):
     """The bytes of the rule file that is in place, or None when there is none (to put it back on a failure).
 
-    Anything that is not a small regular file is an error before anything is written.
+    Anything that is not a small regular file is an error before anything is written. It is opened without
+    waiting (`O_NONBLOCK`): a FIFO in its place would otherwise block the open until someone writes to it, and
+    it is an error like any other file that is not a regular one.
     """
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     try:
@@ -456,12 +475,15 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
         raise UsageError("sha256 does not match the rule this program writes")
     check_devices(usb_devices(vendor, product, sysfs), subsystem)
     previous = read_rule(path)
-    write_atomically(directory, name, rule_text(subsystem, vendor, product).encode("ascii"))
-    done = []
+    done, placed = [], []
     try:
+        write_atomically(directory, name, rule_text(subsystem, vendor, product).encode("ascii"), placed)
         run_command(runner, [RESTORECON, "--", path])
         reload_rules(runner, vendor, product, sysfs, prefix, done)
     except (OSError, subprocess.SubprocessError) as error:
+        if not placed:
+            # The new file never replaced anything (the failure was before the rename): nothing was changed.
+            raise
         # The new rule is on disk and udevd may already read it: put back what was there (or nothing).
         undone = restore_rule(runner, directory, name, previous)
         if not undone:

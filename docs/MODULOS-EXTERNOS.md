@@ -172,7 +172,7 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
 
 - La regla escrita **repite en cada evento** el rechazo de las clases (no solo al instalar):
   añade a la comparación de `idVendor:idProduct` que `ID_USB_INTERFACES` (lo exporta
-  `usb_id`) no contenga un teclado HID de arranque (`*:03??01:*`), un controlador inalámbrico
+  `usb_id`) sea una lista completa (`*:??????:`) y no contenga un teclado HID de arranque (`*:03??01:*`), un controlador inalámbrico
   (`*:e0????:*`), almacenamiento (`*:08????:*`) ni un concentrador (`*:09????:*`) y, en la
   regla `usb`, que `bDeviceClass` no sea `e0`, `09` ni `08`. Así, un teclado, un adaptador
   `e0`, un concentrador o un almacenamiento que comparta los ids y se conecte **después** no
@@ -198,15 +198,17 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   arranque HID (clase 03, protocolo 01) no se distingue de otro dispositivo HID, ni desde
   sysfs ni en la regla; para hidraw, el permiso lo lee entonces cualquier proceso del
   usuario. Es un riesgo residual que no se puede cerrar sin sondear el dispositivo.
-- **Descriptor malformado o mayor de unos 512 bytes.** `usb_id` lee el descriptor de
-  configuración en un búfer de unos 512 bytes y recorre sus interfaces confiando en las
-  longitudes que declara. Un dispositivo con un descriptor mayor que ese búfer o malformado
-  (por ejemplo, una longitud de descriptor menor que 3) puede hacer que `usb_id` deje
-  incompleto `ID_USB_INTERFACES` y no vea una interfaz de teclado, de modo que la
-  comparación de la regla no la rechace en un evento posterior. La comprobación al
-  instalar lee sysfs, no usa `usb_id`, y no se deja engañar por eso, pero solo mira lo que
-  está conectado entonces. Es el comportamiento de `usb_id`, y no se puede cerrar desde la
-  regla.
+- **Lista de interfaces de `usb_id` demasiado larga.** `usb_id` lee el archivo
+  `descriptors` del dispositivo en un búfer de 18 + 65535 bytes; los 512 bytes son la
+  **lista que produce** (`ID_USB_INTERFACES`, unas 72 interfaces distintas). Un dispositivo
+  hecho para ello, con más interfaces distintas de las que caben, puede dejar fuera de una
+  lista que sigue completa la interfaz de teclado, de modo que la comparación de la regla
+  no la rechace en un evento posterior. La comprobación al instalar lee sysfs, no usa
+  `usb_id`, y no se deja engañar por eso, pero solo mira lo que está conectado entonces.
+  **No es un riesgo** la lista vacía, ausente o cortada (un descriptor con una longitud mayor
+  que lo que queda deja la lista sin el `:` final): la regla exige antes del rechazo una
+  lista completa (`ID_USB_INTERFACES=="*:??????:"`, al menos una interfaz y el `:` final), así
+  que en esos casos **falla cerrada** y no marca el dispositivo.
 - **Adaptadores Bluetooth y puentes USB (I2C, serie).** Un adaptador Bluetooth se rechaza
   siempre por su clase `e0`, tenga o no ya teclados conectados. Un puente USB–I2C o
   USB–serie no tiene una clase que lo delate (suele declarar clase de fabricante `ff` o

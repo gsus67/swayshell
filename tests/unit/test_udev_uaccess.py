@@ -11,6 +11,7 @@ import json
 import os
 import re
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
@@ -173,19 +174,19 @@ class RuleTemplateTests(unittest.TestCase):
             self.assertEqual(module.rule_text("usb", "1a86", "5722"),
                              'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", '
                              'ATTR{idProduct}=="5722", ATTR{bDeviceClass}!="e0|09|08", '
-                             'IMPORT{builtin}="usb_id", '
+                             'IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}=="*:??????:", '
                              'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
                              'TAG+="uaccess"\n')
             self.assertEqual(module.rule_text("hidraw", "1a86", "5722"),
                              'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", '
                              'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
-                             'ENV{ID_MODEL_ID}=="5722", '
+                             'ENV{ID_MODEL_ID}=="5722", ENV{ID_USB_INTERFACES}=="*:??????:", '
                              'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
                              'TAG+="uaccess"\n')
             self.assertEqual(module.rule_text("tty", "1a86", "5722"),
                              'SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", '
                              'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
-                             'ENV{ID_MODEL_ID}=="5722", '
+                             'ENV{ID_MODEL_ID}=="5722", ENV{ID_USB_INTERFACES}=="*:??????:", '
                              'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
                              'TAG+="uaccess"\n')
         self.assertEqual(helper.rule_name("usb", "1a86", "5722"), "70-swayshell-1a86-5722.rules")
@@ -196,10 +197,12 @@ class RuleTemplateTests(unittest.TestCase):
                 self.assertNotRegex(text, rf"\b{key}\b")
             # The only IMPORT is the builtin `usb_id` (in the three rules); no ENV is ever assigned.
             self.assertEqual(re.findall(r"IMPORT\{[^}]*\}=\S*", text), ['IMPORT{builtin}="usb_id",'])
+            complete = 'ENV{ID_USB_INTERFACES}=="*:??????:",'
             interfaces = 'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*",'
             self.assertEqual(re.findall(r"ENV\{[^}]*\}\S*", text),
-                             ['ENV{DEVTYPE}=="usb_device",', interfaces] if subsystem == "usb"
-                             else ['ENV{ID_VENDOR_ID}=="1a86",', 'ENV{ID_MODEL_ID}=="5722",', interfaces])
+                             ['ENV{DEVTYPE}=="usb_device",', complete, interfaces] if subsystem == "usb"
+                             else ['ENV{ID_VENDOR_ID}=="1a86",', 'ENV{ID_MODEL_ID}=="5722",', complete,
+                                   interfaces])
             self.assertIsNone(re.search(r"ENV\{[^}]*\}\s*[+:]?=(?!=)", text))
 
     def test_the_usb_rule_matches_only_the_device_and_never_what_hangs_from_it(self):
@@ -285,17 +288,60 @@ class RuleTemplateTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertFalse(refused(value))
 
+    def test_the_list_must_be_whole_and_a_cut_empty_or_missing_one_fails_closed(self):
+        # `usb_id` cuts the list at a descriptor with a corrupt length (":030101", no final ":"); an empty or a
+        # missing list matches no refusal either. The rule must not tag any of them: the `==` that comes first
+        # stops the rule, and only a whole list (one interface or more, and the final ":") goes on to the `!=`.
+        self.assertEqual(udev_uaccess.COMPLETE_INTERFACES, "*:??????:")
+        self.assertEqual(helper.COMPLETE_INTERFACES, "*:??????:")
+        refused = udev_uaccess.REFUSED_INTERFACES.split("|")
+
+        def tagged(value):
+            # Same order as the rule: the whole-list `==`, then the refusal `!=` (an unset value is None).
+            if value is None or not fnmatch.fnmatchcase(value, udev_uaccess.COMPLETE_INTERFACES):
+                return False
+            return not any(fnmatch.fnmatchcase(value, pattern) for pattern in refused)
+        for value in (None, "", ":", ":030101", ":030000:030101", ":0301", "030101", ":03:", ":030101:03"):
+            with self.subTest(value=value):
+                self.assertFalse(tagged(value))
+        for value in (":030000:", ":ff0000:", ":030000:ff0000:"):
+            with self.subTest(value=value):
+                self.assertTrue(tagged(value))
+        for value in (":030101:", ":030000:030101:", ":e00101:", ":080650:", ":090000:"):
+            with self.subTest(value=value):
+                self.assertFalse(tagged(value))
+        for module in (udev_uaccess, helper):
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.subTest(module=module.__name__, subsystem=subsystem):
+                    text = module.rule_text(subsystem, "5131", "2007")
+                    whole = 'ENV{ID_USB_INTERFACES}=="*:??????:"'
+                    self.assertEqual(text.count(whole), 1)
+                    # It comes after the import that sets the list and before the refusal and the tag.
+                    self.assertLess(text.index("IMPORT{builtin}"), text.index(whole))
+                    self.assertLess(text.index(whole), text.index('ENV{ID_USB_INTERFACES}!="'))
+                    self.assertLess(text.index(whole), text.index("TAG+="))
+
     def test_the_new_text_changes_the_digest_and_the_two_copies_hold_the_same_one(self):
-        old = {"usb": 'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="5131", '
-                      'ATTR{idProduct}=="2007", TAG+="uaccess"\n',
-               "hidraw": 'SUBSYSTEM=="hidraw", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="5131", '
-                         'ENV{ID_MODEL_ID}=="2007", TAG+="uaccess"\n'}
-        old["tty"] = old["hidraw"].replace("hidraw", "tty")
-        for subsystem, text in old.items():
+        refusal = 'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"\n'
+        old = {"usb": [('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="5131", '
+                       'ATTR{idProduct}=="2007", TAG+="uaccess"\n')],
+               "hidraw": [('SUBSYSTEM=="hidraw", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="5131", '
+                          'ENV{ID_MODEL_ID}=="2007", TAG+="uaccess"\n')]}
+        old["tty"] = [old["hidraw"][0].replace("hidraw", "tty")]
+        # The text before the list had to be whole (the refusal alone), which let a cut or empty list through.
+        old["usb"].append('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="5131", '
+                          'ATTR{idProduct}=="2007", ATTR{bDeviceClass}!="e0|09|08", '
+                          'IMPORT{builtin}="usb_id", ' + refusal)
+        old["hidraw"].append('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="5131", ATTRS{idProduct}=="2007", '
+                             'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="5131", '
+                             'ENV{ID_MODEL_ID}=="2007", ' + refusal)
+        old["tty"].append(old["hidraw"][1].replace("hidraw", "tty"))
+        for subsystem, texts in old.items():
             with self.subTest(subsystem=subsystem):
-                before = hashlib.sha256(text.encode("ascii")).hexdigest()
-                self.assertNotEqual(helper.rule_digest(subsystem, "5131", "2007"), before)
-                self.assertNotEqual(udev_uaccess.rule_digest(subsystem, "5131", "2007"), before)
+                for text in texts:
+                    before = hashlib.sha256(text.encode("ascii")).hexdigest()
+                    self.assertNotEqual(helper.rule_digest(subsystem, "5131", "2007"), before)
+                    self.assertNotEqual(udev_uaccess.rule_digest(subsystem, "5131", "2007"), before)
                 self.assertEqual(helper.rule_digest(subsystem, "5131", "2007"),
                                  udev_uaccess.rule_digest(subsystem, "5131", "2007"))
                 self.assertEqual(helper.rule_digest(subsystem, "5131", "2007"),
@@ -304,7 +350,7 @@ class RuleTemplateTests(unittest.TestCase):
 
     def test_the_text_of_the_helper_and_of_the_user_side_are_the_same_in_the_file_too(self):
         # The two copies are written by hand: the constants of each file are compared as written there.
-        for name in ("REFUSED_INTERFACES", "REFUSED_DEVICE_CLASSES"):
+        for name in ("REFUSED_INTERFACES", "REFUSED_DEVICE_CLASSES", "COMPLETE_INTERFACES"):
             values = []
             for path in ("scripts/udev_uaccess_helper.py", "lib/swayshell/udev_uaccess.py"):
                 source = (ROOT / path).read_text(encoding="utf-8")
@@ -1199,6 +1245,98 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(helper.read_rule(str(path)), None)
         path.write_bytes(b"a" * helper.MAX_RULE_BYTES)
         self.assertEqual(helper.read_rule(str(path)), b"a" * helper.MAX_RULE_BYTES)
+
+    def test_a_fifo_in_the_place_of_the_rule_is_an_error_and_never_blocks(self):
+        # Opened without `O_NONBLOCK`, the open of a FIFO waits for a writer that never comes.
+        self.directory.mkdir()
+        path = self.directory / "70-swayshell-1a86-5722.rules"
+        os.mkfifo(path)
+
+        def blocked(_signal, _frame):
+            raise AssertionError("read_rule waited on a FIFO")
+        previous_handler = signal.signal(signal.SIGALRM, blocked)
+        signal.alarm(5)
+        try:
+            with self.assertRaises(OSError):
+                helper.read_rule(str(path))
+            with self.assertRaises(OSError):
+                self.execute(self.request())
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous_handler)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), [path.name])
+
+    def test_a_failure_of_the_sync_after_the_rename_puts_the_previous_rule_back(self):
+        # The rename already replaced the file when the directory is synced: that failure is undone like any
+        # other, and it is not left as a plain failure with the new rule in place.
+        real_fsync = os.fsync
+        calls = []
+
+        def failing_second_sync(descriptor):
+            calls.append(descriptor)
+            if len(calls) == 2:
+                raise OSError("sync of the directory failed")
+            return real_fsync(descriptor)
+        path = self.make_rule()
+        with patch.object(helper.os, "fsync", side_effect=failing_second_sync), self.assertRaises(OSError):
+            self.execute(self.request())
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), [path.name])
+        # The old file got its context back and udev read it again; nothing was triggered.
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/sbin/restorecon", "--", str(path)], ["/usr/bin/udevadm", "control", "--reload"]])
+        # Without a previous rule the new one is deleted.
+        self.commands.clear()
+        calls.clear()
+        path.unlink()
+        with patch.object(helper.os, "fsync", side_effect=failing_second_sync), self.assertRaises(OSError):
+            self.execute(self.request())
+        self.assertFalse(path.exists())
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.assertEqual([item[0] for item in self.commands], [["/usr/bin/udevadm", "control", "--reload"]])
+
+    def test_a_sync_failure_that_cannot_be_undone_is_an_uncertain_result(self):
+        real_fsync = os.fsync
+        calls = []
+
+        def failing_second_sync(descriptor):
+            calls.append(descriptor)
+            if len(calls) == 2:
+                raise OSError("sync of the directory failed")
+            return real_fsync(descriptor)
+        self.make_rule()
+        with patch.object(helper.os, "fsync", side_effect=failing_second_sync), \
+                self.assertRaises(helper.Incomplete):
+            self.execute(self.request(), runner=lambda *a, **k: answer(1))
+
+    def test_a_failure_before_the_rename_changes_nothing_and_is_a_plain_failure(self):
+        path = self.make_rule()
+        with patch.object(helper.tempfile, "mkstemp", side_effect=OSError("no space")), \
+                self.assertRaises(OSError) as raised:
+            self.execute(self.request())
+        self.assertNotIsInstance(raised.exception, helper.Incomplete)
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertEqual(self.commands, [])
+
+    def test_the_texts_about_usb_id_are_the_ones_the_source_of_the_builtin_supports(self):
+        # `usb_id` reads `descriptors` into 18 + 65535 bytes; the 512 bytes are the list it produces. A cut,
+        # empty or missing list is closed by the rule, so the texts do not say that it cannot be closed.
+        for path in ("scripts/udev_uaccess_helper.py", "lib/swayshell/udev_uaccess.py"):
+            source = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+            with self.subTest(path=path):
+                self.assertIn("18 + 65535", source)
+                self.assertIn("some 72 different interfaces", source)
+                self.assertIn('ID_USB_INTERFACES=="*:??????:"', source)
+                self.assertNotIn("a length under 3", source)
+                self.assertNotIn("fixed-size buffer", source)
+        docs = " ".join((ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8").split())
+        self.assertIn("18 + 65535", docs)
+        self.assertIn("unas 72 interfaces distintas", docs)
+        self.assertIn('ID_USB_INTERFACES=="*:??????:"', docs)
+        self.assertNotIn("no se puede cerrar desde la regla", docs)
+        self.assertNotIn("menor que 3", docs)
+        self.assertNotIn("búfer de unos 512 bytes", docs)
 
     def test_a_removal_that_cannot_finish_after_the_file_is_gone_is_an_uncertain_result(self):
         for word in ("--reload", "trigger"):

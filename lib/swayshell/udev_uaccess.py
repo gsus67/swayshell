@@ -47,10 +47,14 @@ risk below.
 Risks that remain, and that are documented in docs/MODULOS-EXTERNOS.md: a counterfeit device that is connected
 later with the same identifiers and does not declare a keyboard boot protocol, a wireless, hub or storage
 class gets the access (the check reads what is connected now); a bridge without HID children when it is
-checked may get one later; `usb_id` reads the descriptors of the device with a fixed-size buffer (some 512
-bytes) and stops at a descriptor that is malformed (a length under 3), so a device made for it could leave an
-interface out of `ID_USB_INTERFACES` and so pass the condition of the rule (the check at install time reads
-sysfs and is not fooled by that); usbfs lets a process of the user change the configuration of the device; the ACL that `uaccess` grants to a node that already exists
+checked may get one later; `usb_id` reads the `descriptors` file of the device into a buffer of 18 + 65535
+bytes, and the 512 bytes are the list it produces (`ID_USB_INTERFACES`, some 72 different interfaces), so a
+device made for it with more different interfaces than fit there could leave one out of a list that is still
+whole and so pass the condition of the rule (the check at install time reads sysfs and is not fooled by that);
+a list that is empty, missing or cut (a descriptor whose length is larger than what is left leaves it without
+its final `:`) is not one of those risks: the rule requires a whole list (`ID_USB_INTERFACES=="*:??????:"`)
+before the refusal, so it fails closed and tags nothing; usbfs lets a process of the user change the
+configuration of the device; the ACL that `uaccess` grants to a node that already exists
 stays until the device is unplugged, also after the rule is removed (the `change` event the helper triggers
 does not take it away; removing the rule only stops granting it to what is connected later); and a keyboard
 that does not declare the HID boot protocol cannot be told from sysfs.
@@ -105,6 +109,11 @@ CHANGE_TIMEOUT_SECONDS = 120
 # scripts/udev_uaccess_helper.py.
 REFUSED_INTERFACES = "*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"
 REFUSED_DEVICE_CLASSES = "e0|09|08"
+# The rule also requires the list to be whole: at least one interface and a final `:`. `usb_id` cuts the list
+# when a descriptor has a corrupt length (it leaves `:030101`, without the final `:`) and a list that is empty or
+# missing matches no refusal either, so without this condition the `!=` above would let a keyboard through.
+# A value that does not end in `:CCSSPP:` (or an unset one) does not match, so the rule stops there: it fails closed.
+COMPLETE_INTERFACES = "*:??????:"
 HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 # Exit statuses of pkexec: the person dismissed the dialog or did not authenticate.
@@ -154,17 +163,20 @@ def rule_text(subsystem, vendor, product):
     tags anything by itself.
     Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
     `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
-    identifiers and is connected later is not tagged. In every rule the cheap comparisons (`ATTR` for `usb`,
-    `ATTRS` for the others) go before `usb_id`.
+    identifiers and is connected later is not tagged. Before that comparison the list has to be whole
+    (`COMPLETE_INTERFACES`: at least one interface and a final `:`), so an empty, missing or cut list (a
+    corrupt descriptor) fails closed instead of passing the refusal. In every rule the cheap comparisons
+    (`ATTR` for `usb`, `ATTRS` for the others) go before `usb_id`.
     """
+    interfaces = ('ENV{ID_USB_INTERFACES}=="' + COMPLETE_INTERFACES + '", ENV{ID_USB_INTERFACES}!="'
+                  + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
     if subsystem == "usb":
         return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
                 + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
-                + '", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
-                + '", TAG+="uaccess"\n')
+                + '", IMPORT{builtin}="usb_id", ' + interfaces)
     return ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="' + product
             + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product
-            + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
+            + '", ' + interfaces)
 
 
 def rule_name(subsystem, vendor, product):
