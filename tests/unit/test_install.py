@@ -2710,6 +2710,69 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn("/.zprofile", listed)
         self.assertIn(f"{self.home}/.zprofile", listed)
 
+    def test_the_destination_check_and_the_login_profile_use_the_same_shell_name(self):
+        # SHELL is a bash variable that need not be exported (bash fills it in from the password
+        # database): the harness sets it without exporting it, so the answer never depends on the
+        # host's password database nor on the environment Python would inherit.
+        script = "\n".join((
+            "set -uo pipefail",
+            shell_functions("login_shell_name", "check_destinations", "normalize_dir", "zsh_dir", "login_profile"),
+            "fail() { printf '%s\\n' \"$1\" >&2; exit 9; }",
+            f"root={shlex.quote(str(ROOT))}",
+            f"translator={shlex.quote(sys.executable)}",
+            "uninstall=$2",
+            'SHELL=$1; export -n SHELL',
+            'printf "name=%s\\n" "$(login_shell_name)"',
+            'printf "profile=%s\\n" "$(login_profile)"',
+            "status=0",
+            "check_destinations || status=$?",
+            'printf "status=%s\\n" "$status"',
+        ))
+        environment = {**self.env, "ZDOTDIR": ""}
+        del environment["SHELL"]
+        for shell, uninstall, name, profile, stops in (
+            ("/usr/bin/zsh", "false", "zsh", "/.zprofile", True),
+            ("zsh", "false", "zsh", "/.zprofile", True),
+            # A name ending in a slash is no name: the login profile is bash's and zsh reads nothing.
+            ("/usr/bin/zsh/", "false", "", f"{self.home}/.bash_profile", False),
+            ("/usr/bin/bash", "false", "bash", f"{self.home}/.bash_profile", False),
+            ("", "false", "bash", f"{self.home}/.bash_profile", False),
+            ("/usr/bin/zsh", "true", "zsh", "/.zprofile", False),
+        ):
+            with self.subTest(shell=shell, uninstall=uninstall):
+                result = run_in_group(["/bin/bash", "-c", script, "harness", shell, uninstall],
+                                      env=environment, timeout=30)
+                lines = result.stdout.splitlines()
+                self.assertIn(f"name={name}", lines, result.stderr)
+                self.assertIn(f"profile={profile}", lines, result.stderr)
+                self.assertIn("status=1" if stops else "status=0", lines, result.stderr)
+                self.assertEqual(self.said("install.destination_outside_home", result.stderr,
+                                           path="/.zprofile", resolved="/.zprofile"), stops, result.stderr)
+
+    def test_an_empty_zdotdir_does_not_stop_the_uninstall_and_it_takes_the_block_out_of_home(self):
+        # The install stops (zsh would read /.zprofile), but the uninstall never touches that file: it
+        # still takes the block out of ~/.zprofile, which an earlier install with ZDOTDIR unset wrote.
+        self.env["SHELL"] = "/usr/bin/zsh"
+        self.env.pop("ZDOTDIR", None)
+        profile = self.home / ".zprofile"
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes().count(b"exec sway"), 1)
+        self.env["ZDOTDIR"] = ""
+        stopped = self.install_with_login_answer(b"\n")
+        self.assertNotEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertTrue(self.said("install.destination_outside_home", stopped.stderr,
+                                  path="/.zprofile", resolved="/.zprofile"), stopped.stderr)
+        for options in (("--uninstall", "--dry-run"), ("--uninstall",)):
+            with self.subTest(options=options):
+                result = self.install(*options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(self.said("install.destination_outside_home", result.stderr,
+                                           path="/.zprofile", resolved="/.zprofile"), result.stderr)
+                # The dry run leaves the block; the real uninstall takes it out.
+                self.assertEqual(profile.exists(), options == ("--uninstall", "--dry-run"))
+        self.assertFalse(profile.exists())
+
     def test_a_read_only_profile_of_a_relative_zdotdir_is_in_home_and_named_once(self):
         if os.geteuid() == 0:
             self.skipTest("root writes read-only files")

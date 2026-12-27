@@ -52,7 +52,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   lanzó el instalador), y solo un `ZDOTDIR` sin definir equivale a `HOME`: con `ZDOTDIR` definido y
   vacío zsh lee `/.zprofile`, de modo que con zsh como shell de entrada el instalador se detiene antes
   de escribir nada (`install.destination_outside_home`, como con `ZDOTDIR=/`), y con otro shell no
-  cambia nada ni toca `/`. La
+  cambia nada ni toca `/`; `--uninstall` no se detiene por ese caso (nunca toca `/.zprofile`) y sigue
+  quitando el bloque de `~/.zprofile`. El nombre del shell de entrada lo calcula bash una sola vez
+  (`login_shell_name`, último componente de `SHELL`, `bash` si no está definido) y lo recibe la
+  comprobación de destinos, de modo que ya no depende de que `SHELL` esté exportado ni de que acabe en
+  `/`. La
   razón de un fallo del perfil sale en el idioma de los textos (`autostart.error_*`), no con el
   `strerror` del sistema en inglés.
   `--dry-run` hace la misma comprobación que la instalación, sin escribir: anuncia

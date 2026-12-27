@@ -127,12 +127,25 @@ for argument in "$@"; do
     esac
 done
 
+# login_shell_name prints the name of the login shell: the last component of SHELL ("bash" when it is
+# unset or empty; empty when SHELL ends in a slash). It is the one rule for both the profile that
+# login_profile picks and the profile check_destinations looks at. Bash fills SHELL in from the
+# password database without exporting it, so the Python program below gets the name from here and
+# never reads SHELL itself.
+login_shell_name() {
+    local login_shell=${SHELL:-bash}
+    printf '%s\n' "${login_shell##*/}"
+}
+
 # Resolve existing parents as well as missing tails before any user-file writes.
 # Internal configuration links remain supported; managed app/CLI links are checked separately.
 check_destinations() {
+    local shell_name uninstalling=install
     if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
     [[ -n $translator ]] || return 0
-    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
+    shell_name=$(login_shell_name)
+    if $uninstall; then uninstalling=uninstall; fi
+    "$translator" -I -B - "$root/lib" "$shell_name" "$uninstalling" <<'DESTINATIONS'
 import os
 import sys
 from pathlib import Path
@@ -177,11 +190,15 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           config / "swayshell/exe-handler-opt-out"]
 # zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME,
 # and only an unset one means HOME. An empty one makes zsh read /.zprofile: for a zsh login shell that
-# is outside HOME and stops the install here like ZDOTDIR=/; for another shell nothing reads it.
+# is outside HOME and stops the install here like ZDOTDIR=/; for another shell nothing reads it. The
+# uninstall never touches /.zprofile (it takes the block out of ~/.zprofile), so it is not stopped
+# by it. The shell name comes from bash (login_shell_name), the same one login_profile uses.
+shell_name = sys.argv[2]
+uninstalling = sys.argv[3] == "uninstall"
 zdotdir = os.environ.get("ZDOTDIR")
 if zdotdir:
     paths.append(home / zdotdir / ".zprofile")
-elif zdotdir == "" and Path(os.environ.get("SHELL") or "bash").name == "zsh":
+elif zdotdir == "" and shell_name == "zsh" and not uninstalling:
     paths.append(Path("/.zprofile"))
 # A path listed twice (ZDOTDIR is HOME) is checked, and told about, once.
 for path in dict.fromkeys(paths):
@@ -726,10 +743,10 @@ zsh_dir() {
 # login_profile prints the profile that starts Sway on tty1 for the login shell, nothing for a shell
 # without one (fish, tcsh, nu...). The window asks for the option only when this is not empty.
 login_profile() {
-    local login_shell=${SHELL:-bash} home zdotdir
+    local home zdotdir
     home=$(normalize_dir "$HOME")
     zdotdir=$(zsh_dir)
-    case ${login_shell##*/} in
+    case $(login_shell_name) in
         bash|'')
             local profile
             for profile in .bash_profile .bash_login .profile; do

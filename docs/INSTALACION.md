@@ -587,8 +587,13 @@ Ctrl-D, Ctrl-D; espacios, Ctrl-D, Ctrl-D) no cuenta como sí ni como no: es «si
 el fin de entrada sin escribir nada y la ejecución sin terminal. No añade el bloque, pero
 sí refresca los bloques antiguos, también el del perfil por el que se preguntó (ver más abajo).
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
-`~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
-dash y ksh. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
+`~/.bash_login` o `~/.profile`), `$ZDOTDIR/.zprofile` en Zsh o `~/.profile` en sh,
+dash y ksh. En Zsh, con `ZDOTDIR` sin definir el perfil es `~/.zprofile`; uno relativo se toma
+desde `HOME`, como hace zsh al entrar; y con `ZDOTDIR` definido y vacío zsh lee `/.zprofile`,
+fuera de `HOME`: la instalación se detiene antes de escribir nada (como con `ZDOTDIR=/`), pero
+`--uninstall` no se detiene y sigue quitando el bloque de `~/.zprofile`. El shell de entrada es el último
+componente de `SHELL` (`bash` si no está definido), la misma regla para el perfil y para esta
+comprobación. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
 casos: en `tty1` (consola clásica) exportando `XDG_CURRENT_DESKTOP=sway` y con
 `exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
 de la pantalla, por lo que `sway` directo falla) con
