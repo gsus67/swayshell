@@ -390,8 +390,9 @@ detect_package_manager() {
     fi
 }
 
-# confirm_default_yes returns 0 for yes, 1 for an answer that is not yes and 2 when nobody answered
-# (no input at all). Only an answer closed with Enter can be yes. Text typed and ended by end of input
+# confirm_default_yes returns 0 for yes, 1 for an answer that is not yes and 2 when there is no answer
+# to act on (no input at all, or yes or blank not closed with Enter). Only an answer closed with Enter
+# can be yes. Text typed and ended by end of input
 # instead of Enter (n, Ctrl-D, Ctrl-D) is not closed: read fails on it but leaves the text in answer. It
 # declines (1) when it is anything but yes or empty, and yes or only spaces without Enter is not an answer
 # to act on (2), so a package install or the login block never starts from it.
