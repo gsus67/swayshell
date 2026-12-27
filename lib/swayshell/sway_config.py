@@ -44,12 +44,14 @@ def config_lines(text):
         yield pending
 
 
-def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BYTES):
+def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BYTES, visit=None):
     """`text` with its includes in place, and whether `keys_path` is one of them.
 
     `limit` bounds the bytes of all the files together. With `partial`, what cannot be
     followed (a dynamic include, a file that cannot be read or does not fit) is left out
-    and the rest is still expanded; without it, any of those raises.
+    and the rest is still expanded; without it, any of those raises. `visit`, when given, is
+    called with every include directive found (also inside the included files): the expansion
+    replaces those lines with what they load, or with nothing when the file is missing.
     """
     seen = {source.resolve()}
     keys_path = Path(os.path.abspath(keys_path)) if keys_path is not None else None
@@ -109,6 +111,8 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
             if not re.match(r"^include\s+", directive):
                 yield line
                 continue
+            if visit is not None:
+                visit(directive)
             try:
                 for candidate in named(directive.split(None, 1)[1], directory):
                     try:

@@ -132,10 +132,14 @@ PORTAL_ENVIRONMENT = (
 # The distribution's session wiring: sway-systemd's 10-systemd-session.conf (Fedora) starts
 # sway-session.target, which the portals need; the sway package of Arch ships 50-systemd-user.conf.
 # The configuration generated here replaces /etc/sway/config, so it loads them itself. Without
-# a matching file the include loads nothing; the installer validates the result with sway before writing.
+# a matching file the include loads nothing. Only with --validate (install.sh, inside Sway and without
+# --dry-run or --no-reload) is the result checked with sway before it is written.
 SYSTEMD_SESSION_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf"
 SYSTEMD_SESSION_FILES = ("/etc/sway/config.d/10-systemd-session.conf", "/etc/sway/config.d/50-systemd-user.conf")
-SESSION_TARGET_EXEC = re.compile(r"(?m)^[ \t]*exec(?:_always)?[ \t].*\bsway-session\.target\b")
+# Only a start or restart of the target counts; a `stop` (cleanup) does not bring the session up.
+SESSION_TARGET_EXEC = re.compile(
+    r"(?m)^[ \t]*exec(?:_always)?[ \t].*\bsystemctl\b[^;&|\n]*\b(?:re)?start\b[^;&|\n]*\bsway-session\.target\b",
+)
 EXE_SAVES_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl exe-saves-startup"
 # Opens Start on the introduction until it is dismissed; only at login, not on reload.
 FIRST_STEPS_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl first-steps"
@@ -242,22 +246,29 @@ def sway_palette(config_dir):
 
 def loads_systemd_session(content, source):
     """Whether the configuration already loads the distribution's session wiring (no second copy)."""
-    for _, _, line in logical_lines(content.splitlines(keepends=True)):
+    def names_wiring(line):
         words = list(config_words(line))
         if not words or words[0].lower() != b"include":
-            continue
-        for word in words[1:]:
-            pattern = os.fsdecode(word.strip(b"\"'"))
-            if pattern == os.fsdecode(SYSTEM_CONFIG) or any(
-                fnmatch.fnmatchcase(name, pattern) for name in SYSTEMD_SESSION_FILES
-            ):
-                return True
+            return False
+        return any(
+            pattern == os.fsdecode(SYSTEM_CONFIG)
+            or any(fnmatch.fnmatchcase(name, pattern) for name in SYSTEMD_SESSION_FILES)
+            for pattern in (os.fsdecode(word.strip(b"\"'")) for word in words[1:])
+        )
+
+    if any(names_wiring(line) for _, _, line in logical_lines(content.splitlines(keepends=True))):
+        return True
+    found = []
     try:
-        # Includes of the user's own files that reach the session wiring by other means.
-        expanded = expand_config(content.decode(), source, None, partial=True)["config"]
+        # Includes of the user's own files, which may themselves include the system ones or reach
+        # the session wiring by other means. The expansion drops include lines, so they are seen as visited.
+        expanded = expand_config(
+            content.decode(), source, None, partial=True,
+            visit=lambda directive: found.append(names_wiring(os.fsencode(directive))),
+        )["config"]
     except (OSError, ValueError, RuntimeError):
-        return False
-    return SESSION_TARGET_EXEC.search(expanded) is not None
+        return any(found)
+    return any(found) or SESSION_TARGET_EXEC.search(expanded) is not None
 
 
 def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, systemd_session=True):

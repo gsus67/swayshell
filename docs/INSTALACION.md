@@ -553,10 +553,11 @@ en D-Bus y systemd para que se puedan activar los portales.
 Como la configuración generada sustituye a `/etc/sway/config`, el bloque añade
 `include /etc/sway/config.d/*-systemd-*.conf`: carga `10-systemd-session.conf` del
 paquete `sway-systemd` de Fedora, que arranca `sway-session.target` (y con él
-`graphical-session.target`, del que dependen `xdg-desktop-portal` y los portales),
-o `50-systemd-user.conf` en Arch. Sin ese archivo los portales fallan con
-«Dependency failed». Si ningún archivo coincide con el patrón, Sway no muestra
-ningún error. El bloque no repite la línea si tu configuración ya incluye
+`graphical-session.target`, del que dependen `xdg-desktop-portal` y los portales).
+En Arch encaja con `50-systemd-user.conf`, que solo importa el entorno en systemd y
+D-Bus y no arranca `sway-session.target`. Sin `10-systemd-session.conf` los portales
+fallan con «Dependency failed». Si ningún archivo coincide con el patrón, Sway no
+muestra ningún error. El bloque no repite la línea si tu configuración ya incluye
 `/etc/sway/config`, `/etc/sway/config.d/*` o esos archivos, ni si ya arranca
 `sway-session.target` con tu propio `exec`; en las instalaciones existentes se
 añade al volver a ejecutar `scripts/install.sh` y surte efecto al reiniciar Sway

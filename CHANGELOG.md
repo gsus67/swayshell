@@ -14,10 +14,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `/etc/sway/config.d/10-systemd-session.conf` (paquete `sway-systemd` de Fedora), así que
   `sway-session.target` y `graphical-session.target` quedaban inactivos y `xdg-desktop-portal`
   fallaba con «Dependency failed». El bloque gestionado de `scripts/sway-autostart.py` añade ahora
-  `include /etc/sway/config.d/*-systemd-*.conf` (en Arch encaja con `50-systemd-user.conf`); si ningún
-  archivo coincide, Sway no muestra error. No lo repite si tu configuración ya incluye
-  `/etc/sway/config`, `/etc/sway/config.d/*` o esos archivos, ni si ya arranca
-  `sway-session.target` con un `exec` propio, también a través de tus propios `include`. Las
+  `include /etc/sway/config.d/*-systemd-*.conf` (en Arch encaja con `50-systemd-user.conf`, que solo
+  importa el entorno y no arranca `sway-session.target`); si ningún archivo coincide, Sway no muestra
+  error. No lo repite si tu configuración ya incluye `/etc/sway/config`, `/etc/sway/config.d/*` o
+  esos archivos, ni si ya arranca `sway-session.target` (`start` o `restart`) con un `exec` propio,
+  también a través de tus propios `include`, incluidos los de sistema anidados en ellos. Las
   instalaciones existentes lo reciben al volver a ejecutar `scripts/install.sh` y surte efecto al
   reiniciar Sway (los `exec` no se repiten con `swaymsg reload`). El instalador ofrece además
   `sway-systemd` entre los paquetes opcionales de Fedora (grupo de integración con el escritorio).

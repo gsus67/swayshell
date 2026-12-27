@@ -2341,7 +2341,7 @@ class InstallTests(unittest.TestCase):
         default_bg = os.fsencode(f'output * bg "{ROOT / "assets/wallpapers/swayshell-maple-1.png"}" fill')
         self.assertIn(b"/config/sway-base.conf", installed)
         self.assertIn(b"# swayshell default wallpaper\n" + default_bg + b"\n", installed)
-        self.assertNotRegex(installed, rb"/etc/sway/config(?!\.d/\*-systemd-\*\.conf)")
+        self.assert_only_systemd_include_names_system_config(installed)
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(self.sway_config.read_bytes(), installed)
         result = self.install("--uninstall")
@@ -2528,6 +2528,11 @@ class InstallTests(unittest.TestCase):
 
     SYSTEMD_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf\n"
 
+    def assert_only_systemd_include_names_system_config(self, content):
+        """The session include appears exactly once and nothing else names /etc/sway/config."""
+        self.assertEqual(content.count(self.SYSTEMD_INCLUDE), 1)
+        self.assertNotIn(b"/etc/sway/config", content.replace(self.SYSTEMD_INCLUDE, b"", 1))
+
     def managed_block(self):
         return self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
 
@@ -2589,6 +2594,37 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.install("--keep-original-bar").returncode, 0)
         self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
 
+    def test_systemd_session_include_looks_inside_own_includes_and_only_counts_start(self):
+        sway_dir = self.config_home / "sway"
+        sway_dir.mkdir(parents=True, exist_ok=True)
+        outer = sway_dir / "outer.conf"
+        inner = sway_dir / "inner.conf"
+        inner.write_bytes(b"include /etc/sway/config.d/*\n")
+        outer.write_bytes(f"include {inner}\n".encode())
+        started = sway_dir / "restart.conf"
+        started.write_bytes(b"exec_always systemctl --user --no-block restart sway-session.target\n")
+        stopped = sway_dir / "stop.conf"
+        stopped.write_bytes(b"exec_always systemctl --user stop sway-session.target\n")
+        wiring = {
+            "system include nested in an own file": (f"include {inner}\n".encode(), 0),
+            "system include two files deep": (f"include {outer}\n".encode(), 0),
+            "own file that restarts the target": (f"include {started}\n".encode(), 0),
+            "restart in an own exec": (b"exec_always systemctl --user restart sway-session.target\n", 0),
+            "stop in an own exec": (b"exec systemctl --user stop sway-session.target\n", 1),
+            "stop in an own file": (f"include {stopped}\n".encode(), 1),
+            "stop before another start": ((b"exec systemctl --user stop sway-session.target; "
+                                           b"systemctl --user start other.target\n"), 1),
+        }
+        for name, (line, includes) in wiring.items():
+            with self.subTest(name):
+                original = b"set $mod Mod4\n" + line
+                self.write_sway_config(original)
+                result = self.install("--keep-original-bar")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), includes)
+                self.assertEqual(self.install("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+
     def test_replaces_system_includes_and_restores_personal_config(self):
         original = (b'# user settings\r\ninclude "/etc/sway/config"\r\n'
                     b"include /etc/sway/config.d/\\\r\n*.conf\r\n"
@@ -2619,7 +2655,7 @@ class InstallTests(unittest.TestCase):
                                b"# END swayshell (scripts/install.sh)\n")
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotRegex(self.sway_config.read_bytes(), rb"/etc/sway/config(?!\.d/\*-systemd-\*\.conf)")
+        self.assert_only_systemd_include_names_system_config(self.sway_config.read_bytes())
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertFalse(self.sway_config.exists())
 

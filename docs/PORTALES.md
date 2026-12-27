@@ -21,7 +21,8 @@ de instalar para que los servicios activados reciban el entorno nuevo.
 de ese objetivo y sin él fallan con «Dependency failed». El bloque que swayshell
 añade a la configuración de Sway lo carga con
 `include /etc/sway/config.d/*-systemd-*.conf` (ver `docs/INSTALACION.md`); surte efecto
-al reiniciar Sway.
+al reiniciar Sway. En Arch el mismo patrón encaja con `50-systemd-user.conf`, que solo
+importa el entorno en systemd y D-Bus y no arranca `sway-session.target`.
 Los portales y `gnome-keyring-daemon` se activan bajo demanda mediante
 los servicios D-Bus/systemd incluidos en sus paquetes; no se inicia otro
 daemon manualmente ni se pasan contraseñas a comandos.
