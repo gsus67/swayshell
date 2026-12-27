@@ -35,8 +35,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   actualización ya termina en `swayshellctl restart`, así que esa recarga sobraba. Las tres raíces
   `ShellRoot` (`shell/shell.qml`, `shell/polkit.qml` y `shell/installer/installer.qml`) declaran ahora
   la opción nativa `settings.watchFiles: false`; no hay ningún sistema propio. Nada del proyecto
-  dependía de esa recarga: ajustes, temas, idioma y módulos llegan por `resolved.json` y
-  `config.json`, que la barra sigue releyendo con sus `FileView` (`watchChanges` no cambia). Quien
+  dependía de esa recarga: la barra sigue releyendo con sus `FileView` (`watchChanges` no cambia)
+  `resolved.json`, los archivos de tema (`palette.json`, `theme.json`, `themes/*.json`) y las copias
+  de distribución; un cambio en `config.json` llega al regenerar `resolved.json` con
+  `swayshellctl apply`. Quien
   edite el QML a mano tiene que ejecutar `swayshellctl restart` para ver el cambio. Prueba:
   `tests/unit/test_shell_watch_files.py` falla si una `ShellRoot` del directorio `shell/` queda sin la
   opción o si aparece una raíz nueva sin revisar.

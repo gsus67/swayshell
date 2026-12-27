@@ -97,7 +97,9 @@ Quickshell no vigila los archivos de `shell/`: las tres raíces `ShellRoot` decl
 `settings.watchFiles: false`. Una actualización cambia los archivos con la barra en marcha y
 termina en `swayshellctl restart`, así que no hay recarga a mitad de la actualización ni el aviso
 «Config reloaded» de Quickshell. Al editar el QML a mano, ejecuta `swayshellctl restart` para
-ver el cambio. Los datos (`config.json`, `resolved.json`) se siguen releyendo al cambiar.
+ver el cambio. Los datos se siguen releyendo al cambiar: `resolved.json`, los archivos de tema
+(`palette.json`, `theme.json`, `themes/*.json`) y las copias de distribución. Un cambio en
+`config.json` llega al regenerar `resolved.json` con `swayshellctl apply`.
 
 ### Unidades de usuario
 
