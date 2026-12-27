@@ -99,8 +99,9 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     include line with the files it loads now, computed here as Sway does (glob, sorted, the real path
     of a file read once), or with nothing when none exists. At most MAX_CONFIG_FILES - 1 included files
     are read in the whole configuration, in load order: past that `partial` leaves them out and without
-    it they raise. The cap counts every included file that exists, readable or not (a directory or a
-    file without permission takes a place too). An include with more than MAX_CONFIG_FILES patterns, or a pattern with more than
+    it they raise. The cap counts every included
+    path that resolves, except the keys file: a directory or a file without read permission takes a
+    place too. An include with more than MAX_CONFIG_FILES patterns, or a pattern with more than
     MAX_GLOB_MATCHES matches, is not followed at all (never a subset), though `visit` still sees it, and
     `visit` and the masking of a layered include see every match, not only the files read.
     A dynamic include loads nothing, except Fedora's

@@ -43,8 +43,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   cuenta si ese archivo tiene un `include` así. El de Fedora,
   `$(/usr/libexec/sway/layered-include …)`, no se ejecuta, pero se sigue solo leyendo: sus argumentos
   (con o sin comillas) son los patrones (con `${VAR:-defecto}` resuelto), se leen como mucho 63
-  archivos incluidos en toda la configuración, por orden de carga (los siguientes no se leen; el tope
-  cuenta cada archivo incluido que existe, se pueda leer o no: un directorio o un archivo sin permiso
+  archivos incluidos en toda la configuración, por orden de carga (los siguientes no se leen; el tope cuenta cada archivo incluido cuya ruta
+  se puede resolver, menos el de atajos de swayshell: un directorio o un archivo sin permiso de lectura
   también ocupa puesto; un include con más de 64 patrones, o un patrón con más de 1024 archivos, no se
   sigue) y un `exec` que arranque el objetivo, o el script de sesión, en
   `~/.config/sway/config.d` o en `/etc/sway/config.d` cuenta como cualquier otro. Los archivos con el
