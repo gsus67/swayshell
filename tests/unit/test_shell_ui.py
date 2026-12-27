@@ -282,7 +282,8 @@ class ShellSourceTests(unittest.TestCase):
         # must stay dim) and never checkable alone (a box or a switch dims when it cannot be used).
         # `usable` is `interactive && enabled` (#502): a disabled button dims like an unavailable one.
         self.assertRegex(own, r"readonly property bool usable:\s*interactive\s*&&\s*enabled\b")
-        self.assertRegex(own, r"opacity:\s*staticDisplay\s*\|\|\s*usable\s*\|\|"
+        # dimmedByParent (#503) is for a parent that already dims its whole content.
+        self.assertRegex(own, r"opacity:\s*dimmedByParent\s*\|\|\s*staticDisplay\s*\|\|\s*usable\s*\|\|"
                               r"\s*\(groupChoice\s*&&\s*checkable\s*&&\s*checked\)"
                               r"\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity")
         for path in sorted((ROOT / "shell").rglob("*.qml")):
@@ -292,6 +293,32 @@ class ShellSourceTests(unittest.TestCase):
                 continue
             with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertIsNone(redundant.search(source))
+
+    def test_dimmed_by_parent_is_only_set_under_a_parent_that_dims(self):
+        # #503: dimmedByParent keeps a button full, so it must follow the `enabled` of a parent that
+        # dims itself on that same condition. That parent has to be the file's root object, which holds
+        # every button in the file: its own id and opacity, not those of some other element.
+        def root_properties(source):
+            depth, kept = 0, []
+            for char in re.sub(r'"(?:\\.|[^"\\\n])*"', '""', source):
+                depth += (char == "{") - (char == "}")
+                if depth == 1 and char != "}":
+                    kept.append(char)
+            return "".join(kept)
+
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            source = strip_qml_comments(path.read_text(encoding="utf-8"))
+            # The declaration's default is not a use.
+            source = source.replace("property bool dimmedByParent: false", "")
+            for value in re.findall(r"\bdimmedByParent:\s*([^\n;}]*)", source):
+                with self.subTest(path=str(path.relative_to(ROOT)), value=value):
+                    parent = re.fullmatch(r"!(\w+)\.enabled", value.strip())
+                    self.assertIsNotNone(parent)
+                    own = root_properties(source)
+                    self.assertRegex(own, r"\bid:\s*" + parent.group(1) + r"\b")
+                    self.assertRegex(own, r"\bopacity:\s*enabled\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity\b")
+                    # An inline component is instantiated elsewhere, outside the root that dims.
+                    self.assertNotRegex(source, r"\bcomponent\s+\w+\s*:")
 
     def test_no_icon_button_sets_an_opacity_that_hides_that_it_is_unavailable(self):
         # #366: an instance's own opacity replaces the button's. One that repeats the dimming
@@ -991,6 +1018,109 @@ ShellRoot {
             self.assertEqual(opacities, [1, dimmed, 1, 1, dimmed, dimmed, dimmed])
             self.assertEqual(notes, ["", note, "", note, note, note, note])
             self.assertEqual((again_opacity, again_note), (1, ""))
+
+    def test_ipv4_form_buttons_are_dimmed_once(self):
+        # #503: a disabled form dims as a whole and its buttons do not dim again; with the form
+        # enabled, a button that cannot be used dims by itself. Either way the effective opacity is
+        # that of any disabled button and of the rest of the form, and it still reads as unavailable.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text('''
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+ShellRoot {
+    QtObject {
+        id: service
+        property bool available: true
+        property bool busy: false
+        property var pendingIpv4: ({uuid: "pending"})
+        signal ipv4Saved(string uuid)
+        property var ipv4Profiles: ({
+            pending: {method: "auto", address: "", gateway: "", dns: ""},
+            loaded: {method: "auto", address: "", gateway: "", dns: ""}
+        })
+        function ipv4Ready() { return true }
+        function needsIpv4() { return false }
+        function readIpv4() {}
+        function applyIpv4() {}
+    }
+    Item {
+        IconButton { id: alone; label: "Alone"; enabled: false }
+        Ipv4Form { id: empty; network: service; uuid: "" }
+        Ipv4Form { id: pending; network: service; uuid: "pending" }
+        Ipv4Form { id: loading; network: service; uuid: "unread" }
+        Ipv4Form { id: loaded; network: service; uuid: "loaded" }
+    }
+    function effective(item) {
+        let value = 1;
+        for (let node = item; node; node = node.parent)
+            value *= node.opacity;
+        return value;
+    }
+    function describe(form) {
+        const fields = form.children[0];
+        const buttons = [fields.children[1].children[0], fields.children[1].children[1], fields.children[4]];
+        return {
+            form: effective(form), field: effective(fields.children[2].children[1]),
+            applyShown: buttons[2].visible,
+            buttons: buttons.map(button => effective(button)),
+            notes: buttons.map(button => button.Accessible.description)
+        };
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            // Only a form with a profile read can hold a choice: an edited, not yet applied one.
+            for (const form of [pending, loaded]) {
+                form.draftMethod = "manual";
+                form.addressEdited = true;
+            }
+            console.log("RESULT " + JSON.stringify([effective(alone), Theme.disabledControlOpacity,
+                I18n.t("ui.control_unavailable"),
+                [describe(empty), describe(pending), describe(loading), describe(loaded)]]));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("WARN", output)
+            payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
+            alone, dimmed, note, forms = json.loads(payload)
+            empty, pending, loading, loaded = forms
+            self.assertLess(dimmed, 1)
+            self.assertEqual(alone, dimmed)
+            # No profile uuid or an apply in progress: the whole form dims once, buttons included.
+            for state in (empty, pending):
+                self.assertEqual(state["form"], dimmed)
+                self.assertEqual(state["field"], dimmed)
+                self.assertEqual(state["buttons"], [dimmed] * 3)
+                self.assertEqual(state["notes"], [note] * 3)
+            self.assertTrue(pending["applyShown"])
+            # Profile not read yet: the form is full and both methods, none chosen, dim by themselves.
+            self.assertEqual((loading["form"], loading["field"]), (1, 1))
+            self.assertEqual(loading["buttons"][:2], [dimmed] * 2)
+            self.assertEqual(loading["notes"][:2], [note] * 2)
+            # Profile read and edited: the methods and the shown apply button are usable.
+            self.assertTrue(loaded["applyShown"])
+            self.assertEqual((loaded["form"], loaded["field"], loaded["buttons"]), (1, 1, [1, 1, 1]))
+            self.assertEqual(loaded["notes"], [""] * 3)
 
     def test_power_panel_requires_deliberate_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:

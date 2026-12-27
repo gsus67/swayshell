@@ -34,7 +34,8 @@ Rectangle {
     border.width: Theme.rowStyle === "card" ? Theme.borderWidth : 0
     border.color: Theme.muted
     enabled: uuid !== "" && network.pendingIpv4?.uuid !== uuid
-    opacity: uuid !== "" ? 1 : Theme.disabledControlOpacity
+    // A disabled form dims as a whole; its buttons then skip their own dimming.
+    opacity: enabled ? 1 : Theme.disabledControlOpacity
     onUuidChanged: resetDraft()
 
     function resetDraft() {
@@ -91,6 +92,7 @@ Rectangle {
                 height: Theme.menuHeaderHeight
                 label: I18n.t("network.ipv4_auto")
                 interactive: form.saved !== null
+                dimmedByParent: !form.enabled
                 highlighted: form.method === "auto"
                 checkable: true
                 checked: highlighted
@@ -102,6 +104,7 @@ Rectangle {
                 height: Theme.menuHeaderHeight
                 label: I18n.t("network.ipv4_manual")
                 interactive: form.saved !== null
+                dimmedByParent: !form.enabled
                 highlighted: form.method === "manual"
                 checkable: true
                 checked: highlighted
@@ -167,6 +170,7 @@ Rectangle {
             visible: form.edited
             label: I18n.t("network.ipv4_apply")
             interactive: form.ready && form.network.available && !form.network.busy
+            dimmedByParent: !form.enabled
             highlighted: interactive
             onClicked: form.network.applyIpv4(form.uuid, form.cfg)
         }

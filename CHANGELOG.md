@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los botones del formulario IPv4 se atenúan una sola vez (#503).** Sin perfil (`uuid` vacío) se
+  atenuaba el formulario entero y además cada `IconButton` por sí mismo, así que los botones quedaban
+  a `0,55 × 0,55` de opacidad. Mientras se aplicaba un cambio solo se atenuaban los botones; ahora se
+  atenúa también el formulario entero, como un todo, cada vez que no está activo (`enabled`). Sus
+  botones no se atenúan otra vez (`IconButton.dimmedByParent`), siguen anunciándose como no
+  disponibles y no cambia cuándo se pueden pulsar. Con el formulario activo y el perfil sin leer, los
+  dos botones de método se atenúan por sí mismos, una vez. Pruebas:
+  `test_ipv4_form_buttons_are_dimmed_once` y
+  `test_dimmed_by_parent_is_only_set_under_a_parent_that_dims`.
+
 - **Un `IconButton` con `enabled: false` se ve y se anuncia como no disponible (#502).** El botón
   solo se atenuaba y decía «no disponible» (`Accessible.description`) con `interactive: false`; con
   `enabled: false`, propio o heredado de un padre (por ejemplo los botones de la ventana de módulos
