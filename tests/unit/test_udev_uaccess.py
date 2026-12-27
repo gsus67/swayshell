@@ -289,8 +289,8 @@ class RuleTemplateTests(unittest.TestCase):
                 self.assertFalse(refused(value))
 
     def test_the_list_must_be_whole_and_a_cut_empty_or_missing_one_fails_closed(self):
-        # `usb_id` cuts the list at a descriptor with a corrupt length (":030101", no final ":"); an empty or a
-        # missing list matches no refusal either. The rule must not tag any of them: the `==` that comes first
+        # `usb_id` cuts the list at a descriptor longer than the whole `descriptors` file less 9 bytes (":030101",
+        # no final ":"); an empty or a missing list matches no refusal either. The rule must not tag any of them: the `==` that comes first
         # stops the rule, and only a whole list (one interface or more, and the final ":") goes on to the `!=`.
         self.assertEqual(udev_uaccess.COMPLETE_INTERFACES, "*:??????:")
         self.assertEqual(helper.COMPLETE_INTERFACES, "*:??????:")
@@ -1190,18 +1190,50 @@ class HelperTests(unittest.TestCase):
         self.assertEqual([item[0] for item in self.commands], [
             ["/usr/sbin/restorecon", "--", str(path)], ["/usr/bin/udevadm", "control", "--reload"]])
 
-    def test_a_failed_reload_or_first_trigger_is_undone_and_is_a_plain_failure(self):
-        for word in ("--reload", "trigger"):
-            with self.subTest(word=word):
-                self.commands.clear()
-                path = self.make_rule()
-                with self.assertRaises(OSError):
-                    self.execute(self.request(), runner=self.failing(word, only_first=True))
-                self.assertEqual(path.read_text(encoding="ascii"), "old\n")
-                # The last thing run is the reload that makes udev read the file that was put back.
-                self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
-                self.assertFalse(any(item[0][1] == "trigger" and item[0][-1].endswith("1-2")
-                                     for item in self.commands))
+    def test_a_failed_reload_is_undone_and_is_a_plain_failure(self):
+        # udev had not been told to read the new rule: nothing reached a device and the previous file is back.
+        path = self.make_rule()
+        with self.assertRaises(OSError) as raised:
+            self.execute(self.request(), runner=self.failing("--reload", only_first=True))
+        self.assertNotIsInstance(raised.exception, helper.Incomplete)
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        # The last thing run is the reload that makes udev read the file that was put back.
+        self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
+        self.assertFalse(any(item[0][1] == "trigger" for item in self.commands))
+
+    def test_a_failure_after_udev_read_the_new_rule_is_an_uncertain_result_even_for_the_first_trigger(self):
+        # A trigger that fails or times out may already have sent its event, and a device connected between
+        # the rename and the restore may have been tagged: neither is a plain failure ("nothing changed").
+        path = self.make_rule()
+        with self.assertRaises(helper.Incomplete):
+            self.execute(self.request(), runner=self.failing("trigger", only_first=True))
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
+        self.assertFalse(any(item[0][1] == "trigger" and item[0][-1].endswith("1-2") for item in self.commands))
+        # Nor can a list of devices that is read after the reload be a plain failure.
+        self.commands.clear()
+        path = self.make_rule()
+        with patch.object(helper, "trigger_targets", side_effect=OSError("sysfs lists too much")), \
+                self.assertRaises(helper.Incomplete):
+            self.execute(self.request())
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertFalse(any(item[0][1] == "trigger" for item in self.commands))
+        # A rule that did not exist before is deleted, and it is still uncertain.
+        path.unlink()
+        with patch.object(helper, "trigger_targets", side_effect=OSError("sysfs lists too much")), \
+                self.assertRaises(helper.Incomplete):
+            self.execute(self.request())
+        self.assertFalse(path.exists())
+
+    def test_a_path_is_recorded_before_its_trigger_runs_so_a_failed_trigger_counts_as_reached(self):
+        done = []
+        with self.assertRaises(OSError):
+            helper.trigger_changes(self.failing("trigger"), "1a86", "5722", done=done, **self.fake)
+        self.assertEqual(done, [self.device])
+        done = []
+        with self.assertRaises(OSError):
+            helper.reload_rules(self.failing("trigger"), "1a86", "5722", done=done, **self.fake)
+        self.assertEqual(done, [self.device])
 
     def test_a_trigger_that_fails_after_another_worked_is_an_uncertain_result(self):
         second = self.usb.add("2-3", classes=("03",))
@@ -1321,22 +1353,72 @@ class HelperTests(unittest.TestCase):
 
     def test_the_texts_about_usb_id_are_the_ones_the_source_of_the_builtin_supports(self):
         # `usb_id` reads `descriptors` into 18 + 65535 bytes; the 512 bytes are the list it produces. A cut,
-        # empty or missing list is closed by the rule, so the texts do not say that it cannot be closed.
+        # empty or missing list is closed by the rule. A descriptor of length 2 is not: `usb_id` stops reading
+        # (`break`, length under 3) and still writes the final ":", so the list is whole and the texts say that
+        # nothing fails closed there. The cut happens only above the whole file less 9 bytes, not "what is left".
         for path in ("scripts/udev_uaccess_helper.py", "lib/swayshell/udev_uaccess.py"):
             source = " ".join((ROOT / path).read_text(encoding="utf-8").split())
             with self.subTest(path=path):
                 self.assertIn("18 + 65535", source)
                 self.assertIn("some 72 different interfaces", source)
                 self.assertIn('ID_USB_INTERFACES=="*:??????:"', source)
-                self.assertNotIn("a length under 3", source)
+                self.assertIn("a descriptor of length 2", source)
+                self.assertIn("`:ff0000:`, a whole list without the keyboard", source)
+                self.assertIn("nothing fails closed in this case", source)
+                self.assertIn("longer than the whole `descriptors` file less 9 bytes", source)
+                self.assertNotIn("larger than what is left", source)
                 self.assertNotIn("fixed-size buffer", source)
         docs = " ".join((ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8").split())
         self.assertIn("18 + 65535", docs)
         self.assertIn("unas 72 interfaces distintas", docs)
         self.assertIn('ID_USB_INTERFACES=="*:??????:"', docs)
+        self.assertIn("descriptor de longitud 2", docs)
+        self.assertIn("`:ff0000:`: una lista completa sin el teclado", docs)
+        self.assertIn("**En este caso la regla no falla cerrada.**", docs)
+        self.assertIn("más largo que **el archivo `descriptors` entero** menos 9 bytes", docs)
+        self.assertNotIn("mayor que lo que queda", docs)
         self.assertNotIn("no se puede cerrar desde la regla", docs)
         self.assertNotIn("menor que 3", docs)
         self.assertNotIn("búfer de unos 512 bytes", docs)
+
+    def test_a_descriptor_of_length_2_gives_a_whole_list_that_the_rule_does_not_stop(self):
+        # Model of `dev_if_packed_info` of systemd (as read in its source): the descriptors are walked by their
+        # length; one under 3 stops the walk (`break`) and the list is still closed with ":"; one longer than the
+        # whole file less 9 bytes is "Corrupt data" and leaves the list without its final ":".
+        def usb_id_list(descriptors, size):
+            result, position = ":", 0
+            for length, interface in descriptors:
+                if position + 9 >= size:
+                    break
+                if length < 3:
+                    break
+                if length > size - 9:
+                    return result.rstrip(":")
+                position += length
+                if interface:
+                    result += interface + ":"
+            return result
+        refused = udev_uaccess.REFUSED_INTERFACES.split("|")
+
+        def tagged(value):
+            return (fnmatch.fnmatchcase(value, udev_uaccess.COMPLETE_INTERFACES)
+                    and not any(fnmatch.fnmatchcase(value, pattern) for pattern in refused))
+        honest = [(9, "ff0000"), (9, "030101")]
+        self.assertEqual(usb_id_list(honest, 40), ":ff0000:030101:")
+        self.assertFalse(tagged(usb_id_list(honest, 40)))
+        # The case of the finding: a vendor interface, a descriptor of length 2, then a keyboard interface.
+        crafted = [(9, "ff0000"), (2, ""), (9, "030101")]
+        self.assertEqual(usb_id_list(crafted, 40), ":ff0000:")
+        self.assertTrue(tagged(usb_id_list(crafted, 40)))
+        # A length over the whole file less 9 bytes is the case that does fail closed.
+        corrupt = [(9, "030101"), (35, "")]
+        self.assertEqual(usb_id_list(corrupt, 40), ":030101")
+        self.assertFalse(tagged(usb_id_list(corrupt, 40)))
+        # "What is left" is not the limit: 27 bytes are left at the third descriptor, which claims 30, and the
+        # list is still whole (what comes after is not read), not cut.
+        overshoot = [(9, "ff0000"), (9, "ff0100"), (30, ""), (9, "030101")]
+        self.assertEqual(usb_id_list(overshoot, 45), ":ff0000:ff0100:")
+        self.assertTrue(tagged(usb_id_list(overshoot, 45)))
 
     def test_a_removal_that_cannot_finish_after_the_file_is_gone_is_an_uncertain_result(self):
         for word in ("--reload", "trigger"):

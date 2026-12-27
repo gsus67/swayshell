@@ -205,10 +205,24 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   lista que sigue completa la interfaz de teclado, de modo que la comparación de la regla
   no la rechace en un evento posterior. La comprobación al instalar lee sysfs, no usa
   `usb_id`, y no se deja engañar por eso, pero solo mira lo que está conectado entonces.
-  **No es un riesgo** la lista vacía, ausente o cortada (un descriptor con una longitud mayor
-  que lo que queda deja la lista sin el `:` final): la regla exige antes del rechazo una
-  lista completa (`ID_USB_INTERFACES=="*:??????:"`, al menos una interfaz y el `:` final), así
-  que en esos casos **falla cerrada** y no marca el dispositivo.
+- **Descriptor de longitud 2.** `usb_id` deja de leer los descriptores al encontrar uno con
+  longitud inferior a 3 (un `break`) y aun así cierra la lista con el `:` final; el núcleo
+  acepta un descriptor de longitud 2. Un dispositivo hecho para ello, con los ids de la lista,
+  que declare una interfaz de fabricante (`ff0000`), después un descriptor de longitud 2 y
+  después una interfaz de teclado (`030101`), produce `:ff0000:`: una lista completa sin el
+  teclado, que cumple `*:??????:` y pasa la regla. **En este caso la regla no falla cerrada.**
+  Solo lo puede aprovechar un dispositivo fabricado a propósito con esos ids que alguien
+  conecte al equipo (este y el caso anterior); lo que obtiene es lo que la regla da a
+  cualquier dispositivo con esos ids: el ACL de `uaccess` para el usuario de la sesión sobre
+  los nodos de ese dispositivo (usbfs en `usb`; hidraw o tty en los demás), también para una
+  interfaz que declare un teclado, que es lo que el rechazo quiere impedir. No da root ni
+  acceso a otros dispositivos.
+- **Lista vacía, ausente o cortada: no es un riesgo.** `usb_id` deja la lista sin el `:` final
+  cuando un descriptor es más largo que **el archivo `descriptors` entero** menos 9 bytes (lo
+  compara con el tamaño total del archivo, no con lo que queda por leer). La regla exige antes
+  del rechazo una lista completa (`ID_USB_INTERFACES=="*:??????:"`, al menos una interfaz y el
+  `:` final), así que en esos casos (y con la lista vacía o ausente) **falla cerrada** y no
+  marca el dispositivo.
 - **Adaptadores Bluetooth y puentes USB (I2C, serie).** Un adaptador Bluetooth se rechaza
   siempre por su clase `e0`, tenga o no ya teclados conectados. Un puente USB–I2C o
   USB–serie no tiene una clase que lo delate (suele declarar clase de fabricante `ff` o

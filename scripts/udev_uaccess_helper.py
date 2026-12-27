@@ -40,9 +40,11 @@ part of sysfs cannot be read; the search goes down inside the plain HID nodes to
 devices of sysfs or the interfaces of one device) is a refusal too, never a silent cut: the device counts as
 one whose class cannot be read. Those refusals have no way round. If `restorecon` or `udevadm` fails after the
 rule was written, the previous file is put back (or the new one deleted) and udev reads it again, and the
-failure is reported as such (status 1); if that cannot be done, or a trigger had already reached a device
-(its access stays until it is unplugged), the outcome is reported as uncertain (status 10), also when a
-removal fails after the file was deleted. After a change (also a
+failure is reported as such (status 1) as long as udev had not been told to read the new rule; if that cannot
+be done, or udev had already read it (a trigger that fails or times out may have sent its event, and a device
+connected before the previous file was back may have been tagged: that access stays until it is unplugged),
+the outcome is reported as uncertain (status 10), also when a removal fails after the file was deleted.
+After a change (also a
 removal) it triggers a `change` event on the device and everything that hangs from it (`--parent-match`), so
 that the rule takes effect for what is connected now. Removing the rule does not take away an access that was
 already granted: the access of the node that is connected stays until the device is unplugged.
@@ -58,10 +60,19 @@ check reads what is connected now); `usb_id` reads the `descriptors` file of the
 18 + 65535 bytes, and the 512 bytes are the list it produces (`ID_USB_INTERFACES`, some 72 different
 interfaces), so a device made for it with more different interfaces than fit there could leave one out of a
 list that is still whole and so pass the condition of the rule (the check at install time reads sysfs and is
-not fooled by that); and through usbfs a process of the user can change the configuration of the device (see
-docs/MODULOS-EXTERNOS.md). A list that is empty, missing or cut (a descriptor whose length is larger than what
-is left leaves the list without its final `:`) is not one of those risks: the rule requires a whole list
-(`ID_USB_INTERFACES=="*:??????:"`) before the refusal, so it fails closed and tags nothing.
+not fooled by that); `usb_id` also stops reading the descriptors at one whose length is under 3 (a `break`)
+and still closes the list with its final `:`, and the kernel accepts a descriptor of length 2, so a device
+made for it that declares a vendor interface, then a descriptor of length 2 and then a keyboard interface
+produces `:ff0000:`, a whole list without the keyboard, and passes the condition of the rule (nothing fails
+closed in this case); and through usbfs a process of the user can change the configuration of the device (see
+docs/MODULOS-EXTERNOS.md). Those two cases need a device built on purpose, with the identifiers of the list,
+that someone connects to the computer; what it gets is what the rule gives any device with those identifiers:
+the ACL of `uaccess` for the user of the session on the nodes of that device (usbfs for `usb`; hidraw or tty
+for the others), also for an interface that declares a keyboard, which the refusal exists to deny. It does not
+give root or access to other devices. An empty, missing or cut list is not one of those risks: the rule
+requires a whole list (`ID_USB_INTERFACES=="*:??????:"`) before the refusal, and `usb_id` leaves the list
+without its final `:` when a descriptor is longer than the whole `descriptors` file less 9 bytes (it compares
+with the size of the file, not with what is left), so in those cases it fails closed and tags nothing.
 Everything here uses only the standard library and absolute paths: the interpreter runs isolated (`-I`).
 """
 
@@ -117,9 +128,11 @@ ALLOWED_DEVICES = frozenset({
 REFUSED_INTERFACES = "*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"
 REFUSED_DEVICE_CLASSES = "e0|09|08"
 # The rule also requires the list to be whole: at least one interface and a final `:`. `usb_id` cuts the list
-# when a descriptor has a corrupt length (it leaves `:030101`, without the final `:`) and a list that is empty or
-# missing matches no refusal either, so without this condition the `!=` above would let a keyboard through.
-# A value that does not end in `:CCSSPP:` (or an unset one) does not match, so the rule stops there: it fails closed.
+# when a descriptor is longer than the whole `descriptors` file less 9 bytes (it leaves `:030101`, without the
+# final `:`) and a list that is empty or missing matches no refusal either, so without this condition the `!=`
+# above would let a keyboard through. A value that does not end in `:CCSSPP:` (or an unset one) does not match,
+# so the rule stops there: it fails closed. It is no defence against a descriptor of length 2, after which
+# `usb_id` stops reading but still writes the final `:` (see the docstring of this file).
 COMPLETE_INTERFACES = "*:??????:"
 HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -389,18 +402,24 @@ def trigger_targets(vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES):
     return targets
 
 
-def reload_rules(runner, vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES, done=None):
-    """Reload the rules and trigger `change` on each connected device with those ids and all that hangs from it.
+def trigger_changes(runner, vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES, done=None):
+    """Trigger `change` on each connected device with those ids and all that hangs from it.
 
     `--parent-match` reaches the children (hidraw, tty); an `--attr-match` would only reach the device.
     `change` and not `add`: the `add` rules of other packages are not run again. `done`, when it is given,
-    receives each path whose trigger worked, so that a failure says how far it got.
+    receives each path before its trigger runs: a trigger that fails or times out may already have sent its
+    event, so a failure says which devices may have been reached, not only those whose trigger worked.
     """
-    reload_udev(runner)
     for path in trigger_targets(vendor, product, sysfs, prefix):
-        run_command(runner, [UDEVADM, "trigger", "--action=change", "--parent-match=" + path])
         if done is not None:
             done.append(path)
+        run_command(runner, [UDEVADM, "trigger", "--action=change", "--parent-match=" + path])
+
+
+def reload_rules(runner, vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES, done=None):
+    """Reload the rules and trigger `change` on each connected device with those ids (see `trigger_changes`)."""
+    reload_udev(runner)
+    trigger_changes(runner, vendor, product, sysfs, prefix, done)
 
 
 def read_rule(path):
@@ -475,11 +494,13 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
         raise UsageError("sha256 does not match the rule this program writes")
     check_devices(usb_devices(vendor, product, sysfs), subsystem)
     previous = read_rule(path)
-    done, placed = [], []
+    done, placed, reloaded = [], [], False
     try:
         write_atomically(directory, name, rule_text(subsystem, vendor, product).encode("ascii"), placed)
         run_command(runner, [RESTORECON, "--", path])
-        reload_rules(runner, vendor, product, sysfs, prefix, done)
+        reload_udev(runner)
+        reloaded = True
+        trigger_changes(runner, vendor, product, sysfs, prefix, done)
     except (OSError, subprocess.SubprocessError) as error:
         if not placed:
             # The new file never replaced anything (the failure was before the rename): nothing was changed.
@@ -489,11 +510,14 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
         if not undone:
             raise Incomplete("the change failed (" + str(error) + ") and the previous rule could not be put "
                              "back: the new rule may be in place") from error
-        if done:
-            raise Incomplete("the change failed (" + str(error) + ") after it reached some devices: the "
-                             "previous rule was put back, but their access stays until they are unplugged"
-                             ) from error
-        # Nothing reached a device and the previous rule is back: a plain failure, nothing was changed.
+        if reloaded:
+            # udev had read the new rule: a trigger that failed may still have sent its event, and a device
+            # connected between the rename and the restore may have been tagged. Neither can be told here.
+            raise Incomplete("the change failed (" + str(error) + ") after udev had read the new rule ("
+                             "triggers started on " + str(len(done)) + " devices): the previous rule was put "
+                             "back, but a device that was reached or connected meanwhile keeps its access "
+                             "until it is unplugged") from error
+        # udev had not been told to read it and the previous rule is back: a plain failure.
         raise
     return 0
 

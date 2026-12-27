@@ -34,8 +34,9 @@ that part of sysfs cannot be read (links are not followed). Going over any limit
 of the walk, its depth, the USB devices of sysfs or the interfaces of one device) is a refusal too, never a
 silent cut: the device counts as one whose class cannot be read. The helper checks the same in sysfs as
 root: its client is not trusted. If `restorecon` or `udevadm` fails after the helper wrote the rule, the helper
-puts the previous file back and the answer is a plain failure; if it cannot, or a device had already been
-reached, the answer is uncertain (status 10) and the state is read again.
+puts the previous file back and the answer is a plain failure as long as udev had not been told to read the
+new rule; if it cannot, or udev had already read it (a trigger that failed may have reached a device, and one
+connected meanwhile may have been tagged), the answer is uncertain (status 10) and the state is read again.
 
 The written rule repeats that refusal on every event (the interface classes through `ID_USB_INTERFACES`, and
 for `usb` the device class through `bDeviceClass`), so a keyboard, a wireless controller, a hub or a storage
@@ -51,9 +52,18 @@ checked may get one later; `usb_id` reads the `descriptors` file of the device i
 bytes, and the 512 bytes are the list it produces (`ID_USB_INTERFACES`, some 72 different interfaces), so a
 device made for it with more different interfaces than fit there could leave one out of a list that is still
 whole and so pass the condition of the rule (the check at install time reads sysfs and is not fooled by that);
-a list that is empty, missing or cut (a descriptor whose length is larger than what is left leaves it without
-its final `:`) is not one of those risks: the rule requires a whole list (`ID_USB_INTERFACES=="*:??????:"`)
-before the refusal, so it fails closed and tags nothing; usbfs lets a process of the user change the
+`usb_id` also stops reading the descriptors at one whose length is under 3 (a `break`) and still closes the
+list with its final `:`, and the kernel accepts a descriptor of length 2, so a device made for it that declares
+a vendor interface, then a descriptor of length 2 and then a keyboard interface produces `:ff0000:`, a whole
+list without the keyboard, and passes the condition of the rule (nothing fails closed in this case); those two
+cases need a device built on purpose, with the identifiers of the list, that someone connects to the computer,
+and what it gets is what the rule gives any device with those identifiers: the ACL of `uaccess` for the user of
+the session on the nodes of that device (usbfs for `usb`; hidraw or tty for the others), also for an interface
+that declares a keyboard, which the refusal exists to deny (it does not give root or access to other devices);
+a list that is empty, missing or cut is not one of those risks: the rule requires a whole list
+(`ID_USB_INTERFACES=="*:??????:"`) before the refusal, and `usb_id` leaves the list without its final `:` when
+a descriptor is longer than the whole `descriptors` file less 9 bytes (it compares with the size of the file,
+not with what is left), so in those cases it fails closed and tags nothing; usbfs lets a process of the user change the
 configuration of the device; the ACL that `uaccess` grants to a node that already exists
 stays until the device is unplugged, also after the rule is removed (the `change` event the helper triggers
 does not take it away; removing the rule only stops granting it to what is connected later); and a keyboard
@@ -110,9 +120,11 @@ CHANGE_TIMEOUT_SECONDS = 120
 REFUSED_INTERFACES = "*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"
 REFUSED_DEVICE_CLASSES = "e0|09|08"
 # The rule also requires the list to be whole: at least one interface and a final `:`. `usb_id` cuts the list
-# when a descriptor has a corrupt length (it leaves `:030101`, without the final `:`) and a list that is empty or
-# missing matches no refusal either, so without this condition the `!=` above would let a keyboard through.
-# A value that does not end in `:CCSSPP:` (or an unset one) does not match, so the rule stops there: it fails closed.
+# when a descriptor is longer than the whole `descriptors` file less 9 bytes (it leaves `:030101`, without the
+# final `:`) and a list that is empty or missing matches no refusal either, so without this condition the `!=`
+# above would let a keyboard through. A value that does not end in `:CCSSPP:` (or an unset one) does not match,
+# so the rule stops there: it fails closed. It is no defence against a descriptor of length 2, after which
+# `usb_id` stops reading but still writes the final `:` (see the docstring of this file).
 COMPLETE_INTERFACES = "*:??????:"
 HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
