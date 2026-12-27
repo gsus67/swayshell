@@ -680,6 +680,37 @@ class InstallScriptWindowTests(unittest.TestCase):
                 catalog = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))
                 self.assertIs(catalog["ttyLogin"], offered)
 
+    def test_the_install_from_the_window_says_the_console_login_is_not_offered_for_a_shell_without_a_profile(self):
+        # The window does not offer the option for such a shell, so the install says why, as it does in
+        # text (and as the dry run does): in the log the window shows, never skipped silently.
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.env["SHELL"] = "/usr/bin/fish"
+        log = self.home / "state/swayshell/install.log"
+        catalogs = [json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                    for language in ("es", "en")]
+        said = [catalog["install.tty_login_unsupported"].format(login_shell="fish") for catalog in catalogs]
+
+        def says_it():
+            return any(text in log.read_text(encoding="utf-8").splitlines() for text in said)
+
+        # No display manager is active: the question would have been asked.
+        self.executable("systemctl", 'case "$*" in "is-active --quiet display-manager.service"|'
+                        '"--user is-active"*) exit 3 ;; esac\n')
+        self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": True})
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 0, output)
+        catalog = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))
+        self.assertIs(catalog["ttyLogin"], False)
+        self.assertTrue(says_it(), log.read_text(encoding="utf-8"))
+        for name in (".bash_profile", ".bash_login", ".profile", ".zprofile"):
+            self.assertFalse((self.home / name).exists(), name)
+        # With a display manager the question would not have been asked either: nothing to explain.
+        log.unlink()
+        self.executable("systemctl", 'case "$*" in "--user is-active"*) exit 3 ;; esac\n')
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 0, output)
+        self.assertFalse(says_it(), log.read_text(encoding="utf-8"))
+
     def test_the_window_with_the_console_login_unchecked_leaves_an_old_login_block_as_it_was(self):
         # The window offered the option (no display manager, a shell with a profile) and the user cleared
         # it: that is a no like the one at the text question, so the block of an earlier install stays.
