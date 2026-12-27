@@ -982,7 +982,7 @@ class ApplyTests(unittest.TestCase):
     def test_the_refusals_of_the_helper_as_root_are_told_apart(self):
         for code, key in ((3, "udev.storage"), (4, "udev.not_connected"), (5, "udev.hub"), (6, "udev.keyboard"),
                           (7, "udev.wireless"), (8, "udev.foreign_hid"), (9, "udev.not_allowed"),
-                          (2, "udev.failed"), (1, "udev.failed"), (10, "udev.incomplete"),
+                          (2, "udev.helper_rejected"), (1, "udev.failed"), (10, "udev.incomplete"),
                           (11, "udev.failed")):
             with self.subTest(code=code):
                 self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
@@ -1048,15 +1048,38 @@ class ApplyTests(unittest.TestCase):
 
         self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
                                              runner=runner_with(0)), "")
-        for code in (126, 127):
+        # Only 126 is the dialog dismissed; 127 is no authorization, no agent or an error running the command.
+        self.assertEqual(
+            udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                runner=runner_with(126)), "udev.cancelled")
+        self.assertEqual(
+            udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                runner=runner_with(127)), "udev.not_authorized")
+        # A helper installed from another template rejects the request (status 2): it has to be installed again.
+        for remove in (False, True):
             self.assertEqual(
-                udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
-                                    runner=runner_with(code)),
-                "udev.cancelled")
-        for code in (1, 2, 255):
+                udev_uaccess.change(remove, "usb", "1a86", "5722", "" if remove else self.digest,
+                                    sysfs=self.sysfs, runner=runner_with(2)), "udev.helper_rejected")
+        for code in (1, 255):
             self.assertEqual(
                 udev_uaccess.change(True, "usb", "1a86", "5722", runner=runner_with(code)), "udev.failed")
-        self.assertEqual(len(calls), 6)
+        # One call per answer above: 0, 126, 127, 2 (install and removal) and 1 and 255 (removal).
+        self.assertEqual(len(calls), 7)
+
+    def test_the_messages_of_a_not_authorized_pkexec_and_of_an_old_helper_are_true_and_in_both_languages(self):
+        cancelled = {}
+        for language in ("es", "en"):
+            data = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("udev.not_authorized", "udev.helper_rejected",
+                        "modules_manager.permission_other_text_blocked", "cli.module_udev_remove_sha256"):
+                self.assertIn(key, data)
+            cancelled[language] = data["udev.cancelled"]
+            self.assertNotEqual(data["udev.not_authorized"], data["udev.cancelled"])
+            self.assertIn("scripts/install.sh --driver-permissions", data["udev.helper_rejected"])
+            with using_language(language):
+                self.assertIn("scripts/install.sh --driver-permissions", udev_uaccess.t("udev.helper_rejected"))
+                self.assertNotEqual(udev_uaccess.t("udev.not_authorized"), udev_uaccess.t("udev.failed"))
+        self.assertNotEqual(*cancelled.values())
 
     def test_a_helper_that_is_not_installed_says_how_to_install_it_and_nothing_is_started(self):
         # `pkexec` answers 127 for a program that is not there too: it must not read as a cancelled dialog.
@@ -1072,9 +1095,10 @@ class ApplyTests(unittest.TestCase):
                 self.assertEqual(udev_uaccess.change(remove, "usb", "1a86", "5722", digest, sysfs=self.sysfs,
                                                      runner=runner), "udev.helper_missing")
             self.assertEqual(calls, [])
-            # With the helper in place, 127 is still the person not authorizing.
+            # With the helper in place, 127 is the authorization that could not be obtained, not a dismissed dialog.
             path.write_text("", encoding="ascii")
-            self.assertEqual(udev_uaccess.change(True, "usb", "1a86", "5722", runner=runner), "udev.cancelled")
+            self.assertEqual(udev_uaccess.change(True, "usb", "1a86", "5722", runner=runner),
+                             "udev.not_authorized")
             self.assertEqual(len(calls), 1)
         for language in ("es", "en"):
             with using_language(language):
@@ -2783,8 +2807,13 @@ class WindowAndInstallerTests(unittest.TestCase):
                 self.assertNotRegex(catalog[key].lower(), r"(binds|vincula|garantiza|guarantees)", (language, key))
 
     def test_a_rule_with_another_text_has_its_own_state_in_the_window(self):
+        # The state is its own one ("other"), not "absent" nor "unknown", and its text promises that removing the
+        # file allows installing only when the rule can be installed (connected and not refused, as the button).
         self.assertRegex(self.code,
-                         r'installed === "other"\s*\?\s*"modules_manager\.permission_other_text"')
+                         r'installed === "other"\s*\?\s*\(deviceBlock\.modelData\.connected === true\s*'
+                         r'&&\s*window\.plain\(deviceBlock\.modelData\.blocked, 400\) === ""\s*'
+                         r'\?\s*"modules_manager\.permission_other_text"\s*'
+                         r':\s*"modules_manager\.permission_other_text_blocked"\)')
 
     def test_the_header_comment_counts_the_closed_list_among_the_limits_of_the_helper(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")

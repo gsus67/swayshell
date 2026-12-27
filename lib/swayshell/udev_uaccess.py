@@ -137,8 +137,14 @@ REFUSED_DEVICE_CLASSES = "e0|09|08"
 COMPLETE_INTERFACES = "*:??????:"
 HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-# Exit statuses of pkexec: the person dismissed the dialog or did not authenticate.
-PKEXEC_CANCELLED = (126, 127)
+# Exit statuses of pkexec: 126 is the person dismissing the authentication dialog; 127 is no authorization (not
+# authorized, no authentication agent) or an error executing the command, so it is not a cancelled dialog.
+PKEXEC_CANCELLED = (126,)
+PKEXEC_NOT_AUTHORIZED = 127
+# Exit status of the helper when it rejects the request (arguments or a digest that is not the rule it writes,
+# before it changes anything): a helper installed from another version of swayshell answers it for a request
+# of this one, so the person has to install it again.
+HELPER_REJECTED = 2
 # Exit statuses of the helper when it refuses: mass storage, no device, a hub, a HID keyboard, a wireless
 # controller, a HID node that is not a plain USB one (all after reading sysfs as root), and a device that is
 # not on its list (when installing, before reading anything; a removal is never refused for that).
@@ -718,6 +724,10 @@ def change(remove, subsystem, vendor, product, sha256="", *, runner=None, sysfs=
                 return ""
             if result.returncode in PKEXEC_CANCELLED:
                 return "udev.cancelled"
+            if result.returncode == PKEXEC_NOT_AUTHORIZED:
+                return "udev.not_authorized"
+            if result.returncode == HELPER_REJECTED:
+                return "udev.helper_rejected"
             if result.returncode == HELPER_INCOMPLETE:
                 return "udev.incomplete"
             return HELPER_REFUSALS.get(result.returncode, "udev.failed")

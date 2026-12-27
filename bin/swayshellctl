@@ -1561,6 +1561,9 @@ def parse_args():
         changes = args.appearance or args.enable or args.disable or args.setting
         if (args.if_missing and changes) or set(args.enable) & set(args.disable):
             apply.error(t("cli.apply_conflict"))
+    if args.action == "module" and args.module_action == "udev-apply" and args.remove and args.sha256 is not None:
+        # A removal checks no digest: accepting one would look as if it had been checked.
+        udev_apply_cmd.error(t("cli.module_udev_remove_sha256"))
     if args.action == "appearance" and args.value is None and args.key != "theme":
         appearance.error(t("cli.appearance_value_required", key=args.key))
     return args

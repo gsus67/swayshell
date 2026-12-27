@@ -49,6 +49,8 @@ FloatingWindow {
     property var permission: null
     property string permissionId: ""
     property var permissionTarget: null
+    // Counts the times the window was closed: the answer of a scan or a review that was asked before is dropped.
+    property int generation: 0
     readonly property bool listing: chosen === null && permission === null
     readonly property bool busy: runner.running || lister.running || authorizer.running || elevator.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
@@ -69,6 +71,8 @@ FloatingWindow {
 
     function close(): void {
         visible = false;
+        generation += 1;
+        inspectingId = "";
         confirming = "";
         chosen = null;
         permission = null;
@@ -158,6 +162,8 @@ FloatingWindow {
         notice = "";
         detail = "";
         runner.operation = operation;
+        runner.generation = generation;
+        runner.permissionFor = operation === "udev_plan" ? permissionId : "";
         runner.command = command(args);
         runner.running = true;
     }
@@ -313,6 +319,12 @@ FloatingWindow {
     }
 
     function finish(operation: string, ok: bool, output: string, errors: string): void {
+        // The person left meanwhile: an answer that arrives late must not bring back a view that was left (the
+        // permission view with an empty ID, which would offer buttons that do nothing, or a review or a source).
+        if (operation === "udev_plan" && (permissionId === "" || runner.permissionFor !== permissionId))
+            return;
+        if ((operation === "scan" || operation === "inspect") && runner.generation !== generation)
+            return;
         if (operation === "udev_plan") {
             const plan = ok ? parse(output) : null;
             if (!plan || !Array.isArray(plan.devices) || !Array.isArray(plan.rejected)) {
@@ -394,6 +406,9 @@ FloatingWindow {
     Process {
         id: runner
         property string operation: ""
+        // The window generation and the driver whose permissions were read when the call started.
+        property int generation: 0
+        property string permissionFor: ""
         stdinEnabled: false
         stdout: StdioCollector { id: output }
         stderr: StdioCollector { id: errors }
@@ -700,6 +715,8 @@ FloatingWindow {
 
                     StatusText {
                         Layout.fillWidth: true
+                        // A driver without the step has nothing to introduce: only the notice below is shown.
+                        visible: window.permission?.available !== false
                         text: I18n.t("modules_manager.permission_intro")
                         wrapMode: Text.Wrap
                     }
@@ -801,7 +818,12 @@ FloatingWindow {
                                     : deviceBlock.modelData.installed === false
                                         ? "modules_manager.permission_not_in_place"
                                         : deviceBlock.modelData.installed === "other"
-                                            ? "modules_manager.permission_other_text"
+                                            // "Remove it to be able to install" is only true when the rule above can
+                                            // be installed: connected and not refused (the same as the button).
+                                            ? (deviceBlock.modelData.connected === true
+                                                && window.plain(deviceBlock.modelData.blocked, 400) === ""
+                                                ? "modules_manager.permission_other_text"
+                                                : "modules_manager.permission_other_text_blocked")
                                             : "modules_manager.permission_state_unknown")
                             }
 
