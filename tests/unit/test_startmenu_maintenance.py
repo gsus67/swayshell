@@ -776,17 +776,17 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsNotNone(press)
         script = r"""
 const Qt = {Key_Space: 0x20, Key_Return: 0x01000004, Key_Enter: 0x01000005, Key_A: 0x41};
-const handler = new Function('event', 'Qt', 'interactive', 'ignoreAutoRepeat', 'clicked',
+const handler = new Function('event', 'Qt', 'usable', 'ignoreAutoRepeat', 'clicked',
     'function pressKey(event) {\n' + process.argv[2] + '\n}\n' + process.argv[1]);
 const result = {};
 for (const name of Object.keys(Qt)) {
-    for (const interactive of [true, false]) {
+    for (const usable of [true, false]) {
         for (const ignore of [true, false]) {
             for (const repeat of [true, false]) {
                 const event = {key: Qt[name], accepted: false, isAutoRepeat: repeat};
                 let clicks = 0;
-                handler(event, Qt, interactive, ignore, () => clicks++);
-                result[`${name} ${interactive} ${ignore} ${repeat}`] = [clicks, event.accepted];
+                handler(event, Qt, usable, ignore, () => clicks++);
+                result[`${name} ${usable} ${ignore} ${repeat}`] = [clicks, event.accepted];
             }
         }
     }

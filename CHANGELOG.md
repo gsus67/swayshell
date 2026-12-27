@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Un `IconButton` con `enabled: false` se ve y se anuncia como no disponible (#502).** El botón
+  solo se atenuaba y decía «no disponible» (`Accessible.description`) con `interactive: false`; con
+  `enabled: false`, propio o heredado de un padre (por ejemplo los botones de la ventana de módulos
+  mientras trabaja), seguía viéndose activo aunque no respondiera. Ahora ambos casos se tratan igual
+  (`usable`, es decir, `interactive && enabled`): opacidad `Theme.disabledControlOpacity`, descripción
+  `ui.control_unavailable` (es/en, sin texto nuevo) y sin acción por accesibilidad ni por teclado. Siguen
+  igual las excepciones de siempre: una etiqueta (`staticDisplay`) y la opción actual de un grupo
+  (`groupChoice`, `checkable` y `checked`) conservan la opacidad plena. Ningún sitio atenuaba aparte un
+  botón desactivado, así que no hay doble atenuado nuevo. Prueba:
+  `test_disabled_buttons_look_and_read_as_unavailable`.
+
 - **`scripts/install.sh --dry-run` anuncia que añadiría el bloque de arranque de Sway (#497).**
   Cuando el perfil de la primera consola (`tty1`) aún no tiene el bloque de swayshell, la
   instalación real pregunta (Intro es sí) y lo añade, pero el `--dry-run` no decía nada. Ahora, sin
