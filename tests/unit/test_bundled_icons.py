@@ -80,7 +80,7 @@ class BundledIconsTests(unittest.TestCase):
                 self.assertTrue(record["source"].startswith("file:///"))
         for entry_id in ("codex", "chatgpt"):
             self.assertIn(entry_id, ai)
-            self.assertIn(entry_id, self.maintenance["ICON_GROUPS"]["ai"])
+            self.assertIn(entry_id, self.maintenance["AI_URLS"])
 
     def test_every_icon_entry_has_a_packaged_icon(self):
         entries = set(self.maintenance["ALL_WEB_ICON_URLS"])
@@ -138,16 +138,12 @@ class BundledIconsTests(unittest.TestCase):
         fake_curl.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({str(log)!r}).touch()\nraise SystemExit(22)\n",
                              encoding="utf-8")
         fake_curl.chmod(0o700)
-        cache = self.root / "cache"
-        cached = self.maintenance["cached_web_icons"]
-        fetched = self.maintenance["fetch_web_icons"]
-        with patch.dict(cached.__globals__, {"CURL": str(fake_curl)}):
-            for entry_id, record in (cached(cache, icons) | fetched("ai", cache, icons)
-                                     | fetched("messaging", cache, icons)).items():
-                if entry_id in ("signal", "chatgpt", "codex"):
-                    self.assertEqual(Path(record["source"].removeprefix("file://")).parent, icons.resolve(), entry_id)
+        packaged = self.maintenance["packaged_web_icons"]
+        with patch.dict(packaged.__globals__, {"CURL": str(fake_curl)}):
+            records = packaged(sorted(self.maintenance["ALL_WEB_ICON_URLS"]), icons)
+        for entry_id in ("signal", "chatgpt", "codex"):
+            self.assertEqual(Path(records[entry_id]["source"].removeprefix("file://")).parent, icons.resolve(), entry_id)
         self.assertFalse(log.exists(), "los iconos empaquetados no deben consultar la red")
-        self.assertFalse(cache.exists(), "los iconos empaquetados no deben escribir caché")
 
     def test_bundle_script_is_present_and_keeps_quality_bar(self):
         source = (ROOT / "scripts/bundle-icons.py").read_text(encoding="utf-8")

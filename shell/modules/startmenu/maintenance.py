@@ -46,7 +46,7 @@ from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
-from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
+from webicons import CACHE_EXTENSIONS, bundled_icons, favicon
 
 SUDO = "/usr/bin/sudo"
 TIMEDATECTL = "/usr/bin/timedatectl"
@@ -296,41 +296,29 @@ AI_URLS = {
     "opencode": "https://opencode.ai/",
     "pi": "https://pi.dev/",
 }
-ICON_GROUPS = {
-    "gaming": {
-        "steam": STEAM_URL,
-        "lutris": LUTRIS_URL,
-        "battlenet": BATTLENET_URL,
-        "corsair-hub": CORSAIR_URL,
-        **CLOUD_GAMES,
-        "heroic": HEROIC_URL,
-        "roblox": ROBLOX_URL,
-    },
-    "ai": AI_URLS,
-    "messaging": MESSAGING_URLS,
-    "install": {
-        "install-flatpak": FLATHUB_URL,
-        "add-flathub": FLATHUB_URL,
-        "remove-flatpak": FLATHUB_URL,
-        "install-aur": AUR_URL,
-    },
-    "development": {
-        "install-mise": MISE_URL,
-        "update-mise": MISE_URL,
-    },
-    "tools": {
-        "localsend": LOCALSEND_URL,
-        "bitwarden": BITWARDEN_URL,
-        "rustdesk": RUSTDESK_URL,
-    },
-    "compatibility": {
-        "run-exe": WINE_URL,
-    },
-    "drivers": {
-        "mesa": MESA_URL,
-    },
+# Entries with a packaged icon (shell/icons/web) and the page it was taken from; only scripts/bundle-icons.py reads the URLs.
+ALL_WEB_ICON_URLS = {
+    "steam": STEAM_URL,
+    "lutris": LUTRIS_URL,
+    "battlenet": BATTLENET_URL,
+    "corsair-hub": CORSAIR_URL,
+    **CLOUD_GAMES,
+    "heroic": HEROIC_URL,
+    "roblox": ROBLOX_URL,
+    **AI_URLS,
+    **MESSAGING_URLS,
+    "install-flatpak": FLATHUB_URL,
+    "add-flathub": FLATHUB_URL,
+    "remove-flatpak": FLATHUB_URL,
+    "install-aur": AUR_URL,
+    "install-mise": MISE_URL,
+    "update-mise": MISE_URL,
+    "localsend": LOCALSEND_URL,
+    "bitwarden": BITWARDEN_URL,
+    "rustdesk": RUSTDESK_URL,
+    "run-exe": WINE_URL,
+    "mesa": MESA_URL,
 }
-ALL_WEB_ICON_URLS = {entry_id: url for group in ICON_GROUPS.values() for entry_id, url in group.items()}
 CHATGPT_ARCHITECTURES = {"x86_64", "aarch64"}
 CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
 UMU_RPM_MAX_BYTES = 10 * 1024 * 1024
@@ -681,7 +669,7 @@ def capabilities(*, include_removals=False):
         "roblox": {"id": SOBER, "icon": flatpak_app_icon(flathub, SOBER) if flathub else ""},
         "messaging_icons": {name.lower(): flatpak_app_icon(flathub, app_id)
                             for name, app_id in MESSAGING if not valid_web_url(app_id)} if flathub else {},
-        "web_icons": cached_web_icons(),
+        "web_icons": packaged_web_icons(ALL_WEB_ICON_URLS),
     }
     if include_removals:
         data["removals"] = removal_inventory()
@@ -689,26 +677,9 @@ def capabilities(*, include_removals=False):
 
 
 def packaged_web_icons(entry_ids, bundle=None):
-    # A custom bundle directory adds to the repository bundle instead of hiding it.
+    # A custom bundle directory adds to the repository bundle instead of hiding it. Never touches the network.
     packaged = bundled_icons(entry_ids, bundle) if bundle is not None else {}
     return {**bundled_icons([key for key in entry_ids if key not in packaged]), **packaged}
-
-
-def cached_web_icons(directory=None, bundle=None):
-    # Icons packaged in the repository win and never need the cache or the network.
-    packaged = packaged_web_icons(ALL_WEB_ICON_URLS, bundle)
-    pending = {key: url for key, url in ALL_WEB_ICON_URLS.items() if key not in packaged}
-    return {**resolve_icons(pending, curl=CURL, valid_url=wellformed_web_url, directory=directory,
-                            fetch=False, page_only=(CORSAIR_URL,)), **packaged}
-
-
-def fetch_web_icons(group, directory=None, bundle=None):
-    if group not in ICON_GROUPS:
-        return {}
-    packaged = packaged_web_icons(ICON_GROUPS[group], bundle)
-    pending = {key: url for key, url in ICON_GROUPS[group].items() if key not in packaged}
-    return {**resolve_icons(pending, curl=CURL, valid_url=wellformed_web_url, directory=directory,
-                            page_only=(CORSAIR_URL,)), **packaged}
 
 
 def command(action, value, caps):
@@ -3351,9 +3322,6 @@ def dispatch(arguments):
         return 0 if context and context[0] == PACMAN else 1
     if arguments == ["probe"]:
         print(json.dumps(capabilities(include_removals=True)))
-        return 0
-    if len(arguments) == 2 and arguments[0] == "web-icons" and arguments[1] in ICON_GROUPS:
-        print(json.dumps(fetch_web_icons(arguments[1])))
         return 0
     if arguments == ["gaming"]:
         games = {name: bool(entry) for name, entry in gaming_catalog().items()}

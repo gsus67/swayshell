@@ -175,14 +175,6 @@ FocusScope {
         tmp: "trash", cache: "folder", packages: "package",
         orphans: "remove", coredumps: "warning", journal: "text-editor"
     })
-    readonly property var iconPageGroups: ({
-        "install-gaming": "gaming", "remove-gaming": "gaming", ai: "ai", "remove-ai": "ai",
-        "install-messaging": "messaging", "remove-messaging": "messaging",
-        install: "install", remove: "install", "remove-flatpak": "install", "remove-aur": "install",
-        development: "development", "remove-development": "development",
-        tools: "tools", "remove-tools": "tools",
-        compatibility: "compatibility", "remove-compatibility": "compatibility", drivers: "drivers"
-    })
     readonly property var removalParents: ({
         "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
         "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
@@ -206,9 +198,6 @@ FocusScope {
         ["ffmpeg", "tool-ffmpeg", []]
     ]
     property var defaultEntries: []
-    property var webIcons: ({})
-    property var fetchedIconGroups: ({})
-    property var pendingIconGroups: []
     readonly property bool showingShortcuts: page === "shortcuts" && !filtering && !search.preeditText
     // Settings is the panel of the retired settings module, built only once this page is opened.
     readonly property bool showingSettings: page === "settings" && !filtering && !search.preeditText
@@ -811,19 +800,7 @@ FocusScope {
     }
 
     function webIcon(id: string): var {
-        return WebIcon.select(webIcons[id] || maintenanceData.web_icons?.[id], Theme.light);
-    }
-
-    function requestIconGroup(group: string): void {
-        if (!group || fetchedIconGroups[group])
-            return;
-        fetchedIconGroups = Object.assign({}, fetchedIconGroups, {[group]: true});
-        if (!webIconsRunner.running) {
-            webIconsRunner.arguments = ["web-icons", group];
-            webIconsRunner.running = true;
-        } else if (!pendingIconGroups.includes(group)) {
-            pendingIconGroups = pendingIconGroups.concat([group]);
-        }
+        return WebIcon.select(maintenanceData.web_icons?.[id]);
     }
 
     function item(id, key, icon, english, submenu = false, order = 0) {
@@ -1182,8 +1159,6 @@ FocusScope {
             diskMessage = "";
         if (target === "ai" || target === "disks")
             maintenance.refresh();
-        if (target in iconPageGroups)
-            requestIconGroup(iconPageGroups[target]);
         if (target === "cleanup" && !cleanupRunner.running) {
             cleanupMessage = "";
             cleanupRunner.running = true;
@@ -1196,9 +1171,6 @@ FocusScope {
             stepOrigin = null;
         if (target === "first-steps" || target === "appearance" || target in appearanceParents)
             configuration.reload();
-        // The catalog rows of "All applications" use the icons of these groups.
-        if (target === "all-apps")
-            ["messaging", "gaming", "ai", "tools"].forEach(group => requestIconGroup(group));
         if (target in wallpaperPages && wallpapers) {
             wallpapers.messageKey = "";
             if (target === "wallpapers" || target === "wallpaper-image")
@@ -2055,26 +2027,6 @@ FocusScope {
                 }
             }
             panel.cleanupMessage = "cleanup.failed";
-        }
-    }
-
-    ScriptProcess {
-        id: webIconsRunner
-        script: "modules/startmenu/maintenance.py"
-        onExited: code => {
-            if (code === 0) {
-                try {
-                    const parsed = JSON.parse(webIconsRunner.text);
-                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-                        panel.webIcons = Object.assign({}, panel.webIcons, parsed);
-                } catch (error) {}
-            }
-            if (panel.pendingIconGroups.length > 0) {
-                const nextGroup = panel.pendingIconGroups[0];
-                panel.pendingIconGroups = panel.pendingIconGroups.slice(1);
-                webIconsRunner.arguments = ["web-icons", nextGroup];
-                webIconsRunner.running = true;
-            }
         }
     }
 

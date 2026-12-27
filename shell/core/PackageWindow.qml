@@ -16,13 +16,11 @@ FloatingWindow {
     // Catálogo de la lectura en curso; vacío si no hay ninguna vigente.
     property string readerCatalog: ""
     property var selectedRefs: []
-    property var webIcons: ({})
-    property var fetchedIconGroups: ({})
     readonly property var singleFlatpakApps: ({
-        heroic: {labelKey: "startmenu.game_heroic", iconGroup: "gaming", summaryKey: ""},
-        localsend: {labelKey: "startmenu.localsend", iconGroup: "tools", summaryKey: "startmenu.localsend_summary"},
-        bitwarden: {labelKey: "startmenu.bitwarden", iconGroup: "tools", summaryKey: "startmenu.bitwarden_summary"},
-        rustdesk: {labelKey: "startmenu.rustdesk", iconGroup: "tools", summaryKey: "startmenu.rustdesk_summary"}
+        heroic: {labelKey: "startmenu.game_heroic", summaryKey: ""},
+        localsend: {labelKey: "startmenu.localsend", summaryKey: "startmenu.localsend_summary"},
+        bitwarden: {labelKey: "startmenu.bitwarden", summaryKey: "startmenu.bitwarden_summary"},
+        rustdesk: {labelKey: "startmenu.rustdesk", summaryKey: "startmenu.rustdesk_summary"}
     })
     readonly property bool singleApp: Object.prototype.hasOwnProperty.call(singleFlatpakApps, catalog)
     readonly property bool heroic: catalog === "heroic"
@@ -53,7 +51,6 @@ FloatingWindow {
         maintenance.data = capabilities;
         search.clear();
         selectedRefs = [];
-        fetchedIconGroups = ({});
         reload();
         visible = true;
         search.forceActiveFocus();
@@ -84,15 +81,10 @@ FloatingWindow {
             const spec = singleFlatpakApps[catalog];
             const app = maintenance.data[catalog];
             if (app?.id) {
-                const cached = webIcons[catalog] || maintenance.data.web_icons?.[catalog];
                 const summary = spec.summaryKey ? I18n.t(spec.summaryKey) : "";
-                entries = [{ref: app.id, name: I18n.t(spec.labelKey), summary: summary, icon: app.icon, webIcon: cached}];
+                entries = [{ref: app.id, name: I18n.t(spec.labelKey), summary: summary, icon: app.icon,
+                            webIcon: maintenance.data.web_icons?.[catalog]}];
                 selectedRefs = [app.id];
-                if (!app.icon && !WebIcon.local(cached) && !fetchedIconGroups[spec.iconGroup] && !webIconsRunner.running) {
-                    fetchedIconGroups = Object.assign({}, fetchedIconGroups, {[spec.iconGroup]: true});
-                    webIconsRunner.arguments = ["web-icons", spec.iconGroup];
-                    webIconsRunner.running = true;
-                }
             }
         } else if (!reader.running && !needsFlathub) {
             readerCatalog = catalog;
@@ -132,24 +124,6 @@ FloatingWindow {
         id: applications
         active: window.visible
         sourceComponent: ApplicationService {}
-    }
-
-    ScriptProcess {
-        id: webIconsRunner
-        script: "modules/startmenu/maintenance.py"
-        onExited: code => {
-            if (code !== 0)
-                return;
-            try {
-                const parsed = JSON.parse(webIconsRunner.text);
-                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                    const next = Object.assign({}, window.webIcons, parsed);
-                    window.webIcons = next;
-                    if (window.visible && window.singleApp && next[window.catalog])
-                        window.reload();
-                }
-            } catch (error) {}
-        }
     }
 
     ScriptProcess {
@@ -238,7 +212,7 @@ FloatingWindow {
                 required property var modelData
                 readonly property string appId: (window.flatpak && !window.singleApp
                     ? modelData.ref.split("/")[1] : modelData.ref) ?? ""
-                readonly property var webIcon: WebIcon.select(modelData.webIcon, Theme.light)
+                readonly property var webIcon: WebIcon.select(modelData.webIcon)
                 width: list.width
                 height: contextLabel ? Theme.menuDetailHeight : Theme.menuRowHeight
                 menuStyle: true

@@ -833,16 +833,15 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   Signal y Element requieren Flatpak. WhatsApp, como web app no oficial,
   requiere Chromium, Chrome o Brave. Cada entrada muestra el icono oficial de la
   aplicación instalada (`.desktop` o caché local de Flatpak) y, si aún no está
-  instalada, obtiene una única vez su favicon HTTPS oficial desde
-  `telegram.org`, `signal.org`, `element.io` o `web.whatsapp.com` al abrir el
-  submenú por primera vez, guardándolo en la caché del usuario. El terminal
+  instalada, su icono empaquetado (ver «Iconos empaquetados»); nunca descarga
+  iconos de internet por su cuenta. El terminal
   ofrece instalar las dependencias que falten y comprueba si la aplicación
   seleccionada está instalada antes de ofrecer eliminarla.
 - **Instalar → Herramientas → LocalSend** (ya no está suelto en la raíz de
   Instalar) abre la ventana Flatpak para instalar LocalSend
   (`org.localsend.localsend_app`) desde Flathub y enviar archivos por la red
   local. Usa el icono de la aplicación instalada (`.desktop`), el de la caché
-  local de Flatpak o el favicon HTTPS oficial en caché (`localsend.org`). Añadir
+  local de Flatpak o el icono empaquetado. Añadir
   Flathub e instalar LocalSend requieren confirmación en el terminal flotante
   con el comando visible. LocalSend necesita el puerto `53317` TCP/UDP en la red
   local. La entrada, la ventana y el terminal muestran una nota sobre el puerto.
@@ -1101,8 +1100,9 @@ npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
 Si el comando de una entrada está en el `PATH` o en `~/.local/bin`, el menú
 indica **Instalado**. El grupo usa un icono de robot y cada entrada muestra el
 icono oficial de la aplicación instalada o, si falta, el icono empaquetado en
-`shell/icons/web/<id>.svg|png` (ver «Iconos empaquetados»). Solo si una entrada
-aún no tiene icono empaquetado se recurre al favicon en caché descrito abajo.
+`shell/icons/web/<id>.svg|png` (ver «Iconos empaquetados»). Si tampoco hay
+icono empaquetado, se muestra el glifo de reserva: el menú, la ventana de
+paquetes y el mantenimiento no hacen ninguna petición de red para obtener iconos.
 
 ### Iconos empaquetados
 
@@ -1132,13 +1132,15 @@ porque son apps del usuario. Sin icono empaquetado quedan fastfetch y Firefox
 si falta un archivo, si un icono no está acreditado o si el resolver usa red o
 caché.
 
-### Iconos y favicons en caché
+### Favicon del lanzador web y validación de iconos
 
-Las entradas de aplicaciones y servicios del menú suelen dar prioridad al icono
-local (`.desktop`, tema de iconos o caché local de Flatpak). Para obtener iconos
-web al abrir un grupo, swayshell usa el `curl` del sistema y consulta los
-enlaces de icono y el manifiesto de la página por HTTPS y en el mismo origen. El
-límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
+Las entradas de aplicaciones y servicios del menú usan el icono local
+(`.desktop`, tema de iconos o caché local de Flatpak) o el empaquetado; swayshell
+no descarga iconos de internet por su cuenta, ni al arrancar ni al abrir un
+menú o la ventana de paquetes. La única descarga es la que pide la persona al
+crear su propio lanzador web (**Web apps**): entonces swayshell usa el `curl` del
+sistema y consulta los enlaces de icono y el manifiesto de esa página por HTTPS
+y en el mismo origen. El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
 SVG; los PNG admiten hasta 512 × 512 píxeles. Un ICO admite hasta 32 imágenes y
 524 288 píxeles entre todas sus entradas, contando cada vez las que repiten la
 misma imagen. Un PNG o un ICO cortado o dañado se rechaza, y también,
@@ -1207,24 +1209,23 @@ nada antes de la declaración XML, salvo una marca de orden de bytes.
   (atributo y `style`), basta con que una declaración lo pinte, y `inherit`
   cuenta como lo heredado.
 
-Los iconos se guardan en `${XDG_CACHE_HOME:-$HOME/.cache}/swayshell/webicons`.
-Las aperturas posteriores reutilizan la caché, que se vuelve a validar al
-leerla. Si falla la descarga o el icono no se acepta, se muestra el de respaldo.
+El favicon se guarda junto al lanzador, en el directorio de aplicaciones del
+usuario. Si falla la descarga o el icono no se acepta, el lanzador usa un icono
+genérico del tema.
 
-**Corsair Hub** da prioridad al icono a color del manifiesto de su propia
-página. Elige el mayor icono con propósito `any` que respete los límites. Si
-solo están disponibles los iconos de la página en blanco y negro, utiliza el que
-contraste con el tema.
+**Corsair Hub**: solo al crear ese lanzador (la descarga que la persona pide) o
+al ejecutar `scripts/bundle-icons.py`, se da prioridad al icono a color del
+manifiesto de su propia página, y se elige el mayor icono con propósito `any`
+que respete los límites. El menú no vuelve a consultarlo.
 
-La caché conserva las variantes clara y oscura cuando se ofrecen y expone el
-tono en el JSON. Los favicons monocromos y los glifos, incluido **Actualizar →
+Los iconos empaquetados monocromos y los glifos, incluido **Actualizar →
 Herramientas**, usan el color de texto del tema. Los iconos a color conservan su
-paleta original. Para las entradas sin icono empaquetado, además de Gaming, AI y
-Mensajería, se consultan solo una vez por grupo: `flathub.org` y
-`aur.archlinux.org` comparten el grupo de Instalar y Eliminar. Desarrollo
-consulta `mise.jdx.dev`. Herramientas comparte los iconos de `localsend.org`,
-`bitwarden.com` y `rustdesk.com` entre Instalar y Eliminar. Los otros grupos
-consultan `www.winehq.org` (Compatibilidad) y `www.mesa3d.org` (Controladores).
+paleta original. Una prueba (`test_menu_and_maintenance_never_request_icons_over_the_network`)
+comprueba que `maintenance.py` ya no tiene el subcomando `web-icons` ni la caché de
+favicons, que el menú y la ventana de paquetes no mencionan `web-icons`, `curl` ni los
+ejecutores de iconos, y que la única función de `maintenance.py` que descarga un
+favicon (`favicon`, `download`, `_discover_icons` o `_get_image`, también por
+atributo) es `web_app_mutation`, la creación de un lanzador web.
 
 ## Apariencia de Thunar
 
@@ -1271,7 +1272,7 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
 - **Epic Games (Heroic)** abre la ventana Flatpak para instalar Heroic Games
   Launcher (`com.heroicgameslauncher.hgl`). Epic Games carece de cliente para
   Linux y Heroic permite acceder a su catálogo. La ventana usa el icono local de
-  Flatpak o el favicon oficial en caché cuando está disponible. Añadir Flathub e
+  Flatpak o el icono empaquetado. Añadir Flathub e
   instalar Heroic requieren confirmación en el terminal flotante.
 - **Lutris** se instala desde los repositorios estables verificados del gestor.
 - **Battle.net (Lutris)** ejecuta `lutris lutris:battlenet` sin `sudo` tras
@@ -1283,8 +1284,8 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   otra y su fila de **Gaming** queda atenuada.
 - **Roblox (Sober)** instala `org.vinegarhq.Sober` desde Flathub. Sober es un
   cliente no oficial de terceros para Roblox en Linux. La entrada usa el icono
-  de la aplicación instalada, de la caché local de Flathub o el favicon oficial
-  en caché cuando está disponible. El terminal flotante muestra el aviso y el
+  de la aplicación instalada, de la caché local de Flathub o el icono empaquetado.
+  El terminal flotante muestra el aviso y el
   comando de instalación antes de pedir confirmación. Si falta Flathub,
   configúralo desde **Instalar**.
 - **Xbox Cloud Gaming** y **NVIDIA GeForce NOW** crean accesos de Chromium a
@@ -1310,7 +1311,7 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   `TAG+="uaccess"`). Al añadir el acceso, recarga las reglas y reevalúa los
   dispositivos Corsair conectados.
 - **Iconos en Gaming**: los iconos de los juegos siguen la resolución descrita
-  en [Iconos y favicons en caché](#iconos-y-favicons-en-caché).
+  en [Favicon del lanzador web y validación de iconos](#favicon-del-lanzador-web-y-validación-de-iconos).
 - **Instalar → Compatibilidad → Abrir .exe o .msi** abre un terminal flotante.
   Si faltan `umu-launcher`, el selector `fzf` o las herramientas de miniaturas,
   el terminal muestra el comando de instalación y pide confirmación. Elige un

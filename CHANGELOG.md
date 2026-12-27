@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **swayshell ya no descarga iconos de sitios externos por su cuenta (#516).** El menú de inicio y
+  la ventana de paquetes pedían por red el favicon de las aplicaciones web (mensajería, Gaming, IA,
+  herramientas, controladores) al abrir sus páginas, y los guardaban en una caché del usuario.
+  Ahora solo muestran los iconos empaquetados en `shell/icons/web/`, los locales del sistema o de
+  Flatpak, o el glifo de reserva; ninguna entrada se queda sin icono, porque todas tienen el suyo
+  empaquetado. Se eliminan el subcomando `web-icons` de `maintenance.py`, los ejecutores QML
+  (`webIconsRunner`), la caché de favicons y su validación, las variantes oscura y clara, y la
+  división de las URL por grupos (queda la tabla plana `ALL_WEB_ICON_URLS`, que solo lee
+  `scripts/bundle-icons.py`). Se conservan la descarga que la persona pide al crear su propio
+  lanzador web (`web_app_mutation`) y `scripts/bundle-icons.py`, herramienta manual de desarrollo.
+  Prueba: `test_menu_and_maintenance_never_request_icons_over_the_network`.
+
 ## v0.1.122
 
 - **El CI también ejecuta `ruff check .` (#513).** El trabajo `ruff-s` de `security.yml` solo
