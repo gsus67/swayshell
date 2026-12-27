@@ -38,11 +38,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Arch, `50-systemd-user.conf` solo importa el entorno), o la barra no arrancaría nunca. Un `include`
   carga ese archivo si su patrón, ya resuelto (variables, `~` y ruta relativa al archivo que lo
   contiene), lo casa como un glob: `*` no cruza `/` ni casa con un punto inicial (`include /etc/sway/*`
-  no lo carga). Un `include /etc/sway/config` cuenta si ese archivo tiene un `include` así: el de
-  Fedora, `$(/usr/libexec/sway/layered-include …)`, no se ejecuta y sus patrones entre comillas cuentan
-  como declarados (con `${VAR:-defecto}` resuelto), salvo el archivo que otro del mismo nombre, de un
-  patrón posterior, sustituye (un `10-systemd-session.conf` vacío en `~/.config/sway/config.d` lo
-  enmascara): ese no se carga y, si nada más arranca el objetivo, se escribe `restart`.
+  no lo carga). Las rutas se comparan como rutas reales, como hace Sway: un patrón con `..` o con un
+  enlace simbólico cuenta, y un mismo archivo no se carga dos veces. Un `include /etc/sway/config`
+  cuenta si ese archivo tiene un `include` así. El de Fedora,
+  `$(/usr/libexec/sway/layered-include …)`, no se ejecuta, pero se sigue solo leyendo: sus argumentos
+  entre comillas son los patrones (con `${VAR:-defecto}` resuelto), se leen los archivos que casan
+  (hasta 64 por patrón) y un `exec` que arranque el objetivo, o el script de sesión, en
+  `~/.config/sway/config.d` o en `/etc/sway/config.d` cuenta como cualquier otro. Los archivos con el
+  mismo nombre se cargan una vez, el del último patrón, y por orden de nombre: un
+  `10-systemd-session.conf` vacío en `~/.config/sway/config.d` enmascara el del sistema (ese no se carga
+  y, si nada más arranca el objetivo, se escribe `restart`), pero una copia tuya con el script lo
+  sustituye y cuenta. Solo se acepta `/usr/libexec/sway/layered-include`: otro comando, o un argumento con
+  sintaxis de shell (`;`, `|`, `&`, `<`, `>`, comillas invertidas o paréntesis), no declara nada.
   **Después de instalar o quitar `sway-systemd` hay que volver a ejecutar `scripts/install.sh`**: si
   se quita sin hacerlo, la línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no
   arranca. `try-restart`, `try-reload-or-restart` o un `start` de `sway-session.target-foo` no arrancan
@@ -60,7 +67,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `config.d/*`, `10-systemd-session.conf` o el `layered-include` de Fedora, y `restart` si no incluye
   nada de `config.d`, solo `50-systemd-user.conf` o solo `/etc/sway/*`),
   `test_include_patterns_are_resolved_and_matched_as_a_glob` (variables, rutas relativas, `*` por
-  componente, punto inicial y `layered-include`) y
+  componente, punto inicial y `layered-include`),
+  `test_layered_include_is_followed_by_reading_its_files` (un `exec` en el `config.d` del usuario o
+  del sistema, y una copia del usuario con o sin el script),
+  `test_only_the_layered_include_of_fedora_is_followed_and_without_shell_syntax` (otro comando o sintaxis
+  de shell no declaran nada y no se ejecuta nada),
+  `test_include_patterns_are_compared_by_real_path` (`..`, enlaces simbólicos y un archivo incluido dos
+  veces),
+  `test_include_patterns_are_matched_with_a_bounded_glob` (como máximo 64 resultados por patrón),
+  `test_the_layered_include_of_fedora_is_read_and_never_run` (`display_cli save` ve las pantallas de un
+  `config.d` incluido así y no ejecuta nada) y
   `test_layered_include_in_the_user_config_loads_the_session_file_once` (el bloque no repite el
   `include` y la línea sigue siendo `try-restart` si el archivo existe),
   `test_default_of_a_variable_in_an_include_pattern_is_resolved` (`${VAR:-defecto}`) y

@@ -29,6 +29,7 @@ from tests.unit.test_install_ownership import OLD_BAR_UNITS
 
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
+from swayshell.sway_config import MAX_CONFIG_FILES
 
 
 def mark_function_source():
@@ -2826,10 +2827,12 @@ class InstallTests(unittest.TestCase):
                     named, _ = autostart["session_wiring"](
                         line.encode(), self.sway_config, (path,), system_config=False)
                     self.assertEqual(named, expected)
-            # Without a list of names, only an include of the system config as such counts.
+            # Without a list of names, only an include that loads the system config counts (a glob that
+            # matches it does, as in Sway).
             for line, expected in (
                 ("include /etc/sway/config\n", True), ('include "/etc/sway/config"\n', True),
-                ("include /etc/sway/*\n", False), ("include /etc/sway/config.d\n", False),
+                ("include /etc/sway/*\n", True), ("include /etc/sway/config.d\n", False),
+                ("include /etc/sway/../sway/config\n", True),
             ):
                 with self.subTest(line):
                     named, _ = autostart["session_wiring"](line.encode(), self.sway_config, ())
@@ -2924,6 +2927,124 @@ class InstallTests(unittest.TestCase):
                 finally:
                     for mask in masks:
                         (user_dir / mask).unlink(missing_ok=True)
+
+    def test_layered_include_is_followed_by_reading_its_files(self):
+        # The line of /etc/sway/config of Fedora is never run, but the files its patterns match are read:
+        # an exec in the config.d of the user or of the system (sway-systemd's script, or the start of the
+        # target by hand) is seen, and so is a copy of 10-systemd-session.conf of the user that replaces
+        # the one of the system (the last pattern wins for each name).
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        user_dir = self.config_home / "sway/config.d"
+        user_dir.mkdir(parents=True, exist_ok=True)
+        session = "10-systemd-session.conf"
+        start = b"exec systemctl --user start sway-session.target\n"
+        content = b"set $mod Mod4\n" + self.LAYERED_INCLUDE
+        none = {"00-local.conf": b"set $local 1\n"}
+        # (system drop-ins, files of the user, the bar start)
+        for name, drop_ins, user_files, expected in (
+            ("start in the config.d of the user", none, {"20-start.conf": start}, "AUTOSTART_EXEC"),
+            ("start in the config.d of the system", {"20-start.conf": start}, {}, "AUTOSTART_EXEC"),
+            ("script in the copy of the user", self.SYSTEM_DROP_INS["session file without the script"],
+             {session: self.SESSION_SCRIPT}, "AUTOSTART_EXEC"),
+            ("script of the system replaced by a copy without it", self.SYSTEM_DROP_INS["with sway-systemd"],
+             {session: b"# my own\n"}, "AUTOSTART"),
+            ("start of the system replaced by an empty copy", {session: start}, {session: b""}, "AUTOSTART"),
+            ("nothing starts the target", none, {"20-other.conf": b"set $x 1\n"}, "AUTOSTART"),
+        ):
+            with self.subTest(name), self.system_sway(drop_ins) as session_file:
+                try:
+                    for file_name, data in user_files.items():
+                        (user_dir / file_name).write_bytes(data)
+                    self.assertEqual(
+                        autostart["session_target_start"](content, self.sway_config, str(session_file)),
+                        autostart[expected])
+                finally:
+                    for file_name in user_files:
+                        (user_dir / file_name).unlink(missing_ok=True)
+
+    def test_only_the_layered_include_of_fedora_is_followed_and_without_shell_syntax(self):
+        # Another command (or the same one by another path) declares nothing, and neither does an argument
+        # with `;`, `|`, `&`, `<`, `>`, a backquote or parentheses (a command or a redirection of the
+        # shell). Nothing is run: the files it would have written or read stay untouched.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        path = "/etc/sway/config.d/10-systemd-session.conf"
+        marker = self.home / "ran"
+        good = '/usr/libexec/sway/layered-include "/etc/sway/config.d/*.conf"'
+        for name, command, expected in (
+            ("the command of Fedora", good, True),
+            ("without quotes", "/usr/libexec/sway/layered-include /etc/sway/config.d/*.conf", True),
+            ("another directory", '/opt/layered-include "/etc/sway/config.d/*.conf"', False),
+            ("a relative command", 'layered-include "/etc/sway/config.d/*.conf"', False),
+            ("another name", '/usr/libexec/sway/layered-include-x "/etc/sway/config.d/*.conf"', False),
+            ("a semicolon", f'{good}; touch {marker}', False),
+            ("a pipe", f'{good} | tee {marker}', False),
+            ("an ampersand", f'{good} & touch {marker}', False),
+            ("a redirection", f'{good} > {marker}', False),
+            ("an input redirection", f'{good} < {marker}', False),
+            ("a backquote", f'{good} `touch {marker}`', False),
+            ("a substitution", f'{good} $(touch {marker})', False),
+            ("a subshell", f'{good} (touch {marker})', False),
+        ):
+            with self.subTest(name), self.system_sway({}, b"set $local 1\n"):
+                line = f"include '$({command})'\n"
+                named, _ = autostart["session_wiring"](line.encode(), self.sway_config, (path,), system_config=False)
+                self.assertEqual(named, expected)
+                self.assertFalse(marker.exists())
+
+    def test_include_patterns_are_compared_by_real_path(self):
+        # Sway resolves what it loads: a pattern with `..` or through a symbolic link names the file as the
+        # direct one does, whether the file exists or not, and a file included twice is read once.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        base = self.home / "real-paths"
+        shutil.rmtree(base, ignore_errors=True)
+        (base / "other").mkdir(parents=True)
+        (base / "config.d").mkdir()
+        (base / "link").symlink_to(base / "config.d")
+        direct = base / "config.d/10-a.conf"
+        for exists in (False, True):
+            if exists:
+                direct.write_text("# marker\n", encoding="utf-8")
+            for name, pattern, path in (
+                ("dot-dot", f"{base}/other/../config.d/*.conf", direct),
+                ("dot-dot in the file", f"{base}/other/../config.d/10-a.conf", direct),
+                ("a link in the pattern", f"{base}/link/*.conf", direct),
+                ("a link in the path", f"{base}/config.d/*.conf", base / "link/10-a.conf"),
+                ("a link and dot-dot", f"{base}/link/../config.d/*.conf", direct),
+                ("not that directory", f"{base}/other/*.conf", direct),
+                ("dot-dot elsewhere", f"{base}/other/../other/*.conf", direct),
+            ):
+                for form, line in (("plain", f"include {pattern}\n"),
+                                   ("layered", f"include '$(/usr/libexec/sway/layered-include \"{pattern}\")'\n")):
+                    with self.subTest(name, form=form, exists=exists):
+                        named, _ = autostart["session_wiring"](
+                            line.encode(), self.sway_config, (str(path),), system_config=False)
+                        self.assertEqual(named, not name.startswith(("not ", "dot-dot elsewhere")))
+        text = f"include {direct}\ninclude {base}/other/../config.d/10-a.conf\ninclude {base}/link/*.conf\n"
+        expanded = autostart["expand_config"](text, self.sway_config, None)["config"]
+        self.assertEqual(expanded.count("# marker"), 1)
+
+    def test_include_patterns_are_matched_with_a_bounded_glob(self):
+        # The expansion reads at most MAX_CONFIG_FILES matches of a pattern, and the same bound holds for
+        # a layered include: it never walks the disk without limit.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        limit = MAX_CONFIG_FILES
+        layered ="include '$(/usr/libexec/sway/layered-include \"/nowhere/*\")'\n"
+        for form, line in (("plain", "include /nowhere/*\n"), ("layered", layered)):
+            for partial in (True, False):
+                produced = []
+
+                def iglob(pattern, *args, produced=produced, **kwargs):
+                    for index in range(10 * limit):
+                        produced.append(index)
+                        yield f"{pattern}-{index}"
+
+                with self.subTest(form, partial=partial), patch("glob.iglob", iglob):
+                    if partial:
+                        autostart["expand_config"](line, self.sway_config, None, partial=True)
+                    else:
+                        with self.assertRaises(ValueError):
+                            autostart["expand_config"](line, self.sway_config, None)
+                    self.assertLessEqual(len(produced), limit + 1)
 
     def test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing(self):
         # The package sway-systemd can be installed or removed after the block was written: that is

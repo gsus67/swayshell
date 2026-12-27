@@ -967,7 +967,11 @@ APPROVED_PROGRAM_PATHS = frozenset(
     + ["/usr/local/bin/umu-run"]
     # The directory of the only helper the project installs as root (#488): written, never run from here.
     + ["/usr/libexec/swayshell"])
-APPROVED_PATH_TEMPLATES = {(MAINTENANCE, "/usr/bin/{}")}  # the web apps of Fedora packages in COMPONENTS
+APPROVED_PATH_TEMPLATES = {
+    (MAINTENANCE, "/usr/bin/{}"),  # the web apps of Fedora packages in COMPONENTS
+    # The directory of Fedora's layered-include: matched in the text of a Sway config (#522), never run.
+    ("lib/swayshell/sway_config.py", "/usr/libexec/sway"),
+}
 # A path under bin, sbin or libexec inside any string; `~/.local/bin/…` is not one (a word comes before it).
 PROGRAM_PATH = re.compile(r"(?<![\w.~-])/(?:(?:usr/)?(?:local/)?s?bin|usr/libexec)/[\w.+{}-]*")
 # The programs `which()` may look up anywhere, and the reviewed places where it receives something else.

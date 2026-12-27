@@ -576,12 +576,17 @@ sesión de `sway-systemd` que llega a través de un `include` de `/etc/sway/conf
 configuración carga `10-systemd-session.conf` (con tu `include` o con el del bloque) y ese archivo
 existe en ese momento, es decir, `sway-systemd` está instalado. Un `include` carga ese archivo si su
 patrón, ya resuelto (variables, `~` y ruta relativa al archivo que lo contiene), lo casa como un glob:
-`*` no cruza `/` ni casa con un punto inicial. Un `include /etc/sway/config` solo cuenta si ese archivo
-tiene un `include` así (se sigue la inclusión). El de Fedora es un
-`$(/usr/libexec/sway/layered-include …)`: no se ejecuta y sus patrones entre comillas cuentan como
-declarados (con `${VAR:-defecto}` resuelto), salvo el archivo que otro del mismo nombre, de un patrón
-posterior, sustituye (p. ej. un `10-systemd-session.conf` vacío en `~/.config/sway/config.d`): ese no
-se carga. En cualquier otro caso se
+`*` no cruza `/` ni casa con un punto inicial. Las rutas se comparan como rutas reales, como hace Sway
+(`..` y enlaces simbólicos cuentan; un mismo archivo no se carga dos veces). Un `include /etc/sway/config`
+solo cuenta si ese archivo tiene un `include` así (se sigue la inclusión). El de Fedora es un
+`$(/usr/libexec/sway/layered-include …)`: no se ejecuta, se sigue solo leyendo. Sus argumentos entre
+comillas son los patrones (con `${VAR:-defecto}` resuelto) y se leen los archivos que casan (hasta 64
+por patrón), de modo que un `exec` del objetivo, o el script de sesión, en `~/.config/sway/config.d` o en
+`/etc/sway/config.d` cuenta. De los archivos con el mismo nombre se carga el del último patrón, por
+orden de nombre: un `10-systemd-session.conf` vacío en `~/.config/sway/config.d` sustituye al del
+sistema y ese no se carga, mientras que una copia tuya con el script cuenta. Solo se acepta
+`/usr/libexec/sway/layered-include`: otro comando, o un argumento con `;`, `|`, `&`, `<`, `>`, comillas
+invertidas o paréntesis, no declara nada. En cualquier otro caso se
 escribe `restart` (también
 en Arch, donde `50-systemd-user.conf` solo importa el entorno): ahí nada arranca el objetivo y la barra
 no arrancaría nunca con `try-restart`. **Después de instalar o quitar `sway-systemd` hay que volver a

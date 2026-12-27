@@ -233,6 +233,26 @@ class SaveTests(unittest.TestCase):
         self.include(before="include '$(/usr/bin/true)'\n")
         self.assertEqual(self.save(), (0, {"ok": True}))
 
+    def test_the_layered_include_of_fedora_is_read_and_never_run(self):
+        # The files its patterns match are part of what Sway loaded, so an output of one of them is seen;
+        # any other command in an include stays unread (and nothing runs).
+        layered = self.base / "layered.d"
+        layered.mkdir()
+        (layered / "20-outputs.conf").write_text("output eDP-1 scale 2\n")
+        ran = self.base / "ran"
+        pattern = f"{layered}/*.conf"
+        for name, command, warned in (
+            ("the command of Fedora", f'/usr/libexec/sway/layered-include "{pattern}"', True),
+            ("shell syntax", f'/usr/libexec/sway/layered-include "{pattern}"; touch {shlex.quote(str(ran))}', False),
+            ("another command", f'/usr/bin/echo "{pattern}"', False),
+        ):
+            with self.subTest(name):
+                self.path.unlink(missing_ok=True)
+                self.include(before=f"include '$({command})'\n")
+                expected = {"ok": True, "warnings": ["display.warn_user_outputs"]} if warned else {"ok": True}
+                self.assertEqual(self.save(), (0, expected))
+        self.assertFalse(ran.exists(), "no se ejecuta nada de la configuración")
+
     def test_what_cannot_be_followed_does_not_hide_the_other_included_files(self):
         warned = (0, {"ok": True, "warnings": ["display.warn_user_outputs"]})
         (self.base / "a-directory.conf").mkdir()
