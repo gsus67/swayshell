@@ -600,6 +600,7 @@
   "install.ui_apply_failed": "One of the chosen options could not be applied. You can change it later in Settings.",
   "install.ui_dependencies_prompt": "The installer window needs these programs: {dependencies}. Install them now? [Y/n]",
   "install.ui_quickshell_missing": "quickshell: not found",
+  "install.ui_catalog_invalid": "The installer window catalog is missing or invalid: {path}",
   "installer.subtitle_questions": "Choose your options and press Install.",
   "installer.installing": "Installing…",
   "installer.error_title": "The installation did not finish",

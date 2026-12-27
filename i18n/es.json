@@ -600,6 +600,7 @@
   "install.ui_apply_failed": "No se pudo aplicar una de las opciones elegidas. Puedes cambiarla después en Ajustes.",
   "install.ui_dependencies_prompt": "La ventana del instalador necesita estos programas: {dependencies}. ¿Instalarlos ahora? [S/n]",
   "install.ui_quickshell_missing": "quickshell: no encontrado",
+  "install.ui_catalog_invalid": "Falta el catálogo de la ventana del instalador o no es válido: {path}",
   "installer.subtitle_questions": "Elige las opciones y pulsa Instalar.",
   "installer.installing": "Instalando…",
   "installer.error_title": "La instalación no terminó",

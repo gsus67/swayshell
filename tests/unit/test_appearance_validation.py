@@ -126,6 +126,50 @@ class AppearanceValidationTests(unittest.TestCase):
         self.assertEqual(change_appearance(original, [("background.color", "black")])["bar"]["background"],
                          {"color": "black"})
 
+    def test_change_appearance_rejects_a_section_that_is_not_an_object(self):
+        # A hand-written value of the wrong type is a ConfigError naming the section, never a TypeError.
+        cases = (
+            ("style", "plano", "bar", ("bar",)),
+            ("background.mode", "solid", "bar", ("bar",)),
+            ("background.mode", "solid", "bar.background", ("bar", "background")),
+            ("panels.animation", "true", "panels", ("panels",)),
+            ("panels.startMenuPosition", "center", "panels", ("panels",)),
+            ("panels.background.mode", "solid", "panels", ("panels",)),
+            ("panels.background.mode", "solid", "panels.background", ("panels", "background")),
+            ("dock.enabled", "true", "dock", ("dock",)),
+        )
+        for key, value, label, path in cases:
+            for invalid in (None, 5, "x", [], [1], True):
+                original = {}
+                target = original
+                for step in path[:-1]:
+                    target = target.setdefault(step, {})
+                target[path[-1]] = invalid
+                with self.subTest(key=key, label=label, invalid=invalid):
+                    with self.assertRaises(ConfigError) as caught:
+                        change_appearance(original, [(key, value)])
+                    self.assertEqual(str(caught.exception), t("config.expected_object", label=label))
+
+    def test_change_appearance_rejects_a_theme_that_is_neither_an_object_nor_a_text(self):
+        for key, value in (("theme", "eleven"), ("theme.source", "builtin")):
+            for invalid in (None, 5, [], [1], True):
+                original = {"theme": invalid}
+                with self.subTest(key=key, invalid=invalid):
+                    with self.assertRaises(ConfigError) as caught:
+                        change_appearance(original, [(key, value)])
+                    self.assertEqual(str(caught.exception), t("config.expected_object", label="theme"))
+                    self.assertEqual(original, {"theme": invalid})
+
+    def test_change_appearance_migrates_the_legacy_text_theme_keeping_its_name(self):
+        # validate_config still accepts `"theme": "name"`, so it is a legitimate value to change.
+        self.assertEqual(change_appearance({"theme": "eleven"}, [("theme.source", "builtin")])["theme"],
+                         {"name": "eleven", "source": "builtin"})
+        self.assertEqual(change_appearance({"theme": "eleven"}, [("theme", "cielo")])["theme"], {"name": "cielo"})
+        self.assertEqual(change_appearance({}, [("theme.source", "builtin")])["theme"], {"source": "builtin"})
+        self.assertEqual(change_appearance({"theme": {"name": "eleven", "source": "swayshell"}},
+                                           [("theme.source", "builtin")])["theme"],
+                         {"name": "eleven", "source": "builtin"})
+
     def test_an_invalid_id_is_shown_trimmed_to_eighty_characters_of_its_repr(self):
         value = "B" * 100
         with self.assertRaises(ConfigError) as caught:
