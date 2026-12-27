@@ -20,20 +20,34 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = "tests/unit"
 
-# Módulos lentos y su duración medida en local (segundos), con la suite completa en 1294 s (#338).
+# Módulos lentos (20 s o más) y su duración medida en local, módulo a módulo, en #500: 2030 s en total.
 # Se mantiene a mano: un módulo que ya no existe en `tests/unit` hace fallar `test_ci_shards`.
 WEIGHTS = {
-    "tests.unit.test_install": 347,
-    "tests.unit.test_startmenu": 113,
-    "tests.unit.test_display": 47,
-    "tests.unit.test_install_packages": 39,
-    "tests.unit.test_startmenu_first_steps": 35,
-    "tests.unit.test_polkit": 24,
-    "tests.unit.test_quicksettings": 20,
+    "tests.unit.test_install": 715,
+    "tests.unit.test_display": 251,
+    "tests.unit.test_startmenu": 139,
+    "tests.unit.test_install_packages": 110,
+    "tests.unit.test_display_scenes": 64,
+    "tests.unit.test_startmenu_first_steps": 44,
+    "tests.unit.test_hardware": 44,
+    "tests.unit.test_security_window": 42,
+    "tests.unit.test_installer": 42,
+    "tests.unit.test_startmenu_shell_update": 34,
+    "tests.unit.test_replaced_modules": 33,
+    "tests.unit.test_network_panel": 33,
+    "tests.unit.test_probe_process": 30,
+    "tests.unit.test_polkit": 27,
+    "tests.unit.test_vpn": 26,
+    "tests.unit.test_startmenu_maintenance": 26,
+    "tests.unit.test_selinux_alerts": 24,
+    "tests.unit.test_audio_network": 23,
+    "tests.unit.test_quicksettings": 22,
+    "tests.unit.test_project_rules": 21,
+    "tests.unit.test_panelhost": 21,
 }
 
-# Peso del resto: los demás módulos suman unos 670 s repartidos en ~95 módulos pequeños (menos de 20 s cada uno).
-DEFAULT_WEIGHT = 7
+# Peso del resto: los demás módulos suman 259 s repartidos en 91 módulos (menos de 20 s cada uno).
+DEFAULT_WEIGHT = 3
 
 MODULE = re.compile(r"^tests(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 
