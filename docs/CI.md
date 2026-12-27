@@ -6,7 +6,11 @@ sus etiquetas. `release.yml` no es una verificación: solo se dispara al subir
 un tag `v*` (véase más abajo) y no se ejecuta en los PR:
 
 - **Seguridad**: `forbidden-words`,
-  `gitleaks`, `ruff-s` y `shellcheck`, todos en `security.yml`.
+  `gitleaks`, `ruff-s` y `shellcheck`, todos en `security.yml`. `ruff-s`
+  ejecuta dos comprobaciones con `ruff==0.17.7`: `ruff check --select S .`
+  (solo las reglas de seguridad) y `ruff check .`
+  (todas las reglas de `ruff.toml`, incluidas `S` y el orden de las
+  importaciones).
 - **Análisis y pruebas**: `Analyze (python)` de
   `codeql.yml`, `osv-scan` de `osv.yml` y `unit` de `unit.yml`, incluida la
   suite completa de pruebas unitarias. `unit` es el resumen que exige que
@@ -33,8 +37,8 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   fallido deje el resumen omitido, que no bloquearía la integración). Tras
   añadir un módulo muy lento, añádelo a `WEIGHTS` para mantener el equilibrio;
   `python3 tests/ci_shards.py SHARD 4` muestra los módulos de un shard.
-- `security.yml`: detección de secretos con Gitleaks, reglas de seguridad de
-  Python con Ruff (`--select S`), revisión de scripts shell con ShellCheck y
+- `security.yml`: detección de secretos con Gitleaks, Ruff sobre Python
+  (`ruff check --select S .` y `ruff check .`, con las reglas de `ruff.toml`), revisión de scripts shell con ShellCheck y
   control de términos prohibidos en el árbol. El trabajo `shellcheck` revisa
   `scripts/*.sh`, `tests/smoke/*.sh` y `shell/modules/startmenu/run-exe.sh`.
   La prueba `test_shellcheck_covers_every_versioned_shell_script`

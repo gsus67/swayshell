@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El CI también ejecuta `ruff check .` (#513).** El trabajo `ruff-s` de `security.yml` solo
+  ejecutaba `ruff check --select S .`, así que un error de las reglas de `ruff.toml` (por ejemplo
+  el orden de las importaciones, I001) podía llegar a `main`. Ahora ejecuta también
+  `ruff check .` con la misma versión fijada (`ruff==0.17.7`); el trabajo conserva su nombre.
+  Prueba: `test_ruff_job_runs_security_rules_and_repository_rules`.
+
 - **Los botones del formulario IPv4 se atenúan una sola vez (#503).** Sin perfil (`uuid` vacío) se
   atenuaba el formulario entero y además cada `IconButton` por sí mismo, así que los botones quedaban
   a `0,55 × 0,55` de opacidad. Mientras se aplicaba un cambio solo se atenuaban los botones; ahora se

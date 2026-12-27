@@ -300,6 +300,13 @@ class CiPolicyTest(unittest.TestCase):
         block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["ruff-s"]
         self.assertRegex(block, r"install --disable-pip-version-check ruff==\d+\.\d+\.\d+\s*\n")
 
+    def test_ruff_job_runs_security_rules_and_repository_rules(self):
+        """El trabajo `ruff-s` ejecuta `--select S` y también las reglas de ruff.toml (#513)."""
+        block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["ruff-s"]
+        commands = re.findall(r'^\s*"\$RUNNER_TEMP/ruff-venv/bin/ruff" (check\b.*?)\s*$', block, re.MULTILINE)
+        self.assertIn("check --select S .", commands)
+        self.assertIn("check .", commands)
+
     def test_shellcheck_covers_every_versioned_shell_script(self):
         """Un script de shell versionado fuera de la lista del trabajo `shellcheck` hace fallar la prueba."""
         block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["shellcheck"]

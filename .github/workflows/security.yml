@@ -33,11 +33,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Run Ruff security rules
+      - name: Run Ruff (security rules and ruff.toml rules)
         run: |
           python3 -m venv "$RUNNER_TEMP/ruff-venv"
           "$RUNNER_TEMP/ruff-venv/bin/pip" install --disable-pip-version-check ruff==0.17.7
           "$RUNNER_TEMP/ruff-venv/bin/ruff" check --select S .
+          "$RUNNER_TEMP/ruff-venv/bin/ruff" check .
 
   shellcheck:
     runs-on: ubuntu-latest
