@@ -25,8 +25,8 @@ al reiniciar Sway. En Fedora ese patrón carga también `10-systemd-cgroups.conf
 paquete `sway-systemd`, que coloca cada aplicación que lanza Sway en su propio ámbito de
 systemd. En Arch el mismo patrón encaja con `50-systemd-user.conf`, que solo
 importa el entorno en systemd y D-Bus y no arranca `sway-session.target`. Sin el paquete
-opcional `sway-systemd` nada arranca `sway-session.target` (salvo un `exec` propio tuyo) y los
-portales siguen fallando.
+opcional `sway-systemd` nada arranca `sway-session.target` (salvo un `exec` propio tuyo), los
+portales siguen fallando y el registro puede mostrar «Dependency failed» al arrancar la barra.
 Los portales y `gnome-keyring-daemon` se activan bajo demanda mediante
 los servicios D-Bus/systemd incluidos en sus paquetes; no se inicia otro
 daemon manualmente ni se pasan contraseñas a comandos. Las unidades
@@ -40,13 +40,18 @@ Para que esa ordenación se cumpla, la línea de autoarranque del bloque gestion
 `systemctl --user try-restart swayshell.service` cuando `sway-session.target` está en la cola: el
 objetivo arranca las unidades en orden. Con `restart`, antes de que el objetivo
 esté en la cola, `Wants=` arrastra al agente polkit y al portal sin `graphical-session.target`
-y el portal falla con «Dependency failed» (#522). Si `10-systemd-session.conf` lo arranca, la línea
-comprueba al ejecutarse (`test -e`, sin sondeos) que el archivo existe y, si no, usa `restart`: instalar
-o quitar después `sway-systemd` no deja la barra sin arrancar ni trae el aviso de vuelta. Con un `exec`
-propio que arranca el objetivo (`start`, `restart` o `reload-or-restart`, o el script de sesión de
-`sway-systemd`) usa siempre `try-restart`; si nada lo arranca (en Arch, `50-systemd-user.conf` solo
-importa el entorno) usa siempre `restart`, o la barra no arrancaría nunca. Al volver a ejecutar
-`scripts/install.sh` el bloque se actualiza a la línea que corresponde.
+y el portal falla con «Dependency failed» (#522). La línea no comprueba nada al ejecutarse (sin
+sondeos): hay dos líneas fijas (`restart` y `try-restart`) y la elección se hace al instalar, según la
+configuración. Se escribe `try-restart` si un `exec` arranca el objetivo (`start`, `restart` o
+`reload-or-restart`), ya sea tuyo o el script de sesión de `sway-systemd` que llega a través de un
+`include` de `/etc/sway/config.d/*`, o si la configuración carga `10-systemd-session.conf` y ese archivo
+existe al instalar (`sway-systemd` está instalado). Si no, se escribe `restart` (en Arch,
+`50-systemd-user.conf` solo importa el entorno): nada arranca el objetivo y la barra no arrancaría nunca
+con `try-restart`. **Tras instalar o quitar `sway-systemd` hay que volver a ejecutar
+`scripts/install.sh`.** Si se quita el paquete sin hacerlo, la línea sigue siendo `try-restart`, nada
+arranca el objetivo y la barra no arranca; si se instala sin hacerlo, la línea sigue siendo `restart`
+y el portal puede fallar con «Dependency failed». swayshell no arranca `sway-session.target` por su
+cuenta: el script de sesión de `sway-systemd` termina si el objetivo ya está activo.
 
 El desbloqueo automático del llavero por PAM depende de la configuración
 del gestor de inicio de sesión. Este proyecto **no modifica `/etc/pam.d`**.

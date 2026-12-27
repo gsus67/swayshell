@@ -51,7 +51,9 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     followed (a dynamic include, a file that cannot be read or does not fit) is left out
     and the rest is still expanded; without it, any of those raises. `visit`, when given, is
     called with every include directive found (also inside the included files): the expansion
-    replaces those lines with what they load, or with nothing when the file is missing.
+    replaces those lines with what they load, or with nothing when the file is missing. Includes of the
+    system (`/etc/sway/config.d/*`) are followed like any other: an `exec` in the drop-ins that exist
+    on this host (the session script of sway-systemd) is seen through them as if it were in the file.
     """
     seen = {source.resolve()}
     keys_path = Path(os.path.abspath(keys_path)) if keys_path is not None else None

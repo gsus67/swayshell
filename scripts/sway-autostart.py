@@ -133,22 +133,26 @@ def autostart_line(start):
 # Before sway-session.target is queued, a `restart` pulls the polkit agent and the portal in through
 # Wants= without graphical-session.target, and the portal fails with "Dependency failed" (#522). With the
 # target queued, `try-restart` leaves the start of the units to it, in their order. Without that target
-# nothing else starts the bar, so `restart` stays. Three lines, all inside the managed block, which is
-# replaced whole on every refresh and removed on uninstall, so a block of any of them (also the earlier
-# fixed `restart` and `try-restart`) is recognised:
-# - an exec of the user starts the target: it stays so, `try-restart` always;
-# - SESSION_TARGET_FILE starts it, and the package sway-systemd can add or remove that file after the
-#   installation: the line itself looks, when it runs, whether the file is there (`test -e` is the whole
-#   check: no unit is queried, nothing is retried);
-# - nothing starts it: `restart` always.
+# nothing else starts the bar, so `restart` stays. Two fixed lines, no probe when they run (the
+# configuration declares what there is): the choice is made here, when the block is written, and the block
+# is replaced whole on every refresh and removed on uninstall (a block of the earlier variants too).
+# `try-restart` is written when the target is started by:
+# - an exec reached from the configuration: an exec of the user (in the file or in a file it includes),
+#   or the session script of sway-systemd (/usr/libexec/sway-systemd/session.sh) reached through an
+#   include of /etc/sway/config.d/*, which the expansion of the includes follows;
+# - SESSION_TARGET_FILE, loaded by an include of the user or by the one of the block, only if that file
+#   exists now, when the block is written (it is the file of the package sway-systemd).
+# In any other case (the file is missing, or only 50-systemd-user.conf, which imports the environment, loads)
+# nothing starts the target and `restart` is written, or the bar would not start.
+# Installing or removing sway-systemd afterwards changes none of that: run the installer again. If the
+# package is removed without doing it, `try-restart` does nothing (the target is no longer started) and
+# the bar does not start. swayshell never starts the target: session.sh of sway-systemd ends if it is
+# already active.
 RESTART_BAR = b"systemctl --user restart swayshell.service"
 TRY_RESTART_BAR = b"systemctl --user try-restart swayshell.service"
 SESSION_TARGET_FILE = "/etc/sway/config.d/10-systemd-session.conf"
 AUTOSTART = autostart_line(RESTART_BAR)
 AUTOSTART_EXEC = autostart_line(TRY_RESTART_BAR)
-AUTOSTART_FILE = autostart_line(
-    b"(test -e " + SESSION_TARGET_FILE.encode() + b" && " + TRY_RESTART_BAR + b" || " + RESTART_BAR + b")"
-)
 PORTAL_ENVIRONMENT = (
     b"exec dbus-update-activation-environment --systemd "
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
@@ -307,18 +311,20 @@ def loads_systemd_session(content, source):
     return any(session_wiring(content, source))
 
 
-def session_target_start(content, source):
-    """The bar start (AUTOSTART, AUTOSTART_EXEC or AUTOSTART_FILE) for how the configuration starts the target.
+def session_target_start(content, source, session_file=SESSION_TARGET_FILE):
+    """The bar start (AUTOSTART or AUTOSTART_EXEC) for whether the target is started.
 
-    Only what the configuration says is read, never the system: whether SESSION_TARGET_FILE exists is left
-    to the line itself, which looks when it runs (the package may be added or removed after installing).
+    It is started by an exec reached from the configuration (an exec of the user, or the session script
+    of sway-systemd through an include of /etc/sway/config.d/*), or by `session_file` when an include
+    (of the user, or the one the block adds) loads it and it exists now. The choice is made here, when
+    the block is written; the line written probes nothing when it runs.
     """
     named, executed = session_wiring(content, source, (SESSION_TARGET_FILE,))
     if executed:
         return AUTOSTART_EXEC
     # Without a wiring of the user the block adds its own include (*-systemd-*.conf), which loads the file too.
-    if named or not loads_systemd_session(content, source):
-        return AUTOSTART_FILE
+    if (named or not loads_systemd_session(content, source)) and Path(session_file).is_file():
+        return AUTOSTART_EXEC
     return AUTOSTART
 
 
