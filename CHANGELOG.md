@@ -19,6 +19,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `test_ipv4_form_buttons_are_dimmed_once` y
   `test_dimmed_by_parent_is_only_set_under_a_parent_that_dims`.
 
+- **La confirmación de quitar o instalar un módulo queda ligada a ese módulo (#507).** La ventana de módulos
+  guardaba solo la clase de acción (`confirming = "remove"`) y, al confirmar, quitaba el módulo
+  seleccionado en ese momento, que podía ser otro si se pulsaba otra fila de la lista mientras tanto.
+  Ahora se guarda el módulo para el que se pidió (`confirmingId`): se quita ese o nada, cambiar la
+  selección (o la revisión, al instalar) cancela la confirmación y la pregunta nombra el módulo
+  (`modules_manager.confirm_remove` y `confirm_install`, es/en; nombre e ID son texto de terceros: texto
+  plano y acotados a 80 y 64 caracteres). Instalar comprueba además que el módulo revisado es el
+  preguntado, y no solo por su ID: se guarda el SHA-256 revisado (`confirmingSha`) y se exige al
+  confirmar, así que si la revisión cambia de contenido la confirmación se cancela. Los permisos de
+  dispositivo no tenían el fallo de ligar la acción a otro objeto: la confirmación guarda el dispositivo
+  mostrado (`permissionTarget`) y no se puede pedir mientras la ventana trabaja. Pero su pregunta no
+  nombraba el dispositivo; ahora sí (`modules_manager.confirm_permit` y `confirm_unpermit`, es/en, con
+  `{device}`: subsistema y `vendor:product` como texto plano acotado a 16, 4 y 4 caracteres). Prueba:
+  `tests/unit/test_module_confirmation_bound.py`.
+
 - **Un `IconButton` con `enabled: false` se ve y se anuncia como no disponible (#502).** El botón
   solo se atenuaba y decía «no disponible» (`Accessible.description`) con `interactive: false`; con
   `enabled: false`, propio o heredado de un padre (por ejemplo los botones de la ventana de módulos
