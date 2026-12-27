@@ -3358,6 +3358,17 @@ class InstallTests(unittest.TestCase):
                 self.assertNotIn("(tty1)? [S/n]", dry.stderr)
                 for name in profiles:
                     self.assertFalse((self.home / name).exists(), name)
+        # In a Wayland session the real install would open the window, which does not offer the option for
+        # such a shell and says why in its log (see test_installer.py): the dry run opens none and says it.
+        self.env["SHELL"] = "/usr/bin/fish"
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        dry = self.dry_run_in_terminal()
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(self.said("install.tty_login_unsupported", dry.stderr, login_shell="fish"), dry.stderr)
+        self.assertNotRegex(dry.stdout, self.ANNOUNCED_ADD)
+        for name in profiles:
+            self.assertFalse((self.home / name).exists(), name)
+        self.env.pop("WAYLAND_DISPLAY")
         # Where the install asks nothing it explains nothing, and neither does the dry run: no terminal,
         # or a display manager.
         self.env["SHELL"] = "/usr/bin/fish"

@@ -17,12 +17,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   texto o en la ventana). No lo anuncia si el perfil ya tiene el bloque (lo cubre
   `install.dry_refresh_login`), ni sin terminal, con gestor gráfico o con `--uninstall`. El texto
   dice que lo añade si respondes que sí (Intro), porque sin respuesta (fin de entrada, o `s` y
-  Ctrl-D, Ctrl-D) la instalación no lo añade. Con un shell sin perfil soportado, el ensayo muestra
-  ahora el mismo aviso que la instalación real (`install.tty_login_unsupported`), antes omitido.
-  `login_block_present` detecta el bloque con la misma regla que `sway-autostart.py` (final de
-  línea LF, CRLF o CR suelto), de modo que un perfil con finales CR o CR CR LF ya no se anuncia como
-  añadido cuando la instalación reemplazaría el bloque que tiene; esto corrige también el refresco
-  de los demás perfiles.
+  Ctrl-D, Ctrl-D) la instalación no lo añade. Con un shell sin perfil soportado, donde la
+  instalación ofrecería la pregunta (terminal y sin gestor gráfico), el ensayo muestra ahora el
+  mismo aviso que la instalación real (`install.tty_login_unsupported`), antes omitido. La
+  instalación real, además, lo muestra también cuando se hace desde la ventana (en su registro), donde
+  antes callaba. `login_block_present` detecta el bloque con la misma regla que `sway-autostart.py`
+  (final de línea LF, CRLF o CR suelto), de modo que un perfil con finales CR o CR CR LF cuenta como
+  perfil que ya tiene el bloque: se anuncia como actualización (`install.dry_refresh_login`) y no
+  como añadido, y la instalación hace ahora la actualización de esos perfiles, que antes omitía; lo
+  mismo vale para el refresco de los demás perfiles.
 
 - **Autoarranque de Sway en la consola `kmscon` de Fedora (#496).** En Fedora 45 la consola es
   `kmscon` (el terminal es `/dev/pts/N`, no `/dev/tty1`, y `kmscon` es la dueña de la pantalla), así

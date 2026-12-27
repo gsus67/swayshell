@@ -1554,8 +1554,9 @@ if $dry_run; then
     # refreshed is a warning with its reason, and only one that would change is announced.
     profile=$(login_profile)
     if [[ -z $profile ]]; then
-        # A shell without a profile: where the install would have asked, it says so and the dry run does
-        # too, with the same message (on stderr), never skipping it silently.
+        # A shell without a profile: where the install would have asked (on a terminal without a display
+        # manager, in text or in the window, which does not offer the option for such a shell) it says so,
+        # and the dry run does too, with the same message (on stderr), never skipping it silently.
         if tty_login_asked; then message install.tty_login_unsupported "login_shell=${SHELL##*/}" >&2; fi
     elif tty_login_asked; then
         edit_login "$profile" --check
@@ -1657,16 +1658,15 @@ adopt_release_clone
 
 profile=$(login_profile)
 tty_login_declined=false
-if $gui; then
+if [[ -z $profile ]]; then
+    # No profile for this shell: say so where the question would have been asked, in the window as in
+    # text (the window does not offer the option for such a shell), never skip silently.
+    if tty_login_asked; then message install.tty_login_unsupported "login_shell=${SHELL##*/}" >&2; fi
+elif $gui; then
     # The window already asked, when it offered the option: it only does where the profile can be written.
     if [[ $ui_tty != 1 ]]; then
-        if [[ -n $profile ]] && ! systemctl is-active --quiet display-manager.service; then tty_login_declined=true; fi
+        if ! systemctl is-active --quiet display-manager.service; then tty_login_declined=true; fi
         profile=
-    fi
-elif [[ -z $profile ]]; then
-    # No profile for this shell: say so where the question would have been asked, never skip silently.
-    if [[ -t 0 ]] && ! systemctl is-active --quiet display-manager.service; then
-        message install.tty_login_unsupported "login_shell=${SHELL##*/}" >&2
     fi
 elif ! offer_tty_login; then
     profile=
