@@ -84,8 +84,6 @@ statusbar label {
 }
 iconview, XfceIconView {
   background-color: @swayshell_view_bg;
-  -GtkWidget-focus-line-width: 3;
-  -GtkWidget-focus-padding: 4;
   font-family: inherit;
 }
 """
