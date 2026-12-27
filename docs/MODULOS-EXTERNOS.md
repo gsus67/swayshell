@@ -117,10 +117,15 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   tráfico HCI. Para `hidraw` rechaza además un dispositivo USB que tenga, en cualquier
   punto por debajo, un nodo HID (`BBBB:VVVV:PPPP.NNNN` en sysfs) cuyo bus no sea `0003`
   (USB) o que no cuelgue directamente de una interfaz del propio dispositivo: es el caso
-  de un dispositivo HID detrás de un puente USB–I2C (CP2112, MCP2221), donde el nodo
-  `0018:…` cuelga de un `i2c-N`. Esa lectura no sigue enlaces simbólicos y, si no se
-  puede leer o supera los límites (profundidad 8, 8192 entradas), se rechaza.
-  Hay que conectar el dispositivo para instalar el permiso; quitarlo no lo exige.
+  de un dispositivo HID detrás de un puente USB–I2C (CP2112, MCP2221), donde el núcleo
+  cuelga el adaptador I2C del propio nodo HID del puente
+  (`…/1-2:1.0/0003:10C4:EA90.0001/i2c-7/7-0010/0018:…/hidraw/hidrawN`), y el de un
+  teclado inalámbrico detrás de un receptor (`0003:…/0003:…`). Esa lectura baja también
+  dentro de los nodos HID normales, no sigue enlaces simbólicos y, si no se puede leer o
+  supera los límites (profundidad 8, 8192 entradas), se rechaza.
+  Hay que conectar el dispositivo para instalar el permiso; quitarlo no lo exige, pero el
+  ayudante solo quita la regla de un dispositivo de la lista cerrada (para otro responde
+  «no permitido», estado 9).
   El SHA-256 mostrado sirve para comparar el texto y como comprobación de coherencia: no
   es lo que limita al ayudante.
 - Al confirmar, `swayshellctl module udev-apply` ejecuta, dentro de una unidad
@@ -140,8 +145,8 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   un concentrador, clase 09 (estado 5), un teclado HID, clase 03 protocolo 01 (estado 6),
   ni un controlador inalámbrico, clase `e0` (estado 7), tampoco en un dispositivo
   compuesto; una clase o un protocolo HID ilegible cuenta como almacenamiento o como
-  teclado. Para `hidraw` rechaza además un nodo HID que no sea un HID USB normal o cuya
-  lectura falle (estado 8). Escribe de forma atómica
+  teclado. Para `hidraw` rechaza además un nodo HID que no sea un HID USB normal (también
+  uno anidado dentro de otro nodo HID) o cuya lectura falle (estado 8). Escribe de forma atómica
   `/etc/udev/rules.d/70-swayshell-<vid>-<pid>.rules` (`70-swayshell-<subsistema>-…` para
   hidraw y tty), con root y modo 0644, restaura el contexto SELinux, recarga udev y lanza
   `udevadm trigger --action=change --parent-match=<ruta sysfs>` sobre el dispositivo y todo

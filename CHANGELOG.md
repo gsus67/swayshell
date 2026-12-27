@@ -150,7 +150,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (clase 03, protocolo 01) y los controladores inalámbricos (clase e0, un adaptador Bluetooth), también en un
   dispositivo compuesto; para hidraw rechaza además un dispositivo USB con un nodo HID por debajo que no sea
   un HID USB normal (bus distinto de 0003, o no colgado de una interfaz propia: teclados Bluetooth, puentes
-  I2C), porque `usb_id` no se detiene en otro bus; el ayudante lo repite como root (estados 3, 5, 6, 7 y 8;
+  I2C), porque `usb_id` no se detiene en otro bus. La búsqueda baja también dentro de los nodos HID
+  normales: en un CP2112 o un MCP2221 el núcleo cuelga el adaptador I2C del propio nodo HID del puente
+  (`…/1-2:1.0/0003:…/i2c-7/7-0010/0018:…/hidraw/hidrawN`) y el teclado de un receptor inalámbrico queda
+  anidado (`0003:…/0003:…`), y esos nodos también se rechazan (las pruebas usan esa topología real, en el
+  ayudante y en el cliente; `plan()` se prueba con la lista real); el ayudante lo repite como root (estados 3, 5, 6, 7 y 8;
   la clase `e0` se sigue rechazando de forma explícita, con el estado 7, también para un dispositivo de la lista).
   Riesgos que quedan, documentados en `docs/MODULOS-EXTERNOS.md`: la regla es solo por
   `idVendor:idProduct` (un dispositivo falsificado conectado después recibe el acceso, y un puente sin

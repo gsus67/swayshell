@@ -383,10 +383,21 @@ class AnalysisTests(Folder):
     def test_a_hid_node_that_is_not_a_plain_usb_one_is_refused_for_hidraw_only(self):
         bluetooth = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
         bridge = ("1-1:1.0", "i2c-7", "7-0010", "0018:1a86:5722.0001", "hidraw", "hidraw1")
+        # What the kernel really builds for a CP2112 or an MCP2221 (hid-cp2112, hid-mcp2221: the I2C adapter hangs
+        # from the HID node of the bridge itself) and for a Logitech receiver (hid-logitech-dj: the HID node of
+        # the keyboard hangs from the HID node of the receiver).
+        class_bridge = ("1-1:1.0", "0003:1a86:5722.0001", "i2c-7", "7-0010", "0018:1a86:5722.0002", "hidraw",
+                        "hidraw1")
+        receiver = ("1-1:1.0", "0003:1a86:5722.0001", "0003:1a86:5723.0002", "hidraw", "hidraw1")
         for name, options, nodes in (
                 ("Bluetooth keyboard below an adapter", {"classes": ("ff",)}, bluetooth),
                 ("device behind an I2C bridge", {"classes": ("ff",)}, bridge),
                 ("I2C bridge that also declares HID", {"classes": ("03",)}, bridge),
+                ("device behind the I2C adapter of a HID bridge (CP2112, MCP2221)", {"classes": ("03",)},
+                 class_bridge),
+                ("HID node below the HID node of a receiver", {"classes": ("03",)}, receiver),
+                ("HID node below a plain one, with other folders in between", {"classes": ("03",)},
+                 ("1-1:1.0", "0003:1a86:5722.0001", "a", "b", "0003:1a86:5723.0002")),
                 ("USB bus but not from an interface", {"classes": ("03",)}, ("1-1:1.0", "extra", "0003:1a86:5722.0001")),
                 ("USB bus on the device itself", {"classes": ("03",)}, ("0003:1a86:5722.0001",)),
                 ("USB bus below a folder that is not an interface", {"classes": ("03",)},
@@ -422,6 +433,8 @@ class AnalysisTests(Folder):
                 ("composite, vendor interface and HID", {"classes": ("ff", "03")},
                  ("1-1:1.1", "0003:1a86:5722.0001", "hidraw", "hidraw0")),
                 ("bridge that has no child yet", {"classes": ("ff",)}, ()),
+                ("HID bridge whose adapter has no HID child yet", {"classes": ("03",)},
+                 ("1-1:1.0", "0003:1a86:5722.0001", "i2c-7", "7-0010")),
                 ("deepest allowed folder", {"classes": ("ff",)}, tuple("abcdefgh"))):
             with self.subTest(name=name):
                 usb = FakeUsb(self._fresh())
@@ -1043,8 +1056,16 @@ class HelperTests(unittest.TestCase):
     def test_a_hid_node_that_is_not_a_plain_usb_one_is_refused_as_root_for_hidraw_only(self):
         bluetooth = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
         bridge = ("1-1:1.0", "i2c-7", "7-0010", "0018:1a86:5722.0001", "hidraw", "hidraw1")
+        # The topology of a CP2112 or an MCP2221 (the I2C adapter hangs from the HID node of the bridge) and of a
+        # Logitech receiver (the HID node of the keyboard hangs from the HID node of the receiver).
+        class_bridge = ("1-1:1.0", "0003:1a86:5722.0001", "i2c-7", "7-0010", "0018:1a86:5722.0002", "hidraw",
+                        "hidraw1")
+        receiver = ("1-1:1.0", "0003:1a86:5722.0001", "0003:1a86:5723.0002", "hidraw", "hidraw1")
         for name, options, nodes in (("Bluetooth keyboard", {"classes": ("ff",)}, bluetooth),
                                      ("I2C bridge", {"classes": ("ff",)}, bridge),
+                                     ("I2C adapter of a HID bridge (CP2112, MCP2221)", {"classes": ("03",)},
+                                      class_bridge),
+                                     ("HID node below the HID node of a receiver", {"classes": ("03",)}, receiver),
                                      ("not from an interface", {"classes": ("03",)},
                                       ("1-1:1.0", "extra", "0003:1a86:5722.0001"))):
             with self.subTest(name=name):
@@ -1109,6 +1130,14 @@ class HelperTests(unittest.TestCase):
                  ({"classes": ("ff",), "nodes": ("1-1:1.0", "i2c-7", "7-0010", "0018:1a86:5722.0001")},
                   (False, False, False, False, True)),
                  ({"classes": ("03",), "nodes": ("1-1:1.0", "0003:1a86:5722.0001", "hidraw", "hidraw0")},
+                  (False, False, False, False, False)),
+                 ({"classes": ("03",), "nodes": ("1-1:1.0", "0003:1a86:5722.0001", "i2c-7", "7-0010",
+                                                 "0018:1a86:5722.0002", "hidraw", "hidraw1")},
+                  (False, False, False, False, True)),
+                 ({"classes": ("03",), "nodes": ("1-1:1.0", "0003:1a86:5722.0001", "0003:1a86:5723.0002",
+                                                 "hidraw", "hidraw1")},
+                  (False, False, False, False, True)),
+                 ({"classes": ("03",), "nodes": ("1-1:1.0", "0003:1a86:5722.0001", "i2c-7", "7-0010")},
                   (False, False, False, False, False)))
         for position, (options, _expected) in enumerate(cases):
             # Letters, not numbers: sysfs is read in sorted order and "3-10" would come before "3-2".
@@ -1321,10 +1350,11 @@ class ClosedListTests(unittest.TestCase):
     def test_a_wireless_adapter_with_any_vendor_is_refused_as_not_on_the_list_not_as_a_new_device(self):
         # An adapter of class e0 with a Bluetooth keyboard below, and an I2C bridge: neither is on the list.
         child = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
-        bridge = ("1-2:1.0", "i2c-7", "7-0010", "0018:1a86:5723.0001", "hidraw", "hidraw1")
+        # The real topology of a HID bridge: the I2C adapter hangs from the HID node of the bridge.
+        bridge = ("1-2:1.0", "0003:1a86:5723.0001", "i2c-7", "7-0010", "0018:1a86:5723.0002", "hidraw", "hidraw1")
         adapter = self.usb.add("1-1", vendor="1a86", product="5722", classes=("e0",))
         self.usb.add_node(adapter, *child)
-        converter = self.usb.add("1-2", vendor="1a86", product="5723", classes=("ff",))
+        converter = self.usb.add("1-2", vendor="1a86", product="5723", classes=("03",))
         self.usb.add_node(converter, *bridge)
         for product in ("5722", "5723"):
             for subsystem in ("usb", "hidraw", "tty"):
@@ -1406,6 +1436,41 @@ class ClosedListClientTests(unittest.TestCase):
         self.assertEqual(udev_uaccess.change(False, "usb", "0416", "5302", digest, runner=self.runner,
                                              sysfs=str(self.usb.sysfs)), "udev.wireless")
         self.assertEqual(self.calls, [])
+
+    def test_the_plan_blocks_a_device_declared_outside_the_list_and_only_that_one(self):
+        # The same plan() as the interface calls, with the real list (the other tests stand in for it).
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        module = root / "driver"
+        module.mkdir()
+        rules_directory = root / "rules.d"
+        rules_directory.mkdir()
+        (module / udev_uaccess.SCRIPT_NAME).write_text(VENDOR_SCRIPT, encoding="utf-8")
+        (module / "70-vendor.rules").write_text(VENDOR_RULE + LISTED_RULE, encoding="utf-8")
+        self.usb.add("1-1", vendor="1a86", product="5722", classes=("03",))
+        self.usb.add("1-2", vendor="0416", product="5302", classes=("03",))
+        plan = udev_uaccess.plan(module, rules_directory=str(rules_directory), sysfs=str(self.usb.sysfs))
+        self.assertEqual(plan["rejected"], [])
+        devices = {(item["subsystem"], item["vendor"], item["product"]): item for item in plan["devices"]}
+        self.assertEqual(sorted(devices), [("usb", "0416", "5302"), ("usb", "1a86", "5722")])
+        outside, listed = devices[("usb", "1a86", "5722")], devices[("usb", "0416", "5302")]
+        # Connected, harmless by class and declared by the driver, but not on the closed list: no button.
+        self.assertTrue(outside["connected"])
+        self.assertEqual(outside["blocked"], udev_uaccess.t("udev.not_allowed"))
+        self.assertNotEqual(outside["blocked"], "")
+        self.assertTrue(listed["connected"])
+        self.assertEqual(listed["blocked"], "")
+        # The refusal by class still applies to a device of the list.
+        self.usb.add("1-3", vendor="0416", product="5302", classes=("e0",))
+        plan = udev_uaccess.plan(module, rules_directory=str(rules_directory), sysfs=str(self.usb.sysfs))
+        blocked = {(item["vendor"], item["product"]): item["blocked"] for item in plan["devices"]}
+        self.assertEqual(blocked[("1a86", "5722")], udev_uaccess.t("udev.not_allowed"))
+        self.assertIn("wireless controller", blocked[("0416", "5302")])
+        # Not connected: a device of the list is not blocked (the button waits for `connected`).
+        empty = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        plan = udev_uaccess.plan(module, rules_directory=str(rules_directory), sysfs=str(empty.sysfs))
+        blocked = {(item["vendor"], item["product"]): item["blocked"] for item in plan["devices"]}
+        self.assertEqual(blocked[("0416", "5302")], "")
+        self.assertEqual(blocked[("1a86", "5722")], udev_uaccess.t("udev.not_allowed"))
 
     def test_a_device_of_the_list_is_started_with_pkexec(self):
         self.usb.add(vendor="1b1c", product="2b0d", classes=("03",))

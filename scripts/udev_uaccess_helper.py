@@ -11,8 +11,8 @@ this file, and of no other (status 9), whatever the client asks. Adding a device
 (this list and the one of lib/swayshell/udev_uaccess.py, which a test compares) and installing the helper
 again.
 
-    udev-uaccess --subsystem usb --vendor 1a86 --product 5722 --sha256 HASH
-    udev-uaccess --remove --subsystem usb --vendor 1a86 --product 5722
+    udev-uaccess --subsystem usb --vendor 0416 --product 5302 --sha256 HASH
+    udev-uaccess --remove --subsystem usb --vendor 0416 --product 5302
 
 The rule file is 70-swayshell-<vendor>-<product>.rules for `usb` and 70-swayshell-<subsystem>-<vendor>-<product>.rules
 for the others, owned by root, mode 0644. `70` comes before 73-seat-late.rules, where `uaccess` is applied.
@@ -30,8 +30,9 @@ status 6) or a wireless controller (class e0, the device or an interface, a Blue
 status 7), also inside a composite device. A class that cannot be read counts as storage, and a HID interface
 whose protocol cannot be read as a keyboard. For `hidraw` it also refuses (status 8) when, below the device,
 there is a HID node (`BBBB:VVVV:PPPP.NNNN`) that is not on bus 0003 or does not hang directly from an interface
-of that device (a Bluetooth keyboard below an adapter, a HID device behind an I2C bridge), or when that part of
-sysfs cannot be read; links are never followed. Those refusals have no way round. After a change (also a
+of that device (a Bluetooth keyboard below an adapter, a HID device behind an I2C bridge, whose adapter hangs
+from the HID node of the bridge itself, or a keyboard nested below the HID node of a receiver), or when that
+part of sysfs cannot be read; the search goes down inside the plain HID nodes too and links are never followed. Those refusals have no way round. After a change (also a
 removal) it triggers a `change` event on the device and everything that hangs from it (`--parent-match`), so
 that the rule takes effect for what is connected now. Removing the rule does not take away an access that was
 already granted: the access of the node that is connected stays until the device is unplugged.
@@ -216,9 +217,11 @@ def foreign_hid(directory, device_name):
 
     A HID node is named `BBBB:VVVV:PPPP.NNNN` in sysfs. It is plain only when its bus is 0003 and it hangs
     directly from an interface of this device (`<device>:<configuration>.<interface>`); any other one (a
-    Bluetooth keyboard below an adapter, bus 0005, or a device behind an I2C bridge, bus 0018) is foreign,
-    wherever it is. Links are not followed, the walk is limited in depth and in entries, and an error or a
-    limit counts as foreign.
+    Bluetooth keyboard below an adapter, bus 0005, a device behind an I2C bridge, bus 0018, or a HID node
+    nested below another HID node, as the I2C adapter of a CP2112 or MCP2221 or the keyboard behind a
+    Logitech receiver) is foreign, wherever it is. The walk goes down inside the plain nodes too, because the
+    kernel hangs what a bridge or a receiver creates from its own HID node. Links are not followed, the walk
+    is limited in depth and in entries, and an error or a limit counts as foreign.
     """
     pending = [(directory, 0)]
     budget = MAX_WALK_ENTRIES
@@ -235,7 +238,7 @@ def foreign_hid(directory, device_name):
                         own = depth == 1 and os.path.basename(path).startswith(device_name + ":")
                         if match.group(1) != USB_HID_BUS or not own:
                             return True
-                    elif entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=False):
                         if depth + 1 > MAX_WALK_DEPTH:
                             return True
                         pending.append((entry.path, depth + 1))

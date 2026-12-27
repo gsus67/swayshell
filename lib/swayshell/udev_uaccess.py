@@ -25,8 +25,10 @@ a HID keyboard interface (class 03, protocol 01; an unreadable protocol counts a
 controller (class e0, the device or an interface; a Bluetooth adapter, for every subsystem), or has a class
 that cannot be read; all of that also inside a composite device. For hidraw it is also refused when, below the
 USB device, there is a HID node (`BBBB:VVVV:PPPP.NNNN`) that is not on bus 0003 or does not hang directly from
-an interface of that device, or when that part of sysfs cannot be read (links are not followed). The helper
-checks the same in sysfs as root: its client is not trusted.
+an interface of that device (also one nested below another HID node: the I2C adapter of a CP2112 or MCP2221
+hangs from the HID node of the bridge, and the keyboard behind a receiver from the one of the receiver), or when
+that part of sysfs cannot be read (links are not followed). The helper checks the same in sysfs as root: its
+client is not trusted.
 
 Risks that remain, and that are documented in docs/MODULOS-EXTERNOS.md: the rule depends only on vendor:product,
 so a counterfeit device that is connected later with the same identifiers gets the access (the check reads what
@@ -324,9 +326,11 @@ def foreign_hid(directory, device_name):
 
     A HID node is named `BBBB:VVVV:PPPP.NNNN` in sysfs. It is plain only when its bus is 0003 and it hangs
     directly from an interface of this device (`<device>:<configuration>.<interface>`); any other one (a
-    Bluetooth keyboard below an adapter, bus 0005, or a device behind an I2C bridge, bus 0018) is foreign,
-    wherever it is. Links are not followed, the walk is limited in depth and in entries, and an error or a
-    limit counts as foreign.
+    Bluetooth keyboard below an adapter, bus 0005, a device behind an I2C bridge, bus 0018, or a HID node
+    nested below another HID node, as the I2C adapter of a CP2112 or MCP2221 or the keyboard behind a
+    Logitech receiver) is foreign, wherever it is. The walk goes down inside the plain nodes too, because the
+    kernel hangs what a bridge or a receiver creates from its own HID node. Links are not followed, the walk
+    is limited in depth and in entries, and an error or a limit counts as foreign.
     """
     pending = [(directory, 0)]
     budget = MAX_WALK_ENTRIES
@@ -343,7 +347,7 @@ def foreign_hid(directory, device_name):
                         own = depth == 1 and os.path.basename(path).startswith(device_name + ":")
                         if match.group(1) != USB_HID_BUS or not own:
                             return True
-                    elif entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=False):
                         if depth + 1 > MAX_WALK_DEPTH:
                             return True
                         pending.append((entry.path, depth + 1))
@@ -423,7 +427,7 @@ def blocked_text(devices, subsystem):
     return t(key) if key else ""
 
 
-def plan(module_directory, *,rules_directory=RULES_DIRECTORY, sysfs=SYSFS_USB):
+def plan(module_directory, *, rules_directory=RULES_DIRECTORY, sysfs=SYSFS_USB):
     """What the step would do for the module in `module_directory`, from one read of its files.
 
     {"available": bool, "rejected": [text], "devices": [{subsystem, vendor, product, name, rule,
