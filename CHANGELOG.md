@@ -54,7 +54,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de escribir nada (`install.destination_outside_home`, como con `ZDOTDIR=/`), y con otro shell no
   cambia nada ni toca `/`; `--uninstall` no se detiene por ese caso (nunca toca `/.zprofile`) y sigue
   quitando el bloque de `~/.zprofile`. El nombre del shell de entrada lo calcula bash una sola vez
-  (`login_shell_name`, último componente de `SHELL`, `bash` si no está definido) y lo recibe la
+  (`login_shell_name`, último componente de `SHELL`; `bash` si está vacío; sin definir, bash toma el
+  shell de la cuenta, el de `/etc/passwd`; si `SHELL` acaba en `/` se trata como bash) y lo recibe la
   comprobación de destinos, de modo que ya no depende de que `SHELL` esté exportado ni de que acabe en
   `/`. La
   razón de un fallo del perfil sale en el idioma de los textos (`autostart.error_*`), no con el

@@ -592,8 +592,9 @@ dash y ksh. En Zsh, con `ZDOTDIR` sin definir el perfil es `~/.zprofile`; uno re
 desde `HOME`, como hace zsh al entrar; y con `ZDOTDIR` definido y vacío zsh lee `/.zprofile`,
 fuera de `HOME`: la instalación se detiene antes de escribir nada (como con `ZDOTDIR=/`), pero
 `--uninstall` no se detiene y sigue quitando el bloque de `~/.zprofile`. El shell de entrada es el último
-componente de `SHELL` (`bash` si no está definido), la misma regla para el perfil y para esta
-comprobación. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
+componente de `SHELL` (`bash` si está vacío; sin definir, bash toma el shell de la cuenta, el de
+`/etc/passwd`; si `SHELL` acaba en `/` se trata como bash), la misma regla para el perfil y para
+esta comprobación. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
 casos: en `tty1` (consola clásica) exportando `XDG_CURRENT_DESKTOP=sway` y con
 `exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
 de la pantalla, por lo que `sway` directo falla) con
