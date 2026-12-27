@@ -2626,7 +2626,7 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("status=0" if installed else "status=1", result.stdout)
 
     def test_login_profiles_are_listed_once_whatever_the_slashes(self):
-        script = (shell_functions("normalize_dir", "path_in", "login_profile_candidates")
+        script = (shell_functions("normalize_dir", "zsh_dir", "login_profile_candidates")
                   + "\nlogin_profile_candidates\n")
         home = str(self.home)
         names = (".bash_profile", ".bash_login", ".profile", ".zprofile")
@@ -2648,20 +2648,53 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(len(listed), len(set(listed)), listed)
                 self.assertCountEqual(listed, [f"{home}/{name}" for name in expected])
 
-    def test_a_relative_zdotdir_gives_profile_paths_without_a_leading_dot_slash(self):
-        script = (shell_functions("normalize_dir", "path_in", "login_profile_candidates")
+    def test_a_relative_zdotdir_is_taken_below_home(self):
+        script = (shell_functions("normalize_dir", "zsh_dir", "login_profile_candidates")
                   + "\nlogin_profile_candidates\n")
         home = str(self.home)
-        for zdotdir, expected in ((".", ".zprofile"), ("./", ".zprofile"), ("././.", ".zprofile"),
-                                  ("./x/..", "x/../.zprofile"), ("./x//", "x/.zprofile")):
+        for zdotdir, expected in ((".", None), ("./", None), ("././.", None), ("x", "x/.zprofile"),
+                                  ("./x//", "x/.zprofile")):
             with self.subTest(zdotdir=zdotdir):
-                result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"],
-                                      env={**self.env, "ZDOTDIR": zdotdir}, timeout=15)
+                with tempfile.TemporaryDirectory() as elsewhere:
+                    result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"], cwd=elsewhere,
+                                          env={**self.env, "ZDOTDIR": zdotdir}, timeout=15)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                # The fourth candidate is the one in ZDOTDIR; the others stay under HOME.
+                names = (".bash_profile", ".bash_login", ".profile", ".zprofile")
+                wanted = [f"{home}/{name}" for name in names] + ([f"{home}/{expected}"] if expected else [])
                 listed = result.stdout.splitlines()
-                self.assertEqual(listed[3], expected)
-                self.assertEqual(listed[:3], [f"{home}/{name}" for name in (".bash_profile", ".bash_login", ".profile")])
+                self.assertTrue(all(path.startswith(f"{home}/") for path in listed), listed)
+                self.assertCountEqual(listed, wanted)
+
+    def test_a_read_only_profile_of_a_relative_zdotdir_is_in_home_and_named_once(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes read-only files")
+        (self.home / "x").mkdir()
+
+        def remove(profile):
+            # Each round removes its own profile, so the next one starts with only its own file.
+            try:
+                profile.chmod(0o600)
+                profile.unlink()
+            except FileNotFoundError:
+                pass
+
+        for zdotdir, profile in ((".", self.home / ".zprofile"), ("x", self.home / "x/.zprofile")):
+            with self.subTest(zdotdir=zdotdir), tempfile.TemporaryDirectory() as elsewhere:
+                self.addCleanup(remove, profile)
+                try:
+                    profile.write_bytes(self.OLD_TTY_LOGIN)
+                    profile.chmod(0o400)
+                    self.env["ZDOTDIR"] = zdotdir
+                    for options in (["--yes"], ["--dry-run"]):
+                        result = self.install(*options, cwd=elsewhere)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(profile.read_bytes(), self.OLD_TTY_LOGIN)
+                        self.assertEqual(result.stderr.count(str(profile)), 1, result.stderr)
+                        self.assertEqual(result.stderr.count(".zprofile"), 1, result.stderr)
+                    # Nothing was written where the installer was launched from.
+                    self.assertEqual(list(Path(elsewhere).rglob("*")), [])
+                finally:
+                    remove(profile)
 
     def test_a_read_only_profile_is_named_once_when_home_and_zdotdir_end_in_a_slash(self):
         if os.geteuid() == 0:

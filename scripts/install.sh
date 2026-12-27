@@ -175,7 +175,8 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           legacy / "applications/swayshell-run-exe.desktop",
           config / "mimeapps.list", config / "sway-mimeapps.list",
           config / "swayshell/exe-handler-opt-out"]
-paths.append(Path(os.environ.get("ZDOTDIR") or str(home)) / ".zprofile")
+# zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME.
+paths.append(home / os.environ.get("ZDOTDIR", "") / ".zprofile")
 # A path listed twice (ZDOTDIR is HOME) is checked, and told about, once.
 for path in dict.fromkeys(paths):
     try:
@@ -688,11 +689,10 @@ exists() {
 }
 
 # normalize_dir prints a directory path in a form that Path leaves unchanged in the autostart script:
-# repeated slashes, "." components and a trailing slash are dropped (the root becomes empty). The
-# current directory stays "."; path_in joins a name to the result as Path does (no "./" before the
-# name, "/name" for the root). It is not what Path writes for every input (Path keeps two leading
-# slashes), but Path leaves its output unchanged, so the profile paths come out as the script prints
-# them and a warning can take its copy of the path off.
+# repeated slashes, "." components and a trailing slash are dropped (the root becomes empty, so
+# "$dir/name" stays right). It is not what Path writes for every input (Path keeps two leading slashes),
+# but Path leaves its output unchanged, so the profile paths come out as the script prints them and a
+# warning can take its copy of the path off.
 normalize_dir() {
     local path=$1 previous=
     while [[ $path != "$previous" ]]; do
@@ -706,10 +706,13 @@ normalize_dir() {
     printf '%s\n' "$path"
 }
 
-# path_in prints a name inside a directory given by normalize_dir: "." gives the bare name (what Path
-# writes), the root (empty) gives "/name".
-path_in() {
-    if [[ $1 == . ]]; then printf '%s\n' "$2"; else printf '%s/%s\n' "$1" "$2"; fi
+# zsh_dir prints the directory zsh reads .zprofile from: ZDOTDIR, or HOME when it is empty or unset.
+# zsh resolves ZDOTDIR at login, when the current directory is HOME, so a relative value is below HOME
+# (not below the directory the installer was launched from).
+zsh_dir() {
+    local dir=${ZDOTDIR:-$HOME}
+    if [[ $dir != /* ]]; then dir=$HOME/$dir; fi
+    normalize_dir "$dir"
 }
 
 # login_profile prints the profile that starts Sway on tty1 for the login shell, nothing for a shell
@@ -717,17 +720,17 @@ path_in() {
 login_profile() {
     local login_shell=${SHELL:-bash} home zdotdir
     home=$(normalize_dir "$HOME")
-    zdotdir=$(normalize_dir "${ZDOTDIR:-$HOME}")
+    zdotdir=$(zsh_dir)
     case ${login_shell##*/} in
         bash|'')
             local profile
             for profile in .bash_profile .bash_login .profile; do
-                if exists "$(path_in "$home" "$profile")"; then path_in "$home" "$profile"; return; fi
+                if exists "$home/$profile"; then printf '%s\n' "$home/$profile"; return; fi
             done
-            path_in "$home" .bash_profile
+            printf '%s\n' "$home/.bash_profile"
             ;;
-        zsh) path_in "$zdotdir" .zprofile ;;
-        sh|dash|ksh) path_in "$home" .profile ;;
+        zsh) printf '%s\n' "$zdotdir/.zprofile" ;;
+        sh|dash|ksh) printf '%s\n' "$home/.profile" ;;
     esac
 }
 
@@ -737,9 +740,8 @@ login_profile_candidates() {
     local home zdotdir path seen
     local -a listed_profiles=()
     home=$(normalize_dir "$HOME")
-    zdotdir=$(normalize_dir "${ZDOTDIR:-$HOME}")
-    for path in "$(path_in "$home" .bash_profile)" "$(path_in "$home" .bash_login)" "$(path_in "$home" .profile)" \
-                "$(path_in "$zdotdir" .zprofile)" "$(path_in "$home" .zprofile)"; do
+    zdotdir=$(zsh_dir)
+    for path in "$home/.bash_profile" "$home/.bash_login" "$home/.profile" "$zdotdir/.zprofile" "$home/.zprofile"; do
         for seen in ${listed_profiles[@]+"${listed_profiles[@]}"}; do
             if [[ $path == "$seen" || $path -ef $seen ]]; then continue 2; fi
         done
