@@ -146,12 +146,18 @@ def normalize(entry_id, extension, data):
     return extension, data
 
 
+def page_icons_only(url):
+    """Like valid_web_url, but without the site-wide /favicon.ico: that is not the icon of the page."""
+    return maintenance.valid_web_url(url) and urlsplit(url).path != "/favicon.ico"
+
+
 def best_remote(entry_id, url):
     for group in sources(entry_id, url):
         best = ("", b"")
         for source in group:
-            extension, data = webicons.favicon(webicons.CURL, source, maintenance.valid_web_url,
-                                               page_only=source == maintenance.CORSAIR_URL)
+            extension, data = webicons.favicon(
+                webicons.CURL, source,
+                page_icons_only if source == maintenance.CORSAIR_URL else maintenance.valid_web_url)
             if usable(extension, data) and (not best[0] or score(extension, data) > score(*best)):
                 best = (extension, data)
         if best[0]:

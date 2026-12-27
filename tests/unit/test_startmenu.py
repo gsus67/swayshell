@@ -1670,8 +1670,6 @@ ShellRoot {
         const geometry = searchGeometry(panel);
         const height = panel.height;
         panel.setPage("development");
-        require(panel.fetchedIconGroups.development,
-            "Opening Development directly must request the favicon group for mise");
         host.press(Qt.Key_Backspace);
         require(panel.page === "install" && panel.visibleEntries[list.currentIndex]?.id === "development",
             "Backspace in Development must return to Install with Development selected");

@@ -502,7 +502,8 @@ class ShellSourceTests(unittest.TestCase):
         self.assertIn("layer.effect: IconInk { colorizationColor: slot.color }", glyph)
         for path in ("modules/startmenu/Panel.qml", "core/PackageWindow.qml"):
             source = (ROOT / "shell" / path).read_text(encoding="utf-8")
-            self.assertRegex(source, r"WebIcon\.select\([^;]+Theme\.light\)")
+            # One packaged image per icon: the theme only chooses the ink, not the file.
+            self.assertRegex(source, r"WebIcon\.select\([^,;]+\)")
             self.assertIn("iconTone:", source)
 
     def test_bar_widgets_have_no_text_or_label_bindings(self):

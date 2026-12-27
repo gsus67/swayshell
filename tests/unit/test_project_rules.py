@@ -939,14 +939,8 @@ APPROVED_PROCESS_REFERENCES = {
         "subprocess.run(launch_command(path, None, os.environ, window), stderr=subprocess.DEVNULL, **options)",
     ),
     ("shell/modules/startmenu/webicons.py", "<module>"): ("CURL = '/usr/bin/curl'",),
-    # Defaults naming curl: the program `download` runs for favicons.
-    ("shell/modules/startmenu/webicons.py", "cached_favicon"): (
-        "url, *, curl=CURL, valid_url=None, directory=None, fetch=True",
-    ),
-    ("shell/modules/startmenu/webicons.py", "resolve_icons"): (
-        "items, *, curl=CURL, valid_url=None, directory=None, fetch=True, page_only=()",
-    ),
-    ("shell/modules/startmenu/webicons.py", "download"): (  # favicons: data, never executed
+    # The favicon a person asks for when creating a web launcher: data, never executed.
+    ("shell/modules/startmenu/webicons.py", "download"): (
         "[curl, '-q', '-fgsS', '--proto', '=https', '--max-time', '5', '--max-filesize', str(limit), '--', url]",
     ),
     ("shell/modules/startmenu/exe_handler.py", "main"): (  # the repository's own run-exe.sh
