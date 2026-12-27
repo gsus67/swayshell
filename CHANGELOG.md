@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El arranque de la sesión ya no registra «Failed to register with host portal» (#522).** Si
+  `xdg-desktop-portal` aún no estaba en marcha cuando arrancaba Quickshell, Qt lo activaba por
+  D-Bus y lo llamaba antes de que atendiera `Registry.Register`, y el registro mostraba
+  `qt.qpa.services: Failed to register with host portal ... Connection already associated with an
+  application ID`. Las unidades `swayshell.service` y `swayshell-polkit.service` declaran ahora
+  `Wants=` y `After=xdg-desktop-portal.service`, así que systemd arranca el portal antes que ellas
+  (sin scripts, sondeos ni variables de entorno). En una máquina virtual Fedora con el portal
+  parado, el aviso salía en 6 de 6 arranques y con la ordenación en 0 de 6. Al actualizar se
+  reemplazan las unidades instaladas que no editaste; la lista de versiones publicadas
+  (`units.SHIPPED`) incluye las nuevas. Prueba: `test_both_units_start_after_the_desktop_portal`.
 - **La sesión de Sway arranca `sway-session.target` y los portales ya no fallan (#518).** La
   configuración que genera swayshell sustituye a `/etc/sway/config` y no cargaba
   `/etc/sway/config.d/10-systemd-session.conf` (paquete `sway-systemd` de Fedora), así que

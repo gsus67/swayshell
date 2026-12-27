@@ -25,7 +25,9 @@ al reiniciar Sway. En Arch el mismo patrón encaja con `50-systemd-user.conf`, q
 importa el entorno en systemd y D-Bus y no arranca `sway-session.target`.
 Los portales y `gnome-keyring-daemon` se activan bajo demanda mediante
 los servicios D-Bus/systemd incluidos en sus paquetes; no se inicia otro
-daemon manualmente ni se pasan contraseñas a comandos.
+daemon manualmente ni se pasan contraseñas a comandos. Las unidades
+`swayshell.service` y `swayshell-polkit.service` declaran `Wants=` y
+`After=xdg-desktop-portal.service`, de modo que systemd arranca el portal antes que el shell.
 
 El desbloqueo automático del llavero por PAM depende de la configuración
 del gestor de inicio de sesión. Este proyecto **no modifica `/etc/pam.d`**.

@@ -3,6 +3,9 @@ Description=swayshell (Quickshell)
 PartOf=sway-session.target
 After=graphical-session-pre.target swayshell-polkit.service
 Wants=swayshell-polkit.service
+# Start after the portal so Qt does not register with it while it is still activating.
+Wants=xdg-desktop-portal.service
+After=xdg-desktop-portal.service
 StartLimitIntervalSec=30
 StartLimitBurst=5
 
