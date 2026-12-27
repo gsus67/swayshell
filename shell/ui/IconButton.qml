@@ -94,9 +94,10 @@ Rectangle {
         : hovered || activeFocus ? (compact ? Theme.barHover : Theme.controlFill(button)) : Theme.clear
     border.width: !compact && activeFocus ? Theme.borderWidth : 0
     border.color: focusRing
-    // A control that is only unavailable for now (interactive false or disabled) keeps its place in the
+    // A control that is only unavailable for now with interactive false keeps its place in the
     // tab order, its focus and its Button role, so the keyboard and a screen reader do not lose
-    // it while it waits; the description says it is unavailable. staticDisplay marks the
+    // it while it waits; a disabled one (enabled false) keeps the role but Qt takes its focus and
+    // Tab skips it. In both cases the description says it is unavailable. staticDisplay marks the
     // labels that never were a control (they are not focusable and read as text).
     activeFocusOnTab: !staticDisplay
     // A control that cannot be used now looks it; a staticDisplay label was never a control, and
