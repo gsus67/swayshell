@@ -9,40 +9,59 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **El arranque de la sesión ya no registra «Failed to register with host portal» (#522).** Si
-  `xdg-desktop-portal` aún no estaba en marcha cuando arrancaba Quickshell, Qt lo activaba por
+- **Con el paquete opcional `sway-systemd` instalado, el arranque de la sesión ya no registra «Failed to
+  register with host portal» (#522).** Sin ese paquete los portales siguen fallando (ver #518 más
+  abajo): swayshell no arranca `sway-session.target` por su cuenta. Si `xdg-desktop-portal` aún no
+  estaba en marcha cuando arrancaba Quickshell, Qt lo activaba por
   D-Bus y lo llamaba antes de que atendiera `Registry.Register`, y el registro mostraba
   `qt.qpa.services: Failed to register with host portal ... Connection already associated with an
   application ID`. Las unidades `swayshell.service` y `swayshell-polkit.service` declaran ahora
   `Wants=` y `After=xdg-desktop-portal.service`: con el portal instalado y `graphical-session.target`
   activo, systemd arranca el portal antes que la barra y que el agente polkit (sin scripts, sondeos
-  ni variables de entorno); no aplica si el portal no está instalado o ese objetivo no está activo, y
-  si el portal se cuelga, la barra espera hasta el `TimeoutStartSec` del portal. Causa: la línea de
+  ni variables de entorno); no aplica si el portal no está instalado, ni, en la unidad del portal de
+  Fedora, si `graphical-session.target` no está activo. Si el portal se cuelga, esperan hasta el
+  `TimeoutStartSec` del portal tanto la barra como el agente polkit. Causa: la línea de
   autoarranque del bloque gestionado ejecutaba `systemctl --user restart swayshell.service` antes de
   que `sway-session.target` estuviera en la cola; ese `restart` arrastra por `Wants=` al agente
   polkit y al portal sin `graphical-session.target` y el portal falla con «Dependency failed»,
   sin que `After=` ordene nada. Ahora la línea usa `try-restart` cuando la configuración arranca el
-  objetivo (existe y se carga `10-systemd-session.conf`, o un `exec` propio lo arranca) y el objetivo
-  arranca las unidades en orden; si nada lo arranca (sin ese archivo, o en Arch con
-  `50-systemd-user.conf`, que solo importa el entorno) sigue siendo `restart`, o la barra no
-  arrancaría nunca. Con solo uno de los dos cambios el aviso seguía. En una máquina virtual Fedora
-  con el portal parado, el aviso salía en 6 de 6 arranques y con los dos cambios en 0 de 6. Las
+  objetivo y el objetivo arranca las unidades en orden, y se decide cuando se ejecuta, no al
+  instalar: si el archivo `10-systemd-session.conf` lo arranca (paquete `sway-systemd`), la línea
+  comprueba con `test -e` que existe y, si no, usa `restart`, así que quitar o instalar después ese
+  paquete no deja la barra sin arrancar ni vuelve a traer el aviso; si lo arranca un `exec` propio
+  (`start`, `restart` o `reload-or-restart` de `sway-session.target`, o el script de sesión de
+  `sway-systemd`), usa siempre `try-restart`; si nada lo arranca (en Arch,
+  `50-systemd-user.conf` solo importa el entorno) usa siempre `restart`, o la barra no arrancaría
+  nunca. `try-restart`, `try-reload-or-restart` o un `start` de `sway-session.target-foo` no arrancan
+  el objetivo y ya no cuentan. Con solo uno de los dos cambios el aviso seguía. En una máquina virtual
+  Fedora con el portal parado, el aviso salía en 6 de 6 arranques y con los dos cambios en 0 de 6. Las
   instalaciones existentes migran al volver a ejecutar `scripts/install.sh` (que ya habilita las
-  unidades en `sway-session.target`); desinstalar y refrescar reconocen ambas variantes. Al actualizar
+  unidades en `sway-session.target`); desinstalar y refrescar reconocen las tres líneas y también
+  las dos que escribió la versión anterior (`restart` y `try-restart` fijos). Al actualizar
   se reemplazan las unidades instaladas que no editaste; la lista de versiones publicadas
   (`units.SHIPPED`) incluye las nuevas. Pruebas: `test_both_units_start_after_the_desktop_portal`,
-  `test_bar_start_is_try_restart_only_when_the_session_target_is_started` y
-  `test_existing_installation_migrates_the_bar_start_and_uninstall_knows_both`.
+  `test_bar_start_follows_how_the_session_target_is_started`,
+  `test_bar_start_line_looks_at_the_session_file_when_it_runs`,
+  `test_existing_installation_migrates_the_bar_start_and_uninstall_knows_every_variant`,
+  `test_systemd_session_include_looks_inside_own_includes_and_only_counts_start` (cuenta solo
+  `start`, `restart`, `reload-or-restart` y el script de sesión) y el assert cambiado de
+  `test_install_migrates_before_linking_and_retires_owned_unit_once` (una sola línea de la barra, con
+  los dos verbos dentro).
 - **La sesión de Sway arranca `sway-session.target` y los portales ya no fallan (#518).** La
   configuración que genera swayshell sustituye a `/etc/sway/config` y no cargaba
   `/etc/sway/config.d/10-systemd-session.conf` (paquete `sway-systemd` de Fedora), así que
   `sway-session.target` y `graphical-session.target` quedaban inactivos y `xdg-desktop-portal`
   fallaba con «Dependency failed». El bloque gestionado de `scripts/sway-autostart.py` añade ahora
-  `include /etc/sway/config.d/*-systemd-*.conf` (en Arch encaja con `50-systemd-user.conf`, que solo
-  importa el entorno y no arranca `sway-session.target`); si ningún archivo coincide, Sway no muestra
+  `include /etc/sway/config.d/*-systemd-*.conf`, que en Fedora carga los dos archivos de
+  `sway-systemd`: `10-systemd-session.conf` (arranca `sway-session.target`) y
+  `10-systemd-cgroups.conf` (coloca cada aplicación que lanza Sway en su propio ámbito de systemd);
+  en Arch encaja con `50-systemd-user.conf`, que solo
+  importa el entorno y no arranca `sway-session.target`; si ningún archivo coincide, Sway no muestra
   error. No lo repite si tu configuración ya incluye `/etc/sway/config`, `/etc/sway/config.d/*` o
-  esos archivos, ni si ya arranca `sway-session.target` (`start` o `restart`) con un `exec` propio,
-  también a través de tus propios `include`, incluidos los de sistema anidados en ellos. Las
+  esos archivos, ni si ya arranca `sway-session.target` con un `exec` propio (solo `start`,
+  `restart` o `reload-or-restart` de ese objetivo, o el script de sesión de `sway-systemd`; `try-restart`
+  no lo arranca), también a través de tus propios `include`, incluidos los de sistema anidados en
+  ellos. Las
   instalaciones existentes lo reciben al volver a ejecutar `scripts/install.sh` y surte efecto al
   reiniciar Sway (los `exec` no se repiten con `swaymsg reload`). El instalador ofrece además
   `sway-systemd` entre los paquetes opcionales de Fedora (grupo de integración con el escritorio).

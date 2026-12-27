@@ -121,22 +121,34 @@ TTY_LOGIN = (
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")
 
 
-def autostart_line(verb):
+def autostart_line(start):
     return (
         b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
         # An installed unit may not be loaded yet on the first login.
         b" && (systemctl --user reset-failed swayshell.service || true)"
-        b" && systemctl --user " + verb + b" swayshell.service"
+        b" && " + start
     )
 
 
 # Before sway-session.target is queued, a `restart` pulls the polkit agent and the portal in through
 # Wants= without graphical-session.target, and the portal fails with "Dependency failed" (#522). With the
 # target queued, `try-restart` leaves the start of the units to it, in their order. Without that target
-# nothing else starts the bar, so `restart` stays. Both lines belong to the managed block, which is
-# replaced whole on every refresh and removed on uninstall: a block of either variant is recognised.
-AUTOSTART = autostart_line(b"restart")
-AUTOSTART_TARGET = autostart_line(b"try-restart")
+# nothing else starts the bar, so `restart` stays. Three lines, all inside the managed block, which is
+# replaced whole on every refresh and removed on uninstall, so a block of any of them (also the earlier
+# fixed `restart` and `try-restart`) is recognised:
+# - an exec of the user starts the target: it stays so, `try-restart` always;
+# - SESSION_TARGET_FILE starts it, and the package sway-systemd can add or remove that file after the
+#   installation: the line itself looks, when it runs, whether the file is there (`test -e` is the whole
+#   check: no unit is queried, nothing is retried);
+# - nothing starts it: `restart` always.
+RESTART_BAR = b"systemctl --user restart swayshell.service"
+TRY_RESTART_BAR = b"systemctl --user try-restart swayshell.service"
+SESSION_TARGET_FILE = "/etc/sway/config.d/10-systemd-session.conf"
+AUTOSTART = autostart_line(RESTART_BAR)
+AUTOSTART_EXEC = autostart_line(TRY_RESTART_BAR)
+AUTOSTART_FILE = autostart_line(
+    b"(test -e " + SESSION_TARGET_FILE.encode() + b" && " + TRY_RESTART_BAR + b" || " + RESTART_BAR + b")"
+)
 PORTAL_ENVIRONMENT = (
     b"exec dbus-update-activation-environment --systemd "
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
@@ -147,12 +159,18 @@ PORTAL_ENVIRONMENT = (
 # a matching file the include loads nothing. Only with --validate (install.sh, inside Sway and without
 # --dry-run or --no-reload) is the result checked with sway before it is written.
 SYSTEMD_SESSION_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf"
-# The one that starts the target; 50-systemd-user.conf only imports the environment.
-SESSION_TARGET_FILE = "/etc/sway/config.d/10-systemd-session.conf"
+# SESSION_TARGET_FILE starts the target; 50-systemd-user.conf only imports the environment.
 SYSTEMD_SESSION_FILES = (SESSION_TARGET_FILE, "/etc/sway/config.d/50-systemd-user.conf")
-# Only a start or restart of the target counts; a `stop` (cleanup) does not bring the session up.
+# Only `start`, `restart` and `reload-or-restart` of that very unit count: a `stop` (cleanup) does not
+# bring the session up, `try-restart` and `try-reload-or-restart` do nothing while it is stopped and
+# `sway-session.target-foo` is another unit. The session script of sway-systemd, which starts it, counts too.
+_UNIT_EDGE = r"[\w.@:-]"
 SESSION_TARGET_EXEC = re.compile(
-    r"(?m)^[ \t]*exec(?:_always)?[ \t].*\bsystemctl\b[^;&|\n]*\b(?:re)?start\b[^;&|\n]*\bsway-session\.target\b",
+    r"(?m)^[ \t]*exec(?:_always)?[ \t](?:"
+    r".*\bsystemctl\b[^;&|\n]*(?<![\w-])(?:start|restart|reload-or-restart)(?![\w-])"
+    rf"[^;&|\n]*(?<!{_UNIT_EDGE})sway-session\.target(?!{_UNIT_EDGE})"
+    r"|(?:--no-startup-id[ \t]+)?(?:/[\w.-]+)*/sway-systemd/session\.sh(?![\w.-])"
+    r")",
 )
 EXE_SAVES_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl exe-saves-startup"
 # Opens Start on the introduction until it is dismissed; only at login, not on reload.
@@ -258,10 +276,6 @@ def sway_palette(config_dir):
     return palette
 
 
-def session_target_exists():
-    return os.path.exists(SESSION_TARGET_FILE)
-
-
 def session_wiring(content, source, files=SYSTEMD_SESSION_FILES):
     """Whether the configuration includes one of `files` and whether it starts the target by an exec."""
     def names_wiring(line):
@@ -293,23 +307,26 @@ def loads_systemd_session(content, source):
     return any(session_wiring(content, source))
 
 
-def starts_session_target(content, source):
-    """Whether the resulting configuration starts sway-session.target: by the file that exists or by an exec.
+def session_target_start(content, source):
+    """The bar start (AUTOSTART, AUTOSTART_EXEC or AUTOSTART_FILE) for how the configuration starts the target.
 
-    The file is looked up when the block is written, never at login: the configuration says what is there.
+    Only what the configuration says is read, never the system: whether SESSION_TARGET_FILE exists is left
+    to the line itself, which looks when it runs (the package may be added or removed after installing).
     """
     named, executed = session_wiring(content, source, (SESSION_TARGET_FILE,))
     if executed:
-        return True
+        return AUTOSTART_EXEC
     # Without a wiring of the user the block adds its own include (*-systemd-*.conf), which loads the file too.
-    return session_target_exists() and (named or not loads_systemd_session(content, source))
+    if named or not loads_systemd_session(content, source):
+        return AUTOSTART_FILE
+    return AUTOSTART
 
 
 def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, systemd_session=True,
-               session_target=False):
+               autostart=AUTOSTART):
     include = shlex.quote(str(keybindings))
     block = [PORTAL_ENVIRONMENT, *([SYSTEMD_SESSION_INCLUDE] if systemd_session else []),
-             AUTOSTART_TARGET if session_target else AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP, *WINDOW_RULES]
+             autostart, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP, *WINDOW_RULES]
     block.extend(bindings)
     outputs = shlex.quote(str(keybindings.with_name(OUTPUTS_FILE)))
     block.extend((b"include " + os.fsencode(include), b"include " + os.fsencode(outputs), *colors, *wallpaper_lines))
@@ -803,7 +820,7 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                              wallpaper,
                              bindings=missing_default_bindings(converted, target, keybindings),
                              systemd_session=not loads_systemd_session(converted, target),
-                             session_target=starts_session_target(converted, target))
+                             autostart=session_target_start(converted, target))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))

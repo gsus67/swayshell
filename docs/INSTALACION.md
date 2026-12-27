@@ -551,26 +551,32 @@ systemd y arranca la unidad al entrar en Sway, también en sesiones que se
 inician desde una consola. El bloque también publica el entorno de Sway
 en D-Bus y systemd para que se puedan activar los portales.
 Como la configuración generada sustituye a `/etc/sway/config`, el bloque añade
-`include /etc/sway/config.d/*-systemd-*.conf`: carga `10-systemd-session.conf` del
-paquete `sway-systemd` de Fedora, que arranca `sway-session.target` (y con él
-`graphical-session.target`, del que dependen `xdg-desktop-portal` y los portales).
+`include /etc/sway/config.d/*-systemd-*.conf`: carga los archivos del paquete
+`sway-systemd` de Fedora que encajan, `10-systemd-session.conf` (arranca
+`sway-session.target` y con él `graphical-session.target`, del que dependen
+`xdg-desktop-portal` y los portales) y `10-systemd-cgroups.conf` (coloca cada aplicación
+que lanza Sway en su propio ámbito de systemd).
 En Arch encaja con `50-systemd-user.conf`, que solo importa el entorno en systemd y
 D-Bus y no arranca `sway-session.target`. Sin `10-systemd-session.conf` los portales
 fallan con «Dependency failed». Si ningún archivo coincide con el patrón, Sway no
 muestra ningún error. El bloque no repite la línea si tu configuración ya incluye
 `/etc/sway/config`, `/etc/sway/config.d/*` o esos archivos, ni si ya arranca
-`sway-session.target` con tu propio `exec`; en las instalaciones existentes se
+`sway-session.target` con tu propio `exec` (`start`, `restart` o `reload-or-restart` de
+ese objetivo, o el script de sesión de `sway-systemd`; `try-restart` no lo arranca); en las instalaciones existentes se
 añade al volver a ejecutar `scripts/install.sh` y surte efecto al reiniciar Sway
 (los `exec` solo se ejecutan al arrancar, no con `swaymsg reload`). El instalador
 ofrece `sway-systemd` entre los paquetes opcionales de Fedora. La línea que arranca
-la barra usa `systemctl --user try-restart swayshell.service` cuando la configuración
-resultante arranca `sway-session.target` (existe `10-systemd-session.conf` y la carga el
-bloque o tus `include`, o un `exec` propio arranca el objetivo): el objetivo arranca
-las unidades en orden y el portal ya no falla con «Dependency failed» (#522). Si nada
-arranca el objetivo (no existe ese archivo; en Arch, `50-systemd-user.conf` solo importa el
-entorno) usa `restart`, o la barra no arrancaría nunca. Al volver a ejecutar
-`scripts/install.sh` el bloque pasa a la variante que corresponde, y la desinstalación
-retira cualquiera de las dos. Si ambas variables
+la barra usa `systemctl --user try-restart swayshell.service` cuando el objetivo `sway-session.target`
+está en la cola: el objetivo arranca las unidades en orden y el portal ya no falla con
+«Dependency failed» (#522). Cuál de las dos variantes se usa se decide al ejecutar la línea, sin
+sondeos: si la configuración carga `10-systemd-session.conf` (el bloque o tus `include`), la propia
+línea comprueba con `test -e` que ese archivo existe y, si no, usa `restart`, así que instalar o
+quitar después `sway-systemd` no deja la barra sin arrancar ni trae de vuelta el aviso; si un `exec`
+propio arranca el objetivo usa siempre `try-restart`; si nada lo arranca (en Arch,
+`50-systemd-user.conf` solo importa el entorno) usa siempre `restart`, o la barra no arrancaría
+nunca. Al volver a ejecutar `scripts/install.sh` el bloque pasa a la línea que corresponde, y la
+desinstalación retira cualquiera de las tres y las dos fijas (`restart` y `try-restart`) de
+versiones anteriores. Si ambas variables
 están definidas y `SWAYSOCK` apunta a un socket Unix, el instalador importa el
 entorno, limpia el estado de fallo del servicio y lo inicia o lo reinicia si
 ya está activo.
