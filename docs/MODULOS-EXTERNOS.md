@@ -82,8 +82,10 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   (`lib/swayshell/udev_uaccess.py`); una prueba comprueba que son idénticas. **Añadir un
   dispositivo exige cambiar swayshell (las dos listas) y volver a instalar el ayudante**
   (`scripts/install.sh --driver-permissions`): un controlador de terceros no puede ampliarla.
-  Un dispositivo que no está en la lista se rechaza con un mensaje claro, también para
-  quitar la regla (estado de salida 9 del ayudante).
+  Un dispositivo que no está en la lista se rechaza con un mensaje claro al instalar
+  (estado de salida 9 del ayudante). **Quitar la regla no depende de la lista**: funciona
+  siempre para un id con formato válido, esté o no en ella, porque retirar un permiso nunca
+  amplía el acceso y solo borra el fichero generado por swayshell.
 - La interfaz, como usuario, **lee una sola vez** esos archivos y solo los analiza;
   no ejecuta nada. De ellos toma `idVendor`, `idProduct` y el subsistema, y rechaza
   todo el paso, con el motivo, si aparece `RUN`, `PROGRAM`, `IMPORT`, `ENV`, `GOTO`,
@@ -123,9 +125,8 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   teclado inalámbrico detrás de un receptor (`0003:…/0003:…`). Esa lectura baja también
   dentro de los nodos HID normales, no sigue enlaces simbólicos y, si no se puede leer o
   supera los límites (profundidad 8, 8192 entradas), se rechaza.
-  Hay que conectar el dispositivo para instalar el permiso; quitarlo no lo exige, pero el
-  ayudante solo quita la regla de un dispositivo de la lista cerrada (para otro responde
-  «no permitido», estado 9).
+  Hay que conectar el dispositivo para instalar el permiso; quitarlo no lo exige ni exige
+  que esté en la lista cerrada: el botón «Quitar» nunca falla por la lista.
   El SHA-256 mostrado sirve para comparar el texto y como comprobación de coherencia: no
   es lo que limita al ayudante.
 - Al confirmar, `swayshellctl module udev-apply` ejecuta, dentro de una unidad
@@ -134,9 +135,9 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   administrador cada vez (`auth_admin`, sin recordarla).
 - El ayudante (propiedad de root, `0755`) valida los argumentos de forma estricta
   (un subsistema `usb`, `hidraw` o `tty` y dos identificadores de 4 cifras hexadecimales)
-  y, **antes de escribir nada** (también para `--remove`), comprueba como root que el
+  y, **antes de escribir nada** al instalar, comprueba como root que el
   dispositivo está en la lista cerrada de arriba; si no, termina con el estado 9 sin tocar
-  nada. Luego **regenera la misma regla** desde la plantilla fija y comprueba el SHA-256
+  nada (`--remove` no lo exige: solo borra el fichero de ese nombre y recarga udev). Luego **regenera la misma regla** desde la plantilla fija y comprueba el SHA-256
   solo como verificación de coherencia (el límite real son la lista cerrada, la plantilla y
   los argumentos estrictos); no lee ningún archivo de la carpeta del usuario. Como el
   cliente no es de confianza, **repite como root la comprobación de sysfs** (también para

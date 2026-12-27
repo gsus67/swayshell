@@ -6,8 +6,10 @@ scripts/udev_helper_setup.py) and run with `pkexec`. It never reads a file of th
 script of a vendor: the arguments are checked with strict expressions and the text of the rule is built here
 from a fixed template. The interface shows the same text (and its SHA-256) before asking. `--sha256` is only
 a consistency check (this program computes the same hash from the same arguments). What limits this
-program is `ALLOWED_DEVICES`: it writes (and removes) the rule of the devices of that closed list, fixed in
-this file, and of no other (status 9), whatever the client asks. Adding a device means changing swayshell
+program is `ALLOWED_DEVICES`: it writes the rule of the devices of that closed list, fixed in this file, and
+of no other (status 9), whatever the client asks. Removing is not limited by the list: it never widens
+access and only deletes the file of that name, built here from arguments checked with strict expressions,
+so it works for any well-formed id. Adding a device means changing swayshell
 (this list and the one of lib/swayshell/udev_uaccess.py, which a test compares) and installing the helper
 again.
 
@@ -23,7 +25,7 @@ identifiers of that adapter or bridge), not from `ATTRS`, which climbs through e
 what hangs below a hub with those identifiers.
 
 The client is not trusted, so, before writing anything and once the arguments are validated, the list is
-checked here as root (status 9; a removal too: `--remove` only takes entries of the list). Then it reads sysfs
+checked here as root to install (status 9; a removal is not checked against the list). Then it reads sysfs
 as root: the device has to be connected (status 4) and none of its interfaces may be mass storage (class 08,
 status 3), a hub (class 09, the device or an interface, status 5), a HID keyboard (class 03, protocol 01,
 status 6) or a wireless controller (class e0, the device or an interface, a Bluetooth adapter for example,
@@ -311,13 +313,12 @@ def reload_rules(runner, vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES)
 
 def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=SYSFS_USB,
             prefix=SYSFS_DEVICES):
-    """Install or remove the rule of one device of the closed list; returns the exit status."""
+    """Install the rule of a device of the closed list, or remove that of any well-formed id; returns the status."""
     subsystem, vendor, product = request["subsystem"], request["vendor"], request["product"]
-    # First of all, before reading sysfs or touching the rules directory: also a removal.
-    if (subsystem, vendor, product) not in ALLOWED_DEVICES:
-        raise Refused(EXIT_NOT_ALLOWED, "the device is not on the list of devices this program serves")
     name = rule_name(subsystem, vendor, product)
     path = os.path.join(directory, name)
+    # A removal never widens access and only deletes the file this program names from validated arguments, so
+    # it needs no list: it works for any well-formed id (a rule left by an older version of the list goes too).
     if request["remove"]:
         try:
             os.unlink(path)
@@ -325,6 +326,9 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
             pass
         reload_rules(runner, vendor, product, sysfs, prefix)
         return 0
+    # An installation, before reading sysfs or touching the rules directory: only the closed list.
+    if (subsystem, vendor, product) not in ALLOWED_DEVICES:
+        raise Refused(EXIT_NOT_ALLOWED, "the device is not on the list of devices this program serves")
     if request["sha256"] != rule_digest(subsystem, vendor, product):
         raise UsageError("sha256 does not match the rule this program writes")
     check_devices(usb_devices(vendor, product, sysfs), subsystem)

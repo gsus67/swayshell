@@ -558,8 +558,9 @@ Con `--driver-permissions` instala además, al final y pidiendo `sudo`, el ayuda
 `/usr/libexec/swayshell/udev-uaccess` y su acción de Polkit
 `org.swayshell.udev-uaccess` (solo para el paso de permisos de dispositivo de los
 controladores, ver `docs/MODULOS-EXTERNOS.md`); sin esa opción no se instala nada de
-esto. El ayudante solo sirve a una lista cerrada de dispositivos, fijada en él: para
-añadir uno hay que cambiar swayshell y volver a instalar el ayudante con esta opción.
+esto. El ayudante solo instala reglas de una lista cerrada de dispositivos, fijada en él
+(quitar una regla no depende de la lista): para añadir uno hay que cambiar swayshell y
+volver a instalar el ayudante con esta opción.
 `--uninstall` los quita junto con las reglas udev que generó.
 Cuando va a recargar, comprueba antes con `sway --validate` la configuración que
 va a escribir (backend `headless` y renderizador `pixman`, solo para esa

@@ -7,8 +7,9 @@ is the generated rule; the privileged helper builds the same text from the same 
 only shown so that the text can be compared, and the helper checks it as a consistency test: it is not what
 limits the helper. What limits it is a closed list of devices (`ALLOWED_DEVICES`: subsystem, vendor and
 product), fixed in the helper itself as root: it writes the fixed template for those devices and for no
-other, and removes the rule of those only. This module keeps the same list (a test compares them) and rejects
-any other device, even one the driver declares, with a clear message. Adding a device means changing swayshell
+other. Removing the rule is always possible for a well-formed id, on the list or not: it never widens access
+and only deletes the file the helper names itself. This module keeps the same list (a test compares them) and
+rejects the installation of any other device, even one the driver declares, with a clear message. Adding a device means changing swayshell
 (both lists) and installing the helper again.
 
 The rule of a `usb` device matches the device itself (`DEVTYPE=="usb_device"`) and never what hangs from it
@@ -86,7 +87,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 PKEXEC_CANCELLED = (126, 127)
 # Exit statuses of the helper when it refuses: mass storage, no device, a hub, a HID keyboard, a wireless
 # controller, a HID node that is not a plain USB one (all after reading sysfs as root), and a device that is
-# not on its list (before reading anything).
+# not on its list (when installing, before reading anything; a removal is never refused for that).
 HELPER_REFUSALS = {3: "udev.storage", 4: "udev.not_connected", 5: "udev.hub", 6: "udev.keyboard",
                    7: "udev.wireless", 8: "udev.foreign_hid", 9: "udev.not_allowed"}
 # The only devices the step serves (subsystem, vendor, product): the same list the helper has, fixed there as
@@ -434,7 +435,8 @@ def plan(module_directory, *, rules_directory=RULES_DIRECTORY, sysfs=SYSFS_USB):
     sha256, installed, connected, identity, blocked}], "script": {name, sha256}, "rules": [{name, sha256}]}.
     `connected` and `identity` come from sysfs; `blocked` is "" or the reason the device is refused
     (not on `ALLOWED_DEVICES`, whether it is connected or not, or else mass storage, a hub, a HID keyboard, a
-    wireless controller or, for hidraw, a HID node that is not a plain USB one). Nothing is written or run.
+    wireless controller or, for hidraw, a HID node that is not a plain USB one). It only limits installing:
+    removing a rule that is in place is always possible. Nothing is written or run.
     """
     result = {"available": False, "rejected": [], "devices": [], "script": None, "rules": []}
     try:
@@ -515,8 +517,9 @@ def prepare(remove, subsystem, vendor, product, sha256="", *, sysfs=SYSFS_USB):
     if (subsystem not in SUBSYSTEMS or not HEXADECIMAL.fullmatch(vendor)
             or not HEXADECIMAL.fullmatch(product)):
         return "udev.invalid"
-    if (subsystem, vendor, product) not in ALLOWED_DEVICES:
-        # The helper checks the list again as root (also for a removal): nothing is started for another device.
+    if not remove and (subsystem, vendor, product) not in ALLOWED_DEVICES:
+        # The helper checks the list again as root: nothing is started to install another device. A removal
+        # needs no list (it never widens access), so it always goes on for a well-formed id.
         return "udev.not_allowed"
     if not remove and (not DIGEST.fullmatch(sha256) or sha256 != rule_digest(subsystem, vendor, product)):
         # What was reviewed is not what would be written: nothing is started.

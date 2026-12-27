@@ -800,9 +800,8 @@ FloatingWindow {
                                     ? "modules_manager.permission_remove" : "modules_manager.permission_install")
                                 // Installing needs the device connected (its identity is read) and not refused (not on
                                 // the closed list, mass storage, hub, HID keyboard, wireless controller, foreign HID
-                                // node). Removing needs no connected device, but the helper only removes the rule of a
-                                // device of the closed list: for any other one it answers "not allowed" and the
-                                // message says so. The helper checks all of it again as root.
+                                // node). Removing is always possible: it needs no connected device nor the closed list
+                                // (it never widens access). The helper checks the installation again as root.
                                 enabled: !window.busy && window.confirming === ""
                                     && (deviceBlock.modelData.installed === true
                                         || (deviceBlock.modelData.connected === true

@@ -136,10 +136,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`ALLOWED_DEVICES`: `usb 0416:5302`, pantalla Thermalright Trofeo; `hidraw 1b1c:2b0d`, Corsair;
   `hidraw 5131:2007`, pantalla CyberPowerPC), fijada en el propio ayudante de root
   (`scripts/udev_uaccess_helper.py`) y repetida en el cliente (`lib/swayshell/udev_uaccess.py`; una
-  prueba comprueba que son idénticas). El ayudante la comprueba como root antes de leer sysfs o escribir
-  nada, también con `--remove`, y termina con el estado propio 9 si el dispositivo no está; el cliente
-  rechaza igual cualquier otro dispositivo (aunque lo declare el controlador, y aunque no esté conectado)
-  con el mensaje `udev.not_allowed` (es/en) y no ofrece instalarlo. Añadir un dispositivo exige cambiar
+  prueba comprueba que son idénticas). Para instalar, el ayudante la comprueba como root antes de leer sysfs
+  o escribir nada y termina con el estado propio 9 si el dispositivo no está; el cliente rechaza igual
+  cualquier otro dispositivo (aunque lo declare el controlador, y aunque no esté conectado) con el mensaje
+  `udev.not_allowed` (es/en) y no ofrece instalarlo. **Quitar la regla (`--remove`) no depende de la lista**:
+  funciona siempre para un id con formato válido, esté o no en ella (retirar un permiso nunca amplía el
+  acceso y solo borra el fichero `70-swayshell-…rules` que el propio ayudante nombra a partir de argumentos
+  validados), ni el ayudante ni el cliente la rechazan con `udev.not_allowed`, y el botón «Quitar» de la
+  ventana nunca falla por la lista. Añadir un dispositivo exige cambiar
   swayshell y volver a instalar el ayudante (`docs/MODULOS-EXTERNOS.md`). La regla `usb` es solo el dispositivo
   (`SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{…}`), nunca lo que cuelga de él; las de hidraw y tty
   toman los ids de `IMPORT{builtin}="usb_id"` (el dispositivo USB más cercano al nodo) y no de `ATTRS`, que
@@ -166,7 +170,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   no está conectado, 3 si es almacenamiento), la escribe de forma atómica en
   `/etc/udev/rules.d/70-swayshell-…rules`, restaura SELinux, recarga udev y lanza
   `udevadm trigger --action=change --parent-match=<sysfs>` sobre el dispositivo y sus hijos (hidraw, tty);
-  `--remove` la quita con el mismo `change` (solo para los dispositivos de la lista) y la ventana avisa de
+  `--remove` la quita con el mismo `change` (para cualquier id con formato válido) y la ventana avisa de
   que hay que desconectar el dispositivo: quitar la regla no retira el acceso ya concedido, que dura hasta
   que se desconecte.
   Acción Polkit `org.swayshell.udev-uaccess` con `auth_admin`. Se instala con

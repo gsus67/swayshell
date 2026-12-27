@@ -1316,29 +1316,37 @@ class ClosedListTests(unittest.TestCase):
                 self.assertEqual((directory / helper.rule_name(subsystem, vendor, product)).read_text(
                     encoding="ascii"), helper.rule_text(subsystem, vendor, product))
 
-    def test_the_helper_refuses_a_device_outside_the_list_before_reading_or_writing_anything(self):
+    def test_the_helper_refuses_to_install_a_device_outside_the_list_before_reading_or_writing_anything(self):
         self.usb.add(vendor="1a86", product="5722", classes=("03",))
-        for remove in (False, True):
-            for device in (("usb", "1a86", "5722"), ("hidraw", "1a86", "5722"), ("tty", "0403", "6001"),
-                           ("tty", "0416", "5302"), ("hidraw", "1b1c", "2b0e")):
-                with self.subTest(remove=remove, device=device):
-                    with patch.object(helper, "usb_devices", side_effect=AssertionError("sysfs read")), \
-                            self.assertRaises(helper.Refused) as raised:
-                        self.execute(remove, *device)
-                    self.assertEqual(raised.exception.status, helper.EXIT_NOT_ALLOWED)
-                    self.assertEqual(helper.EXIT_NOT_ALLOWED, 9)
-                    self.assertFalse(self.directory.exists())
-                    self.assertEqual(self.commands, [])
+        for device in (("usb", "1a86", "5722"), ("hidraw", "1a86", "5722"), ("tty", "0403", "6001"),
+                       ("tty", "0416", "5302"), ("hidraw", "1b1c", "2b0e")):
+            with self.subTest(device=device):
+                with patch.object(helper, "usb_devices", side_effect=AssertionError("sysfs read")), \
+                        self.assertRaises(helper.Refused) as raised:
+                    self.execute(False, *device)
+                self.assertEqual(raised.exception.status, helper.EXIT_NOT_ALLOWED)
+                self.assertEqual(helper.EXIT_NOT_ALLOWED, 9)
+                self.assertFalse(self.directory.exists())
+                self.assertEqual(self.commands, [])
 
-    def test_a_removal_of_a_rule_outside_the_list_leaves_the_file_alone(self):
+    def test_a_removal_of_a_rule_outside_the_list_is_served_and_deletes_only_that_file(self):
+        # Removing never widens access: it works for any well-formed id, on the list or not.
         self.directory.mkdir()
         foreign = self.directory / helper.rule_name("usb", "1a86", "5722")
         foreign.write_text("x\n", encoding="ascii")
-        with self.assertRaises(helper.Refused) as raised:
-            self.execute(True, "usb", "1a86", "5722")
-        self.assertEqual(raised.exception.status, 9)
-        self.assertTrue(foreign.exists())
-        self.assertEqual(self.commands, [])
+        neighbour = self.directory / helper.rule_name("usb", "1a86", "5723")
+        neighbour.write_text("y\n", encoding="ascii")
+        self.assertEqual(self.execute(True, "usb", "1a86", "5722"), 0)
+        self.assertFalse(foreign.exists())
+        self.assertTrue(neighbour.exists())
+        self.assertEqual(self.commands[0][0], [helper.UDEVADM, "control", "--reload"])
+
+    def test_a_removal_of_any_device_outside_the_list_succeeds_even_without_a_rule(self):
+        for device in (("usb", "1a86", "5722"), ("hidraw", "1a86", "5722"), ("tty", "0403", "6001"),
+                       ("tty", "0416", "5302"), ("hidraw", "1b1c", "2b0e")):
+            with self.subTest(device=device):
+                self.assertEqual(self.execute(True, *device), 0)
+        self.assertEqual(list(self.directory.iterdir()) if self.directory.exists() else [], [])
 
     def test_a_removal_of_a_device_of_the_list_is_served(self):
         self.directory.mkdir()
@@ -1387,9 +1395,16 @@ class ClosedListTests(unittest.TestCase):
         with patch.object(helper.os, "geteuid", return_value=0), patch.object(helper.os, "umask"), \
                 redirect_stderr(errors):
             self.assertEqual(helper.main(argv), 9)
-            self.assertEqual(helper.main(["--remove", "--subsystem", "hidraw", "--vendor", "1a86",
-                                          "--product", "5722"]), 9)
         self.assertIn("refused", errors.getvalue())
+
+    def test_the_command_line_serves_a_removal_outside_the_list(self):
+        # `execute` is stood in for: the real one would touch /etc/udev/rules.d.
+        with patch.object(helper.os, "geteuid", return_value=0), patch.object(helper.os, "umask"), \
+                patch.object(helper, "execute", return_value=0) as served:
+            self.assertEqual(helper.main(["--remove", "--subsystem", "hidraw", "--vendor", "1a86",
+                                          "--product", "5722"]), 0)
+        served.assert_called_once()
+        self.assertTrue(served.call_args.args[0]["remove"])
 
 
 class ClosedListClientTests(unittest.TestCase):
@@ -1405,7 +1420,7 @@ class ClosedListClientTests(unittest.TestCase):
         self.calls.append(args)
         return answer(0)
 
-    def test_a_device_outside_the_list_is_not_started_to_install_or_to_remove(self):
+    def test_a_device_outside_the_list_is_not_started_to_install(self):
         self.usb.add(vendor="1a86", product="5722", classes=("03",))
         sysfs = str(self.usb.sysfs)
         for subsystem, vendor, product in (("usb", "1a86", "5722"), ("tty", "0403", "6001"),
@@ -1414,11 +1429,29 @@ class ClosedListClientTests(unittest.TestCase):
             with self.subTest(device=(subsystem, vendor, product)):
                 self.assertEqual(udev_uaccess.prepare(False, subsystem, vendor, product, digest, sysfs=sysfs),
                                  "udev.not_allowed")
-                self.assertEqual(udev_uaccess.prepare(True, subsystem, vendor, product), "udev.not_allowed")
                 self.assertEqual(udev_uaccess.change(False, subsystem, vendor, product, digest,
                                                      runner=self.runner, sysfs=sysfs), "udev.not_allowed")
-                self.assertEqual(udev_uaccess.change(True, subsystem, vendor, product, runner=self.runner),
-                                 "udev.not_allowed")
+        self.assertEqual(self.calls, [])
+
+    def test_a_removal_is_started_for_any_well_formed_device_on_the_list_or_not(self):
+        # Removing never widens access: the Remove button must never fail because of the list.
+        for subsystem, vendor, product in (("usb", "1a86", "5722"), ("tty", "0403", "6001"),
+                                           ("tty", "0416", "5302"), ("hidraw", "1b1c", "2b0e"),
+                                           ("usb", "0416", "5302")):
+            with self.subTest(device=(subsystem, vendor, product)):
+                args = udev_uaccess.prepare(True, subsystem, vendor, product)
+                self.assertIsInstance(args, list)
+                self.assertEqual(args[-8:], [udev_uaccess.HELPER, "--remove", "--subsystem", subsystem,
+                                             "--vendor", vendor, "--product", product])
+                self.calls.clear()
+                self.assertEqual(udev_uaccess.change(True, subsystem, vendor, product, runner=self.runner), "")
+                self.assertEqual(len(self.calls), 1)
+
+    def test_a_removal_with_an_ill_formed_id_is_still_invalid(self):
+        for subsystem, vendor, product in (("serial", "1a86", "5722"), ("usb", "1A86", "5722"),
+                                           ("usb", "1a86", "572"), ("usb", "1a86", "5722; id")):
+            with self.subTest(device=(subsystem, vendor, product)):
+                self.assertEqual(udev_uaccess.prepare(True, subsystem, vendor, product), "udev.invalid")
         self.assertEqual(self.calls, [])
 
     def test_a_wireless_adapter_with_any_vendor_is_not_on_the_list(self):
