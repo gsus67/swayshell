@@ -1243,7 +1243,8 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.config_dir / "modules").is_dir())
         self.assertEqual(json.loads(self.state_path.read_bytes())["bar"]["height"], 34)
         installed = self.sway_config.read_bytes()
-        self.assertEqual(installed.count(b"systemctl --user restart swayshell.service"), 1)
+        # Which verb depends on whether the host has the file that starts sway-session.target.
+        self.assertEqual(len(re.findall(rb"systemctl --user (?:try-)?restart swayshell\.service", installed)), 1)
         self.assertEqual(self.sway_config.stat().st_mode & 0o777, 0o640)
         backup = self.sway_config.with_name("config.swayshell.bak")
         self.assertEqual(backup.read_bytes(), original)
@@ -2623,6 +2624,80 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), includes)
                 self.assertEqual(self.install("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+
+    RESTART_BAR = b"systemctl --user restart swayshell.service\n"
+    TRY_RESTART_BAR = b"systemctl --user try-restart swayshell.service\n"
+
+    def autostart(self, target_file, *args):
+        """Run sway-autostart.py as install.sh does, with the session file of the system present or not."""
+        code = ("import runpy, sys\n"
+                "module = runpy.run_path(sys.argv[1])\n"
+                "present = sys.argv[2] == 'yes'\n"
+                "module['main'].__globals__['session_target_exists'] = lambda: present\n"
+                "sys.argv[1:] = sys.argv[3:]\n"
+                "sys.exit(module['main']())\n")
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        return run_in_group(
+            [sys.executable, "-I", "-c", code, str(ROOT / "scripts/sway-autostart.py"),
+             "yes" if target_file else "no", str(self.sway_config), "--keybindings",
+             str(self.config_dir / "keybindings.conf"), *args],
+            timeout=60, env=self.env,
+        )
+
+    def test_bar_start_is_try_restart_only_when_the_session_target_is_started(self):
+        # Before sway-session.target is queued, a restart drags the polkit agent and the portal in
+        # without graphical-session.target and the portal fails (#522). Without the target nothing
+        # else starts the bar, so the restart stays.
+        wiring = b"include /etc/sway/config.d/"
+        cases = {
+            "file present, own include": (True, b"", True),
+            "file missing, own include": (False, b"", False),
+            "file missing, own exec of the target": (False, b"exec systemctl --user start sway-session.target\n", True),
+            "file present, own exec of the target": (True, b"exec systemctl --user start sway-session.target\n", True),
+            "file missing, only the environment file": (False, wiring + b"50-systemd-user.conf\n", False),
+            "file present, only the environment file": (True, wiring + b"50-systemd-user.conf\n", False),
+            "file present, the file of the session": (True, wiring + b"10-systemd-session.conf\n", True),
+            "file present, all the drop-ins": (True, wiring + b"*\n", True),
+            "file missing, all the drop-ins": (False, wiring + b"*\n", False),
+        }
+        for name, (present, line, expected) in cases.items():
+            with self.subTest(name):
+                original = b"set $mod Mod4\n" + line
+                self.write_sway_config(original)
+                result = self.autostart(present, "--keep-original-bar")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                managed = self.managed_block()
+                self.assertEqual(managed.count(self.TRY_RESTART_BAR), 1 if expected else 0)
+                self.assertEqual(managed.count(self.RESTART_BAR), 0 if expected else 1)
+                self.assertEqual(self.autostart(present, "--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_existing_installation_migrates_the_bar_start_and_uninstall_knows_both(self):
+        original = b"set $mod Mod4\n"
+        self.write_sway_config(original)
+        for first, second in ((False, True), (True, False)):
+            with self.subTest(first=first):
+                before = self.RESTART_BAR if not first else self.TRY_RESTART_BAR
+                after = self.TRY_RESTART_BAR if not first else self.RESTART_BAR
+                self.assertEqual(self.autostart(first).returncode, 0)
+                self.assertEqual(self.managed_block().count(before), 1)
+                # Running the installer again with the other wiring replaces the line, never adds one.
+                self.assertEqual(self.autostart(second).returncode, 0)
+                managed = self.managed_block()
+                self.assertEqual(managed.count(after), 1)
+                self.assertEqual(managed.count(before), 0)
+                self.assertEqual(managed.count(b"reset-failed swayshell.service"), 1)
+                refreshed = self.sway_config.read_bytes()
+                self.assertEqual(self.autostart(second).returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), refreshed)
+                self.assertEqual(self.autostart(second, "--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+        # Each variant is removed whatever the system looks like when uninstalling.
+        for installed in (False, True):
+            with self.subTest(uninstall_of=installed):
+                self.assertEqual(self.autostart(installed).returncode, 0)
+                self.assertEqual(self.autostart(not installed, "--uninstall").returncode, 0)
                 self.assertEqual(self.sway_config.read_bytes(), original)
 
     def test_replaces_system_includes_and_restores_personal_config(self):

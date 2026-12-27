@@ -14,11 +14,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   D-Bus y lo llamaba antes de que atendiera `Registry.Register`, y el registro mostraba
   `qt.qpa.services: Failed to register with host portal ... Connection already associated with an
   application ID`. Las unidades `swayshell.service` y `swayshell-polkit.service` declaran ahora
-  `Wants=` y `After=xdg-desktop-portal.service`, así que systemd arranca el portal antes que ellas
-  (sin scripts, sondeos ni variables de entorno). En una máquina virtual Fedora con el portal
-  parado, el aviso salía en 6 de 6 arranques y con la ordenación en 0 de 6. Al actualizar se
-  reemplazan las unidades instaladas que no editaste; la lista de versiones publicadas
-  (`units.SHIPPED`) incluye las nuevas. Prueba: `test_both_units_start_after_the_desktop_portal`.
+  `Wants=` y `After=xdg-desktop-portal.service`: con el portal instalado y `graphical-session.target`
+  activo, systemd arranca el portal antes que la barra y que el agente polkit (sin scripts, sondeos
+  ni variables de entorno); no aplica si el portal no está instalado o ese objetivo no está activo, y
+  si el portal se cuelga, la barra espera hasta el `TimeoutStartSec` del portal. Causa: la línea de
+  autoarranque del bloque gestionado ejecutaba `systemctl --user restart swayshell.service` antes de
+  que `sway-session.target` estuviera en la cola; ese `restart` arrastra por `Wants=` al agente
+  polkit y al portal sin `graphical-session.target` y el portal falla con «Dependency failed»,
+  sin que `After=` ordene nada. Ahora la línea usa `try-restart` cuando la configuración arranca el
+  objetivo (existe y se carga `10-systemd-session.conf`, o un `exec` propio lo arranca) y el objetivo
+  arranca las unidades en orden; si nada lo arranca (sin ese archivo, o en Arch con
+  `50-systemd-user.conf`, que solo importa el entorno) sigue siendo `restart`, o la barra no
+  arrancaría nunca. Con solo uno de los dos cambios el aviso seguía. En una máquina virtual Fedora
+  con el portal parado, el aviso salía en 6 de 6 arranques y con los dos cambios en 0 de 6. Las
+  instalaciones existentes migran al volver a ejecutar `scripts/install.sh` (que ya habilita las
+  unidades en `sway-session.target`); desinstalar y refrescar reconocen ambas variantes. Al actualizar
+  se reemplazan las unidades instaladas que no editaste; la lista de versiones publicadas
+  (`units.SHIPPED`) incluye las nuevas. Pruebas: `test_both_units_start_after_the_desktop_portal`,
+  `test_bar_start_is_try_restart_only_when_the_session_target_is_started` y
+  `test_existing_installation_migrates_the_bar_start_and_uninstall_knows_both`.
 - **La sesión de Sway arranca `sway-session.target` y los portales ya no fallan (#518).** La
   configuración que genera swayshell sustituye a `/etc/sway/config` y no cargaba
   `/etc/sway/config.d/10-systemd-session.conf` (paquete `sway-systemd` de Fedora), así que

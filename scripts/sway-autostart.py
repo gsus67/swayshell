@@ -119,12 +119,24 @@ TTY_LOGIN = (
     b'fi',
 )
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")
-AUTOSTART = (
-    b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
-    # An installed unit may not be loaded yet on the first login.
-    b" && (systemctl --user reset-failed swayshell.service || true)"
-    b" && systemctl --user restart swayshell.service"
-)
+
+
+def autostart_line(verb):
+    return (
+        b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
+        # An installed unit may not be loaded yet on the first login.
+        b" && (systemctl --user reset-failed swayshell.service || true)"
+        b" && systemctl --user " + verb + b" swayshell.service"
+    )
+
+
+# Before sway-session.target is queued, a `restart` pulls the polkit agent and the portal in through
+# Wants= without graphical-session.target, and the portal fails with "Dependency failed" (#522). With the
+# target queued, `try-restart` leaves the start of the units to it, in their order. Without that target
+# nothing else starts the bar, so `restart` stays. Both lines belong to the managed block, which is
+# replaced whole on every refresh and removed on uninstall: a block of either variant is recognised.
+AUTOSTART = autostart_line(b"restart")
+AUTOSTART_TARGET = autostart_line(b"try-restart")
 PORTAL_ENVIRONMENT = (
     b"exec dbus-update-activation-environment --systemd "
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
@@ -135,7 +147,9 @@ PORTAL_ENVIRONMENT = (
 # a matching file the include loads nothing. Only with --validate (install.sh, inside Sway and without
 # --dry-run or --no-reload) is the result checked with sway before it is written.
 SYSTEMD_SESSION_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf"
-SYSTEMD_SESSION_FILES = ("/etc/sway/config.d/10-systemd-session.conf", "/etc/sway/config.d/50-systemd-user.conf")
+# The one that starts the target; 50-systemd-user.conf only imports the environment.
+SESSION_TARGET_FILE = "/etc/sway/config.d/10-systemd-session.conf"
+SYSTEMD_SESSION_FILES = (SESSION_TARGET_FILE, "/etc/sway/config.d/50-systemd-user.conf")
 # Only a start or restart of the target counts; a `stop` (cleanup) does not bring the session up.
 SESSION_TARGET_EXEC = re.compile(
     r"(?m)^[ \t]*exec(?:_always)?[ \t].*\bsystemctl\b[^;&|\n]*\b(?:re)?start\b[^;&|\n]*\bsway-session\.target\b",
@@ -244,20 +258,23 @@ def sway_palette(config_dir):
     return palette
 
 
-def loads_systemd_session(content, source):
-    """Whether the configuration already loads the distribution's session wiring (no second copy)."""
+def session_target_exists():
+    return os.path.exists(SESSION_TARGET_FILE)
+
+
+def session_wiring(content, source, files=SYSTEMD_SESSION_FILES):
+    """Whether the configuration includes one of `files` and whether it starts the target by an exec."""
     def names_wiring(line):
         words = list(config_words(line))
         if not words or words[0].lower() != b"include":
             return False
         return any(
             pattern == os.fsdecode(SYSTEM_CONFIG)
-            or any(fnmatch.fnmatchcase(name, pattern) for name in SYSTEMD_SESSION_FILES)
+            or any(fnmatch.fnmatchcase(name, pattern) for name in files)
             for pattern in (os.fsdecode(word.strip(b"\"'")) for word in words[1:])
         )
 
-    if any(names_wiring(line) for _, _, line in logical_lines(content.splitlines(keepends=True))):
-        return True
+    named = any(names_wiring(line) for _, _, line in logical_lines(content.splitlines(keepends=True)))
     found = []
     try:
         # Includes of the user's own files, which may themselves include the system ones or reach
@@ -267,14 +284,32 @@ def loads_systemd_session(content, source):
             visit=lambda directive: found.append(names_wiring(os.fsencode(directive))),
         )["config"]
     except (OSError, ValueError, RuntimeError):
-        return any(found)
-    return any(found) or SESSION_TARGET_EXEC.search(expanded) is not None
+        return named or any(found), False
+    return named or any(found), SESSION_TARGET_EXEC.search(expanded) is not None
 
 
-def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, systemd_session=True):
+def loads_systemd_session(content, source):
+    """Whether the configuration already loads the distribution's session wiring (no second copy)."""
+    return any(session_wiring(content, source))
+
+
+def starts_session_target(content, source):
+    """Whether the resulting configuration starts sway-session.target: by the file that exists or by an exec.
+
+    The file is looked up when the block is written, never at login: the configuration says what is there.
+    """
+    named, executed = session_wiring(content, source, (SESSION_TARGET_FILE,))
+    if executed:
+        return True
+    # Without a wiring of the user the block adds its own include (*-systemd-*.conf), which loads the file too.
+    return session_target_exists() and (named or not loads_systemd_session(content, source))
+
+
+def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, systemd_session=True,
+               session_target=False):
     include = shlex.quote(str(keybindings))
     block = [PORTAL_ENVIRONMENT, *([SYSTEMD_SESSION_INCLUDE] if systemd_session else []),
-             AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP, *WINDOW_RULES]
+             AUTOSTART_TARGET if session_target else AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP, *WINDOW_RULES]
     block.extend(bindings)
     outputs = shlex.quote(str(keybindings.with_name(OUTPUTS_FILE)))
     block.extend((b"include " + os.fsencode(include), b"include " + os.fsencode(outputs), *colors, *wallpaper_lines))
@@ -767,7 +802,8 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
                              bindings=missing_default_bindings(converted, target, keybindings),
-                             systemd_session=not loads_systemd_session(converted, target))
+                             systemd_session=not loads_systemd_session(converted, target),
+                             session_target=starts_session_target(converted, target))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))
