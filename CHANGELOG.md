@@ -9,6 +9,27 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **swayshell ya no descarga iconos de sitios externos por su cuenta (#516).** El menú de inicio y
+  la ventana de paquetes podían pedir por red, al abrir sus páginas, el favicon de una aplicación web
+  (mensajería, Gaming, IA, herramientas, controladores) sin icono empaquetado válido, y los
+  accesos web del catálogo lo descargaban al instalarse.
+  Ahora solo muestran los iconos empaquetados en `shell/icons/web/`, los locales del sistema o de
+  Flatpak, o el glifo de reserva; ninguna entrada se queda sin icono, porque todas tienen el suyo
+  empaquetado. Se eliminan el subcomando `web-icons` de `maintenance.py`, los ejecutores QML
+  (`webIconsRunner`), la caché de favicons y su validación, las variantes oscura y clara, y la
+  división de las URL por grupos (queda la tabla plana `ALL_WEB_ICON_URLS`, cuyas URL solo
+  usa `scripts/bundle-icons.py`). Si ya tenías `~/.cache/swayshell/webicons`, swayshell no la
+  borra ni la vuelve a usar: puedes borrarla a mano. Los accesos web del catálogo (WhatsApp,
+  Corsair Hub, Xbox Cloud Gaming y GeForce NOW) copian ahora su icono empaquetado de
+  `shell/icons/web` al crear el lanzador y no hacen ninguna petición de red; el trato especial
+  de la página de Corsair (`page_only`) ya solo lo necesita `scripts/bundle-icons.py` y pasa a
+  esa herramienta, que ahora tampoco acepta un `/favicon.ico` declarado por esa página. Se
+  conservan la descarga del favicon que la persona pide al crear su propio lanzador web con la
+  URL que escribe (`launcher_icon`, desde `web_app_mutation`) y `scripts/bundle-icons.py`,
+  herramienta manual de desarrollo. Pruebas, por ejecución con un `curl` falso:
+  `test_menu_and_maintenance_never_request_icons_over_the_network` y
+  `test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl`.
+
 ## v0.1.122
 
 - **El CI también ejecuta `ruff check .` (#513).** El trabajo `ruff-s` de `security.yml` solo

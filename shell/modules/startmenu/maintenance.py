@@ -46,7 +46,7 @@ from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
-from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
+from webicons import IMAGE_EXTENSIONS, bundled_icon_file, bundled_icons, favicon
 
 SUDO = "/usr/bin/sudo"
 TIMEDATECTL = "/usr/bin/timedatectl"
@@ -249,6 +249,9 @@ EXE_HANDLER_ACTIONS = {"register-run-exe", "unregister-run-exe"}
 EXE_COMPONENTS = {"umu", "exe-desktop"}
 FLOATING_TOOLS = {*TOOL_FLATPAKS, *("remove-" + name for name in TOOL_FLATPAKS), *windows_vm.ACTIONS}
 GAMING_WEB_APPS = {"corsair-hub": CORSAIR_URL, **CLOUD_GAMES}
+# Catalog web launchers (WhatsApp, Corsair Hub, the cloud games): their icon is the packaged one of the
+# entry, copied next to the launcher; creating them never makes a network request.
+PACKAGED_LAUNCHER_ICONS = {url: entry_id for entry_id, url in {**GAMING_WEB_APPS, "whatsapp": MESSAGING[-1][1]}.items()}
 GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLATHUB_APPS.keys()
                     | GAMING_WEB_APPS.keys()) - {"proton-ge"}
 NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine"}
@@ -296,41 +299,29 @@ AI_URLS = {
     "opencode": "https://opencode.ai/",
     "pi": "https://pi.dev/",
 }
-ICON_GROUPS = {
-    "gaming": {
-        "steam": STEAM_URL,
-        "lutris": LUTRIS_URL,
-        "battlenet": BATTLENET_URL,
-        "corsair-hub": CORSAIR_URL,
-        **CLOUD_GAMES,
-        "heroic": HEROIC_URL,
-        "roblox": ROBLOX_URL,
-    },
-    "ai": AI_URLS,
-    "messaging": MESSAGING_URLS,
-    "install": {
-        "install-flatpak": FLATHUB_URL,
-        "add-flathub": FLATHUB_URL,
-        "remove-flatpak": FLATHUB_URL,
-        "install-aur": AUR_URL,
-    },
-    "development": {
-        "install-mise": MISE_URL,
-        "update-mise": MISE_URL,
-    },
-    "tools": {
-        "localsend": LOCALSEND_URL,
-        "bitwarden": BITWARDEN_URL,
-        "rustdesk": RUSTDESK_URL,
-    },
-    "compatibility": {
-        "run-exe": WINE_URL,
-    },
-    "drivers": {
-        "mesa": MESA_URL,
-    },
+# Entries with a packaged icon (shell/icons/web) and the page it was taken from; only scripts/bundle-icons.py reads the URLs.
+ALL_WEB_ICON_URLS = {
+    "steam": STEAM_URL,
+    "lutris": LUTRIS_URL,
+    "battlenet": BATTLENET_URL,
+    "corsair-hub": CORSAIR_URL,
+    **CLOUD_GAMES,
+    "heroic": HEROIC_URL,
+    "roblox": ROBLOX_URL,
+    **AI_URLS,
+    **MESSAGING_URLS,
+    "install-flatpak": FLATHUB_URL,
+    "add-flathub": FLATHUB_URL,
+    "remove-flatpak": FLATHUB_URL,
+    "install-aur": AUR_URL,
+    "install-mise": MISE_URL,
+    "update-mise": MISE_URL,
+    "localsend": LOCALSEND_URL,
+    "bitwarden": BITWARDEN_URL,
+    "rustdesk": RUSTDESK_URL,
+    "run-exe": WINE_URL,
+    "mesa": MESA_URL,
 }
-ALL_WEB_ICON_URLS = {entry_id: url for group in ICON_GROUPS.values() for entry_id, url in group.items()}
 CHATGPT_ARCHITECTURES = {"x86_64", "aarch64"}
 CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
 UMU_RPM_MAX_BYTES = 10 * 1024 * 1024
@@ -681,7 +672,7 @@ def capabilities(*, include_removals=False):
         "roblox": {"id": SOBER, "icon": flatpak_app_icon(flathub, SOBER) if flathub else ""},
         "messaging_icons": {name.lower(): flatpak_app_icon(flathub, app_id)
                             for name, app_id in MESSAGING if not valid_web_url(app_id)} if flathub else {},
-        "web_icons": cached_web_icons(),
+        "web_icons": packaged_web_icons(ALL_WEB_ICON_URLS),
     }
     if include_removals:
         data["removals"] = removal_inventory()
@@ -689,26 +680,9 @@ def capabilities(*, include_removals=False):
 
 
 def packaged_web_icons(entry_ids, bundle=None):
-    # A custom bundle directory adds to the repository bundle instead of hiding it.
+    # A custom bundle directory adds to the repository bundle instead of hiding it. Never touches the network.
     packaged = bundled_icons(entry_ids, bundle) if bundle is not None else {}
     return {**bundled_icons([key for key in entry_ids if key not in packaged]), **packaged}
-
-
-def cached_web_icons(directory=None, bundle=None):
-    # Icons packaged in the repository win and never need the cache or the network.
-    packaged = packaged_web_icons(ALL_WEB_ICON_URLS, bundle)
-    pending = {key: url for key, url in ALL_WEB_ICON_URLS.items() if key not in packaged}
-    return {**resolve_icons(pending, curl=CURL, valid_url=wellformed_web_url, directory=directory,
-                            fetch=False, page_only=(CORSAIR_URL,)), **packaged}
-
-
-def fetch_web_icons(group, directory=None, bundle=None):
-    if group not in ICON_GROUPS:
-        return {}
-    packaged = packaged_web_icons(ICON_GROUPS[group], bundle)
-    pending = {key: url for key, url in ICON_GROUPS[group].items() if key not in packaged}
-    return {**resolve_icons(pending, curl=CURL, valid_url=wellformed_web_url, directory=directory,
-                            page_only=(CORSAIR_URL,)), **packaged}
 
 
 def command(action, value, caps):
@@ -1992,6 +1966,17 @@ def web_app_command(installing, name_or_id, url="", *, required=False, chromium_
     return None
 
 
+def launcher_icon(url):
+    """(extension, data) of the icon stored next to a new web launcher, or ("", b"") for the generic one.
+
+    A catalog entry uses its packaged icon and never touches the network, even when that icon is missing.
+    Only the launcher a person creates with their own URL downloads its favicon.
+    """
+    if entry_id := PACKAGED_LAUNCHER_ICONS.get(url):
+        return bundled_icon_file(entry_id)
+    return favicon(CURL, url, valid_favicon_url) if available(CURL) else ("", b"")
+
+
 def web_app_mutation(arguments):
     directory = web_app_directory()
     try:
@@ -2002,8 +1987,7 @@ def web_app_mutation(arguments):
             # Computed before anything is written, so a failure cannot leave an icon or entry behind.
             window_class = web_app_window_class(url, browser)
             # Keep temporary-file creation and cleanup in the directory we checked.
-            extension, image = (favicon(CURL, url, valid_favicon_url, page_only=url == CORSAIR_URL)
-                                if available(CURL) else ("", b""))
+            extension, image = launcher_icon(url)
             app_id = web_app_id(url)
             with open_app_directory(directory, create=True) as fd, tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=f"/proc/self/fd/{fd}",
@@ -2040,7 +2024,7 @@ def web_app_mutation(arguments):
                     fcntl.flock(fd, fcntl.LOCK_EX)
                     if read_web_app(fd, app_id):
                         os.unlink(app_id, dir_fd=fd)
-                        for extension in CACHE_EXTENSIONS:
+                        for extension in IMAGE_EXTENSIONS:
                             (Path(f"/proc/self/fd/{fd}") / f".{app_id}{extension}").unlink(missing_ok=True)
                         return 0
     except CatalogError as error:
@@ -3351,9 +3335,6 @@ def dispatch(arguments):
         return 0 if context and context[0] == PACMAN else 1
     if arguments == ["probe"]:
         print(json.dumps(capabilities(include_removals=True)))
-        return 0
-    if len(arguments) == 2 and arguments[0] == "web-icons" and arguments[1] in ICON_GROUPS:
-        print(json.dumps(fetch_web_icons(arguments[1])))
         return 0
     if arguments == ["gaming"]:
         games = {name: bool(entry) for name, entry in gaming_catalog().items()}

@@ -5,7 +5,6 @@ import os
 import re
 import runpy
 import shutil
-import stat
 import struct
 import subprocess
 import sys
@@ -75,9 +74,9 @@ class WebIconsTests(unittest.TestCase):
             self.webicons = runpy.run_path(str(MODULE / "webicons.py"))
             self.maintenance = runpy.run_path(str(MODULE / "maintenance.py"))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        # These tests exercise discovery and cache: hide the icons packaged in the repository.
+        # These tests exercise launcher favicon discovery and packaged-icon reading: hide the repository icons.
         self.enterContext(patch.object(sys.modules["webicons"], "BUNDLED_DIR", self.root / "no-bundle"))
-        self.cache = self.root / "cache" / "swayshell" / "webicons"
+        self.packaged_dir = self.root / "packaged-icons"
         self.log = self.root / "curl.log"
         self.responses_file = self.root / "responses.json"
         self.fake_curl = self.root / "fake-curl"
@@ -112,6 +111,11 @@ class WebIconsTests(unittest.TestCase):
                 code, body = 0, value
             encoded[url] = {"code": code, "body": base64.b64encode(body).decode("ascii")}
         self.responses_file.write_text(json.dumps(encoded), encoding="utf-8")
+
+    def bundle_script(self):
+        # The script imports the start menu modules by name: forget them afterwards.
+        with patch.object(sys, "path", [str(MODULE), *sys.path]), patch.dict(sys.modules):
+            return runpy.run_path(str(ROOT / "scripts/bundle-icons.py"))
 
     def curl_calls(self):
         if not self.log.exists():
@@ -421,7 +425,7 @@ class WebIconsTests(unittest.TestCase):
             with self.subTest(extension=extension, tone=tone):
                 self.assertEqual(classify(extension, data), tone)
 
-    def test_hub_prefers_largest_eligible_manifest_icon_and_caches_both_variants(self):
+    def test_hub_prefers_largest_eligible_manifest_icon_over_the_page_links(self):
         page = self.maintenance["CORSAIR_URL"]
         base = page.removesuffix("index.html")
         small = rgba_png((220, 15, 30, 255), size=(192, 192))
@@ -445,30 +449,17 @@ class WebIconsTests(unittest.TestCase):
             base + "assets/images/favicon_32_white.png": white,
         }
         self.write_responses(urls)
-        fetch = self.maintenance["fetch_web_icons"]
-        with patch.dict(fetch.__globals__, {"CURL": str(self.fake_curl)}):
-            icon = fetch("gaming", self.cache)["corsair-hub"]
-        for item, expected, tone in (
-            (icon, large, "color"), (icon["variants"]["dark"], black, "dark"),
-            (icon["variants"]["light"], white, "light"),
-        ):
-            self.assertEqual(item["tone"], tone)
-            self.assertEqual(Path(item["source"].removeprefix("file://")).read_bytes(), expected)
-        calls = [command[-1] for command in self.curl_calls() if command[-1].startswith(base)
-                 or command[-1].startswith(("https://www.corsair.com/favicon", "https://foreign.example/"))]
-        self.assertCountEqual(calls, list(urls.keys())[:2] + [
-            base + "assets/images/pwa-512x512.png", base + "assets/images/favicon_32_black.png",
-            base + "assets/images/favicon_32_white.png",
+        favicon = self.webicons["favicon"]
+        self.assertEqual(favicon(str(self.fake_curl), page, self.bundle_script()["page_icons_only"]),
+                         (".png", large))
+        self.assertEqual([call[-1] for call in self.curl_calls()], [
+            page, base + "manifest.webmanifest", base + "assets/images/pwa-512x512.png",
         ])
-        self.assertEqual(self.maintenance["cached_web_icons"](self.cache)["corsair-hub"], icon)
 
-    def test_hub_falls_back_to_smaller_accepted_manifest_icon_instead_of_legacy_cache(self):
+    def test_hub_falls_back_to_smaller_accepted_manifest_icon(self):
         page = self.maintenance["CORSAIR_URL"]
         base = page.removesuffix("index.html")
         small = rgba_png((8, 16, 222, 255), size=(192, 192))
-        self.cache.mkdir(parents=True)
-        (self.cache / (self.webicons["cache_key"](page) + ".ico")).write_bytes(make_ico())
-        self.assertNotIn("corsair-hub", self.maintenance["cached_web_icons"](self.cache))
         self.write_responses({
             page: b'<link rel="manifest" href="./meta/app.webmanifest">',
             base + "meta/app.webmanifest": json.dumps({"icons": [
@@ -478,10 +469,9 @@ class WebIconsTests(unittest.TestCase):
             base + "assets/large.png": make_png(512, 512, extra_bytes=self.webicons["ICON_MAX_BYTES"]),
             base + "assets/small.png": small,
         })
-        resolve = self.webicons["resolve_icons"]
-        results = resolve({"corsair-hub": page}, curl=str(self.fake_curl), directory=self.cache, page_only=(page,))
-        self.assertEqual(results["corsair-hub"]["tone"], "color")
-        self.assertEqual(Path(results["corsair-hub"]["source"].removeprefix("file://")).read_bytes(), small)
+        favicon = self.webicons["favicon"]
+        self.assertEqual(favicon(str(self.fake_curl), page, self.bundle_script()["page_icons_only"]),
+                         (".png", small))
         self.assertEqual([call[-1] for call in self.curl_calls()], [
             page, base + "meta/app.webmanifest", base + "assets/large.png", base + "assets/small.png",
         ])
@@ -489,31 +479,31 @@ class WebIconsTests(unittest.TestCase):
     def test_hub_does_not_use_domain_favicon_when_the_page_has_no_icon(self):
         page = self.maintenance["CORSAIR_URL"]
         self.write_responses({page: b"<html></html>", "https://www.corsair.com/favicon.ico": make_ico()})
-        resolve = self.webicons["resolve_icons"]
-        self.assertEqual(resolve({"corsair-hub": page}, curl=str(self.fake_curl), directory=self.cache,
-                                 page_only=(page,)), {})
+        favicon = self.webicons["favicon"]
+        self.assertEqual(favicon(str(self.fake_curl), page, self.bundle_script()["page_icons_only"]),
+                         ("", b""))
         self.assertEqual([call[-1] for call in self.curl_calls()], [page])
 
     @unittest.skipUnless(shutil.which("node"), "node requerido")
-    def test_theme_selects_black_or_white_but_prioritizes_color(self):
+    def test_select_keeps_only_local_icons_and_returns_them_unchanged(self):
         source = (ROOT / "shell/ui/WebIcon.js").read_text(encoding="utf-8")
         script = source.removeprefix(".pragma library\n") + """
             const dark = {source: 'file:///black.png', tone: 'dark'};
-            const light = {source: 'file:///white.png', tone: 'light'};
-            const variants = {dark, light};
-            const mono = {...dark, variants};
-            const color = {source: 'file:///color.png', tone: 'color', variants};
-            console.log(JSON.stringify([select(mono, false), select(mono, true),
-                select(color, false), select(color, true), select(dark, false)]));
+            const color = {source: 'file:///color.png', tone: 'color'};
+            const remote = {source: 'https://example.invalid/icon.png', tone: 'color'};
+            console.log(JSON.stringify([select(dark), select(color), select(remote), select(null), select({})]));
         """
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
             [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
         )
-        self.assertEqual([icon["source"] for icon in json.loads(result.stdout)], [
-            "file:///white.png", "file:///black.png", "file:///color.png", "file:///color.png", "file:///black.png",
+        self.assertEqual(json.loads(result.stdout), [
+            {"source": "file:///black.png", "tone": "dark"},
+            {"source": "file:///color.png", "tone": "color"},
+            None, None, None,
         ])
+        self.assertNotIn("variants", source)
 
-    def test_fake_curl_fetches_same_origin_favicon_without_browser_headers_and_caches_in_user_dir(self):
+    def test_fake_curl_fetches_same_origin_favicon_without_browser_headers(self):
         png = make_png(32, 32)
         page = "https://example.org/portal"
         self.write_responses({
@@ -525,16 +515,8 @@ class WebIconsTests(unittest.TestCase):
             ),
             "https://example.org/assets/logo.png": png,
         })
-        cached_favicon = self.webicons["cached_favicon"]
         valid_url = self.maintenance["valid_web_url"]
-        uri = cached_favicon(page, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache)
-        self.assertTrue(uri.startswith("file:///"))
-        cached_path = Path(uri.removeprefix("file://"))
-        self.assertTrue(cached_path.is_file())
-        self.assertEqual(cached_path.parent, self.cache.resolve())
-        self.assertEqual(cached_path.read_bytes(), png)
-        self.assertEqual(stat.S_IMODE(cached_path.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(self.cache.stat().st_mode), 0o700)
+        self.assertEqual(self.webicons["favicon"](str(self.fake_curl), page, valid_url), (".png", png))
 
         calls = self.curl_calls()
         self.assertEqual(len(calls), 2)
@@ -547,14 +529,9 @@ class WebIconsTests(unittest.TestCase):
                 self.assertNotIn(forbidden, argv)
         self.assertEqual([argv[-1] for argv in calls], [page, "https://example.org/assets/logo.png"])
 
-        # Second call uses the user cache and never runs curl again.
-        second = cached_favicon(page, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache)
-        self.assertEqual(second, uri)
-        self.assertEqual(len(self.curl_calls()), 2)
-
     def test_size_limits_and_invalid_images_are_rejected_silently(self):
         valid_url = self.maintenance["valid_web_url"]
-        cached_favicon = self.webicons["cached_favicon"]
+        favicon = self.webicons["favicon"]
         too_big = make_png(32, 32, extra_bytes=256 * 1024 + 1)
         too_wide = make_png(1024, 1024)
         self.write_responses({
@@ -567,40 +544,19 @@ class WebIconsTests(unittest.TestCase):
         })
         for url in ("https://big.example/", "https://wide.example/", "https://html.example/"):
             with self.subTest(url=url):
-                self.assertEqual(
-                    cached_favicon(url, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache),
-                    "",
-                )
-        self.assertFalse(self.cache.exists() and any(self.cache.iterdir()))
+                self.assertEqual(favicon(str(self.fake_curl), url, valid_url), ("", b""))
 
-    def test_silent_failure_on_curl_error_missing_binary_or_symlink_cache(self):
+    def test_silent_failure_on_curl_error_or_missing_binary(self):
         valid_url = self.maintenance["valid_web_url"]
-        cached_favicon = self.webicons["cached_favicon"]
+        favicon = self.webicons["favicon"]
         self.write_responses({
             "https://down.example/": (22, b""),
             "https://down.example/favicon.ico": (22, b""),
             "https://ok.example/": b"",
             "https://ok.example/favicon.ico": make_ico(),
         })
-        self.assertEqual(
-            cached_favicon("https://down.example/", curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache),
-            "",
-        )
-        self.assertEqual(
-            cached_favicon("https://ok.example/", curl=str(self.root / "missing-curl"),
-                           valid_url=valid_url, directory=self.cache),
-            "",
-        )
-        # Refuse a symlinked cache directory silently.
-        target = self.root / "real-dir"
-        target.mkdir()
-        linked = self.root / "linked-cache"
-        linked.symlink_to(target, target_is_directory=True)
-        self.assertEqual(
-            cached_favicon("https://ok.example/", curl=str(self.fake_curl), valid_url=valid_url, directory=linked),
-            "",
-        )
-        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(favicon(str(self.fake_curl), "https://down.example/", valid_url), ("", b""))
+        self.assertEqual(favicon(str(self.root / "missing-curl"), "https://ok.example/", valid_url), ("", b""))
 
     def assert_svg(self, expected, cases):
         for name, body in cases.items():
@@ -613,16 +569,12 @@ class WebIconsTests(unittest.TestCase):
         self.write_responses({page: b'<link rel="icon" href="/a.ico">', page + "favicon.ico": ico})
         valid_url = self.maintenance["valid_web_url"]
         favicon = self.webicons["favicon"]
-        resolve_icons = self.webicons["resolve_icons"]
         with patch.object(self.webicons["IconLinks"], "feed", side_effect=AssertionError("boom")):
             self.assertEqual(favicon(str(self.fake_curl), page, valid_url), (".ico", ico))
         for error in (OSError, RuntimeError, ValueError):
-            with self.subTest(error=error.__name__):
-                with patch.dict(favicon.__globals__, {"_discover_icons": Mock(side_effect=error("boom"))}):
-                    self.assertEqual(favicon(str(self.fake_curl), page, valid_url), ("", b""))
-                with patch.dict(resolve_icons.__globals__, {"_resolve_favicon": Mock(side_effect=error("boom"))}):
-                    for items in ({"a": page}, {"a": page, "b": page + "b"}):
-                        self.assertEqual(resolve_icons(items, directory=self.cache), {})
+            with self.subTest(error=error.__name__), patch.dict(
+                    favicon.__globals__, {"_discover_icons": Mock(side_effect=error("boom"))}):
+                self.assertEqual(favicon(str(self.fake_curl), page, valid_url), ("", b""))
 
     def test_a_page_that_is_not_utf8_keeps_its_declared_icons(self):
         page = "https://icons.example/"
@@ -634,13 +586,13 @@ class WebIconsTests(unittest.TestCase):
         valid_url = self.maintenance["valid_web_url"]
         self.assertEqual(self.webicons["favicon"](str(self.fake_curl), page, valid_url), (".svg", icon))
 
-    def test_page_only_never_takes_the_icon_of_the_domain(self):
+    def test_bundle_script_page_icons_never_take_the_icon_of_the_domain(self):
         page = "https://icons.example/app/"
         ico = make_ico()
         self.write_responses({page: b"<title>No icon</title>", "https://icons.example/favicon.ico": ico})
         valid_url = self.maintenance["valid_web_url"]
         favicon = self.webicons["favicon"]
-        self.assertEqual(favicon(str(self.fake_curl), page, valid_url, page_only=True), ("", b""))
+        self.assertEqual(favicon(str(self.fake_curl), page, self.bundle_script()["page_icons_only"]), ("", b""))
         self.assertEqual([call[-1] for call in self.curl_calls()], [page])
         self.assertEqual(favicon(str(self.fake_curl), page, valid_url), (".ico", ico))
 
@@ -660,188 +612,68 @@ class WebIconsTests(unittest.TestCase):
         with patch.dict(favicon.__globals__, {"_discover_icons": Mock(side_effect=ValueError("boom"))}):
             self.assertEqual(favicon(str(self.fake_curl), page, valid_url), ("", b""))
 
-    def test_cached_icons_are_validated_again_when_read(self):
-        url = "https://icons.example/"
-        cache_key = self.webicons["cache_key"]
-        current = cache_key(f"v2:site:{url}")
-        bad = make_svg('<image href="/usr/share/a.png"/>')
-        self.cache.mkdir(parents=True)
+    def test_a_packaged_icon_must_match_its_extension(self):
+        self.packaged_dir.mkdir(parents=True)
+        (self.packaged_dir / "wrong.png").write_bytes(make_svg())
+        self.assertIsNone(self.webicons["bundled_icon"]("wrong", self.packaged_dir))
+        (self.packaged_dir / "wrong.svg").write_bytes(make_svg())
+        record = self.webicons["bundled_icon"]("wrong", self.packaged_dir)
+        self.assertEqual(record["source"], (self.packaged_dir / "wrong.svg").resolve().as_uri())
 
-        def lookup():
-            return self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
-
-        for name, data in (
-            (f"{current}-color.svg", bad),
-            (f"{cache_key(url)}.svg", bad),
-            (f"{current}-color.png", make_svg()),
-        ):
-            with self.subTest(refused=name):
-                path = self.cache / name
-                path.write_bytes(data)
-                self.assertEqual(lookup(), "")
-                path.unlink()
-        legacy = self.cache / f"{cache_key(url)}.svg"
-        legacy.write_bytes(make_svg())
-        self.assertEqual(lookup(), legacy.resolve().as_uri())
-        legacy.unlink()
-        valid = self.cache / f"{current}-color.svg"
-        valid.write_bytes(make_svg())
-        (self.cache / f"{current}-variant-dark.svg").write_bytes(bad)
-        record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
-        self.assertEqual((record["source"], record["variants"]), (valid.resolve().as_uri(), {}))
-        variants = {}
-        for shade in ("dark", "light"):
-            variant = self.cache / f"{current}-variant-{shade}.svg"
-            variant.write_bytes(make_svg())
-            variants[shade] = {"source": variant.resolve().as_uri(), "tone": shade}
-        record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
-        self.assertEqual(record["variants"], variants)
-
-    def test_a_cached_icon_keeps_the_tone_it_was_stored_with(self):
-        url = "https://icons.example/"
-        current = self.webicons["cache_key"](f"v2:site:{url}")
-        self.cache.mkdir(parents=True)
-        for tone in ("color", "dark", "light"):
-            with self.subTest(tone=tone):
-                path = self.cache / f"{current}-{tone}.svg"
-                path.write_bytes(make_svg())
-                record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
-                self.assertEqual((record["source"], record["tone"]), (path.resolve().as_uri(), tone))
-                path.unlink()
-
-    def test_an_icon_of_the_old_cache_gets_the_tone_of_its_pixels(self):
-        url = "https://icons.example/"
-        legacy = self.cache / f"{self.webicons['cache_key'](url)}.svg"
-        self.cache.mkdir(parents=True)
-        for paint, tone in (("#000", "dark"), ("#fff", "light"), ("blue", "color")):
-            with self.subTest(tone=tone):
-                legacy.write_bytes(make_svg(f'<path fill="{paint}" d="M0 0L1 1"/>'))
-                record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
-                self.assertEqual(record, {"source": legacy.resolve().as_uri(), "tone": tone, "variants": {}})
-
-    def test_a_cached_icon_is_read_up_to_the_size_limit(self):
-        url = "https://icons.example/"
-        current = self.webicons["cache_key"](f"v2:site:{url}")
-        path = self.cache / f"{current}-color.png"
-        self.cache.mkdir(parents=True)
-        limit = 256 * 1024
-        for size, expected in ((limit, path.resolve().as_uri()), (limit + 1, "")):
-            with self.subTest(size=size):
-                path.write_bytes(make_png().ljust(size, b"\0"))
-                found = self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
-                self.assertEqual(found, expected)
-
-    def test_a_cached_icon_that_cannot_be_opened_is_skipped(self):
-        url = "https://icons.example/"
-        cache_key = self.webicons["cache_key"]
-        self.cache.mkdir(parents=True)
-        unreadable = self.cache.resolve() / f"{cache_key(f'v2:site:{url}')}-color.svg"
-        legacy = self.cache.resolve() / f"{cache_key(url)}.svg"
+    def test_a_packaged_icon_that_cannot_be_opened_is_skipped(self):
+        self.packaged_dir.mkdir(parents=True)
+        unreadable = self.packaged_dir.resolve() / "locked.svg"
+        fallback = self.packaged_dir.resolve() / "locked.png"
         unreadable.write_bytes(make_svg())
-        legacy.write_bytes(make_svg())
+        fallback.write_bytes(make_png(64, 64))
         real_open = os.open
 
         def refuse(path, *args, **kwargs):
-            if Path(path) == unreadable:
+            if Path(path).name == unreadable.name:
                 raise PermissionError(13, "denied")
             return real_open(path, *args, **kwargs)
 
         with patch.object(os, "open", refuse):
-            found = self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
-        self.assertEqual(found, legacy.as_uri())
-
-    def test_a_cache_directory_of_another_user_or_open_to_all_is_not_used(self):
-        url = "https://icons.example/"
-        self.cache.mkdir(parents=True)
-        icon = self.cache / f"{self.webicons['cache_key'](url)}.svg"
-        icon.write_bytes(make_svg())
-
-        def lookup():
-            return self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
-
-        self.cache.chmod(0o700)
-        self.assertEqual(lookup(), icon.resolve().as_uri())
-        self.cache.chmod(0o702)
-        self.assertEqual(lookup(), "")
-        self.cache.chmod(0o700)
-        # Only the directory changes owner: the files in it stay ours.
-        real_fstat, directory = os.fstat, self.cache.stat().st_ino
-
-        def foreign(fd):
-            info = real_fstat(fd)
-            if info.st_ino != directory:
-                return info
-            fields = list(info)
-            fields[stat.ST_UID] += 1
-            return os.stat_result(fields)
-
-        with patch.object(os, "fstat", foreign):
-            self.assertEqual(lookup(), "")
-
-    def test_a_cached_icon_of_another_user_is_not_used(self):
-        url = "https://icons.example/"
-        self.cache.mkdir(parents=True)
-        icon = self.cache.resolve() / f"{self.webicons['cache_key'](url)}.svg"
-        icon.write_bytes(make_svg())
-        real_lstat = Path.lstat
-
-        def foreign(path):
-            info = real_lstat(path)
-            if path != icon:
-                return info
-            fields = list(info)
-            fields[stat.ST_UID] += 1
-            return os.stat_result(fields)
-
-        with patch.object(Path, "lstat", foreign):
-            self.assertEqual(self.webicons["cached_favicon"](url, directory=self.cache, fetch=False), "")
-        self.assertEqual(self.webicons["cached_favicon"](url, directory=self.cache, fetch=False), icon.as_uri())
-
-    def test_a_packaged_icon_must_match_its_extension(self):
-        self.cache.mkdir(parents=True)
-        (self.cache / "wrong.png").write_bytes(make_svg())
-        self.assertIsNone(self.webicons["bundled_icon"]("wrong", self.cache))
-        (self.cache / "wrong.svg").write_bytes(make_svg())
-        record = self.webicons["bundled_icon"]("wrong", self.cache)
-        self.assertEqual(record["source"], (self.cache / "wrong.svg").resolve().as_uri())
+            record = self.webicons["bundled_icon"]("locked", self.packaged_dir)
+        self.assertEqual(record["source"], fallback.as_uri())
 
     def test_reading_an_icon_leaves_no_descriptor_open(self):
-        self.cache.mkdir(parents=True)
-        (self.cache / "folder.svg").mkdir()
-        (self.cache / "file.svg").write_bytes(make_svg())
+        self.packaged_dir.mkdir(parents=True)
+        (self.packaged_dir / "folder.svg").mkdir()
+        (self.packaged_dir / "file.svg").write_bytes(make_svg())
         before = len(os.listdir("/proc/self/fd"))
-        self.assertIsNone(self.webicons["bundled_icon"]("folder", self.cache))
-        self.assertIsNotNone(self.webicons["bundled_icon"]("file", self.cache))
+        self.assertIsNone(self.webicons["bundled_icon"]("folder", self.packaged_dir))
+        self.assertIsNotNone(self.webicons["bundled_icon"]("file", self.packaged_dir))
         self.assertEqual(len(os.listdir("/proc/self/fd")), before)
 
     def test_a_fifo_is_never_read_as_an_icon(self):
-        self.cache.mkdir(parents=True)
-        os.mkfifo(self.cache / "pipe.svg")
-        holder = os.open(self.cache / "pipe.svg", os.O_RDWR)
+        self.packaged_dir.mkdir(parents=True)
+        os.mkfifo(self.packaged_dir / "pipe.svg")
+        holder = os.open(self.packaged_dir / "pipe.svg", os.O_RDWR)
         try:
             os.write(holder, make_svg())
-            self.assertIsNone(self.webicons["bundled_icon"]("pipe", self.cache))
+            self.assertIsNone(self.webicons["bundled_icon"]("pipe", self.packaged_dir))
         finally:
             os.close(holder)
 
     def test_a_fifo_without_a_writer_does_not_block(self):
-        self.cache.mkdir(parents=True)
-        os.mkfifo(self.cache / "pipe.svg")
+        self.packaged_dir.mkdir(parents=True)
+        os.mkfifo(self.packaged_dir / "pipe.svg")
         result = []
-        reader = threading.Thread(target=lambda: result.append(self.webicons["bundled_icon"]("pipe", self.cache)),
+        reader = threading.Thread(target=lambda: result.append(self.webicons["bundled_icon"]("pipe", self.packaged_dir)),
                                   daemon=True)
         reader.start()
         reader.join(5)
         blocked = reader.is_alive()
         if blocked:  # A writer lets the reader go, so that the test fails instead of hanging.
-            os.close(os.open(self.cache / "pipe.svg", os.O_WRONLY | os.O_NONBLOCK))
+            os.close(os.open(self.packaged_dir / "pipe.svg", os.O_WRONLY | os.O_NONBLOCK))
             reader.join(5)
         self.assertFalse(blocked)
         self.assertEqual(result, [None])
 
     def test_svg_favicons_accept_safe_svg_and_reject_active_or_external_content(self):
         valid_url = self.maintenance["valid_web_url"]
-        cached_favicon = self.webicons["cached_favicon"]
+        favicon = self.webicons["favicon"]
         plain_svg = make_svg()
         prolog_svg = (
             b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -885,17 +717,7 @@ class WebIconsTests(unittest.TestCase):
 
         for url, expected in (("https://plain.example/", plain_svg), ("https://prolog.example/", prolog_svg)):
             with self.subTest(valid_svg=url):
-                uri = cached_favicon(url, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache)
-                self.assertTrue(uri.startswith("file:///") and uri.endswith(".svg"), uri)
-                cached_path = Path(uri.removeprefix("file://"))
-                self.assertEqual(cached_path.read_bytes(), expected)
-                self.assertEqual(stat.S_IMODE(cached_path.stat().st_mode), 0o600)
-                before = len(self.curl_calls())
-                self.assertEqual(
-                    cached_favicon(url, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache),
-                    uri,
-                )
-                self.assertEqual(len(self.curl_calls()), before)
+                self.assertEqual(favicon(str(self.fake_curl), url, valid_url), (".svg", expected))
 
         for rejected in (
             "https://cross.example/", "https://script.example/", "https://foreign.example/",
@@ -904,15 +726,12 @@ class WebIconsTests(unittest.TestCase):
             "https://big-svg.example/",
         ):
             with self.subTest(rejected_svg=rejected):
-                self.assertEqual(
-                    cached_favicon(rejected, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache),
-                    "",
-                )
+                self.assertEqual(favicon(str(self.fake_curl), rejected, valid_url), ("", b""))
         self.assertNotIn("https://other.example/logo.svg", [argv[-1] for argv in self.curl_calls()])
 
     def test_direct_image_url_fetches_image_directly_without_html_lookup(self):
         valid_url = self.maintenance["valid_web_url"]
-        cached_favicon = self.webicons["cached_favicon"]
+        favicon = self.webicons["favicon"]
         png = make_png(128, 128)
         direct_png = "https://icons.example/games/icon/app.png"
         bad_svg = "https://icons.example/games/icon/bad.svg"
@@ -920,98 +739,160 @@ class WebIconsTests(unittest.TestCase):
             direct_png: png,
             bad_svg: make_svg("<script>alert(1)</script>"),
         })
-        uri = cached_favicon(direct_png, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache)
-        self.assertTrue(uri.startswith("file:///") and uri.endswith(".png"), uri)
-        self.assertEqual(Path(uri.removeprefix("file://")).read_bytes(), png)
+        self.assertEqual(favicon(str(self.fake_curl), direct_png, valid_url), (".png", png))
         self.assertEqual([argv[-1] for argv in self.curl_calls()], [direct_png])
 
-        # Second lookup returns the cached file without running curl again.
-        self.assertEqual(
-            cached_favicon(direct_png, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache),
-            uri,
-        )
-        self.assertEqual(len(self.curl_calls()), 1)
-
         # Direct URLs still apply HTTPS validation and image safety checks.
-        self.assertEqual(
-            cached_favicon("http://icons.example/games/icon/app.png", curl=str(self.fake_curl),
-                           valid_url=valid_url, directory=self.cache),
-            "",
-        )
-        self.assertEqual(
-            cached_favicon(bad_svg, curl=str(self.fake_curl), valid_url=valid_url, directory=self.cache),
-            "",
-        )
+        self.assertEqual(favicon(str(self.fake_curl), "http://icons.example/games/icon/app.png", valid_url),
+                         ("", b""))
+        self.assertEqual(favicon(str(self.fake_curl), bad_svg, valid_url), ("", b""))
 
-    def test_maintenance_web_icons_cli_fetches_allowlisted_groups_and_probe_never_hits_network(self):
-        ico = make_ico()
-        png = make_png(128, 128)
-        responses = {}
-        for group_name in self.maintenance["ICON_GROUPS"]:
-            for url in self.maintenance["ICON_GROUPS"][group_name].values():
-                if url.lower().endswith(self.webicons["CACHE_EXTENSIONS"]):
-                    responses[url] = png
-                else:
-                    responses[url] = b""
-                    origin_base = re.match(r"https://[^/]+", url)[0]
-                    responses[origin_base + "/favicon.ico"] = ico
-        hub = self.maintenance["CORSAIR_URL"]
-        responses[hub] = b'<link rel="icon" href="./icon.png">'
-        responses[hub.removesuffix("index.html") + "icon.png"] = png
-        self.write_responses(responses)
-
+    def test_menu_and_maintenance_never_request_icons_over_the_network(self):
+        # Only packaged icons: no subcommand, cache or QML runner fetches icons by itself.
+        for name in ("cached_favicon", "resolve_icons", "cache_directory", "cache_key"):
+            self.assertNotIn(name, self.webicons)
+        for name in ("fetch_web_icons", "cached_web_icons", "ICON_GROUPS"):
+            self.assertNotIn(name, self.maintenance)
+        urls = self.maintenance["ALL_WEB_ICON_URLS"]
+        self.write_responses({})
         main = self.maintenance["main"]
-        funcs = main.__globals__
         with (
-            patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "xdg-cache")}),
-            patch.dict(funcs, {"CURL": str(self.fake_curl)}),
-            patch("sys.stdout", new_callable=io.StringIO) as out,
+            patch.object(sys.modules["webicons"], "BUNDLED_DIR", ROOT / "shell/icons/web"),
+            patch.dict(main.__globals__, {"CURL": str(self.fake_curl)}),
+            patch("sys.stdout", new_callable=io.StringIO),
         ):
-            self.assertEqual(main(["web-icons", "unknown-group"]), 2)
-            self.assertEqual(main(["web-icons", "gaming"]), 0)
-            gaming = json.loads(out.getvalue())
-            for key in ("xbox-cloud-gaming", "geforce-now", "corsair-hub", "heroic", "battlenet", "steam", "lutris", "roblox"):
-                self.assertTrue(gaming.get(key, {}).get("source", "").startswith("file:///"), key)
-            first_count = len(self.curl_calls())
-            self.assertGreater(first_count, 0)
+            icons = self.maintenance["packaged_web_icons"](urls)
+            for arguments in (["web-icons", "gaming"], ["web-icons", "ai"], ["web-icons"]):
+                self.assertEqual(main(arguments), 2, arguments)
+        self.assertEqual(self.curl_calls(), [])
+        # Every entry that the menu offers has its packaged icon: none is left with the generic glyph.
+        self.assertEqual(set(icons), set(urls))
+        for key, record in icons.items():
+            self.assertTrue(record["source"].startswith("file:///"), key)
 
-            # Second fetch for gaming is fully served from cache without calling curl.
-            out.seek(0)
-            out.truncate()
-            self.assertEqual(main(["web-icons", "gaming"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), gaming)
-            self.assertEqual(len(self.curl_calls()), first_count)
+        # The capabilities probe that the menu runs: no curl, even when every program it asks for fails.
+        asked = []
 
-            # Other icon groups resolve their configured entries.
-            for group_name, expected in (
-                ("ai", ("antigravity", "claude", "grok", "codex", "hermes", "chatgpt", "opencode", "pi")),
-                ("messaging", ("telegram", "signal", "element", "whatsapp")),
-                ("drivers", ("mesa",)),
-            ):
-                out.seek(0)
-                out.truncate()
-                self.assertEqual(main(["web-icons", group_name]), 0)
-                fetched = json.loads(out.getvalue())
-                for key in expected:
-                    self.assertTrue(fetched.get(key, {}).get("source", "").startswith("file:///"), (group_name, key))
+        def failing_run(args, *_args, **_kwargs):
+            asked.append(list(args))
+            raise OSError("no program may run here")
 
-            # Cache-only lookup returns cached icons without calling curl.
-            before_cache_only = len(self.curl_calls())
-            cached_all = self.maintenance["cached_web_icons"]()
-            self.assertEqual(len(self.curl_calls()), before_cache_only)
-            for key in ("xbox-cloud-gaming", "heroic", "battlenet", "antigravity", "claude", "chatgpt", "pi",
-                        "telegram", "whatsapp", "mesa"):
-                self.assertTrue(cached_all.get(key, {}).get("source", "").startswith("file:///"), key)
-            self.assertEqual(main(["web-icons", "dns"]), 2)
-            self.assertEqual(len(self.curl_calls()), before_cache_only)
-            self.assertTrue({"public_1", "public_8"}.isdisjoint(cached_all))
+        with (
+            patch.dict(main.__globals__, {"CURL": str(self.fake_curl)}),
+            # The probe imports its sibling modules lazily, as the script does from its own directory.
+            patch.object(sys, "path", [str(MODULE), *sys.path]),
+            patch.dict(sys.modules),
+            patch("subprocess.run", side_effect=failing_run),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            self.assertEqual(main(["probe"]), 0)
+        self.assertIsInstance(json.loads(output.getvalue()), dict)
+        self.assertTrue(asked)
+        # Any curl: the real one (webicons has its own default path) and the fake one of maintenance.
+        programs = [Path(argv[0]).name for argv in asked]
+        self.assertNotIn("curl", programs)
+        self.assertNotIn(self.fake_curl.name, programs)
+        # Nor the fake one run by any other way than subprocess.run (Popen, os.system).
+        self.assertEqual(self.curl_calls(), [])
+        # The menu and the package window have no runner that asks for icons.
+        for relative in ("shell/modules/startmenu/Panel.qml", "shell/core/PackageWindow.qml"):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            for forbidden in ("web-icons", "webIconsRunner", "requestIconGroup", "fetchedIconGroups", "curl"):
+                self.assertNotIn(forbidden, source, (relative, forbidden))
 
-        # Verify no icon files were written inside the repository.
-        self.assertFalse((MODULE / "webicons").exists())
+    def test_bundled_icon_file_returns_the_bytes_the_shell_would_load(self):
+        self.packaged_dir.mkdir(parents=True)
+        svg = make_svg()
+        (self.packaged_dir / "mark.svg").write_bytes(svg)
+        (self.packaged_dir / "tiny.png").write_bytes(make_png(32, 32))
+        icon_file = self.webicons["bundled_icon_file"]
+        self.assertEqual(icon_file("mark", self.packaged_dir), (".svg", svg))
+        for entry_id in ("tiny", "missing", "../mark", "", None):
+            with self.subTest(entry_id=entry_id):
+                self.assertEqual(icon_file(entry_id, self.packaged_dir), ("", b""))
 
-    def test_url_constants_are_valid_https_and_cover_icon_groups(self):
+    def test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl(self):
+        maintenance = self.maintenance
+        entries = {
+            "whatsapp": "https://web.whatsapp.com",
+            "corsair-hub": maintenance["CORSAIR_URL"],
+            "xbox-cloud-gaming": maintenance["CLOUD_GAMES"]["xbox-cloud-gaming"],
+            "geforce-now": maintenance["CLOUD_GAMES"]["geforce-now"],
+        }
+        self.assertEqual(maintenance["PACKAGED_LAUNCHER_ICONS"], {url: entry for entry, url in entries.items()})
+        chromium = "/usr/bin/chromium"
+        mutation = maintenance["web_app_mutation"]
+        self.write_responses({})
+        for bundle, packaged in ((ROOT / "shell/icons/web", True), (self.root / "no-bundle", False)):
+            for entry_id, url in entries.items():
+                with self.subTest(entry=entry_id, packaged=packaged), tempfile.TemporaryDirectory() as temporary:
+                    directory = Path(temporary) / "applications"
+                    environment = {"XDG_DATA_HOME": temporary, "XDG_DATA_DIRS": temporary + "/none"}
+                    with (
+                        patch.dict(os.environ, environment),
+                        patch.object(sys.modules["webicons"], "BUNDLED_DIR", bundle),
+                        patch.dict(mutation.__globals__, {
+                            "web_app_directory": lambda directory=directory: directory,
+                            "available": lambda path: path in {chromium, str(self.fake_curl)},
+                            "CURL": str(self.fake_curl),
+                            "web_app_exists": lambda _url: False,
+                            "web_app_window_taken": lambda _url, _browser: False,
+                        }),
+                        patch("subprocess.run", side_effect=AssertionError("a catalog entry ran a program")),
+                    ):
+                        arguments = maintenance["web_app_command"](True, entry_id, url, required=True)
+                        self.assertEqual(arguments[3:6], ["web-app", "create", "--"])
+                        self.assertEqual(mutation(arguments[4:]), 0)
+                        app_id = maintenance["web_app_id"](url)
+                        entry = (directory / app_id).read_text(encoding="utf-8")
+                        icons = [path for path in directory.iterdir() if path.name != app_id]
+                        if packaged:
+                            extension, data = self.webicons["bundled_icon_file"](entry_id, bundle)
+                            self.assertTrue(extension)
+                            self.assertEqual(icons, [directory / f".{app_id}{extension}"])
+                            self.assertEqual(icons[0].read_bytes(), data)
+                            self.assertIn(f"Icon={icons[0]}\n", entry)
+                        else:
+                            self.assertEqual(icons, [])
+                            self.assertIn("Icon=web-browser\n", entry)
+                        self.assertEqual(self.curl_calls(), [])
+                        self.assertEqual(mutation(["remove", "--", app_id]), 0)
+                        self.assertEqual(os.listdir(directory), [])
+
+    def test_only_a_web_app_with_the_url_of_the_person_downloads_its_favicon(self):
+        mutation = self.maintenance["web_app_mutation"]
+        self.write_responses({})
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(mutation.__globals__, {
+            "web_app_directory": lambda: Path(temporary) / "applications",
+            "available": lambda path: path in {"/usr/bin/chromium", str(self.fake_curl)},
+            "CURL": str(self.fake_curl),
+            "valid_favicon_url": lambda _url: True,
+        }), patch.dict(os.environ, {"XDG_DATA_HOME": temporary, "XDG_DATA_DIRS": temporary + "/none"}):
+            self.assertEqual(mutation(["create", "--", "Mine", "https://mine.example/", "/usr/bin/chromium"]), 0)
+        # The page first, then the icon of the domain, which the empty answers did not give.
+        self.assertEqual([call[-1] for call in self.curl_calls()],
+                         ["https://mine.example/", "https://mine.example/favicon.ico"])
+
+    def test_bundle_script_takes_the_page_icons_only_for_the_corsair_hub(self):
+        script = self.bundle_script()
+        validators = {}
+
+        def record(_curl, source, valid_url):
+            validators[source] = valid_url
+            return "", b""
+
+        corsair = script["maintenance"].CORSAIR_URL
+        with patch.object(script["webicons"], "favicon", record):
+            self.assertEqual(script["best_remote"]("corsair-hub", corsair), ("", b""))
+            self.assertEqual(script["best_remote"]("steam", "https://store.steampowered.com/"), ("", b""))
+        self.assertIs(validators[corsair], script["page_icons_only"])
+        self.assertIs(validators["https://store.steampowered.com/"], script["maintenance"].valid_web_url)
+        self.assertTrue(script["page_icons_only"](corsair))
+        self.assertFalse(script["page_icons_only"]("https://www.corsair.com/favicon.ico"))
+
+    def test_url_constants_are_valid_https_and_cover_every_packaged_entry(self):
         valid_url = self.maintenance["valid_web_url"]
-        self.assertEqual(self.webicons["CACHE_EXTENSIONS"], (".png", ".ico", ".svg"))
+        self.assertEqual(self.webicons["IMAGE_EXTENSIONS"], (".png", ".ico", ".svg"))
         for name in ("CORSAIR_URL", "HEROIC_URL", "BATTLENET_URL", "STEAM_URL", "LUTRIS_URL",
                      "ROBLOX_URL", "WINE_URL", "FLATHUB_URL", "AUR_URL", "MISE_URL", "MESA_URL",
                      "LOCALSEND_URL"):
@@ -1019,17 +900,16 @@ class WebIconsTests(unittest.TestCase):
         self.assertEqual(self.maintenance["HEROIC_URL"], "https://heroicgameslauncher.com/")
         self.assertEqual(self.maintenance["BATTLENET_URL"], "https://lutris.net/games/icon/battlenet.png")
         self.assertEqual(self.maintenance["MESA_URL"], "https://www.mesa3d.org/")
-        self.assertEqual(self.maintenance["ICON_GROUPS"]["drivers"], {"mesa": "https://www.mesa3d.org/"})
+        self.assertEqual(self.maintenance["ALL_WEB_ICON_URLS"]["mesa"], "https://www.mesa3d.org/")
         self.assertEqual(set(self.maintenance["AI_URLS"]), set(self.maintenance["AI_TOOLS"]))
         self.assertEqual(set(self.maintenance["MESSAGING_URLS"]), {"telegram", "signal", "element", "whatsapp"})
-        self.assertNotIn("dns", self.maintenance["ICON_GROUPS"])
-        for group, urls in self.maintenance["ICON_GROUPS"].items():
-            for key, url in urls.items():
-                self.assertTrue(valid_url(url), (group, key, url))
+        self.assertNotIn("dns", self.maintenance["ALL_WEB_ICON_URLS"])
+        for key, url in self.maintenance["ALL_WEB_ICON_URLS"].items():
+            self.assertTrue(valid_url(url), (key, url))
 
     def test_messaging_gaming_ai_and_install_never_fall_back_to_generic_when_icon_exists(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
-        # Messaging entries must keep dedicated fallback glyphs and resolve installed/Flatpak/favicon icons.
+        # Messaging entries keep dedicated fallback glyphs and resolve installed, Flatpak or packaged icons.
         for name in ("telegram", "signal", "element"):
             self.assertRegex(panel, rf'messagingApp\("{name}",')
         self.assertIn('appItem("whatsapp", "startmenu.messaging_whatsapp"', panel)
@@ -1040,16 +920,9 @@ class WebIconsTests(unittest.TestCase):
         for key in ("install-flatpak", "add-flathub", "install-aur", "install-mise",
                     "mesa", "localsend", "bitwarden", "rustdesk"):
             self.assertIn(f'webIcon("{key}")', panel)
-        # Lazy first-open icon fetch must cover every app/service submenu.
-        # Only the keys of iconPageGroups count: a page name elsewhere in the panel fetches nothing.
-        groups = re.search(r"iconPageGroups: \(\{(.*?)\}\)", panel, re.DOTALL)[1]
-        pages = {quoted or bare for quoted, bare in re.findall(r'(?:"([\w-]+)"|(\w+)):', groups)}
-        for page in ("install-gaming", "ai", "remove-ai", "install-messaging", "remove-messaging",
-                     "install", "development", "tools", "remove-tools", "compatibility", "drivers"):
-            self.assertIn(page, pages)
 
     @unittest.skipUnless(shutil.which("node"), "node requerido")
-    def test_app_icon_priority_keeps_installed_desktop_icon_over_cached_favicon_and_generic(self):
+    def test_app_icon_priority_keeps_installed_desktop_icon_over_packaged_icon_and_generic(self):
         source = (ROOT / "shell/core/ApplicationService.qml").read_text(encoding="utf-8")
         app_fn = re.search(r"function appIcon\(.*?\n    \}", source, re.DOTALL)[0]
         cleaned = re.sub(r": (?:string|var|bool|real)", "", app_fn)

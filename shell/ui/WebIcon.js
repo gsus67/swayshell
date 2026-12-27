@@ -4,12 +4,7 @@ function local(icon) {
     return typeof icon?.source === "string" && icon.source.startsWith("file:///");
 }
 
-function select(icon, lightTheme) {
-    if (!local(icon))
-        return null;
-    if (icon.tone !== "dark" && icon.tone !== "light")
-        return icon;
-    const tone = lightTheme ? "dark" : "light";
-    const variant = icon.variants?.[tone];
-    return variant?.tone === tone && local(variant) ? variant : icon;
+// One image per icon: the monochrome ones are inked with the text colour of the theme (IconImage).
+function select(icon) {
+    return local(icon) ? icon : null;
 }

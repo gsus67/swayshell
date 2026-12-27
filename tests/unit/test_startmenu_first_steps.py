@@ -315,10 +315,8 @@ print(json.dumps({"foot": True, "terminal": True, "windows_vm": found, "removals
 
 STUB_PANEL_HELPER = r'''
 import json
-import sys
 
-print(json.dumps({} if sys.argv[1:2] == ["web-icons"] else {"foot": True, "terminal": True, "thunar": True,
-                                                            "removals": {}}))
+print(json.dumps({"foot": True, "terminal": True, "thunar": True, "removals": {}}))
 '''
 
 

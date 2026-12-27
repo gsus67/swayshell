@@ -1,6 +1,5 @@
-"""Fetch and cache bounded, same-origin favicons over HTTPS using system curl."""
+"""Packaged icons, and the bounded same-origin favicon a person asks for when creating a web launcher."""
 
-import hashlib
 import json
 import math
 import os
@@ -8,8 +7,6 @@ import re
 import stat
 import struct
 import subprocess
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from itertools import chain
 from pathlib import Path
@@ -21,12 +18,12 @@ from icon_colors import MAX_EDGE, PNG_SIGNATURE, classify_icon, whole_ico, whole
 CURL = "/usr/bin/curl"
 HTML_MAX_BYTES = 512 * 1024
 ICON_MAX_BYTES = 256 * 1024
-CACHE_EXTENSIONS = (".png", ".ico", ".svg")
+# Image formats of a launcher icon: the file stored next to its entry and the path of a direct icon URL.
+IMAGE_EXTENSIONS = (".png", ".ico", ".svg")
 BUNDLED_DIR = Path(__file__).resolve().parents[2] / "icons" / "web"
 BUNDLED_EXTENSIONS = (".svg", ".png")
 BUNDLED_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MIN_RASTER_EDGE = 64
-ICON_TONES = ("color", "dark", "light")
 # SVG allowlist: whatever is not listed here is refused. Nothing in it can repeat or filter other
 # content, so the drawing cost stays within the limits below.
 SVG_GRADIENTS = frozenset(("linearGradient", "radialGradient"))
@@ -136,7 +133,7 @@ class IconLinks(HTMLParser):
             return
         rel = (fields.get("rel") or "").lower().split()
         if "icon" in rel or any(token in APPLE_ICON_RELS for token in rel):
-            self.icons.append((href, fields.get("media") or "", _declared_edge(fields.get("sizes"))))
+            self.icons.append((href, _declared_edge(fields.get("sizes"))))
         if "manifest" in rel and not self.manifest:
             self.manifest = href
 
@@ -392,7 +389,7 @@ def _detect_icon(data):
 
 
 def _direct_icon_url(parsed):
-    return parsed.path.lower().endswith(CACHE_EXTENSIONS)
+    return parsed.path.lower().endswith(IMAGE_EXTENSIONS)
 
 
 def _origin(parts):
@@ -446,32 +443,25 @@ def _get_image(curl, target):
     return None
 
 
-def _page_links(curl, page, valid_url, links, primary):
-    variants = {}
+def _page_links(curl, page, valid_url, links):
     seen = set()
-    for href, media, _ in links:
+    for href, _ in links:
         target = _same_origin_url(page, href, valid_url)
         if not target or target in seen:
             continue
-        named_variant = ("prefers-color-scheme" in media.lower()
-                         or re.search(r"(?:^|[_.-])(?:black|white)(?=[_.-]|$)", Path(urlsplit(target).path).name, re.IGNORECASE))
-        if primary and not named_variant:
-            continue
         seen.add(target)
         if image := _get_image(curl, target):
-            primary = primary or image
-            if named_variant and image[2] in ("dark", "light"):
-                variants.setdefault(image[2], image)
-    return primary, variants
+            return image
+    return None
 
 
-def _discover_icons(curl, url, valid_url, *, page_only=False):
+def _discover_icons(curl, url, valid_url):
     if not url.startswith("https://") or not valid_url(url):
-        return None, {}
+        return None
     parsed = urlsplit(url)
     page = urlunsplit(("https", parsed.netloc, parsed.path or "/", "", ""))
     if _direct_icon_url(parsed):
-        return (_get_image(curl, page) if valid_url(page) else None), {}
+        return _get_image(curl, page) if valid_url(page) else None
     links = IconLinks()
     try:
         links.feed(download(curl, page, HTML_MAX_BYTES).decode("utf-8", errors="replace"))
@@ -486,17 +476,18 @@ def _discover_icons(curl, url, valid_url, *, page_only=False):
                 if image[2] == "color":
                     manifest_icon = image
                     break
-    primary, variants = _page_links(curl, page, valid_url, sorted(links.icons, key=lambda link: -link[2])[:PAGE_ICON_LIMIT], manifest_icon)
-    if primary is None and not page_only:
+    primary = manifest_icon or _page_links(curl, page, valid_url,
+                                           sorted(links.icons, key=lambda link: -link[1])[:PAGE_ICON_LIMIT])
+    if primary is None:
         target = _same_origin_url(page, "/favicon.ico", valid_url)
         if target:
             primary = _get_image(curl, target)
-    return primary, variants
+    return primary
 
 
-def favicon(curl, url, valid_url, *, page_only=False):
+def favicon(curl, url, valid_url):
     try:
-        image, _ = _discover_icons(curl, url, valid_url, page_only=page_only)
+        image = _discover_icons(curl, url, valid_url)
     except (OSError, ValueError, RuntimeError):
         return "", b""
     return image[:2] if image else ("", b"")
@@ -536,164 +527,30 @@ def read_icon(path, extension):
     return data if valid_icon(extension, data) else b""
 
 
-def bundled_icon(entry_id, directory=None):
-    """Return the repository-packaged icon for an entry id, or None. Never touches the network."""
+def bundled_icon_file(entry_id, directory=None):
+    """Return (extension, data) of the repository-packaged icon of an entry id, else ("", b""). No network."""
     base = BUNDLED_DIR if directory is None else Path(directory)
     if not isinstance(entry_id, str) or not BUNDLED_ID.fullmatch(entry_id):
-        return None
+        return "", b""
     for extension in BUNDLED_EXTENSIONS:
-        candidate = base / f"{entry_id}{extension}"
-        accepted = read_icon(candidate, extension)
+        accepted = read_icon(base / f"{entry_id}{extension}", extension)
         if not accepted:
             continue
         size = raster_size(accepted)
         if size and min(size) < MIN_RASTER_EDGE:
             continue
-        return {"source": candidate.resolve().as_uri(), "tone": classify_icon(extension, accepted), "variants": {}}
-    return None
+        return extension, accepted
+    return "", b""
+
+
+def bundled_icon(entry_id, directory=None):
+    """Return the repository-packaged icon for an entry id, or None. Never touches the network."""
+    extension, data = bundled_icon_file(entry_id, directory)
+    if not extension:
+        return None
+    base = BUNDLED_DIR if directory is None else Path(directory)
+    return {"source": (base / f"{entry_id}{extension}").resolve().as_uri(), "tone": classify_icon(extension, data)}
 
 
 def bundled_icons(entry_ids, directory=None):
     return {entry_id: record for entry_id in entry_ids if (record := bundled_icon(entry_id, directory))}
-
-
-def cache_directory():
-    xdg = Path(os.environ.get("XDG_CACHE_HOME", ""))
-    base = xdg if xdg.is_absolute() else Path.home() / ".cache"
-    return base / "swayshell" / "webicons"
-
-
-def cache_key(url):
-    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:32]
-
-
-def _safe_cache_dir(directory, *, create=False):
-    path = Path(directory)
-    try:
-        if create:
-            if path.parent.is_symlink():
-                return None
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            path.mkdir(mode=0o700, exist_ok=True)
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
-        return None
-    try:
-        info = os.fstat(fd)
-        if info.st_uid != os.getuid() or info.st_mode & stat.S_IWOTH:
-            return None
-        return path.resolve(strict=True)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-
-
-def _read_cached(candidate):
-    """Cached bytes that still pass today's validation, or b""."""
-    data = _read_regular(candidate)
-    found, accepted = _detect_icon(data)
-    return accepted if found == candidate.suffix else b""
-
-
-def _cache_file(resolved, key):
-    for extension in CACHE_EXTENSIONS:
-        candidate = resolved / f"{key}{extension}"
-        try:
-            info = candidate.lstat()
-        except OSError:
-            continue
-        if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
-                and 0 < info.st_size <= ICON_MAX_BYTES and (data := _read_cached(candidate))):
-            return candidate, data
-    return None
-
-
-def _cached_record(resolved, key):
-    for tone in ICON_TONES:
-        if image := _cache_file(resolved, f"{key}-{tone}"):
-            variants = {}
-            for shade in ("dark", "light"):
-                if variant := _cache_file(resolved, f"{key}-variant-{shade}"):
-                    variants[shade] = {"source": variant[0].as_uri(), "tone": shade}
-            return {"source": image[0].as_uri(), "tone": tone, "variants": variants}
-    return None
-
-
-def _legacy_record(resolved, url):
-    if resolved is None or (cached := _cache_file(resolved, cache_key(url))) is None:
-        return None
-    image, data = cached
-    return {"source": image.as_uri(), "tone": classify_icon(image.suffix, data), "variants": {}}
-
-
-def _store_icon(directory, key, extension, data):
-    if extension not in CACHE_EXTENSIONS or not 0 < len(data) <= ICON_MAX_BYTES:
-        return ""
-    resolved = _safe_cache_dir(directory, create=True)
-    if resolved is None:
-        return ""
-    temp_name = None
-    try:
-        fd, temp_name = tempfile.mkstemp(prefix=f".{key}-", dir=resolved)
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-        except BaseException:  # reraises - drop the half-written temp file, then let the failure or stop go on.
-            Path(temp_name).unlink(missing_ok=True)
-            raise
-        target = resolved / f"{key}{extension}"
-        os.replace(temp_name, target)
-        temp_name = None
-        return target.as_uri()
-    except OSError:
-        if temp_name:
-            Path(temp_name).unlink(missing_ok=True)
-        return ""
-
-
-def _resolve_favicon(url, curl, valid_url, directory, fetch, page_only):
-    if not isinstance(url, str) or not url.startswith("https://") or (valid_url is not None and not valid_url(url)):
-        return None
-    key = cache_key(f"v2:{'page' if page_only else 'site'}:{url}")
-    resolved = _safe_cache_dir(directory)
-    if resolved is not None and (record := _cached_record(resolved, key)):
-        return record
-    if fetch and (os.path.isfile(curl) and os.access(curl, os.X_OK)):
-        validator = valid_url if valid_url is not None else (lambda value: value.startswith("https://"))
-        image, variants = _discover_icons(curl, url, validator, page_only=page_only)
-        if image:
-            stored = {}
-            for shade, (extension, data, tone) in variants.items():
-                if source := _store_icon(directory, f"{key}-variant-{shade}", extension, data):
-                    stored[shade] = {"source": source, "tone": tone}
-            extension, data, tone = image
-            if source := _store_icon(directory, f"{key}-{tone}", extension, data):
-                return {"source": source, "tone": tone, "variants": stored}
-    return None if page_only else _legacy_record(resolved, url)
-
-
-def cached_favicon(url, *, curl=CURL, valid_url=None, directory=None, fetch=True):
-    target_dir = cache_directory() if directory is None else Path(directory)
-    record = _resolve_favicon(url, curl, valid_url, target_dir, fetch, False)
-    return record["source"] if record else ""
-
-
-def resolve_icons(items, *, curl=CURL, valid_url=None, directory=None, fetch=True, page_only=()):
-    target_dir = cache_directory() if directory is None else Path(directory)
-    urls = dict.fromkeys(url for url in items.values() if isinstance(url, str))
-
-    def resolve(url):
-        try:
-            return _resolve_favicon(url, curl, valid_url, target_dir, fetch, url in page_only)
-        except (OSError, ValueError, RuntimeError):
-            return None
-
-    if fetch and len(urls) > 1:
-        with ThreadPoolExecutor(max_workers=min(4, len(urls))) as pool:
-            records = dict(zip(urls, pool.map(resolve, urls)))
-    else:
-        records = {url: resolve(url) for url in urls}
-    return {entry_id: records[url] for entry_id, url in items.items()
-            if isinstance(url, str) and records[url]}

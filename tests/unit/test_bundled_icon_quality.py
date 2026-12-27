@@ -106,22 +106,22 @@ class BundledIconQualityTests(unittest.TestCase):
                         self.assertIn(record["tone"], ("dark", "light"))
 
     @unittest.skipUnless(shutil.which("node"), "node requerido")
-    def test_monochrome_icons_keep_the_same_inkable_source_in_light_and_dark_themes(self):
+    def test_monochrome_icons_are_selected_as_their_single_inkable_source(self):
         source = (ROOT / "shell/ui/WebIcon.js").read_text(encoding="utf-8")
         icons = {name: self.webicons["bundled_icon"](name) for name in sorted(MONOCHROME)}
         script = source.removeprefix(".pragma library\n") + f"""
             const icons = {json.dumps(icons)};
             console.log(JSON.stringify(Object.fromEntries(Object.entries(icons).map(
-                ([name, icon]) => [name, [select(icon, false), select(icon, true)]]))));
+                ([name, icon]) => [name, select(icon)]))));
         """
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
             [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
         )
-        for name, (light, dark) in json.loads(result.stdout).items():
+        for name, selected in json.loads(result.stdout).items():
             with self.subTest(icon=name):
-                # One alpha-only image is used in both themes: the ink colour, not the file, is what flips.
-                self.assertEqual(light["source"], dark["source"])
-                self.assertIn(light["tone"], ("dark", "light"))
+                # One alpha-only image serves both themes: the ink colour, not the file, is what flips.
+                self.assertEqual(selected, icons[name])
+                self.assertIn(selected["tone"], ("dark", "light"))
 
     def test_inkable_icons_follow_the_text_colour_of_the_theme(self):
         image = (ROOT / "shell/ui/IconImage.qml").read_text(encoding="utf-8")
@@ -151,7 +151,7 @@ class BundledIconQualityTests(unittest.TestCase):
         self.assertIn("candidate?.source", body)
 
     def test_ai_icons_are_distinct_and_codex_is_not_the_chatgpt_blue_icon(self):
-        ai = sorted(self.maintenance["ICON_GROUPS"]["ai"])
+        ai = sorted(self.maintenance["AI_URLS"])
         digests = {}
         for name in ai:
             with self.subTest(icon=name):
