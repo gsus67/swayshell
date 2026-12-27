@@ -280,14 +280,18 @@ def sway_palette(config_dir):
     return palette
 
 
-def session_wiring(content, source, files=SYSTEMD_SESSION_FILES):
-    """Whether the configuration includes one of `files` and whether it starts the target by an exec."""
+def session_wiring(content, source, files=SYSTEMD_SESSION_FILES, *, system_config=True):
+    """Whether the configuration includes one of `files` and whether it starts the target by an exec.
+
+    With `system_config`, an include of /etc/sway/config counts as naming them (it normally includes the
+    drop-ins). Without it only the includes that name them count, those inside /etc/sway/config too.
+    """
     def names_wiring(line):
         words = list(config_words(line))
         if not words or words[0].lower() != b"include":
             return False
         return any(
-            pattern == os.fsdecode(SYSTEM_CONFIG)
+            (system_config and pattern == os.fsdecode(SYSTEM_CONFIG))
             or any(fnmatch.fnmatchcase(name, pattern) for name in files)
             for pattern in (os.fsdecode(word.strip(b"\"'")) for word in words[1:])
         )
@@ -319,7 +323,9 @@ def session_target_start(content, source, session_file=SESSION_TARGET_FILE):
     (of the user, or the one the block adds) loads it and it exists now. The choice is made here, when
     the block is written; the line written probes nothing when it runs.
     """
-    named, executed = session_wiring(content, source, (SESSION_TARGET_FILE,))
+    # An include of /etc/sway/config loads the file only if that one includes config.d: the expansion
+    # follows it and finds that include, so the include of the system config alone is no wiring here.
+    named, executed = session_wiring(content, source, (SESSION_TARGET_FILE,), system_config=False)
     if executed:
         return AUTOSTART_EXEC
     # Without a wiring of the user the block adds its own include (*-systemd-*.conf), which loads the file too.

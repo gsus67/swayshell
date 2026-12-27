@@ -1245,7 +1245,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(json.loads(self.state_path.read_bytes())["bar"]["height"], 34)
         installed = self.sway_config.read_bytes()
         # Which verb the line uses depends on whether the host has sway-systemd (decided when installing,
-        # and checked with a fake system in test_bar_start_is_chosen_when_installing...): here only that
+        # and checked with a fake system in test_bar_start_follows_how_the_session_target_is_started): here only that
         # there is one start line, with one verb and nothing probed.
         self.assertEqual(len(re.findall(rb" && systemctl --user (?:try-)?restart swayshell\.service\n", installed)), 1)
         self.assertEqual(len(re.findall(rb"systemctl --user (?:try-)?restart swayshell\.service", installed)), 1)
@@ -2671,13 +2671,16 @@ class InstallTests(unittest.TestCase):
     }
 
     @contextlib.contextmanager
-    def system_sway(self, drop_ins):
-        """A made-up /etc/sway with `drop_ins` in place of the host's; yields its 10-systemd-session.conf path."""
+    def system_sway(self, drop_ins, config=b"include /etc/sway/config.d/*\n"):
+        """A made-up /etc/sway with `drop_ins` in place of the host's; yields its 10-systemd-session.conf path.
+
+        `config` is its /etc/sway/config (by default it includes the drop-ins, as the package's does).
+        """
         etc = self.home / "system-etc"
         shutil.rmtree(etc, ignore_errors=True)
         directory = etc / "sway/config.d"
         directory.mkdir(parents=True)
-        (etc / "sway/config").write_bytes(b"include /etc/sway/config.d/*\n")
+        (etc / "sway/config").write_bytes(config)
         for name, content in drop_ins.items():
             (directory / name).write_bytes(content)
         real_iglob = glob.iglob
@@ -2738,6 +2741,27 @@ class InstallTests(unittest.TestCase):
                     content = b"set $mod Mod4\n" + line
                     self.assertEqual(autostart["session_target_start"](content, self.sway_config, str(session_file)),
                                      lines[choice])
+
+    def test_include_of_the_system_config_loads_the_session_file_only_through_its_config_d_include(self):
+        # An include of /etc/sway/config is followed: it loads 10-systemd-session.conf only if that
+        # file includes config.d. When it does not (an edited /etc/sway/config) nothing loads the file
+        # and the block adds no include of its own (the user's include counts as the wiring), so the
+        # target is never started and the bar needs the restart, even with sway-systemd installed.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        content = b"set $mod Mod4\ninclude /etc/sway/config\n"
+        drop_ins = self.SYSTEM_DROP_INS["with sway-systemd"]
+        for name, config, expected in (
+            ("without config.d", b"set $local 1\n", "AUTOSTART"),
+            ("only the environment file", b"include /etc/sway/config.d/50-systemd-user.conf\n", "AUTOSTART"),
+            ("with config.d", b"include /etc/sway/config.d/*\n", "AUTOSTART_EXEC"),
+            ("with the session file", b"include /etc/sway/config.d/10-systemd-session.conf\n", "AUTOSTART_EXEC"),
+        ):
+            with self.subTest(name), self.system_sway(drop_ins, config) as session_file:
+                self.assertTrue(session_file.is_file())
+                self.assertEqual(autostart["session_target_start"](content, self.sway_config, str(session_file)),
+                                 autostart[expected])
+                # The block adds no include in any of them: the system config is the user's wiring.
+                self.assertTrue(autostart["loads_systemd_session"](content, self.sway_config))
 
     def test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing(self):
         # The package sway-systemd can be installed or removed after the block was written: that is
