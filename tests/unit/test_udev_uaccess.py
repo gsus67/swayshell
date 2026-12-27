@@ -1247,16 +1247,97 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(any(item[0][1] == "trigger" and item[0][-1].endswith(self.device) for item in self.commands))
 
     def test_a_failure_that_cannot_be_undone_is_an_uncertain_result(self):
-        # With a previous rule: it cannot be put back (restorecon fails again), so the new one may be in place.
+        # With a previous rule: the file is put back, but neither its context nor the reload can be done (every
+        # command fails), so what udev reads is not known.
         path = self.make_rule()
-        with self.assertRaises(helper.Incomplete):
+        with self.assertRaises(helper.Incomplete) as raised:
             self.execute(self.request(), runner=lambda *a, **k: answer(1))
         self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertIn("the rule file was put back, but restorecon and the udev reload failed", str(raised.exception))
+        self.assertNotIn("the new rule may be in place", str(raised.exception))
         # Without one: the new file is deleted, but udev cannot be told to read the directory again.
         path.unlink()
-        with self.assertRaises(helper.Incomplete):
+        with self.assertRaises(helper.Incomplete) as raised:
             self.execute(self.request(), runner=lambda *a, **k: answer(1))
         self.assertFalse(path.exists())
+        self.assertIn("the rule file was deleted, but the udev reload failed", str(raised.exception))
+
+    def test_the_reload_of_the_undo_is_tried_even_when_restorecon_fails_again(self):
+        # restorecon fails for the new file and again for the old one: the old file is back and udev has to
+        # read it, so the last command is still the reload, and the message says the file is back.
+        path = self.make_rule()
+        with self.assertRaises(helper.Incomplete) as raised:
+            self.execute(self.request(), runner=self.failing("restorecon"))
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/sbin/restorecon", "--", str(path)], ["/usr/sbin/restorecon", "--", str(path)],
+            ["/usr/bin/udevadm", "control", "--reload"]])
+        self.assertIn("the rule file was put back, but restorecon failed", str(raised.exception))
+        self.assertNotIn("the new rule may be in place", str(raised.exception))
+
+    def test_a_reload_that_fails_again_in_the_undo_says_the_file_is_back(self):
+        path = self.make_rule()
+        with self.assertRaises(helper.Incomplete) as raised:
+            self.execute(self.request(), runner=self.failing("--reload"))
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
+        self.assertIn("the rule file was put back, but the udev reload failed", str(raised.exception))
+        self.assertNotIn("the new rule may be in place", str(raised.exception))
+
+    def test_a_file_that_cannot_be_put_back_says_the_new_rule_may_be_in_place_and_does_not_reload(self):
+        # A reload would make udev read the new rule that stays in the file: it is not run in the undo.
+        path = self.make_rule()
+        real_write = helper.write_atomically
+        calls = []
+
+        def write_once(directory, name, data, placed=None):
+            calls.append(name)
+            if len(calls) == 2:
+                raise OSError("no space")
+            return real_write(directory, name, data, placed)
+        with patch.object(helper, "write_atomically", side_effect=write_once), \
+                self.assertRaises(helper.Incomplete) as raised:
+            self.execute(self.request(), runner=self.failing("restorecon", only_first=True))
+        self.assertEqual(path.read_text(encoding="ascii"), helper.rule_text("usb", "1a86", "5722"))
+        self.assertEqual([item[0] for item in self.commands], [["/usr/sbin/restorecon", "--", str(path)]])
+        self.assertIn(helper.FILE_NOT_BACK, str(raised.exception))
+        self.assertIn("the new rule may be in place", str(raised.exception))
+
+    def test_restore_rule_tells_what_failed_and_reloads_after_a_file_that_is_back(self):
+        path = self.make_rule()
+        self.assertIsNone(helper.restore_rule(self.runner, str(self.directory), path.name, b"back\n"))
+        self.assertEqual(path.read_bytes(), b"back\n")
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/sbin/restorecon", "--", str(path)], ["/usr/bin/udevadm", "control", "--reload"]])
+        self.commands.clear()
+        problem = helper.restore_rule(self.failing("restorecon"), str(self.directory), path.name, b"again\n")
+        self.assertEqual(problem, "the rule file was put back, but restorecon failed")
+        self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
+        self.commands.clear()
+        problem = helper.restore_rule(lambda *a, **k: answer(1), str(self.directory), path.name, None)
+        self.assertEqual(problem, "the rule file was deleted, but the udev reload failed")
+        self.assertFalse(path.exists())
+        # A file that cannot be put back: nothing else is run.
+        self.commands.clear()
+        with patch.object(helper, "write_atomically", side_effect=OSError("no space")):
+            self.assertEqual(helper.restore_rule(self.runner, str(self.directory), path.name, b"x\n"),
+                             helper.FILE_NOT_BACK)
+        self.assertEqual(self.commands, [])
+
+    def test_the_texts_about_the_limits_of_the_walks_say_which_subsystems_they_count_for(self):
+        # The limits of the HID walk (entries, depth) only make a refusal for hidraw (status 8, `check_devices`);
+        # those of the sysfs devices and of the interfaces of one device are storage (status 3) for every subsystem.
+        for path in ("scripts/udev_uaccess_helper.py", "lib/swayshell/udev_uaccess.py"):
+            source = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+            with self.subTest(path=path):
+                self.assertIn("The limits of the USB devices of sysfs and of the interfaces of one device count "
+                              "for every subsystem", source)
+                self.assertIn("The limits of the HID walk (its entries and its depth) count only for", source)
+                self.assertNotIn("Going over any limit of those walks", source)
+        docs = " ".join((ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8").split())
+        self.assertIn("cuentan para todos los subsistemas", docs)
+        self.assertIn("solo cuentan para `hidraw`", docs)
+        self.assertNotIn("Superar cualquier límite de recorrido", docs)
 
     def test_a_rule_that_cannot_be_read_back_stops_the_install_before_anything_is_written(self):
         target = self.root / "target"

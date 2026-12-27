@@ -152,9 +152,12 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   hidraw y tty), con root y modo 0644, restaura el contexto SELinux, recarga udev y lanza
   `udevadm trigger --action=change --parent-match=<ruta sysfs>` sobre el dispositivo y todo
   lo que cuelga de él (hidraw, tty), no sobre todos los dispositivos del fabricante.
-  Superar cualquier límite de recorrido (dispositivos o interfaces de sysfs, profundidad,
-  nodos HID) **es un rechazo, nunca un recorte silencioso**: se trata como una clase ilegible,
-  es decir, como almacenamiento (estado 3) o, en un nodo HID, como ajeno (estado 8).
+  Superar un límite de recorrido **es un rechazo, nunca un recorte silencioso**. Los
+  límites de los dispositivos USB de sysfs y de las interfaces de un dispositivo cuentan
+  para todos los subsistemas: se trata como una clase ilegible, es decir, como
+  almacenamiento (estado 3). Los del recorrido de nodos HID (entradas y profundidad) solo
+  cuentan para `hidraw`: se trata como un nodo ajeno (estado 8); `usb` y `tty` no usan ese
+  recorrido.
   Un fallo anterior al `rename` que coloca la regla no cambia nada y es un fallo normal
   (estado 1). Desde el `rename`, **cualquier** fallo (`restorecon`, la recarga, el listado
   de dispositivos o un `trigger`) es **incierto** (estado 10): udevd puede leer ya la regla
@@ -162,7 +165,9 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   falla puede haber enviado su evento), y un dispositivo conectado entretanto puede haber
   recibido el ACL `uaccess`, que persiste hasta desconectarlo. El ayudante intenta
   **deshacer la escritura** (vuelve a dejar el fichero anterior, o borra el nuevo si no
-  había ninguno, y recarga udev), pero el estado es el 10 lo consiga o no; lo mismo si
+  había ninguno, restaura su contexto SELinux y recarga udev; la recarga se intenta
+  aunque falle `restorecon`, pero no si el fichero no se ha podido dejar como estaba, para
+  que udev no lea la regla nueva), pero el estado es el 10 lo consiga o no; lo mismo si
   falla la recarga tras borrar la regla con `--remove`. La ventana lo dice y vuelve a
   leer el estado real.
   `--remove` borra la regla y lanza el mismo `change` sobre el árbol del dispositivo.

@@ -30,9 +30,11 @@ that cannot be read; all of that also inside a composite device. For hidraw it i
 USB device, there is a HID node (`BBBB:VVVV:PPPP.NNNN`) that is not on bus 0003 or does not hang directly from
 an interface of that device (also one nested below another HID node: the I2C adapter of a CP2112 or MCP2221
 hangs from the HID node of the bridge, and the keyboard behind a receiver from the one of the receiver), or when
-that part of sysfs cannot be read (links are not followed). Going over any limit of those walks (the entries
-of the walk, its depth, the USB devices of sysfs or the interfaces of one device) is a refusal too, never a
-silent cut: the device counts as one whose class cannot be read. The helper checks the same in sysfs as
+that part of sysfs cannot be read (links are not followed). Going over a limit is a refusal too, never a
+silent cut. The limits of the USB devices of sysfs and of the interfaces of one device count for every
+subsystem: the device counts as one whose class cannot be read (storage, status 3). The limits of the HID
+walk (its entries and its depth) count only for hidraw: the node counts as a foreign one (status 8); usb and
+tty do not use that walk. The helper checks the same in sysfs as
 root: its client is not trusted. A failure before the new file replaces the old one (the rename) changes
 nothing and is a plain failure (status 1). From the rename on, any failure (`restorecon`, the reload, the
 listing of the devices or a trigger) is uncertain (status 10): udevd may read the new rule from then on (a
@@ -400,7 +402,8 @@ def foreign_hid(directory, device_name):
     nested below another HID node, as the I2C adapter of a CP2112 or MCP2221 or the keyboard behind a
     Logitech receiver) is foreign, wherever it is. The walk goes down inside the plain nodes too, because the
     kernel hangs what a bridge or a receiver creates from its own HID node. Links are not followed, the walk
-    is limited in depth and in entries, and an error or a limit counts as foreign.
+    is limited in depth and in entries, and an error or a limit counts as foreign. That only makes a refusal
+    for hidraw (`refusal_key`); the other subsystems do not use this result.
     """
     pending = [(directory, 0)]
     budget = MAX_WALK_ENTRIES

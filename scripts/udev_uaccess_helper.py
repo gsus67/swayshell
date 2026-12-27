@@ -36,16 +36,19 @@ whose protocol cannot be read as a keyboard. For `hidraw` it also refuses (statu
 there is a HID node (`BBBB:VVVV:PPPP.NNNN`) that is not on bus 0003 or does not hang directly from an interface
 of that device (a Bluetooth keyboard below an adapter, a HID device behind an I2C bridge, whose adapter hangs
 from the HID node of the bridge itself, or a keyboard nested below the HID node of a receiver), or when that
-part of sysfs cannot be read; the search goes down inside the plain HID nodes too and links are never followed. Going over any limit of those walks (the entries of the walk, its depth, the USB
-devices of sysfs or the interfaces of one device) is a refusal too, never a silent cut: the device counts as
-one whose class cannot be read. Those refusals have no way round. A failure before the new file replaces
+part of sysfs cannot be read; the search goes down inside the plain HID nodes too and links are never followed. Going over a limit is a
+refusal too, never a silent cut. The limits of the USB devices of sysfs and of the interfaces of one device
+count for every subsystem: the device counts as one whose class cannot be read (storage, status 3). The
+limits of the HID walk (its entries and its depth) count only for `hidraw`: the node counts as a foreign one
+(status 8); `usb` and `tty` do not use that walk. Those refusals have no way round. A failure before the new file replaces
 the old one (the rename) changes nothing and is a plain failure (status 1). From the rename on, any failure
 (`restorecon`, the reload, the listing of the devices or a trigger) is uncertain (status 10): udevd may read
 the new rule from then on (a reload that fails or times out may have arrived, a trigger that fails or times out
 may have sent its event) and a device connected meanwhile may have been tagged, an access that stays until it
-is unplugged. The previous file is put back (or the new one deleted) and udev reads it again as far as
-possible, but the outcome is the same status 10 whether that works or not, also when a removal fails after the
-file was deleted.
+is unplugged. The previous file is put back (or the new one deleted), its SELinux context is restored and
+udev reloads it, as far as possible (the reload is tried even if `restorecon` fails, but not if the file could
+not be put back, so that udev does not read the new rule), but the outcome is the same status 10 whether that
+works or not, also when a removal fails after the file was deleted.
 After a change (also a
 removal) it triggers a `change` event on the device and everything that hangs from it (`--parent-match`), so
 that the rule takes effect for what is connected now. Removing the rule does not take away an access that was
@@ -115,6 +118,7 @@ EXIT_FOREIGN_HID = 8
 EXIT_NOT_ALLOWED = 9
 EXIT_INCOMPLETE = 10
 MAX_RULE_BYTES = 4096
+FILE_NOT_BACK = "the rule file could not be put back as it was (or deleted when there was none)"
 SUBSYSTEMS = ("usb", "hidraw", "tty")
 # The only devices this program serves (subsystem, vendor, product). It is closed on purpose: the client and
 # the rules of a driver are not trusted. lib/swayshell/udev_uaccess.py keeps the same list (a test compares them).
@@ -305,7 +309,8 @@ def foreign_hid(directory, device_name):
     nested below another HID node, as the I2C adapter of a CP2112 or MCP2221 or the keyboard behind a
     Logitech receiver) is foreign, wherever it is. The walk goes down inside the plain nodes too, because the
     kernel hangs what a bridge or a receiver creates from its own HID node. Links are not followed, the walk
-    is limited in depth and in entries, and an error or a limit counts as foreign.
+    is limited in depth and in entries, and an error or a limit counts as foreign. That only makes a refusal
+    for hidraw (`check_devices`); the other subsystems do not use this result.
     """
     pending = [(directory, 0)]
     budget = MAX_WALK_ENTRIES
@@ -451,9 +456,13 @@ def read_rule(path):
 def restore_rule(runner, directory, name, previous):
     """Put the rule file back as `read_rule` found it (or delete it when there was none) and reload udev.
 
-    True when the file and what udev reads are as they were; False when any step failed.
+    Returns None when the file and what udev reads are as they were, else what failed. The steps are the
+    file, its SELinux context (`restorecon`) and the reload. The reload is attempted even when `restorecon`
+    failed (the file is already back, and udev has to read it), but not when the file could not be put back:
+    a reload then would make udev read the new rule. Every step that fails is reported.
     """
     path = os.path.join(directory, name)
+    failed, placed = [], []
     try:
         if previous is None:
             try:
@@ -461,12 +470,25 @@ def restore_rule(runner, directory, name, previous):
             except FileNotFoundError:
                 pass
         else:
-            write_atomically(directory, name, previous)
+            write_atomically(directory, name, previous, placed)
+    except (OSError, subprocess.SubprocessError):
+        if not placed:
+            return FILE_NOT_BACK
+        # The file is back (the rename was done); only the sync of its directory failed.
+        failed.append("the sync of the rules directory")
+    if previous is not None:
+        try:
             run_command(runner, [RESTORECON, "--", path])
+        except (OSError, subprocess.SubprocessError):
+            failed.append("restorecon")
+    try:
         reload_udev(runner)
     except (OSError, subprocess.SubprocessError):
-        return False
-    return True
+        failed.append("the udev reload")
+    if failed:
+        state = "put back" if previous is not None else "deleted"
+        return "the rule file was " + state + ", but " + " and ".join(failed) + " failed"
+    return None
 
 
 def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=SYSFS_USB,
@@ -509,10 +531,12 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
         # From the rename on, udevd may read the new rule (a reload that failed or timed out may have arrived,
         # and a device connected in that gap is tagged), so any failure from here is uncertain, never a plain
         # one. Put back what was there (or nothing) as far as possible.
-        undone = restore_rule(runner, directory, name, previous)
-        if not undone:
-            raise Incomplete("the change failed (" + str(error) + ") and the previous rule could not be put "
-                             "back: the new rule may be in place") from error
+        problem = restore_rule(runner, directory, name, previous)
+        if problem is not None:
+            # `problem` tells apart a file that is not back (the new rule may be in place) from one that is back
+            # and whose context, sync or reload failed (the file is as it was; what udev reads may not be).
+            raise Incomplete("the change failed (" + str(error) + ") and it could not be undone: " + problem
+                             + ("; the new rule may be in place" if problem == FILE_NOT_BACK else "")) from error
         # The previous rule is back, but a device reached by a trigger (or connected after the rename) may have
         # been tagged, and neither can be told here.
         raise Incomplete("the change failed (" + str(error) + ") after the new rule was put in place ("
