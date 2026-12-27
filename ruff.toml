@@ -3,7 +3,7 @@
 required-version = ">=0.17.7,<0.18"
 
 [lint]
-# La CI solo ejecuta `ruff check --select S .`. E402 y E731 se activan aquí porque el código ya lleva
+# La CI ejecuta `ruff check --select S .` y `ruff check .` (con este archivo). E402 y E731 se activan aquí porque el código ya lleva
 # `noqa: E402` y `noqa: E731` (p. ej. `shell/core/sway_reload.py`, `scripts/bundle-icons.py` y
 # `tests/unit/test_cli_reports.py`) y RUF100 los marcaría como «no usados».
 extend-select = ["S", "E402", "E731"]
