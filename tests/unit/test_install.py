@@ -3305,6 +3305,72 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(len(re.findall(self.ANNOUNCED_REFRESH, result.stdout)), 1, result.stdout)
         self.assertEqual(held.read_bytes(), before)
 
+    def test_dry_run_finds_the_login_block_with_any_line_end_the_install_finds_it_with(self):
+        profile = self.home / ".profile"
+        # sway-autostart.py ends a line at LF, CRLF or a lone CR: so must the check that decides whether
+        # the block is already there, or the dry run would announce an addition where the install replaces.
+        for name, ending in (("CR", b"\r"), ("CR CR LF", b"\r\r\n"), ("CRLF", b"\r\n")):
+            with self.subTest(line_end=name):
+                profile.write_bytes(b"# user profile" + ending + self.OLD_TTY_LOGIN.replace(b"\n", ending))
+                before = profile.read_bytes()
+                dry = self.dry_run_in_terminal()
+                self.assertEqual(dry.returncode, 0, dry.stderr)
+                self.assertNotRegex(dry.stdout, self.ANNOUNCED_ADD)
+                self.assertEqual(len(re.findall(self.ANNOUNCED_REFRESH, dry.stdout)), 1, dry.stdout)
+                self.assertEqual(profile.read_bytes(), before)
+                # The install replaces the block where it is, and never adds a second one.
+                real = self.install_with_login_answer(b"\n")
+                self.assertEqual(real.returncode, 0, real.stderr)
+                self.assertEqual(profile.read_bytes().count(b"# BEGIN swayshell (Sway on tty1)"), 1)
+                self.assertNotEqual(profile.read_bytes(), before)
+
+    def test_dry_run_does_not_announce_the_login_block_for_a_read_only_profile_it_cannot_write(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes read-only files")
+        profile = self.home / ".profile"
+        original = b"# user profile without the block\n"
+        profile.write_bytes(original)
+        profile.chmod(0o400)
+        self.addCleanup(profile.chmod, 0o600)
+        # Answering yes the install stops at the profile it cannot write; the dry run stops too, and says
+        # nothing about adding the block to it.
+        real = self.install_with_login_answer(b"\n")
+        dry = self.dry_run_in_terminal()
+        self.assertNotEqual(real.returncode, 0, real.stderr)
+        self.assertEqual(dry.returncode, real.returncode, dry.stderr)
+        for result in (real, dry):
+            self.assertIn(str(profile), result.stderr)
+        self.assertNotRegex(dry.stdout, self.ANNOUNCED_ADD)
+        self.assertEqual(profile.read_bytes(), original)
+
+    def test_dry_run_says_what_the_install_says_for_a_shell_without_a_profile(self):
+        profiles = (".bash_profile", ".bash_login", ".profile", ".zprofile")
+        for shell in ("fish", "tcsh", "nu"):
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = f"/usr/bin/{shell}"
+                real = self.install_with_login_answer(b"")
+                dry = self.dry_run_in_terminal()
+                self.assertEqual(dry.returncode, 0, dry.stderr)
+                for result in (real, dry):
+                    self.assertTrue(self.said("install.tty_login_unsupported", result.stderr, login_shell=shell),
+                                    result.stderr)
+                self.assertNotRegex(dry.stdout, self.ANNOUNCED_ADD)
+                self.assertNotIn("(tty1)? [S/n]", dry.stderr)
+                for name in profiles:
+                    self.assertFalse((self.home / name).exists(), name)
+        # Where the install asks nothing it explains nothing, and neither does the dry run: no terminal,
+        # or a display manager.
+        self.env["SHELL"] = "/usr/bin/fish"
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.tty_login_unsupported", result.stderr, login_shell="fish"),
+                         result.stderr)
+        (self.home / "display-manager").write_text("", encoding="utf-8")
+        result = self.dry_run_in_terminal()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.tty_login_unsupported", result.stderr, login_shell="fish"),
+                         result.stderr)
+
     ANNOUNCED_REFRESH: ClassVar = "Se actualizaría el bloque de arranque|would update the Sway start block"
     SKIPPED_REFRESH: ClassVar = "no se actualizó el bloque|was not updated"
     DRY_SKIPPED_REFRESH: ClassVar = "no actualizaría el bloque|would not update the Sway start block"

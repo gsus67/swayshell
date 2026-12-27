@@ -790,11 +790,13 @@ refresh_login_profiles() {
     done < <(login_profile_candidates)
 }
 
-# login_block_present says whether a profile already holds the block of an earlier install (a profile
-# with CRLF line ends too).
+# login_block_present says whether a profile already holds the block of an earlier install. It reads
+# lines as sway-autostart.py does (bytes.splitlines): a line ends at LF, CRLF or a lone CR, so a profile
+# with CRLF, CR or CR CR LF line ends holds it too. No -q: grep reads it all, so pipefail never sees a
+# SIGPIPE from tr.
 login_block_present() {
     [[ -f $1 ]] &&
-        grep -qx -e "# BEGIN swayshell (Sway on tty1)"$'\r'"\{0,1\}" "$1" 2>/dev/null
+        { tr '\r' '\n' 2>/dev/null <"$1" | grep -axF -e "# BEGIN swayshell (Sway on tty1)" >/dev/null 2>&1; }
 }
 
 start_installer_ui() {
@@ -1551,11 +1553,17 @@ if $dry_run; then
     # the dry run too. After that, a block that is current says nothing, one that cannot be
     # refreshed is a warning with its reason, and only one that would change is announced.
     profile=$(login_profile)
-    if [[ -n $profile ]] && tty_login_asked; then
+    if [[ -z $profile ]]; then
+        # A shell without a profile: where the install would have asked, it says so and the dry run does
+        # too, with the same message (on stderr), never skipping it silently.
+        if tty_login_asked; then message install.tty_login_unsupported "login_shell=${SHELL##*/}" >&2; fi
+    elif tty_login_asked; then
         edit_login "$profile" --check
         # The question is asked on a terminal without a display manager, in the window or in text, and
         # Enter is yes. A profile without the block would get it: said here, with the path. One that
         # holds it is announced by the refresh below, and when nothing is asked nothing is added.
+        # With no answer (end of input, or "s" then Ctrl-D, Ctrl-D) the install adds nothing: the text
+        # says it is added when the question is answered yes.
         if ! login_block_present "$profile" && [[ -n $(edit_login "$profile" --dry-run) ]]; then
             message install.dry_add_login "path=$profile"
         fi
