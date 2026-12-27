@@ -127,12 +127,25 @@ for argument in "$@"; do
     esac
 done
 
+# login_shell_name prints the name of the login shell: the last component of SHELL ("bash" when it is
+# unset or empty; empty when SHELL ends in a slash). It is the one rule for both the profile that
+# login_profile picks and the profile check_destinations looks at. Bash fills SHELL in from the
+# password database without exporting it, so the Python program below gets the name from here and
+# never reads SHELL itself.
+login_shell_name() {
+    local login_shell=${SHELL:-bash}
+    printf '%s\n' "${login_shell##*/}"
+}
+
 # Resolve existing parents as well as missing tails before any user-file writes.
 # Internal configuration links remain supported; managed app/CLI links are checked separately.
 check_destinations() {
+    local shell_name uninstalling=install
     if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
     [[ -n $translator ]] || return 0
-    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
+    shell_name=$(login_shell_name)
+    if $uninstall; then uninstalling=uninstall; fi
+    "$translator" -I -B - "$root/lib" "$shell_name" "$uninstalling" <<'DESTINATIONS'
 import os
 import sys
 from pathlib import Path
@@ -175,8 +188,20 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           legacy / "applications/swayshell-run-exe.desktop",
           config / "mimeapps.list", config / "sway-mimeapps.list",
           config / "swayshell/exe-handler-opt-out"]
-paths.append(Path(os.environ.get("ZDOTDIR") or str(home)) / ".zprofile")
-for path in paths:
+# zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME,
+# and only an unset one means HOME. An empty one makes zsh read /.zprofile: for a zsh login shell that
+# is outside HOME and stops the install here like ZDOTDIR=/; for another shell nothing reads it. The
+# uninstall never touches /.zprofile (it takes the block out of ~/.zprofile), so it is not stopped
+# by it. The shell name comes from bash (login_shell_name), the same one login_profile uses.
+shell_name = sys.argv[2]
+uninstalling = sys.argv[3] == "uninstall"
+zdotdir = os.environ.get("ZDOTDIR")
+if zdotdir:
+    paths.append(home / zdotdir / ".zprofile")
+elif zdotdir == "" and shell_name == "zsh" and not uninstalling:
+    paths.append(Path("/.zprofile"))
+# A path listed twice (ZDOTDIR is HOME) is checked, and told about, once.
+for path in dict.fromkeys(paths):
     try:
         resolved = path.resolve()
     except (OSError, RuntimeError) as error:
@@ -389,8 +414,14 @@ detect_package_manager() {
     fi
 }
 
+# confirm_default_yes returns 0 for yes, 1 for an answer that is not yes and 2 when there is no answer
+# to act on (no input at all, or yes or blank not closed with Enter). Only an answer closed with Enter
+# can be yes. Text typed and ended by end of input
+# instead of Enter (n, Ctrl-D, Ctrl-D) is not closed: read fails on it but leaves the text in answer. It
+# declines (1) when it is anything but yes or empty, and yes or only spaces without Enter is not an answer
+# to act on (2), so a package install or the login block never starts from it.
 confirm_default_yes() {
-    local answer
+    local answer="" closed=true
     # Enter accepts, so one typed before the question is on screen must not answer it.
     if [[ -t 0 ]]; then
         discard_typed_input
@@ -399,14 +430,18 @@ confirm_default_yes() {
     fi
     message "$@" >&2
     if [[ -t 0 ]]; then
-        IFS= read -r answer || return 1
+        IFS= read -r answer || closed=false
     else
-        { IFS= read -r answer </dev/tty; } 2>/dev/null || return 1
+        { IFS= read -r answer </dev/tty; } 2>/dev/null || closed=false
     fi
+    if ! $closed && [[ -z $answer ]]; then return 2; fi
     answer=${answer#"${answer%%[![:space:]]*}"}
     answer=${answer%"${answer##*[![:space:]]}"}
     case $answer in
-        ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS]) return 0 ;;
+        ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS])
+            if $closed; then return 0; fi
+            return 2
+            ;;
         *) return 1 ;;
     esac
 }
@@ -676,21 +711,84 @@ exists() {
     [[ -e $1 || -L $1 ]]
 }
 
+# normalize_dir prints a directory path in a form that Path leaves unchanged in the autostart script:
+# repeated slashes, "." components and a trailing slash are dropped (the root becomes empty, so
+# "$dir/name" stays right). It is not what Path writes for every input (Path keeps two leading slashes),
+# but Path leaves its output unchanged, so the profile paths come out as the script prints them and a
+# warning can take its copy of the path off.
+normalize_dir() {
+    local path=$1 previous=
+    while [[ $path != "$previous" ]]; do
+        previous=$path
+        path=${path//\/\//\/}
+        path=${path//\/.\//\/}
+        path=${path%/.}
+        path=${path%/}
+        if [[ $path == ./?* ]]; then path=${path#./}; fi
+    done
+    printf '%s\n' "$path"
+}
+
+# zsh_dir prints the directory zsh reads .zprofile from: ZDOTDIR, or HOME only when it is unset (an
+# empty ZDOTDIR makes zsh read /.zprofile, so the directory is the root).
+# zsh resolves ZDOTDIR at login, when the current directory is HOME, so a relative value is below HOME
+# (not below the directory the installer was launched from).
+zsh_dir() {
+    local dir=${ZDOTDIR-$HOME}
+    if [[ -z $dir ]]; then dir=/; fi
+    if [[ $dir != /* ]]; then dir=$HOME/$dir; fi
+    normalize_dir "$dir"
+}
+
 # login_profile prints the profile that starts Sway on tty1 for the login shell, nothing for a shell
 # without one (fish, tcsh, nu...). The window asks for the option only when this is not empty.
 login_profile() {
-    local login_shell=${SHELL:-bash}
-    case ${login_shell##*/} in
+    local home zdotdir
+    home=$(normalize_dir "$HOME")
+    zdotdir=$(zsh_dir)
+    case $(login_shell_name) in
         bash|'')
             local profile
             for profile in .bash_profile .bash_login .profile; do
-                if exists "$HOME/$profile"; then printf '%s\n' "$HOME/$profile"; return; fi
+                if exists "$home/$profile"; then printf '%s\n' "$home/$profile"; return; fi
             done
-            printf '%s\n' "$HOME/.bash_profile"
+            printf '%s\n' "$home/.bash_profile"
             ;;
-        zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zprofile" ;;
-        sh|dash|ksh) printf '%s\n' "$HOME/.profile" ;;
+        zsh) printf '%s\n' "$zdotdir/.zprofile" ;;
+        sh|dash|ksh) printf '%s\n' "$home/.profile" ;;
     esac
+}
+
+# login_profile_candidates prints every profile where an install may have written the Sway block, each
+# one once: two names for the same file (ZDOTDIR=$HOME/, or a link) would warn and refresh it twice.
+login_profile_candidates() {
+    local home path seen
+    local -a listed_profiles=() candidates
+    home=$(normalize_dir "$HOME")
+    candidates=("$home/.bash_profile" "$home/.bash_login" "$home/.profile")
+    # An empty ZDOTDIR points zsh at /.zprofile: never a candidate, the installer does not write in /.
+    if [[ -n ${ZDOTDIR-x} ]]; then candidates+=("$(zsh_dir)/.zprofile"); fi
+    candidates+=("$home/.zprofile")
+    for path in "${candidates[@]}"; do
+        for seen in ${listed_profiles[@]+"${listed_profiles[@]}"}; do
+            if [[ $path == "$seen" || $path -ef $seen ]]; then continue 2; fi
+        done
+        listed_profiles+=("$path")
+        printf '%s\n' "$path"
+    done
+}
+
+# refresh_login_profiles prints the profiles, other than the one given, that already hold the block
+# of an earlier install: they get the current block unless the offer was declined, so it never goes
+# stale. A profile with CRLF line ends holds it too.
+refresh_login_profiles() {
+    local path
+    while IFS= read -r path; do
+        if [[ $path != "$1" && ! $path -ef $1 && -f $path ]] &&
+           grep -qx -e "# BEGIN swayshell (Sway on tty1)"$'\r'"\{0,1\}" "$path" 2>/dev/null; then
+            printf '%s\n' "$path"
+        fi
+    done < <(login_profile_candidates)
 }
 
 start_installer_ui() {
@@ -1189,10 +1287,40 @@ edit_login() {
     "$translator" -I "$root/scripts/sway-autostart.py" --login-profile "$@"
 }
 
-offer_tty_login() {
+# refresh_stale_login updates, or with --check only checks, the block of an earlier install in a profile
+# other than the one asked about (the dry run uses it on that one too). A failure is a warning with the
+# reason, never the end of the install.
+refresh_stale_login() {
+    local path=$1 reason
+    shift
+    if reason=$(edit_login "$path" "$@" 2>&1 >/dev/null); then return 0; fi
+    # edit_login says "path: reason" and a read-only profile ends the reason with its path again: the
+    # warning names the path once. A different path (a link target) stays.
+    reason=${reason#"$path: "}
+    reason=${reason%": $path"}
+    # The dry run says what the install would do, not what it did.
+    if $dry_run; then
+        message install.dry_tty_login_refresh_skipped "path=$path" "reason=$reason" >&2
+    else
+        message install.tty_login_refresh_skipped "path=$path" "reason=$reason" >&2
+    fi
+    return 1
+}
+
+# tty_login_asked says whether the install asks about starting Sway on tty1: only on a terminal and
+# without a display manager. The dry run uses it to predict the same.
+tty_login_asked() {
     [[ -t 0 ]] || return 1
-    if systemctl is-active --quiet display-manager.service; then return 1; fi
-    confirm_default_yes install.tty_login_prompt
+    ! systemctl is-active --quiet display-manager.service
+}
+
+offer_tty_login() {
+    tty_login_asked || return 1
+    local status=0
+    confirm_default_yes install.tty_login_prompt || status=$?
+    # Only an answer that is not yes declines: an old login block then stays as it was.
+    if (( status == 1 )); then tty_login_declined=true; fi
+    return "$status"
 }
 
 in_sway() {
@@ -1227,9 +1355,7 @@ if $uninstall; then
     # install.blocks_kept says how to finish.
     blocks_kept=false
     if app_elsewhere; then blocks_kept=true; fi
-    login_profiles=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"
-                    "${ZDOTDIR:-$HOME}/.zprofile")
-    if [[ -n ${ZDOTDIR:-} && $ZDOTDIR != "$HOME" ]]; then login_profiles+=("$HOME/.zprofile"); fi
+    mapfile -t login_profiles < <(login_profile_candidates)
     if ! $blocks_kept; then
         for path in "${sway_configs[@]}"; do
             edit_sway "$path" --uninstall --dry-run
@@ -1412,6 +1538,19 @@ fi
 if $dry_run; then
     message install.dry_install "config=$config_dir" "cli=$cli" "unit=$unit_path"
     message install.dry_configure_sway "legacy_unit=$legacy_unit" "path=$sway_config"
+    # A real install refreshes the block of an earlier install in every profile that holds it, unless
+    # the first-console question is answered no: a dry run asks nothing and says so. It makes the same
+    # checks as the install, without writing, and takes the answer Enter gives (yes) where the install
+    # would ask: the profile asked about is checked as the install does, so a damaged block in it ends
+    # the dry run too. After that, a block that is current says nothing, one that cannot be
+    # refreshed is a warning with its reason, and only one that would change is announced.
+    profile=$(login_profile)
+    if [[ -n $profile ]] && tty_login_asked; then edit_login "$profile" --check; fi
+    while IFS= read -r path; do
+        if refresh_stale_login "$path" --check && [[ -n $(edit_login "$path" --dry-run) ]]; then
+            message install.dry_refresh_login "path=$path"
+        fi
+    done < <(refresh_login_profiles "")
     if in_sway; then
         message install.dry_start "unit=$unit"
         if ! $no_reload; then message install.dry_reload; fi
@@ -1495,9 +1634,13 @@ adopt_release_clone() {
 adopt_release_clone
 
 profile=$(login_profile)
+tty_login_declined=false
 if $gui; then
-    # The window already asked.
-    if [[ $ui_tty != 1 ]]; then profile=; fi
+    # The window already asked, when it offered the option: it only does where the profile can be written.
+    if [[ $ui_tty != 1 ]]; then
+        if [[ -n $profile ]] && ! systemctl is-active --quiet display-manager.service; then tty_login_declined=true; fi
+        profile=
+    fi
 elif [[ -z $profile ]]; then
     # No profile for this shell: say so where the question would have been asked, never skip silently.
     if [[ -t 0 ]] && ! systemctl is-active --quiet display-manager.service; then
@@ -1507,6 +1650,18 @@ elif ! offer_tty_login; then
     profile=
 fi
 if [[ -n $profile ]]; then edit_login "$profile" --check; fi
+# A block from an earlier install is refreshed where nothing was asked (no terminal, a display manager,
+# a shell without a profile, end of input with nothing typed, or a yes or blank answer not closed with
+# Enter such as "s", Ctrl-D, Ctrl-D, which is no answer and so refreshes the asked profile's old block
+# too), unless the user said no (also "n", Ctrl-D, Ctrl-D); --yes does not skip the question.
+# What stops it (a block that is damaged, a read-only profile, a link to somewhere else) is reported
+# and the install goes on.
+stale_profiles=()
+if ! $tty_login_declined; then mapfile -t stale_profiles < <(refresh_login_profiles "$profile"); fi
+refreshable_profiles=()
+for path in "${stale_profiles[@]}"; do
+    if refresh_stale_login "$path" --check; then refreshable_profiles+=("$path"); fi
+done
 
 # Check the manager before making changes, even when installing outside Sway.
 systemctl --user show-environment >/dev/null
@@ -1591,6 +1746,7 @@ systemctl --user daemon-reload
 systemctl --user enable "$polkit_unit"
 systemctl --user enable "$unit"
 if [[ -n $profile ]]; then edit_login "$profile"; fi
+for path in "${refreshable_profiles[@]}"; do refresh_stale_login "$path" || true; done
 if $gui; then apply_installer_answers; fi
 
 if in_sway; then

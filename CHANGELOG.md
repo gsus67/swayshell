@@ -9,6 +9,72 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Autoarranque de Sway en la consola `kmscon` de Fedora (#496).** En Fedora 45 la consola es
+  `kmscon` (el terminal es `/dev/pts/N`, no `/dev/tty1`, y `kmscon` es la dueña de la pantalla), así
+  que el bloque de `~/.profile` o equivalente escrito por `scripts/sway-autostart.py` no arrancaba
+  Sway. Ahora, sin sesión Wayland ni X11, arranca Sway en `tty1` con `exec sway` o, con
+  `KMS_START_SCRIPT=kmscon-launch-gui`, `XDG_VTNR=1`, sin `TMUX`, `STY`, `ZELLIJ` ni
+  `SSH_CONNECTION`, con `kmscon-launch-gui sh -c 'sway …'` (nombre fijo: nunca se ejecuta el valor
+  de la variable; `kmscon-launch-gui` es el lanzador del paquete oficial `kmscon` de Fedora,
+  `/usr/bin/kmscon-launch-gui`). En esa consola el bloque sustituye (`exec`) la shell de inicio de
+  sesión por un `/bin/sh` no interactivo que lo hace todo, sin trampas ni código propio de cada
+  shell (los parches sobre la shell de login fallaban de una forma distinta en cada una: `exit` con
+  trabajos en zsh, `^C` mientras lee el perfil). El lanzador termina con 0 aunque falte `sway`, así
+  que ese `sh` recoge el estado de `sway` por el descriptor 4 (que `sway` y sus hijos no heredan):
+  la sesión se cierra siempre (también con un `^C`) salvo con 127 (falta `sway` o el lanzador; un `sway` que termine él mismo con 127 es
+  indistinguible), y
+  entonces el `sh` se sustituye por `"${SHELL:-/bin/sh}" -l` con `SWAYSHELL_AUTOSTART=off`
+  exportada, que la condición del bloque comprueba para no entrar en bucle: esa shell lee el perfil
+  otra vez (las líneas anteriores al bloque se ejecutan de nuevo) y ejecuta las que lo siguen. El
+  127 del propio lanzador solo cuenta si `sway` no dio estado (no oculta una caída de `sway`, p. ej.
+  139). El bloque no sondea nada con `command -v` (regla 2: la configuración declara lo que hay);
+  funciona en sh, bash, zsh, dash y ksh. `scripts/install.sh` refresca el bloque de una instalación
+  anterior, en su sitio (las líneas del usuario que lo siguen no cambian de orden), en cada perfil
+  donde esté, también con finales de línea CRLF, cuando no se preguntó (sin terminal, con un gestor
+  gráfico activo, con una shell de entrada no soportada, con la ventana del instalador cuando no
+  ofreció la opción, fin de entrada sin escribir nada, una respuesta afirmativa o vacía no cerrada con
+  Intro como `s`, Ctrl-D, Ctrl-D o espacios, Ctrl-D, Ctrl-D); con `--yes` y terminal sí se pregunta. Si se
+  responde que no (o se desmarca la opción de la ventana), los bloques antiguos quedan como estaban,
+  también si la respuesta se escribió sin Intro y se cerró con el fin de entrada (`n`, Ctrl-D,
+  Ctrl-D). La pregunta acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas); antes
+  y después de la respuesta se quitan los caracteres de la clase `[:space:]` de la configuración
+  regional (con `LC_ALL=C`, solo espacio, tabulador, salto de línea, tabulador vertical, salto de
+  página y retorno de carro). Una respuesta no cerrada con Intro nunca cuenta como sí, en ninguna
+  pregunta del instalador (también las propuestas de paquetes): si, tras quitar los espacios, es
+  afirmativa o está vacía (`s`, Ctrl-D, Ctrl-D) no es una respuesta y no se instala nada ni se
+  añade el bloque (como el fin de entrada sin escribir nada), y por tanto sí refresca los bloques
+  antiguos, también el del perfil por el que se preguntó; cualquier otra rechaza y los conserva
+  (`n`, Ctrl-D, Ctrl-D). Los perfiles
+  candidatos (`login_profile_candidates`) se normalizan (barras repetidas o finales en `HOME` o
+  `ZDOTDIR`, componentes `.`) y se quita el que sea el mismo archivo que otro (`ZDOTDIR=$HOME/`), de modo
+  que cada perfil sale una sola vez en los avisos y en `--dry-run`, también si es de solo lectura.
+  Un `ZDOTDIR` relativo se toma desde `HOME`, como hace zsh al entrar (no desde el directorio donde se
+  lanzó el instalador), y solo un `ZDOTDIR` sin definir equivale a `HOME`: con `ZDOTDIR` definido y
+  vacío zsh lee `/.zprofile`, de modo que con zsh como shell de entrada el instalador se detiene antes
+  de escribir nada (`install.destination_outside_home`, como con `ZDOTDIR=/`), y con otro shell no
+  cambia nada ni toca `/`; `--uninstall` no se detiene por ese caso (nunca toca `/.zprofile`) y sigue
+  quitando el bloque de `~/.zprofile`. El nombre del shell de entrada lo calcula bash una sola vez
+  (`login_shell_name`, último componente de `SHELL`; `bash` si está vacío; sin definir, bash toma el
+  shell de la cuenta, el de `/etc/passwd`; si `SHELL` acaba en `/` se trata como bash) y lo recibe la
+  comprobación de destinos, de modo que ya no depende de que `SHELL` esté exportado ni de que acabe en
+  `/`. La
+  razón de un fallo del perfil sale en el idioma de los textos (`autostart.error_*`), no con el
+  `strerror` del sistema en inglés.
+  `--dry-run` hace la misma comprobación que la instalación, sin escribir: anuncia
+  (`install.dry_refresh_login`) solo los perfiles cuyo bloque antiguo cambiaría, y no dice nada de
+  uno que ya es el actual. Un perfil con el bloque mal formado, de solo lectura o que no se
+  puede escribir no aborta la instalación: avisa (`install.tty_login_refresh_skipped`) y sigue.
+  La excepción es el perfil por el que se pregunta, si se responde que sí: si su bloque está mal
+  formado, es de solo lectura o no se puede escribir, la instalación se detiene, y `--dry-run`,
+  que no pregunta y toma la respuesta de Intro (sí), se detiene igual con el mismo error.
+  En la consola `kmscon`, `XDG_CURRENT_DESKTOP=sway` se pone solo para `sway`, delante de su orden:
+  la shell que sustituye al inicio de sesión cuando falta `sway` (127) no la hereda. En `tty1`
+  se exporta como antes.
+  `--uninstall` lo retira. La prueba de humo (`tests/smoke/run-vm.sh`) acepta también la sesión en
+  el terminal virtual 1, pero exige que sea de Sway. Los textos dicen «en la primera consola
+  (tty1)». Las pruebas exigen en CI `zsh`, `dash` y `ksh` (instalados en
+  `.github/workflows/unit.yml`).
+
 - **Revisión de `main` (#492).** (1) El comentario de `update_stable` en `scripts/bootstrap.sh` decía
   que `swayshellctl update` salta las etiquetas que no apuntan a un commit; no es así: ambos toman la
   etiqueta `vX.Y.Z` más alta y, si no es un commit, se detienen con un error. Se corrige el comentario

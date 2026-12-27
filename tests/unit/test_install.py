@@ -1,8 +1,11 @@
+import contextlib
 import json
 import os
 import pty
 import re
 import runpy
+import select
+import shlex
 import shutil
 import signal
 import stat
@@ -12,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +36,17 @@ def mark_function_source():
     first = lines.index("complete_mark_path() {\n")
     last = lines.index("}\n", first)
     return "".join(lines[first:last + 1])
+
+
+def shell_functions(*names):
+    """The named functions of scripts/install.sh (a `{ }` or `( )` body), to run them on their own."""
+    lines = (ROOT / "scripts/install.sh").read_text(encoding="utf-8").splitlines(keepends=True)
+    parts = []
+    for name in names:
+        first = next(index for index, line in enumerate(lines) if line.startswith(f"{name}() "))
+        closing = "}\n" if lines[first].rstrip().endswith("{") else ")\n"
+        parts.append("".join(lines[first:lines.index(closing, first) + 1]))
+    return "\n".join(parts)
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -72,6 +87,9 @@ class InstallTests(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.home / "cache"),
         }
         self.env["SHELL"] = "/bin/bash"
+        # What the login block reads to tell a console from a remote or nested session: never the host's.
+        for name in ("KMS_START_SCRIPT", "TMUX", "STY", "ZELLIJ", "SSH_CONNECTION", "SWAYSHELL_AUTOSTART"):
+            self.env.pop(name, None)
         # The texts of the installer follow the system language: fix it, whatever the host speaks, and
         # drop what would override LANG. A test that checks another language sets it on purpose.
         self.env.pop("LC_ALL", None)
@@ -132,17 +150,22 @@ class InstallTests(unittest.TestCase):
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
 
-    def install_with_login_answer(self, answer, typed_ahead=b""):
+    def install_with_login_answer(self, answer, typed_ahead=b"", options=("--yes",), cwd=None):
         """Run the installer in a terminal and type the answer once the tty1 question is on screen."""
+        return self.run_with_answer([str(ROOT / "scripts/install.sh"), *options], answer, b"(tty1)? [S/n]",
+                                    typed_ahead, cwd=cwd)
+
+    def run_with_answer(self, command, answer, question, typed_ahead=b"", cwd=None):
+        """Run the command in a terminal and type the answer once the question is on screen."""
         master, terminal = pty.openpty()
-        command = [str(ROOT / "scripts/install.sh"), "--yes"]
         try:
             os.write(master, typed_ahead)
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-                with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env) as process:
+                with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env,
+                                    cwd=cwd) as process:
                     deadline = time.monotonic() + 15
                     while process.poll() is None and time.monotonic() < deadline:
-                        if answer and b"tty1? [S/n]" in os.pread(err.fileno(), 1 << 20, 0):
+                        if answer and question in os.pread(err.fileno(), 1 << 20, 0):
                             os.write(master, answer)
                             answer = b""
                         time.sleep(0.02)
@@ -645,7 +668,7 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(self.said("install.tty_login_unsupported", result.stderr, login_shell=shell),
                                 result.stderr)
-                self.assertNotIn("tty1? [S/n]", result.stderr)
+                self.assertNotIn("(tty1)? [S/n]", result.stderr)
                 for name in profiles:
                     self.assertFalse((self.home / name).exists(), name)
         # With a display manager the question would not have been asked either: nothing to explain.
@@ -2542,7 +2565,7 @@ class InstallTests(unittest.TestCase):
         for _ in range(2):
             result = self.install_with_login_answer(b"\n")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("tty1? [S/n]", result.stderr)
+            self.assertIn("la primera consola (tty1)? [S/n]", result.stderr)
             self.assertEqual(profile.read_bytes().count(b"exec sway"), 1)
         self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.install("--uninstall", "--dry-run").returncode, 0)
@@ -2562,14 +2585,260 @@ class InstallTests(unittest.TestCase):
         (self.home / "display-manager").touch()
         result = self.install_with_login_answer(b"\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("tty1? [S/n]", result.stderr)
+        self.assertNotIn("(tty1)? [S/n]", result.stderr)
         self.assertFalse(profile.exists())
 
     def test_tty_login_discards_an_enter_typed_before_the_question(self):
         result = self.install_with_login_answer(b"n\n", typed_ahead=b"\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("tty1? [S/n]", result.stderr)
+        self.assertIn("(tty1)? [S/n]", result.stderr)
         self.assertFalse((self.home / ".bash_profile").exists())
+
+    def test_an_answer_not_closed_with_enter_is_never_yes(self):
+        profile = self.home / ".bash_profile"
+        for answer in (b"n\x04\x04", b"s\x04\x04", b"  \x04\x04", b"x\x04\x04"):
+            with self.subTest(answer=answer):
+                result = self.install_with_login_answer(answer)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(profile.exists())
+
+    def test_a_package_proposal_answered_without_enter_installs_nothing(self):
+        installer = self.home / "package-manager"
+        installer.write_text('#!/bin/sh\nprintf "run\\n" >> "$HOME/package-manager.log"\n', encoding="utf-8")
+        installer.chmod(0o700)
+        script = "\n".join((
+            "set -euo pipefail",
+            shell_functions("confirm_default_yes", "discard_typed_input", "offer_packages"),
+            "message() { printf '%s\\n' \"$1\"; }",
+            'translator=""',
+            "yes=false gui=false dry_run=false",
+            f"manager_command=({shlex.quote(str(installer))} install)",
+            "declare -A packages=([foot]=foot)",
+            "status=0",
+            "offer_packages required foot || status=$?",
+            'printf "status=%s\\n" "$status"',
+        ))
+        for answer, installed in ((b"s\x04\x04", False), (b"  \x04\x04", False), (b"n\x04\x04", False),
+                                  (b"s\n", True)):
+            with self.subTest(answer=answer):
+                (self.home / "package-manager.log").unlink(missing_ok=True)
+                result = self.run_with_answer(["/bin/bash", "-c", script], answer, b"install.required_prompt")
+                self.assertEqual((self.home / "package-manager.log").exists(), installed, result.stderr)
+                self.assertIn("status=0" if installed else "status=1", result.stdout)
+
+    def test_login_profiles_are_listed_once_whatever_the_slashes(self):
+        script = (shell_functions("normalize_dir", "zsh_dir", "login_profile_candidates")
+                  + "\nlogin_profile_candidates\n")
+        home = str(self.home)
+        names = (".bash_profile", ".bash_login", ".profile", ".zprofile")
+        for label, variables, expected in (
+            ("slash at the end of HOME", {"HOME": f"{home}/"}, names),
+            ("several slashes at the end of HOME", {"HOME": f"{home}//"}, names),
+            ("ZDOTDIR with a slash, the same as HOME", {"ZDOTDIR": f"{home}/"}, names),
+            ("ZDOTDIR with dot components, the same as HOME", {"ZDOTDIR": f"{home}/./"}, names),
+            ("ZDOTDIR apart, with a slash", {"ZDOTDIR": f"{home}/zsh//"}, (*names, "zsh/.zprofile")),
+        ):
+            with self.subTest(label):
+                environment = {**self.env, **variables}
+                if "ZDOTDIR" not in variables:
+                    environment.pop("ZDOTDIR", None)
+                result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"], env=environment,
+                                      timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                listed = result.stdout.splitlines()
+                self.assertEqual(len(listed), len(set(listed)), listed)
+                self.assertCountEqual(listed, [f"{home}/{name}" for name in expected])
+
+    def test_a_relative_zdotdir_is_taken_below_home(self):
+        script = (shell_functions("normalize_dir", "zsh_dir", "login_profile_candidates")
+                  + "\nlogin_profile_candidates\n")
+        home = str(self.home)
+        for zdotdir, expected in ((".", None), ("./", None), ("././.", None), ("x", "x/.zprofile"),
+                                  ("./x//", "x/.zprofile")):
+            with self.subTest(zdotdir=zdotdir):
+                with tempfile.TemporaryDirectory() as elsewhere:
+                    result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"], cwd=elsewhere,
+                                          env={**self.env, "ZDOTDIR": zdotdir}, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                names = (".bash_profile", ".bash_login", ".profile", ".zprofile")
+                wanted = [f"{home}/{name}" for name in names] + ([f"{home}/{expected}"] if expected else [])
+                listed = result.stdout.splitlines()
+                self.assertTrue(all(path.startswith(f"{home}/") for path in listed), listed)
+                self.assertCountEqual(listed, wanted)
+
+    def test_a_relative_zdotdir_gets_the_tty1_block_below_home_not_where_the_install_was_launched(self):
+        self.env["SHELL"] = "/usr/bin/zsh"
+        self.env["ZDOTDIR"] = "x"
+        (self.home / "x").mkdir()
+        profile = self.home / "x/.zprofile"
+        with tempfile.TemporaryDirectory() as elsewhere:
+            result = self.install_with_login_answer(b"\n", cwd=elsewhere)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("(tty1)? [S/n]", result.stderr)
+            self.assertEqual(profile.read_bytes().count(b"exec sway"), 1)
+            self.assertFalse((self.home / ".zprofile").exists())
+            # Nothing was written where the installer was launched from.
+            self.assertEqual(list(Path(elsewhere).rglob("*")), [])
+            self.assertEqual(self.install("--uninstall", cwd=elsewhere).returncode, 0)
+            self.assertFalse(profile.exists())
+            self.assertEqual(list(Path(elsewhere).rglob("*")), [])
+
+    def test_an_empty_zdotdir_is_not_home_for_zsh_and_writes_nothing_in_the_root(self):
+        # zsh reads /.zprofile when ZDOTDIR is set and empty: that is outside HOME, as ZDOTDIR=/ is.
+        self.env["ZDOTDIR"] = ""
+        for shell, stops in (("/usr/bin/zsh", True), ("/bin/bash", False), ("/usr/bin/fish", False)):
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = shell
+                result = self.install_with_login_answer(b"\n")
+                if stops:
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(self.said("install.destination_outside_home", result.stderr,
+                                              path="/.zprofile", resolved="/.zprofile"), result.stderr)
+                    self.assertNotIn("(tty1)? [S/n]", result.stderr)
+                    self.assertFalse((self.home / ".zprofile").exists())
+                    self.assertNotEqual(self.install("--dry-run").returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(self.said("install.destination_outside_home", result.stderr,
+                                               path="/.zprofile", resolved="/.zprofile"), result.stderr)
+                self.assertFalse((self.home / ".zprofile").exists())
+        # What the shell functions list never includes /.zprofile, whatever the shell: it is not written.
+        script = shell_functions("normalize_dir", "zsh_dir", "login_profile_candidates") + "\nlogin_profile_candidates\n"
+        result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"], timeout=15, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listed = result.stdout.splitlines()
+        self.assertNotIn("/.zprofile", listed)
+        self.assertIn(f"{self.home}/.zprofile", listed)
+
+    def test_the_destination_check_and_the_login_profile_use_the_same_shell_name(self):
+        # SHELL is a bash variable that need not be exported (bash fills it in from the password
+        # database): the harness sets it without exporting it, so the answer never depends on the
+        # host's password database nor on the environment Python would inherit.
+        script = "\n".join((
+            "set -uo pipefail",
+            shell_functions("login_shell_name", "check_destinations", "normalize_dir", "zsh_dir", "login_profile"),
+            "fail() { printf '%s\\n' \"$1\" >&2; exit 9; }",
+            f"root={shlex.quote(str(ROOT))}",
+            f"translator={shlex.quote(sys.executable)}",
+            "uninstall=$2",
+            'SHELL=$1; export -n SHELL',
+            'printf "name=%s\\n" "$(login_shell_name)"',
+            'printf "profile=%s\\n" "$(login_profile)"',
+            "status=0",
+            "check_destinations || status=$?",
+            'printf "status=%s\\n" "$status"',
+        ))
+        environment = {**self.env, "ZDOTDIR": ""}
+        del environment["SHELL"]
+        for shell, uninstall, name, profile, stops in (
+            ("/usr/bin/zsh", "false", "zsh", "/.zprofile", True),
+            ("zsh", "false", "zsh", "/.zprofile", True),
+            # A name ending in a slash is no name: the login profile is bash's and zsh reads nothing.
+            ("/usr/bin/zsh/", "false", "", f"{self.home}/.bash_profile", False),
+            ("/usr/bin/bash", "false", "bash", f"{self.home}/.bash_profile", False),
+            ("", "false", "bash", f"{self.home}/.bash_profile", False),
+            ("/usr/bin/zsh", "true", "zsh", "/.zprofile", False),
+        ):
+            with self.subTest(shell=shell, uninstall=uninstall):
+                result = run_in_group(["/bin/bash", "-c", script, "harness", shell, uninstall],
+                                      env=environment, timeout=30)
+                lines = result.stdout.splitlines()
+                self.assertIn(f"name={name}", lines, result.stderr)
+                self.assertIn(f"profile={profile}", lines, result.stderr)
+                self.assertIn("status=1" if stops else "status=0", lines, result.stderr)
+                self.assertEqual(self.said("install.destination_outside_home", result.stderr,
+                                           path="/.zprofile", resolved="/.zprofile"), stops, result.stderr)
+
+    def test_an_empty_zdotdir_does_not_stop_the_uninstall_and_it_takes_the_block_out_of_home(self):
+        # The install stops (zsh would read /.zprofile), but the uninstall never touches that file: it
+        # still takes the block out of ~/.zprofile, which an earlier install with ZDOTDIR unset wrote.
+        self.env["SHELL"] = "/usr/bin/zsh"
+        self.env.pop("ZDOTDIR", None)
+        profile = self.home / ".zprofile"
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes().count(b"exec sway"), 1)
+        self.env["ZDOTDIR"] = ""
+        stopped = self.install_with_login_answer(b"\n")
+        self.assertNotEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertTrue(self.said("install.destination_outside_home", stopped.stderr,
+                                  path="/.zprofile", resolved="/.zprofile"), stopped.stderr)
+        for options in (("--uninstall", "--dry-run"), ("--uninstall",)):
+            with self.subTest(options=options):
+                result = self.install(*options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(self.said("install.destination_outside_home", result.stderr,
+                                           path="/.zprofile", resolved="/.zprofile"), result.stderr)
+                # The dry run leaves the block; the real uninstall takes it out.
+                self.assertEqual(profile.exists(), options == ("--uninstall", "--dry-run"))
+        self.assertFalse(profile.exists())
+
+    def test_a_read_only_profile_of_a_relative_zdotdir_is_in_home_and_named_once(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes read-only files")
+        (self.home / "x").mkdir()
+
+        def remove(profile):
+            # Each round removes its own profile, so the next one starts with only its own file.
+            try:
+                profile.chmod(0o600)
+                profile.unlink()
+            except FileNotFoundError:
+                pass
+
+        for zdotdir, profile in ((".", self.home / ".zprofile"), ("x", self.home / "x/.zprofile")):
+            with self.subTest(zdotdir=zdotdir), tempfile.TemporaryDirectory() as elsewhere:
+                self.addCleanup(remove, profile)
+                try:
+                    profile.write_bytes(self.OLD_TTY_LOGIN)
+                    profile.chmod(0o400)
+                    self.env["ZDOTDIR"] = zdotdir
+                    for options in (["--yes"], ["--dry-run"]):
+                        result = self.install(*options, cwd=elsewhere)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(profile.read_bytes(), self.OLD_TTY_LOGIN)
+                        self.assertEqual(result.stderr.count(str(profile)), 1, result.stderr)
+                        self.assertEqual(result.stderr.count(".zprofile"), 1, result.stderr)
+                    # Nothing was written where the installer was launched from.
+                    self.assertEqual(list(Path(elsewhere).rglob("*")), [])
+                finally:
+                    remove(profile)
+
+    def test_a_read_only_profile_is_named_once_when_home_and_zdotdir_end_in_a_slash(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes read-only files")
+        profile = self.home / ".zprofile"
+        profile.write_bytes(self.OLD_TTY_LOGIN)
+        profile.chmod(0o400)
+        self.addCleanup(profile.chmod, 0o600)
+        self.env["HOME"] = f"{self.home}/"
+        self.env["ZDOTDIR"] = f"{self.home}/"
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), self.OLD_TTY_LOGIN)
+        self.assertEqual(result.stderr.count(str(profile)), 1, result.stderr)
+        self.assertEqual(len(re.findall("no se actualizó el bloque", result.stderr)), 1, result.stderr)
+        dry = self.install("--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(dry.stderr.count(str(profile)), 1, dry.stderr)
+        # The dry run says what the install would do, not what it did.
+        self.assertIn("no actualizaría el bloque", dry.stderr)
+        self.assertNotIn("no se actualizó el bloque", dry.stderr)
+
+    def test_the_reason_a_login_profile_fails_is_in_the_language_of_the_texts(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any file")
+        profile = self.home / ".profile"
+        profile.write_bytes(b"# mine\n")
+        profile.chmod(0)
+        self.addCleanup(profile.chmod, 0o600)
+        for language, expected in (("es_ES.UTF-8", "permiso denegado"), ("en_US.UTF-8", "permission denied")):
+            with self.subTest(language):
+                self.env["LANG"] = language
+                result = self.run_command(Path(sys.executable), str(ROOT / "scripts/sway-autostart.py"),
+                                          "--login-profile", str(profile))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), f"{profile}: {expected}")
 
     def test_tty_login_accepts_accented_yes(self):
         result = self.install_with_login_answer("  Sí \n".encode())
@@ -2580,7 +2849,7 @@ class InstallTests(unittest.TestCase):
         self.env["LC_ALL"] = "C"
         result = self.install_with_login_answer("sí\n".encode())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("tty1? [S/n]", result.stderr)
+        self.assertIn("(tty1)? [S/n]", result.stderr)
         profile = self.home / ".bash_profile"
         self.assertTrue(profile.is_file(), result.stderr)
         self.assertIn(b"exec sway", profile.read_bytes())
@@ -2645,6 +2914,607 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(profile.read_bytes(), original)
         self.assertEqual(profile.stat().st_mode & 0o777, 0o640)
+
+    KMS_CONSOLE: ClassVar = {"TEST_TTY": "/dev/pts/0", "KMS_START_SCRIPT": "kmscon-launch-gui", "XDG_VTNR": "1"}
+    # The block as the releases before the kmscon console wrote it.
+    OLD_TTY_LOGIN = (b'# BEGIN swayshell (Sway on tty1)\n'
+                     b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] &&\n'
+                     b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then\n'
+                     b'    export XDG_CURRENT_DESKTOP=sway\n'
+                     b'    exec sway\n'
+                     b'fi\n'
+                     b'# END swayshell (Sway on tty1)\n')
+
+    # What the Fedora launcher does: it runs the command and ends with a printf, so its status is 0
+    # whatever became of the command.
+    KMS_SWAY_OUTPUT = "launcher started\nstarted as sway\nlauncher done"
+
+    def login_shell_environment(self, programs=("tty", "sway", "kmscon-launch-gui"), scripts=None, **variables):
+        """The environment of a login shell with only `programs` (and `sh`) on its PATH."""
+        stubs = self.home / "login-path"
+        shutil.rmtree(stubs, ignore_errors=True)
+        stubs.mkdir()
+        bodies = {"tty": 'printf "%s\\n" "$TEST_TTY"\n',
+                  "sway": 'printf "started as %s\\n" "$XDG_CURRENT_DESKTOP"\n',
+                  "kmscon-launch-gui": 'printf "launcher started\\n"\n"$@"\nprintf "launcher done\\n"\n',
+                  **(scripts or {})}
+        # The block itself runs /bin/sh; what that sh starts comes only from this PATH.
+        for name in dict.fromkeys((*programs, "sh")):
+            path = stubs / name
+            if name in ("sh", "sleep"):
+                path.symlink_to(shutil.which(name))
+                continue
+            path.write_text("#!/bin/sh\n" + bodies[name], encoding="utf-8")
+            path.chmod(0o700)
+        return {**self.env, "PATH": str(stubs), "XDG_CURRENT_DESKTOP": "test-desktop",
+                "TEST_TTY": "/dev/tty2", **variables}
+
+    def login_shell_result(self, shell, profile, **options):
+        """A login shell reading the profile (see `login_shell_environment` for the options)."""
+        environment = self.login_shell_environment(SHELL=shell, **options)
+        return run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
+                            env=environment, timeout=15)
+
+    # What the tests of a login that stays open look for in the output (the system's profiles may print more).
+    LOGIN_MARKS: ClassVar = ("launcher started", "started as sway", "launcher done", "after the block",
+                             "login open", "continued")
+
+    def interactive_shell_wrapper(self, shell):
+        """A program named like `shell` that starts it interactive (-i): the path to use as SHELL.
+
+        The login that stays open is interactive, as on the console: a non-interactive dash dies in the
+        profile.d scripts of Fedora, an interactive one goes on. The shell that reads the profile stays the
+        real one; only the shell that replaces it goes through the wrapper.
+        """
+        wrapper = self.home / Path(shell).name
+        wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(shell)} -i "$@"\n', encoding="utf-8")
+        wrapper.chmod(0o700)
+        return str(wrapper)
+
+    @staticmethod
+    def without_osc(output):
+        """The output without the OSC sequences that the profile.d scripts of an interactive bash print."""
+        return re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", output)
+
+    def open_login_marks(self, shell, profile, **options):
+        """The marked lines printed by a login shell that reads the profile (see `login_shell_environment`).
+
+        Where the block leaves the login open, the shell is replaced by the login shell of the user (`-l`),
+        which reads the profile again from its start (zsh reads it as ~/.zprofile), runs the lines that follow
+        the block and then what is typed at it ("login open"); "continued" would mean the first shell went on.
+        """
+        (self.home / ".zprofile").write_bytes(profile.read_bytes())
+        typed = self.home / "typed"
+        typed.write_text('printf "login open\\n"\n', encoding="utf-8")
+        environment = self.login_shell_environment(SHELL=self.interactive_shell_wrapper(shell), **options)
+        environment["PS1"] = environment["PROMPT"] = ""
+        with typed.open("rb") as stdin:
+            result = run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
+                                  env=environment, timeout=15, stdin=stdin)
+        output = self.without_osc(result.stdout)
+        return [line for line in output.splitlines() if line in self.LOGIN_MARKS]
+
+    def interactive_login_shell(self, shell, profile, interrupt_after=None, **options):
+        """An interactive shell on a terminal, with a job in the background, that reads the profile.
+
+        Returns what it printed and whether it ended. The job is ended by its PID (printed by the shell).
+        With `interrupt_after`, a ^C is typed once that text is on the screen (the terminal sends SIGINT).
+        """
+        flags = {"zsh": ["-f", "-i"], "bash": ["--norc", "--noprofile", "-i"], "dash": ["-i"],
+                 "ksh": ["-i"]}[Path(shell).name]
+        environment = self.login_shell_environment(programs=("tty", "sway", "kmscon-launch-gui", "sleep"),
+                                                   SHELL=shell, **options)
+        environment["PS1"] = environment["PROMPT"] = ""
+        pid, master = pty.fork()
+        if pid == 0:
+            os.execve(shell, [shell, *flags], environment)  # noqa: S606 - the shell under test, no user input
+        output = b""
+        ended = False
+
+        def read_available(wait):
+            nonlocal output
+            try:
+                if select.select([master], [], [], wait)[0]:
+                    output += os.read(master, 4096)
+            except OSError:  # the terminal has no other side: the shell ended
+                pass
+
+        try:
+            # The markers are built by printf: the echo of the typed lines is not taken for them.
+            os.write(master, b"sleep 300 & printf 'JOB=%s\\n' $!\n")
+            os.write(master, f". '{profile}'\n".encode())
+            os.write(master, b"printf 'CONT%s\\n' INUED\n")
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and b"CONTINUED" not in output:
+                ended = os.waitpid(pid, os.WNOHANG)[0] != 0
+                read_available(0.1)
+                if interrupt_after and interrupt_after.encode() in output:
+                    os.write(master, b"\x03")
+                    interrupt_after = None
+                if ended:
+                    break
+            for _ in range(5):
+                read_available(0.05)
+            return output.decode("utf-8", "replace"), ended
+        finally:
+            found = re.search(rb"JOB=(\d+)", output)
+            if found:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(found.group(1)), signal.SIGKILL)
+            if not ended:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+                # Reaped with a limit: if the killed child is not gone in 5 s, kill it again (only this child).
+                limit = time.monotonic() + 5
+                with contextlib.suppress(ChildProcessError, ProcessLookupError):
+                    while os.waitpid(pid, os.WNOHANG)[0] == 0:
+                        if time.monotonic() >= limit:
+                            os.kill(pid, signal.SIGKILL)
+                            break
+                        time.sleep(0.01)
+            os.close(master)
+
+    def login_shell_output(self, shell, profile, **options):
+        """What a login shell prints when it reads the profile and goes on to the next command."""
+        result = self.login_shell_result(shell, profile, **options)
+        result.check_returncode()
+        return result.stdout.strip()
+
+    def installed_login_profile(self):
+        profile = self.home / ".profile"
+        profile.write_bytes(b"# user profile\n")
+        result = self.install_with_login_answer(b"s\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return profile
+
+    def login_shells(self):
+        shells = {name: shutil.which(name) for name in ("sh", "bash", "zsh", "dash", "ksh")}
+        missing = [name for name, path in shells.items() if not path]
+        # CI installs every shell the login block supports: a missing one there is a failure, not a skip.
+        if missing and os.environ.get("GITHUB_ACTIONS") == "true":
+            self.fail(f"login shells missing in CI: {missing}")
+        for name in missing:
+            with self.subTest(shell=name):
+                self.skipTest(f"{name} is not installed")
+        return {name: path for name, path in shells.items() if path}
+
+    def test_tty_login_starts_sway_through_the_kmscon_launcher_in_every_shell(self):
+        profile = self.installed_login_profile()
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell):
+                result = self.login_shell_result(path, profile, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
+                self.assertEqual(self.login_shell_output(path, profile, TEST_TTY="/dev/tty1"), "started as sway")
+                self.assertEqual(self.login_shell_output(path, profile), "continued")
+
+    def test_tty_login_on_kmscon_ends_the_session_however_sway_ends(self):
+        profile = self.installed_login_profile()
+        started = 'printf "started as sway\\n"\n'
+        # The launcher ends with status 0 in all of them: only sway's own status tells how it ended.
+        cases = {
+            "exit 0": started,
+            "exit 1": started + "exit 1\n",
+            "exit 2": started + "exit 2\n",
+            "killed by a signal": started + "kill -TERM $$\n",
+            "killed outright": started + "kill -KILL $$\n",
+        }
+        for shell, path in self.login_shells().items():
+            for name, body in cases.items():
+                with self.subTest(shell=shell, case=name):
+                    result = self.login_shell_result(path, profile, scripts={"sway": body}, **self.KMS_CONSOLE)
+                    # Neither the console nor the next command of the profile is left to run.
+                    self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
+
+    def test_tty_login_on_kmscon_does_not_wait_for_a_child_that_outlives_sway(self):
+        profile = self.installed_login_profile()
+        body = 'printf "started as sway\\n"\nsleep 60 &\n'
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell):
+                # The child may not hold the status channel: the run ends well before the child (or the timeout).
+                result = self.login_shell_result(path, profile, programs=("tty", "sway", "kmscon-launch-gui", "sleep"),
+                                                 scripts={"sway": body}, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
+
+    def test_tty_login_on_kmscon_ends_an_interactive_shell_that_has_a_background_job(self):
+        profile = self.installed_login_profile()
+        # zsh's `exit` only warns about a running job (and bash's can too): the shell is replaced.
+        for shell, path in self.login_shells().items():
+            if shell not in ("bash", "zsh"):
+                continue
+            with self.subTest(shell=shell):
+                output, ended = self.interactive_login_shell(path, profile, **self.KMS_CONSOLE)
+                self.assertIn("started as sway", output)
+                self.assertIn("launcher done", output)
+                self.assertNotIn("CONTINUED", output)
+                self.assertTrue(ended, output)
+
+    def test_tty_login_on_kmscon_ends_an_interactive_shell_when_a_ctrl_c_reaches_it(self):
+        profile = self.installed_login_profile()
+        # The ^C reaches the sh that replaced the shell and everything under it (as when sway falls and the
+        # terminal gets it): the session ends in every shell, with no prompt left open.
+        scripts = {"sway": 'printf "started as sway\\n"\nsleep 30\n'}
+        for shell, path in self.login_shells().items():
+            if shell == "sh":  # the same program as one of the others
+                continue
+            with self.subTest(shell=shell):
+                output, ended = self.interactive_login_shell(path, profile, interrupt_after="started as sway",
+                                                             scripts=scripts, **self.KMS_CONSOLE)
+                self.assertIn("started as sway", output)
+                self.assertNotIn("CONTINUED", output)
+                self.assertTrue(ended, output)
+
+    def test_tty_login_on_kmscon_leaves_a_login_shell_open_once_without_a_loop(self):
+        profile = self.installed_login_profile()
+        with profile.open("ab") as handle:
+            handle.write(b'printf "after the block\\n"\n')
+        # The launcher or sway is missing (127): the shell is replaced by the login shell of the user, which
+        # reads the profile again, skips the block (SWAYSHELL_AUTOSTART=off), runs the lines after it, and
+        # stays open. Were the block run again, the launcher would too, and the run would not end.
+        # Without sway the launcher still ends with status 0; what it prints is not taken for sway's status.
+        cases = {
+            "missing sway": (("tty", "kmscon-launch-gui"), ["launcher started", "launcher done"]),
+            "missing launcher": (("tty", "sway"), []),
+            "missing both": (("tty",), []),
+        }
+        for shell, path in self.login_shells().items():
+            for name, (programs, started) in cases.items():
+                with self.subTest(shell=shell, case=name):
+                    self.assertEqual(self.open_login_marks(path, profile, programs=programs, **self.KMS_CONSOLE),
+                                     [*started, "after the block", "login open"])
+
+    def test_tty_login_on_kmscon_leaves_the_login_open_with_sh_when_the_shell_is_not_known(self):
+        profile = self.installed_login_profile()
+        with profile.open("ab") as handle:
+            handle.write(b'printf "after the block\\n"\n')
+        typed = self.home / "typed"
+        typed.write_text('printf "login open\\n"\n', encoding="utf-8")
+        for value in ("", None):
+            with self.subTest(shell=value):
+                environment = self.login_shell_environment(programs=("tty",), **self.KMS_CONSOLE)
+                if value is None:
+                    del environment["SHELL"]
+                else:
+                    environment["SHELL"] = value
+                with typed.open("rb") as stdin:
+                    result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
+                                          env=environment, timeout=15, stdin=stdin)
+                marks = [line for line in result.stdout.splitlines() if line in self.LOGIN_MARKS]
+                self.assertEqual(marks, ["after the block", "login open"])
+
+    def test_tty_login_on_kmscon_keeps_the_status_of_sway_when_the_launcher_ends_with_127(self):
+        profile = self.installed_login_profile()
+        scripts = {"kmscon-launch-gui": 'printf "launcher started\\n"\n"$@"\nexit 127\n',
+                   "sway": 'printf "started as sway\\n"\nexit 139\n'}
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell):
+                # Sway fell with 139: the 127 of the launcher itself does not keep the login open.
+                result = self.login_shell_result(path, profile, scripts=scripts, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), "launcher started\nstarted as sway")
+
+    def test_tty_login_on_kmscon_needs_every_condition(self):
+        profile = self.installed_login_profile()
+        cases = {
+            "other virtual terminal": {"XDG_VTNR": "2"},
+            "no virtual terminal": {"XDG_VTNR": ""},
+            "other launcher": {"KMS_START_SCRIPT": "other-launcher"},
+            "no launcher": {"KMS_START_SCRIPT": ""},
+            "tmux": {"TMUX": "tmux-1000/default,1,0"},
+            "screen": {"STY": "1.pts-0.host"},
+            "zellij": {"ZELLIJ": "0"},
+            "ssh": {"SSH_CONNECTION": "192.0.2.1 5000 192.0.2.2 22"},
+            "wayland": {"WAYLAND_DISPLAY": "wayland-1"},
+            "x11": {"DISPLAY": ":0"},
+            "login left open": {"SWAYSHELL_AUTOSTART": "off"},
+        }
+        for shell, path in self.login_shells().items():
+            for name, variables in cases.items():
+                with self.subTest(shell=shell, case=name):
+                    self.assertEqual(self.login_shell_output(path, profile, **{**self.KMS_CONSOLE, **variables}),
+                                     "continued")
+
+    def test_dry_run_announces_the_refresh_of_the_login_block_of_an_earlier_install(self):
+        held = self.home / ".profile"
+        held.write_bytes(b"# user profile\n" + self.OLD_TTY_LOGIN)
+        plain = self.home / ".bash_login"
+        plain.write_bytes(b"# user profile without the block\n")
+        before = (held.read_bytes(), plain.read_bytes())
+        settings = self.config_home / "swayshell/config.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        for language, text in (("es", "Se actualizaría el bloque de arranque de Sway de una instalación anterior en"),
+                               ("en", "The installer would update the Sway start block of an earlier install in")):
+            with self.subTest(language=language):
+                settings.write_text(f'{{"lang": "{language}"}}')
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"{text} {held} ", result.stdout)
+                self.assertNotIn(str(plain), result.stdout)
+                self.assertEqual((held.read_bytes(), plain.read_bytes()), before)
+        held.unlink()
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("start block", result.stdout)
+        self.assertNotIn("bloque de arranque", result.stdout)
+
+    ANNOUNCED_REFRESH: ClassVar = "Se actualizaría el bloque de arranque|would update the Sway start block"
+    SKIPPED_REFRESH: ClassVar = "no se actualizó el bloque|was not updated"
+    DRY_SKIPPED_REFRESH: ClassVar = "no actualizaría el bloque|would not update the Sway start block"
+
+    def test_dry_run_says_nothing_about_a_login_block_that_is_already_current(self):
+        profile = self.installed_login_profile()
+        before = profile.read_bytes()
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_REFRESH)
+        self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertNotRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
+        self.assertEqual(profile.read_bytes(), before)
+
+    def test_dry_run_warns_about_a_login_block_that_cannot_be_refreshed(self):
+        profile = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        profile.write_bytes(damaged)
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
+        self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertIn(str(profile), result.stderr)
+        self.assertNotRegex(result.stdout, self.ANNOUNCED_REFRESH)
+        self.assertEqual(profile.read_bytes(), damaged)
+
+    def test_tty_login_on_kmscon_gives_the_desktop_name_to_sway_alone(self):
+        profile = self.installed_login_profile()
+        typed = self.home / "typed"
+        typed.write_text('printf "desktop=%s\\n" "${XDG_CURRENT_DESKTOP:-unset}"\n', encoding="utf-8")
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell, case="missing sway"):
+                # Sway is missing (127): the shell that replaces the login does not inherit the name.
+                environment = self.login_shell_environment(programs=("tty", "kmscon-launch-gui"),
+                                                           SHELL=self.interactive_shell_wrapper(path),
+                                                           **self.KMS_CONSOLE)
+                environment["PS1"] = environment["PROMPT"] = ""
+                del environment["XDG_CURRENT_DESKTOP"]
+                with typed.open("rb") as stdin:
+                    result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
+                                          env=environment, timeout=15, stdin=stdin)
+                self.assertIn("desktop=unset", self.without_osc(result.stdout).splitlines())
+            with self.subTest(shell=shell, case="sway present"):
+                environment = self.login_shell_environment(SHELL=path, **self.KMS_CONSOLE)
+                del environment["XDG_CURRENT_DESKTOP"]
+                result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
+                                      env=environment, timeout=15)
+                self.assertIn("started as sway", result.stdout.splitlines())
+
+    def test_tty_login_runs_the_fixed_launcher_name_and_never_the_launcher_variable(self):
+        profile = self.installed_login_profile()
+        block = profile.read_bytes()
+        # The variable is only compared, once; the program that runs is the fixed name with a fixed argument.
+        self.assertEqual(block.count(b"KMS_START_SCRIPT"), 1)
+        self.assertIn(b'[ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ]', block)
+        # Inside the single quotes of the script of /bin/sh the quotes of the launcher's argument are '\\''.
+        self.assertIn(b"""(kmscon-launch-gui sh -c '\\''XDG_CURRENT_DESKTOP=sway sway 4>&-; echo "$?" >&4'\\'' 4>&1 >&3 3>&-)""", block)
+        # The desktop name is exported once, for tty1 alone: the kmscon branch gives it to sway only.
+        self.assertEqual(block.count(b"export XDG_CURRENT_DESKTOP=sway"), 1)
+        self.assertNotIn(b"exec kmscon-launch-gui", block)
+        # The login shell is replaced by a non-interactive sh that does it all: no traps, no shell-specific code.
+        self.assertIn(b"exec /bin/sh -c '", block)
+        self.assertIn(b'[ "$swayshell_sway" = 127 ] || exit 0', block)
+        self.assertIn(b'exec "${SHELL:-/bin/sh}" -l', block)
+        # The marker is looked at once (the condition), set once and exported once.
+        self.assertEqual(block.count(b"SWAYSHELL_AUTOSTART"), 3)
+        self.assertIn(b'[ "${SWAYSHELL_AUTOSTART:-}" != off ]', block)
+        for gone in (b"trap", b"ZSH_VERSION", b"exec true"):
+            self.assertNotIn(gone, block)
+        # The branch is entered (the launcher runs sway through a fixed program), whatever the shell.
+        for shell, path in self.login_shells().items():
+            with self.subTest(shell=shell):
+                result = self.login_shell_result(path, profile, **self.KMS_CONSOLE)
+                self.assertEqual(result.stdout.strip(), self.KMS_SWAY_OUTPUT)
+        marker = self.home / "executed"
+        for value in (f"touch {marker}", str(marker)):
+            with self.subTest(value=value):
+                self.assertEqual(self.login_shell_output("/bin/sh", profile,
+                                                         **{**self.KMS_CONSOLE, "KMS_START_SCRIPT": value}),
+                                 "continued")
+        self.assertFalse(marker.exists())
+
+    def test_tty_login_probes_for_no_program(self):
+        block = self.installed_login_profile().read_bytes()
+        for probe in (b"command -v", b"which ", b"type ", b"hash "):
+            self.assertNotIn(probe, block)
+
+    def test_a_login_profile_with_the_old_block_gets_the_new_one_where_nothing_was_asked(self):
+        original = b"# user profile\nexport KEEP=1\n"
+        profile = self.home / ".profile"
+        self.env["SHELL"] = "/bin/sh"
+        for label, install in (
+            ("without a terminal", lambda: self.install("--yes")),
+            ("with no answer", lambda: self.install_with_login_answer(b"\x04")),
+            # A yes or blank not closed with Enter is no answer either: the old block is refreshed.
+            ("with yes not closed with Enter", lambda: self.install_with_login_answer(b"s\x04\x04")),
+            ("with spaces not closed with Enter", lambda: self.install_with_login_answer(b"  \x04\x04")),
+            ("accepting the offer", lambda: self.install_with_login_answer(b"s\n")),
+        ):
+            with self.subTest(label):
+                profile.write_bytes(original + self.OLD_TTY_LOGIN)
+                result = install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                content = profile.read_bytes()
+                self.assertEqual(content.count(b"# BEGIN swayshell (Sway on tty1)"), 1)
+                self.assertEqual(content.count(b"# END swayshell (Sway on tty1)"), 1)
+                self.assertIn(b"kmscon-launch-gui sh -c", content)
+                self.assertTrue(content.startswith(original))
+                self.assertEqual(self.install("--uninstall").returncode, 0)
+                self.assertEqual(profile.read_bytes(), original)
+
+    def test_declining_the_offer_leaves_an_old_login_block_as_it_was(self):
+        original = b"# user profile\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n"
+        profile = self.home / ".profile"
+        self.env["SHELL"] = "/bin/sh"
+        profile.write_bytes(original)
+        other = self.home / ".bash_login"
+        other.write_bytes(self.OLD_TTY_LOGIN)
+        result = self.install_with_login_answer(b"n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), original)
+        self.assertEqual(other.read_bytes(), self.OLD_TTY_LOGIN)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(profile.read_bytes(), b"# user profile\nexport AFTER=1\n")
+
+    def test_declining_with_an_answer_ended_by_end_of_input_leaves_an_old_login_block_as_it_was(self):
+        # "n" without Enter, then Ctrl-D twice (the first only hands the text over): it is an answer, not
+        # the end of input with nothing typed, so the block of an earlier install is not refreshed.
+        original = b"# user profile\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n"
+        profile = self.home / ".profile"
+        self.env["SHELL"] = "/bin/sh"
+        profile.write_bytes(original)
+        other = self.home / ".bash_login"
+        other.write_bytes(self.OLD_TTY_LOGIN)
+        result = self.install_with_login_answer(b"n\x04\x04")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), original)
+        self.assertEqual(other.read_bytes(), self.OLD_TTY_LOGIN)
+
+    def test_an_old_login_block_is_replaced_where_it_is(self):
+        profile = self.home / ".profile"
+        profile.write_bytes(b"# before\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n")
+        self.env["SHELL"] = "/bin/sh"
+        self.assertEqual(self.install("--yes").returncode, 0)
+        content = profile.read_bytes()
+        self.assertTrue(content.startswith(b"# before\n# BEGIN swayshell (Sway on tty1)\n"), content)
+        self.assertTrue(content.endswith(b"# END swayshell (Sway on tty1)\nexport AFTER=1\n"), content)
+        self.assertIn(b"kmscon-launch-gui sh -c", content)
+        self.assertEqual(self.install("--yes").returncode, 0)
+        self.assertEqual(profile.read_bytes(), content)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(profile.read_bytes(), b"# before\nexport AFTER=1\n")
+
+    def test_the_login_block_that_trapped_signals_in_the_login_shell_is_replaced_where_it_is(self):
+        # The block of the commits before the login shell was replaced by an sh: it is found by its markers.
+        trapping = (b'# BEGIN swayshell (Sway on tty1)\n'
+                    b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then\n'
+                    b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then\n'
+                    b'        export XDG_CURRENT_DESKTOP=sway\n'
+                    b'        exec sway\n'
+                    b'    elif [ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ] && [ "${XDG_VTNR:-}" = 1 ]; then\n'
+                    b'        export XDG_CURRENT_DESKTOP=sway\n'
+                    b"        trap 'exec true' INT\n"
+                    b"        swayshell_sway=$(kmscon-launch-gui sh -c 'sway 4>&-; echo \"$?\" >&4' 4>&1 >&3 3>&-)\n"
+                    b'        [ "$swayshell_sway" = 127 ] || exec true\n'
+                    b'        trap - INT\n'
+                    b'    fi\n'
+                    b'fi\n'
+                    b'# END swayshell (Sway on tty1)\n')
+        profile = self.home / ".profile"
+        profile.write_bytes(b"# before\n" + trapping + b"export AFTER=1\n")
+        self.env["SHELL"] = "/bin/sh"
+        self.assertEqual(self.install("--yes").returncode, 0)
+        content = profile.read_bytes()
+        self.assertTrue(content.startswith(b"# before\n# BEGIN swayshell (Sway on tty1)\n"), content)
+        self.assertTrue(content.endswith(b"# END swayshell (Sway on tty1)\nexport AFTER=1\n"), content)
+        self.assertIn(b'exec "${SHELL:-/bin/sh}" -l', content)
+        self.assertNotIn(b"trap", content)
+        self.assertEqual(content.count(b"# BEGIN swayshell (Sway on tty1)"), 1)
+
+    def test_an_old_login_block_in_a_profile_with_crlf_line_ends_is_found(self):
+        profile = self.home / ".profile"
+        old = self.OLD_TTY_LOGIN.replace(b"\n", b"\r\n")
+        profile.write_bytes(b"# mine\r\n" + old + b"export AFTER=1\r\n")
+        (self.home / ".bash_profile").write_bytes(b"# mine\n")
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = profile.read_bytes()
+        self.assertEqual(content.count(b"# BEGIN swayshell (Sway on tty1)"), 1)
+        self.assertIn(b"kmscon-launch-gui sh -c", content)
+        self.assertNotIn(b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then', content)
+        self.assertTrue(content.startswith(b"# mine\r\n"))
+        self.assertTrue(content.endswith(b"export AFTER=1\r\n"))
+
+    def test_a_profile_that_cannot_be_refreshed_is_reported_and_the_install_goes_on(self):
+        (self.home / ".bash_profile").write_bytes(b"# mine\n")
+        good = self.home / ".bash_login"
+        good.write_bytes(self.OLD_TTY_LOGIN)
+        bad = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        for label, content, mode in (("damaged block", damaged, 0o600),
+                                     ("read-only profile", self.OLD_TTY_LOGIN, 0o400)):
+            with self.subTest(label):
+                if mode == 0o400 and os.geteuid() == 0:
+                    self.skipTest("root writes read-only files")
+                good.write_bytes(self.OLD_TTY_LOGIN)
+                if bad.exists():
+                    bad.chmod(0o600)
+                bad.write_bytes(content)
+                bad.chmod(mode)
+                result = self.install("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(bad.read_bytes(), content)
+                self.assertIn(str(bad), result.stderr)
+                self.assertRegex(result.stderr, "no se actualizó el bloque|was not updated")
+                # The reason is plain text: no Python quotes around the path, no "path: reason" pair.
+                self.assertNotIn(f"'{bad}'", result.stderr)
+                self.assertNotIn(f"{bad}: ", result.stderr)
+                # The path appears once, also when the reason is a read-only profile.
+                self.assertEqual(result.stderr.count(str(bad)), 1, result.stderr)
+                # The other profile is refreshed all the same.
+                self.assertIn(b"kmscon-launch-gui sh -c", good.read_bytes())
+                bad.chmod(0o600)
+
+    def test_a_profile_that_cannot_be_refreshed_does_not_stop_the_install_when_declined(self):
+        profile = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        profile.write_bytes(damaged)
+        self.env["SHELL"] = "/bin/sh"
+        result = self.install_with_login_answer(b"n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), damaged)
+        self.assertNotRegex(result.stderr, "no se actualizó el bloque|was not updated")
+
+    def test_the_dry_run_predicts_what_the_install_does_with_a_damaged_block_in_the_profile_asked_about(self):
+        profile = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        profile.write_bytes(damaged)
+        self.env["SHELL"] = "/bin/sh"
+        # Answering yes the install stops at the damaged block; the dry run, which asks nothing, stops too.
+        real = self.install_with_login_answer(b"\n")
+        dry = self.install_with_login_answer(b"", options=("--dry-run",))
+        self.assertNotEqual(real.returncode, 0, real.stderr)
+        self.assertEqual(dry.returncode, real.returncode, dry.stderr)
+        for result in (real, dry):
+            self.assertIn(str(profile), result.stderr)
+            self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+            self.assertNotRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
+        self.assertNotRegex(dry.stdout, self.ANNOUNCED_REFRESH)
+        self.assertEqual(profile.read_bytes(), damaged)
+        # Where nothing is asked (no terminal) both warn and go on, each in its own words.
+        real = self.install("--yes")
+        self.assertEqual(real.returncode, 0, real.stderr)
+        self.assertRegex(real.stderr, self.SKIPPED_REFRESH)
+        self.assertNotRegex(real.stderr, self.DRY_SKIPPED_REFRESH)
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
+        self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+
+    def test_the_old_login_block_is_updated_in_another_profile_than_the_one_offered(self):
+        # A .bash_profile made later does not take over the block an earlier install wrote in .profile.
+        profile = self.home / ".profile"
+        profile.write_bytes(self.OLD_TTY_LOGIN)
+        (self.home / ".bash_profile").write_bytes(b"# mine\n")
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"kmscon-launch-gui sh -c", profile.read_bytes())
+        self.assertEqual((self.home / ".bash_profile").read_bytes(), b"# mine\n")
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(profile.read_bytes(), b"")
+        self.assertEqual((self.home / ".bash_profile").read_bytes(), b"# mine\n")
+
+    def test_an_install_without_a_login_block_leaves_the_profiles_alone(self):
+        profile = self.home / ".profile"
+        profile.write_bytes(b"# mine\n")
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_bytes(), b"# mine\n")
+        self.assertFalse((self.home / ".bash_profile").exists())
 
     def test_uninstall_restores_bar_after_autostart_block_was_removed(self):
         original = b"# keep this\r\nbar {\r\n    swaybar_command waybar\r\n}"

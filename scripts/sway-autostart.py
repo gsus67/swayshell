@@ -1,6 +1,7 @@
 """Actualizar el bloque de swayshell en la configuración de Sway."""
 
 import argparse
+import errno
 import os
 import re
 import shlex
@@ -78,11 +79,42 @@ SYSTEM_CONFIG = b"/etc/sway/config"
 PROFILE_BEGIN = b"# BEGIN swayshell (Sway on tty1)"
 PROFILE_END = b"# END swayshell (Sway on tty1)"
 CREATED_PROFILE = b"# swayshell created this profile"
+# Sway starts on the classic console (tty1) or, where kmscon owns the screen (the Fedora console),
+# through its launcher (kmscon-launch-gui, from Fedora's kmscon package): only in the first virtual
+# terminal and never in tmux, screen, zellij or ssh. The launcher is named here, never taken from
+# KMS_START_SCRIPT, and the block probes for no program: the configuration says what is there.
+# The launcher ends with status 0 even when sway is missing, so the console would close and open
+# again in a loop; sway's own status travels on fd 4 (closed for sway and its children, so a child
+# that outlives it cannot hold the substitution). The session ends in every case but 127: sway or
+# the launcher does not exist (or sway itself ends with 127) and the login stays open. The launcher's own status only stands in
+# when sway reported none, so a 127 of the launcher after sway fell does not hide how sway ended.
+# Every one of those steps is done by a non-interactive /bin/sh that replaces the login shell (exec),
+# so nothing depends on how each shell (bash, zsh, dash, ksh) treats exit, background jobs, traps or
+# a ^C while it reads the profile: the session ends with that sh, and a ^C ends it too. The login
+# stays open (127) by replacing that sh with the shell of the user as a login shell (-l, which bash,
+# zsh, dash and ksh accept); SWAYSHELL_AUTOSTART=off, exported, is what the condition looks at so
+# that the profile, read again from its start, does not run the launcher again. The output of the
+# launcher and of sway goes to the terminal. The script is in single quotes and its own quotes are
+# written '\'' : plain text that every shell reading the profile (also zsh as sh, and ksh) accepts.
+# XDG_CURRENT_DESKTOP=sway is set for sway alone, in front of its command: the shell that replaces the
+# login when sway is missing does not inherit it.
 TTY_LOGIN = (
-    b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] &&',
-    b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
-    b'    export XDG_CURRENT_DESKTOP=sway',
-    b'    exec sway',
+    b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
+    b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
+    b'        export XDG_CURRENT_DESKTOP=sway',
+    b'        exec sway',
+    b'    elif [ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ] && [ "${XDG_VTNR:-}" = 1 ] &&',
+    b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${ZELLIJ:-}" ] &&',
+    b'         [ -z "${SSH_CONNECTION:-}" ] && [ "${SWAYSHELL_AUTOSTART:-}" != off ]; then',
+    b"        exec /bin/sh -c '",
+    rb'''            { swayshell_sway=$(kmscon-launch-gui sh -c '\''XDG_CURRENT_DESKTOP=sway sway 4>&-; echo "$?" >&4'\'' 4>&1 >&3 3>&-) ||''',
+    b'              swayshell_sway=${swayshell_sway:-$?}; } 3>&1',
+    b'            [ "$swayshell_sway" = 127 ] || exit 0',
+    b'            SWAYSHELL_AUTOSTART=off',
+    b'            export SWAYSHELL_AUTOSTART',
+    b'            exec "${SHELL:-/bin/sh}" -l',
+    b"        '",
+    b'    fi',
     b'fi',
 )
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")
@@ -444,9 +476,16 @@ def update_login_profile(path, *, uninstall, preview):
         start, end = block_bounds(lines, PROFILE_BEGIN, PROFILE_END)
         created = CREATED_PROFILE in (line.rstrip(b"\r\n") for line in lines[start + 1:end])
     header = (CREATED_PROFILE,) if created else ()
-    updated = content if uninstall else append_block(content, PROFILE_BEGIN, (*header, *TTY_LOGIN), PROFILE_END)
+    block = (*header, *TTY_LOGIN)
+    if uninstall:
+        updated = content
+    elif parts is None or not parts[1]:
+        updated = append_block(content, PROFILE_BEGIN, block, PROFILE_END)
+    else:
+        # An earlier block is replaced where it is: the lines after it must not start running first.
+        updated = parts[0] + append_block(b"", PROFILE_BEGIN, block, PROFILE_END) + parts[1]
     if updated == original:
-        return
+        return False
     remove_file = uninstall and created and not updated and not path.is_symlink()
     if exists and not remove_file and not os.access(target, os.W_OK):
         raise PermissionError(t("autostart.file_writable", target=target))
@@ -456,6 +495,7 @@ def update_login_profile(path, *, uninstall, preview):
             target.unlink()
         else:
             write_file(target, updated, mode)
+    return True
 
 
 def check_writable_directory(path):
@@ -774,6 +814,34 @@ def parse_args():
     return args
 
 
+# The system errors a profile can meet, by number: the text of the system (strerror) is English, so the
+# reason is taken from the catalog.
+SYSTEM_ERRORS = {
+    errno.EACCES: "autostart.error_access",
+    errno.EBUSY: "autostart.error_busy",
+    errno.EDQUOT: "autostart.error_quota",
+    errno.EIO: "autostart.error_io",
+    errno.EISDIR: "autostart.error_is_directory",
+    errno.ELOOP: "autostart.error_loop",
+    errno.ENAMETOOLONG: "autostart.error_name_too_long",
+    errno.ENOENT: "autostart.error_missing",
+    errno.ENOSPC: "autostart.error_no_space",
+    errno.ENOTDIR: "autostart.error_not_directory",
+    errno.EPERM: "autostart.error_permission",
+    errno.EROFS: "autostart.error_read_only",
+}
+
+
+def failure_reason(error):
+    """Why it failed, in the language of the texts: a system error by its number, any other by its message."""
+    if not isinstance(error, OSError) or error.errno is None:
+        return str(error)
+    key = SYSTEM_ERRORS.get(error.errno)
+    if key is not None:
+        return t(key)
+    return t("autostart.error_system", name=errno.errorcode.get(error.errno, error.errno))
+
+
 def main():
     with using_language(configured_language()):
         with argparse_messages():
@@ -813,14 +881,24 @@ def main():
                             if foot_status == "kept" and foot_changed:
                                 print(t("cli.foot_user_config"), file=sys.stderr)
                 elif args.login_profile:
-                    update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
+                    changed = update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
+                    # The installer's --dry-run asks whether a refresh would change the block: the path
+                    # (data, not text) is printed only then.
+                    if args.dry_run and not args.uninstall and changed:
+                        print(args.path)
                 else:
                     update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
                            check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings,
                            validate=args.validate)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             # --colors-only and --window-rules may come without a path: then there is no file to name.
-            print(f"{str(args.path)!r}: {str(error)!r}" if args.path else str(error), file=sys.stderr)
+            # With --login-profile the installer reads "path: reason" (plain text: it takes the path off
+            # to warn with the reason alone); the reason comes from the catalog, in the language of the
+            # texts, also when the error is the system's.
+            if args.login_profile:
+                print(f"{args.path}: {failure_reason(error)}", file=sys.stderr)
+            else:
+                print(f"{str(args.path)!r}: {str(error)!r}" if args.path else str(error), file=sys.stderr)
             return 1
     return 0
 

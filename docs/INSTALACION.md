@@ -441,7 +441,9 @@ contraseña al pedir autorización; si la sesión ya tiene otro agente, se deja 
 agente y se usa el ya registrado. La shell informa una vez si no pudo registrar
 el suyo, sin asumir la causa del fallo. Puedes rechazar
 cualquiera y continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El
-fin de entrada o la ausencia de terminal interactiva cancela la propuesta.
+fin de entrada o la ausencia de terminal interactiva cancela la propuesta, también si
+la respuesta se escribió sin Intro y se cerró con el fin de entrada (`s`, Ctrl-D,
+Ctrl-D): una respuesta no cerrada con Intro nunca cuenta como sí.
 El instalador muestra el comando antes de
 ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
@@ -573,19 +575,84 @@ ejecuta directamente sin esa variable. La unidad de usuario comprueba que
 manual desde Sway, usa `I3SOCK="$SWAYSOCK" quickshell -p shell/shell.qml`.
 
 En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
-arrancar Sway automáticamente al iniciar sesión en `tty1`. Intro y `s`
-aceptan. `n`, el fin de entrada y la ejecución sin terminal omiten el cambio.
+arrancar Sway automáticamente al iniciar sesión en la primera consola
+(`tty1`). La pregunta se hace también con `--yes` si hay terminal. Intro, `s`,
+`si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas) aceptan; antes y después de la
+respuesta se quitan los caracteres de la clase `[:space:]` de la configuración regional
+(con `LC_ALL=C`, solo espacio, tabulador, salto de línea, tabulador vertical, salto de página y
+retorno de carro). Cualquier otra respuesta rechaza (no se añade el bloque y los bloques
+antiguos se conservan), también una escrita sin Intro y cerrada con el fin de entrada
+(`n`, Ctrl-D, Ctrl-D). Una respuesta afirmativa o vacía no cerrada con Intro (`s`,
+Ctrl-D, Ctrl-D; espacios, Ctrl-D, Ctrl-D) no cuenta como sí ni como no: es «sin respuesta», como
+el fin de entrada sin escribir nada y la ejecución sin terminal. No añade el bloque, pero
+sí refresca los bloques antiguos, también el del perfil por el que se preguntó (ver más abajo).
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
-`~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
-dash y ksh. En `tty1`, si no hay una sesión Wayland ni X11, exporta
-`XDG_CURRENT_DESKTOP=sway` y ejecuta `exec sway`. La opción usa la consola
-del sistema y prescinde de un gestor gráfico.
+`~/.bash_login` o `~/.profile`), `$ZDOTDIR/.zprofile` en Zsh o `~/.profile` en sh,
+dash y ksh. En Zsh, con `ZDOTDIR` sin definir el perfil es `~/.zprofile`; uno relativo se toma
+desde `HOME`, como hace zsh al entrar; y con `ZDOTDIR` definido y vacío zsh lee `/.zprofile`,
+fuera de `HOME`: la instalación se detiene antes de escribir nada (como con `ZDOTDIR=/`), pero
+`--uninstall` no se detiene y sigue quitando el bloque de `~/.zprofile`. El shell de entrada es el último
+componente de `SHELL` (`bash` si está vacío; sin definir, bash toma el shell de la cuenta, el de
+`/etc/passwd`; si `SHELL` acaba en `/` se trata como bash), la misma regla para el perfil y para
+esta comprobación. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
+casos: en `tty1` (consola clásica) exportando `XDG_CURRENT_DESKTOP=sway` y con
+`exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
+de la pantalla, por lo que `sway` directo falla) con
+`kmscon-launch-gui sh -c 'sway …'`, solo si el inicio de sesión es
+el del terminal virtual 1 (`XDG_VTNR=1`), `KMS_START_SCRIPT` vale
+`kmscon-launch-gui`, no estás dentro de `tmux`, `screen`, `zellij` ni de una
+conexión `ssh` y `SWAYSHELL_AUTOSTART` no vale `off`. `kmscon-launch-gui` es el
+lanzador del paquete oficial `kmscon` de Fedora (`/usr/bin/kmscon-launch-gui`).
+Se ejecuta siempre el nombre fijo `kmscon-launch-gui`, nunca el valor de
+`KMS_START_SCRIPT`, y el bloque no comprueba antes si `sway` o el lanzador
+existen (la configuración declara lo que hay). En esta consola el bloque
+sustituye (`exec`) la shell de inicio de sesión por un `/bin/sh` no interactivo
+que hace todo, de modo que el resultado no depende de cómo trate cada shell
+(bash, zsh, dash, ksh) `exit`, los trabajos en segundo plano, las trampas ni un
+`^C` mientras lee el perfil. El lanzador termina con estado 0 aunque falte
+`sway`, así que ese `sh` recoge el estado de `sway` por un canal aparte (el
+descriptor 4, que `sway` y sus procesos hijos no heredan, de modo que uno que
+sobreviva no retrase el cierre); la salida de `sway` y del lanzador va al
+terminal. Al salir de Sway, sea con estado 0, con un error distinto de 127 o por
+una señal, la sesión se cierra, y también con un `^C`; vuelves al inicio de sesión
+de la consola. Si falta `sway` o el lanzador (estado 127; un `sway` que termine él
+mismo con 127 es indistinguible), el inicio de sesión sigue
+abierto: el `sh` se sustituye por tu shell (`$SHELL`, o `/bin/sh` si no está
+definida) como shell de inicio de sesión (`-l`), con `SWAYSHELL_AUTOSTART=off`
+exportada para que el bloque no vuelva a ejecutarse. Esa shell lee el perfil
+otra vez desde el principio (las líneas anteriores al bloque se ejecutan de
+nuevo) y ejecuta las que siguen al bloque. El estado del lanzador solo cuenta
+cuando `sway` no dio ninguno: un 127 del propio lanzador no oculta cómo terminó
+`sway`. En esta consola `XDG_CURRENT_DESKTOP=sway` se pone solo para `sway`,
+delante de su orden, de modo que esa shell de reemplazo no la hereda. La opción
+usa la consola del sistema y prescinde de un gestor gráfico.
+
+Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
+gestor gráfico activo, con una shell de entrada no soportada, con la ventana
+del instalador cuando no ofreció la opción, con el fin de entrada sin escribir
+nada, o con una respuesta afirmativa o vacía no cerrada con Intro como `s`,
+Ctrl-D, Ctrl-D), un bloque escrito por una versión anterior se reemplaza por el
+actual, en su sitio, en cada perfil donde esté, también en un perfil con
+finales de línea CRLF; las líneas que lo siguen no cambian de orden. Si
+respondes que no (o desmarcas la opción en la ventana del instalador), esos
+bloques quedan como estaban. Un
+perfil cuyo bloque está mal formado, que es de solo lectura o que no se puede
+escribir no detiene la instalación: se avisa y se sigue. La excepción es el
+perfil por el que se pregunta, si respondes que sí: si su bloque está mal
+formado, es de solo lectura o no se puede escribir, la instalación se detiene
+con el error. `--dry-run` no pregunta: donde el instalador preguntaría, toma
+la respuesta de Intro (sí), hace la misma comprobación y se detiene igual con
+el mismo error. `--uninstall`
+retira el bloque.
 
 Solo se ofrece si tu shell de entrada es Bash, Zsh, sh, dash o ksh. Con otra
 (fish, tcsh, nu…) el instalador no sabe en qué perfil escribir: la ventana
 gráfica no muestra la opción y, en la terminal, lo dice con un aviso que nombra
-tu shell y sigue sin tocar ningún perfil. En ese caso, añade tú el arranque de
-Sway al archivo de entrada de tu shell.
+tu shell y sigue sin añadir ningún bloque nuevo; como no se preguntó, un bloque
+de una instalación anterior sí se refresca donde esté. En ese caso, añade tú el
+arranque de Sway al archivo de entrada de tu shell. La ventana tampoco ofrece la
+opción con un gestor gráfico activo; ahí tampoco se pregunta, y los bloques
+antiguos se refrescan igual.
 
 ### Migrar desde `include /etc/sway/config`
 
@@ -657,7 +724,7 @@ con la forma de terminar: desinstalar desde la copia a la que apunta `app` o,
 si esa copia ya no existe (enlace roto), borrar `app` y repetir `--uninstall`.
 
 Si no, la desinstalación retira los bloques de autoarranque y de login
-en `tty1`, restaura las directivas comentadas y deshabilita, detiene y elimina
+en la consola (`tty1` o `kmscon`), restaura las directivas comentadas y deshabilita, detiene y elimina
 las unidades `swayshell.service` y `swayshell-polkit.service` que reconoce como
 publicadas por el proyecto. Si las modificaste o las sustituiste por un enlace,
 también las quita cuando el enlace `app` apunta a este repositorio, porque
