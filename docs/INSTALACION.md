@@ -581,7 +581,9 @@ patrón, ya resuelto (variables, `~` y ruta relativa al archivo que lo contiene)
 solo cuenta si ese archivo tiene un `include` así (se sigue la inclusión). El de Fedora es un
 `$(/usr/libexec/sway/layered-include …)`: no se ejecuta, se sigue solo leyendo. Sus argumentos (con o sin
 comillas) son los patrones (con `${VAR:-defecto}` resuelto) y se leen como mucho 63 archivos incluidos
-en toda la configuración, por orden de carga (los siguientes no se leen; un include con más de 64
+en toda la configuración, por orden de carga (los
+siguientes no se leen; el tope cuenta cada archivo incluido que existe, se pueda leer o no: un directorio
+o un archivo sin permiso también ocupa puesto; un include con más de 64
 patrones, o un patrón con más de 1024 archivos, no se sigue), de modo que un `exec` del objetivo, o el script de sesión, en `~/.config/sway/config.d` o en
 `/etc/sway/config.d` cuenta. De los archivos con el mismo nombre se carga el del último patrón, por
 orden de nombre: un `10-systemd-session.conf` vacío en `~/.config/sway/config.d` sustituye al del

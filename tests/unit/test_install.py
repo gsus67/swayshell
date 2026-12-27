@@ -3097,16 +3097,14 @@ class InstallTests(unittest.TestCase):
                 if masks:
                     masking.write_bytes(b"")
                 try:
-                    named, started = autostart["session_wiring"](
+                    named, _ = autostart["session_wiring"](
                         line.encode(), self.sway_config, (str(system / "10-systemd-session.conf"),),
                         system_config=False)
                 finally:
                     masking.unlink(missing_ok=True)
-                # `named` is the connection the configuration declares (it sees every file, also past the
-                # ones that are read); with the mask nothing loads the system file, so nothing starts.
+                # `named` is the connection the configuration declares: it sees every file, also past
+                # the ones that are read. `started` says nothing here: the system file is past the cap.
                 self.assertEqual(named, expected)
-                if masks:
-                    self.assertFalse(started)
 
     def test_an_include_with_too_many_patterns_is_still_visited(self):
         # More than MAX_CONFIG_FILES patterns cannot be listed, but the include still declares them: the
