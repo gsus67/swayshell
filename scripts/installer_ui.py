@@ -49,6 +49,10 @@ DEMO_OPTIONAL = (
 DEMO_REQUIRED = ("foot|foot", "papirus|papirus-icon-theme")
 # Seconds without answers before the installer gives up on the window (text mode follows).
 ANSWER_TIMEOUT = 600
+# What resolve_answers reads from the catalog.
+CATALOG_FIELDS = frozenset(("lang", "theme", "themes", "modules", "optional", "ttyLogin"))
+# ASCII control characters (C0 and DEL); a line break among them would add lines to the output.
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -58,6 +62,36 @@ def read_object(path):
     except (ConfigError, OSError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def catalog_text(value):
+    """A catalog identifier: text without control characters (a line break would add lines to the
+    `key=value` output that install.sh reads)."""
+    return isinstance(value, str) and not CONTROL.search(value)
+
+
+def catalog_items(items, *flags):
+    """A list of objects with a text `id` and, for each name in flags, a boolean of that name."""
+    return isinstance(items, list) and all(
+        isinstance(item, dict) and catalog_text(item.get("id"))
+        and all(isinstance(item.get(flag), bool) for flag in flags) for item in items)
+
+
+def read_catalog(directory):
+    """The catalog written by `catalog`, or None if it is missing or what resolve_answers reads
+    from it (CATALOG_FIELDS) has the wrong type. `theme` is only compared, never printed, so any
+    text is fine (a configuration accepts a theme name with a line break); the identifiers that
+    reach the output (`lang` and the `id` of each item) may not carry control characters."""
+    catalog = read_object(Path(directory) / "catalog.json")
+    if not (CATALOG_FIELDS <= catalog.keys()
+            and isinstance(catalog["lang"], str) and catalog["lang"] in LANGUAGES
+            and isinstance(catalog["theme"], str)
+            and isinstance(catalog["ttyLogin"], bool)
+            and catalog_items(catalog["themes"])
+            and catalog_items(catalog["modules"], "enabled")
+            and catalog_items(catalog["optional"])):
+        return None
+    return catalog
 
 
 def update(directory, step=None, status=None, **fields):
@@ -372,8 +406,11 @@ def main(argv=None):
     elif args.command == "set":
         update(directory, **{args.key: args.value == "1" if args.key == "password" else args.value})
     elif args.command == "wait":
-        answers = wait_answers(directory, read_object(directory / "catalog.json"),
-                               lambda: process_alive(args.pid), answer_timeout())
+        catalog = read_catalog(directory)
+        if catalog is None:
+            print(t("install.ui_catalog_invalid", path=directory / "catalog.json"), file=sys.stderr)
+            return 1
+        answers = wait_answers(directory, catalog, lambda: process_alive(args.pid), answer_timeout())
         if answers is None:
             return 3
         for key, value in answers.items():
