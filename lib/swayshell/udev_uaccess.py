@@ -33,10 +33,12 @@ hangs from the HID node of the bridge, and the keyboard behind a receiver from t
 that part of sysfs cannot be read (links are not followed). Going over any limit of those walks (the entries
 of the walk, its depth, the USB devices of sysfs or the interfaces of one device) is a refusal too, never a
 silent cut: the device counts as one whose class cannot be read. The helper checks the same in sysfs as
-root: its client is not trusted. If `restorecon` or `udevadm` fails after the helper wrote the rule, the helper
-puts the previous file back and the answer is a plain failure as long as udev had not been told to read the
-new rule; if it cannot, or udev had already read it (a trigger that failed may have reached a device, and one
-connected meanwhile may have been tagged), the answer is uncertain (status 10) and the state is read again.
+root: its client is not trusted. A failure before the new file replaces the old one (the rename) changes
+nothing and is a plain failure (status 1). From the rename on, any failure (`restorecon`, the reload, the
+listing of the devices or a trigger) is uncertain (status 10): udevd may read the new rule from then on (a
+reload that failed or timed out may have arrived, a trigger that failed may have sent its event) and a device
+connected meanwhile may have been tagged. The helper puts the previous file back as far as it can, but the
+answer is status 10 whether that works or not, and the state is read again.
 
 The written rule repeats that refusal on every event (the interface classes through `ID_USB_INTERFACES`, and
 for `usb` the device class through `bDeviceClass`), so a keyboard, a wireless controller, a hub or a storage
@@ -135,8 +137,9 @@ PKEXEC_CANCELLED = (126, 127)
 # not on its list (when installing, before reading anything; a removal is never refused for that).
 HELPER_REFUSALS = {3: "udev.storage", 4: "udev.not_connected", 5: "udev.hub", 6: "udev.keyboard",
                    7: "udev.wireless", 8: "udev.foreign_hid", 9: "udev.not_allowed"}
-# Exit status of the helper when a change failed after it started and could not be undone, or had already reached
-# a device (or a removal failed after the file was deleted): not a refusal and not a plain failure.
+# Exit status of the helper for any failure from the rename of the rule on (udevd may read it from then on and a
+# device may have been tagged, whether or not the previous file could be put back), and for a removal that failed
+# after the file was deleted: not a refusal and not a plain failure.
 HELPER_INCOMPLETE = 10
 # The only devices the step serves (subsystem, vendor, product): the same list the helper has, fixed there as
 # root (scripts/udev_uaccess_helper.py; a test compares them).

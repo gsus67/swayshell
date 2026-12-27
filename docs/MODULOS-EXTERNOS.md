@@ -155,12 +155,16 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   Superar cualquier límite de recorrido (dispositivos o interfaces de sysfs, profundidad,
   nodos HID) **es un rechazo, nunca un recorte silencioso**: se trata como una clase ilegible,
   es decir, como almacenamiento (estado 3) o, en un nodo HID, como ajeno (estado 8).
-  Si, ya escrita la regla, falla `restorecon` o `udevadm`, el ayudante **deshace la
-  escritura** (vuelve a dejar el fichero anterior, o borra el nuevo si no había ninguno, y
-  recarga udev) y lo comunica como un fallo normal (estado 1). Si no puede deshacerlo del
-  todo, o algún `trigger` ya había llegado a un nodo (su ACL `uaccess` persiste hasta
-  desconectarlo), o falla la recarga tras borrar la regla con `--remove`, el resultado es
-  **incierto** (estado 10) y la ventana lo dice y vuelve a leer el estado real.
+  Un fallo anterior al `rename` que coloca la regla no cambia nada y es un fallo normal
+  (estado 1). Desde el `rename`, **cualquier** fallo (`restorecon`, la recarga, el listado
+  de dispositivos o un `trigger`) es **incierto** (estado 10): udevd puede leer ya la regla
+  nueva (una recarga que falla o agota el tiempo puede haber llegado, y un `trigger` que
+  falla puede haber enviado su evento), y un dispositivo conectado entretanto puede haber
+  recibido el ACL `uaccess`, que persiste hasta desconectarlo. El ayudante intenta
+  **deshacer la escritura** (vuelve a dejar el fichero anterior, o borra el nuevo si no
+  había ninguno, y recarga udev), pero el estado es el 10 lo consiga o no; lo mismo si
+  falla la recarga tras borrar la regla con `--remove`. La ventana lo dice y vuelve a
+  leer el estado real.
   `--remove` borra la regla y lanza el mismo `change` sobre el árbol del dispositivo.
   Quitar la regla no retira el acceso ya concedido: el del nodo que está conectado se
   mantiene hasta que se desconecte, así que tras quitarla hay que **desconectarlo y volver

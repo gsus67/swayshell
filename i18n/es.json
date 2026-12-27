@@ -2595,7 +2595,7 @@
   "udev.failed": "No se pudo cambiar la regla del dispositivo.",
   "udev.cancelled": "Se canceló la autorización. No se cambió nada.",
   "udev.uncertain": "El cambio no terminó a tiempo y puede haberse hecho. Se vuelve a leer el estado.",
-  "udev.incomplete": "El cambio falló a medias y no se pudo deshacer del todo: la regla o el acceso al dispositivo pueden haber quedado cambiados. Se vuelve a leer el estado.",
+  "udev.incomplete": "El cambio falló a medias: la regla o el acceso al dispositivo pueden haber quedado cambiados, aunque se haya repuesto la regla anterior. Se vuelve a leer el estado.",
   "udev.identity": "{manufacturer} · {product} (clases USB: {classes})",
   "udev.not_connected_state": "No está conectado: no se puede comprobar qué dispositivo es. Conéctalo para instalar el permiso.",
   "udev.not_connected": "El dispositivo no está conectado, así que no se puede comprobar qué es. Conéctalo y vuelve a intentarlo.",

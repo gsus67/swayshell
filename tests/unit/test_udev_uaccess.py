@@ -1169,9 +1169,10 @@ class HelperTests(unittest.TestCase):
         self.execute(self.request())
         self.assertEqual(path.read_text(encoding="ascii"), helper.rule_text("usb", "1a86", "5722"))
 
-    def test_a_failed_restorecon_puts_the_previous_rule_back_and_is_a_plain_failure(self):
+    def test_a_failed_restorecon_puts_the_previous_rule_back_and_is_an_uncertain_result(self):
+        # The rename already happened: udevd may read the new rule from then on, so it is never a plain failure.
         path = self.make_rule()
-        with self.assertRaises(OSError):
+        with self.assertRaises(helper.Incomplete):
             self.execute(self.request(), runner=self.failing("restorecon", only_first=True))
         self.assertEqual(path.read_text(encoding="ascii"), "old\n")
         self.assertEqual(path.stat().st_mode & 0o7777, 0o644)
@@ -1183,19 +1184,19 @@ class HelperTests(unittest.TestCase):
 
     def test_a_failed_restorecon_without_a_previous_rule_deletes_the_new_one(self):
         path = self.make_rule(None)
-        with self.assertRaises(OSError):
+        with self.assertRaises(helper.Incomplete):
             self.execute(self.request(), runner=self.failing("restorecon"))
         self.assertFalse(path.exists())
         self.assertEqual(list(self.directory.iterdir()), [])
         self.assertEqual([item[0] for item in self.commands], [
             ["/usr/sbin/restorecon", "--", str(path)], ["/usr/bin/udevadm", "control", "--reload"]])
 
-    def test_a_failed_reload_is_undone_and_is_a_plain_failure(self):
-        # udev had not been told to read the new rule: nothing reached a device and the previous file is back.
+    def test_a_failed_reload_is_undone_and_is_an_uncertain_result(self):
+        # A reload that failed or timed out may have reached udevd, which then reads the new rule: a device
+        # connected before the previous file is back may have been tagged. Nothing was triggered here.
         path = self.make_rule()
-        with self.assertRaises(OSError) as raised:
+        with self.assertRaises(helper.Incomplete):
             self.execute(self.request(), runner=self.failing("--reload", only_first=True))
-        self.assertNotIsInstance(raised.exception, helper.Incomplete)
         self.assertEqual(path.read_text(encoding="ascii"), "old\n")
         # The last thing run is the reload that makes udev read the file that was put back.
         self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
@@ -1299,9 +1300,9 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.commands, [])
         self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), [path.name])
 
-    def test_a_failure_of_the_sync_after_the_rename_puts_the_previous_rule_back(self):
+    def test_a_failure_of_the_sync_after_the_rename_puts_the_previous_rule_back_and_is_uncertain(self):
         # The rename already replaced the file when the directory is synced: that failure is undone like any
-        # other, and it is not left as a plain failure with the new rule in place.
+        # other, and, as any failure from the rename on, it is an uncertain result and never a plain failure.
         real_fsync = os.fsync
         calls = []
 
@@ -1311,7 +1312,8 @@ class HelperTests(unittest.TestCase):
                 raise OSError("sync of the directory failed")
             return real_fsync(descriptor)
         path = self.make_rule()
-        with patch.object(helper.os, "fsync", side_effect=failing_second_sync), self.assertRaises(OSError):
+        with patch.object(helper.os, "fsync", side_effect=failing_second_sync), \
+                self.assertRaises(helper.Incomplete):
             self.execute(self.request())
         self.assertEqual(path.read_text(encoding="ascii"), "old\n")
         self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), [path.name])
@@ -1322,7 +1324,8 @@ class HelperTests(unittest.TestCase):
         self.commands.clear()
         calls.clear()
         path.unlink()
-        with patch.object(helper.os, "fsync", side_effect=failing_second_sync), self.assertRaises(OSError):
+        with patch.object(helper.os, "fsync", side_effect=failing_second_sync), \
+                self.assertRaises(helper.Incomplete):
             self.execute(self.request())
         self.assertFalse(path.exists())
         self.assertEqual(list(self.directory.iterdir()), [])
@@ -1419,6 +1422,20 @@ class HelperTests(unittest.TestCase):
         overshoot = [(9, "ff0000"), (9, "ff0100"), (30, ""), (9, "030101")]
         self.assertEqual(usb_id_list(overshoot, 45), ":ff0000:ff0100:")
         self.assertTrue(tagged(usb_id_list(overshoot, 45)))
+
+    def test_the_texts_say_that_any_failure_from_the_rename_on_is_uncertain(self):
+        for path in ("scripts/udev_uaccess_helper.py", "lib/swayshell/udev_uaccess.py"):
+            source = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+            with self.subTest(path=path):
+                self.assertIn("any failure (`restorecon`, the reload, the listing of the devices or a trigger) "
+                              "is uncertain (status 10)", source)
+                self.assertNotIn("had not been told to read the new rule", source)
+                self.assertNotIn("as long as udev had not been told", source)
+        docs = " ".join((ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8").split())
+        self.assertIn("**cualquier** fallo (`restorecon`, la recarga, el listado de dispositivos o un `trigger`) "
+                      "es **incierto** (estado 10)", docs)
+        self.assertNotIn("lo comunica como un fallo normal (estado 1)", docs)
+        self.assertNotIn("algún `trigger` ya había llegado", docs)
 
     def test_a_removal_that_cannot_finish_after_the_file_is_gone_is_an_uncertain_result(self):
         for word in ("--reload", "trigger"):

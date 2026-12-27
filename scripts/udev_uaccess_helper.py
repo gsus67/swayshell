@@ -38,12 +38,14 @@ of that device (a Bluetooth keyboard below an adapter, a HID device behind an I2
 from the HID node of the bridge itself, or a keyboard nested below the HID node of a receiver), or when that
 part of sysfs cannot be read; the search goes down inside the plain HID nodes too and links are never followed. Going over any limit of those walks (the entries of the walk, its depth, the USB
 devices of sysfs or the interfaces of one device) is a refusal too, never a silent cut: the device counts as
-one whose class cannot be read. Those refusals have no way round. If `restorecon` or `udevadm` fails after the
-rule was written, the previous file is put back (or the new one deleted) and udev reads it again, and the
-failure is reported as such (status 1) as long as udev had not been told to read the new rule; if that cannot
-be done, or udev had already read it (a trigger that fails or times out may have sent its event, and a device
-connected before the previous file was back may have been tagged: that access stays until it is unplugged),
-the outcome is reported as uncertain (status 10), also when a removal fails after the file was deleted.
+one whose class cannot be read. Those refusals have no way round. A failure before the new file replaces
+the old one (the rename) changes nothing and is a plain failure (status 1). From the rename on, any failure
+(`restorecon`, the reload, the listing of the devices or a trigger) is uncertain (status 10): udevd may read
+the new rule from then on (a reload that fails or times out may have arrived, a trigger that fails or times out
+may have sent its event) and a device connected meanwhile may have been tagged, an access that stays until it
+is unplugged. The previous file is put back (or the new one deleted) and udev reads it again as far as
+possible, but the outcome is the same status 10 whether that works or not, also when a removal fails after the
+file was deleted.
 After a change (also a
 removal) it triggers a `change` event on the device and everything that hangs from it (`--parent-match`), so
 that the rule takes effect for what is connected now. Removing the rule does not take away an access that was
@@ -154,8 +156,8 @@ class Refused(Exception):
 
 
 class Incomplete(Exception):
-    """The change failed after it started and could not be undone (or may already have reached a device): its
-    outcome is uncertain, which is told apart from a plain failure (status 10)."""
+    """Any failure from the rename of the rule on (udevd may read it from then on, so a device may have been
+    tagged): its outcome is uncertain, which is told apart from a plain failure (status 10)."""
 
 
 def rule_text(subsystem, vendor, product):
@@ -494,31 +496,29 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
         raise UsageError("sha256 does not match the rule this program writes")
     check_devices(usb_devices(vendor, product, sysfs), subsystem)
     previous = read_rule(path)
-    done, placed, reloaded = [], [], False
+    done, placed = [], []
     try:
         write_atomically(directory, name, rule_text(subsystem, vendor, product).encode("ascii"), placed)
         run_command(runner, [RESTORECON, "--", path])
         reload_udev(runner)
-        reloaded = True
         trigger_changes(runner, vendor, product, sysfs, prefix, done)
     except (OSError, subprocess.SubprocessError) as error:
         if not placed:
             # The new file never replaced anything (the failure was before the rename): nothing was changed.
             raise
-        # The new rule is on disk and udevd may already read it: put back what was there (or nothing).
+        # From the rename on, udevd may read the new rule (a reload that failed or timed out may have arrived,
+        # and a device connected in that gap is tagged), so any failure from here is uncertain, never a plain
+        # one. Put back what was there (or nothing) as far as possible.
         undone = restore_rule(runner, directory, name, previous)
         if not undone:
             raise Incomplete("the change failed (" + str(error) + ") and the previous rule could not be put "
                              "back: the new rule may be in place") from error
-        if reloaded:
-            # udev had read the new rule: a trigger that failed may still have sent its event, and a device
-            # connected between the rename and the restore may have been tagged. Neither can be told here.
-            raise Incomplete("the change failed (" + str(error) + ") after udev had read the new rule ("
-                             "triggers started on " + str(len(done)) + " devices): the previous rule was put "
-                             "back, but a device that was reached or connected meanwhile keeps its access "
-                             "until it is unplugged") from error
-        # udev had not been told to read it and the previous rule is back: a plain failure.
-        raise
+        # The previous rule is back, but a device reached by a trigger (or connected after the rename) may have
+        # been tagged, and neither can be told here.
+        raise Incomplete("the change failed (" + str(error) + ") after the new rule was put in place ("
+                         "triggers started on " + str(len(done)) + " devices): the previous rule was put "
+                         "back, but a device that was reached or connected meanwhile keeps its access "
+                         "until it is unplugged") from error
     return 0
 
 
