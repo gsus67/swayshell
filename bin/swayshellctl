@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import shell_update, system_information, units
+from swayshell import shell_update, system_information, udev_uaccess, units
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
@@ -1152,6 +1152,27 @@ def module_scan(source):
     return 0
 
 
+def module_udev_plan(raw_id, config_dir):
+    """Print, as JSON, the device permission step of an installed driver. Read-only: nothing runs."""
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    target = module_target(config_dir / "modules", identifier(raw_id))
+    if not target.is_dir():
+        raise ConfigError(t("cli.module_not_installed", id=raw_id))
+    result = udev_uaccess.plan(target)
+    print(json.dumps(result, ensure_ascii=True))
+    return 0
+
+
+def module_udev_apply(args):
+    """Install or remove the uaccess rule of one device with pkexec; the helper writes the rule."""
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    key = udev_uaccess.change(args.remove, args.subsystem, args.vendor, args.product, args.sha256 or "")
+    print(json.dumps({"error": key, "message": t(key) if key else ""}, ensure_ascii=True))
+    return 0 if not key else 1
+
+
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
                    no_overwrite=False, commit=None):
     if os.geteuid() == 0:
@@ -1384,6 +1405,13 @@ def parse_args():
 
     sha256_text.__name__ = t("cli.type_sha256")
 
+    def hexadecimal_id(text):
+        if not re.fullmatch(r"[0-9a-f]{4}", text):
+            raise ValueError(text)
+        return text
+
+    hexadecimal_id.__name__ = t("cli.type_hexadecimal_id")
+
     def commit_text(text):
         if not GIT_COMMIT.fullmatch(text):
             raise ValueError(text)
@@ -1514,6 +1542,18 @@ def parse_args():
     remove_cmd = module_commands.add_parser("remove", help=t("cli.module_remove_help"))
     remove_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
     remove_cmd.add_argument("--yes", action="store_true", help=t("cli.module_remove_yes_help"))
+    udev_plan_cmd = module_commands.add_parser("udev-plan", help=t("cli.module_udev_plan_help"))
+    udev_plan_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
+    udev_apply_cmd = module_commands.add_parser("udev-apply", help=t("cli.module_udev_apply_help"))
+    udev_apply_cmd.add_argument("--remove", action="store_true", help=t("cli.module_udev_remove_help"))
+    choice_argument(udev_apply_cmd, "--subsystem", udev_uaccess.SUBSYSTEMS, required=True,
+                    help=t("cli.module_udev_subsystem_help"))
+    udev_apply_cmd.add_argument("--vendor", type=hexadecimal_id, required=True, metavar="IDVENDOR",
+                                help=t("cli.module_udev_vendor_help"))
+    udev_apply_cmd.add_argument("--product", type=hexadecimal_id, required=True, metavar="IDPRODUCT",
+                                help=t("cli.module_udev_product_help"))
+    udev_apply_cmd.add_argument("--sha256", type=sha256_text, metavar="SHA256",
+                                help=t("cli.module_udev_sha256_help"))
     choices_of(module_commands)
     choices_of(commands)
     args = parser.parse_args()
@@ -1596,6 +1636,10 @@ def execute(args, config_dir):
             return module_new(args.id)
         if args.module_action == "scan":
             return module_scan(args.source)
+        if args.module_action == "udev-plan":
+            return module_udev_plan(args.id, config_dir)
+        if args.module_action == "udev-apply":
+            return module_udev_apply(args)
 
     executable = shutil.which("quickshell") or shutil.which("qs")
     launch_actions = {

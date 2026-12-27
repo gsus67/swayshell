@@ -1,0 +1,575 @@
+"""The system step of a driver: a `uaccess` udev rule for its device, generated and never copied.
+
+A driver may ship `instalar-permisos.sh` and a `.rules` file of its vendor. Nothing of that is ever run, and
+root never reads it: this module only *analyses* the text (once, as the user), keeps the vendor, the product
+and the subsystem of each device, and builds the rule itself from a fixed template. What the person reviews
+is the generated rule; the privileged helper builds the same text from the same arguments. The SHA-256 is
+only shown so that the text can be compared, and the helper checks it as a consistency test: it is not what
+limits the helper. What limits it is a closed list of devices (`ALLOWED_DEVICES`: subsystem, vendor and
+product), fixed in the helper itself as root: it writes the fixed template for those devices and for no
+other, and removes the rule of those only. This module keeps the same list (a test compares them) and rejects
+any other device, even one the driver declares, with a clear message. Adding a device means changing swayshell
+(both lists) and installing the helper again.
+
+The rule of a `usb` device matches the device itself (`DEVTYPE=="usb_device"`) and never what hangs from it
+(disks, input, sound), but it gives raw access to the device through usbfs. The rule of a `hidraw` or `tty`
+node asks the `usb_id` builtin for the identifiers of the nearest USB interface or device, not those of every
+parent (as `ATTRS`, which climbs through every parent, would), so it never reaches the nodes of another USB
+device that hangs below a device with those identifiers. `usb_id` does not stop at another bus, though: a
+Bluetooth or I2C node below a USB adapter or bridge gets the identifiers of the adapter or bridge. A request
+for hidraw or tty never produces the usbfs rule, even when the vendor's rule also says `SUBSYSTEMS=="usb"`.
+
+So the identity of the connected device is read from sysfs as the user and shown, and a device is refused (no
+way to skip it) when it has a mass-storage interface (class 08), is a hub (class 09, also as an interface), has
+a HID keyboard interface (class 03, protocol 01; an unreadable protocol counts as a keyboard), is a wireless
+controller (class e0, the device or an interface; a Bluetooth adapter, for every subsystem), or has a class
+that cannot be read; all of that also inside a composite device. For hidraw it is also refused when, below the
+USB device, there is a HID node (`BBBB:VVVV:PPPP.NNNN`) that is not on bus 0003 or does not hang directly from
+an interface of that device, or when that part of sysfs cannot be read (links are not followed). The helper
+checks the same in sysfs as root: its client is not trusted.
+
+Risks that remain, and that are documented in docs/MODULOS-EXTERNOS.md: the rule depends only on vendor:product,
+so a counterfeit device that is connected later with the same identifiers gets the access (the check reads what
+is connected now); a bridge without HID children when it is checked may get one later; usbfs lets a process of
+the user change the configuration of the device; the ACL that `uaccess` grants to a node that already exists
+stays until the device is unplugged, also after the rule is removed (the `change` event the helper triggers
+does not take it away; removing the rule only stops granting it to what is connected later); and a keyboard
+that does not declare the HID boot protocol cannot be told from sysfs.
+
+Anything this module cannot represent exactly is rejected with the reason: `RUN`, `PROGRAM`, `IMPORT`,
+`ENV`, `GOTO`, `OWNER` and `GROUP`, a `MODE` more permissive than 0660, attributes other than the vendor and
+the product, and any line it does not recognise.
+
+Nothing here runs when the shell starts: it is called when the person asks for the step of a driver.
+"""
+
+import hashlib
+import os
+import re
+import stat
+import subprocess
+import traceback
+
+from swayshell import privileged_unit
+from swayshell.i18n import t
+from swayshell.manifest import plain_text
+
+SCRIPT_NAME = "instalar-permisos.sh"
+RULES_SUFFIX = ".rules"
+HELPER = "/usr/libexec/swayshell/udev-uaccess"
+PKEXEC = "/usr/bin/pkexec"
+SYSTEMD_RUN = "/usr/bin/systemd-run"
+RULES_DIRECTORY = "/etc/udev/rules.d"
+SYSFS_USB = "/sys/bus/usb/devices"
+STORAGE_CLASS = "08"
+HUB_CLASS = "09"
+WIRELESS_CLASS = "e0"
+HID_CLASS = "03"
+KEYBOARD_PROTOCOL = "01"
+UNREADABLE_CLASS = "??"
+USB_HID_BUS = "0003"
+HID_NODE = re.compile(r"([0-9a-f]{4}):[0-9a-f]{4}:[0-9a-f]{4}\.[0-9a-f]{4}", re.IGNORECASE)
+MAX_SYSFS_ENTRIES = 1024
+MAX_WALK_ENTRIES = 8192
+MAX_WALK_DEPTH = 8
+SUBSYSTEMS = ("usb", "hidraw", "tty")
+MAX_FILE_BYTES = 256 * 1024
+MAX_RULES_FILES = 8
+MAX_DEVICES = 16
+MAX_LINES = 4000
+CHANGE_TIMEOUT_SECONDS = 120
+HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+# Exit statuses of pkexec: the person dismissed the dialog or did not authenticate.
+PKEXEC_CANCELLED = (126, 127)
+# Exit statuses of the helper when it refuses: mass storage, no device, a hub, a HID keyboard, a wireless
+# controller, a HID node that is not a plain USB one (all after reading sysfs as root), and a device that is
+# not on its list (before reading anything).
+HELPER_REFUSALS = {3: "udev.storage", 4: "udev.not_connected", 5: "udev.hub", 6: "udev.keyboard",
+                   7: "udev.wireless", 8: "udev.foreign_hid", 9: "udev.not_allowed"}
+# The only devices the step serves (subsystem, vendor, product): the same list the helper has, fixed there as
+# root (scripts/udev_uaccess_helper.py; a test compares them).
+ALLOWED_DEVICES = frozenset({
+    ("usb", "0416", "5302"),     # Thermalright Trofeo display
+    ("hidraw", "1b1c", "2b0d"),  # Corsair
+    ("hidraw", "5131", "2007"),  # CyberPowerPC display
+})
+
+FORBIDDEN_KEYS = frozenset({"RUN", "PROGRAM", "IMPORT", "ENV", "GOTO", "OWNER", "GROUP"})
+# Keys that only narrow what the vendor's rule matches: the generated rule is the device's, so they are not carried over.
+IGNORED_KEYS = frozenset({"ACTION", "DRIVER", "DRIVERS", "KERNEL", "KERNELS", "SYMLINK", "TAG"})
+ATTRIBUTES = {"idVendor": "vendor", "idProduct": "product"}
+TOKEN = re.compile(r'\s*([A-Za-z_]+)(?:\{([^{}"]*)\})?\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"\s*(?:,|$)')
+FORBIDDEN_TOKEN = re.compile(r'\b(RUN|PROGRAM|IMPORT|ENV|GOTO|OWNER|GROUP)\b(?:\{[^{}"]*\})?\s*'
+                             r'(?:==|!=|\+=|-=|:=|=)\s*["\']')
+MODE_ASSIGNMENT = re.compile(r'\bMODE\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"')
+DEVICE_LINE = re.compile(r"idVendor|idProduct")
+
+
+class Rejected(Exception):
+    """The text cannot be represented exactly as the fixed rule: carries the translated reason."""
+
+
+def rule_text(subsystem, vendor, product):
+    """The only rule that is ever written (the same template as scripts/udev_uaccess_helper.py).
+
+    For `usb` it is the device itself: with `SUBSYSTEMS=="usb"` and `ATTRS` it would also tag every node that
+    hangs from the device (disks, input, sound), which the vendor's rule did not. For `hidraw` and `tty` the
+    identifiers come from `usb_id`, which reads the USB device nearest to the node: `ATTRS` matches any parent,
+    so with the identifiers of a hub it would tag every node below the hub.
+    """
+    if subsystem == "usb":
+        return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
+                + '", ATTR{idProduct}=="' + product + '", TAG+="uaccess"\n')
+    return ('SUBSYSTEM=="' + subsystem + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor
+            + '", ENV{ID_MODEL_ID}=="' + product + '", TAG+="uaccess"\n')
+
+
+def rule_name(subsystem, vendor, product):
+    middle = "" if subsystem == "usb" else subsystem + "-"
+    return "70-swayshell-" + middle + vendor + "-" + product + ".rules"
+
+
+def rule_digest(subsystem, vendor, product):
+    return hashlib.sha256(rule_text(subsystem, vendor, product).encode("ascii")).hexdigest()
+
+
+def logical_lines(text, source):
+    """The lines of `text` with a trailing backslash joined to the next one, as (number, text)."""
+    lines = text.splitlines()
+    if len(lines) > MAX_LINES:
+        raise Rejected(t("udev.too_long", file=plain_text(source, 80)))
+    joined, number, pending = [], 0, ""
+    for index, line in enumerate(lines, 1):
+        number = number or index
+        if line.endswith("\\"):
+            pending += line[:-1] + " "
+            continue
+        joined.append((number, pending + line))
+        number, pending = 0, ""
+    if pending:
+        joined.append((number, pending))
+    return joined
+
+
+def tokens_of(line):
+    """The (key, attribute, operator, value) tokens of one rule line; None unless all of it is recognised."""
+    found, position = [], 0
+    while position < len(line):
+        match = TOKEN.match(line, position)
+        if match is None:
+            return None
+        found.append((match.group(1), match.group(2), match.group(3), match.group(4)))
+        position = match.end()
+    return found
+
+
+def check_mode(operator, value, where):
+    """Rejected unless `MODE` is an octal assignment that grants nothing beyond 0660."""
+    if operator not in {"=", ":="} or not re.fullmatch(r"[0-7]{3,4}", value):
+        raise Rejected(t("udev.mode_invalid", **where))
+    if int(value, 8) & ~0o660:
+        raise Rejected(t("udev.mode_permissive", mode=value, **where))
+
+
+def device_of(tokens, source, number):
+    """(subsystem, vendor, product) of one recognised rule line, or Rejected."""
+    where = {"file": plain_text(source, 80), "line": number}
+    values, subsystem, subsystems, kernels = {}, "", "", []
+    for key, attribute, operator, value in tokens:
+        name = key.upper()
+        if name in FORBIDDEN_KEYS:
+            raise Rejected(t("udev.forbidden_key", key=name, **where))
+        if key == "MODE":
+            check_mode(operator, value, where)
+        elif key in {"ATTR", "ATTRS"}:
+            if attribute not in ATTRIBUTES or operator != "==" or not re.fullmatch(r"[0-9A-Fa-f]{4}", value):
+                raise Rejected(t("udev.attribute_unsupported", **where))
+            if ATTRIBUTES[attribute] in values:
+                raise Rejected(t("udev.repeated", **where))
+            values[ATTRIBUTES[attribute]] = value.lower()
+        elif key in {"SUBSYSTEM", "SUBSYSTEMS"}:
+            if operator != "==" or value not in SUBSYSTEMS:
+                raise Rejected(t("udev.subsystem_unsupported", **where))
+            if key == "SUBSYSTEM":
+                subsystem = value
+            else:
+                subsystems = value
+        elif key in IGNORED_KEYS:
+            if key in {"KERNEL", "KERNELS"} and operator == "==":
+                kernels.append(value)
+        else:
+            raise Rejected(t("udev.key_unsupported", key=plain_text(key, 40), **where))
+    if "vendor" not in values or "product" not in values:
+        raise Rejected(t("udev.no_ids", **where))
+    chosen = subsystem or subsystems
+    guesses = {guess for guess in (kernel_subsystem(item) for item in kernels) if guess}
+    if len(guesses) > 1 or (guesses and chosen in {"hidraw", "tty"} and chosen not in guesses):
+        raise Rejected(t("udev.subsystem_unsupported", **where))
+    if guesses:
+        # A request for hidraw or tty (`KERNEL=="hidraw*"`, `ttyUSB*`) is never the usbfs rule, whatever the
+        # `SUBSYSTEMS=="usb"` of the vendor says: the usbfs rule is the broadest one.
+        chosen = next(iter(guesses))
+    if not chosen:
+        raise Rejected(t("udev.no_subsystem", **where))
+    return chosen, values["vendor"], values["product"]
+
+
+def kernel_subsystem(pattern):
+    """The subsystem a kernel-name pattern implies (`ttyUSB*`, `hidraw*`), or ""."""
+    if pattern.startswith(("ttyUSB", "ttyACM")):
+        return "tty"
+    if pattern.startswith("hidraw"):
+        return "hidraw"
+    return ""
+
+
+def analyse_rules(text, source):
+    """The devices of a `.rules` file; every line has to be recognised or the whole file is rejected."""
+    devices = []
+    for number, line in logical_lines(text, source):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        tokens = tokens_of(stripped)
+        if tokens is None:
+            raise Rejected(t("udev.unrecognised", file=plain_text(source, 80), line=number))
+        devices.append(device_of(tokens, source, number))
+    return devices
+
+
+def analyse_script(text, source):
+    """The devices written inside the vendor's script, which is only read: never run.
+
+    A line that mentions a vendor or a product has to be a rule written out as a whole; a line that
+    sets any of the forbidden keys is rejected whatever else it says.
+    """
+    devices = []
+    for number, line in logical_lines(text, source):
+        if FORBIDDEN_TOKEN.search(line):
+            key = FORBIDDEN_TOKEN.search(line).group(1)
+            raise Rejected(t("udev.forbidden_key", key=key, file=plain_text(source, 80), line=number))
+        if not DEVICE_LINE.search(line):
+            continue
+        # Wherever it sits in the line (inside quotes of an `echo`, for example), a MODE is checked.
+        for mode in MODE_ASSIGNMENT.finditer(line):
+            check_mode(mode.group(1), mode.group(2), {"file": plain_text(source, 80), "line": number})
+        tokens =[(match.group(1), match.group(2), match.group(3), match.group(4))
+                  for match in TOKEN.finditer(line)]
+        if not tokens:
+            raise Rejected(t("udev.unrecognised", file=plain_text(source, 80), line=number))
+        devices.append(device_of(tokens, source, number))
+    return devices
+
+
+def read_once(directory_fd, name):
+    """The text of a regular file of the module, read one time; a link or a large file is rejected."""
+    try:
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=directory_fd)
+    except OSError as error:
+        raise Rejected(t("udev.unreadable", file=plain_text(name, 80))) from error
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise Rejected(t("udev.not_regular", file=plain_text(name, 80)))
+        data = handle.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise Rejected(t("udev.too_big", file=plain_text(name, 80)))
+    try:
+        return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
+    except UnicodeDecodeError as error:
+        raise Rejected(t("udev.not_text", file=plain_text(name, 80))) from error
+
+
+def installed_rule(subsystem, vendor, product, directory=RULES_DIRECTORY):
+    """Whether the generated rule is in place (a regular file with exactly that text)."""
+    path = os.path.join(directory, rule_name(subsystem, vendor, product))
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(len(rule_text(subsystem, vendor, product)) + 1)
+    except OSError:
+        return False
+    return data == rule_text(subsystem, vendor, product).encode("ascii")
+
+
+def sysfs_text(directory, name):
+    """A small attribute of sysfs (kernel text), or None when it cannot be read."""
+    try:
+        with open(os.path.join(directory, name), "rb") as handle:
+            return handle.read(257).decode("utf-8", "replace").strip()
+    except OSError:
+        return None
+
+
+def interface_classes(directory, device_name):
+    """(classes, keyboard) of a USB device: its `bDeviceClass` and every `bInterfaceClass` (`??` when one
+    cannot be read), and whether an interface is a HID keyboard (class 03, protocol 01; a HID interface whose
+    protocol cannot be read counts as one)."""
+    classes = {(sysfs_text(directory, "bDeviceClass") or UNREADABLE_CLASS).lower()}
+    keyboard = False
+    try:
+        children = sorted(entry for entry in os.listdir(directory) if entry.startswith(device_name + ":"))
+    except OSError:
+        return classes | {UNREADABLE_CLASS}, keyboard
+    for child in children[:MAX_SYSFS_ENTRIES]:
+        path = os.path.join(directory, child)
+        interface_class = (sysfs_text(path, "bInterfaceClass") or UNREADABLE_CLASS).lower()
+        classes.add(interface_class)
+        if interface_class == HID_CLASS and sysfs_text(path, "bInterfaceProtocol") in {None, "", KEYBOARD_PROTOCOL}:
+            keyboard = True
+    return classes, keyboard
+
+
+def foreign_hid(directory, device_name):
+    """True when a HID node below the USB device is not a plain USB one, or the tree cannot be read.
+
+    A HID node is named `BBBB:VVVV:PPPP.NNNN` in sysfs. It is plain only when its bus is 0003 and it hangs
+    directly from an interface of this device (`<device>:<configuration>.<interface>`); any other one (a
+    Bluetooth keyboard below an adapter, bus 0005, or a device behind an I2C bridge, bus 0018) is foreign,
+    wherever it is. Links are not followed, the walk is limited in depth and in entries, and an error or a
+    limit counts as foreign.
+    """
+    pending = [(directory, 0)]
+    budget = MAX_WALK_ENTRIES
+    while pending:
+        path, depth = pending.pop()
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    budget -= 1
+                    if budget < 0:
+                        return True
+                    match = HID_NODE.fullmatch(entry.name)
+                    if match is not None:
+                        own = depth == 1 and os.path.basename(path).startswith(device_name + ":")
+                        if match.group(1) != USB_HID_BUS or not own:
+                            return True
+                    elif entry.is_dir(follow_symlinks=False):
+                        if depth + 1 > MAX_WALK_DEPTH:
+                            return True
+                        pending.append((entry.path, depth + 1))
+        except OSError:
+            return True
+    return False
+
+
+def refusal_key(device, subsystem):
+    """The key of the message that refuses a connected device, or "" when it is not refused.
+
+    Mass storage (and a class that cannot be read), a hub, a HID keyboard and a wireless controller are
+    refused for every subsystem, and a HID node that is not a plain USB one also for hidraw, with no way round
+    it: usbfs would give a process of the user the disk, the bus below the hub, the keys that are typed or the
+    radio, and the identifiers of an adapter or bridge would also reach the Bluetooth or I2C nodes below it.
+    """
+    if device["storage"]:
+        return "udev.storage"
+    if device["hub"]:
+        return "udev.hub"
+    if device["keyboard"]:
+        return "udev.keyboard"
+    if device["wireless"]:
+        return "udev.wireless"
+    if subsystem == "hidraw" and device["foreign_hid"]:
+        return "udev.foreign_hid"
+    return ""
+
+
+def connected_devices(vendor, product, sysfs=SYSFS_USB):
+    """The USB devices connected now with those identifiers, read from sysfs as the user (nothing is run).
+
+    [{"manufacturer", "product", "classes": [text], "storage": bool, "hub": bool, "keyboard": bool,
+    "wireless": bool, "foreign_hid": bool}]. `storage` is true for a mass-storage interface (class 08, also in
+    a composite device) and for a class that cannot be read: it fails closed. `hub` is true for class 09 (the
+    device or an interface), `keyboard` for a HID keyboard interface (class 03, protocol 01), `wireless` for
+    class e0 (the device or an interface) and `foreign_hid` as `foreign_hid` says.
+    """
+    try:
+        names = sorted(os.listdir(sysfs))
+    except OSError:
+        return []
+    found = []
+    for name in names[:MAX_SYSFS_ENTRIES]:
+        directory = os.path.join(sysfs, name)
+        if ":" in name or sysfs_text(directory, "idVendor") != vendor or sysfs_text(directory, "idProduct") != product:
+            continue
+        classes, keyboard = interface_classes(directory, name)
+        found.append({
+            "manufacturer": plain_text(sysfs_text(directory, "manufacturer") or "-", 80),
+            "product": plain_text(sysfs_text(directory, "product") or "-", 80),
+            "classes": sorted(plain_text(item, 8) for item in classes),
+            "storage": STORAGE_CLASS in classes or UNREADABLE_CLASS in classes,
+            "hub": HUB_CLASS in classes,
+            "keyboard": keyboard,
+            "wireless": WIRELESS_CLASS in classes,
+            "foreign_hid": foreign_hid(directory, name),
+        })
+    return found
+
+
+def identity_text(devices):
+    """What was read of the connected device(s), as shown to the person."""
+    if not devices:
+        return t("udev.not_connected_state")
+    return "; ".join(t("udev.identity", manufacturer=item["manufacturer"], product=item["product"],
+                       classes=", ".join(item["classes"])) for item in devices)
+
+
+def first_refusal(devices, subsystem):
+    """The key of the message that refuses any of the connected devices for that subsystem, or ""."""
+    return next((key for key in (refusal_key(device, subsystem) for device in devices) if key), "")
+
+
+def blocked_text(devices, subsystem):
+    key = first_refusal(devices, subsystem)
+    return t(key) if key else ""
+
+
+def plan(module_directory, *,rules_directory=RULES_DIRECTORY, sysfs=SYSFS_USB):
+    """What the step would do for the module in `module_directory`, from one read of its files.
+
+    {"available": bool, "rejected": [text], "devices": [{subsystem, vendor, product, name, rule,
+    sha256, installed, connected, identity, blocked}], "script": {name, sha256}, "rules": [{name, sha256}]}.
+    `connected` and `identity` come from sysfs; `blocked` is "" or the reason the device is refused
+    (not on `ALLOWED_DEVICES`, whether it is connected or not, or else mass storage, a hub, a HID keyboard, a
+    wireless controller or, for hidraw, a HID node that is not a plain USB one). Nothing is written or run.
+    """
+    result = {"available": False, "rejected": [], "devices": [], "script": None, "rules": []}
+    try:
+        folder = os.open(module_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return result
+    try:
+        with os.scandir(folder) as entries:
+            listing = list(entries)
+        names = sorted(entry.name for entry in listing if entry.is_file(follow_symlinks=False))
+        links = sorted(entry.name for entry in listing if entry.is_symlink())
+        rules = [name for name in names if name.endswith(RULES_SUFFIX)]
+        if SCRIPT_NAME not in names and SCRIPT_NAME not in links:
+            return result
+        result["available"] = True
+        found = set()
+        try:
+            for name in links:
+                if name == SCRIPT_NAME or name.endswith(RULES_SUFFIX):
+                    raise Rejected(t("udev.link", file=plain_text(name, 80)))
+            if len(rules) > MAX_RULES_FILES:
+                raise Rejected(t("udev.too_many_files"))
+            if not rules:
+                raise Rejected(t("udev.no_rules"))
+            text, digest = read_once(folder, SCRIPT_NAME)
+            result["script"] = {"name": SCRIPT_NAME, "sha256": digest}
+            found.update(analyse_script(text, SCRIPT_NAME))
+            for name in rules:
+                text, digest = read_once(folder, name)
+                result["rules"].append({"name": plain_text(name, 80), "sha256": digest})
+                found.update(analyse_rules(text, name))
+            if not found:
+                raise Rejected(t("udev.no_devices"))
+            if len(found) > MAX_DEVICES:
+                raise Rejected(t("udev.too_many_devices", limit=MAX_DEVICES))
+        except Rejected as error:
+            result["rejected"].append(str(error))
+            return result
+        for subsystem, vendor, product in sorted(found):
+            connected = connected_devices(vendor, product, sysfs)
+            result["devices"].append({
+                "subsystem": subsystem, "vendor": vendor, "product": product,
+                "name": rule_name(subsystem, vendor, product), "rule": rule_text(subsystem, vendor, product),
+                "sha256": rule_digest(subsystem, vendor, product),
+                "installed": installed_rule(subsystem, vendor, product, rules_directory),
+                "connected": bool(connected), "identity": identity_text(connected),
+                "blocked": (t("udev.not_allowed") if (subsystem, vendor, product) not in ALLOWED_DEVICES
+                            else blocked_text(connected, subsystem)),
+            })
+        return result
+    finally:
+        os.close(folder)
+
+
+class Interrupted(Exception):
+    """The wait for the privileged command failed after it started: the change may have been made."""
+
+
+def run_client(args, *, stdin, stdout, stderr, timeout):
+    """Like `subprocess.run`, but any error after the start is `Interrupted` (or a timeout)."""
+    with subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr) as process:  # noqa: S603 - fixed argv
+        try:
+            process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise
+        except Exception as error:  # reraises - any failure of the wait means the change may have been made.
+            process.kill()
+            raise Interrupted(type(error).__name__ + ": " + str(error)) from error
+        except BaseException:  # reraises - stop the client and let the interruption go on.
+            process.kill()
+            raise
+    return subprocess.CompletedProcess(args, process.returncode)
+
+
+def prepare(remove, subsystem, vendor, product, sha256="", *, sysfs=SYSFS_USB):
+    """The argv of the change (the helper under `pkexec`, in a named user unit) or an error key."""
+    if (subsystem not in SUBSYSTEMS or not HEXADECIMAL.fullmatch(vendor)
+            or not HEXADECIMAL.fullmatch(product)):
+        return "udev.invalid"
+    if (subsystem, vendor, product) not in ALLOWED_DEVICES:
+        # The helper checks the list again as root (also for a removal): nothing is started for another device.
+        return "udev.not_allowed"
+    if not remove and (not DIGEST.fullmatch(sha256) or sha256 != rule_digest(subsystem, vendor, product)):
+        # What was reviewed is not what would be written: nothing is started.
+        return "udev.changed"
+    if not remove:
+        # The same check that the helper repeats as root: the person is not asked for a rule that it would refuse.
+        connected = connected_devices(vendor, product, sysfs)
+        if not connected:
+            return "udev.not_connected"
+        refusal = first_refusal(connected, subsystem)
+        if refusal:
+            return refusal
+    arguments = [HELPER, *(["--remove"] if remove else []), "--subsystem", subsystem, "--vendor", vendor,
+                 "--product", product, *([] if remove else ["--sha256", sha256])]
+    return [SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect", "--expand-environment=no",
+            "--service-type=exec", *privileged_unit.unit_flags(CHANGE_TIMEOUT_SECONDS), "--",
+            PKEXEC, *arguments]
+
+
+def change(remove, subsystem, vendor, product, sha256="", *, runner=None, sysfs=SYSFS_USB):
+    """Install (or remove) the rule of one device; "" when done, else the key of the message."""
+    runner = runner or run_client
+    try:
+        args = prepare(remove, subsystem, vendor, product, sha256, sysfs=sysfs)
+    except (OSError, ValueError, TypeError, UnicodeError):
+        traceback.print_exc()
+        return "udev.failed"
+    if isinstance(args, str):
+        return args
+    try:
+        result = runner(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, timeout=CHANGE_TIMEOUT_SECONDS)
+        # A negative status is a signal that ended the client: what it did is unknown.
+        if result.returncode >= 0:
+            if result.returncode == 0:
+                return ""
+            if result.returncode in PKEXEC_CANCELLED:
+                return "udev.cancelled"
+            return HELPER_REFUSALS.get(result.returncode, "udev.failed")
+    except (subprocess.TimeoutExpired, Interrupted):
+        pass
+    except (OSError, subprocess.SubprocessError):
+        return "udev.failed"
+    except Exception:  # noqa: BLE001 - the runner reports a started client as Interrupted: this never started.
+        traceback.print_exc()
+        return "udev.failed"
+    # Only the client is dead: stop the unit too. The answer stays "uncertain"; the state is read again.
+    try:
+        stop = privileged_unit.stop_argv(args)
+        try:
+            stopped = runner(stop, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=privileged_unit.STOP_CLIENT_SECONDS)
+        except (OSError, subprocess.SubprocessError) as error:
+            privileged_unit.report_stop_failure(stop[-1], type(error).__name__)
+        else:
+            if stopped.returncode not in privileged_unit.STOP_DONE:
+                privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
+    except Exception:  # noqa: BLE001 - the unit was already launched: never report a plain failure.
+        traceback.print_exc()
+    return "udev.uncertain"

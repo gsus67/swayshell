@@ -1,0 +1,268 @@
+"""Install or remove, as root, the helper of the driver permission step (see udev_uaccess_helper.py).
+
+Run by `scripts/install.sh` (`--driver-permissions`, and `--uninstall` for the way back) as the user:
+
+    udev_helper_setup.py install [--yes]
+    udev_helper_setup.py remove [--yes | --check]
+
+The helper has to be owned by root, so it cannot come from the tarball of the user. This program reads the
+two files of the repository once (the helper and its Polkit action), shows their SHA-256 and, after the
+person confirms, passes exactly those bytes to a fixed program run with `sudo` (a literal below, never a
+script that someone can write). That program gets the bytes on its standard input, checks them against the
+SHA-256 it was given, and writes them atomically: root opens no path of the user and never reads a file that
+the user could change between the review and the write. Nothing runs when the shell starts.
+"""
+
+import os
+import re
+import stat
+import subprocess
+import sys
+from hashlib import sha256
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell.config import configured_language  # noqa: E402
+from swayshell.i18n import confirm, t, using_language  # noqa: E402
+
+SUDO = "/usr/bin/sudo"
+PYTHON = "/usr/bin/python3"
+HELPER_SOURCE = ROOT / "scripts" / "udev_uaccess_helper.py"
+POLICY_SOURCE = ROOT / "config" / "polkit" / "org.swayshell.udev-uaccess.policy"
+HELPER_TARGET = "/usr/libexec/swayshell/udev-uaccess"
+POLICY_TARGET = "/usr/share/polkit-1/actions/org.swayshell.udev-uaccess.policy"
+RULES_DIRECTORY = "/etc/udev/rules.d"
+MAX_BYTES = 128 * 1024
+SUDO_SECONDS = 600
+# The names the helper generates (the same pattern as the program that runs as root).
+GENERATED_RULE = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?[0-9a-f]{4}-[0-9a-f]{4}\.rules")
+# Exit status of "remove --check" when there is nothing of ours to remove.
+NOTHING_TO_REMOVE = 3
+
+# This literal is passed to the system interpreter: root never runs or reads a writable script.
+ROOT_PROGRAM = r'''
+import glob
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HELPER = "/usr/libexec/swayshell/udev-uaccess"
+POLICY = "/usr/share/polkit-1/actions/org.swayshell.udev-uaccess.policy"
+RULES = "/etc/udev/rules.d"
+RESTORECON = "/usr/sbin/restorecon"
+UDEVADM = "/usr/bin/udevadm"
+ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"}
+GENERATED = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?([0-9a-f]{4})-([0-9a-f]{4})\.rules")
+SYSFS_USB = "/sys/bus/usb/devices"
+SYSFS_DEVICES = "/sys/devices/"
+DIGEST = re.compile(r"[0-9a-f]{64}")
+LIMIT = 131072
+
+
+def run(argv):
+    result = subprocess.run(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=60)
+    if result.returncode != 0:
+        raise OSError(argv[0] + " failed")
+
+
+def publish(path, data, mode):
+    directory = os.path.dirname(path)
+    descriptor, temporary = tempfile.mkstemp(prefix=".swayshell-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fchown(handle.fileno(), 0, 0)
+            os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
+        os.rename(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    run([RESTORECON, "--", path])
+
+
+def install(helper_digest, policy_digest):
+    header = sys.stdin.buffer.readline(64)
+    sizes = header.split()
+    if len(sizes) != 2 or not all(size.isdigit() for size in sizes):
+        raise ValueError("header")
+    helper_size, policy_size = int(sizes[0]), int(sizes[1])
+    if helper_size > LIMIT or policy_size > LIMIT:
+        raise ValueError("size")
+    body = sys.stdin.buffer.read(helper_size + policy_size + 1)
+    if len(body) != helper_size + policy_size:
+        raise ValueError("size")
+    helper, policy = body[:helper_size], body[helper_size:]
+    if (hashlib.sha256(helper).hexdigest() != helper_digest
+            or hashlib.sha256(policy).hexdigest() != policy_digest):
+        raise ValueError("digest")
+    if not helper.startswith(b"#!/usr/bin/python3 -I\n") or not os.path.isdir(os.path.dirname(POLICY)):
+        raise ValueError("content")
+    os.makedirs(os.path.dirname(HELPER), mode=0o755, exist_ok=True)
+    os.chmod(os.path.dirname(HELPER), 0o755)
+    publish(HELPER, helper, 0o755)
+    publish(POLICY, policy, 0o644)
+
+
+def attribute(directory, name):
+    try:
+        with open(os.path.join(directory, name), "rb") as handle:
+            return handle.read(257).decode("utf-8", "replace").strip()
+    except OSError:
+        return None
+
+
+def device_paths(vendor, product):
+    """The real sysfs paths of the USB devices connected now with those identifiers."""
+    try:
+        names = sorted(os.listdir(SYSFS_USB))
+    except OSError:
+        return []
+    found = []
+    for name in names[:1024]:
+        directory = os.path.join(SYSFS_USB, name)
+        if ":" not in name and attribute(directory, "idVendor") == vendor \
+                and attribute(directory, "idProduct") == product:
+            path = os.path.realpath(directory)
+            if path.startswith(SYSFS_DEVICES) and os.path.isdir(path):
+                found.append(path)
+    return found
+
+
+def remove():
+    devices = set()
+    for path in glob.glob(RULES + "/70-swayshell-*.rules"):
+        found = GENERATED.fullmatch(os.path.basename(path))
+        if found:
+            devices.add((found.group(1), found.group(2)))
+            os.unlink(path)
+    for path in (HELPER, POLICY):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    try:
+        os.rmdir(os.path.dirname(HELPER))
+    except OSError:
+        pass
+    if devices:
+        run([UDEVADM, "control", "--reload"])
+        # `change` on each connected device and all that hangs from it (hidraw, tty), not only on the device.
+        for vendor, product in sorted(devices):
+            for path in device_paths(vendor, product):
+                run([UDEVADM, "trigger", "--action=change", "--parent-match=" + path])
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        return 1
+    os.umask(0o022)
+    try:
+        if argv[:1] == ["install"] and len(argv) == 3 and all(DIGEST.fullmatch(item) for item in argv[1:]):
+            install(argv[1], argv[2])
+        elif argv == ["remove"]:
+            remove()
+        else:
+            return 2
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("udev helper setup failed: " + str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))
+'''
+
+
+def read_regular(path):
+    """The bytes of a regular file of the repository, read once and never through a link."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(str(path))
+        data = handle.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise OSError(str(path))
+    return data
+
+
+def installed_paths(rules_directory=RULES_DIRECTORY):
+    """What of this step is on the system: the helper, its action and the generated rules."""
+    found = [path for path in (HELPER_TARGET, POLICY_TARGET) if os.path.lexists(path)]
+    try:
+        names = sorted(os.listdir(rules_directory))
+    except OSError:
+        return found
+    return found + [os.path.join(rules_directory, name) for name in names
+                    if GENERATED_RULE.fullmatch(name)]
+
+
+def elevate(arguments, payload=b""):
+    """Run the fixed program as root with sudo; the payload goes on its standard input."""
+    return subprocess.run(  # noqa: S603 - fixed argv, without a shell
+        [SUDO, "--", PYTHON, "-I", "-c", ROOT_PROGRAM, *arguments], input=payload, check=False,
+        timeout=SUDO_SECONDS).returncode
+
+
+def install(*, yes=False):
+    try:
+        helper = read_regular(HELPER_SOURCE)
+        policy = read_regular(POLICY_SOURCE)
+    except OSError:
+        print(t("udev_helper.unreadable"), file=sys.stderr)
+        return 1
+    helper_digest = sha256(helper).hexdigest()
+    policy_digest = sha256(policy).hexdigest()
+    print(t("udev_helper.review", helper=HELPER_TARGET, helper_sha256=helper_digest,
+            policy=POLICY_TARGET, policy_sha256=policy_digest))
+    if not yes and not confirm("udev_helper.confirm_install"):
+        print(t("udev_helper.cancelled"))
+        return 1
+    payload = b"%d %d\n" % (len(helper), len(policy)) + helper + policy
+    if elevate(["install", helper_digest, policy_digest], payload) != 0:
+        print(t("udev_helper.install_failed"), file=sys.stderr)
+        return 1
+    print(t("udev_helper.installed"))
+    return 0
+
+
+def remove(*, yes=False, check=False):
+    found = installed_paths()
+    if not found:
+        return NOTHING_TO_REMOVE if check else 0
+    if check:
+        return 0
+    print(t("udev_helper.remove_review", paths="\n".join(found)))
+    if not yes and not confirm("udev_helper.confirm_remove"):
+        print(t("udev_helper.cancelled"))
+        return 1
+    if elevate(["remove"]) != 0:
+        print(t("udev_helper.remove_failed"), file=sys.stderr)
+        return 1
+    print(t("udev_helper.removed"))
+    return 0
+
+
+def main(argv):
+    options = [item for item in argv[1:] if item in {"--yes", "--check"}]
+    if (not argv or argv[0] not in {"install", "remove"} or len(options) != len(argv) - 1
+            or (argv[0] == "install" and "--check" in options)):
+        print(t("udev_helper.usage"), file=sys.stderr)
+        return 2
+    with using_language(configured_language()):
+        if argv[0] == "install":
+            return install(yes="--yes" in options)
+        return remove(yes="--yes" in options, check="--check" in options)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

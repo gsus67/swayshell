@@ -970,7 +970,9 @@ APPROVED_PROGRAM_PATHS = frozenset(
     # sh: the login block of scripts/sway-autostart.py needs the system's own shell.
     + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "sh", "systemctl", "ufw")]
     + [f"/sbin/{name}" for name in ("firewall-cmd", "ufw")]
-    + ["/usr/local/bin/umu-run"])
+    + ["/usr/local/bin/umu-run"]
+    # The directory of the only helper the project installs as root (#488): written, never run from here.
+    + ["/usr/libexec/swayshell"])
 APPROVED_PATH_TEMPLATES = {(MAINTENANCE, "/usr/bin/{}")}  # the web apps of Fedora packages in COMPONENTS
 # A path under bin, sbin or libexec inside any string; `~/.local/bin/…` is not one (a word comes before it).
 PROGRAM_PATH = re.compile(r"(?<![\w.~-])/(?:(?:usr/)?(?:local/)?s?bin|usr/libexec)/[\w.+{}-]*")

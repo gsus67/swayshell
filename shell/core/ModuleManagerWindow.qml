@@ -9,8 +9,12 @@ import "ThemedTerminal.js" as ThemedTerminal
 
 // Install, authorize, enable, disable and remove external modules and drivers.
 //
-// Everything runs as the user through swayshellctl, with the arguments as a list: nothing here asks for
-// administrator rights and nothing is written to the shell's own files. The source is only read (never
+// Everything runs as the user through swayshellctl, with the arguments as a list, and nothing is written
+// to the shell's own files. The only step that asks for administrator rights is the device permission of a
+// driver: it never runs the vendor's script, it only reads it, and `swayshellctl module udev-apply` asks
+// pkexec for a helper that writes a udev uaccess rule generated from a fixed template, after the user has
+// seen that rule, the identity of the connected device (read from sysfs) and its SHA-256 and confirmed (the
+// helper's real limit is its fixed template and its strict arguments, not the hash). The source is only read (never
 // executed) until the user confirms the SHA-256 shown: the confirmation is passed back to swayshellctl, which
 // aborts if the content is no longer exactly that one. Nothing is read when the shell starts; the window looks
 // at the installed modules only when it is opened, and at a source only when the user asks.
@@ -39,7 +43,13 @@ FloatingWindow {
     property string notice: ""
     property string detail: ""
     readonly property string controller: Quickshell.shellPath("../bin/swayshellctl")
-    readonly property bool busy: runner.running || lister.running || authorizer.running
+    // The reading of the device permission step of the installed driver `permissionId` (swayshellctl module
+    // udev-plan), shown instead of the lists, and the device whose rule is about to be installed or removed.
+    property var permission: null
+    property string permissionId: ""
+    property var permissionTarget: null
+    readonly property bool listing: chosen === null && permission === null
+    readonly property bool busy: runner.running || lister.running || authorizer.running || elevator.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
 
     title: I18n.t("startmenu.module_manager")
@@ -60,6 +70,9 @@ FloatingWindow {
         visible = false;
         confirming = "";
         chosen = null;
+        permission = null;
+        permissionId = "";
+        permissionTarget = null;
         enableAfter = false;
         found = null;
         notice = "";
@@ -105,12 +118,22 @@ FloatingWindow {
     }
 
     function command(args: var): var {
+        return unitCommand(args, true);
+    }
+
+    // The same user unit for the one call that asks pkexec for the helper: pkexec is setuid, so the unit
+    // must not set NoNewPrivileges (it would stop the elevation); everything else is the same.
+    function elevatedCommand(args: var): var {
+        return unitCommand(args, false);
+    }
+
+    function unitCommand(args: var, confined: bool): var {
         const environment = ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK"]
             .map(name => [name, Quickshell.env(name)])
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
-            "--expand-environment=no", "-p", "NoNewPrivileges=yes", "-p", "UMask=0077",
+            "--expand-environment=no", ...(confined ? ["-p", "NoNewPrivileges=yes"] : []), "-p", "UMask=0077",
             "-p", "RuntimeMaxSec=180s", ...environment, "--",
             controller, ...args];
     }
@@ -183,6 +206,75 @@ FloatingWindow {
         confirming = "";
     }
 
+    // Reads the device permission step of the selected driver (its script and .rules are only parsed).
+    function openPermissions(): void {
+        if (busy || !current || current.kind !== "driver" || !/^[a-z][a-z0-9-]{0,63}$/.test(current.id ?? ""))
+            return;
+        permissionId = current.id;
+        readPermissions();
+    }
+
+    function readPermissions(): void {
+        if (!/^[a-z][a-z0-9-]{0,63}$/.test(permissionId))
+            return;
+        run("udev_plan", ["module", "udev-plan", "--", permissionId]);
+    }
+
+    function leavePermissions(): void {
+        permission = null;
+        permissionId = "";
+        permissionTarget = null;
+        confirming = "";
+    }
+
+    // The user asks to install ("permit") or remove ("unpermit") the rule of one device of the reading.
+    function askPermission(position: int, removing: bool): void {
+        const device = permission?.devices?.[position];
+        if (busy || !device)
+            return;
+        permissionTarget = device;
+        confirming = removing ? "unpermit" : "permit";
+    }
+
+    // Installs or removes the rule of the device that was shown. The helper generates the rule itself from a
+    // fixed template (the SHA-256 is only a consistency check) and refuses a device that is not connected or
+    // that has a mass-storage interface, is a hub, has a HID keyboard interface, is a wireless controller or (for
+    // hidraw) has a HID node below it that is not a plain USB one.
+    function elevate(removing: bool): void {
+        const device = permissionTarget;
+        confirming = "";
+        permissionTarget = null;
+        if (busy || !device || permissionId === "")
+            return;
+        if (!/^(usb|hidraw|tty)$/.test(device.subsystem ?? "") || !/^[0-9a-f]{4}$/.test(device.vendor ?? "")
+                || !/^[0-9a-f]{4}$/.test(device.product ?? "")
+                || (!removing && !/^[0-9a-f]{64}$/.test(device.sha256 ?? ""))) {
+            notice = "modules_manager.failed";
+            return;
+        }
+        const args = ["module", "udev-apply", ...(removing ? ["--remove"] : []), "--subsystem=" + device.subsystem,
+            "--vendor=" + device.vendor, "--product=" + device.product,
+            ...(removing ? [] : ["--sha256=" + device.sha256])];
+        notice = "";
+        detail = "";
+        elevator.removing = removing;
+        elevator.command = elevatedCommand(args);
+        elevator.running = true;
+    }
+
+    // Whatever the answer was (done, cancelled, failed or uncertain), the state is read again.
+    function permissionDone(code: int, exitStatus: int, text: string, removing: bool): void {
+        const data = parse(text);
+        const done = code === 0 && exitStatus === 0 && data !== null && data.error === "";
+        readPermissions();
+        if (done) {
+            notice = removing ? "modules_manager.permission_removed_ok" : "modules_manager.permission_ok";
+            return;
+        }
+        notice = "modules_manager.failed";
+        detail = data && typeof data.message === "string" ? plain(data.message, 240) : "";
+    }
+
     // Installs the reviewed content without authorizing it: the code does not run until it is authorized
     // in a terminal. --no-overwrite makes swayshellctl itself refuse to replace a module that exists.
     function confirm(): void {
@@ -220,6 +312,19 @@ FloatingWindow {
     }
 
     function finish(operation: string, ok: bool, output: string, errors: string): void {
+        if (operation === "udev_plan") {
+            const plan = ok ? parse(output) : null;
+            if (!plan || !Array.isArray(plan.devices) || !Array.isArray(plan.rejected)) {
+                // The reading failed: the stale one is not kept, it could show a rule that is not there.
+                permission = null;
+                permissionId = "";
+                notice = "modules_manager.permission_failed";
+                detail = lastLine(errors);
+                return;
+            }
+            permission = plan;
+            return;
+        }
         if (!ok) {
             confirming = "";
             notice = operation === "scan" ? "modules_manager.scan_failed"
@@ -295,6 +400,16 @@ FloatingWindow {
             output.text, errors.text)
     }
 
+    // The one call that elevates: `swayshellctl module udev-apply` asks pkexec for the helper. It starts only
+    // when the user confirmed a rule that the window showed.
+    Process {
+        id: elevator
+        property bool removing: false
+        stdinEnabled: false
+        stdout: StdioCollector { id: elevated }
+        onExited: (code, exitStatus) => window.permissionDone(code, exitStatus, elevated.text, elevator.removing)
+    }
+
     // The terminal where the person types the module's ID. It starts only when asked.
     Process {
         id: authorizer
@@ -328,6 +443,10 @@ FloatingWindow {
             onActivated: {
                 if (window.confirming !== "")
                     window.confirming = "";
+                else if (elevator.running)
+                    return;
+                else if (window.permission)
+                    window.leavePermissions();
                 else if (window.chosen)
                     window.leaveReview();
                 else
@@ -361,7 +480,7 @@ FloatingWindow {
             // Choosing the source and the module.
             RowLayout {
                 Layout.fillWidth: true
-                visible: !window.chosen
+                visible: window.listing
                 enabled: !window.busy
                 spacing: Theme.spacing
 
@@ -382,7 +501,7 @@ FloatingWindow {
 
             StatusText {
                 Layout.fillWidth: true
-                visible: !window.chosen && window.found !== null
+                visible: window.listing && window.found !== null
                 text: I18n.t(window.found && window.found.modules.length > 0
                     ? "modules_manager.found" : "modules_manager.nothing_found")
                 color: Theme.text
@@ -393,7 +512,7 @@ FloatingWindow {
                 id: candidates
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(count, 4) * Theme.menuDetailHeight
-                visible: !window.chosen && count > 0
+                visible: window.listing && count > 0
                 clip: true
                 model: window.found?.modules ?? []
                 ScrollBar.vertical: ThemedScrollBar {}
@@ -417,7 +536,7 @@ FloatingWindow {
 
             StatusText {
                 Layout.fillWidth: true
-                visible: !window.chosen && window.found?.truncated === true
+                visible: window.listing && window.found?.truncated === true
                 text: I18n.t("modules_manager.truncated")
                 color: Theme.warning
                 wrapMode: Text.Wrap
@@ -425,7 +544,7 @@ FloatingWindow {
 
             StatusText {
                 Layout.fillWidth: true
-                visible: !window.chosen
+                visible: window.listing
                 text: I18n.t(window.installed.length > 0 ? "modules_manager.installed"
                     : "modules_manager.none_installed")
                 color: Theme.text
@@ -436,7 +555,7 @@ FloatingWindow {
                 id: installedList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: !window.chosen
+                visible: window.listing
                 clip: true
                 model: window.installed
                 ScrollBar.vertical: ThemedScrollBar {}
@@ -554,6 +673,152 @@ FloatingWindow {
                 }
             }
 
+            // The device permission step of a driver: what was read of the vendor's files (never run) and the
+            // rule that this window would have installed, generated here, with its SHA-256.
+            Flickable {
+                id: permissionCard
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: window.permission !== null
+                clip: true
+                contentWidth: width
+                contentHeight: permissionColumn.implicitHeight
+                ScrollBar.vertical: ThemedScrollBar {}
+
+                ColumnLayout {
+                    id: permissionColumn
+                    width: permissionCard.width
+                    spacing: Theme.spacing
+
+                    StatusText {
+                        Layout.fillWidth: true
+                        text: I18n.t("modules_manager.permission_title") + " (" + window.plain(window.permissionId, 64) + ")"
+                        color: Theme.text
+                        wrapMode: Text.Wrap
+                    }
+
+                    StatusText {
+                        Layout.fillWidth: true
+                        text: I18n.t("modules_manager.permission_intro")
+                        wrapMode: Text.Wrap
+                    }
+
+                    StatusText {
+                        Layout.fillWidth: true
+                        visible: window.permission?.available === false
+                        text: I18n.t("modules_manager.permission_unavailable")
+                        color: Theme.warning
+                        wrapMode: Text.Wrap
+                    }
+
+                    StatusText {
+                        Layout.fillWidth: true
+                        visible: (window.permission?.rejected?.length ?? 0) > 0
+                        text: I18n.t("modules_manager.permission_rejected")
+                        color: Theme.warning
+                        wrapMode: Text.Wrap
+                    }
+
+                    Repeater {
+                        model: window.permission?.rejected ?? []
+
+                        StatusText {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            text: window.plain(modelData, 400)
+                            color: Theme.warning
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    Field {
+                        visible: !!window.permission?.script
+                        label: I18n.t("modules_manager.permission_script")
+                        value: window.plain(window.permission?.script?.name, 80) + "  SHA-256 "
+                            + window.plain(window.permission?.script?.sha256, 64)
+                    }
+
+                    Repeater {
+                        model: window.permission?.rules ?? []
+
+                        Field {
+                            required property var modelData
+                            label: I18n.t("modules_manager.permission_rules")
+                            value: window.plain(modelData.name, 80) + "  SHA-256 " + window.plain(modelData.sha256, 64)
+                        }
+                    }
+
+                    Repeater {
+                        model: window.permission?.devices ?? []
+
+                        ColumnLayout {
+                            id: deviceBlock
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: Theme.spacing
+
+                            Field {
+                                label: I18n.t("modules_manager.permission_device")
+                                value: window.plain(deviceBlock.modelData.subsystem, 16) + " "
+                                    + window.plain(deviceBlock.modelData.vendor, 4) + ":"
+                                    + window.plain(deviceBlock.modelData.product, 4)
+                            }
+
+                            Field {
+                                label: I18n.t("modules_manager.permission_identity")
+                                value: window.plain(deviceBlock.modelData.identity, 400)
+                            }
+
+                            StatusText {
+                                Layout.fillWidth: true
+                                visible: window.plain(deviceBlock.modelData.blocked, 400) !== ""
+                                text: window.plain(deviceBlock.modelData.blocked, 400)
+                                color: Theme.warning
+                                wrapMode: Text.Wrap
+                            }
+
+                            Field {
+                                label: I18n.t("modules_manager.permission_rule")
+                                value: window.plain(deviceBlock.modelData.rule, 400)
+                            }
+
+                            Field {
+                                label: I18n.t("modules_manager.field_sha256")
+                                value: window.plain(deviceBlock.modelData.sha256, 64)
+                            }
+
+                            Field {
+                                label: I18n.t("modules_manager.permission_state")
+                                value: I18n.t(deviceBlock.modelData.installed === true
+                                    ? "modules_manager.permission_in_place" : "modules_manager.permission_not_in_place")
+                            }
+
+                            IconButton {
+                                Layout.alignment: Qt.AlignRight
+                                label: I18n.t(deviceBlock.modelData.installed === true
+                                    ? "modules_manager.permission_remove" : "modules_manager.permission_install")
+                                // Removing is always possible; installing needs the device connected (its identity
+                                // is read) and not refused (mass storage, hub, HID keyboard, wireless controller, foreign
+                                // HID node). The helper checks it again as root.
+                                enabled: !window.busy && window.confirming === ""
+                                    && (deviceBlock.modelData.installed === true
+                                        || (deviceBlock.modelData.connected === true
+                                            && window.plain(deviceBlock.modelData.blocked, 400) === ""))
+                                onClicked: window.askPermission(deviceBlock.index, deviceBlock.modelData.installed === true)
+                            }
+                        }
+                    }
+
+                    StatusText {
+                        Layout.fillWidth: true
+                        text: I18n.t("modules_manager.permission_warning")
+                        color: Theme.warning
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
             StatusText {
                 Layout.fillWidth: true
                 visible: text !== ""
@@ -562,10 +827,14 @@ FloatingWindow {
                     || window.notice === "modules_manager.source_invalid" ? Theme.warning : Theme.muted
                 text: {
                     if (window.confirming !== "")
-                        return I18n.t(window.confirming === "install" ? "modules_manager.confirm_install"
-                            : "modules_manager.confirm_remove");
+                        return I18n.t({
+                            install: "modules_manager.confirm_install", remove: "modules_manager.confirm_remove",
+                            permit: "modules_manager.confirm_permit", unpermit: "modules_manager.confirm_unpermit"
+                        }[window.confirming] ?? "modules_manager.confirm_remove");
                     if (authorizer.running)
                         return I18n.t("modules_manager.waiting_terminal");
+                    if (elevator.running)
+                        return I18n.t("modules_manager.waiting_authorization");
                     const message = window.notice ? I18n.t(window.notice)
                         : window.busy ? I18n.t("settings.working") : "";
                     return window.detail ? message + " " + window.detail : message;
@@ -576,9 +845,14 @@ FloatingWindow {
                 Layout.alignment: Qt.AlignRight
                 active: window.confirming !== ""
                 canConfirm: !window.busy
-                onCanceled: window.confirming = ""
+                onCanceled: {
+                    window.confirming = "";
+                    window.permissionTarget = null;
+                }
                 onConfirmed: {
-                    if (window.confirming === "remove") {
+                    if (window.confirming === "permit" || window.confirming === "unpermit") {
+                        window.elevate(window.confirming === "unpermit");
+                    } else if (window.confirming === "remove") {
                         const target = window.selectedId;
                         window.confirming = "";
                         if (target !== "")
@@ -620,10 +894,29 @@ FloatingWindow {
                 }
             }
 
+            // The device permission view's button.
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                visible: window.confirming === "" && window.permission !== null
+
+                IconButton {
+                    label: I18n.t("modules_manager.back")
+                    enabled: !window.busy
+                    onClicked: window.leavePermissions()
+                }
+            }
+
             // What can be done with the installed module that is selected.
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                visible: window.confirming === "" && window.chosen === null && window.current !== null
+                visible: window.confirming === "" && window.listing && window.current !== null
+
+                IconButton {
+                    label: I18n.t("modules_manager.permissions")
+                    visible: window.current?.kind === "driver"
+                    enabled: !window.busy
+                    onClicked: window.openPermissions()
+                }
 
                 IconButton {
                     label: I18n.t("modules_manager.review_trust")

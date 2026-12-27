@@ -1,0 +1,1799 @@
+"""#488 (B1): the device permission step of a driver, a declarative `uaccess` udev rule.
+
+Temporary directories and injected runners only: nothing here writes under /etc, runs pkexec or reads a file
+outside the temporary folder.
+"""
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "lib"))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+from swayshell import privileged_unit, udev_uaccess
+from swayshell.config import ConfigError
+from swayshell.i18n import using_language
+
+
+def load_script(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+helper = load_script("udev_uaccess_helper", ROOT / "scripts/udev_uaccess_helper.py")
+setup = load_script("udev_helper_setup", ROOT / "scripts/udev_helper_setup.py")
+CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
+GLOBALS = CLI["main"].__globals__
+
+SUBSYSTEMS_UNDER_TEST = ("usb", "hidraw", "tty")
+REAL_ALLOWED = udev_uaccess.ALLOWED_DEVICES
+REAL_HELPER_ALLOWED = helper.ALLOWED_DEVICES
+THE_DEVICES_OF_THE_LIST = frozenset({("usb", "0416", "5302"), ("hidraw", "1b1c", "2b0d"),
+                                     ("hidraw", "5131", "2007")})
+LISTED_RULE = 'SUBSYSTEMS=="usb", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="5302", MODE="0660", TAG+="uaccess"\n'
+
+
+class EveryDevice:
+    """Stands in for the closed list in every test that is not about the list.
+
+    Those tests use generic identifiers (1a86:5722 and others) to check the refusals, the commands and the
+    answers; `ClosedListTests` and `ClosedListClientTests` are the ones that use the real list.
+    """
+
+    def __contains__(self, _device):
+        return True
+
+
+_PATCHES = []
+
+
+def setUpModule():
+    for module in (udev_uaccess, helper):
+        patcher = patch.object(module, "ALLOWED_DEVICES", EveryDevice())
+        patcher.start()
+        _PATCHES.append(patcher)
+
+
+def tearDownModule():
+    while _PATCHES:
+        _PATCHES.pop().stop()
+
+
+VENDOR_RULE = 'SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", MODE="0660", TAG+="uaccess"\n'
+VENDOR_SCRIPT = (
+    "#!/bin/bash\n"
+    "set -e\n"
+    "cp 70-vendor.rules /etc/udev/rules.d/\n"
+    "udevadm control --reload\n"
+)
+
+
+def answer(code=0):
+    return subprocess.CompletedProcess([], code)
+
+
+class FakeUsb:
+    """A fake `/sys/bus/usb/devices` (links into a fake device tree) inside a temporary directory."""
+
+    def __init__(self, root):
+        self.sysfs = Path(root) / "bus-usb-devices"
+        self.tree = Path(root) / "devices"
+        self.sysfs.mkdir()
+        self.tree.mkdir()
+        self.prefix = os.path.realpath(self.tree) + os.sep
+
+    def add(self, name="1-1", vendor="1a86", product="5722", classes=("03",), device_class="00",
+            manufacturer="Acme", title="Gadget", unreadable=(), protocols=(), unreadable_protocols=()):
+        """A USB device with one interface per class in `classes`; returns the real path of the device.
+
+        `protocols` is the bInterfaceProtocol of each interface (default 00, which is not a keyboard); the
+        interfaces in `unreadable_protocols` have no readable protocol.
+        """
+        device = self.tree / name
+        device.mkdir()
+        (device / "idVendor").write_text(vendor + "\n")
+        (device / "idProduct").write_text(product + "\n")
+        (device / "bDeviceClass").write_text(device_class + "\n")
+        (device / "manufacturer").write_text(manufacturer + "\n")
+        (device / "product").write_text(title + "\n")
+        (self.sysfs / name).symlink_to(device)
+        for number, interface_class in enumerate(classes):
+            interface = device / (name + ":1." + str(number))
+            interface.mkdir()
+            if number not in unreadable:
+                (interface / "bInterfaceClass").write_text(interface_class + "\n")
+            if number not in unreadable_protocols:
+                protocol = protocols[number] if number < len(protocols) else "00"
+                (interface / "bInterfaceProtocol").write_text(protocol + "\n")
+            (self.sysfs / interface.name).symlink_to(interface)
+        return os.path.realpath(device)
+
+    @staticmethod
+    def add_node(device, *parts):
+        """A directory below the real path of a device (what the kernel registers below it); returns it."""
+        node = Path(device).joinpath(*parts)
+        node.mkdir(parents=True)
+        return node
+
+
+class Folder(unittest.TestCase):
+    """A driver folder and a rules directory, both temporary."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.module = self.root / "driver"
+        self.module.mkdir()
+        self.rules_directory = self.root / "rules.d"
+        self.rules_directory.mkdir()
+        self.usb = FakeUsb(self.root)
+        self.enterContext(using_language("en"))
+
+    def write(self, rules=VENDOR_RULE, script=VENDOR_SCRIPT, rules_name="70-vendor.rules"):
+        if script is not None:
+            (self.module / udev_uaccess.SCRIPT_NAME).write_text(script, encoding="utf-8")
+        if rules is not None:
+            (self.module / rules_name).write_text(rules, encoding="utf-8")
+
+    def plan(self):
+        return udev_uaccess.plan(self.module, rules_directory=str(self.rules_directory), sysfs=str(self.usb.sysfs))
+
+
+class RuleTemplateTests(unittest.TestCase):
+    def test_the_user_side_and_the_helper_build_the_same_text_name_and_digest(self):
+        for subsystem in ("usb", "hidraw", "tty"):
+            with self.subTest(subsystem=subsystem):
+                self.assertEqual(udev_uaccess.rule_text(subsystem, "1a86", "5722"),
+                                 helper.rule_text(subsystem, "1a86", "5722"))
+                self.assertEqual(udev_uaccess.rule_name(subsystem, "1a86", "5722"),
+                                 helper.rule_name(subsystem, "1a86", "5722"))
+                self.assertEqual(udev_uaccess.rule_digest(subsystem, "1a86", "5722"),
+                                 helper.rule_digest(subsystem, "1a86", "5722"))
+        self.assertEqual(udev_uaccess.SUBSYSTEMS, helper.SUBSYSTEMS)
+
+    def test_the_rule_is_the_fixed_template_with_only_the_two_identifiers(self):
+        self.assertEqual(helper.rule_text("usb", "1a86", "5722"),
+                         'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", '
+                         'ATTR{idProduct}=="5722", TAG+="uaccess"\n')
+        self.assertEqual(helper.rule_text("hidraw", "1a86", "5722"),
+                         'SUBSYSTEM=="hidraw", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
+                         'ENV{ID_MODEL_ID}=="5722", TAG+="uaccess"\n')
+        self.assertEqual(helper.rule_text("tty", "1a86", "5722"),
+                         'SUBSYSTEM=="tty", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
+                         'ENV{ID_MODEL_ID}=="5722", TAG+="uaccess"\n')
+        self.assertEqual(helper.rule_name("usb", "1a86", "5722"), "70-swayshell-1a86-5722.rules")
+        self.assertEqual(helper.rule_name("tty", "1a86", "5722"), "70-swayshell-tty-1a86-5722.rules")
+        for subsystem in SUBSYSTEMS_UNDER_TEST:
+            text = helper.rule_text(subsystem, "1a86", "5722")
+            for key in ("RUN", "PROGRAM", "GOTO", "OWNER", "GROUP", "MODE"):
+                self.assertNotRegex(text, rf"\b{key}\b")
+            # The only IMPORT is the builtin `usb_id` of the hidraw and tty rules; no ENV is ever assigned.
+            self.assertEqual(re.findall(r"IMPORT\{[^}]*\}=\S*", text),
+                             [] if subsystem == "usb" else ['IMPORT{builtin}="usb_id",'])
+            self.assertEqual(re.findall(r"ENV\{[^}]*\}\S*", text),
+                             ['ENV{DEVTYPE}=="usb_device",'] if subsystem == "usb"
+                             else ['ENV{ID_VENDOR_ID}=="1a86",', 'ENV{ID_MODEL_ID}=="5722",'])
+            self.assertIsNone(re.search(r"ENV\{[^}]*\}\s*[+:]?=(?!=)", text))
+
+    def test_the_usb_rule_matches_only_the_device_and_never_what_hangs_from_it(self):
+        # `SUBSYSTEMS=="usb"` with `ATTRS` would tag every node below the device (disks, input, sound).
+        for module in (udev_uaccess, helper):
+            text = module.rule_text("usb", "1a86", "5722")
+            self.assertNotIn("SUBSYSTEMS", text)
+            self.assertNotIn("ATTRS", text)
+            self.assertIn('SUBSYSTEM=="usb"', text)
+            self.assertIn('ENV{DEVTYPE}=="usb_device"', text)
+            self.assertIn('ATTR{idVendor}=="1a86"', text)
+            self.assertIn('ATTR{idProduct}=="5722"', text)
+
+    def test_the_hidraw_and_tty_rules_never_climb_to_a_parent_with_those_identifiers(self):
+        # `ATTRS` matches any ancestor: with the ids of a hub, every node below the hub would be tagged. The
+        # identifiers come from `usb_id`, which reads the USB device nearest to the node.
+        for module in (udev_uaccess, helper):
+            for subsystem in ("hidraw", "tty"):
+                with self.subTest(module=module.__name__, subsystem=subsystem):
+                    text = module.rule_text(subsystem, "1a86", "5722")
+                    self.assertNotIn("ATTRS", text)
+                    self.assertNotIn("SUBSYSTEMS", text)
+                    self.assertNotIn("ATTR{", text)
+                    self.assertTrue(text.startswith('SUBSYSTEM=="' + subsystem + '", IMPORT{builtin}="usb_id", '))
+                    # The import comes before the comparisons that use what it sets.
+                    self.assertLess(text.index("IMPORT"), text.index("ENV{ID_VENDOR_ID}"))
+                    self.assertLess(text.index("IMPORT"), text.index("ENV{ID_MODEL_ID}"))
+                    self.assertIn('ENV{ID_VENDOR_ID}=="1a86"', text)
+                    self.assertIn('ENV{ID_MODEL_ID}=="5722"', text)
+
+    def test_the_rule_files_match_the_names_that_the_uninstaller_removes(self):
+        for subsystem in ("usb", "hidraw", "tty"):
+            self.assertTrue(setup.GENERATED_RULE.fullmatch(helper.rule_name(subsystem, "1a86", "5722")))
+        self.assertIsNone(setup.GENERATED_RULE.fullmatch("70-swayshell-1a86-5722.rules.bak"))
+        self.assertIsNone(setup.GENERATED_RULE.fullmatch("70-swayshell-evil.rules"))
+
+
+class AnalysisTests(Folder):
+    def test_a_vendor_rule_is_reduced_to_the_generated_one(self):
+        self.write()
+        plan = self.plan()
+        self.assertTrue(plan["available"])
+        self.assertEqual(plan["rejected"], [])
+        self.assertEqual(len(plan["devices"]), 1)
+        device = plan["devices"][0]
+        self.assertEqual((device["subsystem"], device["vendor"], device["product"]), ("usb", "1a86", "5722"))
+        # What is shown is not the vendor's text: no MODE, only the fixed template.
+        self.assertEqual(device["rule"], helper.rule_text("usb", "1a86", "5722"))
+        self.assertNotIn("MODE", device["rule"])
+        self.assertEqual(device["sha256"], hashlib.sha256(device["rule"].encode("ascii")).hexdigest())
+        self.assertEqual(device["name"], "70-swayshell-1a86-5722.rules")
+        self.assertFalse(device["installed"])
+        self.assertEqual(plan["script"]["sha256"],
+                         hashlib.sha256(VENDOR_SCRIPT.encode()).hexdigest())
+
+    def test_a_device_that_is_not_connected_says_so_and_is_not_blocked(self):
+        self.write()
+        device = self.plan()["devices"][0]
+        self.assertFalse(device["connected"])
+        self.assertEqual(device["blocked"], "")
+        self.assertIn("not connected", device["identity"])
+
+    def test_the_identity_of_the_connected_device_is_read_from_sysfs_and_shown(self):
+        self.write()
+        self.usb.add(classes=("03", "ff"), manufacturer="Acme Ltd", title="Gadget 2")
+        self.usb.add("1-2", vendor="1a86", product="9999", classes=("08",))
+        device = self.plan()["devices"][0]
+        self.assertTrue(device["connected"])
+        self.assertEqual(device["blocked"], "")
+        self.assertEqual(device["identity"], "Acme Ltd · Gadget 2 (USB classes: 00, 03, ff)")
+        self.assertEqual(udev_uaccess.connected_devices("1a86", "5722", str(self.usb.sysfs)), [
+            {"manufacturer": "Acme Ltd", "product": "Gadget 2", "classes": ["00", "03", "ff"], "storage": False,
+             "hub": False, "keyboard": False, "wireless": False, "foreign_hid": False}])
+
+    def test_strings_of_the_device_are_plain_text_and_limited(self):
+        self.write()
+        self.usb.add(manufacturer="Acme\x1b[31m\u202eevil", title="P" * 500)
+        found = udev_uaccess.connected_devices("1a86", "5722", str(self.usb.sysfs))[0]
+        self.assertNotIn("\x1b", found["manufacturer"])
+        self.assertNotIn("\u202e", found["manufacturer"])
+        self.assertLessEqual(len(found["product"]), 80)
+
+    def test_mass_storage_is_blocked_also_in_a_composite_device_or_with_an_unreadable_class(self):
+        self.write()
+        for options in ({"classes": ("08",)}, {"classes": ("03", "08")}, {"classes": ("03",), "device_class": "08"},
+                        {"classes": ("03", "03"), "unreadable": (1,)}):
+            with self.subTest(options=options):
+                usb = FakeUsb(self._fresh())
+                usb.add(**options)
+                plan = udev_uaccess.plan(self.module, rules_directory=str(self.rules_directory),
+                                         sysfs=str(usb.sysfs))
+                device = plan["devices"][0]
+                self.assertTrue(device["connected"])
+                self.assertIn("mass-storage", device["blocked"])
+                # Nothing is started for it either, whatever the person did in the window.
+                self.assertEqual(
+                    udev_uaccess.prepare(False, "usb", "1a86", "5722", device["sha256"], sysfs=str(usb.sysfs)),
+                    "udev.storage")
+                # Removing is always possible.
+                self.assertIsInstance(
+                    udev_uaccess.prepare(True, "usb", "1a86", "5722", sysfs=str(usb.sysfs)), list)
+
+    def _fresh(self):
+        return Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_a_hub_is_refused_as_a_device_or_as_an_interface_for_every_subsystem(self):
+        for rule, subsystem in ((VENDOR_RULE, "usb"),
+                                ('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"\n', "hidraw"),
+                                ('KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"\n', "tty")):
+            for options in ({"classes": ("00",), "device_class": "09"}, {"classes": ("03", "09")},
+                            {"classes": ("09",)}):
+                with self.subTest(subsystem=subsystem, options=options):
+                    self.write(rule)
+                    usb = FakeUsb(self._fresh())
+                    usb.add(**options)
+                    plan = udev_uaccess.plan(self.module, rules_directory=str(self.rules_directory),
+                                             sysfs=str(usb.sysfs))
+                    device = plan["devices"][0]
+                    self.assertEqual(device["subsystem"], subsystem)
+                    self.assertTrue(device["connected"])
+                    self.assertIn("hub", device["blocked"])
+                    self.assertEqual(
+                        udev_uaccess.prepare(False, subsystem, "1a86", "5722",
+                                             udev_uaccess.rule_digest(subsystem, "1a86", "5722"),
+                                             sysfs=str(usb.sysfs)), "udev.hub")
+                    # Removing is always possible.
+                    self.assertIsInstance(
+                        udev_uaccess.prepare(True, subsystem, "1a86", "5722", sysfs=str(usb.sysfs)), list)
+
+    def test_a_hid_keyboard_is_refused_also_in_a_composite_device_or_with_an_unreadable_protocol(self):
+        for subsystem in SUBSYSTEMS_UNDER_TEST:
+            for name, options in (("keyboard", {"classes": ("03",), "protocols": ("01",)}),
+                                  ("composite", {"classes": ("ff", "03"), "protocols": ("00", "01")}),
+                                  ("with a mouse", {"classes": ("03", "03"), "protocols": ("02", "01")}),
+                                  ("unreadable protocol", {"classes": ("03",), "unreadable_protocols": (0,)})):
+                with self.subTest(subsystem=subsystem, name=name):
+                    self.write(VENDOR_RULE)
+                    usb = FakeUsb(self._fresh())
+                    usb.add(**options)
+                    plan = udev_uaccess.plan(self.module, rules_directory=str(self.rules_directory),
+                                             sysfs=str(usb.sysfs))
+                    device = plan["devices"][0]
+                    self.assertIn("keyboard", device["blocked"])
+                    self.assertIn("cannot be skipped", device["blocked"])
+                    self.assertEqual(
+                        udev_uaccess.prepare(False, subsystem, "1a86", "5722",
+                                             udev_uaccess.rule_digest(subsystem, "1a86", "5722"),
+                                             sysfs=str(usb.sysfs)), "udev.keyboard")
+
+    def test_a_hid_device_that_is_not_a_keyboard_and_other_protocols_are_not_refused(self):
+        self.write()
+        for options in ({"classes": ("03",), "protocols": ("00",)}, {"classes": ("03",), "protocols": ("02",)},
+                        {"classes": ("ff",), "protocols": ("01",)}, {"classes": ("ff", "03"), "protocols": ("01", "00")},
+                        {"classes": ("ff",), "unreadable_protocols": (0,)}):
+            with self.subTest(options=options):
+                usb = FakeUsb(self._fresh())
+                usb.add(**options)
+                plan = udev_uaccess.plan(self.module, rules_directory=str(self.rules_directory),
+                                         sysfs=str(usb.sysfs))
+                self.assertEqual(plan["devices"][0]["blocked"], "")
+                self.assertIsInstance(
+                    udev_uaccess.prepare(False, "usb", "1a86", "5722", udev_uaccess.rule_digest("usb", "1a86", "5722"),
+                                         sysfs=str(usb.sysfs)), list)
+
+    def test_a_bluetooth_adapter_is_refused_for_every_subsystem_with_or_without_a_child(self):
+        child = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
+        for name, options, nodes in (("device class", {"classes": ("00",), "device_class": "e0"}, ()),
+                                     ("interface", {"classes": ("e0",)}, ()),
+                                     ("with a Bluetooth keyboard below", {"classes": ("e0",)}, child),
+                                     ("composite", {"classes": ("ff", "e0")}, ()),
+                                     ("upper case", {"classes": ("E0",)}, ())):
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.subTest(name=name, subsystem=subsystem):
+                    usb = FakeUsb(self._fresh())
+                    device = usb.add(**options)
+                    if nodes:
+                        usb.add_node(device, *nodes)
+                    self.assertEqual(
+                        udev_uaccess.prepare(False, subsystem, "1a86", "5722",
+                                             udev_uaccess.rule_digest(subsystem, "1a86", "5722"),
+                                             sysfs=str(usb.sysfs)), "udev.wireless")
+                    # Removing is always possible.
+                    self.assertIsInstance(
+                        udev_uaccess.prepare(True, subsystem, "1a86", "5722", sysfs=str(usb.sysfs)), list)
+        self.write('SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"\n')
+        usb = FakeUsb(self._fresh())
+        usb.add(classes=("e0",))
+        plan = udev_uaccess.plan(self.module, rules_directory=str(self.rules_directory), sysfs=str(usb.sysfs))
+        self.assertIn("wireless controller", plan["devices"][0]["blocked"])
+        self.assertIn("cannot be skipped", plan["devices"][0]["blocked"])
+
+    def test_a_hid_node_that_is_not_a_plain_usb_one_is_refused_for_hidraw_only(self):
+        bluetooth = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
+        bridge = ("1-1:1.0", "i2c-7", "7-0010", "0018:1a86:5722.0001", "hidraw", "hidraw1")
+        for name, options, nodes in (
+                ("Bluetooth keyboard below an adapter", {"classes": ("ff",)}, bluetooth),
+                ("device behind an I2C bridge", {"classes": ("ff",)}, bridge),
+                ("I2C bridge that also declares HID", {"classes": ("03",)}, bridge),
+                ("USB bus but not from an interface", {"classes": ("03",)}, ("1-1:1.0", "extra", "0003:1a86:5722.0001")),
+                ("USB bus on the device itself", {"classes": ("03",)}, ("0003:1a86:5722.0001",)),
+                ("USB bus below a folder that is not an interface", {"classes": ("03",)},
+                 ("other", "0003:1a86:5722.0001")),
+                ("USB bus below an interface of another device", {"classes": ("03",)},
+                 ("2-2:1.0", "0003:1a86:5722.0001")),
+                ("USB bus below an interface of a longer name", {"classes": ("03",)},
+                 ("1-10:1.0", "0003:1a86:5722.0001")),
+                ("too deep", {"classes": ("ff",)}, tuple("abcdefghi"))):
+            with self.subTest(name=name):
+                usb = FakeUsb(self._fresh())
+                device = usb.add(**options)
+                usb.add_node(device, *nodes)
+                sysfs = str(usb.sysfs)
+                digest = udev_uaccess.rule_digest("hidraw", "1a86", "5722")
+                self.assertTrue(udev_uaccess.connected_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+                self.assertEqual(udev_uaccess.prepare(False, "hidraw", "1a86", "5722", digest, sysfs=sysfs),
+                                 "udev.foreign_hid")
+                # Only hidraw looks at what hangs below the device.
+                for subsystem in ("usb", "tty"):
+                    self.assertIsInstance(
+                        udev_uaccess.prepare(False, subsystem, "1a86", "5722",
+                                             udev_uaccess.rule_digest(subsystem, "1a86", "5722"), sysfs=sysfs), list)
+                self.assertIsInstance(udev_uaccess.prepare(True, "hidraw", "1a86", "5722", sysfs=sysfs), list)
+
+    def test_a_plain_usb_hid_node_and_a_bridge_without_children_are_not_refused_for_hidraw(self):
+        plain = ("1-1:1.0", "0003:1a86:5722.0001", "hidraw", "hidraw0")
+        for name, options, nodes in (
+                ("plain HID", {"classes": ("03",)}, plain),
+                ("plain HID with input", {"classes": ("03",)}, ("1-1:1.0", "0003:1a86:5722.0001", "input", "input5")),
+                ("two interfaces", {"classes": ("03", "03")},
+                 ("1-1:1.1", "0003:1a86:5722.0002", "hidraw", "hidraw1")),
+                ("composite, vendor interface and HID", {"classes": ("ff", "03")},
+                 ("1-1:1.1", "0003:1a86:5722.0001", "hidraw", "hidraw0")),
+                ("bridge that has no child yet", {"classes": ("ff",)}, ()),
+                ("deepest allowed folder", {"classes": ("ff",)}, tuple("abcdefgh"))):
+            with self.subTest(name=name):
+                usb = FakeUsb(self._fresh())
+                device = usb.add(**options)
+                if nodes:
+                    usb.add_node(device, *nodes)
+                sysfs = str(usb.sysfs)
+                self.assertFalse(udev_uaccess.connected_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+                self.assertIsInstance(
+                    udev_uaccess.prepare(False, "hidraw", "1a86", "5722",
+                                         udev_uaccess.rule_digest("hidraw", "1a86", "5722"), sysfs=sysfs), list)
+        self.write('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"\n')
+        usb = FakeUsb(self._fresh())
+        device = usb.add(classes=("ff",))
+        usb.add_node(device, "1-1:1.0", "bluetooth", "hci0", "0005:1a86:5722.0001")
+        plan = udev_uaccess.plan(self.module, rules_directory=str(self.rules_directory), sysfs=str(usb.sysfs))
+        self.assertEqual(plan["devices"][0]["subsystem"], "hidraw")
+        self.assertIn("not a plain USB one", plan["devices"][0]["blocked"])
+        self.assertIn("cannot be skipped", plan["devices"][0]["blocked"])
+
+    def test_links_below_the_device_are_not_followed_and_what_cannot_be_read_is_refused(self):
+        usb = FakeUsb(self._fresh())
+        device = usb.add(classes=("03",))
+        outside = Path(self._fresh()) / "outside"
+        (outside / "0005:1a86:5722.0001").mkdir(parents=True)
+        interface = os.path.join(device, "1-1:1.0")
+        os.symlink(outside, os.path.join(interface, "link"))
+        os.symlink(device, os.path.join(interface, "again"))
+        sysfs = str(usb.sysfs)
+        self.assertFalse(udev_uaccess.connected_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+        self.assertFalse(helper.usb_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+        real_scandir = os.scandir
+
+        def failing(path):
+            if str(path).endswith("1-1:1.0"):
+                raise PermissionError(13, "denied")
+            return real_scandir(path)
+
+        with patch("os.scandir", side_effect=failing):
+            self.assertTrue(udev_uaccess.connected_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+            self.assertTrue(helper.usb_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+        with patch.object(udev_uaccess, "MAX_WALK_ENTRIES", 2), patch.object(helper, "MAX_WALK_ENTRIES", 2):
+            self.assertTrue(udev_uaccess.connected_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+            self.assertTrue(helper.usb_devices("1a86", "5722", sysfs)[0]["foreign_hid"])
+
+    def test_the_texts_of_the_new_refusals_exist_in_both_languages(self):
+        for key in ("udev.wireless", "udev.foreign_hid"):
+            texts = []
+            for language in ("en", "es"):
+                with using_language(language):
+                    text = udev_uaccess.t(key)
+                    self.assertNotEqual(text, key)
+                    self.assertNotIn("udev.", text)
+                    texts.append(text)
+            self.assertNotEqual(*texts)
+
+    def test_the_refusals_are_told_apart_and_texts_exist_in_both_languages(self):
+        for options, key in (({"classes": ("08",)}, "udev.storage"), ({"classes": ("09",)}, "udev.hub"),
+                             ({"classes": ("03",), "protocols": ("01",)}, "udev.keyboard")):
+            with self.subTest(key=key):
+                usb = FakeUsb(self._fresh())
+                usb.add(**options)
+                found = udev_uaccess.connected_devices("1a86", "5722", str(usb.sysfs))
+                self.assertEqual(udev_uaccess.first_refusal(found, "usb"), key)
+                for language in ("en", "es"):
+                    with using_language(language):
+                        text = udev_uaccess.blocked_text(found, "usb")
+                        self.assertTrue(text)
+                        self.assertNotIn("udev.", text)
+                        self.assertEqual(text, udev_uaccess.t(key))
+        self.assertEqual(udev_uaccess.first_refusal([], "usb"), "")
+
+    def test_storage_is_blocked_for_the_hidraw_and_tty_rules_too(self):
+        self.write('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"\n')
+        self.usb.add(classes=("03", "08"))
+        device = self.plan()["devices"][0]
+        self.assertEqual(device["subsystem"], "hidraw")
+        self.assertTrue(device["blocked"])
+
+    def test_a_hidraw_or_tty_request_is_never_the_usbfs_rule_even_with_subsystems_usb(self):
+        for rule, expected in (
+                ('SUBSYSTEMS=="usb", KERNEL=="hidraw*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "hidraw"),
+                ('KERNEL=="hidraw*", SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "hidraw"),
+                ('SUBSYSTEMS=="usb", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "tty"),
+                ('SUBSYSTEMS=="usb", KERNEL=="ttyACM[0-9]*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "tty"),
+                ('SUBSYSTEMS=="usb", KERNELS=="hidraw*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "hidraw"),
+                ('SUBSYSTEM=="usb", KERNEL=="hidraw*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "hidraw"),
+                ('SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "hidraw"),
+                ('SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"', "usb"),
+                ('SUBSYSTEM=="usb", KERNEL=="1-2", ATTR{idVendor}=="1a86", ATTR{idProduct}=="5722"', "usb")):
+            with self.subTest(rule=rule):
+                self.write(rule + "\n")
+                plan = self.plan()
+                self.assertEqual(plan["rejected"], [])
+                self.assertEqual([item["subsystem"] for item in plan["devices"]], [expected])
+                self.assertEqual(plan["devices"][0]["rule"], helper.rule_text(expected, "1a86", "5722"))
+                if expected != "usb":
+                    self.assertNotIn("usb_device", plan["devices"][0]["rule"])
+                    self.assertNotIn("usb", plan["devices"][0]["name"])
+        # The vendor's script, with the same two lines, gives the same answer.
+        self.write(rules=VENDOR_RULE,
+                   script='echo \'SUBSYSTEMS=="usb", KERNEL=="hidraw*", ATTRS{idVendor}=="1a86", '
+                          'ATTRS{idProduct}=="5722", MODE="0660"\' > x\n')
+        self.assertEqual(sorted(item["subsystem"] for item in self.plan()["devices"]), ["hidraw", "usb"])
+
+    def test_a_request_that_contradicts_itself_is_rejected_instead_of_guessed(self):
+        for rule in ('SUBSYSTEM=="hidraw", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"',
+                     'SUBSYSTEM=="tty", KERNEL=="hidraw*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"',
+                     'KERNEL=="hidraw*", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"'):
+            with self.subTest(rule=rule):
+                self.write(rule + "\n")
+                plan = self.plan()
+                self.assertEqual(plan["devices"], [])
+                self.assertEqual(len(plan["rejected"]), 1)
+
+    def test_uppercase_ids_hidraw_tty_and_kernel_names_are_understood(self):
+        self.write(
+            'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1A86", ATTRS{idProduct}=="5722", MODE="0660"\n'
+            'KERNEL=="ttyUSB*", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001"\n')
+        plan = self.plan()
+        self.assertEqual(plan["rejected"], [])
+        self.assertEqual([(d["subsystem"], d["vendor"], d["product"]) for d in plan["devices"]],
+                         [("hidraw", "1a86", "5722"), ("tty", "0403", "6001")])
+
+    def test_every_forbidden_key_rejects_the_whole_step_and_says_why(self):
+        for key, assignment in (
+                ("RUN", 'RUN+="/bin/sh -c x"'), ("PROGRAM", 'PROGRAM=="/bin/x"'), ("IMPORT", 'IMPORT{program}="x"'),
+                ("ENV", 'ENV{ID_X}="1"'), ("GOTO", 'GOTO="end"'), ("OWNER", 'OWNER="root"'),
+                ("GROUP", 'GROUP="wheel"')):
+            with self.subTest(key=key):
+                self.write(VENDOR_RULE + 'SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5723", '
+                           + assignment + "\n")
+                plan = self.plan()
+                self.assertEqual(plan["devices"], [])
+                self.assertEqual(len(plan["rejected"]), 1)
+                self.assertIn(key, plan["rejected"][0])
+                self.assertIn("70-vendor.rules", plan["rejected"][0])
+
+    def test_a_mode_more_permissive_than_0660_is_rejected_and_explained(self):
+        for mode in ("0666", "0664", "0670", "0777", "0661", "1660"):
+            with self.subTest(mode=mode):
+                self.write(f'SUBSYSTEMS=="usb", ATTRS{{idVendor}}=="1a86", ATTRS{{idProduct}}=="5722", MODE="{mode}"\n')
+                plan = self.plan()
+                self.assertEqual(plan["devices"], [])
+                self.assertIn("0660", plan["rejected"][0])
+                self.assertIn(mode, plan["rejected"][0])
+
+    def test_modes_up_to_0660_are_accepted_and_a_mode_that_is_not_octal_is_not(self):
+        for mode in ("0660", "0600", "0640", "0440", "660"):
+            with self.subTest(mode=mode):
+                self.write(f'SUBSYSTEMS=="usb", ATTRS{{idVendor}}=="1a86", ATTRS{{idProduct}}=="5722", MODE="{mode}"\n')
+                self.assertEqual(self.plan()["rejected"], [])
+        for mode in ("rw", "0o660", "66", "0668", ""):
+            with self.subTest(mode=mode):
+                self.write(f'SUBSYSTEMS=="usb", ATTRS{{idVendor}}=="1a86", ATTRS{{idProduct}}=="5722", MODE="{mode}"\n')
+                self.assertEqual(len(self.plan()["rejected"]), 1)
+
+    def test_forbidden_keys_and_permissive_modes_in_the_script_are_rejected_too(self):
+        for line in ('echo \'SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", RUN+="/x"\'',
+                     'echo \'SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", MODE="0666"\'',
+                     'echo \'GROUP="plugdev"\' >> /etc/udev/rules.d/x.rules',
+                     'echo \'OWNER="root"\''):
+            with self.subTest(line=line):
+                self.write(script=VENDOR_SCRIPT + line + "\n")
+                plan = self.plan()
+                self.assertEqual(plan["devices"], [])
+                self.assertEqual(len(plan["rejected"]), 1)
+                self.assertIn(udev_uaccess.SCRIPT_NAME, plan["rejected"][0])
+
+    def test_the_script_alone_never_makes_a_device_and_a_mention_that_is_not_a_rule_is_rejected(self):
+        self.write(rules=VENDOR_RULE, script=VENDOR_SCRIPT + "echo idVendor is 1a86\n")
+        self.assertEqual(len(self.plan()["rejected"]), 1)
+
+    def test_identifiers_that_are_not_four_hexadecimal_digits_are_rejected(self):
+        for vendor, product in (("1a8", "5722"), ("1a86g", "5722"), ("1a86", "57 2"), ("*", "5722"),
+                                ("1a86", "5722 "), ("0x1a86", "5722"), ("1a86\u0661", "5722")):
+            with self.subTest(vendor=vendor, product=product):
+                self.write(f'SUBSYSTEMS=="usb", ATTRS{{idVendor}}=="{vendor}", ATTRS{{idProduct}}=="{product}"\n')
+                plan = self.plan()
+                self.assertEqual(plan["devices"], [])
+                self.assertTrue(plan["rejected"])
+
+    def test_other_attributes_operators_subsystems_and_unknown_text_are_rejected(self):
+        for rule in (
+                'SUBSYSTEMS=="usb", ATTRS{serial}=="1", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"',
+                'SUBSYSTEMS=="usb", ATTRS{idVendor}!="1a86", ATTRS{idProduct}=="5722"',
+                'SUBSYSTEMS=="net", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"',
+                'SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idVendor}=="1a87", ATTRS{idProduct}=="5722"',
+                'SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86"',
+                'ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"',
+                'SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", NAME="x"',
+                'SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722" $(id)',
+                'this is not a rule'):
+            with self.subTest(rule=rule):
+                self.write(rule + "\n")
+                plan = self.plan()
+                self.assertEqual(plan["devices"], [])
+                self.assertTrue(plan["rejected"])
+
+    def test_comments_blank_lines_and_continuations_are_read_but_not_executed_or_trusted(self):
+        self.write('# vendor\n\nSUBSYSTEMS=="usb", \\\n  ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722"\n')
+        plan = self.plan()
+        self.assertEqual(plan["rejected"], [])
+        self.assertEqual(len(plan["devices"]), 1)
+
+    def test_a_driver_without_the_script_does_not_offer_the_step(self):
+        self.write(script=None)
+        plan = self.plan()
+        self.assertFalse(plan["available"])
+        self.assertEqual(plan["devices"], [])
+
+    def test_a_driver_with_the_script_but_without_rules_or_devices_is_rejected(self):
+        self.write(rules=None)
+        self.assertIn("rules", self.plan()["rejected"][0])
+        self.write(rules="# nothing\n")
+        self.assertEqual(self.plan()["devices"], [])
+        self.assertTrue(self.plan()["rejected"])
+
+    def test_links_big_files_special_files_and_binary_text_are_rejected(self):
+        self.write()
+        outside = self.root / "outside.rules"
+        outside.write_text(VENDOR_RULE, encoding="utf-8")
+        (self.module / "extra.rules").symlink_to(outside)
+        plan = self.plan()
+        self.assertEqual(plan["devices"], [])
+        self.assertTrue(plan["rejected"])
+        (self.module / "extra.rules").unlink()
+        self.write(rules=VENDOR_RULE + "# " + "x" * udev_uaccess.MAX_FILE_BYTES + "\n")
+        self.assertTrue(self.plan()["rejected"])
+        (self.module / "70-vendor.rules").write_bytes(b"\xff\xfe\x00")
+        self.assertTrue(self.plan()["rejected"])
+        (self.module / "70-vendor.rules").unlink()
+        os.mkfifo(self.module / "70-vendor.rules")
+        self.assertEqual(self.plan()["devices"], [])
+        (self.module / "70-vendor.rules").unlink()
+        self.write()
+        (self.module / udev_uaccess.SCRIPT_NAME).unlink()
+        (self.module / udev_uaccess.SCRIPT_NAME).symlink_to(outside)
+        self.assertTrue(self.plan()["rejected"])
+
+    def test_a_linked_module_folder_is_not_followed(self):
+        self.write()
+        link = self.root / "link"
+        link.symlink_to(self.module)
+        self.assertFalse(udev_uaccess.plan(link, rules_directory=str(self.rules_directory))["available"])
+
+    def test_too_many_files_or_devices_are_rejected(self):
+        self.write()
+        for number in range(udev_uaccess.MAX_RULES_FILES):
+            (self.module / f"extra{number}.rules").write_text(VENDOR_RULE, encoding="utf-8")
+        self.assertTrue(self.plan()["rejected"])
+        for path in self.module.glob("extra*.rules"):
+            path.unlink()
+        rules = "".join(
+            f'SUBSYSTEMS=="usb", ATTRS{{idVendor}}=="1a86", ATTRS{{idProduct}}=="{number:04x}"\n'
+            for number in range(udev_uaccess.MAX_DEVICES + 1))
+        self.write(rules=rules)
+        self.assertTrue(self.plan()["rejected"])
+
+    def test_the_state_of_the_rule_is_read_from_the_rules_directory(self):
+        self.write()
+        (self.rules_directory / "70-swayshell-1a86-5722.rules").write_text(
+            helper.rule_text("usb", "1a86", "5722"), encoding="ascii")
+        self.assertTrue(self.plan()["devices"][0]["installed"])
+        (self.rules_directory / "70-swayshell-1a86-5722.rules").write_text("other\n", encoding="ascii")
+        self.assertFalse(self.plan()["devices"][0]["installed"])
+
+    def test_nothing_of_the_module_is_executed_and_it_is_read_once(self):
+        self.write()
+        opened = []
+        real = os.open
+
+        def spy(path, *args, **kwargs):
+            opened.append(str(path))
+            return real(path, *args, **kwargs)
+
+        with patch("os.open", side_effect=spy), \
+                patch("subprocess.run", side_effect=AssertionError("run")), \
+                patch("subprocess.Popen", side_effect=AssertionError("popen")), \
+                patch("os.system", side_effect=AssertionError("system")):
+            self.plan()
+        self.assertEqual(sorted(name for name in opened if name.endswith((".rules", ".sh"))),
+                         ["70-vendor.rules", udev_uaccess.SCRIPT_NAME])
+
+    def test_criterion_1_a_file_changed_after_the_review_gives_a_different_rule_or_a_rejection(self):
+        # The review showed the rule of 1a86:5722 with its SHA-256. The file now says another device: reading
+        # again shows the new rule (new SHA-256), and the old SHA-256 cannot be used for it.
+        self.write()
+        reviewed = self.plan()["devices"][0]
+        self.write(rules=VENDOR_RULE.replace("5722", "5799"))
+        changed = self.plan()["devices"][0]
+        self.assertNotEqual(changed["sha256"], reviewed["sha256"])
+        self.assertEqual(udev_uaccess.prepare(False, "usb", "1a86", "5799", reviewed["sha256"]), "udev.changed")
+        # And a file that now carries a forbidden key is rejected instead of giving any rule.
+        self.write(rules=VENDOR_RULE.replace('TAG+="uaccess"', 'RUN+="/bin/x"'))
+        self.assertEqual(self.plan()["devices"], [])
+        self.assertTrue(self.plan()["rejected"])
+
+
+class ApplyTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(using_language("en"))
+        self.digest = udev_uaccess.rule_digest("usb", "1a86", "5722")
+        # The device is connected (and is not storage): the same check that the helper makes as root.
+        self.usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        self.usb.add()
+        self.sysfs = str(self.usb.sysfs)
+
+    def test_installing_needs_the_device_connected_and_not_storage_before_anything_is_started(self):
+        def runner(*_args, **_kwargs):
+            raise AssertionError("started")
+
+        empty = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, runner=runner,
+                                             sysfs=str(empty.sysfs)), "udev.not_connected")
+        storage = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        storage.add(classes=("03", "08"))
+        self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, runner=runner,
+                                             sysfs=str(storage.sysfs)), "udev.storage")
+        for options, key in (({"classes": ("09",)}, "udev.hub"), ({"classes": ("00", "09")}, "udev.hub"),
+                             ({"classes": ("03",), "protocols": ("01",)}, "udev.keyboard"),
+                             ({"classes": ("ff", "03"), "protocols": ("00", "01")}, "udev.keyboard")):
+            refused = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+            refused.add(**options)
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.subTest(key=key, options=options, subsystem=subsystem):
+                    self.assertEqual(
+                        udev_uaccess.change(False, subsystem, "1a86", "5722",
+                                            udev_uaccess.rule_digest(subsystem, "1a86", "5722"), runner=runner,
+                                            sysfs=str(refused.sysfs)), key)
+        # Removing does not need the device.
+        self.assertEqual(udev_uaccess.change(True, "usb", "1a86", "5722", runner=lambda *a, **k: answer(0),
+                                             sysfs=str(empty.sysfs)), "")
+
+    def test_the_refusals_of_the_helper_as_root_are_told_apart(self):
+        for code, key in ((3, "udev.storage"), (4, "udev.not_connected"), (5, "udev.hub"), (6, "udev.keyboard"),
+                          (7, "udev.wireless"), (8, "udev.foreign_hid"), (9, "udev.not_allowed"),
+                          (2, "udev.failed"), (1, "udev.failed"), (10, "udev.failed")):
+            with self.subTest(code=code):
+                self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                                     runner=lambda *a, code=code, **k: answer(code)), key)
+
+    def test_the_command_is_pkexec_with_the_helper_inside_a_named_user_unit(self):
+        argv = udev_uaccess.prepare(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs)
+        self.assertEqual(argv[:2], ["/usr/bin/systemd-run", "--user"])
+        self.assertIn("--wait", argv)
+        self.assertIn("--expand-environment=no", argv)
+        tail = argv[argv.index("--") + 1:]
+        self.assertEqual(tail, ["/usr/bin/pkexec", "/usr/libexec/swayshell/udev-uaccess", "--subsystem", "usb",
+                                "--vendor", "1a86", "--product", "5722", "--sha256", self.digest])
+        self.assertTrue(any(item.startswith("--unit=" + privileged_unit.UNIT_PREFIX) for item in argv), argv)
+        removal = udev_uaccess.prepare(True, "usb", "1a86", "5722")
+        self.assertEqual(removal[removal.index("--") + 1:],
+                         ["/usr/bin/pkexec", "/usr/libexec/swayshell/udev-uaccess", "--remove", "--subsystem",
+                          "usb", "--vendor", "1a86", "--product", "5722"])
+
+    def test_nothing_is_started_for_invalid_data_or_a_digest_that_is_not_the_reviewed_rule(self):
+        for arguments in ((False, "net", "1a86", "5722", self.digest), (False, "usb", "1A86", "5722", self.digest),
+                          (False, "usb", "1a86", "57221", self.digest), (True, "usb", "1a86", "--x"),
+                          (True, "usb\n", "1a86", "5722"), (True, "usb", "1a86 ", "5722")):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(udev_uaccess.prepare(*arguments), "udev.invalid")
+        for digest in ("", "0" * 64, self.digest.upper(), self.digest[:-1], "x" * 64):
+            with self.subTest(digest=digest):
+                self.assertEqual(udev_uaccess.prepare(False, "usb", "1a86", "5722", digest), "udev.changed")
+
+        def runner(*_args, **_kwargs):
+            raise AssertionError("started")
+
+        self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", "0" * 64, runner=runner), "udev.changed")
+        self.assertEqual(udev_uaccess.change(False, "net", "1a86", "5722", self.digest, runner=runner),
+                         "udev.invalid")
+
+    def test_the_answer_distinguishes_done_cancelled_and_failed(self):
+        calls = []
+
+        def runner_with(code):
+            def runner(args, **kwargs):
+                calls.append(args)
+                return answer(code)
+            return runner
+
+        self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                             runner=runner_with(0)), "")
+        for code in (126, 127):
+            self.assertEqual(
+                udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                    runner=runner_with(code)),
+                "udev.cancelled")
+        for code in (1, 2, 255):
+            self.assertEqual(
+                udev_uaccess.change(True, "usb", "1a86", "5722", runner=runner_with(code)), "udev.failed")
+        self.assertEqual(len(calls), 6)
+
+    def test_criterion_6_a_timeout_or_an_interruption_stops_the_unit_and_answers_uncertain(self):
+        for error in (subprocess.TimeoutExpired(["x"], 1), udev_uaccess.Interrupted("boom")):
+            calls = []
+
+            def runner(args, error=error, calls=calls, **kwargs):
+                calls.append(args)
+                if len(calls) == 1:
+                    raise error
+                return answer(0)
+
+            with self.subTest(error=type(error).__name__):
+                self.assertEqual(
+                    udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                        runner=runner), "udev.uncertain")
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[1], privileged_unit.stop_argv(calls[0]))
+
+    def test_a_signal_that_ended_the_client_is_uncertain_and_a_failed_stop_is_still_uncertain(self):
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return answer(-9 if len(calls) == 1 else 1)
+
+        with redirect_stderr(io.StringIO()), patch.object(privileged_unit.syslog, "syslog"):
+            self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                                 runner=runner), "udev.uncertain")
+        self.assertEqual(len(calls), 2)
+
+    def test_a_client_that_cannot_start_is_a_plain_failure(self):
+        def runner(args, **kwargs):
+            raise FileNotFoundError(args[0])
+
+        self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
+                                             runner=runner), "udev.failed")
+
+
+class HelperTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.directory = self.root / "rules.d"
+        self.digest = helper.rule_digest("usb", "1a86", "5722")
+        self.commands = []
+        # One connected device (a HID that is not a keyboard) and another one of another vendor.
+        self.usb = FakeUsb(self.root)
+        self.device = self.usb.add("1-1", classes=("03",))
+        self.other = self.usb.add("1-2", vendor="046d", product="c52b", classes=("03",))
+        self.fake = {"sysfs": str(self.usb.sysfs), "prefix": self.usb.prefix}
+
+    def runner(self, argv, **kwargs):
+        self.commands.append((list(argv), kwargs))
+        return answer(0)
+
+    def execute(self, request, **overrides):
+        options = {"directory": str(self.directory), "runner": self.runner, **self.fake}
+        options.update(overrides)
+        return helper.execute(request, **options)
+
+    def request(self, **overrides):
+        data = {"remove": False, "subsystem": "usb", "vendor": "1a86", "product": "5722", "sha256": self.digest}
+        data.update(overrides)
+        return data
+
+    def test_the_arguments_are_checked_strictly(self):
+        good = ["--subsystem", "usb", "--vendor", "1a86", "--product", "5722", "--sha256", self.digest]
+        self.assertEqual(helper.parse(good), self.request())
+        self.assertEqual(helper.parse(["--remove", "--subsystem", "tty", "--vendor", "0403", "--product", "6001"]),
+                         self.request(remove=True, subsystem="tty", vendor="0403", product="6001", sha256=""))
+        for bad in ([], good[:-2], good + ["--extra", "1"], good + good,
+                    ["--subsystem", "net", *good[2:]], ["--subsystem", "usb", "--vendor", "1A86", *good[4:]],
+                    ["--subsystem", "usb", "--vendor", "1a86", "--product", "572", *good[6:]],
+                    [*good[:-1], "ABC"], ["--remove", *good], ["--remove", "--remove", *good[:6]],
+                    ["--subsystem", "usb", "--vendor", "1a86", "--product", "5722", "--sha256"],
+                    ["--subsystem=usb", "--vendor=1a86", "--product=5722", "--sha256=" + self.digest],
+                    ["--subsystem", "usb", "--vendor", "../..", "--product", "5722", "--sha256", self.digest]):
+            with self.subTest(bad=bad), self.assertRaises(helper.UsageError):
+                helper.parse(bad)
+
+    def test_the_rule_is_written_atomically_as_root_readable_0644_text_then_the_commands_run(self):
+        code = self.execute(self.request())
+        self.assertEqual(code, 0)
+        path = self.directory / "70-swayshell-1a86-5722.rules"
+        self.assertEqual(path.read_text(encoding="ascii"), helper.rule_text("usb", "1a86", "5722"))
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o644)
+        self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), [path.name])
+        # `change` on the device and everything below it (`--parent-match`), only that device, never `add`
+        # and never every device of the vendor.
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/sbin/restorecon", "--", str(path)],
+            ["/usr/bin/udevadm", "control", "--reload"],
+            ["/usr/bin/udevadm", "trigger", "--action=change", "--parent-match=" + self.device]])
+        for _argv, kwargs in self.commands:
+            self.assertEqual(kwargs["env"], helper.ENVIRONMENT)
+            self.assertIs(kwargs["check"], False)
+        for argv, _kwargs in self.commands:
+            self.assertFalse(any(item.startswith(("--attr-match", "--action=add")) for item in argv), argv)
+
+    def test_the_trigger_reaches_the_children_of_the_device_and_each_device_with_those_ids(self):
+        second = self.usb.add("2-3", classes=("03",))
+        self.execute(self.request())
+        triggers = [item[0] for item in self.commands if item[0][1] == "trigger"]
+        self.assertEqual(triggers, [["/usr/bin/udevadm", "trigger", "--action=change", "--parent-match=" + path]
+                                    for path in sorted((self.device, second))])
+        self.assertNotIn(self.other, [argv[-1].split("=", 1)[1] for argv in triggers])
+
+    def test_a_path_outside_the_device_tree_or_gone_is_never_passed_to_udevadm(self):
+        self.execute(self.request(), prefix="/sys/devices/")
+        path = self.directory / "70-swayshell-1a86-5722.rules"
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/sbin/restorecon", "--", str(path)], ["/usr/bin/udevadm", "control", "--reload"]])
+        # A device that disappeared after it was listed is skipped too.
+        self.commands.clear()
+        gone = [{"path": self.usb.prefix + "gone", "storage": False, "hub": False, "keyboard": False,
+                 "wireless": False, "foreign_hid": False}]
+        with patch.object(helper, "usb_devices", return_value=gone):
+            self.execute(self.request())
+        self.assertFalse(any(item[0][1] == "trigger" for item in self.commands))
+
+    def test_a_digest_that_is_not_the_one_of_the_generated_rule_writes_nothing(self):
+        with self.assertRaises(helper.UsageError):
+            self.execute(self.request(sha256="0" * 64))
+        with self.assertRaises(helper.UsageError):
+            self.execute(self.request(product="5723"))
+        self.assertFalse(self.directory.exists() and any(self.directory.iterdir()))
+        self.assertEqual(self.commands, [])
+
+    def test_an_existing_rule_is_replaced_whole_and_a_failed_command_is_reported(self):
+        self.directory.mkdir()
+        path = self.directory / "70-swayshell-1a86-5722.rules"
+        path.write_text("old\n", encoding="ascii")
+        self.execute(self.request())
+        self.assertEqual(path.read_text(encoding="ascii"), helper.rule_text("usb", "1a86", "5722"))
+        with self.assertRaises(OSError):
+            self.execute(self.request(), runner=lambda *a, **k: answer(1))
+
+    def test_removing_deletes_only_the_generated_file_and_triggers_change_on_the_device_tree(self):
+        self.directory.mkdir()
+        mine = self.directory / "70-swayshell-1a86-5722.rules"
+        other = self.directory / "70-other-1a86-5722.rules"
+        mine.write_text("x\n")
+        other.write_text("y\n")
+        self.assertEqual(self.execute(self.request(remove=True, sha256="")), 0)
+        self.assertFalse(mine.exists())
+        self.assertTrue(other.exists())
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/bin/udevadm", "control", "--reload"],
+            ["/usr/bin/udevadm", "trigger", "--action=change", "--parent-match=" + self.device]])
+        # Nothing to remove is not an error, and a device that is not connected is not triggered.
+        self.commands.clear()
+        self.usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        self.execute(self.request(remove=True, sha256=""), sysfs=str(self.usb.sysfs))
+        self.assertEqual([item[0] for item in self.commands], [["/usr/bin/udevadm", "control", "--reload"]])
+
+    def test_a_device_that_is_not_connected_is_refused_before_anything_is_written(self):
+        empty = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        with self.assertRaises(helper.Refused) as raised:
+            self.execute(self.request(), sysfs=str(empty.sysfs))
+        self.assertEqual(raised.exception.status, 4)
+        self.assertFalse(self.directory.exists() and any(self.directory.iterdir()))
+        self.assertEqual(self.commands, [])
+
+    def test_mass_storage_is_refused_as_root_whatever_the_client_said(self):
+        for name, options in (("interface", {"classes": ("08",)}), ("composite", {"classes": ("03", "08")}),
+                              ("device", {"classes": ("03",), "device_class": "08"}),
+                              ("unreadable", {"classes": ("03", "03"), "unreadable": (0,)})):
+            with self.subTest(name=name):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                usb.add(**options)
+                for subsystem in ("usb", "hidraw", "tty"):
+                    request = self.request(subsystem=subsystem, sha256=helper.rule_digest(subsystem, "1a86", "5722"))
+                    with self.assertRaises(helper.Refused) as raised:
+                        self.execute(request, sysfs=str(usb.sysfs))
+                    self.assertEqual(raised.exception.status, 3)
+                self.assertFalse(self.directory.exists() and any(self.directory.iterdir()))
+                self.assertEqual(self.commands, [])
+
+    def test_a_hub_is_refused_as_root_whatever_the_client_said(self):
+        for name, options in (("device", {"classes": ("00",), "device_class": "09"}),
+                              ("interface", {"classes": ("09",)}), ("composite", {"classes": ("03", "09")})):
+            with self.subTest(name=name):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                usb.add(**options)
+                for subsystem in ("usb", "hidraw", "tty"):
+                    request = self.request(subsystem=subsystem, sha256=helper.rule_digest(subsystem, "1a86", "5722"))
+                    with self.assertRaises(helper.Refused) as raised:
+                        self.execute(request, sysfs=str(usb.sysfs))
+                    self.assertEqual(raised.exception.status, 5)
+                self.assertFalse(self.directory.exists() and any(self.directory.iterdir()))
+                self.assertEqual(self.commands, [])
+
+    def test_a_hid_keyboard_is_refused_as_root_whatever_the_client_said(self):
+        for name, options in (("keyboard", {"classes": ("03",), "protocols": ("01",)}),
+                              ("composite", {"classes": ("ff", "03"), "protocols": ("00", "01")}),
+                              ("unreadable protocol", {"classes": ("03",), "unreadable_protocols": (0,)})):
+            with self.subTest(name=name):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                usb.add(**options)
+                for subsystem in ("usb", "hidraw", "tty"):
+                    request = self.request(subsystem=subsystem, sha256=helper.rule_digest(subsystem, "1a86", "5722"))
+                    with self.assertRaises(helper.Refused) as raised:
+                        self.execute(request, sysfs=str(usb.sysfs))
+                    self.assertEqual(raised.exception.status, 6)
+                self.assertFalse(self.directory.exists() and any(self.directory.iterdir()))
+                self.assertEqual(self.commands, [])
+
+    def test_a_wireless_controller_is_refused_as_root_whatever_the_client_said(self):
+        child = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
+        for name, options, nodes in (("device", {"classes": ("00",), "device_class": "e0"}, ()),
+                                     ("interface", {"classes": ("e0",)}, ()),
+                                     ("with a Bluetooth keyboard below", {"classes": ("e0",)}, child),
+                                     ("composite", {"classes": ("ff", "e0")}, ())):
+            with self.subTest(name=name):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                device = usb.add(**options)
+                if nodes:
+                    usb.add_node(device, *nodes)
+                for subsystem in ("usb", "hidraw", "tty"):
+                    request = self.request(subsystem=subsystem, sha256=helper.rule_digest(subsystem, "1a86", "5722"))
+                    with self.assertRaises(helper.Refused) as raised:
+                        self.execute(request, sysfs=str(usb.sysfs))
+                    self.assertEqual(raised.exception.status, 7)
+                self.assertFalse(self.directory.exists() and any(self.directory.iterdir()))
+                self.assertEqual(self.commands, [])
+
+    def test_a_hid_node_that_is_not_a_plain_usb_one_is_refused_as_root_for_hidraw_only(self):
+        bluetooth = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
+        bridge = ("1-1:1.0", "i2c-7", "7-0010", "0018:1a86:5722.0001", "hidraw", "hidraw1")
+        for name, options, nodes in (("Bluetooth keyboard", {"classes": ("ff",)}, bluetooth),
+                                     ("I2C bridge", {"classes": ("ff",)}, bridge),
+                                     ("not from an interface", {"classes": ("03",)},
+                                      ("1-1:1.0", "extra", "0003:1a86:5722.0001"))):
+            with self.subTest(name=name):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                device = usb.add(**options)
+                usb.add_node(device, *nodes)
+                rules = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                self.commands.clear()
+                request = self.request(subsystem="hidraw", sha256=helper.rule_digest("hidraw", "1a86", "5722"))
+                with self.assertRaises(helper.Refused) as raised:
+                    self.execute(request, sysfs=str(usb.sysfs), directory=str(rules))
+                self.assertEqual(raised.exception.status, 8)
+                self.assertEqual(list(rules.iterdir()), [])
+                self.assertEqual(self.commands, [])
+                # The other rules do not depend on what hangs below the device.
+                for subsystem in ("usb", "tty"):
+                    self.execute(self.request(subsystem=subsystem,
+                                              sha256=helper.rule_digest(subsystem, "1a86", "5722")),
+                                 sysfs=str(usb.sysfs), directory=str(rules))
+                    self.assertTrue((rules / helper.rule_name(subsystem, "1a86", "5722")).is_file())
+
+    def test_a_plain_usb_hid_node_is_accepted_as_root_for_hidraw(self):
+        usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        device = usb.add(classes=("03",))
+        usb.add_node(device, "1-1:1.0", "0003:1a86:5722.0001", "hidraw", "hidraw0")
+        request = self.request(subsystem="hidraw", sha256=helper.rule_digest("hidraw", "1a86", "5722"))
+        self.assertEqual(self.execute(request, sysfs=str(usb.sysfs)), 0)
+        self.assertEqual((self.directory / helper.rule_name("hidraw", "1a86", "5722")).read_text(encoding="ascii"),
+                         helper.rule_text("hidraw", "1a86", "5722"))
+
+    def test_a_device_that_is_not_a_keyboard_is_not_refused_as_root(self):
+        for options in ({"classes": ("03",), "protocols": ("02",)}, {"classes": ("ff",), "protocols": ("01",)}):
+            with self.subTest(options=options):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                usb.add(**options)
+                helper.check_devices(helper.usb_devices("1a86", "5722", str(usb.sysfs)), "usb")
+
+    def test_the_user_side_and_the_helper_read_the_same_class_of_every_device(self):
+        usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        # (storage, hub, keyboard, wireless, foreign HID node)
+        cases = (({"classes": ("03",)}, (False, False, False, False, False)),
+                 ({"classes": ("08",)}, (True, False, False, False, False)),
+                 ({"classes": ("03", "08")}, (True, False, False, False, False)),
+                 ({"classes": ("03",), "device_class": "08"}, (True, False, False, False, False)),
+                 ({"classes": ("03", "03"), "unreadable": (1,)}, (True, False, False, False, False)),
+                 ({"classes": ()}, (False, False, False, False, False)),
+                 ({"classes": ("00",), "device_class": "09"}, (False, True, False, False, False)),
+                 ({"classes": ("09",)}, (False, True, False, False, False)),
+                 ({"classes": ("03", "09")}, (False, True, False, False, False)),
+                 ({"classes": ("03",), "protocols": ("01",)}, (False, False, True, False, False)),
+                 ({"classes": ("ff", "03"), "protocols": ("00", "01")}, (False, False, True, False, False)),
+                 ({"classes": ("03",), "protocols": ("02",)}, (False, False, False, False, False)),
+                 ({"classes": ("ff",), "protocols": ("01",)}, (False, False, False, False, False)),
+                 ({"classes": ("03",), "unreadable_protocols": (0,)}, (False, False, True, False, False)),
+                 ({"classes": ("09", "03"), "protocols": ("00", "01")}, (False, True, True, False, False)),
+                 ({"classes": ("00",), "device_class": "e0"}, (False, False, False, True, False)),
+                 ({"classes": ("e0",)}, (False, False, False, True, False)),
+                 ({"classes": ("E0",)}, (False, False, False, True, False)),
+                 ({"classes": ("ff", "e0")}, (False, False, False, True, False)),
+                 ({"classes": ("ff",), "nodes": ("1-1:1.0", "bluetooth", "hci0", "0005:1a86:5722.0001")},
+                  (False, False, False, False, True)),
+                 ({"classes": ("ff",), "nodes": ("1-1:1.0", "i2c-7", "7-0010", "0018:1a86:5722.0001")},
+                  (False, False, False, False, True)),
+                 ({"classes": ("03",), "nodes": ("1-1:1.0", "0003:1a86:5722.0001", "hidraw", "hidraw0")},
+                  (False, False, False, False, False)))
+        for position, (options, _expected) in enumerate(cases):
+            # Letters, not numbers: sysfs is read in sorted order and "3-10" would come before "3-2".
+            name = "3-" + chr(ord("a") + position)
+            options = dict(options)
+            nodes = options.pop("nodes", ())
+            device = usb.add(name, **options)
+            if nodes:
+                usb.add_node(device, *[part.replace("1-1", name) for part in nodes])
+        keys = ("storage", "hub", "keyboard", "wireless", "foreign_hid")
+        user = [tuple(item[key] for key in keys)
+                for item in udev_uaccess.connected_devices("1a86", "5722", str(usb.sysfs))]
+        root = [tuple(item[key] for key in keys) for item in helper.usb_devices("1a86", "5722", str(usb.sysfs))]
+        self.assertEqual(user, root)
+        self.assertEqual(user, [expected for _options, expected in cases])
+        self.assertEqual(udev_uaccess.STORAGE_CLASS, helper.STORAGE_CLASS)
+        self.assertEqual(udev_uaccess.HUB_CLASS, helper.HUB_CLASS)
+        self.assertEqual(udev_uaccess.HID_CLASS, helper.HID_CLASS)
+        self.assertEqual(udev_uaccess.KEYBOARD_PROTOCOL, helper.KEYBOARD_PROTOCOL)
+        self.assertEqual(udev_uaccess.UNREADABLE_CLASS, helper.UNREADABLE_CLASS)
+        self.assertEqual(udev_uaccess.WIRELESS_CLASS, helper.WIRELESS_CLASS)
+        self.assertEqual(udev_uaccess.USB_HID_BUS, helper.USB_HID_BUS)
+        self.assertEqual(udev_uaccess.HID_NODE.pattern, helper.HID_NODE.pattern)
+        self.assertEqual(udev_uaccess.MAX_WALK_ENTRIES, helper.MAX_WALK_ENTRIES)
+        self.assertEqual(udev_uaccess.MAX_WALK_DEPTH, helper.MAX_WALK_DEPTH)
+        self.assertEqual((helper.EXIT_STORAGE, helper.EXIT_NOT_CONNECTED, helper.EXIT_HUB, helper.EXIT_KEYBOARD,
+                          helper.EXIT_WIRELESS, helper.EXIT_FOREIGN_HID, helper.EXIT_NOT_ALLOWED),
+                         (3, 4, 5, 6, 7, 8, 9))
+        self.assertEqual(udev_uaccess.HELPER_REFUSALS, {helper.EXIT_STORAGE: "udev.storage",
+                                                         helper.EXIT_NOT_CONNECTED: "udev.not_connected",
+                                                         helper.EXIT_HUB: "udev.hub",
+                                                         helper.EXIT_KEYBOARD: "udev.keyboard",
+                                                         helper.EXIT_WIRELESS: "udev.wireless",
+                                                         helper.EXIT_FOREIGN_HID: "udev.foreign_hid",
+                                                         helper.EXIT_NOT_ALLOWED: "udev.not_allowed"})
+
+    def test_the_user_side_and_the_helper_refuse_in_the_same_order_and_for_the_same_reason(self):
+        status_of = {helper.EXIT_STORAGE: "udev.storage", helper.EXIT_HUB: "udev.hub",
+                     helper.EXIT_KEYBOARD: "udev.keyboard", helper.EXIT_WIRELESS: "udev.wireless",
+                     helper.EXIT_FOREIGN_HID: "udev.foreign_hid"}
+        bluetooth = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
+        for options in ({"classes": ("08", "09"), "protocols": ("00", "00")},
+                        {"classes": ("09", "03"), "protocols": ("00", "01")},
+                        {"classes": ("03",), "protocols": ("01",)}, {"classes": ("09",)}, {"classes": ("08",)},
+                        {"classes": ("e0",)}, {"classes": ("e0", "09")}, {"classes": ("03", "e0"), "protocols": ("01", "00")},
+                        {"classes": ("e0",), "nodes": bluetooth}, {"classes": ("ff",), "nodes": bluetooth}):
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.subTest(options=options, subsystem=subsystem):
+                    usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                    spec = dict(options)
+                    nodes = spec.pop("nodes", ())
+                    device = usb.add(**spec)
+                    if nodes:
+                        usb.add_node(device, *nodes)
+                    found = udev_uaccess.connected_devices("1a86", "5722", str(usb.sysfs))
+                    if subsystem != "hidraw" and spec["classes"] == ("ff",):
+                        # Only hidraw looks at the nodes below the device.
+                        self.assertEqual(udev_uaccess.first_refusal(found, subsystem), "")
+                        helper.check_devices(helper.usb_devices("1a86", "5722", str(usb.sysfs)), subsystem)
+                        continue
+                    with self.assertRaises(helper.Refused) as raised:
+                        helper.check_devices(helper.usb_devices("1a86", "5722", str(usb.sysfs)), subsystem)
+                    self.assertEqual(status_of[raised.exception.status],
+                                     udev_uaccess.first_refusal(found, subsystem))
+
+    def test_criterion_2_the_helper_opens_only_the_rules_directory_and_sysfs_never_a_path_it_was_given(self):
+        opened = []
+        real_open, real_os_open = open, os.open
+
+        def spy_open(path, *args, **kwargs):
+            opened.append(str(path))
+            return real_open(path, *args, **kwargs)
+
+        def spy_os_open(path, *args, **kwargs):
+            opened.append(str(path))
+            return real_os_open(path, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=spy_open), patch("os.open", side_effect=spy_os_open):
+            self.execute(self.request())
+            self.execute(self.request(remove=True, sha256=""))
+        self.assertTrue(opened)
+        for path in opened:
+            self.assertTrue(path == str(self.directory)
+                            or path.startswith((str(self.directory) + os.sep, str(self.usb.sysfs) + os.sep)), path)
+        # The program has no way to be given a path: its whole interface is the four options.
+        source = (ROOT / "scripts/udev_uaccess_helper.py").read_text(encoding="utf-8")
+        self.assertEqual(helper.OPTIONS, ("--subsystem", "--vendor", "--product", "--sha256"))
+        self.assertNotIn("sys.stdin", source)
+        self.assertNotIn("expanduser", source)
+        self.assertNotIn("environ", source)
+        # The only `open(` reads an attribute of sysfs (the fixed directory and a name the kernel listed).
+        self.assertEqual(re.findall(r"\bopen\(", source.replace("os.open(", "").replace("os.fdopen(", "")),
+                         ["open("])
+        self.assertIn('with open(os.path.join(directory, name), "rb") as handle:', source)
+        # The directory of sysfs is fixed: not an option, not an argument, not the environment.
+        self.assertEqual(helper.SYSFS_USB, "/sys/bus/usb/devices")
+        self.assertEqual(helper.SYSFS_DEVICES, "/sys/devices/")
+
+    def test_main_refuses_to_run_without_root_and_reports_what_it_rejects(self):
+        with patch("os.geteuid", return_value=1000), redirect_stderr(io.StringIO()):
+            self.assertEqual(helper.main(["--remove", "--subsystem", "usb", "--vendor", "1a86",
+                                          "--product", "5722"]), 1)
+        with patch("os.geteuid", return_value=0), patch("os.umask"), redirect_stderr(io.StringIO()):
+            self.assertEqual(helper.main(["--subsystem", "usb"]), 2)
+            self.assertEqual(helper.main(["--subsystem", "usb", "--vendor", "1a86", "--product", "5722",
+                                          "--sha256", "0" * 64]), 2)
+
+    def test_main_answers_with_a_distinct_status_for_storage_and_for_a_device_that_is_not_connected(self):
+        arguments = ["--subsystem", "usb", "--vendor", "1a86", "--product", "5722", "--sha256", self.digest]
+        for status, error in ((3, helper.Refused(3, "storage")), (4, helper.Refused(4, "gone")),
+                              (5, helper.Refused(5, "hub")), (6, helper.Refused(6, "keyboard")),
+                              (7, helper.Refused(7, "wireless")), (8, helper.Refused(8, "foreign HID")),
+                              (9, helper.Refused(9, "not on the list"))):
+            with self.subTest(status=status), patch("os.geteuid", return_value=0), patch("os.umask"), \
+                    patch.object(helper, "execute", side_effect=error), redirect_stderr(io.StringIO()):
+                self.assertEqual(helper.main(arguments), status)
+
+    def test_the_helper_is_a_script_for_the_isolated_system_interpreter(self):
+        first = (ROOT / "scripts/udev_uaccess_helper.py").read_bytes().split(b"\n", 1)[0]
+        self.assertEqual(first, b"#!/usr/bin/python3 -I")
+        tree = (ROOT / "scripts/udev_uaccess_helper.py").read_text(encoding="utf-8")
+        names = re.findall(r"^import (\w+)$", tree, re.MULTILINE)
+        self.assertTrue(names)
+        self.assertNotIn("from swayshell", tree)
+        for name in names:
+            self.assertIn(name, sys.stdlib_module_names)
+
+
+class ClosedListTests(unittest.TestCase):
+    """The closed list of devices (#488): the root helper and the client serve only these three, no others."""
+
+    def setUp(self):
+        self.enterContext(using_language("en"))
+        # The module patches the list for the other tests; these ones use the real one.
+        self.enterContext(patch.object(helper, "ALLOWED_DEVICES", REAL_HELPER_ALLOWED))
+        self.enterContext(patch.object(udev_uaccess, "ALLOWED_DEVICES", REAL_ALLOWED))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.directory = self.root / "rules.d"
+        self.commands = []
+        self.usb = FakeUsb(self.root)
+
+    def runner(self, argv, **kwargs):
+        self.commands.append((list(argv), kwargs))
+        return answer(0)
+
+    def execute(self, remove, subsystem, vendor, product):
+        request = {"remove": remove, "subsystem": subsystem, "vendor": vendor, "product": product,
+                   "sha256": "" if remove else helper.rule_digest(subsystem, vendor, product)}
+        return helper.execute(request, directory=str(self.directory), runner=self.runner,
+                              sysfs=str(self.usb.sysfs), prefix=self.usb.prefix)
+
+    def test_the_list_is_the_three_devices_and_the_helper_and_the_client_have_the_same_one(self):
+        self.assertEqual(REAL_HELPER_ALLOWED, THE_DEVICES_OF_THE_LIST)
+        self.assertEqual(REAL_ALLOWED, THE_DEVICES_OF_THE_LIST)
+        self.assertEqual(REAL_ALLOWED, REAL_HELPER_ALLOWED)
+
+    def test_the_membership_is_exact_in_the_subsystem_the_vendor_and_the_product(self):
+        for allowed in (REAL_ALLOWED, REAL_HELPER_ALLOWED):
+            for device in THE_DEVICES_OF_THE_LIST:
+                self.assertIn(device, allowed)
+            for device in (("tty", "0416", "5302"), ("hidraw", "0416", "5302"), ("usb", "1b1c", "2b0d"),
+                           ("usb", "0416", "5303"), ("usb", "1a86", "5722"), ("hidraw", "5131", "2008")):
+                with self.subTest(device=device):
+                    self.assertNotIn(device, allowed)
+
+    def test_every_device_of_the_list_is_accepted_by_the_helper_when_it_passes_the_class_checks(self):
+        for subsystem, vendor, product in sorted(THE_DEVICES_OF_THE_LIST):
+            with self.subTest(device=(subsystem, vendor, product)):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                usb.add(vendor=vendor, product=product, classes=("03",))
+                directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                request = {"remove": False, "subsystem": subsystem, "vendor": vendor, "product": product,
+                           "sha256": helper.rule_digest(subsystem, vendor, product)}
+                self.assertEqual(helper.execute(request, directory=str(directory), runner=self.runner,
+                                                sysfs=str(usb.sysfs), prefix=usb.prefix), 0)
+                self.assertEqual((directory / helper.rule_name(subsystem, vendor, product)).read_text(
+                    encoding="ascii"), helper.rule_text(subsystem, vendor, product))
+
+    def test_the_helper_refuses_a_device_outside_the_list_before_reading_or_writing_anything(self):
+        self.usb.add(vendor="1a86", product="5722", classes=("03",))
+        for remove in (False, True):
+            for device in (("usb", "1a86", "5722"), ("hidraw", "1a86", "5722"), ("tty", "0403", "6001"),
+                           ("tty", "0416", "5302"), ("hidraw", "1b1c", "2b0e")):
+                with self.subTest(remove=remove, device=device):
+                    with patch.object(helper, "usb_devices", side_effect=AssertionError("sysfs read")), \
+                            self.assertRaises(helper.Refused) as raised:
+                        self.execute(remove, *device)
+                    self.assertEqual(raised.exception.status, helper.EXIT_NOT_ALLOWED)
+                    self.assertEqual(helper.EXIT_NOT_ALLOWED, 9)
+                    self.assertFalse(self.directory.exists())
+                    self.assertEqual(self.commands, [])
+
+    def test_a_removal_of_a_rule_outside_the_list_leaves_the_file_alone(self):
+        self.directory.mkdir()
+        foreign = self.directory / helper.rule_name("usb", "1a86", "5722")
+        foreign.write_text("x\n", encoding="ascii")
+        with self.assertRaises(helper.Refused) as raised:
+            self.execute(True, "usb", "1a86", "5722")
+        self.assertEqual(raised.exception.status, 9)
+        self.assertTrue(foreign.exists())
+        self.assertEqual(self.commands, [])
+
+    def test_a_removal_of_a_device_of_the_list_is_served(self):
+        self.directory.mkdir()
+        rule = self.directory / helper.rule_name("usb", "0416", "5302")
+        rule.write_text("x\n", encoding="ascii")
+        self.assertEqual(self.execute(True, "usb", "0416", "5302"), 0)
+        self.assertFalse(rule.exists())
+
+    def test_a_wireless_adapter_with_any_vendor_is_refused_as_not_on_the_list_not_as_a_new_device(self):
+        # An adapter of class e0 with a Bluetooth keyboard below, and an I2C bridge: neither is on the list.
+        child = ("1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw", "hidraw3")
+        bridge = ("1-2:1.0", "i2c-7", "7-0010", "0018:1a86:5723.0001", "hidraw", "hidraw1")
+        adapter = self.usb.add("1-1", vendor="1a86", product="5722", classes=("e0",))
+        self.usb.add_node(adapter, *child)
+        converter = self.usb.add("1-2", vendor="1a86", product="5723", classes=("ff",))
+        self.usb.add_node(converter, *bridge)
+        for product in ("5722", "5723"):
+            for subsystem in ("usb", "hidraw", "tty"):
+                with self.subTest(product=product, subsystem=subsystem), \
+                        self.assertRaises(helper.Refused) as raised:
+                    self.execute(False, subsystem, "1a86", product)
+                self.assertEqual(raised.exception.status, 9)
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(self.commands, [])
+
+    def test_a_device_of_the_list_that_is_a_wireless_controller_is_still_refused_as_wireless(self):
+        for options in ({"classes": ("e0",)}, {"classes": ("00",), "device_class": "e0"}):
+            with self.subTest(options=options):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                usb.add(vendor="0416", product="5302", **options)
+                request = {"remove": False, "subsystem": "usb", "vendor": "0416", "product": "5302",
+                           "sha256": helper.rule_digest("usb", "0416", "5302")}
+                with self.assertRaises(helper.Refused) as raised:
+                    helper.execute(request, directory=str(self.directory), runner=self.runner,
+                                   sysfs=str(usb.sysfs), prefix=usb.prefix)
+                self.assertEqual(raised.exception.status, helper.EXIT_WIRELESS)
+                self.assertFalse(self.directory.exists())
+                self.assertEqual(self.commands, [])
+
+    def test_the_command_line_answers_with_the_status_of_the_list(self):
+        digest = helper.rule_digest("usb", "1a86", "5722")
+        argv = ["--subsystem", "usb", "--vendor", "1a86", "--product", "5722", "--sha256", digest]
+        # The list is checked before the rules directory or the device tree are touched, so nothing real is read.
+        errors = io.StringIO()
+        with patch.object(helper.os, "geteuid", return_value=0), patch.object(helper.os, "umask"), \
+                redirect_stderr(errors):
+            self.assertEqual(helper.main(argv), 9)
+            self.assertEqual(helper.main(["--remove", "--subsystem", "hidraw", "--vendor", "1a86",
+                                          "--product", "5722"]), 9)
+        self.assertIn("refused", errors.getvalue())
+
+
+class ClosedListClientTests(unittest.TestCase):
+    """The same closed list on the user side: nothing outside it is shown as installable or started."""
+
+    def setUp(self):
+        self.enterContext(using_language("en"))
+        self.enterContext(patch.object(udev_uaccess, "ALLOWED_DEVICES", REAL_ALLOWED))
+        self.usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        self.calls = []
+
+    def runner(self, args, **kwargs):
+        self.calls.append(args)
+        return answer(0)
+
+    def test_a_device_outside_the_list_is_not_started_to_install_or_to_remove(self):
+        self.usb.add(vendor="1a86", product="5722", classes=("03",))
+        sysfs = str(self.usb.sysfs)
+        for subsystem, vendor, product in (("usb", "1a86", "5722"), ("tty", "0403", "6001"),
+                                           ("tty", "0416", "5302"), ("hidraw", "1b1c", "2b0e")):
+            digest = udev_uaccess.rule_digest(subsystem, vendor, product)
+            with self.subTest(device=(subsystem, vendor, product)):
+                self.assertEqual(udev_uaccess.prepare(False, subsystem, vendor, product, digest, sysfs=sysfs),
+                                 "udev.not_allowed")
+                self.assertEqual(udev_uaccess.prepare(True, subsystem, vendor, product), "udev.not_allowed")
+                self.assertEqual(udev_uaccess.change(False, subsystem, vendor, product, digest,
+                                                     runner=self.runner, sysfs=sysfs), "udev.not_allowed")
+                self.assertEqual(udev_uaccess.change(True, subsystem, vendor, product, runner=self.runner),
+                                 "udev.not_allowed")
+        self.assertEqual(self.calls, [])
+
+    def test_a_wireless_adapter_with_any_vendor_is_not_on_the_list(self):
+        adapter = self.usb.add(vendor="1a86", product="5722", classes=("e0",))
+        self.usb.add_node(adapter, "1-1:1.0", "bluetooth", "hci0", "hci0:1", "0005:1a86:5722.0001", "hidraw",
+                          "hidraw3")
+        digest = udev_uaccess.rule_digest("hidraw", "1a86", "5722")
+        self.assertEqual(udev_uaccess.change(False, "hidraw", "1a86", "5722", digest, runner=self.runner,
+                                             sysfs=str(self.usb.sysfs)), "udev.not_allowed")
+        self.assertEqual(self.calls, [])
+
+    def test_a_device_of_the_list_that_is_a_wireless_controller_is_refused_as_wireless(self):
+        self.usb.add(vendor="0416", product="5302", classes=("e0",))
+        digest = udev_uaccess.rule_digest("usb", "0416", "5302")
+        self.assertEqual(udev_uaccess.change(False, "usb", "0416", "5302", digest, runner=self.runner,
+                                             sysfs=str(self.usb.sysfs)), "udev.wireless")
+        self.assertEqual(self.calls, [])
+
+    def test_a_device_of_the_list_is_started_with_pkexec(self):
+        self.usb.add(vendor="1b1c", product="2b0d", classes=("03",))
+        digest = udev_uaccess.rule_digest("hidraw", "1b1c", "2b0d")
+        self.assertEqual(udev_uaccess.change(False, "hidraw", "1b1c", "2b0d", digest, runner=self.runner,
+                                             sysfs=str(self.usb.sysfs)), "")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(udev_uaccess.change(True, "hidraw", "1b1c", "2b0d", runner=self.runner), "")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_the_message_exists_in_both_languages_and_names_the_way_to_add_a_device(self):
+        texts = {}
+        for language in ("es", "en"):
+            with using_language(language):
+                texts[language] = udev_uaccess.t("udev.not_allowed")
+            self.assertNotEqual(texts[language], "udev.not_allowed")
+        self.assertNotEqual(texts["es"], texts["en"])
+        for text in texts.values():
+            for name in ("0416:5302", "1b1c:2b0d", "5131:2007"):
+                self.assertIn(name, text)
+
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self):
+        text = (ROOT / "config/polkit/org.swayshell.udev-uaccess.policy").read_text(encoding="utf-8")
+        self.text = text
+        self.action = ElementTree.fromstring(text).find("action")  # noqa: S314 - the repository's own file
+
+    def test_the_action_always_asks_the_administrator_and_names_the_helper(self):
+        self.assertEqual(self.action.get("id"), "org.swayshell.udev-uaccess")
+        defaults = {child.tag: child.text for child in self.action.find("defaults")}
+        self.assertEqual(defaults, {"allow_any": "auth_admin", "allow_inactive": "auth_admin",
+                                    "allow_active": "auth_admin"})
+        self.assertNotIn("_keep", self.text)
+        self.assertNotIn("yes", [value.lower() for value in defaults.values()])
+        annotations = {item.get("key"): item.text for item in self.action.findall("annotate")}
+        self.assertEqual(annotations["org.freedesktop.policykit.exec.path"], udev_uaccess.HELPER)
+        self.assertEqual(annotations["org.freedesktop.policykit.exec.allow_gui"], "false")
+        self.assertEqual(self.action.get("id"), "org.swayshell.udev-uaccess")
+
+    def test_the_message_shows_the_exact_command_with_the_device_in_both_languages(self):
+        messages = self.action.findall("message")
+        self.assertEqual(len(messages), 2)
+        for message in messages:
+            self.assertIn("$(command_line)", message.text)
+        self.assertEqual(len(self.action.findall("description")), 2)
+
+    def test_no_doctype_and_no_rule_that_grants_without_a_password(self):
+        self.assertNotIn("<!DOCTYPE", self.text)
+        self.assertEqual(list((ROOT / "config/polkit").glob("*.rules")), [])
+        self.assertEqual(list((ROOT / "config/polkit").iterdir()),
+                         [ROOT / "config/polkit/org.swayshell.udev-uaccess.policy"])
+
+    def test_the_target_paths_of_the_installer_match_the_policy_and_the_user_side(self):
+        self.assertEqual(setup.HELPER_TARGET, udev_uaccess.HELPER)
+        self.assertEqual(setup.POLICY_TARGET,
+                         "/usr/share/polkit-1/actions/" + self.action.get("id") + ".policy")
+
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(using_language("en"))
+        self.helper = (ROOT / "scripts/udev_uaccess_helper.py").read_bytes()
+        self.policy = (ROOT / "config/polkit/org.swayshell.udev-uaccess.policy").read_bytes()
+
+    def program(self):
+        """The program that runs as root, without its last line, so that the tests call its functions."""
+        source = setup.ROOT_PROGRAM.rsplit("sys.exit(main(", 1)[0]
+        space = {"__name__": "root_program"}
+        exec(compile(source, "root_program", "exec"), space)  # noqa: S102 - the repository's own literal
+        space.update(HELPER=str(self.root / "libexec/swayshell/udev-uaccess"),
+                     POLICY=str(self.root / "actions/org.swayshell.udev-uaccess.policy"),
+                     RULES=str(self.root / "rules.d"), run=lambda argv: self.ran.append(list(argv)),
+                     SYSFS_USB=str(self.root / "no-sysfs"), SYSFS_DEVICES=str(self.root / "no-devices") + os.sep)
+        self.ran = []
+        (self.root / "actions").mkdir(exist_ok=True)
+        (self.root / "rules.d").mkdir(exist_ok=True)
+        return space
+
+    def payload(self, helper_bytes=None, policy_bytes=None):
+        helper_bytes = self.helper if helper_bytes is None else helper_bytes
+        policy_bytes = self.policy if policy_bytes is None else policy_bytes
+        return b"%d %d\n" % (len(helper_bytes), len(policy_bytes)) + helper_bytes + policy_bytes
+
+    def run_install(self, space, payload, helper_digest=None, policy_digest=None):
+        stdin = SimpleNamespace(buffer=io.BytesIO(payload))
+        with patch("sys.stdin", stdin), patch("os.fchown"):
+            space["install"](helper_digest or hashlib.sha256(self.helper).hexdigest(),
+                             policy_digest or hashlib.sha256(self.policy).hexdigest())
+
+    def test_the_root_program_publishes_exactly_the_bytes_it_received_on_standard_input(self):
+        space = self.program()
+        self.run_install(space, self.payload())
+        installed = Path(space["HELPER"])
+        self.assertEqual(installed.read_bytes(), self.helper)
+        self.assertEqual(installed.stat().st_mode & 0o7777, 0o755)
+        self.assertEqual(Path(space["POLICY"]).read_bytes(), self.policy)
+        self.assertEqual(Path(space["POLICY"]).stat().st_mode & 0o7777, 0o644)
+        self.assertEqual([item[0] for item in self.ran], ["/usr/sbin/restorecon"] * 2)
+
+    def test_a_digest_a_size_or_a_content_that_does_not_match_installs_nothing(self):
+        space = self.program()
+        for payload, helper_digest in (
+                (self.payload(), "0" * 64),
+                (self.payload(self.helper + b"# changed\n"), None),
+                (self.payload()[:-1], None),
+                (b"x y\n", None),
+                (b"10\n", None),
+                (self.payload(b"#!/bin/sh\n", self.policy), hashlib.sha256(b"#!/bin/sh\n").hexdigest())):
+            with self.subTest(payload=payload[:20]), self.assertRaises(ValueError):
+                self.run_install(space, payload, helper_digest)
+        self.assertFalse(Path(space["HELPER"]).exists())
+        self.assertFalse(Path(space["POLICY"]).exists())
+
+    def test_the_root_program_reads_only_standard_input_and_the_fixed_targets(self):
+        # Criterion 2: no path coming from the user reaches `open`: the program has no `open(` at all, and
+        # the only input is the standard input and the arguments (two digests checked as such).
+        source = setup.ROOT_PROGRAM
+        # The only `open(` reads an attribute of sysfs (a fixed directory and a name that the kernel listed).
+        self.assertEqual(re.findall(r"(?<![\w.])open\(", source), ["open("])
+        self.assertIn('with open(os.path.join(directory, name), "rb") as handle:', source)
+        self.assertIn("sys.stdin.buffer", source)
+        self.assertNotIn("expanduser", source)
+        self.assertNotIn("environ", source)
+        self.assertEqual(len(re.findall(r"sys\.argv", source)), 1)
+        for line in source.splitlines():
+            if "os.listdir" in line or "glob.glob" in line:
+                self.assertTrue("RULES" in line or "SYSFS_USB" in line, line)
+        self.assertIn('SYSFS_USB = "/sys/bus/usb/devices"', source)
+        self.assertIn('SYSFS_DEVICES = "/sys/devices/"', source)
+
+    def test_removing_deletes_only_what_was_generated_and_triggers_change_on_each_device_tree(self):
+        space = self.program()
+        usb = FakeUsb(self.root)
+        first = usb.add("1-1", vendor="1a86", product="5722")
+        second = usb.add("1-2", vendor="0403", product="6001")
+        usb.add("1-3", vendor="1a86", product="9999")
+        space.update(SYSFS_USB=str(usb.sysfs), SYSFS_DEVICES=usb.prefix)
+        self.run_install(space, self.payload())
+        rules = Path(space["RULES"])
+        for name in ("70-swayshell-1a86-5722.rules", "70-swayshell-tty-0403-6001.rules",
+                     "70-swayshell-evil.rules", "70-other.rules", "70-swayshell-1a86-5722.rules.bak"):
+            (rules / name).write_text("x\n")
+        self.ran.clear()
+        space["remove"]()
+        self.assertEqual(sorted(path.name for path in rules.iterdir()),
+                         ["70-other.rules", "70-swayshell-1a86-5722.rules.bak", "70-swayshell-evil.rules"])
+        self.assertFalse(Path(space["HELPER"]).exists())
+        self.assertFalse(Path(space["POLICY"]).exists())
+        self.assertIn(["/usr/bin/udevadm", "control", "--reload"], self.ran)
+        triggers = [item for item in self.ran if item[1] == "trigger"]
+        self.assertEqual(triggers, [["/usr/bin/udevadm", "trigger", "--action=change", "--parent-match=" + path]
+                                    for path in (second, first)])
+        for item in self.ran:
+            self.assertFalse(any(part.startswith(("--attr-match", "--action=add")) for part in item), item)
+
+    def test_the_root_program_refuses_to_run_without_root_and_any_other_arguments(self):
+        source = setup.ROOT_PROGRAM.rsplit("sys.exit(main(", 1)[0]
+        space = {"__name__": "root_program"}
+        exec(compile(source, "root_program", "exec"), space)  # noqa: S102 - the repository's own literal
+        with patch("os.geteuid", return_value=1000):
+            self.assertEqual(space["main"](["remove"]), 1)
+        with patch("os.geteuid", return_value=0), patch("os.umask"):
+            for arguments in ([], ["install"], ["install", "x", "y"], ["remove", "--x"], ["shell"]):
+                with self.subTest(arguments=arguments):
+                    self.assertEqual(space["main"](arguments), 2)
+
+    def test_the_installer_sends_the_files_it_read_once_to_sudo_with_the_system_interpreter(self):
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return answer(0)
+
+        with patch.object(setup.subprocess, "run", fake_run), redirect_stdout(io.StringIO()) as shown:
+            self.assertEqual(setup.install(yes=True), 0)
+        argv, kwargs = calls[0]
+        helper_digest = hashlib.sha256(self.helper).hexdigest()
+        policy_digest = hashlib.sha256(self.policy).hexdigest()
+        self.assertEqual(argv[:6], ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-c", setup.ROOT_PROGRAM])
+        self.assertEqual(argv[6:], ["install", helper_digest, policy_digest])
+        self.assertEqual(kwargs["input"], self.payload())
+        # What is shown before asking carries both digests.
+        self.assertIn(helper_digest, shown.getvalue())
+        self.assertIn(policy_digest, shown.getvalue())
+        # No path of the repository travels to root.
+        self.assertFalse([item for item in argv if str(ROOT) in item])
+
+    def test_without_yes_a_refusal_changes_nothing_and_a_failure_is_reported(self):
+        with patch.object(setup.subprocess, "run", side_effect=AssertionError("sudo")), \
+                patch.object(setup, "confirm", return_value=False), redirect_stdout(io.StringIO()):
+            self.assertEqual(setup.install(yes=False), 1)
+        with patch.object(setup.subprocess, "run", return_value=answer(1)), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(setup.install(yes=True), 1)
+
+    def test_remove_check_tells_whether_something_of_the_step_is_on_the_system(self):
+        rules = self.root / "rules.d"
+        rules.mkdir()
+        with patch.object(setup, "HELPER_TARGET", str(self.root / "no-helper")), \
+                patch.object(setup, "POLICY_TARGET", str(self.root / "no-policy")):
+            self.assertEqual(setup.installed_paths(str(rules)), [])
+            (rules / "70-swayshell-1a86-5722.rules").write_text("x\n")
+            (rules / "70-swayshell-evil.rules").write_text("x\n")
+            (rules / "70-swayshell-1a86-5722.rules.bak").write_text("x\n")
+            self.assertEqual(setup.installed_paths(str(rules)), [str(rules / "70-swayshell-1a86-5722.rules")])
+        with patch.object(setup, "installed_paths", return_value=[]):
+            self.assertEqual(setup.remove(check=True), setup.NOTHING_TO_REMOVE)
+            self.assertEqual(setup.remove(yes=True), 0)
+        with patch.object(setup, "installed_paths", return_value=["/x"]), \
+                patch.object(setup.subprocess, "run", side_effect=AssertionError("sudo")):
+            self.assertEqual(setup.remove(check=True), 0)
+
+    def test_the_options_of_the_installer_script_are_checked(self):
+        with redirect_stderr(io.StringIO()):
+            for arguments in ([], ["install", "--check"], ["remove", "--x"], ["other"], ["install", "--yes", "x"]):
+                with self.subTest(arguments=arguments):
+                    self.assertEqual(setup.main(arguments), 2)
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = self.root / "home"
+        self.modules = self.home / ".config/swayshell/modules"
+        (self.modules / "driver").mkdir(parents=True)
+        (self.modules / "driver" / udev_uaccess.SCRIPT_NAME).write_text(VENDOR_SCRIPT, encoding="utf-8")
+        (self.modules / "driver" / "70-vendor.rules").write_text(VENDOR_RULE, encoding="utf-8")
+        self.env = {"HOME": str(self.home)}
+        self.enterContext(patch("os.geteuid", return_value=1000))
+        self.enterContext(patch.object(udev_uaccess, "installed_rule", return_value=False))
+
+    def run_cli(self, *args):
+        output = io.StringIO()
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.dict(GLOBALS, revision=lambda *_: None, service_active=lambda: False), \
+                patch("sys.argv", ["swayshellctl", *args]), redirect_stdout(output):
+            code = CLI["main"]()
+        return code, output.getvalue()
+
+    def test_udev_plan_prints_one_json_object_with_the_generated_rule(self):
+        usb = FakeUsb(self.root)
+        usb.add("1-1", classes=("08",))
+        real = udev_uaccess.connected_devices
+        with patch.object(udev_uaccess, "connected_devices",
+                          side_effect=lambda vendor, product, *_: real(vendor, product, str(usb.sysfs))):
+            code, text = self.run_cli("module", "udev-plan", "driver")
+        self.assertEqual(code, 0)
+        plan = json.loads(text)
+        self.assertEqual(plan["rejected"], [])
+        device = plan["devices"][0]
+        self.assertEqual(device["rule"], helper.rule_text("usb", "1a86", "5722"))
+        self.assertEqual(device["sha256"], helper.rule_digest("usb", "1a86", "5722"))
+        # The identity read from sysfs and the refusal of mass storage travel in the plan.
+        self.assertTrue(device["connected"])
+        self.assertIn("Acme", device["identity"])
+        self.assertTrue(device["blocked"].strip())
+        self.assertNotEqual(device["blocked"], "udev.storage")
+
+    def test_udev_plan_refuses_unknown_modules_bad_ids_links_and_root(self):
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "udev-plan", "missing")
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "udev-plan", "../driver")
+        (self.modules / "linked").symlink_to(self.modules / "driver")
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "udev-plan", "linked")
+        with patch("os.geteuid", return_value=0), self.assertRaises(ConfigError):
+            self.run_cli("module", "udev-plan", "driver")
+
+    def test_udev_apply_forwards_only_validated_values_and_prints_the_translated_result(self):
+        digest = helper.rule_digest("usb", "1a86", "5722")
+        with patch.object(udev_uaccess, "change", return_value="") as change:
+            code, text = self.run_cli("module", "udev-apply", "--subsystem=usb", "--vendor=1a86",
+                                      "--product=5722", "--sha256=" + digest)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text), {"error": "", "message": ""})
+        change.assert_called_once_with(False, "usb", "1a86", "5722", digest)
+        with patch.object(udev_uaccess, "change", return_value="udev.cancelled") as change:
+            code, text = self.run_cli("module", "udev-apply", "--remove", "--subsystem=tty", "--vendor=0403",
+                                      "--product=6001")
+        self.assertEqual(code, 1)
+        answer_text = json.loads(text)
+        self.assertEqual(answer_text["error"], "udev.cancelled")
+        self.assertTrue(answer_text["message"].strip())
+        self.assertNotEqual(answer_text["message"], "udev.cancelled")
+        change.assert_called_once_with(True, "tty", "0403", "6001", "")
+
+    def test_udev_apply_rejects_values_that_are_not_what_the_helper_takes(self):
+        for arguments in (("--subsystem=net", "--vendor=1a86", "--product=5722"),
+                          ("--subsystem=usb", "--vendor=1A86", "--product=5722"),
+                          ("--subsystem=usb", "--vendor=1a86", "--product=57221"),
+                          ("--subsystem=usb", "--vendor=1a86", "--product=5722", "--sha256=xyz"),
+                          ("--subsystem=usb", "--vendor=1a86")):
+            with self.subTest(arguments=arguments), patch.object(udev_uaccess, "change") as change, \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.run_cli("module", "udev-apply", *arguments)
+            change.assert_not_called()
+
+    def test_udev_apply_is_refused_as_root(self):
+        arguments = SimpleNamespace(remove=False, subsystem="usb", vendor="1a86", product="5722", sha256="0" * 64)
+        with patch("os.geteuid", return_value=0), patch.object(udev_uaccess, "change") as change, \
+                self.assertRaises(ConfigError):
+            GLOBALS["module_udev_apply"](arguments)
+        change.assert_not_called()
+
+
+class WindowAndInstallerTests(unittest.TestCase):
+    def setUp(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        self.code = re.sub(r"//[^\n]*", "", window)
+
+    def test_the_window_elevates_only_through_swayshellctl_with_validated_values_after_a_confirmation(self):
+        code = self.code
+        self.assertEqual(len(re.findall(r'"module", "udev-apply"', code)), 1)
+        self.assertEqual(len(re.findall(r"elevator\.running = true", code)), 1)
+        for expression in ('/^(usb|hidraw|tty)$/', '/^[0-9a-f]{4}$/', '/^[0-9a-f]{64}$/'):
+            self.assertIn(expression, code)
+        self.assertIn('"--sha256=" + device.sha256', code)
+        # It starts from the confirmation of what was shown, never from the button that asks.
+        self.assertIn('window.elevate(window.confirming === "unpermit")', code)
+        self.assertIn('confirming = removing ? "unpermit" : "permit"', code)
+        # Only the elevating call drops NoNewPrivileges (pkexec is setuid); every other call keeps it.
+        self.assertIn("unitCommand(args, true)", code)
+        self.assertIn("unitCommand(args, false)", code)
+        self.assertEqual(len(re.findall(r"elevatedCommand\(", code)), 2)
+        self.assertEqual(code.count('"-p", "NoNewPrivileges=yes"'), 2)
+        # After any answer the state is read again; the plan is read only when asked.
+        self.assertIn("readPermissions();", code)
+        self.assertNotIn("Component.onCompleted", code)
+
+    def test_the_review_shows_the_generated_rule_and_its_hash_as_plain_text(self):
+        for field in ("deviceBlock.modelData.rule", "deviceBlock.modelData.sha256"):
+            self.assertIn(f"window.plain({field}", self.code)
+        self.assertIn("window.plain(modelData, 400)", self.code)
+        self.assertIn('window.current?.kind === "driver"', self.code)
+
+    def test_the_review_shows_the_identity_read_from_sysfs_and_blocks_what_is_refused(self):
+        for field in ("deviceBlock.modelData.identity", "deviceBlock.modelData.blocked"):
+            self.assertIn(f"window.plain({field}", self.code)
+        self.assertIn('"modules_manager.permission_identity"', self.code)
+        # Permitting needs the device connected and not blocked; removing only needs the rule installed.
+        self.assertRegex(self.code, r"installed === true\s*\|\|\s*\(deviceBlock\.modelData\.connected === true\s*"
+                                    r"&&\s*window\.plain\(deviceBlock\.modelData\.blocked, 400\) === \"\"\)")
+        # No claim that the hash binds what root runs.
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("modules_manager.permission_intro", "modules_manager.confirm_permit",
+                        "cli.module_udev_sha256_help"):
+                self.assertNotRegex(catalog[key].lower(), r"(binds|vincula|garantiza|guarantees)", (language, key))
+
+    def test_every_window_and_installer_key_exists_in_both_languages(self):
+        keys = set(re.findall(r'"(modules_manager\.permission[a-z_]*|modules_manager\.permissions|'
+                              r'modules_manager\.confirm_(?:permit|unpermit)|modules_manager\.waiting_authorization)"',
+                              self.code))
+        keys |= {"modules_manager.confirm_permit", "modules_manager.confirm_unpermit"}
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertFalse(keys - catalog.keys(), (language, sorted(keys - catalog.keys())))
+            for key in catalog:
+                if key.startswith(("udev.", "udev_helper.")):
+                    self.assertTrue(catalog[key].strip(), key)
+
+    def test_the_catalogs_have_the_same_udev_keys_and_placeholders(self):
+        catalogs = {language: json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                    for language in ("es", "en")}
+        pick = lambda catalog: {key for key in catalog if key.startswith(("udev.", "udev_helper."))}  # noqa: E731
+        self.assertEqual(pick(catalogs["es"]), pick(catalogs["en"]))
+        for key in pick(catalogs["es"]):
+            with self.subTest(key=key):
+                self.assertEqual(set(re.findall(r"\{(\w+)\}", catalogs["es"][key])),
+                                 set(re.findall(r"\{(\w+)\}", catalogs["en"][key])))
+
+    def test_the_installer_installs_the_helper_only_when_asked_and_removes_it_on_uninstall(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        self.assertIn("--driver-permissions) driver_permissions=true ;;", script)
+        self.assertIn("driver_permissions=false", script)
+        self.assertEqual(script.count('scripts/udev_helper_setup.py" install'), 1)
+        self.assertEqual(script.count('scripts/udev_helper_setup.py" remove'), 2)
+        install_call = script.index('scripts/udev_helper_setup.py" install')
+        self.assertLess(script.rindex("if $driver_permissions; then", 0, install_call + 1),
+                        install_call)
+        self.assertIn("[--driver-permissions]", script)
+        for language in ("es", "en"):
+            usage = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))["install.usage"]
+            self.assertIn("[--driver-permissions]", usage)
+
+
+if __name__ == "__main__":
+    unittest.main()

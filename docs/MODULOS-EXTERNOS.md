@@ -64,8 +64,127 @@ revisión; nunca sustituye esa confirmación en terminal. Si se marcó «Activar
 tras autorizar», la ventana activa el módulo solo cuando la terminal termina
 con éxito.
 Todo texto de un tercero (nombres, rutas, errores) se muestra como texto plano.
-Si un módulo necesita un paso de sistema, la ventana solo avisa de que se consulte
-su README; no eleva privilegios. No se consulta nada al arrancar.
+La ventana nunca ejecuta un script de sistema de un módulo ni eleva privilegios por su
+cuenta. No se consulta nada al arrancar.
+
+### Permisos de dispositivo de un controlador
+
+Un controlador (`kind=driver`) puede traer `instalar-permisos.sh` y un archivo `.rules`
+del fabricante para que el usuario pueda usar su dispositivo (USB, hidraw o tty). En
+la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
+
+- **Lista cerrada de dispositivos.** El paso solo se ofrece, y el ayudante de root solo lo
+  ejecuta, para estos dispositivos (subsistema, `idVendor:idProduct`) y para ningún otro,
+  los declare o no el controlador:
+  `usb 0416:5302` (pantalla Thermalright Trofeo), `hidraw 1b1c:2b0d` (Corsair) y
+  `hidraw 5131:2007` (pantalla CyberPowerPC). La lista está fijada en el propio ayudante
+  (`scripts/udev_uaccess_helper.py`) y se repite en el cliente
+  (`lib/swayshell/udev_uaccess.py`); una prueba comprueba que son idénticas. **Añadir un
+  dispositivo exige cambiar swayshell (las dos listas) y volver a instalar el ayudante**
+  (`scripts/install.sh --driver-permissions`): un controlador de terceros no puede ampliarla.
+  Un dispositivo que no está en la lista se rechaza con un mensaje claro, también para
+  quitar la regla (estado de salida 9 del ayudante).
+- La interfaz, como usuario, **lee una sola vez** esos archivos y solo los analiza;
+  no ejecuta nada. De ellos toma `idVendor`, `idProduct` y el subsistema, y rechaza
+  todo el paso, con el motivo, si aparece `RUN`, `PROGRAM`, `IMPORT`, `ENV`, `GOTO`,
+  `OWNER` o `GROUP`, un `MODE` más permisivo que 0660, otro atributo, o una línea que no
+  reconoce. Nunca se copia la regla del fabricante.
+- Muestra la regla que **genera ella misma** con una plantilla fija y su SHA-256, y pide
+  confirmación. Para `usb` es solo el dispositivo, nunca lo que cuelga de él (discos,
+  entrada, sonido):
+  `SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="…", ATTR{idProduct}=="…", TAG+="uaccess"`;
+  para hidraw y tty, `SUBSYSTEM=="hidraw"` o `"tty"` con
+  `IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="…", ENV{ID_MODEL_ID}=="…"`: `usb_id` da los
+  identificadores del dispositivo USB más cercano al nodo, así que la regla no alcanza a los
+  nodos de **otro** dispositivo que cuelgue de uno con esos identificadores (con `ATTRS`, que
+  recorre todos los ancestros, un concentrador con esos ids daría `uaccess` a todo lo de
+  debajo). Si el fabricante pide hidraw o tty (`KERNEL=="hidraw*"`, `ttyUSB*`, `ttyACM*` o
+  `SUBSYSTEM`), **nunca** se genera la regla `usb` (usbfs), aunque su regla diga también
+  `SUBSYSTEMS=="usb"`: la de usbfs es la más amplia.
+  La regla `usb` da acceso directo al dispositivo (usbfs), así que la interfaz **lee de sysfs,
+  como usuario, la identidad del dispositivo conectado** (fabricante, producto y las clases
+  `bDeviceClass`/`bInterfaceClass`), la muestra y **rechaza, sin forma de saltarse la
+  comprobación**, el almacenamiento masivo (clase 08), un concentrador (clase 09, el
+  dispositivo o una interfaz) y cualquier interfaz de teclado HID (clase 03, protocolo 01,
+  con un mensaje claro), también si el dispositivo es compuesto y también si una clase o
+  el protocolo de una interfaz HID no se puede leer. Esto vale para las tres reglas (`usb`,
+  `hidraw` y `tty`), porque un teclado deja a cualquier proceso del usuario leer las teclas
+  en crudo, la contraseña de Polkit o de `sudo` incluida. Rechaza también, para las tres
+  reglas, un controlador inalámbrico (clase `e0`, el dispositivo o una interfaz: un
+  adaptador Bluetooth, por ejemplo). `usb_id` no se detiene en otro bus: un teclado
+  Bluetooth cuelga de su adaptador USB (`…/1-3:1.0/bluetooth/hci0/…/0005:VVVV:PPPP.NNNN/hidraw/hidrawN`)
+  y recibiría los identificadores del adaptador, y por usbfs el adaptador deja leer el
+  tráfico HCI. Para `hidraw` rechaza además un dispositivo USB que tenga, en cualquier
+  punto por debajo, un nodo HID (`BBBB:VVVV:PPPP.NNNN` en sysfs) cuyo bus no sea `0003`
+  (USB) o que no cuelgue directamente de una interfaz del propio dispositivo: es el caso
+  de un dispositivo HID detrás de un puente USB–I2C (CP2112, MCP2221), donde el nodo
+  `0018:…` cuelga de un `i2c-N`. Esa lectura no sigue enlaces simbólicos y, si no se
+  puede leer o supera los límites (profundidad 8, 8192 entradas), se rechaza.
+  Hay que conectar el dispositivo para instalar el permiso; quitarlo no lo exige.
+  El SHA-256 mostrado sirve para comparar el texto y como comprobación de coherencia: no
+  es lo que limita al ayudante.
+- Al confirmar, `swayshellctl module udev-apply` ejecuta, dentro de una unidad
+  `systemd-run --user` con nombre, `pkexec /usr/libexec/swayshell/udev-uaccess` solo
+  con subsistema, `idVendor`, `idProduct` y el SHA-256. Polkit pide la contraseña de
+  administrador cada vez (`auth_admin`, sin recordarla).
+- El ayudante (propiedad de root, `0755`) valida los argumentos de forma estricta
+  (un subsistema `usb`, `hidraw` o `tty` y dos identificadores de 4 cifras hexadecimales)
+  y, **antes de escribir nada** (también para `--remove`), comprueba como root que el
+  dispositivo está en la lista cerrada de arriba; si no, termina con el estado 9 sin tocar
+  nada. Luego **regenera la misma regla** desde la plantilla fija y comprueba el SHA-256
+  solo como verificación de coherencia (el límite real son la lista cerrada, la plantilla y
+  los argumentos estrictos); no lee ningún archivo de la carpeta del usuario. Como el
+  cliente no es de confianza, **repite como root la comprobación de sysfs** (también para
+  los dispositivos de la lista, y sin forma de saltársela): el dispositivo tiene que estar conectado
+  (estado 4) y ninguna de sus interfaces puede ser almacenamiento masivo, clase 08 (estado 3),
+  un concentrador, clase 09 (estado 5), un teclado HID, clase 03 protocolo 01 (estado 6),
+  ni un controlador inalámbrico, clase `e0` (estado 7), tampoco en un dispositivo
+  compuesto; una clase o un protocolo HID ilegible cuenta como almacenamiento o como
+  teclado. Para `hidraw` rechaza además un nodo HID que no sea un HID USB normal o cuya
+  lectura falle (estado 8). Escribe de forma atómica
+  `/etc/udev/rules.d/70-swayshell-<vid>-<pid>.rules` (`70-swayshell-<subsistema>-…` para
+  hidraw y tty), con root y modo 0644, restaura el contexto SELinux, recarga udev y lanza
+  `udevadm trigger --action=change --parent-match=<ruta sysfs>` sobre el dispositivo y todo
+  lo que cuelga de él (hidraw, tty), no sobre todos los dispositivos del fabricante.
+  `--remove` borra la regla y lanza el mismo `change` sobre el árbol del dispositivo.
+  Quitar la regla no retira el acceso ya concedido: el del nodo que está conectado se
+  mantiene hasta que se desconecte, así que tras quitarla hay que **desconectarlo y volver
+  a conectarlo**, y la ventana lo avisa.
+- Si se cancela el diálogo o se agota el tiempo, la unidad se detiene y la ventana
+  vuelve a leer el estado real.
+
+**Riesgos que quedan (conocidos y aceptados al instalar el permiso):**
+
+- La regla depende **solo de `idVendor:idProduct`**, que no autentican nada: un dispositivo
+  falsificado con los mismos ids que se conecte **después** recibe el mismo acceso (la
+  comprobación de sysfs mira lo que está conectado en ese momento, no lo que se conectará).
+  Quitar la regla cuando ya no se usa el dispositivo reduce esa ventana.
+- La regla `usb` da acceso a usbfs: un proceso del usuario puede **cambiar la configuración
+  del dispositivo** (por ejemplo, seleccionar otra, con otras interfaces), y las comprobaciones
+  de clase se hicieron sobre la configuración que había al instalar el permiso.
+- El ACL que concede `uaccess` **persiste hasta que se desconecta** el dispositivo: tras
+  quitar la regla hay que desconectarlo y volver a conectarlo (la ventana lo avisa).
+- Un teclado que no declare el protocolo de arranque HID (clase 03, protocolo 01) no se
+  distingue de otro dispositivo HID desde sysfs; para hidraw, el permiso lo lee entonces
+  cualquier proceso del usuario.
+- **Adaptadores Bluetooth y puentes USB (I2C, serie).** Un adaptador Bluetooth se rechaza
+  siempre por su clase `e0`, tenga o no ya teclados conectados. Un puente USB–I2C o
+  USB–serie no tiene una clase que lo delate (suele declarar clase de fabricante `ff` o
+  HID): para `hidraw` se rechaza si **en ese momento** tiene debajo un nodo HID que no es
+  USB normal, pero un puente que aún no tenga ningún hijo HID cuando se comprueba puede
+  ganarlo **después** (se conecta un dispositivo I2C, o el controlador lo registra más
+  tarde) y recibiría entonces el permiso `uaccess`, porque la regla solo mira
+  `idVendor:idProduct` y `usb_id`. Esa ventana no se puede cerrar desde sysfs; si el
+  módulo es de un puente de ese tipo, no instales el permiso `hidraw` (el de usbfs da el
+  mismo control sobre el puente) y, si ya no lo usas, quita el permiso desde la ventana y
+  desconecta y vuelve a conectar el dispositivo.
+
+El ayudante no viene instalado: se instala con `scripts/install.sh --driver-permissions`
+(`scripts/udev_helper_setup.py`, que pide `sudo` y envía a root los bytes ya leídos y
+comprobados por SHA-256) y la desinstalación lo quita junto con las reglas que generó.
+Un proceso que ya se ejecute como el mismo usuario podría invocar `pkexec` con esos
+argumentos, pero Polkit sigue pidiendo la contraseña y solo se puede escribir esa
+regla fija. SELinux, firewalld y Polkit se mantienen activos.
 
 ## Registro y cambios
 
