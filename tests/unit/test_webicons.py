@@ -72,13 +72,17 @@ def rgba_png(*pixels, size=None):
 ICON_DOWNLOAD_NAMES = frozenset(("favicon", "download", "_discover_icons", "_get_image"))
 
 
+DYNAMIC_LOOKUPS = ("vars", "globals", "__dict__", "attrgetter", "methodcaller")
+
+
 def icon_download_users(source):
     """The outermost function ("<module>" outside any) of every use of the favicon download in a source.
 
     A use is any reference, not only a call: a name imported from webicons (also under another name), an
     attribute of any module alias, a constant name given to getattr or a mapping, getattr with a computed
-    name, a star import and a dynamic import. Code outside functions (module, class bodies, lambdas)
-    counts as "<module>".
+    name, a star import, a dynamic import, and the dynamic lookups vars(), globals(), __dict__,
+    attrgetter and methodcaller. Code outside functions (module, class bodies, lambdas) counts as
+    "<module>". A static check cannot be exhaustive: the tests with a fake curl cover the behaviour.
     """
     tree = ast.parse(source)
     names = set()
@@ -89,9 +93,9 @@ def icon_download_users(source):
 
     def used(node):
         if isinstance(node, ast.Name):
-            return node.id in names or node.id in ("__import__", "importlib")
+            return node.id in names or node.id in ("__import__", "importlib", *DYNAMIC_LOOKUPS)
         if isinstance(node, ast.Attribute):
-            return node.attr in ICON_DOWNLOAD_NAMES
+            return node.attr in ICON_DOWNLOAD_NAMES or node.attr in DYNAMIC_LOOKUPS
         if isinstance(node, ast.Constant):
             return node.value in ICON_DOWNLOAD_NAMES
         if isinstance(node, ast.alias):
@@ -849,6 +853,11 @@ class WebIconsTests(unittest.TestCase):
             ("from webicons import favicon\nrun = lambda: favicon(1)\n", {"<module>"}),
             ("from webicons import favicon\nicon = favicon(1)\n", {"<module>"}),
             ("from webicons import *\n", {"<module>"}),
+            ("import webicons\ndef a(n):\n    vars(webicons)[n](1)\n", {"a"}),
+            ("import webicons\ndef a(n):\n    webicons.__dict__[n](1)\n", {"a"}),
+            ("def a(n):\n    globals()[n](1)\n", {"a"}),
+            ("import operator\ndef a(n):\n    operator.attrgetter(n)(object)(1)\n", {"a"}),
+            ("from operator import methodcaller\ndef a(n):\n    methodcaller(n)(object)\n", {"a"}),
             ("def a():\n    __import__('webicons').favicon(1)\n", {"a"}),
             ("import importlib\n", {"<module>"}),
             ("from webicons import favicon\ndef a():\n    def b():\n        favicon(1)\n    return b\n", {"a"}),
