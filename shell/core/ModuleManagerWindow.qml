@@ -39,6 +39,12 @@ FloatingWindow {
     // The module being installed: once it is installed it is the one selected, so it can be authorized next.
     property string justInstalled: ""
     property string confirming: ""
+    // The module an install or remove confirmation was asked for, and its name as shown in the question.
+    property string confirmingId: ""
+    property string confirmingLabel: ""
+    // The SHA-256 of the content that was under review when an install was asked: the same content, not only the
+    // same ID, is what gets installed.
+    property string confirmingSha: ""
     // Only set while reviewing an installed module: enable it once the terminal has authorized it.
     property bool enableAfter: false
     property string notice: ""
@@ -54,6 +60,23 @@ FloatingWindow {
     readonly property bool listing: chosen === null && permission === null
     readonly property bool busy: runner.running || lister.running || authorizer.running || elevator.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
+
+    // No confirmation outlives its answer, and one for a module is dropped when another one is selected or reviewed.
+    onConfirmingChanged: {
+        if (confirming === "") {
+            confirmingId = "";
+            confirmingLabel = "";
+            confirmingSha = "";
+        }
+    }
+    onSelectedIdChanged: {
+        if (confirming === "remove" && selectedId !== confirmingId)
+            confirming = "";
+    }
+    onChosenChanged: {
+        if (confirming === "install" && (chosen?.id !== confirmingId || chosen?.sha256 !== confirmingSha))
+            confirming = "";
+    }
 
     title: I18n.t("startmenu.module_manager")
     visible: false
@@ -282,14 +305,37 @@ FloatingWindow {
         detail = data && typeof data.message === "string" ? plain(data.message, 240) : "";
     }
 
+    // Asks to install ("install") or remove ("remove") `entry`; only that module is acted on if it is confirmed.
+    function askModule(operation: string, entry: var): void {
+        if (busy || !entry || !/^[a-z][a-z0-9-]{0,63}$/.test(entry.id ?? ""))
+            return;
+        confirmingId = entry.id;
+        confirmingSha = operation === "install" ? String(entry.sha256 ?? "") : "";
+        confirmingLabel = plain(entry.name ?? entry.id, 80) + " (" + plain(entry.id, 64) + ")";
+        confirming = operation;
+    }
+
+    // Removes the module the confirmation was asked for, or nothing if it is no longer the selected one.
+    function confirmRemove(): void {
+        const target = confirmingId;
+        confirming = "";
+        if (busy || target === "" || target !== selectedId || !isInstalled(target))
+            return;
+        run("remove", ["module", "remove", "--yes", "--", target]);
+    }
+
     // Installs the reviewed content without authorizing it: the code does not run until it is authorized
     // in a terminal. --no-overwrite makes swayshellctl itself refuse to replace a module that exists.
     function confirm(): void {
         const operation = confirming;
+        const target = confirmingId;
+        const reviewed = confirmingSha;
         confirming = "";
-        if (operation !== "install" || !chosen || !/^[0-9a-f]{64}$/.test(chosen.sha256 ?? ""))
+        // Both the ID and the content have to be the ones that were asked: a review that changed meanwhile is not.
+        if (operation !== "install" || !chosen || chosen.id !== target || !/^[0-9a-f]{64}$/.test(reviewed)
+                || chosen.sha256 !== reviewed)
             return;
-        const args = ["module", "install", "--yes", "--no-overwrite", "--sha256=" + chosen.sha256];
+        const args = ["module", "install", "--yes", "--no-overwrite", "--sha256=" + reviewed];
         // A repository is cloned again to install: it has to be at the commit that was shown in the review.
         const commit = found?.commit ?? "";
         if (commit !== "") {
@@ -865,7 +911,12 @@ FloatingWindow {
                         return I18n.t({
                             install: "modules_manager.confirm_install", remove: "modules_manager.confirm_remove",
                             permit: "modules_manager.confirm_permit", unpermit: "modules_manager.confirm_unpermit"
-                        }[window.confirming] ?? "modules_manager.confirm_remove");
+                        }[window.confirming] ?? "modules_manager.confirm_remove", {
+                            module: window.confirmingLabel,
+                            device: window.plain(window.permissionTarget?.subsystem, 16) + " "
+                                + window.plain(window.permissionTarget?.vendor, 4) + ":"
+                                + window.plain(window.permissionTarget?.product, 4)
+                        });
                     if (authorizer.running)
                         return I18n.t("modules_manager.waiting_terminal");
                     if (elevator.running)
@@ -888,10 +939,7 @@ FloatingWindow {
                     if (window.confirming === "permit" || window.confirming === "unpermit") {
                         window.elevate(window.confirming === "unpermit");
                     } else if (window.confirming === "remove") {
-                        const target = window.selectedId;
-                        window.confirming = "";
-                        if (target !== "")
-                            window.run("remove", ["module", "remove", "--yes", "--", target]);
+                        window.confirmRemove();
                     } else {
                         window.confirm();
                     }
@@ -924,7 +972,7 @@ FloatingWindow {
                         if (window.reviewingInstalled)
                             window.authorize();
                         else
-                            window.confirming = "install";
+                            window.askModule("install", window.chosen);
                     }
                 }
             }
@@ -975,7 +1023,7 @@ FloatingWindow {
                 IconButton {
                     label: I18n.t("modules_manager.remove")
                     enabled: !window.busy
-                    onClicked: window.confirming = "remove"
+                    onClicked: window.askModule("remove", window.current)
                 }
             }
         }
