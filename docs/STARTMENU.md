@@ -778,9 +778,12 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   simbólicos a un directorio de tu propiedad, como los que crean Stow o chezmoi.
   Admite escritura para tu grupo principal, por ejemplo con permisos 0775, y
   rechaza escritura para otros usuarios. Si falta un navegador compatible, el
-  terminal ofrece instalar Chromium. Al confirmar la instalación, intenta
-  guardar el favicon HTTPS del sitio en el directorio del lanzador. Si no puede
-  obtenerlo, usa un icono genérico del tema. Las aplicaciones de escritorio usan
+  terminal ofrece instalar Chromium. Al confirmar la instalación de un acceso con
+  la URL que escribes tú, intenta guardar el favicon HTTPS del sitio en el
+  directorio del lanzador. Si no puede obtenerlo, usa un icono genérico del
+  tema. Los accesos del catálogo (WhatsApp, Corsair Hub, Xbox Cloud Gaming y
+  GeForce NOW) copian al lanzador su icono empaquetado de `shell/icons/web` y
+  no hacen ninguna petición de red. Las aplicaciones de escritorio usan
   su icono local original. El terminal distingue un nombre no válido, una URL no
   válida, una URL que ya tiene acceso y una ventana que ya reclama otro acceso.
   Eliminar ofrece los accesos de swayshell con la clave
@@ -1137,10 +1140,14 @@ caché.
 Las entradas de aplicaciones y servicios del menú usan el icono local
 (`.desktop`, tema de iconos o caché local de Flatpak) o el empaquetado; swayshell
 no descarga iconos de internet por su cuenta, ni al arrancar ni al abrir un
-menú o la ventana de paquetes. La única descarga es la que pide la persona al
-crear su propio lanzador web (**Web apps**): entonces swayshell usa el `curl` del
-sistema y consulta los enlaces de icono y el manifiesto de esa página por HTTPS
-y en el mismo origen. El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
+menú o la ventana de paquetes. Los accesos web del catálogo (WhatsApp, Corsair
+Hub, Xbox Cloud Gaming y GeForce NOW) copian al lanzador su icono empaquetado de
+`shell/icons/web` y no hacen ninguna petición de red, ni siquiera si ese icono
+falta (entonces el lanzador usa un icono genérico del tema). La única descarga
+es la que pide la persona al crear su propio lanzador web (**Web apps**) con la
+URL que escribe: entonces swayshell usa el `curl` del sistema y consulta los
+enlaces de icono y el manifiesto de esa página por HTTPS y en el mismo origen.
+El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
 SVG; los PNG admiten hasta 512 × 512 píxeles. Un ICO admite hasta 32 imágenes y
 524 288 píxeles entre todas sus entradas, contando cada vez las que repiten la
 misma imagen. Un PNG o un ICO cortado o dañado se rechaza, y también,
@@ -1209,23 +1216,29 @@ nada antes de la declaración XML, salvo una marca de orden de bytes.
   (atributo y `style`), basta con que una declaración lo pinte, y `inherit`
   cuenta como lo heredado.
 
-El favicon se guarda junto al lanzador, en el directorio de aplicaciones del
-usuario. Si falla la descarga o el icono no se acepta, el lanzador usa un icono
-genérico del tema.
+El icono (el favicon descargado, o el empaquetado en un acceso del catálogo) se
+guarda junto al lanzador, en el directorio de aplicaciones del usuario. Si falla
+la descarga o el icono no se acepta, el lanzador usa un icono genérico del
+tema. Al eliminar un acceso web se borra también ese icono.
 
-**Corsair Hub**: solo al crear ese lanzador (la descarga que la persona pide) o
-al ejecutar `scripts/bundle-icons.py`, se da prioridad al icono a color del
-manifiesto de su propia página, y se elige el mayor icono con propósito `any`
-que respete los límites. El menú no vuelve a consultarlo.
+**Corsair Hub**: solo al ejecutar `scripts/bundle-icons.py` (herramienta manual
+de desarrollo, con red) se da prioridad al icono a color del manifiesto de su
+propia página, se elige el mayor icono con propósito `any` que respete los
+límites y no se usa el `/favicon.ico` del dominio. Ni el menú ni la creación
+del lanzador lo consultan: usan el icono ya empaquetado.
 
 Los iconos empaquetados monocromos y los glifos, incluido **Actualizar →
 Herramientas**, usan el color de texto del tema. Los iconos a color conservan su
 paleta original. Una prueba (`test_menu_and_maintenance_never_request_icons_over_the_network`)
 comprueba que `maintenance.py` ya no tiene el subcomando `web-icons` ni la caché de
 favicons, que el menú y la ventana de paquetes no mencionan `web-icons`, `curl` ni los
-ejecutores de iconos, y que la única función de `maintenance.py` que descarga un
-favicon (`favicon`, `download`, `_discover_icons` o `_get_image`, también por
-atributo) es `web_app_mutation`, la creación de un lanzador web.
+ejecutores de iconos, y que la única función de `maintenance.py` que usa la descarga de
+un favicon (`favicon`, `download`, `_discover_icons` o `_get_image`: llamada, referencia,
+importación con otro nombre, `getattr`, código fuera de funciones) es `launcher_icon`,
+que solo la ejecuta para la URL que escribe la persona. Otra prueba
+(`test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl`) instala
+WhatsApp, Corsair Hub, Xbox Cloud Gaming y GeForce NOW y falla si alguna lanza `curl` o
+no deja su icono empaquetado junto al lanzador.
 
 ## Apariencia de Thunar
 

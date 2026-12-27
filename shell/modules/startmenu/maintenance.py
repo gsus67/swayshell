@@ -46,7 +46,7 @@ from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
-from webicons import CACHE_EXTENSIONS, bundled_icons, favicon
+from webicons import IMAGE_EXTENSIONS, bundled_icon_file, bundled_icons, favicon
 
 SUDO = "/usr/bin/sudo"
 TIMEDATECTL = "/usr/bin/timedatectl"
@@ -249,6 +249,9 @@ EXE_HANDLER_ACTIONS = {"register-run-exe", "unregister-run-exe"}
 EXE_COMPONENTS = {"umu", "exe-desktop"}
 FLOATING_TOOLS = {*TOOL_FLATPAKS, *("remove-" + name for name in TOOL_FLATPAKS), *windows_vm.ACTIONS}
 GAMING_WEB_APPS = {"corsair-hub": CORSAIR_URL, **CLOUD_GAMES}
+# Catalog web launchers (WhatsApp, Corsair Hub, the cloud games): their icon is the packaged one of the
+# entry, copied next to the launcher; creating them never makes a network request.
+PACKAGED_LAUNCHER_ICONS = {url: entry_id for entry_id, url in {**GAMING_WEB_APPS, "whatsapp": MESSAGING[-1][1]}.items()}
 GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLATHUB_APPS.keys()
                     | GAMING_WEB_APPS.keys()) - {"proton-ge"}
 NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine"}
@@ -1963,6 +1966,17 @@ def web_app_command(installing, name_or_id, url="", *, required=False, chromium_
     return None
 
 
+def launcher_icon(url):
+    """(extension, data) of the icon stored next to a new web launcher, or ("", b"") for the generic one.
+
+    A catalog entry uses its packaged icon and never touches the network, even when that icon is missing.
+    Only the launcher a person creates with their own URL downloads its favicon.
+    """
+    if entry_id := PACKAGED_LAUNCHER_ICONS.get(url):
+        return bundled_icon_file(entry_id)
+    return favicon(CURL, url, valid_favicon_url) if available(CURL) else ("", b"")
+
+
 def web_app_mutation(arguments):
     directory = web_app_directory()
     try:
@@ -1973,8 +1987,7 @@ def web_app_mutation(arguments):
             # Computed before anything is written, so a failure cannot leave an icon or entry behind.
             window_class = web_app_window_class(url, browser)
             # Keep temporary-file creation and cleanup in the directory we checked.
-            extension, image = (favicon(CURL, url, valid_favicon_url, page_only=url == CORSAIR_URL)
-                                if available(CURL) else ("", b""))
+            extension, image = launcher_icon(url)
             app_id = web_app_id(url)
             with open_app_directory(directory, create=True) as fd, tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=f"/proc/self/fd/{fd}",
@@ -2011,7 +2024,7 @@ def web_app_mutation(arguments):
                     fcntl.flock(fd, fcntl.LOCK_EX)
                     if read_web_app(fd, app_id):
                         os.unlink(app_id, dir_fd=fd)
-                        for extension in CACHE_EXTENSIONS:
+                        for extension in IMAGE_EXTENSIONS:
                             (Path(f"/proc/self/fd/{fd}") / f".{app_id}{extension}").unlink(missing_ok=True)
                         return 0
     except CatalogError as error:

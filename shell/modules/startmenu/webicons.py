@@ -18,7 +18,8 @@ from icon_colors import MAX_EDGE, PNG_SIGNATURE, classify_icon, whole_ico, whole
 CURL = "/usr/bin/curl"
 HTML_MAX_BYTES = 512 * 1024
 ICON_MAX_BYTES = 256 * 1024
-CACHE_EXTENSIONS = (".png", ".ico", ".svg")
+# Image formats of a launcher icon: the file stored next to its entry and the path of a direct icon URL.
+IMAGE_EXTENSIONS = (".png", ".ico", ".svg")
 BUNDLED_DIR = Path(__file__).resolve().parents[2] / "icons" / "web"
 BUNDLED_EXTENSIONS = (".svg", ".png")
 BUNDLED_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -388,7 +389,7 @@ def _detect_icon(data):
 
 
 def _direct_icon_url(parsed):
-    return parsed.path.lower().endswith(CACHE_EXTENSIONS)
+    return parsed.path.lower().endswith(IMAGE_EXTENSIONS)
 
 
 def _origin(parts):
@@ -454,7 +455,7 @@ def _page_links(curl, page, valid_url, links):
     return None
 
 
-def _discover_icons(curl, url, valid_url, *, page_only=False):
+def _discover_icons(curl, url, valid_url):
     if not url.startswith("https://") or not valid_url(url):
         return None
     parsed = urlsplit(url)
@@ -477,16 +478,16 @@ def _discover_icons(curl, url, valid_url, *, page_only=False):
                     break
     primary = manifest_icon or _page_links(curl, page, valid_url,
                                            sorted(links.icons, key=lambda link: -link[1])[:PAGE_ICON_LIMIT])
-    if primary is None and not page_only:
+    if primary is None:
         target = _same_origin_url(page, "/favicon.ico", valid_url)
         if target:
             primary = _get_image(curl, target)
     return primary
 
 
-def favicon(curl, url, valid_url, *, page_only=False):
+def favicon(curl, url, valid_url):
     try:
-        image = _discover_icons(curl, url, valid_url, page_only=page_only)
+        image = _discover_icons(curl, url, valid_url)
     except (OSError, ValueError, RuntimeError):
         return "", b""
     return image[:2] if image else ("", b"")
@@ -526,21 +527,29 @@ def read_icon(path, extension):
     return data if valid_icon(extension, data) else b""
 
 
-def bundled_icon(entry_id, directory=None):
-    """Return the repository-packaged icon for an entry id, or None. Never touches the network."""
+def bundled_icon_file(entry_id, directory=None):
+    """Return (extension, data) of the repository-packaged icon of an entry id, else ("", b""). No network."""
     base = BUNDLED_DIR if directory is None else Path(directory)
     if not isinstance(entry_id, str) or not BUNDLED_ID.fullmatch(entry_id):
-        return None
+        return "", b""
     for extension in BUNDLED_EXTENSIONS:
-        candidate = base / f"{entry_id}{extension}"
-        accepted = read_icon(candidate, extension)
+        accepted = read_icon(base / f"{entry_id}{extension}", extension)
         if not accepted:
             continue
         size = raster_size(accepted)
         if size and min(size) < MIN_RASTER_EDGE:
             continue
-        return {"source": candidate.resolve().as_uri(), "tone": classify_icon(extension, accepted)}
-    return None
+        return extension, accepted
+    return "", b""
+
+
+def bundled_icon(entry_id, directory=None):
+    """Return the repository-packaged icon for an entry id, or None. Never touches the network."""
+    extension, data = bundled_icon_file(entry_id, directory)
+    if not extension:
+        return None
+    base = BUNDLED_DIR if directory is None else Path(directory)
+    return {"source": (base / f"{entry_id}{extension}").resolve().as_uri(), "tone": classify_icon(extension, data)}
 
 
 def bundled_icons(entry_ids, directory=None):
