@@ -64,8 +64,213 @@ revisión; nunca sustituye esa confirmación en terminal. Si se marcó «Activar
 tras autorizar», la ventana activa el módulo solo cuando la terminal termina
 con éxito.
 Todo texto de un tercero (nombres, rutas, errores) se muestra como texto plano.
-Si un módulo necesita un paso de sistema, la ventana solo avisa de que se consulte
-su README; no eleva privilegios. No se consulta nada al arrancar.
+La ventana nunca ejecuta un script de sistema de un módulo ni eleva privilegios por su
+cuenta. No se consulta nada al arrancar.
+
+### Permisos de dispositivo de un controlador
+
+Un controlador (`kind=driver`) puede traer `instalar-permisos.sh` y un archivo `.rules`
+del fabricante para que el usuario pueda usar su dispositivo (USB, hidraw o tty). En
+la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
+
+- **Lista cerrada de dispositivos.** El paso solo se ofrece, y el ayudante de root solo lo
+  ejecuta, para estos dispositivos (subsistema, `idVendor:idProduct`) y para ningún otro,
+  los declare o no el controlador:
+  `usb 0416:5302` (pantalla Thermalright Trofeo) y `hidraw 5131:2007` (pantalla
+  CyberPowerPC). Un teclado no está en la lista ni recibe permiso, tampoco solo en algunas de
+  sus interfaces: su nodo hidraw dejaría a cualquier proceso del usuario leer las teclas en
+  crudo, también la contraseña de administrador. La lista está fijada en el propio ayudante
+  (`scripts/udev_uaccess_helper.py`) y se repite en el cliente
+  (`lib/swayshell/udev_uaccess.py`); una prueba comprueba que son idénticas. **Añadir un
+  dispositivo exige cambiar swayshell (las dos listas) y volver a instalar el ayudante**
+  (`scripts/install.sh --driver-permissions`): un controlador de terceros no puede ampliarla.
+  Un dispositivo que no está en la lista se rechaza con un mensaje claro al instalar
+  (estado de salida 9 del ayudante). **Quitar la regla no depende de la lista**: funciona
+  siempre para un id con formato válido, esté o no en ella, porque retirar un permiso nunca
+  amplía el acceso y solo borra el fichero generado por swayshell.
+- La interfaz, como usuario, **lee una sola vez** esos archivos y solo los analiza;
+  no ejecuta nada. De ellos toma `idVendor`, `idProduct` y el subsistema, y rechaza
+  todo el paso, con el motivo, si aparece `RUN`, `PROGRAM`, `IMPORT`, `ENV`, `GOTO`,
+  `OWNER` o `GROUP`, un `MODE` más permisivo que 0660, otro atributo, o una línea que no
+  reconoce. Nunca se copia la regla del fabricante.
+- Muestra la regla que **genera ella misma** con una plantilla fija y su SHA-256, y pide
+  confirmación. Estas son las tres reglas tal como se escriben, con `VVVV` y `PPPP` en lugar
+  del `idVendor` y el `idProduct`. Para `usb` es solo el dispositivo, nunca lo que cuelga de
+  él (discos, entrada, sonido):
+  ```
+  SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="VVVV", ATTR{idProduct}=="PPPP", ATTR{bDeviceClass}!="e0|09|08", IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="VVVV:PPPP"
+  SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="VVVV", ATTR{idProduct}=="PPPP", ATTR{bDeviceClass}!="e0|09|08", ENV{.SWAYSHELL_USB_ID}=="VVVV:PPPP", ENV{ID_USB_INTERFACES}=="*:??????:", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"
+  ```
+  Para hidraw:
+  ```
+  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="VVVV:PPPP"
+  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", ENV{.SWAYSHELL_USB_ID}=="VVVV:PPPP", ENV{ID_VENDOR_ID}=="VVVV", ENV{ID_MODEL_ID}=="PPPP", ENV{ID_USB_INTERFACES}=="*:??????:", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"
+  ```
+  Para tty:
+  ```
+  SUBSYSTEM=="tty", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", IMPORT{builtin}="usb_id", ENV{.SWAYSHELL_USB_ID}="VVVV:PPPP"
+  SUBSYSTEM=="tty", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", ENV{.SWAYSHELL_USB_ID}=="VVVV:PPPP", ENV{ID_VENDOR_ID}=="VVVV", ENV{ID_MODEL_ID}=="PPPP", ENV{ID_USB_INTERFACES}=="*:??????:", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"
+  ```
+  Son dos líneas porque udev no evalúa una línea en el orden en que está escrita: todas sus
+  comparaciones `ENV` se evalúan antes que sus `ATTR`, `ATTRS` e `IMPORT`, así que en una sola
+  línea compararían lo que dejó una regla anterior. La primera línea importa con `usb_id` y,
+  solo si toda ella coincide, pone la propiedad privada `.SWAYSHELL_USB_ID` (no se guarda); la
+  segunda la exige (si la importación no salió bien no da acceso), repite la restricción al
+  dispositivo y compara lo importado. `usb_id` da los
+  identificadores del dispositivo USB más cercano al nodo, así que la regla no alcanza a los
+  nodos de **otro** dispositivo que cuelgue de uno con esos identificadores (con `ATTRS`, que
+  recorre todos los ancestros, un concentrador con esos ids daría `uaccess` a todo lo de
+  debajo). Si el fabricante pide hidraw o tty (`KERNEL=="hidraw*"`, `ttyUSB*`, `ttyACM*` o
+  `SUBSYSTEM`), **nunca** se genera la regla `usb` (usbfs), aunque su regla diga también
+  `SUBSYSTEMS=="usb"`: la de usbfs es la más amplia.
+  La regla `usb` da acceso directo al dispositivo (usbfs), así que la interfaz **lee de sysfs,
+  como usuario, la identidad del dispositivo conectado** (fabricante, producto y las clases
+  `bDeviceClass`/`bInterfaceClass`), la muestra y **rechaza, sin forma de saltarse la
+  comprobación**, el almacenamiento masivo (clase 08), un concentrador (clase 09, el
+  dispositivo o una interfaz) y cualquier interfaz de teclado HID (clase 03, protocolo 01,
+  con un mensaje claro), también si el dispositivo es compuesto y también si una clase o
+  el protocolo de una interfaz HID no se puede leer. Esto vale para las tres reglas (`usb`,
+  `hidraw` y `tty`), porque un teclado deja a cualquier proceso del usuario leer las teclas
+  en crudo, la contraseña de Polkit o de `sudo` incluida. Rechaza también, para las tres
+  reglas, un controlador inalámbrico (clase `e0`, el dispositivo o una interfaz: un
+  adaptador Bluetooth, por ejemplo). `usb_id` no se detiene en otro bus: un teclado
+  Bluetooth cuelga de su adaptador USB (`…/1-3:1.0/bluetooth/hci0/…/0005:VVVV:PPPP.NNNN/hidraw/hidrawN`)
+  y recibiría los identificadores del adaptador, y por usbfs el adaptador deja leer el
+  tráfico HCI. Para `hidraw` rechaza además un dispositivo USB que tenga, en cualquier
+  punto por debajo, un nodo HID (`BBBB:VVVV:PPPP.NNNN` en sysfs) cuyo bus no sea `0003`
+  (USB) o que no cuelgue directamente de una interfaz del propio dispositivo: es el caso
+  de un dispositivo HID detrás de un puente USB–I2C (CP2112, MCP2221), donde el núcleo
+  cuelga el adaptador I2C del propio nodo HID del puente
+  (`…/1-2:1.0/0003:10C4:EA90.0001/i2c-7/7-0010/0018:…/hidraw/hidrawN`), y el de un
+  teclado inalámbrico detrás de un receptor (`0003:…/0003:…`). Esa lectura baja también
+  dentro de los nodos HID normales, no sigue enlaces simbólicos y, si no se puede leer o
+  supera los límites (profundidad 8, 8192 entradas), se rechaza.
+  Hay que conectar el dispositivo para instalar el permiso; quitarlo no lo exige ni exige
+  que esté en la lista cerrada: el botón «Quitar» nunca falla por la lista.
+  El SHA-256 mostrado sirve para comparar el texto y como comprobación de coherencia: no
+  es lo que limita al ayudante.
+- Al confirmar, `swayshellctl module udev-apply` ejecuta, dentro de una unidad
+  `systemd-run --user` con nombre, `pkexec /usr/libexec/swayshell/udev-uaccess` solo
+  con subsistema, `idVendor`, `idProduct` y el SHA-256. Polkit pide la contraseña de
+  administrador cada vez (`auth_admin`, sin recordarla).
+- El ayudante (propiedad de root, `0755`) valida los argumentos de forma estricta
+  (un subsistema `usb`, `hidraw` o `tty` y dos identificadores de 4 cifras hexadecimales)
+  y, **antes de escribir nada** al instalar, comprueba como root que el
+  dispositivo está en la lista cerrada de arriba; si no, termina con el estado 9 sin tocar
+  nada (`--remove` no lo exige: solo borra el fichero de ese nombre y recarga udev). Luego **regenera la misma regla** desde la plantilla fija y comprueba el SHA-256
+  solo como verificación de coherencia (el límite real son la lista cerrada, la plantilla y
+  los argumentos estrictos); no lee ningún archivo de la carpeta del usuario. Como el
+  cliente no es de confianza, **repite como root la comprobación de sysfs** (también para
+  los dispositivos de la lista, y sin forma de saltársela): el dispositivo tiene que estar conectado
+  (estado 4) y ninguna de sus interfaces puede ser almacenamiento masivo, clase 08 (estado 3),
+  un concentrador, clase 09 (estado 5), un teclado HID, clase 03 protocolo 01 (estado 6),
+  ni un controlador inalámbrico, clase `e0` (estado 7), tampoco en un dispositivo
+  compuesto; una clase o un protocolo HID ilegible cuenta como almacenamiento o como
+  teclado. Para `hidraw` rechaza además un nodo HID que no sea un HID USB normal (también
+  uno anidado dentro de otro nodo HID) o cuya lectura falle (estado 8). Escribe de forma atómica
+  `/etc/udev/rules.d/70-swayshell-<vid>-<pid>.rules` (`70-swayshell-<subsistema>-…` para
+  hidraw y tty), con root y modo 0644, restaura el contexto SELinux, recarga udev y lanza
+  `udevadm trigger --action=change --parent-match=<ruta sysfs>` sobre el dispositivo y todo
+  lo que cuelga de él (hidraw, tty), no sobre todos los dispositivos del fabricante.
+  Superar un límite de recorrido **es un rechazo, nunca un recorte silencioso**. Los
+  límites de los dispositivos USB de sysfs y de las interfaces de un dispositivo cuentan
+  para todos los subsistemas: se trata como una clase ilegible, es decir, como
+  almacenamiento (estado 3). Los del recorrido de nodos HID (entradas y profundidad) solo
+  cuentan para `hidraw`: se trata como un nodo ajeno (estado 8); `usb` y `tty` no usan ese
+  recorrido.
+  Un fallo anterior al `rename` que coloca la regla no cambia nada y es un fallo normal
+  (estado 1). Desde el `rename`, **cualquier** fallo (`restorecon`, la recarga, el listado
+  de dispositivos o un `trigger`) es **incierto** (estado 10): udevd puede leer ya la regla
+  nueva (una recarga que falla o agota el tiempo puede haber llegado, y un `trigger` que
+  falla puede haber enviado su evento), y un dispositivo conectado entretanto puede haber
+  recibido el ACL `uaccess`, que persiste hasta desconectarlo. El ayudante intenta
+  **deshacer la escritura** (vuelve a dejar el fichero anterior, o borra el nuevo si no
+  había ninguno, restaura su contexto SELinux y recarga udev; la recarga se intenta
+  aunque falle `restorecon`, pero no si el fichero no se ha podido dejar como estaba, para
+  que udev no lea la regla nueva), pero el estado es el 10 lo consiga o no; lo mismo si
+  falla la recarga tras borrar la regla con `--remove`. La ventana lo dice y vuelve a
+  leer el estado real.
+  `--remove` borra la regla y lanza el mismo `change` sobre el árbol del dispositivo.
+  Quitar la regla no retira el acceso ya concedido: el del nodo que está conectado se
+  mantiene hasta que se desconecte, así que tras quitarla hay que **desconectarlo y volver
+  a conectarlo**, y la ventana lo avisa.
+- Si se cancela el diálogo o se agota el tiempo, la unidad se detiene y la ventana
+  vuelve a leer el estado real.
+
+**Riesgos que quedan (conocidos y aceptados al instalar el permiso):**
+
+- La regla escrita **repite en cada evento** el rechazo de las clases (no solo al instalar):
+  añade a la comparación de `idVendor:idProduct` que `ID_USB_INTERFACES` (lo exporta
+  `usb_id`) sea una lista completa (`*:??????:`) y no contenga un teclado HID de arranque (`*:03??01:*`), un controlador inalámbrico
+  (`*:e0????:*`), almacenamiento (`*:08????:*`) ni un concentrador (`*:09????:*`) y, en la
+  regla `usb`, que `bDeviceClass` no sea `e0`, `09` ni `08`. Así, un teclado, un adaptador
+  `e0`, un concentrador o un almacenamiento que comparta los ids y se conecte **después** no
+  recibe el acceso. En las reglas `hidraw` y `tty`, `ATTRS{idVendor}` y `ATTRS{idProduct}`
+  son solo un filtro barato antes de `usb_id` (dejan pasar todo nodo con esos ids en algún
+  antecesor, un superconjunto de lo que `usb_id` acepta); lo que decide es
+  `ENV{ID_VENDOR_ID}` e `ENV{ID_MODEL_ID}` en la segunda línea de la regla, después de que la
+  primera haya importado. Los ids **no
+  autentican nada** y no son únicos: `5131:2007` (la pantalla de la lista) es también el id
+  que `usb.ids` registra para un lector de tarjetas magnéticas que se comporta como un
+  teclado; **si** ese lector declara el protocolo de arranque de teclado (clase 03,
+  protocolo 01), la condición de arriba lo excluye; si no lo declara, no se distingue y lo
+  cubre el riesgo del teclado sin protocolo de arranque (más abajo). Lo que **queda**: un
+  dispositivo falsificado o ajeno con los mismos ids que no declare ninguna de esas clases ni
+  el protocolo de arranque de teclado se conecta **después** y recibe el mismo acceso (la
+  comprobación de sysfs mira lo que está conectado en ese momento, no lo que se conectará).
+  Quitar la regla cuando ya no se usa el dispositivo reduce esa ventana.
+- La regla `usb` da acceso a usbfs: un proceso del usuario puede **cambiar la configuración
+  del dispositivo** (por ejemplo, seleccionar otra, con otras interfaces), y las comprobaciones
+  de clase se hicieron sobre la configuración que había al instalar el permiso.
+- El ACL que concede `uaccess` **persiste hasta que se desconecta** el dispositivo: tras
+  quitar la regla hay que desconectarlo y volver a conectarlo (la ventana lo avisa).
+- Un teclado (o un lector de tarjetas que haga de teclado) que no declare el protocolo de
+  arranque HID (clase 03, protocolo 01) no se distingue de otro dispositivo HID, ni desde
+  sysfs ni en la regla; para hidraw, el permiso lo lee entonces cualquier proceso del
+  usuario. Es un riesgo residual que no se puede cerrar sin sondear el dispositivo.
+- **Lista de interfaces de `usb_id` demasiado larga.** `usb_id` lee el archivo
+  `descriptors` del dispositivo en un búfer de 18 + 65535 bytes; los 512 bytes son la
+  **lista que produce** (`ID_USB_INTERFACES`, unas 72 interfaces distintas). Un dispositivo
+  hecho para ello, con más interfaces distintas de las que caben, puede dejar fuera de una
+  lista que sigue completa la interfaz de teclado, de modo que la comparación de la regla
+  no la rechace en un evento posterior. La comprobación al instalar lee sysfs, no usa
+  `usb_id`, y no se deja engañar por eso, pero solo mira lo que está conectado entonces.
+- **Descriptor de longitud 2.** `usb_id` deja de leer los descriptores al encontrar uno con
+  longitud inferior a 3 (un `break`) y aun así cierra la lista con el `:` final; el núcleo
+  acepta un descriptor de longitud 2. Un dispositivo hecho para ello, con los ids de la lista,
+  que declare una interfaz de fabricante (`ff0000`), después un descriptor de longitud 2 y
+  después una interfaz de teclado (`030101`), produce `:ff0000:`: una lista completa sin el
+  teclado, que cumple `*:??????:` y pasa la regla. **En este caso la regla no falla cerrada.**
+  Solo lo puede aprovechar un dispositivo fabricado a propósito con esos ids que alguien
+  conecte al equipo (este y el caso anterior); lo que obtiene es lo que la regla da a
+  cualquier dispositivo con esos ids: el ACL de `uaccess` para el usuario de la sesión sobre
+  los nodos de ese dispositivo (usbfs en `usb`; hidraw o tty en los demás), también para una
+  interfaz que declare un teclado, que es lo que el rechazo quiere impedir. No da root ni
+  acceso a otros dispositivos.
+- **Lista vacía, ausente o cortada: no es un riesgo.** `usb_id` deja la lista sin el `:` final
+  cuando un descriptor es más largo que **el archivo `descriptors` entero** menos 9 bytes (lo
+  compara con el tamaño total del archivo, no con lo que queda por leer). La regla exige antes
+  del rechazo una lista completa (`ID_USB_INTERFACES=="*:??????:"`, al menos una interfaz y el
+  `:` final), así que en esos casos (y con la lista vacía o ausente) **falla cerrada** y no
+  marca el dispositivo.
+- **Adaptadores Bluetooth y puentes USB (I2C, serie).** Un adaptador Bluetooth se rechaza
+  siempre por su clase `e0`, tenga o no ya teclados conectados. Un puente USB–I2C o
+  USB–serie no tiene una clase que lo delate (suele declarar clase de fabricante `ff` o
+  HID): para `hidraw` se rechaza si **en ese momento** tiene debajo un nodo HID que no es
+  USB normal, pero un puente que aún no tenga ningún hijo HID cuando se comprueba puede
+  ganarlo **después** (se conecta un dispositivo I2C, o el controlador lo registra más
+  tarde) y recibiría entonces el permiso `uaccess`, porque la regla solo mira
+  `idVendor:idProduct`, `usb_id` y las clases de arriba. Esa ventana no se puede cerrar desde sysfs; si el
+  módulo es de un puente de ese tipo, no instales el permiso `hidraw` (el de usbfs da el
+  mismo control sobre el puente) y, si ya no lo usas, quita el permiso desde la ventana y
+  desconecta y vuelve a conectar el dispositivo.
+
+El ayudante no viene instalado: se instala con `scripts/install.sh --driver-permissions`
+(`scripts/udev_helper_setup.py`, que pide `sudo` y envía a root los bytes ya leídos y
+comprobados por SHA-256) y la desinstalación lo quita junto con las reglas que generó.
+Un proceso que ya se ejecute como el mismo usuario podría invocar `pkexec` con esos
+argumentos, pero Polkit sigue pidiendo la contraseña y solo se puede escribir esa
+regla fija. SELinux, firewalld y Polkit se mantienen activos.
 
 ## Registro y cambios
 
