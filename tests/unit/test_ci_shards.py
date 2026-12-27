@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 # isort: split
 from tests import ci_shards
 
+SHARDS = 4  # shards del workflow unit.yml (#500); `test_the_workflow_matrix_has_this_many_shards` lo comprueba
 SCRIPT = ROOT / "tests" / "ci_shards.py"
 TOTALS = range(1, 7)
 
@@ -167,13 +169,19 @@ class AssignmentTest(unittest.TestCase):
                 self.assertEqual(len(flat), len(set(flat)), "un módulo en más de un shard")
                 self.assertEqual(sorted(flat), modules, "un módulo sin shard")
 
-    def test_the_three_shards_of_the_workflow_all_receive_modules(self):
-        for shard in ci_shards.assign(ci_shards.discover(), 3):
+    def test_the_workflow_matrix_has_this_many_shards(self):
+        text = (ROOT / ".github" / "workflows" / "unit.yml").read_text(encoding="utf-8")
+        match = re.search(r"(?m)^        shard: \[([0-9, ]+)\]$", text)
+        self.assertIsNotNone(match, "matriz de shards no encontrada en unit.yml")
+        self.assertEqual([int(n) for n in match.group(1).split(",")], list(range(1, SHARDS + 1)))
+
+    def test_the_shards_of_the_workflow_all_receive_modules(self):
+        for shard in ci_shards.assign(ci_shards.discover(), SHARDS):
             self.assertTrue(shard)
 
     def test_the_split_does_not_depend_on_the_order_modules_are_listed(self):
         modules = ci_shards.discover()
-        expected = ci_shards.assign(modules, 3)
+        expected = ci_shards.assign(modules, SHARDS)
         third = len(modules) // 3
         middle = len(modules) // 2
         orders = {
@@ -188,27 +196,32 @@ class AssignmentTest(unittest.TestCase):
         for label, reordered in orders.items():
             self.assertNotEqual(reordered, modules, label)
             self.assertEqual(sorted(reordered), sorted(modules), label)
-            self.assertEqual(ci_shards.assign(reordered, 3), expected, label)
-        self.assertEqual(ci_shards.assign(modules, 3), expected)
+            self.assertEqual(ci_shards.assign(reordered, SHARDS), expected, label)
+        self.assertEqual(ci_shards.assign(modules, SHARDS), expected)
 
     def test_a_new_module_lands_in_exactly_one_shard(self):
         modules = ci_shards.discover() + ["tests.unit.test_zz_new_feature"]
-        shards = ci_shards.assign(modules, 3)
+        shards = ci_shards.assign(modules, SHARDS)
         self.assertEqual(sum("tests.unit.test_zz_new_feature" in shard for shard in shards), 1)
         self.assertEqual(sorted(name for shard in shards for name in shard), sorted(modules))
 
     def test_the_slowest_modules_are_spread_over_different_shards(self):
-        shards = ci_shards.assign(ci_shards.discover(), 3)
+        shards = ci_shards.assign(ci_shards.discover(), SHARDS)
         heaviest = sorted(ci_shards.WEIGHTS, key=lambda n: -ci_shards.WEIGHTS[n])[:3]
         homes = [next(i for i, shard in enumerate(shards) if name in shard) for name in heaviest]
         self.assertEqual(len(set(homes)), 3, f"los tres módulos más lentos comparten shard: {heaviest}")
 
     def test_the_shards_are_balanced(self):
-        shards = ci_shards.assign(ci_shards.discover(), 3)
+        shards = ci_shards.assign(ci_shards.discover(), SHARDS)
         loads = [ci_shards.weight(shard) for shard in shards]
-        self.assertLessEqual(max(loads) - min(loads), ci_shards.DEFAULT_WEIGHT, loads)
-        # Ningún shard pasa de 1/3 de la suite más un 5 %: es lo que acorta el job de 26-30 min.
-        self.assertLessEqual(max(loads), sum(loads) / 3 * 1.05, loads)
+        # El módulo más lento no se parte: su shard no puede bajar de ese peso. Los demás shards quedan a menos de un
+        # módulo pequeño de distancia entre sí.
+        slowest = max(ci_shards.WEIGHTS, key=ci_shards.WEIGHTS.get)
+        home = next(i for i, shard in enumerate(shards) if slowest in shard)
+        others = [load for i, load in enumerate(loads) if i != home]
+        self.assertLessEqual(max(others) - min(others), ci_shards.DEFAULT_WEIGHT, loads)
+        # Ningún shard pasa de 1/SHARDS de la suite más un 5 %, salvo el del módulo más lento si este pesa más que eso.
+        self.assertLessEqual(max(loads), max(sum(loads) / SHARDS * 1.05, ci_shards.WEIGHTS[slowest]), loads)
 
     def test_the_weights_only_name_modules_that_exist(self):
         # Una entrada de un módulo renombrado o borrado dejaría de pesar sin avisar.
@@ -231,8 +244,8 @@ class AssignmentTest(unittest.TestCase):
 class CommandLineTest(unittest.TestCase):
     def test_each_shard_prints_its_modules_and_together_they_print_the_suite(self):
         printed = []
-        for index in (1, 2, 3):
-            code, out, err = run_main([str(index), "3"])
+        for index in range(1, SHARDS + 1):
+            code, out, err = run_main([str(index), str(SHARDS)])
             self.assertEqual((code, err), (0, ""), index)
             lines = out.splitlines()
             self.assertTrue(lines)
@@ -269,12 +282,12 @@ class CommandLineTest(unittest.TestCase):
 
     def test_the_script_runs_as_the_workflow_runs_it(self):
         # El workflow lo lanza como `python3 -B tests/ci_shards.py SHARD TOTAL` y espera una línea por módulo.
-        done = subprocess.run(
-            [sys.executable, "-B", "tests/ci_shards.py", "2", "3"],
+        done = subprocess.run(  # noqa: S603 - this interpreter and the repository script
+            [sys.executable, "-B", "tests/ci_shards.py", "2", str(SHARDS)],
             cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
         )
         self.assertEqual((done.returncode, done.stderr), (0, ""))
-        self.assertEqual(done.stdout.splitlines(), ci_shards.assign(ci_shards.discover(), 3)[1])
+        self.assertEqual(done.stdout.splitlines(), ci_shards.assign(ci_shards.discover(), SHARDS)[1])
         failed = subprocess.run(
             [sys.executable, "-B", "tests/ci_shards.py", "500", "500"],
             cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
