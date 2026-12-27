@@ -97,10 +97,12 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     followed (a dynamic include, a file that cannot be read or does not fit) is left out
     and the rest is still expanded; without it, any of those raises. The expansion replaces each
     include line with the files it loads now, computed here as Sway does (glob, sorted, the real path
-    of a file read once), or with nothing when none exists. Of the matches of a pattern, sorted, `partial`
-    follows the first MAX_CONFIG_FILES and without it more than that raises. An include with more than
-    MAX_CONFIG_FILES patterns, or a pattern with more than MAX_GLOB_MATCHES matches, is not followed at
-    all (never a subset), though `visit` still sees it. A dynamic include loads nothing, except Fedora's
+    of a file read once), or with nothing when none exists. At most MAX_CONFIG_FILES - 1 included files
+    are read in the whole configuration, in load order: past that `partial` leaves them out and without
+    it they raise. An include with more than MAX_CONFIG_FILES patterns, or a pattern with more than
+    MAX_GLOB_MATCHES matches, is not followed at all (never a subset), though `visit` still sees it, and
+    `visit` and the masking of a layered include see every match, not only the files read.
+    A dynamic include loads nothing, except Fedora's
     `$(/usr/libexec/sway/layered-include PATTERN...)`: it is not run, its arguments are the patterns, a
     file of a later pattern replaces the file of the same name of an earlier one and the files load
     sorted by name. Includes of the system (`/etc/sway/config.d/*`) are followed like any other: an
@@ -152,9 +154,9 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
         found = {}
         for pattern in patterns:
             matches = sorted(map(Path, islice(glob.iglob(pattern), MAX_GLOB_MATCHES + 1)))
-            if len(matches) > MAX_GLOB_MATCHES or (len(matches) > MAX_CONFIG_FILES and not partial):
+            if len(matches) > MAX_GLOB_MATCHES:
                 raise ValueError("too many includes")
-            for match in matches[:MAX_CONFIG_FILES]:
+            for match in matches:
                 # Layered: one file for each name, the one of the last pattern.
                 found[match.name if layered else match] = match
         return [found[name] for name in sorted(found)] if layered else list(found.values())

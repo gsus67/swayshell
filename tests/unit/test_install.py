@@ -3044,31 +3044,69 @@ class InstallTests(unittest.TestCase):
                 self.assertTrue(produced)
                 self.assertLessEqual(max(produced), limit + 1)
 
+    @staticmethod
+    def reversed_listing():
+        """glob.iglob that lists backwards: nothing may depend on the order the file system gives."""
+        real = glob.iglob
+        return patch("glob.iglob", lambda *args, **kwargs: iter(sorted(real(*args, **kwargs), reverse=True)))
+
     def test_an_include_follows_the_first_files_in_load_order(self):
-        # A pattern with more than MAX_CONFIG_FILES files follows the first ones of the sorted list, not
-        # the first the directory returns: f001 is seen, f065 and the rest are not.
+        # At most MAX_CONFIG_FILES - 1 included files are read in the whole configuration: the first ones
+        # of the sorted list, not the first the directory returns (it is listed backwards here). The last
+        # one that is read (f063) counts and the first one that is not (f064) does not.
         autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
         start = self.OWN_START.decode()
         base = self.home / "many-files"
         shutil.rmtree(base, ignore_errors=True)
         base.mkdir()
-        for number in range(100, 0, -1):
-            text = start if number in (1, 65, 100) else "# empty\n"
-            (base / f"f{number:03}.conf").write_text(text, encoding="utf-8")
+        last_read = MAX_CONFIG_FILES - 1
+        for number in range(1, 101):
+            (base / f"f{number:03}.conf").write_text("# empty\n", encoding="utf-8")
         for form, line in (("plain", f"include {base}/*.conf\n"),
                            ("layered", f"include '$(/usr/libexec/sway/layered-include \"{base}/*.conf\")'\n")):
-            with self.subTest(form):
-                _, started = autostart["session_wiring"](line.encode(), self.sway_config, (), system_config=False)
-                self.assertTrue(started)
-                (base / "f001.conf").write_text("# empty\n", encoding="utf-8")
+            for number, expected in ((1, True), (last_read, True), (last_read + 1, False), (100, False)):
+                path = base / f"f{number:03}.conf"
+                with self.subTest(form, number=number), self.reversed_listing():
+                    path.write_text(start, encoding="utf-8")
+                    try:
+                        _, started = autostart["session_wiring"](
+                            line.encode(), self.sway_config, (), system_config=False)
+                    finally:
+                        path.write_text("# empty\n", encoding="utf-8")
+                    self.assertEqual(started, expected)
+            # Without `partial` more than the limit is an error, not a subset.
+            with self.subTest(form), self.reversed_listing(), self.assertRaises(ValueError):
+                autostart["expand_config"](line, self.sway_config, None)
+
+    def test_a_file_of_a_later_pattern_masks_an_earlier_one_beyond_the_limit(self):
+        # In a layered include a file of a later pattern replaces the file of the same name of an earlier
+        # one wherever it is in the sorted list, also past the files that are read: 64 files 00-* of the
+        # user come before an empty 10-systemd-session.conf, which still masks the one of the system.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        system, user = self.home / "masking/system", self.home / "masking/user"
+        shutil.rmtree(self.home / "masking", ignore_errors=True)
+        system.mkdir(parents=True)
+        user.mkdir()
+        (system / "10-systemd-session.conf").write_bytes(self.OWN_START)
+        for number in range(MAX_CONFIG_FILES):
+            (user / f"00-{number:03}.conf").write_text("# empty\n", encoding="utf-8")
+        line = f"include '$(/usr/libexec/sway/layered-include \"{system}/*.conf\" \"{user}/*.conf\")'\n"
+        masking = user / "10-systemd-session.conf"
+        for name, masks, expected in (("not masked", False, True), ("masked", True, False)):
+            with self.subTest(name), self.reversed_listing():
+                if masks:
+                    masking.write_bytes(b"")
                 try:
-                    _, started = autostart["session_wiring"](line.encode(), self.sway_config, (), system_config=False)
+                    named, started = autostart["session_wiring"](
+                        line.encode(), self.sway_config, (str(system / "10-systemd-session.conf"),),
+                        system_config=False)
                 finally:
-                    (base / "f001.conf").write_text(start, encoding="utf-8")
-                self.assertFalse(started)
-                # Without `partial` more than the limit is an error, not a subset.
-                with self.assertRaises(ValueError):
-                    autostart["expand_config"](line, self.sway_config, None)
+                    masking.unlink(missing_ok=True)
+                # `named` is the connection the configuration declares (it sees every file, also past the
+                # ones that are read); with the mask nothing loads the system file, so nothing starts.
+                self.assertEqual(named, expected)
+                if masks:
+                    self.assertFalse(started)
 
     def test_an_include_with_too_many_patterns_is_still_visited(self):
         # More than MAX_CONFIG_FILES patterns cannot be listed, but the include still declares them: the

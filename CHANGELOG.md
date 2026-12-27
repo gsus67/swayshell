@@ -42,9 +42,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   enlace simbólico cuenta, y un mismo archivo no se carga dos veces. Un `include /etc/sway/config`
   cuenta si ese archivo tiene un `include` así. El de Fedora,
   `$(/usr/libexec/sway/layered-include …)`, no se ejecuta, pero se sigue solo leyendo: sus argumentos
-  (con o sin comillas) son los patrones (con `${VAR:-defecto}` resuelto), se leen los primeros 64
-  archivos que casan con cada uno, por orden de carga (un include con más de 64 patrones, o un patrón
-  con más de 1024 archivos, no se sigue) y un `exec` que arranque el objetivo, o el script de sesión, en
+  (con o sin comillas) son los patrones (con `${VAR:-defecto}` resuelto), se leen como mucho 63
+  archivos incluidos en toda la configuración, por orden de carga (los siguientes no se leen; un include
+  con más de 64 patrones, o un patrón con más de 1024 archivos, no se sigue) y un `exec` que arranque el objetivo, o el script de sesión, en
   `~/.config/sway/config.d` o en `/etc/sway/config.d` cuenta como cualquier otro. Los archivos con el
   mismo nombre se cargan una vez, el del último patrón, y por orden de nombre: un
   `10-systemd-session.conf` vacío en `~/.config/sway/config.d` enmascara el del sistema (ese no se carga
@@ -76,8 +76,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `test_include_patterns_are_compared_by_real_path` (`..`, enlaces simbólicos y un archivo incluido dos
   veces),
   `test_include_patterns_are_matched_with_a_bounded_glob` (ningún glob se lee más allá de 1025 resultados),
-  `test_an_include_follows_the_first_files_in_load_order` (con 100 archivos se siguen los 64 primeros por
-  orden de carga, no un subconjunto),
+  `test_an_include_follows_the_first_files_in_load_order` (con 100 archivos se siguen los 63 primeros por
+  orden de carga, no un subconjunto, y un archivo de un patrón posterior enmascara al anterior aunque
+  esté más allá del puesto 64, sea cual sea el orden en que el sistema lista el directorio),
   `test_an_include_with_too_many_patterns_is_still_visited` (65 patrones: el include cuenta como conectado),
   `test_the_layered_include_of_fedora_is_read_and_never_run` (`display_cli save` ve las pantallas de un
   `config.d` incluido así y no ejecuta nada) y
