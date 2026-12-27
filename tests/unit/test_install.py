@@ -3074,17 +3074,20 @@ class InstallTests(unittest.TestCase):
                     finally:
                         path.write_text("# empty\n", encoding="utf-8")
                     self.assertEqual(started, expected)
-            # A directory that matches takes a place too, though nothing is read from it.
+            # A directory that matches takes one place, though nothing is read from it, and the files
+            # after it are still read: f062 counts and f063 no longer does.
             (base / "a.conf").mkdir()
-            path = base / f"f{last_read:03}.conf"
-            with self.subTest(form, taken_by="directory"), self.reversed_listing():
-                path.write_text(start, encoding="utf-8")
-                try:
-                    _, started = autostart["session_wiring"](line.encode(), self.sway_config, (), system_config=False)
-                finally:
-                    path.write_text("# empty\n", encoding="utf-8")
-                    (base / "a.conf").rmdir()
-                self.assertFalse(started)
+            for number, expected in ((last_read - 1, True), (last_read, False)):
+                path = base / f"f{number:03}.conf"
+                with self.subTest(form, taken_by="directory", number=number), self.reversed_listing():
+                    path.write_text(start, encoding="utf-8")
+                    try:
+                        _, started = autostart["session_wiring"](
+                            line.encode(), self.sway_config, (), system_config=False)
+                    finally:
+                        path.write_text("# empty\n", encoding="utf-8")
+                    self.assertEqual(started, expected)
+            (base / "a.conf").rmdir()
             # Without `partial` more than the limit is an error, not a subset.
             with self.subTest(form), self.reversed_listing(), self.assertRaises(ValueError):
                 autostart["expand_config"](line, self.sway_config, None)
