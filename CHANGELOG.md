@@ -36,9 +36,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `ShellRoot` (`shell/shell.qml`, `shell/polkit.qml` y `shell/installer/installer.qml`) declaran ahora
   la opción nativa `settings.watchFiles: false`; no hay ningún sistema propio. Nada del proyecto
   dependía de esa recarga: la barra sigue releyendo con sus `FileView` (`watchChanges` no cambia)
-  `resolved.json`, los archivos de tema (`palette.json`, `theme.json`, `themes/*.json`) y las copias
-  de distribución; un cambio en `config.json` llega al regenerar `resolved.json` con
-  `swayshellctl apply`. Quien
+  `resolved.json` y las copias para deshacer `$XDG_STATE_HOME/swayshell/eleven-layout.json` y
+  `crystal-layout.json`; con `swayshell` como origen del tema, además
+  `~/.config/swayshell/palette.json` y `theme.json`; y el tema propio elegido en
+  `~/.config/swayshell/themes/` solo como respaldo, cuando `resolved.json` no trae tema. Un cambio en
+  `config.json` llega al regenerar `resolved.json` con `swayshellctl apply`. Quien
   edite el QML a mano tiene que ejecutar `swayshellctl restart` para ver el cambio. Prueba:
   `tests/unit/test_shell_watch_files.py` falla si una `ShellRoot` del directorio `shell/` queda sin la
   opción o si aparece una raíz nueva sin revisar.
