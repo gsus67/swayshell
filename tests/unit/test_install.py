@@ -2626,7 +2626,8 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("status=0" if installed else "status=1", result.stdout)
 
     def test_login_profiles_are_listed_once_whatever_the_slashes(self):
-        script = shell_functions("normalize_dir", "login_profile_candidates") + "\nlogin_profile_candidates\n"
+        script = (shell_functions("normalize_dir", "path_in", "login_profile_candidates")
+                  + "\nlogin_profile_candidates\n")
         home = str(self.home)
         names = (".bash_profile", ".bash_login", ".profile", ".zprofile")
         for label, variables, expected in (
@@ -2647,6 +2648,21 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(len(listed), len(set(listed)), listed)
                 self.assertCountEqual(listed, [f"{home}/{name}" for name in expected])
 
+    def test_a_relative_zdotdir_gives_profile_paths_without_a_leading_dot_slash(self):
+        script = (shell_functions("normalize_dir", "path_in", "login_profile_candidates")
+                  + "\nlogin_profile_candidates\n")
+        home = str(self.home)
+        for zdotdir, expected in ((".", ".zprofile"), ("./", ".zprofile"), ("././.", ".zprofile"),
+                                  ("./x/..", "x/../.zprofile"), ("./x//", "x/.zprofile")):
+            with self.subTest(zdotdir=zdotdir):
+                result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"],
+                                      env={**self.env, "ZDOTDIR": zdotdir}, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # The fourth candidate is the one in ZDOTDIR; the others stay under HOME.
+                listed = result.stdout.splitlines()
+                self.assertEqual(listed[3], expected)
+                self.assertEqual(listed[:3], [f"{home}/{name}" for name in (".bash_profile", ".bash_login", ".profile")])
+
     def test_a_read_only_profile_is_named_once_when_home_and_zdotdir_end_in_a_slash(self):
         if os.geteuid() == 0:
             self.skipTest("root writes read-only files")
@@ -2664,6 +2680,9 @@ class InstallTests(unittest.TestCase):
         dry = self.install("--dry-run")
         self.assertEqual(dry.returncode, 0, dry.stderr)
         self.assertEqual(dry.stderr.count(str(profile)), 1, dry.stderr)
+        # The dry run says what the install would do, not what it did.
+        self.assertIn("no actualizaría el bloque", dry.stderr)
+        self.assertNotIn("no se actualizó el bloque", dry.stderr)
 
     def test_the_reason_a_login_profile_fails_is_in_the_language_of_the_texts(self):
         if os.geteuid() == 0:
@@ -2884,8 +2903,14 @@ class InstallTests(unittest.TestCase):
             if not ended:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
-                with contextlib.suppress(ChildProcessError):
-                    os.waitpid(pid, 0)
+                # Reaped with a limit: if the killed child is not gone in 5 s, kill it again (only this child).
+                limit = time.monotonic() + 5
+                with contextlib.suppress(ChildProcessError, ProcessLookupError):
+                    while os.waitpid(pid, os.WNOHANG)[0] == 0:
+                        if time.monotonic() >= limit:
+                            os.kill(pid, signal.SIGKILL)
+                            break
+                        time.sleep(0.01)
             os.close(master)
 
     def login_shell_output(self, shell, profile, **options):
@@ -3071,6 +3096,7 @@ class InstallTests(unittest.TestCase):
 
     ANNOUNCED_REFRESH: ClassVar = "Se actualizaría el bloque de arranque|would update the Sway start block"
     SKIPPED_REFRESH: ClassVar = "no se actualizó el bloque|was not updated"
+    DRY_SKIPPED_REFRESH: ClassVar = "no actualizaría el bloque|would not update the Sway start block"
 
     def test_dry_run_says_nothing_about_a_login_block_that_is_already_current(self):
         profile = self.installed_login_profile()
@@ -3079,6 +3105,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotRegex(result.stdout, self.ANNOUNCED_REFRESH)
         self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertNotRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
         self.assertEqual(profile.read_bytes(), before)
 
     def test_dry_run_warns_about_a_login_block_that_cannot_be_refreshed(self):
@@ -3087,7 +3114,8 @@ class InstallTests(unittest.TestCase):
         profile.write_bytes(damaged)
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
+        self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
         self.assertIn(str(profile), result.stderr)
         self.assertNotRegex(result.stdout, self.ANNOUNCED_REFRESH)
         self.assertEqual(profile.read_bytes(), damaged)
@@ -3313,13 +3341,18 @@ class InstallTests(unittest.TestCase):
         for result in (real, dry):
             self.assertIn(str(profile), result.stderr)
             self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
+            self.assertNotRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
         self.assertNotRegex(dry.stdout, self.ANNOUNCED_REFRESH)
         self.assertEqual(profile.read_bytes(), damaged)
-        # Where nothing is asked (no terminal) both warn and go on.
-        self.assertEqual(self.install("--yes").returncode, 0)
+        # Where nothing is asked (no terminal) both warn and go on, each in its own words.
+        real = self.install("--yes")
+        self.assertEqual(real.returncode, 0, real.stderr)
+        self.assertRegex(real.stderr, self.SKIPPED_REFRESH)
+        self.assertNotRegex(real.stderr, self.DRY_SKIPPED_REFRESH)
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stderr, self.SKIPPED_REFRESH)
+        self.assertRegex(result.stderr, self.DRY_SKIPPED_REFRESH)
+        self.assertNotRegex(result.stderr, self.SKIPPED_REFRESH)
 
     def test_the_old_login_block_is_updated_in_another_profile_than_the_one_offered(self):
         # A .bash_profile made later does not take over the block an earlier install wrote in .profile.

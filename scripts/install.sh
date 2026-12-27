@@ -688,10 +688,11 @@ exists() {
 }
 
 # normalize_dir prints a directory path in a form that Path leaves unchanged in the autostart script:
-# repeated slashes, "." components and a trailing slash are dropped (the root becomes empty, so
-# "$dir/name" stays right). It is not what Path writes for every input (Path keeps two leading slashes),
-# but Path leaves its output unchanged, so the profile paths come out as the script prints them and a
-# warning can take its copy of the path off.
+# repeated slashes, "." components and a trailing slash are dropped (the root becomes empty). The
+# current directory stays "."; path_in joins a name to the result as Path does (no "./" before the
+# name, "/name" for the root). It is not what Path writes for every input (Path keeps two leading
+# slashes), but Path leaves its output unchanged, so the profile paths come out as the script prints
+# them and a warning can take its copy of the path off.
 normalize_dir() {
     local path=$1 previous=
     while [[ $path != "$previous" ]]; do
@@ -705,6 +706,12 @@ normalize_dir() {
     printf '%s\n' "$path"
 }
 
+# path_in prints a name inside a directory given by normalize_dir: "." gives the bare name (what Path
+# writes), the root (empty) gives "/name".
+path_in() {
+    if [[ $1 == . ]]; then printf '%s\n' "$2"; else printf '%s/%s\n' "$1" "$2"; fi
+}
+
 # login_profile prints the profile that starts Sway on tty1 for the login shell, nothing for a shell
 # without one (fish, tcsh, nu...). The window asks for the option only when this is not empty.
 login_profile() {
@@ -715,12 +722,12 @@ login_profile() {
         bash|'')
             local profile
             for profile in .bash_profile .bash_login .profile; do
-                if exists "$home/$profile"; then printf '%s\n' "$home/$profile"; return; fi
+                if exists "$(path_in "$home" "$profile")"; then path_in "$home" "$profile"; return; fi
             done
-            printf '%s\n' "$home/.bash_profile"
+            path_in "$home" .bash_profile
             ;;
-        zsh) printf '%s\n' "$zdotdir/.zprofile" ;;
-        sh|dash|ksh) printf '%s\n' "$home/.profile" ;;
+        zsh) path_in "$zdotdir" .zprofile ;;
+        sh|dash|ksh) path_in "$home" .profile ;;
     esac
 }
 
@@ -731,7 +738,8 @@ login_profile_candidates() {
     local -a listed_profiles=()
     home=$(normalize_dir "$HOME")
     zdotdir=$(normalize_dir "${ZDOTDIR:-$HOME}")
-    for path in "$home/.bash_profile" "$home/.bash_login" "$home/.profile" "$zdotdir/.zprofile" "$home/.zprofile"; do
+    for path in "$(path_in "$home" .bash_profile)" "$(path_in "$home" .bash_login)" "$(path_in "$home" .profile)" \
+                "$(path_in "$zdotdir" .zprofile)" "$(path_in "$home" .zprofile)"; do
         for seen in ${listed_profiles[@]+"${listed_profiles[@]}"}; do
             if [[ $path == "$seen" || $path -ef $seen ]]; then continue 2; fi
         done
@@ -1260,7 +1268,12 @@ refresh_stale_login() {
     # warning names the path once. A different path (a link target) stays.
     reason=${reason#"$path: "}
     reason=${reason%": $path"}
-    message install.tty_login_refresh_skipped "path=$path" "reason=$reason" >&2
+    # The dry run says what the install would do, not what it did.
+    if $dry_run; then
+        message install.dry_tty_login_refresh_skipped "path=$path" "reason=$reason" >&2
+    else
+        message install.tty_login_refresh_skipped "path=$path" "reason=$reason" >&2
+    fi
     return 1
 }
 

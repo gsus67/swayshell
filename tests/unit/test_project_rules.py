@@ -967,7 +967,8 @@ APPROVED_PROGRAM_PATHS = frozenset(
         thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database wg wrestool xdg-mime xdg-open
         xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]  # noqa: SIM905
     + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool", "ss", "sshd", "ufw")]
-    + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "systemctl", "ufw")]
+    # sh: the login block of scripts/sway-autostart.py needs the system's own shell.
+    + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "sh", "systemctl", "ufw")]
     + [f"/sbin/{name}" for name in ("firewall-cmd", "ufw")]
     + ["/usr/local/bin/umu-run"])
 APPROVED_PATH_TEMPLATES = {(MAINTENANCE, "/usr/bin/{}")}  # the web apps of Fedora packages in COMPONENTS
