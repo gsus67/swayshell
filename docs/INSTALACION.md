@@ -579,9 +579,10 @@ patrón, ya resuelto (variables, `~` y ruta relativa al archivo que lo contiene)
 `*` no cruza `/` ni casa con un punto inicial. Las rutas se comparan como rutas reales, como hace Sway
 (`..` y enlaces simbólicos cuentan; un mismo archivo no se carga dos veces). Un `include /etc/sway/config`
 solo cuenta si ese archivo tiene un `include` así (se sigue la inclusión). El de Fedora es un
-`$(/usr/libexec/sway/layered-include …)`: no se ejecuta, se sigue solo leyendo. Sus argumentos entre
-comillas son los patrones (con `${VAR:-defecto}` resuelto) y se leen los archivos que casan (hasta 64
-por patrón), de modo que un `exec` del objetivo, o el script de sesión, en `~/.config/sway/config.d` o en
+`$(/usr/libexec/sway/layered-include …)`: no se ejecuta, se sigue solo leyendo. Sus argumentos (con o sin
+comillas) son los patrones (con `${VAR:-defecto}` resuelto) y se leen los primeros 64 archivos que casan
+con cada uno, por orden de carga (un include con más de 64 patrones, o un patrón con más de 1024
+archivos, no se sigue), de modo que un `exec` del objetivo, o el script de sesión, en `~/.config/sway/config.d` o en
 `/etc/sway/config.d` cuenta. De los archivos con el mismo nombre se carga el del último patrón, por
 orden de nombre: un `10-systemd-session.conf` vacío en `~/.config/sway/config.d` sustituye al del
 sistema y ese no se carga, mientras que una copia tuya con el script cuenta. Solo se acepta

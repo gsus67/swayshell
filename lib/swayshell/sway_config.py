@@ -31,6 +31,8 @@ IDLE = re.compile(
 
 MAX_CONFIG_BYTES = 128 * 1024
 MAX_CONFIG_FILES = 64
+# Matches of a pattern read to sort them: a bound on the walk of the disk, never a list that is followed.
+MAX_GLOB_MATCHES = 1024
 # The one dynamic include followed, reading only (it is never run): the system config of Fedora loads its
 # drop-ins with `$(/usr/libexec/sway/layered-include PATTERN...)`, and its arguments are the patterns it
 # declares. Any other command, or an argument with shell syntax (`;|&<>`, a backquote, parentheses),
@@ -95,8 +97,10 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     followed (a dynamic include, a file that cannot be read or does not fit) is left out
     and the rest is still expanded; without it, any of those raises. The expansion replaces each
     include line with the files it loads now, computed here as Sway does (glob, sorted, the real path
-    of a file read once, at most MAX_CONFIG_FILES matches for each pattern), or with nothing when none
-    exists. A dynamic include loads nothing, except Fedora's
+    of a file read once), or with nothing when none exists. Of the matches of a pattern, sorted, `partial`
+    follows the first MAX_CONFIG_FILES and without it more than that raises. An include with more than
+    MAX_CONFIG_FILES patterns, or a pattern with more than MAX_GLOB_MATCHES matches, is not followed at
+    all (never a subset), though `visit` still sees it. A dynamic include loads nothing, except Fedora's
     `$(/usr/libexec/sway/layered-include PATTERN...)`: it is not run, its arguments are the patterns, a
     file of a later pattern replaces the file of the same name of an earlier one and the files load
     sorted by name. Includes of the system (`/etc/sway/config.d/*`) are followed like any other: an
@@ -104,7 +108,8 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     them as if it were in the file.
 
     `visit`, when given, is called with a function `loads(path)` for every include found (also inside the
-    included files): whether that include loads `path`. A file that exists counts when it is one of the
+    included files, and also when its files cannot be listed: then with its patterns and no files):
+    whether that include loads `path`. A file that exists counts when it is one of the
     files loaded (links and `..` resolved; in a layered include, when no other file of its name wins),
     and one that does not exist when a pattern names it (the configuration declares what it loads).
     """
@@ -146,10 +151,10 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
             raise ValueError("too many includes")
         found = {}
         for pattern in patterns:
-            matches = list(islice(glob.iglob(pattern), MAX_CONFIG_FILES + 1))
-            if len(matches) > MAX_CONFIG_FILES and not partial:
+            matches = sorted(map(Path, islice(glob.iglob(pattern), MAX_GLOB_MATCHES + 1)))
+            if len(matches) > MAX_GLOB_MATCHES or (len(matches) > MAX_CONFIG_FILES and not partial):
                 raise ValueError("too many includes")
-            for match in sorted(map(Path, matches)):
+            for match in matches[:MAX_CONFIG_FILES]:
                 # Layered: one file for each name, the one of the last pattern.
                 found[match.name if layered else match] = match
         return [found[name] for name in sorted(found)] if layered else list(found.values())
@@ -193,7 +198,12 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
             expression = directive.split(None, 1)[1]
             try:
                 patterns, layered, dynamic = declared(expression, directory)
-                paths = listed(patterns, layered)
+                try:
+                    paths = listed(patterns, layered)
+                except failures:
+                    if not partial:
+                        raise
+                    paths = []
                 if visit is not None:
                     visit(file_loader(patterns, layered, paths))
                 if dynamic:

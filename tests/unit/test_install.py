@@ -29,7 +29,7 @@ from tests.unit.test_install_ownership import OLD_BAR_UNITS
 
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
-from swayshell.sway_config import MAX_CONFIG_FILES
+from swayshell.sway_config import MAX_CONFIG_FILES, MAX_GLOB_MATCHES
 
 
 def mark_function_source():
@@ -3024,27 +3024,66 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(expanded.count("# marker"), 1)
 
     def test_include_patterns_are_matched_with_a_bounded_glob(self):
-        # The expansion reads at most MAX_CONFIG_FILES matches of a pattern, and the same bound holds for
-        # a layered include: it never walks the disk without limit.
+        # Whatever the include (a wildcard directory, a layered one with later patterns), no glob is read
+        # past MAX_GLOB_MATCHES + 1 matches: the disk is never walked without limit.
         autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
-        limit = MAX_CONFIG_FILES
-        layered ="include '$(/usr/libexec/sway/layered-include \"/nowhere/*\")'\n"
-        for form, line in (("plain", "include /nowhere/*\n"), ("layered", layered)):
-            for partial in (True, False):
-                produced = []
+        limit = MAX_GLOB_MATCHES
+        layered = "include '$(/usr/libexec/sway/layered-include \"/nowhere/*/a/*.conf\" \"/nowhere/*/b/*.conf\")'\n"
+        for form, line in (("plain", "include /nowhere/*/a/*.conf /nowhere/*/b/*.conf\n"), ("layered", layered)):
+            produced = []
 
-                def iglob(pattern, *args, produced=produced, **kwargs):
-                    for index in range(10 * limit):
-                        produced.append(index)
-                        yield f"{pattern}-{index}"
+            def iglob(pattern, *args, produced=produced, **kwargs):
+                for index in range(10 * limit):
+                    produced.append(index + 1)
+                    yield f"{pattern}-{index}"
 
-                with self.subTest(form, partial=partial), patch("glob.iglob", iglob):
-                    if partial:
-                        autostart["expand_config"](line, self.sway_config, None, partial=True)
-                    else:
-                        with self.assertRaises(ValueError):
-                            autostart["expand_config"](line, self.sway_config, None)
-                    self.assertLessEqual(len(produced), limit + 1)
+            with self.subTest(form), patch("glob.iglob", iglob):
+                named, _ = autostart["session_wiring"](
+                    line.encode(), self.sway_config, ("/elsewhere/10-session.conf",), system_config=False)
+                self.assertFalse(named)
+                self.assertTrue(produced)
+                self.assertLessEqual(max(produced), limit + 1)
+
+    def test_an_include_follows_the_first_files_in_load_order(self):
+        # A pattern with more than MAX_CONFIG_FILES files follows the first ones of the sorted list, not
+        # the first the directory returns: f001 is seen, f065 and the rest are not.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        start = self.OWN_START.decode()
+        base = self.home / "many-files"
+        shutil.rmtree(base, ignore_errors=True)
+        base.mkdir()
+        for number in range(100, 0, -1):
+            text = start if number in (1, 65, 100) else "# empty\n"
+            (base / f"f{number:03}.conf").write_text(text, encoding="utf-8")
+        for form, line in (("plain", f"include {base}/*.conf\n"),
+                           ("layered", f"include '$(/usr/libexec/sway/layered-include \"{base}/*.conf\")'\n")):
+            with self.subTest(form):
+                _, started = autostart["session_wiring"](line.encode(), self.sway_config, (), system_config=False)
+                self.assertTrue(started)
+                (base / "f001.conf").write_text("# empty\n", encoding="utf-8")
+                try:
+                    _, started = autostart["session_wiring"](line.encode(), self.sway_config, (), system_config=False)
+                finally:
+                    (base / "f001.conf").write_text(start, encoding="utf-8")
+                self.assertFalse(started)
+                # Without `partial` more than the limit is an error, not a subset.
+                with self.assertRaises(ValueError):
+                    autostart["expand_config"](line, self.sway_config, None)
+
+    def test_an_include_with_too_many_patterns_is_still_visited(self):
+        # More than MAX_CONFIG_FILES patterns cannot be listed, but the include still declares them: the
+        # one that names the session file counts as connected, in a plain and in a layered include.
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        target = self.home / "patterns/10-session.conf"
+        names = [f'"{self.home}/patterns/{number}.conf"' for number in range(MAX_CONFIG_FILES)]
+        patterns = " ".join(names)
+        for form, line in (("plain", f"include {patterns} {target}\n"),
+                           ("layered", f"include '$(/usr/libexec/sway/layered-include {patterns} \"{target}\")'\n")):
+            with self.subTest(form):
+                named, started = autostart["session_wiring"](
+                    line.encode(), self.sway_config, (str(target),), system_config=False)
+                self.assertTrue(named)
+                self.assertFalse(started)
 
     def test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing(self):
         # The package sway-systemd can be installed or removed after the block was written: that is
