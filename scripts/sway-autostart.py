@@ -3,6 +3,7 @@
 import argparse
 import errno
 import fnmatch
+import glob
 import os
 import re
 import shlex
@@ -141,7 +142,10 @@ def autostart_line(start):
 #   or the session script of sway-systemd (/usr/libexec/sway-systemd/session.sh) reached through an
 #   include of /etc/sway/config.d/*, which the expansion of the includes follows;
 # - SESSION_TARGET_FILE, loaded by an include of the user or by the one of the block, only if that file
-#   exists now, when the block is written (it is the file of the package sway-systemd).
+#   exists now, when the block is written (it is the file of the package sway-systemd). An include loads
+#   it when its pattern, resolved, matches the path (`*` does not cross `/`); an include of
+#   /etc/sway/config does when that file has such an include (Fedora's `layered-include` declares one),
+#   unless a file of the same name, matching a later pattern of that layered-include, replaces it.
 # In any other case (the file is missing, or only 50-systemd-user.conf, which imports the environment, loads)
 # nothing starts the target and `restart` is written, or the bar would not start.
 # Installing or removing sway-systemd afterwards changes none of that: run the installer again. If the
@@ -285,29 +289,50 @@ def session_wiring(content, source, files=SYSTEMD_SESSION_FILES, *, system_confi
 
     With `system_config`, an include of /etc/sway/config counts as naming them (it normally includes the
     drop-ins). Without it only the includes that name them count, those inside /etc/sway/config too.
+    An include names a file when its pattern, resolved (variables, `~`, relative to the file that has the
+    include), matches the path as a glob does: `*` does not cross `/` and does not match a leading dot.
+    In a layered-include a file does not count when a file of the same name that exists now matches a
+    later pattern: that one is loaded instead.
     """
-    def names_wiring(line):
-        words = list(config_words(line))
-        if not words or words[0].lower() != b"include":
-            return False
+    def names_wiring(patterns, layered):
         return any(
             (system_config and pattern == os.fsdecode(SYSTEM_CONFIG))
-            or any(fnmatch.fnmatchcase(name, pattern) for name in files)
-            for pattern in (os.fsdecode(word.strip(b"\"'")) for word in words[1:])
+            or any(glob_matches(pattern, name) and not (layered and replaced(name, patterns[index + 1:]))
+                   for name in files)
+            for index, pattern in enumerate(patterns)
         )
 
-    named = any(names_wiring(line) for _, _, line in logical_lines(content.splitlines(keepends=True)))
     found = []
     try:
-        # Includes of the user's own files, which may themselves include the system ones or reach
-        # the session wiring by other means. The expansion drops include lines, so they are seen as visited.
+        # Includes of the file and of the files it includes, which may themselves include the system ones
+        # or reach the session wiring by other means. The expansion drops include lines, so they are seen
+        # as visited.
         expanded = expand_config(
-            content.decode(), source, None, partial=True,
-            visit=lambda directive: found.append(names_wiring(os.fsencode(directive))),
+            content.decode(errors="replace"), source, None, partial=True,
+            visit=lambda patterns, layered: found.append(names_wiring(patterns, layered)),
         )["config"]
     except (OSError, ValueError, RuntimeError):
-        return named or any(found), False
-    return named or any(found), SESSION_TARGET_EXEC.search(expanded) is not None
+        return any(found), False
+    return any(found), SESSION_TARGET_EXEC.search(expanded) is not None
+
+
+def glob_matches(pattern, path):
+    """Whether the glob `pattern` matches `path`, component by component, as the include does."""
+    parts, names = pattern.split("/"), path.split("/")
+    return len(parts) == len(names) and all(
+        fnmatch.fnmatchcase(name, part) and (part.startswith(".") or not name.startswith("."))
+        for part, name in zip(parts, names, strict=True)
+    )
+
+
+def replaced(path, patterns):
+    """Whether another file with the name of `path` matches one of the `patterns` (a glob, nothing runs)."""
+    name = os.path.basename(path)
+    return any(
+        found != path and glob_matches(pattern, found)
+        for pattern in patterns
+        for found in glob.iglob(os.path.join(os.path.dirname(pattern), glob.escape(name)))
+    )
 
 
 def loads_systemd_session(content, source):
@@ -323,9 +348,12 @@ def session_target_start(content, source, session_file=SESSION_TARGET_FILE):
     (of the user, or the one the block adds) loads it and it exists now. The choice is made here, when
     the block is written; the line written probes nothing when it runs.
     """
-    # An include of /etc/sway/config loads the file only if that one has an include whose pattern
-    # matches it (by name, config.d/*, ...): the expansion follows it and finds that include, so
-    # including /etc/sway/config alone is no wiring here.
+    # An include of /etc/sway/config loads the file only if that one has an include whose resolved
+    # pattern matches it: the expansion follows the include and sees that one, so including
+    # /etc/sway/config alone is no wiring here. The one of Fedora is a `$(layered-include PATTERN...)`:
+    # it is not run, its patterns (like /etc/sway/config.d/*.conf) are the ones declared. A file of the
+    # user with the same name (an empty 10-systemd-session.conf) replaces the system one, which then
+    # loads nothing.
     named, executed = session_wiring(content, source, (SESSION_TARGET_FILE,), system_config=False)
     if executed:
         return AUTOSTART_EXEC

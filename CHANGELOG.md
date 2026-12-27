@@ -35,7 +35,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tu archivo o en uno que incluyes, o el script de sesión de `sway-systemd`, que llega por un `include`
   de `/etc/sway/config.d/*`), o si la configuración carga `10-systemd-session.conf` (con tu `include` o
   con el del bloque) y ese archivo existe al instalar (paquete `sway-systemd`); si no, `restart` (en
-  Arch, `50-systemd-user.conf` solo importa el entorno), o la barra no arrancaría nunca.
+  Arch, `50-systemd-user.conf` solo importa el entorno), o la barra no arrancaría nunca. Un `include`
+  carga ese archivo si su patrón, ya resuelto (variables, `~` y ruta relativa al archivo que lo
+  contiene), lo casa como un glob: `*` no cruza `/` ni casa con un punto inicial (`include /etc/sway/*`
+  no lo carga). Un `include /etc/sway/config` cuenta si ese archivo tiene un `include` así: el de
+  Fedora, `$(/usr/libexec/sway/layered-include …)`, no se ejecuta y sus patrones entre comillas cuentan
+  como declarados (con `${VAR:-defecto}` resuelto), salvo el archivo que otro del mismo nombre, de un
+  patrón posterior, sustituye (un `10-systemd-session.conf` vacío en `~/.config/sway/config.d` lo
+  enmascara): ese no se carga y, si nada más arranca el objetivo, se escribe `restart`.
   **Después de instalar o quitar `sway-systemd` hay que volver a ejecutar `scripts/install.sh`**: si
   se quita sin hacerlo, la línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no
   arranca. `try-restart`, `try-reload-or-restart` o un `start` de `sway-session.target-foo` no arrancan
@@ -49,8 +56,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `test_bar_start_follows_how_the_session_target_is_started` (con un directorio de sistema falso, con y
   sin `sway-systemd`),
   `test_include_of_the_system_config_loads_the_session_file_only_through_its_config_d_include` (un
-  `/etc/sway/config` falso: usa `try-restart` si incluye `config.d/*` o `10-systemd-session.conf`, y
-  `restart` si no incluye nada de `config.d` o solo `50-systemd-user.conf`),
+  `/etc/sway/config` falso, con el archivo de sesión con y sin el script: usa `try-restart` si incluye
+  `config.d/*`, `10-systemd-session.conf` o el `layered-include` de Fedora, y `restart` si no incluye
+  nada de `config.d`, solo `50-systemd-user.conf` o solo `/etc/sway/*`),
+  `test_include_patterns_are_resolved_and_matched_as_a_glob` (variables, rutas relativas, `*` por
+  componente, punto inicial y `layered-include`) y
+  `test_layered_include_in_the_user_config_loads_the_session_file_once` (el bloque no repite el
+  `include` y la línea sigue siendo `try-restart` si el archivo existe),
+  `test_default_of_a_variable_in_an_include_pattern_is_resolved` (`${VAR:-defecto}`) y
+  `test_file_of_a_layered_include_replaced_by_one_of_the_same_name_is_not_loaded` (el archivo
+  enmascarado no cuenta: `restart`),
   `test_bar_start_is_chosen_when_installing_and_the_line_probes_nothing` (la línea escrita no sondea
   nada),
   `test_existing_installation_migrates_the_bar_start_and_uninstall_knows_every_variant`,

@@ -30,6 +30,9 @@ IDLE = re.compile(
 
 MAX_CONFIG_BYTES = 128 * 1024
 MAX_CONFIG_FILES = 64
+# The one dynamic include read (never run) when reporting patterns: the system config of Fedora loads
+# its drop-ins with it, and its quoted arguments are the patterns it declares.
+LAYERED_INCLUDE = re.compile(r"\$\(\s*(?:\S*/)?layered-include\s+(.*?)\s*\)")
 
 
 def config_lines(text):
@@ -50,8 +53,12 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     `limit` bounds the bytes of all the files together. With `partial`, what cannot be
     followed (a dynamic include, a file that cannot be read or does not fit) is left out
     and the rest is still expanded; without it, any of those raises. `visit`, when given, is
-    called with every include directive found (also inside the included files): the expansion
-    replaces those lines with what they load, or with nothing when the file is missing. Includes of the
+    called with the resolved patterns of every include found (also inside the included files) and
+    whether they are layered: the expansion replaces those lines with what they load, or with nothing
+    when the file is missing. A dynamic include reports no patterns, except
+    `$(layered-include PATTERN...)`, which reports the ones it declares, in order, as layered (a file
+    of the same name in a later pattern replaces the earlier one); no command runs and neither is
+    followed. Includes of the
     system (`/etc/sway/config.d/*`) are followed like any other: an `exec` in the drop-ins that exist
     on this host (the session script of sway-systemd) is seen through them as if it were in the file.
     """
@@ -63,16 +70,40 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
     variables = dict(os.environ)
     failures = (OSError, ValueError, RuntimeError)
 
+    def resolved(token):
+        """`token` with `$NAME`, `${NAME}` and `${NAME:-default}` (unset or empty: the default) replaced.
+
+        The default may have variables, one level of braces deep (`${XDG_CONFIG_HOME:-${HOME}/.config}`).
+        """
+        def value(match):
+            current = variables.get(match[1] or match[3])
+            if match[2] is not None and not current:
+                return resolved(match[2])
+            return match[0] if current is None else current
+
+        return re.sub(r"\${([A-Za-z_]\w*)(?::-((?:[^{}]|\${[^{}]*})*))?}|\$([A-Za-z_]\w*)", value, token)
+
+    def declared(expression, directory):
+        """(patterns, layered): what an include declares, resolved (variables, `~`, directory of its file).
+
+        `layered` is for `$(layered-include PATTERN...)`, where a file of a later pattern replaces the
+        file of the same name of an earlier one.
+        """
+        tokens = shlex.split(expression, comments=True)
+        layered = len(tokens) == 1 and LAYERED_INCLUDE.fullmatch(tokens[0])
+        if layered:
+            tokens = shlex.split(layered[1])
+        elif "$(" in expression or "`" in expression:
+            return [], False
+        return [str(directory / os.path.expanduser(resolved(token))) for token in tokens], bool(layered)
+
     def named(expression, directory):
         """The paths an include names, in order."""
         # Shell commands in include expressions are never evaluated.
         if "$(" in expression or "`" in expression:
             raise ValueError("dynamic include")
-        for token in shlex.split(expression, comments=True):
-            token = re.sub(r"\${([A-Za-z_]\w*)}|\$([A-Za-z_]\w*)",
-                           lambda match: variables.get(match[1] or match[2], match[0]), token)
-            pattern = directory / os.path.expanduser(token)
-            matches = list(islice(glob.iglob(str(pattern)), MAX_CONFIG_FILES + 1))
+        for pattern in declared(expression, directory)[0]:
+            matches = list(islice(glob.iglob(pattern), MAX_CONFIG_FILES + 1))
             if len(matches) > MAX_CONFIG_FILES and not partial:
                 raise ValueError("too many includes")
             yield from sorted(map(Path, matches))
@@ -110,13 +141,14 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
             setting = re.fullmatch(r"set\s+\$([\w-]+)\s+(.+)", directive)
             if setting:
                 variables[setting[1]] = setting[2].strip("\"'")
-            if not re.match(r"^include\s+", directive):
+            if not re.match(r"^include\s+", directive, re.IGNORECASE):
                 yield line
                 continue
-            if visit is not None:
-                visit(directive)
+            expression = directive.split(None, 1)[1]
             try:
-                for candidate in named(directive.split(None, 1)[1], directory):
+                if visit is not None:
+                    visit(*declared(expression, directory))
+                for candidate in named(expression, directory):
                     try:
                         found = load(candidate)
                     except failures:

@@ -45,9 +45,13 @@ failed» (#522). La línea no comprueba nada al ejecutarse (sin sondeos): hay do
 `exec` arranca el objetivo (`start`, `restart` o `reload-or-restart`), ya sea tuyo (en tu archivo o en
 uno que incluyes) o el script de sesión de `sway-systemd` que llega a través de un `include` de
 `/etc/sway/config.d/*`, o si la configuración carga `10-systemd-session.conf` y ese archivo existe al
-instalar (`sway-systemd` está instalado). Un `include /etc/sway/config` solo cuenta si ese archivo
-incluye a su vez `10-systemd-session.conf` (por ejemplo, con `include /etc/sway/config.d/*`). En
-cualquier otro caso se escribe `restart` (en Arch, `50-systemd-user.conf` solo importa el entorno): nada
+instalar (`sway-systemd` está instalado). Un `include` carga ese archivo si su patrón, ya resuelto
+(variables, `~` y ruta relativa al archivo que lo contiene), lo casa como un glob: `*` no cruza `/` ni
+casa con un punto inicial. Un `include /etc/sway/config` solo cuenta si ese archivo tiene un `include`
+así. El de Fedora es un `$(/usr/libexec/sway/layered-include …)`: no se ejecuta y sus patrones entre
+comillas cuentan como declarados (con `${VAR:-defecto}` resuelto), salvo el archivo que otro del mismo
+nombre, de un patrón posterior, sustituye (p. ej. un `10-systemd-session.conf` vacío en
+`~/.config/sway/config.d`): ese no se carga. En cualquier otro caso se escribe `restart` (en Arch, `50-systemd-user.conf` solo importa el entorno): nada
 arranca el objetivo y la barra no arrancaría nunca con `try-restart`. **Tras instalar o quitar
 `sway-systemd` hay que volver a ejecutar `scripts/install.sh`.** Si se quita el paquete sin hacerlo, la
 línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no arranca; si se instala sin
