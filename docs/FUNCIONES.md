@@ -89,6 +89,8 @@ bin/swayshellctl apply --if-missing
 quickshell -p "$PWD/shell/shell.qml"
 ```
 
+Quickshell no recarga los archivos QML al cambiarlos: tras editarlos, cierra `quickshell` y vuelve a ejecutarlo.
+
 Pulsa el reloj para abrir el calendario y Esc o fuera del panel para cerrarlo.
 También puedes abrirlo desde la misma sesión con
 `quickshell ipc -p "$PWD/shell/shell.qml" call swayshell open clock`.

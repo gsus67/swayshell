@@ -49,6 +49,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   herramienta manual de desarrollo. Pruebas, por ejecución con un `curl` falso:
   `test_menu_and_maintenance_never_request_icons_over_the_network` y
   `test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl`.
+- **Quickshell ya no recarga los archivos por su cuenta ni muestra «Config reloaded» al actualizar
+  (#521).** Al cambiar los archivos con swayshell en marcha, Quickshell recargaba la barra en caliente
+  y enseñaba su aviso emergente en inglés, además de poder cargar un árbol a medio actualizar. La
+  actualización ya termina en `swayshellctl restart`, así que esa recarga sobraba. Las tres raíces
+  `ShellRoot` (`shell/shell.qml`, `shell/polkit.qml` y `shell/installer/installer.qml`) declaran ahora
+  la opción nativa `settings.watchFiles: false`; no hay ningún sistema propio. Nada del proyecto
+  dependía de esa recarga: la barra sigue releyendo con sus `FileView` (`watchChanges` no cambia)
+  `resolved.json` y las copias para deshacer `$XDG_STATE_HOME/swayshell/eleven-layout.json` y
+  `crystal-layout.json`; con `swayshell` como origen del tema, además
+  `~/.config/swayshell/palette.json` y `theme.json`; y el tema propio elegido en
+  `~/.config/swayshell/themes/` solo como respaldo, cuando `resolved.json` no trae tema. Un cambio en
+  `config.json` llega al regenerar `resolved.json` con `swayshellctl apply`. Quien
+  edite el QML a mano tiene que ejecutar `swayshellctl restart` para ver el cambio. Prueba:
+  `tests/unit/test_shell_watch_files.py` falla si una `ShellRoot` del directorio `shell/` queda sin la
+  opción o si aparece una raíz nueva sin revisar.
 
 ## v0.1.122
 

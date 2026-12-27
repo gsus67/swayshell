@@ -6,6 +6,10 @@ import qs.core
 ShellRoot {
     id: root
 
+    // The files only change through an update, which ends in `swayshellctl restart`: no hot reload of the
+    // QML (and no Quickshell "Config reloaded" popup) over a half-updated tree.
+    settings.watchFiles: false
+
     // Private channel with the main shell: a Unix socket in the user's runtime directory, created with the
     // unit's UMask=0077 (mode 0700, owner only). No network and no processes: the shell keeps one connection open.
     readonly property string runtimeDirectory: Quickshell.env("XDG_RUNTIME_DIR") || ""
