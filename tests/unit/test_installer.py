@@ -144,6 +144,108 @@ class InstallerProtocolTests(unittest.TestCase):
             finished.wait(timeout=30)
         self.assertEqual(self.helper("wait", str(self.directory), str(finished.pid)).returncode, 3)
 
+    def test_wait_command_without_a_usable_catalog_ends_with_a_clear_error(self):
+        # With an answer waiting, the missing catalog used to reach resolve_answers as a KeyError.
+        HELPER["atomic_json"](self.directory / "answers.json", {"action": "install"})
+        timeout = {"SWAYSHELL_INSTALLER_TIMEOUT": "0"}
+        incomplete = {key: value for key, value in CATALOG.items() if key != "themes"}
+        for content in (None, "not json", [], {}, incomplete):
+            catalog = self.directory / "catalog.json"
+            catalog.unlink(missing_ok=True)
+            if isinstance(content, str):
+                catalog.write_text(content, encoding="utf-8")
+            elif content is not None:
+                HELPER["atomic_json"](catalog, content)
+            with self.subTest(content=content):
+                result = self.helper("wait", str(self.directory), str(os.getpid()), **timeout)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn(str(catalog), result.stderr)
+                self.assertEqual(result.stdout, "")
+        self.assertIsNone(HELPER["read_catalog"](self.directory))
+        HELPER["atomic_json"](self.directory / "catalog.json", CATALOG)
+        self.assertEqual(HELPER["read_catalog"](self.directory), CATALOG)
+
+    def test_a_catalog_with_the_wrong_types_is_not_usable(self):
+        # None of these is a catalog the installer writes. With the answers used here (only
+        # "install") the former code failed with a TypeError or a KeyError in resolve_answers for
+        # the themes, modules and optional cases and for a module id that is a list; the others
+        # (lang="fr", lang as a list, theme=5, enabled=1, a theme id 5, ttyLogin="yes") did not
+        # fail but kept a value the window cannot use, and a line break in lang (always printed) or
+        # in an id an answer selects put extra lines in the output.
+        def changed(**fields):
+            return {**CATALOG, **fields}
+
+        cases = {
+            "themes is a number": changed(themes=5),
+            "themes is text": changed(themes="eleven"),
+            "a theme is text": changed(themes=["eleven"]),
+            "a theme without id": changed(themes=[{}]),
+            "a theme id that is not text": changed(themes=[{"id": 5}]),
+            "a theme id with a line break": changed(themes=[{"id": "a\nb"}]),
+            "modules is null": changed(modules=None),
+            "a module without enabled": changed(modules=[{"id": "m"}]),
+            "a module enabled that is not a boolean": changed(modules=[{"id": "m", "enabled": 1}]),
+            "a module id that is not text": changed(modules=[{"id": ["m"], "enabled": True}]),
+            "optional is an object": changed(optional={"id": "btop"}),
+            "an optional without id": changed(optional=[{"name": "x"}]),
+            "an optional id with a line break": changed(optional=[{"id": "x\ny=z"}]),
+            "lang is not supported": changed(lang="fr"),
+            "lang that is not text": changed(lang=["es"]),
+            "lang with a line break": changed(lang="es\ninstall=1"),
+            "theme that is not text": changed(theme=5),
+            "ttyLogin that is not a boolean": changed(ttyLogin="yes"),
+        }
+        catalog = self.directory / "catalog.json"
+        HELPER["atomic_json"](self.directory / "answers.json", {"action": "install"})
+        for name, content in cases.items():
+            HELPER["atomic_json"](catalog, content)
+            with self.subTest(name):
+                self.assertIsNone(HELPER["read_catalog"](self.directory))
+                result = self.helper("wait", str(self.directory), str(os.getpid()),
+                                     SWAYSHELL_INSTALLER_TIMEOUT="0")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.stdout, "")
+        # What is valid stays valid: no module, no package, an empty theme and the other language.
+        for content in (CATALOG, changed(lang="en", theme="", themes=[], modules=[], optional=[], ttyLogin=False)):
+            HELPER["atomic_json"](catalog, content)
+            self.assertEqual(HELPER["read_catalog"](self.directory), content)
+
+    def test_the_catalog_the_installer_writes_passes_the_validation(self):
+        config = self.directory / "config"
+        result = self.helper("catalog", str(self.directory), "--optional", "gvfs thunar|Thunar + GVfs|install.optional_thunar",
+                             "--required", "bwrap|bubblewrap", XDG_CONFIG_HOME=str(config))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        written = json.loads((self.directory / "catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(HELPER["read_catalog"](self.directory), written)
+        self.assertTrue(written["themes"] and written["modules"] and written["optional"])
+        # Also without a configuration and with the console login on.
+        result = self.helper("catalog", str(self.directory), "--tty-login", XDG_CONFIG_HOME=str(config))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(HELPER["read_catalog"](self.directory)["ttyLogin"], True)
+
+    def test_a_catalog_written_from_a_theme_name_with_a_line_break_is_usable(self):
+        # validate_config accepts any text as the theme name; the catalog keeps it in "theme", which
+        # is only compared with the answer and never printed, so `wait` must still work.
+        config = self.directory / "config"
+        (config / "swayshell").mkdir(parents=True)
+        (config / "swayshell/config.json").write_text(json.dumps({"theme": {"name": "a\nb"}}), encoding="utf-8")
+        environment = {"XDG_CONFIG_HOME": str(config)}
+        result = self.helper("catalog", str(self.directory), **environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        written = json.loads((self.directory / "catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(written["theme"], "a\nb")
+        self.assertEqual(HELPER["read_catalog"](self.directory), written)
+        HELPER["atomic_json"](self.directory / "answers.json", {"action": "install", "theme": "a\nb"})
+        result = self.helper("wait", str(self.directory), str(os.getpid()), SWAYSHELL_INSTALLER_TIMEOUT="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("action=install\n", result.stdout)
+        # The line break of the name is not in the output: one `key=value` per line, theme unchanged.
+        self.assertTrue(all(re.fullmatch(r"[a-z]+=[^\n]*", line) for line in result.stdout.splitlines()), result.stdout)
+        self.assertIn("theme=\n", result.stdout)
+
     def test_relay_keeps_a_private_log_and_refuses_links(self):
         source, sink = os.pipe()
         copy, output = os.pipe()

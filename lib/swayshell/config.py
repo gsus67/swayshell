@@ -593,9 +593,33 @@ def invalid_appearance(key, value, named_accents=None):
     return None
 
 
+def _object_section(parent, key, label):
+    """The object under key, created when absent; a present value that is not an object, null
+    included, is rejected as validate_config does."""
+    section = parent.setdefault(key, {})
+    if not isinstance(section, dict):
+        raise ConfigError(t("config.expected_object", label=label))
+    return section
+
+
+def _theme_section(raw):
+    """The `theme` of raw as an object to extend; absent gives an empty one.
+
+    A text is the legacy form validate_config still accepts (`"theme": "eleven"`, the theme's
+    name): it is migrated to an object that keeps it as the name. Any other value (a number, a
+    list, a boolean or null) is rejected, as in the other sections.
+    """
+    existing = raw.get("theme", {})
+    if isinstance(existing, str):
+        return {"name": existing}
+    if not isinstance(existing, dict):
+        raise ConfigError(t("config.expected_object", label="theme"))
+    return existing
+
+
 def change_appearance(raw, fields, *, named_accents=None):
     changed = deepcopy(raw)
-    bar = changed.setdefault("bar", {})
+    bar = _object_section(changed, "bar", "bar")
     seen = set()
     for key, value in fields:
         if key not in APPEARANCE_KEYS:
@@ -611,26 +635,26 @@ def change_appearance(raw, fields, *, named_accents=None):
                 value = int(value)
             value = background_transparency(value, key)
         if key == "theme.source":
-            existing = changed.get("theme")
-            changed["theme"] = {**(existing if isinstance(existing, dict) else {}), "source": value}
+            changed["theme"] = {**_theme_section(changed), "source": value}
         elif key == "theme":
-            existing = changed.get("theme")
-            changed["theme"] = {**(existing if isinstance(existing, dict) else {}), "name": canonical_theme_name(value)}
+            changed["theme"] = {**_theme_section(changed), "name": canonical_theme_name(value)}
         elif key.startswith("panels.background."):
-            changed.setdefault("panels", {}).setdefault("background", {})[key.rsplit(".", 1)[1]] = value
+            panels = _object_section(changed, "panels", "panels")
+            _object_section(panels, "background", "panels.background")[key.rsplit(".", 1)[1]] = value
         elif key == "panels.startMenuPosition":
-            changed.setdefault("panels", {})["startMenuPosition"] = value
+            _object_section(changed, "panels", "panels")["startMenuPosition"] = value
         elif key == "panels.animation":
-            changed.setdefault("panels", {})["animation"] = value == "true"
+            _object_section(changed, "panels", "panels")["animation"] = value == "true"
         elif key.startswith("dock."):
             # Compare with the literal: bool("false") is True.
-            changed.setdefault("dock", {})[key.split(".")[1]] = value if key == "dock.position" else value == "true"
+            _object_section(changed, "dock", "dock")[key.split(".")[1]] = (
+                value if key == "dock.position" else value == "true")
         elif key == "font":
             changed[key] = value
         elif key == "textScale":
             changed[key] = int(value)
         elif key.startswith("background."):
-            bar["background"] = {**bar.get("background", {}), key.split(".")[1]: value}
+            bar["background"] = {**_object_section(bar, "background", "bar.background"), key.split(".")[1]: value}
         elif key == "groups":
             bar[key] = [
                 [item.strip() for item in group.split(",")] for group in value.split("|")

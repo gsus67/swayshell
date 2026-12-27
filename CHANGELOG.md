@@ -34,6 +34,42 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `{device}`: subsistema y `vendor:product` como texto plano acotado a 16, 4 y 4 caracteres). Prueba:
   `tests/unit/test_module_confirmation_bound.py`.
 
+- **`change_appearance` rechaza con `ConfigError` una sección de `config.json` que no es un objeto (#508).**
+  Es un endurecimiento de la función de biblioteca (`lib/swayshell/config.py`) con un arreglo visible
+  con `swayshellctl`. La CLI ya pasaba antes `validate_config`, que rechaza esos valores con
+  `ConfigError` antes de llegar a `change_appearance`; la excepción es `theme` como texto
+  (`"theme": "cielo"`, la forma antigua que `validate_config` aún acepta). Con ese `config.json`,
+  cambiar `theme.source` con `swayshellctl` sustituía el texto por `{"source": …}` y el tema `cielo`
+  se perdía (el resultado era el tema por defecto, retro-terminal); ahora se migra a un objeto que
+  conserva ese texto como `name`, así que `cielo` se mantiene. Quien llama a la función directamente
+  (otro código o las pruebas) con `bar`, `panels`, `panels.background`, `dock`, `bar.background` o
+  `theme` escritos a mano como un número, una lista, un booleano o `null` obtenía `TypeError` (o, en
+  `theme`, el valor se sustituía en silencio); ahora recibe «“bar” debe ser un objeto»
+  (`config.expected_object`). Pruebas:
+  `test_change_appearance_rejects_a_section_that_is_not_an_object`,
+  `test_change_appearance_rejects_a_theme_that_is_neither_an_object_nor_a_text` y
+  `test_change_appearance_migrates_the_legacy_text_theme_keeping_its_name`.
+
+- **`installer_ui.py wait` termina con un error claro si `catalog.json` falta o no es válido (#508).** Si el
+  catálogo del directorio temporal privado faltaba, no era un objeto, no tenía los campos que usan las
+  respuestas o estos tenían un tipo equivocado (`themes` un número, un módulo sin `enabled`, un `id` de
+  módulo que no se puede usar como clave, como una lista…), `resolve_answers` lanzaba `KeyError` o
+  `TypeError` al llegar la primera respuesta (`themes` que no es una lista, p. ej. un número, salvo que
+  la respuesta repitiera el tema actual). Ahora `wait` lo comprueba antes (`read_catalog`): `lang` ha de
+  ser un idioma soportado; `theme`, un texto (solo se compara, nunca se imprime); `themes`, `modules` y
+  `optional`, listas de objetos con `id` de texto (y `enabled` booleano en los módulos); `ttyLogin`, un
+  booleano. El `id` de cada elemento y `lang`, que acaban en la salida que lee `install.sh`, no pueden
+  llevar caracteres de control ASCII (`\x00`–`\x1f` y `\x7f`): un salto de línea en `lang` o en un `id`
+  añadiría líneas `clave=valor` a esa salida. El resto de textos (`name`, `reason`…) no se valida. Si no pasa,
+  imprime `install.ui_catalog_invalid` (es/en) en la salida de error y termina con código 1;
+  `install.sh` sigue en modo texto, como cuando se cierra la ventana. Pruebas:
+  `test_wait_command_without_a_usable_catalog_ends_with_a_clear_error`,
+  `test_a_catalog_with_the_wrong_types_is_not_usable`,
+  `test_the_catalog_the_installer_writes_passes_the_validation` (el catálogo que genera el subcomando
+  `catalog` pasa la validación) y
+  `test_a_catalog_written_from_a_theme_name_with_a_line_break_is_usable` (un `config.json` con un
+  nombre de tema con salto de línea, que `validate_config` acepta, no invalida el catálogo).
+
 - **Un `IconButton` con `enabled: false` se ve y se anuncia como no disponible (#502).** El botón
   solo se atenuaba y decía «no disponible» (`Accessible.description`) con `interactive: false`; con
   `enabled: false`, propio o heredado de un padre (por ejemplo los botones de la ventana de módulos
