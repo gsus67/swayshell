@@ -25,6 +25,9 @@ Rectangle {
     property bool groupChoice: false
     property bool urgent: false
     property bool interactive: true
+    // Whether the button can be used now: `interactive` and not disabled (`enabled: false`, its own or
+    // inherited), which dims and is announced the same way as `interactive: false`.
+    readonly property bool usable: interactive && enabled
     // For actions that move the keyboard elsewhere: a held key must not fire the next one.
     property bool ignoreAutoRepeat: false
     // A label or indicator that is never a control (it has no action at all).
@@ -91,7 +94,7 @@ Rectangle {
         : hovered || activeFocus ? (compact ? Theme.barHover : Theme.controlFill(button)) : Theme.clear
     border.width: !compact && activeFocus ? Theme.borderWidth : 0
     border.color: focusRing
-    // A control that is only unavailable for now (interactive false) keeps its place in the
+    // A control that is only unavailable for now (interactive false or disabled) keeps its place in the
     // tab order, its focus and its Button role, so the keyboard and a screen reader do not lose
     // it while it waits; the description says it is unavailable. staticDisplay marks the
     // labels that never were a control (they are not focusable and read as text).
@@ -100,14 +103,14 @@ Rectangle {
     // the option already selected in a group (groupChoice, checkable and checked) stays full: it
     // is not usable only because it is the current one. A checkbox or a switch has no such
     // exception. An instance that sets its own opacity replaces this one.
-    opacity: staticDisplay || interactive || (groupChoice && checkable && checked)
+    opacity: staticDisplay || usable || (groupChoice && checkable && checked)
         ? 1 : Theme.disabledControlOpacity
     Accessible.role: staticDisplay ? Accessible.StaticText : Accessible.Button
     Accessible.name: Theme.plainText(description || label, accessibleNameLimit)
     Accessible.checkable: checkable && !staticDisplay
     Accessible.checked: checkable && checked
-    Accessible.description: interactive || staticDisplay ? "" : I18n.t("ui.control_unavailable")
-    Accessible.onPressAction: if (interactive) clicked()
+    Accessible.description: usable || staticDisplay ? "" : I18n.t("ui.control_unavailable")
+    Accessible.onPressAction: if (usable) clicked()
 
     Rectangle {
         anchors.centerIn: parent
@@ -242,7 +245,7 @@ Rectangle {
     }
 
     function pressKey(event: var): void {
-        if (interactive && !(ignoreAutoRepeat && event.isAutoRepeat))
+        if (usable && !(ignoreAutoRepeat && event.isAutoRepeat))
             clicked();
     }
 

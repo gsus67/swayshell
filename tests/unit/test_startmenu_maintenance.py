@@ -776,7 +776,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsNotNone(press)
         script = r"""
 const Qt = {Key_Space: 0x20, Key_Return: 0x01000004, Key_Enter: 0x01000005, Key_A: 0x41};
-const handler = new Function('event', 'Qt', 'interactive', 'ignoreAutoRepeat', 'clicked',
+const handler = new Function('event', 'Qt', 'usable', 'ignoreAutoRepeat', 'clicked',
     'function pressKey(event) {\n' + process.argv[2] + '\n}\n' + process.argv[1]);
 const result = {};
 for (const name of Object.keys(Qt)) {
