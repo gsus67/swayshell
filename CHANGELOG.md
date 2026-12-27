@@ -23,9 +23,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Corsair Hub, Xbox Cloud Gaming y GeForce NOW) copian ahora su icono empaquetado de
   `shell/icons/web` al crear el lanzador y no hacen ninguna petición de red; el trato especial
   de la página de Corsair (`page_only`) ya solo lo necesita `scripts/bundle-icons.py` y pasa a
-  esa herramienta, que ahora tampoco acepta un `/favicon.ico` declarado por esa página. Se conservan la descarga del favicon que la persona pide al crear su propio
-  lanzador web con la URL que escribe (`launcher_icon`, desde `web_app_mutation`) y
-  `scripts/bundle-icons.py`, herramienta manual de desarrollo. Pruebas:
+  esa herramienta, que ahora tampoco acepta un `/favicon.ico` declarado por esa página. Se
+  conservan la descarga del favicon que la persona pide al crear su propio lanzador web con la
+  URL que escribe (`launcher_icon`, desde `web_app_mutation`) y `scripts/bundle-icons.py`,
+  herramienta manual de desarrollo. Pruebas, por ejecución con un `curl` falso:
   `test_menu_and_maintenance_never_request_icons_over_the_network` y
   `test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl`.
 

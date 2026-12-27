@@ -1,4 +1,3 @@
-import ast
 import base64
 import io
 import json
@@ -67,53 +66,6 @@ def rgba_png(*pixels, size=None):
     scanline = b"\0" + row * (width // len(pixels))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(scanline * height)) + chunk(b"IEND", b""))
-
-
-ICON_DOWNLOAD_NAMES = frozenset(("favicon", "download", "_discover_icons", "_get_image"))
-
-
-DYNAMIC_LOOKUPS = ("vars", "globals", "__dict__", "attrgetter", "methodcaller")
-
-
-def icon_download_users(source):
-    """The outermost function ("<module>" outside any) of every use of the favicon download in a source.
-
-    A use is any reference, not only a call: a name imported from webicons (also under another name), an
-    attribute of any module alias, a constant name given to getattr or a mapping, getattr with a computed
-    name, a star import, a dynamic import, and the dynamic lookups vars(), globals(), __dict__,
-    attrgetter and methodcaller. Code outside functions (module, class bodies, lambdas) counts as
-    "<module>". A static check cannot be exhaustive: the tests with a fake curl cover the behaviour.
-    """
-    tree = ast.parse(source)
-    names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "webicons":
-            names.update(alias.asname or alias.name for alias in node.names if alias.name in ICON_DOWNLOAD_NAMES)
-    users = set()
-
-    def used(node):
-        if isinstance(node, ast.Name):
-            return node.id in names or node.id in ("__import__", "importlib", *DYNAMIC_LOOKUPS)
-        if isinstance(node, ast.Attribute):
-            return node.attr in ICON_DOWNLOAD_NAMES or node.attr in DYNAMIC_LOOKUPS
-        if isinstance(node, ast.Constant):
-            return node.value in ICON_DOWNLOAD_NAMES
-        if isinstance(node, ast.alias):
-            return node.name == "*" or node.name == "importlib"
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
-            return len(node.args) != 2 or not isinstance(node.args[1], ast.Constant)
-        return False
-
-    def visit(node, owner):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and owner == "<module>":
-            owner = node.name
-        if used(node):
-            users.add(owner)
-        for child in ast.iter_child_nodes(node):
-            visit(child, owner)
-
-    visit(tree, "<module>")
-    return users
 
 
 class WebIconsTests(unittest.TestCase):
@@ -818,10 +770,28 @@ class WebIconsTests(unittest.TestCase):
         for key, record in icons.items():
             self.assertTrue(record["source"].startswith("file:///"), key)
 
-        # The only place of maintenance that downloads a favicon is the launcher a person creates with their
-        # own URL; the catalog entries never reach it (see the installation test below).
-        source = (MODULE / "maintenance.py").read_text(encoding="utf-8")
-        self.assertEqual(icon_download_users(source), {"launcher_icon"})
+        # The capabilities probe that the menu runs: no curl, even when every program it asks for fails.
+        asked = []
+
+        def failing_run(args, *_args, **_kwargs):
+            asked.append(list(args))
+            raise OSError("no program may run here")
+
+        with (
+            patch.dict(main.__globals__, {"CURL": str(self.fake_curl)}),
+            # The probe imports its sibling modules lazily, as the script does from its own directory.
+            patch.object(sys, "path", [str(MODULE), *sys.path]),
+            patch.dict(sys.modules),
+            patch("subprocess.run", side_effect=failing_run),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            self.assertEqual(main(["probe"]), 0)
+        self.assertIsInstance(json.loads(output.getvalue()), dict)
+        self.assertTrue(asked)
+        self.assertNotIn(str(self.fake_curl), [argv[0] for argv in asked])
+        self.assertEqual(self.curl_calls(), [])
+        # The launcher a person creates with their own URL is the only one that downloads a favicon: the
+        # catalog entries never reach it (see the installation test below).
         for relative in ("shell/modules/startmenu/Panel.qml", "shell/core/PackageWindow.qml"):
             source = (ROOT / relative).read_text(encoding="utf-8")
             for forbidden in ("web-icons", "webIconsRunner", "requestIconGroup", "fetchedIconGroups", "curl"):
@@ -837,40 +807,6 @@ class WebIconsTests(unittest.TestCase):
         for entry_id in ("tiny", "missing", "../mark", "", None):
             with self.subTest(entry_id=entry_id):
                 self.assertEqual(icon_file(entry_id, self.packaged_dir), ("", b""))
-
-    def test_icon_download_detector_sees_aliases_getattr_and_code_outside_functions(self):
-        for source, users in (
-            ("from webicons import favicon\ndef a():\n    favicon(1)\n", {"a"}),
-            ("import webicons as w\ndef a():\n    w.favicon(1)\n", {"a"}),
-            ("import webicons as w\ndef a():\n    return w.download\n", {"a"}),
-            ("from webicons import favicon as f\ndef a():\n    f(1)\n", {"a"}),
-            ("def a():\n    from webicons import _get_image as g\n    g(1)\n", {"a"}),
-            ("import webicons\ndef a():\n    getattr(webicons, 'favicon')(1)\n", {"a"}),
-            ("import webicons\ndef a(name):\n    getattr(webicons, name)(1)\n", {"a"}),
-            ("def a():\n    globals()['_discover_icons'](1)\n", {"a"}),
-            ("import webicons\nwebicons.favicon(1)\n", {"<module>"}),
-            ("from webicons import favicon\nclass C:\n    icon = favicon(1)\n", {"<module>"}),
-            ("from webicons import favicon\nrun = lambda: favicon(1)\n", {"<module>"}),
-            ("from webicons import favicon\nicon = favicon(1)\n", {"<module>"}),
-            ("from webicons import *\n", {"<module>"}),
-            ("import webicons\ndef a(n):\n    vars(webicons)[n](1)\n", {"a"}),
-            ("import webicons\ndef a(n):\n    webicons.__dict__[n](1)\n", {"a"}),
-            ("def a(n):\n    globals()[n](1)\n", {"a"}),
-            ("import operator\ndef a(n):\n    operator.attrgetter(n)(object)(1)\n", {"a"}),
-            ("from operator import methodcaller\ndef a(n):\n    methodcaller(n)(object)\n", {"a"}),
-            ("def a():\n    __import__('webicons').favicon(1)\n", {"a"}),
-            ("import importlib\n", {"<module>"}),
-            ("from webicons import favicon\ndef a():\n    def b():\n        favicon(1)\n    return b\n", {"a"}),
-            ("from webicons import favicon\nclass C:\n    def m(self):\n        favicon(1)\n", {"m"}),
-            ("from webicons import favicon\nasync def a():\n    favicon(1)\n", {"a"}),
-            ("from webicons import favicon, download\ndef a():\n    favicon(1)\ndef b():\n    download(2)\nfavicon(3)\n",
-             {"a", "b", "<module>"}),
-            ("from webicons import favicon\ndef a():\n    return 1\n", set()),
-            ("def a():\n    download = [1]\n    return download\n", set()),
-            ("def favicon_url():\n    return 'icon'\n", set()),
-        ):
-            with self.subTest(source=source):
-                self.assertEqual(icon_download_users(source), users)
 
     def test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl(self):
         maintenance = self.maintenance
