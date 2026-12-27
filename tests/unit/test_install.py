@@ -2341,7 +2341,7 @@ class InstallTests(unittest.TestCase):
         default_bg = os.fsencode(f'output * bg "{ROOT / "assets/wallpapers/swayshell-maple-1.png"}" fill')
         self.assertIn(b"/config/sway-base.conf", installed)
         self.assertIn(b"# swayshell default wallpaper\n" + default_bg + b"\n", installed)
-        self.assertNotIn(b"/etc/sway/config", installed)
+        self.assertNotRegex(installed, rb"/etc/sway/config(?!\.d/\*-systemd-\*\.conf)")
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(self.sway_config.read_bytes(), installed)
         result = self.install("--uninstall")
@@ -2526,6 +2526,69 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(self.sway_config.read_bytes(), original)
 
+    SYSTEMD_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf\n"
+
+    def managed_block(self):
+        return self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
+
+    def test_sway_managed_block_loads_the_systemd_session_wiring(self):
+        # The generated configuration replaces /etc/sway/config, so without this include
+        # 10-systemd-session.conf never starts sway-session.target and the portals fail (#518).
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+        installed = self.sway_config.read_bytes()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), installed)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertNotIn(self.SYSTEMD_INCLUDE, self.sway_config.read_bytes() if self.sway_config.exists() else b"")
+
+    def test_existing_installation_gets_the_systemd_session_include_on_reinstall(self):
+        original = b"set $mod Mod4\n"
+        self.write_sway_config(original)
+        self.assertEqual(self.install().returncode, 0)
+        # The block an earlier release wrote has no such line.
+        self.write_sway_config(self.sway_config.read_bytes().replace(self.SYSTEMD_INCLUDE, b""))
+        self.assertNotIn(self.SYSTEMD_INCLUDE, self.sway_config.read_bytes())
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_systemd_session_include_is_not_repeated_when_the_config_already_loads_it(self):
+        user_file = self.config_home / "sway/session.conf"
+        user_file.parent.mkdir(parents=True, exist_ok=True)
+        user_file.write_text("exec systemctl --user start sway-session.target\n", encoding="utf-8")
+        loading = {
+            "system config": b'include "/etc/sway/config"\n',
+            "all system drop-ins": b"include /etc/sway/config.d/*\n",
+            "drop-ins by extension": b"include /etc/sway/config.d/*.conf\n",
+            "the exact file": b"include /etc/sway/config.d/10-systemd-session.conf\n",
+            "the same pattern": b"include /etc/sway/config.d/*-systemd-*.conf\n",
+            "own exec": b"exec systemctl --user start sway-session.target\n",
+            "own file": f"include {user_file}\n".encode(),
+        }
+        for name, line in loading.items():
+            with self.subTest(name):
+                original = b"set $mod Mod4\n" + line
+                self.write_sway_config(original)
+                result = self.install("--keep-original-bar")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.sway_config.read_bytes().count(b"-systemd-*.conf"),
+                                 1 if name == "the same pattern" else 0)
+                self.assertEqual(self.install("--uninstall").returncode, 0)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+        # Without --keep-original-bar the installer disables the system includes, so it adds its own.
+        self.write_sway_config(b"include /etc/sway/config.d/*\n")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertIn(b"#swayshell-disabled# include /etc/sway/config.d/*\n", self.sway_config.read_bytes())
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+        # A commented line or a dropped include does not count as loaded.
+        self.write_sway_config(b"# include /etc/sway/config.d/*\n# exec systemctl --user start sway-session.target\n")
+        self.assertEqual(self.install("--keep-original-bar").returncode, 0)
+        self.assertEqual(self.managed_block().count(self.SYSTEMD_INCLUDE), 1)
+
     def test_replaces_system_includes_and_restores_personal_config(self):
         original = (b'# user settings\r\ninclude "/etc/sway/config"\r\n'
                     b"include /etc/sway/config.d/\\\r\n*.conf\r\n"
@@ -2556,7 +2619,7 @@ class InstallTests(unittest.TestCase):
                                b"# END swayshell (scripts/install.sh)\n")
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(b"/etc/sway/config", self.sway_config.read_bytes())
+        self.assertNotRegex(self.sway_config.read_bytes(), rb"/etc/sway/config(?!\.d/\*-systemd-\*\.conf)")
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertFalse(self.sway_config.exists())
 

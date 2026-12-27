@@ -365,7 +365,7 @@ son los de Fedora y Arch):
 | Capturas | `grim`, `slurp` | Capturas de pantalla completa y de regiones |
 | Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
 | Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
-| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
+| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `sway-systemd`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico
 
@@ -549,7 +549,19 @@ El instalador habilita la unidad de usuario `swayshell.service` en
 `sway-session.target`. El bloque importa `WAYLAND_DISPLAY` y `SWAYSOCK` a
 systemd y arranca la unidad al entrar en Sway, también en sesiones que se
 inician desde una consola. El bloque también publica el entorno de Sway
-en D-Bus y systemd para que se puedan activar los portales. Si ambas variables
+en D-Bus y systemd para que se puedan activar los portales.
+Como la configuración generada sustituye a `/etc/sway/config`, el bloque añade
+`include /etc/sway/config.d/*-systemd-*.conf`: carga `10-systemd-session.conf` del
+paquete `sway-systemd` de Fedora, que arranca `sway-session.target` (y con él
+`graphical-session.target`, del que dependen `xdg-desktop-portal` y los portales),
+o `50-systemd-user.conf` en Arch. Sin ese archivo los portales fallan con
+«Dependency failed». Si ningún archivo coincide con el patrón, Sway no muestra
+ningún error. El bloque no repite la línea si tu configuración ya incluye
+`/etc/sway/config`, `/etc/sway/config.d/*` o esos archivos, ni si ya arranca
+`sway-session.target` con tu propio `exec`; en las instalaciones existentes se
+añade al volver a ejecutar `scripts/install.sh` y surte efecto al reiniciar Sway
+(los `exec` solo se ejecutan al arrancar, no con `swaymsg reload`). El instalador
+ofrece `sway-systemd` entre los paquetes opcionales de Fedora. Si ambas variables
 están definidas y `SWAYSOCK` apunta a un socket Unix, el instalador importa el
 entorno, limpia el estado de fallo del servicio y lo inicia o lo reinicia si
 ya está activo.

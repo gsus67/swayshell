@@ -696,7 +696,7 @@
   "install.optional_screenshots": "Enables full-screen and region screenshots.",
   "install.optional_lock": "Enables the lock screen and idle locking.",
   "install.optional_notifications": "Enables desktop notifications from maintenance tasks.",
-  "install.optional_desktop_integration": "Enables setting default applications, launching applications, changing appearance settings, and managing Windows programs.",
+  "install.optional_desktop_integration": "Enables setting default applications, launching applications, changing appearance settings, managing Windows programs, and starting the session targets the desktop portals depend on.",
   "install.uninstalled": "Removed autostart and installation files. Configuration and state are preserved.",
   "install.windows_vm_kept": "Notice: the Windows virtual machine and its data stay in Podman. Better remove it first from Start › Remove › Tools; if swayshell is already uninstalled, install it again to remove it from there.",
   "install.unknown_option": "Unknown option: {option}",

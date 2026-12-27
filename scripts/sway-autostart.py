@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+import fnmatch
 import os
 import re
 import shlex
@@ -128,6 +129,13 @@ PORTAL_ENVIRONMENT = (
     b"exec dbus-update-activation-environment --systemd "
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
 )
+# The distribution's session wiring: sway-systemd's 10-systemd-session.conf (Fedora) starts
+# sway-session.target, which the portals need; the sway package of Arch ships 50-systemd-user.conf.
+# The configuration generated here replaces /etc/sway/config, so it loads them itself. Without
+# a matching file the include loads nothing; the installer validates the result with sway before writing.
+SYSTEMD_SESSION_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf"
+SYSTEMD_SESSION_FILES = ("/etc/sway/config.d/10-systemd-session.conf", "/etc/sway/config.d/50-systemd-user.conf")
+SESSION_TARGET_EXEC = re.compile(r"(?m)^[ \t]*exec(?:_always)?[ \t].*\bsway-session\.target\b")
 EXE_SAVES_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl exe-saves-startup"
 # Opens Start on the introduction until it is dismissed; only at login, not on reload.
 FIRST_STEPS_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl first-steps"
@@ -232,10 +240,30 @@ def sway_palette(config_dir):
     return palette
 
 
-def with_block(content, keybindings, colors, wallpaper_lines, *, bindings):
+def loads_systemd_session(content, source):
+    """Whether the configuration already loads the distribution's session wiring (no second copy)."""
+    for _, _, line in logical_lines(content.splitlines(keepends=True)):
+        words = list(config_words(line))
+        if not words or words[0].lower() != b"include":
+            continue
+        for word in words[1:]:
+            pattern = os.fsdecode(word.strip(b"\"'"))
+            if pattern == os.fsdecode(SYSTEM_CONFIG) or any(
+                fnmatch.fnmatchcase(name, pattern) for name in SYSTEMD_SESSION_FILES
+            ):
+                return True
+    try:
+        # Includes of the user's own files that reach the session wiring by other means.
+        expanded = expand_config(content.decode(), source, None, partial=True)["config"]
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return SESSION_TARGET_EXEC.search(expanded) is not None
+
+
+def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, systemd_session=True):
     include = shlex.quote(str(keybindings))
-    block = [PORTAL_ENVIRONMENT, AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP,
-             *WINDOW_RULES]
+    block = [PORTAL_ENVIRONMENT, *([SYSTEMD_SESSION_INCLUDE] if systemd_session else []),
+             AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP, *WINDOW_RULES]
     block.extend(bindings)
     outputs = shlex.quote(str(keybindings.with_name(OUTPUTS_FILE)))
     block.extend((b"include " + os.fsencode(include), b"include " + os.fsencode(outputs), *colors, *wallpaper_lines))
@@ -727,7 +755,8 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                       else upgraded_listener_lines(upgrade))
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
-                             bindings=missing_default_bindings(converted, target, keybindings))
+                             bindings=missing_default_bindings(converted, target, keybindings),
+                             systemd_session=not loads_systemd_session(converted, target))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))

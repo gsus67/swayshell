@@ -9,6 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La sesión de Sway arranca `sway-session.target` y los portales ya no fallan (#518).** La
+  configuración que genera swayshell sustituye a `/etc/sway/config` y no cargaba
+  `/etc/sway/config.d/10-systemd-session.conf` (paquete `sway-systemd` de Fedora), así que
+  `sway-session.target` y `graphical-session.target` quedaban inactivos y `xdg-desktop-portal`
+  fallaba con «Dependency failed». El bloque gestionado de `scripts/sway-autostart.py` añade ahora
+  `include /etc/sway/config.d/*-systemd-*.conf` (en Arch encaja con `50-systemd-user.conf`); si ningún
+  archivo coincide, Sway no muestra error. No lo repite si tu configuración ya incluye
+  `/etc/sway/config`, `/etc/sway/config.d/*` o esos archivos, ni si ya arranca
+  `sway-session.target` con un `exec` propio, también a través de tus propios `include`. Las
+  instalaciones existentes lo reciben al volver a ejecutar `scripts/install.sh` y surte efecto al
+  reiniciar Sway (los `exec` no se repiten con `swaymsg reload`). El instalador ofrece además
+  `sway-systemd` entre los paquetes opcionales de Fedora (grupo de integración con el escritorio).
+  Pruebas: `test_sway_managed_block_loads_the_systemd_session_wiring`,
+  `test_existing_installation_gets_the_systemd_session_include_on_reinstall`,
+  `test_systemd_session_include_is_not_repeated_when_the_config_already_loads_it` y
+  `test_fedora_maps_every_portal_keyring_and_emoji_package`.
 - **El CSS de GTK 3 ya no provoca «Theme parsing error» (#519).** `scripts/gtk-appearance.py`
   escribía en `~/.config/gtk-3.0/gtk.css` las propiedades de estilo obsoletas
   `-GtkWidget-focus-line-width` y `-GtkWidget-focus-padding`, que GTK 3 señala con un aviso
