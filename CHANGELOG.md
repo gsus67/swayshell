@@ -128,6 +128,60 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y los negativos usan el valor por defecto (`nan` nunca vencía). (6) `installer-preview` ya no lanza
   `TimeoutExpired` si la ventana no se cierra en 10 s: la termina y, si no cede, la mata.
 
+- **Permisos de dispositivo de un controlador, regla udev `uaccess` declarativa y lista cerrada de dispositivos (#488).** En
+  la ventana de módulos, un controlador con `instalar-permisos.sh` y `.rules` gana «Permisos del
+  dispositivo»: la interfaz solo analiza (nunca ejecuta) esos archivos, rechaza `RUN`, `PROGRAM`,
+  `IMPORT`, `ENV`, `GOTO`, `OWNER`, `GROUP` y un `MODE` por encima de 0660, y muestra la regla que
+  genera ella misma con su SHA-256. **El paso solo existe para una lista cerrada de dispositivos**
+  (`ALLOWED_DEVICES`: `usb 0416:5302`, pantalla Thermalright Trofeo, y `hidraw 5131:2007`,
+  pantalla CyberPowerPC; ningún teclado entra, ni solo en algunas de sus interfaces, porque su
+  nodo hidraw dejaría leer las teclas en crudo), fijada en el propio ayudante de root
+  (`scripts/udev_uaccess_helper.py`) y repetida en el cliente (`lib/swayshell/udev_uaccess.py`; una
+  prueba comprueba que son idénticas). Para instalar, el ayudante la comprueba como root antes de leer sysfs
+  o escribir nada y termina con el estado propio 9 si el dispositivo no está; el cliente rechaza igual
+  cualquier otro dispositivo (aunque lo declare el controlador, y aunque no esté conectado) con el mensaje
+  `udev.not_allowed` (es/en) y no ofrece instalarlo. **Quitar la regla (`--remove`) no depende de la lista**:
+  funciona siempre para un id con formato válido, esté o no en ella (retirar un permiso nunca amplía el
+  acceso y solo borra el fichero `70-swayshell-…rules` que el propio ayudante nombra a partir de argumentos
+  validados), ni el ayudante ni el cliente la rechazan con `udev.not_allowed`, y el botón «Quitar» de la
+  ventana nunca falla por la lista. Añadir un dispositivo exige cambiar
+  swayshell y volver a instalar el ayudante (`docs/MODULOS-EXTERNOS.md`). La regla `usb` es solo el dispositivo
+  (`SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{…}`), nunca lo que cuelga de él; las de hidraw y tty
+  toman los ids de `IMPORT{builtin}="usb_id"` (el dispositivo USB más cercano al nodo) y no de `ATTRS`, que
+  alcanzaría a lo que cuelga de un concentrador con esos ids, y una petición de hidraw o tty nunca genera la
+  regla usbfs. Cada regla son dos líneas, porque udev evalúa las comparaciones `ENV` de una línea antes que
+  su `IMPORT`: la primera importa y solo entonces marca el evento, y la segunda exige la marca y compara (si
+  la importación falla no da acceso). La ventana distingue una regla con su nombre y otro texto y ofrece
+  quitarla, y si falta el ayudante dice cómo instalarlo en vez de «Se canceló la autorización». La interfaz lee de
+  sysfs, como usuario, la identidad del dispositivo conectado, la muestra y rechaza, sin forma de saltarlo,
+  el almacenamiento masivo (clase 08), los concentradores (clase 09) y cualquier interfaz de teclado HID
+  (clase 03, protocolo 01) y los controladores inalámbricos (clase e0, un adaptador Bluetooth), también en un
+  dispositivo compuesto; para hidraw rechaza además un dispositivo USB con un nodo HID por debajo que no sea
+  un HID USB normal (bus distinto de 0003, o no colgado de una interfaz propia: teclados Bluetooth, puentes
+  I2C), porque `usb_id` no se detiene en otro bus. La búsqueda baja también dentro de los nodos HID
+  normales: en un CP2112 o un MCP2221 el núcleo cuelga el adaptador I2C del propio nodo HID del puente
+  (`…/1-2:1.0/0003:…/i2c-7/7-0010/0018:…/hidraw/hidrawN`) y el teclado de un receptor inalámbrico queda
+  anidado (`0003:…/0003:…`), y esos nodos también se rechazan (las pruebas usan esa topología real, en el
+  ayudante y en el cliente; `plan()` se prueba con la lista real); el ayudante lo repite como root (estados 3, 5, 6, 7 y 8;
+  la clase `e0` se sigue rechazando de forma explícita, con el estado 7, también para un dispositivo de la lista).
+  Riesgos que quedan, documentados en `docs/MODULOS-EXTERNOS.md`: la regla depende del fabricante, del
+  producto, de las clases de las interfaces y, en `usb`, de `bDeviceClass`, y nada de eso autentica el
+  dispositivo (uno falsificado conectado después recibe el acceso, y un puente sin
+  hijos HID al comprobar puede ganarlos después), usbfs permite cambiar
+  la configuración del dispositivo y el ACL persiste hasta desconectarlo. Al confirmar, `swayshellctl module udev-apply` lanza
+  `pkexec /usr/libexec/swayshell/udev-uaccess` en una unidad `systemd-run --user`; el ayudante de root
+  regenera la regla desde una plantilla fija (el SHA-256 es solo una comprobación de coherencia: el límite
+  real son la lista cerrada, la plantilla y los argumentos estrictos), repite la comprobación de sysfs como root (estado 4 si
+  no está conectado, 3 si es almacenamiento), la escribe de forma atómica en
+  `/etc/udev/rules.d/70-swayshell-…rules`, restaura SELinux, recarga udev y lanza
+  `udevadm trigger --action=change --parent-match=<sysfs>` sobre el dispositivo y sus hijos (hidraw, tty);
+  `--remove` la quita con el mismo `change` (para cualquier id con formato válido) y la ventana avisa de
+  que hay que desconectar el dispositivo: quitar la regla no retira el acceso ya concedido, que dura hasta
+  que se desconecte.
+  Acción Polkit `org.swayshell.udev-uaccess` con `auth_admin`. Se instala con
+  `scripts/install.sh --driver-permissions` y la desinstalación lo quita. Nuevos `module udev-plan` y
+  `module udev-apply`, textos es/en y pruebas en `tests/unit/test_udev_uaccess.py`.
+
 ## v0.1.122
 
 - **Ventana gráfica para instalar módulos y controladores (#487).** El menú de inicio (página de
@@ -137,7 +191,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   contenido cambia desde la revisión, aborta. Para autorizar abre una terminal con
   `swayshellctl module trust ID --sha256=HASH`, donde hay que teclear el ID: nunca se autoriza sin
   una persona. Desde la ventana se activa, desactiva y quita. Se ejecuta como usuario, solo llama a `swayshellctl` con argumentos en lista (sin `pkexec`
-  ni `sudo`; si un módulo necesita un paso de sistema, avisa de consultar su README), muestra todo
+  ni `sudo`, salvo el paso de permisos de dispositivo de un controlador, descrito arriba en #488), muestra todo
   texto de terceros como texto plano y no consulta nada al arrancar. En `swayshellctl`: nuevo
   `module scan ORIGEN` (solo lectura, JSON, sin ejecutar código ni seguir enlaces fuera del árbol),
   `module install --path/--sha256/--commit/--no-overwrite` y `module trust ID --sha256` (que solo

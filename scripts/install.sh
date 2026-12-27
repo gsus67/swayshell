@@ -67,8 +67,8 @@ message() {
                     'Python 3.11 or later is required. See docs/INSTALACION.md.\n' ;;
             install.unknown_option) pick 'Opción desconocida: %s\n' 'Unknown option: %s\n' "${2#*=}" ;;
             install.usage)
-                pick 'Uso: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' \
-                    'Usage: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
+                pick 'Uso: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload] [--driver-permissions]\n' \
+                    'Usage: %s [--yes] [--uninstall] [--dry-run] [--keep-original-bar] [--no-reload] [--driver-permissions]\n' "${2#*=}" ;;
         esac
         return
     fi
@@ -96,6 +96,9 @@ uninstall=false
 dry_run=false
 yes=false
 no_reload=false
+# Only with --driver-permissions: install the helper that gives the user the device of a driver
+# (a udev uaccess rule written by root from a fixed template). Off by default.
+driver_permissions=false
 sway_options=()
 # Optional installer window: gui turns true once the user presses Install in it.
 gui=false
@@ -115,6 +118,7 @@ for argument in "$@"; do
         --dry-run) dry_run=true ;;
         --yes) yes=true ;;
         --no-reload) no_reload=true ;;
+        --driver-permissions) driver_permissions=true ;;
         --keep-original-bar) sway_options+=(--keep-original-bar) ;;
         -h|--help)
             message install.usage "script=${0##*/}"
@@ -1412,6 +1416,16 @@ if $uninstall; then
         elif (( exe_status != 3 )); then
             message install.dry_uninstall_exe_unchecked
         fi
+        # The same check for the helper of the device permissions of the drivers (status 3: none).
+        if ! $blocks_kept; then
+            udev_status=0
+            "$translator" -IB "$root/scripts/udev_helper_setup.py" remove --check || udev_status=$?
+            if (( udev_status == 0 )); then
+                message install.dry_uninstall_udev_helper
+            elif (( udev_status != 3 )); then
+                message install.dry_uninstall_udev_helper_unchecked
+            fi
+        fi
         exit 0
     fi
     # The mark goes first: if a later step fails and cuts the uninstall short (set -e), the first-login
@@ -1511,6 +1525,16 @@ if $uninstall; then
     if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
     fi
+    # The helper of the device permissions (if it was installed): it asks for the administrator
+    # password only when something of it is on the system, and lists what it will remove first.
+    if ! $blocks_kept; then
+        udev_options=()
+        if $yes; then udev_options+=(--yes); fi
+        if ! "$translator" -IB "$root/scripts/udev_helper_setup.py" remove "${udev_options[@]}"; then
+            message install.udev_helper_remove_failed >&2
+            foot_failed=true
+        fi
+    fi
     if $foot_failed; then exit 1; fi
     message install.uninstalled
     exit 0
@@ -1580,6 +1604,7 @@ if $dry_run; then
     else
         message install.dry_wait
     fi
+    if $driver_permissions; then message install.dry_udev_helper; fi
     exit 0
 fi
 
@@ -1814,4 +1839,14 @@ fi
 ui_step service "done"
 if [[ :$PATH: != *":${cli%/*}:"* ]]; then
     message install.cli_path "path=${cli%/*}" >&2
+fi
+# The device permissions helper goes last and on its own: the installation is already complete and
+# marked, so a refused password or a failure leaves it as it is and only reports this step.
+if $driver_permissions; then
+    udev_options=()
+    if $yes; then udev_options+=(--yes); fi
+    if ! "$translator" -IB "$root/scripts/udev_helper_setup.py" install "${udev_options[@]}"; then
+        message install.udev_helper_failed >&2
+        exit 1
+    fi
 fi

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>swayshell</vendor>
+  <action id="org.swayshell.udev-uaccess">
+    <description>Let the logged-in user use a USB device</description>
+    <description xml:lang="es">Permitir que el usuario con sesión abierta use un dispositivo USB</description>
+    <message>Authentication is required to write a udev rule that gives the logged-in user access to a device. Command: $(command_line)</message>
+    <message xml:lang="es">Se necesita autenticación para escribir una regla udev que da acceso a un dispositivo al usuario con sesión abierta. Orden: $(command_line)</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/swayshell/udev-uaccess</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">false</annotate>
+  </action>
+</policyconfig>
