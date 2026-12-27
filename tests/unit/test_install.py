@@ -150,18 +150,19 @@ class InstallTests(unittest.TestCase):
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
 
-    def install_with_login_answer(self, answer, typed_ahead=b"", options=("--yes",)):
+    def install_with_login_answer(self, answer, typed_ahead=b"", options=("--yes",), cwd=None):
         """Run the installer in a terminal and type the answer once the tty1 question is on screen."""
         return self.run_with_answer([str(ROOT / "scripts/install.sh"), *options], answer, b"(tty1)? [S/n]",
-                                    typed_ahead)
+                                    typed_ahead, cwd=cwd)
 
-    def run_with_answer(self, command, answer, question, typed_ahead=b""):
+    def run_with_answer(self, command, answer, question, typed_ahead=b"", cwd=None):
         """Run the command in a terminal and type the answer once the question is on screen."""
         master, terminal = pty.openpty()
         try:
             os.write(master, typed_ahead)
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-                with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env) as process:
+                with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env,
+                                    cwd=cwd) as process:
                     deadline = time.monotonic() + 15
                     while process.poll() is None and time.monotonic() < deadline:
                         if answer and question in os.pread(err.fileno(), 1 << 20, 0):
@@ -2664,6 +2665,50 @@ class InstallTests(unittest.TestCase):
                 listed = result.stdout.splitlines()
                 self.assertTrue(all(path.startswith(f"{home}/") for path in listed), listed)
                 self.assertCountEqual(listed, wanted)
+
+    def test_a_relative_zdotdir_gets_the_tty1_block_below_home_not_where_the_install_was_launched(self):
+        self.env["SHELL"] = "/usr/bin/zsh"
+        self.env["ZDOTDIR"] = "x"
+        (self.home / "x").mkdir()
+        profile = self.home / "x/.zprofile"
+        with tempfile.TemporaryDirectory() as elsewhere:
+            result = self.install_with_login_answer(b"\n", cwd=elsewhere)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("(tty1)? [S/n]", result.stderr)
+            self.assertEqual(profile.read_bytes().count(b"exec sway"), 1)
+            self.assertFalse((self.home / ".zprofile").exists())
+            # Nothing was written where the installer was launched from.
+            self.assertEqual(list(Path(elsewhere).rglob("*")), [])
+            self.assertEqual(self.install("--uninstall", cwd=elsewhere).returncode, 0)
+            self.assertFalse(profile.exists())
+            self.assertEqual(list(Path(elsewhere).rglob("*")), [])
+
+    def test_an_empty_zdotdir_is_not_home_for_zsh_and_writes_nothing_in_the_root(self):
+        # zsh reads /.zprofile when ZDOTDIR is set and empty: that is outside HOME, as ZDOTDIR=/ is.
+        self.env["ZDOTDIR"] = ""
+        for shell, stops in (("/usr/bin/zsh", True), ("/bin/bash", False), ("/usr/bin/fish", False)):
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = shell
+                result = self.install_with_login_answer(b"\n")
+                if stops:
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(self.said("install.destination_outside_home", result.stderr,
+                                              path="/.zprofile", resolved="/.zprofile"), result.stderr)
+                    self.assertNotIn("(tty1)? [S/n]", result.stderr)
+                    self.assertFalse((self.home / ".zprofile").exists())
+                    self.assertNotEqual(self.install("--dry-run").returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(self.said("install.destination_outside_home", result.stderr,
+                                               path="/.zprofile", resolved="/.zprofile"), result.stderr)
+                self.assertFalse((self.home / ".zprofile").exists())
+        # What the shell functions list never includes /.zprofile, whatever the shell: it is not written.
+        script = shell_functions("normalize_dir", "zsh_dir", "login_profile_candidates") + "\nlogin_profile_candidates\n"
+        result = run_in_group(["/bin/bash", "-c", f"set -euo pipefail\n{script}"], timeout=15, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listed = result.stdout.splitlines()
+        self.assertNotIn("/.zprofile", listed)
+        self.assertIn(f"{self.home}/.zprofile", listed)
 
     def test_a_read_only_profile_of_a_relative_zdotdir_is_in_home_and_named_once(self):
         if os.geteuid() == 0:

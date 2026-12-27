@@ -47,7 +47,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`n`, Ctrl-D, Ctrl-D). Los perfiles
   candidatos (`login_profile_candidates`) se normalizan (barras repetidas o finales en `HOME` o
   `ZDOTDIR`, componentes `.`) y se quita el que sea el mismo archivo que otro (`ZDOTDIR=$HOME/`), de modo
-  que cada perfil sale una sola vez en los avisos y en `--dry-run`, también si es de solo lectura. La
+  que cada perfil sale una sola vez en los avisos y en `--dry-run`, también si es de solo lectura.
+  Un `ZDOTDIR` relativo se toma desde `HOME`, como hace zsh al entrar (no desde el directorio donde se
+  lanzó el instalador), y solo un `ZDOTDIR` sin definir equivale a `HOME`: con `ZDOTDIR` definido y
+  vacío zsh lee `/.zprofile`, de modo que con zsh como shell de entrada el instalador se detiene antes
+  de escribir nada (`install.destination_outside_home`, como con `ZDOTDIR=/`), y con otro shell no
+  cambia nada ni toca `/`. La
   razón de un fallo del perfil sale en el idioma de los textos (`autostart.error_*`), no con el
   `strerror` del sistema en inglés.
   `--dry-run` hace la misma comprobación que la instalación, sin escribir: anuncia

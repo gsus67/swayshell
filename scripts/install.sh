@@ -175,8 +175,14 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           legacy / "applications/swayshell-run-exe.desktop",
           config / "mimeapps.list", config / "sway-mimeapps.list",
           config / "swayshell/exe-handler-opt-out"]
-# zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME.
-paths.append(home / os.environ.get("ZDOTDIR", "") / ".zprofile")
+# zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME,
+# and only an unset one means HOME. An empty one makes zsh read /.zprofile: for a zsh login shell that
+# is outside HOME and stops the install here like ZDOTDIR=/; for another shell nothing reads it.
+zdotdir = os.environ.get("ZDOTDIR")
+if zdotdir:
+    paths.append(home / zdotdir / ".zprofile")
+elif zdotdir == "" and Path(os.environ.get("SHELL") or "bash").name == "zsh":
+    paths.append(Path("/.zprofile"))
 # A path listed twice (ZDOTDIR is HOME) is checked, and told about, once.
 for path in dict.fromkeys(paths):
     try:
@@ -706,11 +712,13 @@ normalize_dir() {
     printf '%s\n' "$path"
 }
 
-# zsh_dir prints the directory zsh reads .zprofile from: ZDOTDIR, or HOME when it is empty or unset.
+# zsh_dir prints the directory zsh reads .zprofile from: ZDOTDIR, or HOME only when it is unset (an
+# empty ZDOTDIR makes zsh read /.zprofile, so the directory is the root).
 # zsh resolves ZDOTDIR at login, when the current directory is HOME, so a relative value is below HOME
 # (not below the directory the installer was launched from).
 zsh_dir() {
-    local dir=${ZDOTDIR:-$HOME}
+    local dir=${ZDOTDIR-$HOME}
+    if [[ -z $dir ]]; then dir=/; fi
     if [[ $dir != /* ]]; then dir=$HOME/$dir; fi
     normalize_dir "$dir"
 }
@@ -737,11 +745,14 @@ login_profile() {
 # login_profile_candidates prints every profile where an install may have written the Sway block, each
 # one once: two names for the same file (ZDOTDIR=$HOME/, or a link) would warn and refresh it twice.
 login_profile_candidates() {
-    local home zdotdir path seen
-    local -a listed_profiles=()
+    local home path seen
+    local -a listed_profiles=() candidates
     home=$(normalize_dir "$HOME")
-    zdotdir=$(zsh_dir)
-    for path in "$home/.bash_profile" "$home/.bash_login" "$home/.profile" "$zdotdir/.zprofile" "$home/.zprofile"; do
+    candidates=("$home/.bash_profile" "$home/.bash_login" "$home/.profile")
+    # An empty ZDOTDIR points zsh at /.zprofile: never a candidate, the installer does not write in /.
+    if [[ -n ${ZDOTDIR-x} ]]; then candidates+=("$(zsh_dir)/.zprofile"); fi
+    candidates+=("$home/.zprofile")
+    for path in "${candidates[@]}"; do
         for seen in ${listed_profiles[@]+"${listed_profiles[@]}"}; do
             if [[ $path == "$seen" || $path -ef $seen ]]; then continue 2; fi
         done
