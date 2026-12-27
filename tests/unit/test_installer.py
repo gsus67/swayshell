@@ -680,6 +680,30 @@ class InstallScriptWindowTests(unittest.TestCase):
                 catalog = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))
                 self.assertIs(catalog["ttyLogin"], offered)
 
+    def test_the_window_with_the_console_login_unchecked_leaves_an_old_login_block_as_it_was(self):
+        # The window offered the option (no display manager, a shell with a profile) and the user cleared
+        # it: that is a no like the one at the text question, so the block of an earlier install stays.
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.executable("systemctl", 'case "$*" in "is-active --quiet display-manager.service"|'
+                        '"--user is-active"*) exit 3 ;; esac\n')
+        original = (b"# user profile\n"
+                    b"# BEGIN swayshell (Sway on tty1)\n"
+                    b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] &&\n'
+                    b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then\n'
+                    b"    export XDG_CURRENT_DESKTOP=sway\n"
+                    b"    exec sway\n"
+                    b"fi\n"
+                    b"# END swayshell (Sway on tty1)\n"
+                    b"export AFTER=1\n")
+        profile = self.home / ".bash_profile"
+        profile.write_bytes(original)
+        self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 0, output)
+        catalog = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))
+        self.assertIs(catalog["ttyLogin"], True)
+        self.assertEqual(profile.read_bytes(), original)
+
 
 @unittest.skipUnless(shutil.which("quickshell"), "quickshell is not installed")
 class InstallerWindowProbe(unittest.TestCase):
