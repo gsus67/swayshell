@@ -28,6 +28,7 @@ Rectangle {
     // Whether the button can be used now: `interactive` and not disabled (`enabled: false`, its own or
     // inherited), which dims and is announced the same way as `interactive: false`.
     readonly property bool usable: interactive && enabled
+    // Set only under a parent that dims itself while disabled; see `opacity` below.
     property bool dimmedByParent: false
     // For actions that move the keyboard elsewhere: a held key must not fire the next one.
     property bool ignoreAutoRepeat: false

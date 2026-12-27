@@ -294,6 +294,20 @@ class ShellSourceTests(unittest.TestCase):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertIsNone(redundant.search(source))
 
+    def test_dimmed_by_parent_is_only_set_under_a_parent_that_dims(self):
+        # #503: dimmedByParent keeps a button full, so it must follow the `enabled` of a parent that
+        # dims itself on that same condition; anywhere else it would leave a dead button looking alive.
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            source = strip_qml_comments(path.read_text(encoding="utf-8"))
+            # The declaration's default is not a use.
+            source = source.replace("property bool dimmedByParent: false", "")
+            for value in re.findall(r"\bdimmedByParent:\s*([^\n;}]*)", source):
+                with self.subTest(path=str(path.relative_to(ROOT)), value=value):
+                    parent = re.fullmatch(r"!(\w+)\.enabled", value.strip())
+                    self.assertIsNotNone(parent)
+                    self.assertRegex(source, r"\bid:\s*" + parent.group(1) + r"\b")
+                    self.assertRegex(source, r"\bopacity:\s*enabled\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity")
+
     def test_no_icon_button_sets_an_opacity_that_hides_that_it_is_unavailable(self):
         # #366: an instance's own opacity replaces the button's. One that repeats the dimming
         # (audio, battery), one that dims a single case (power) or one that stays full while the
@@ -1043,6 +1057,7 @@ ShellRoot {
         const buttons = [fields.children[1].children[0], fields.children[1].children[1], fields.children[4]];
         return {
             form: effective(form), field: effective(fields.children[2].children[1]),
+            applyShown: buttons[2].visible,
             buttons: buttons.map(button => effective(button)),
             notes: buttons.map(button => button.Accessible.description)
         };
@@ -1050,8 +1065,11 @@ ShellRoot {
     Timer {
         interval: 100; running: true
         onTriggered: {
-            for (const form of [empty, pending, loading, loaded])
+            // Only a form with a profile read can hold a choice: an edited, not yet applied one.
+            for (const form of [pending, loaded]) {
                 form.draftMethod = "manual";
+                form.addressEdited = true;
+            }
             console.log("RESULT " + JSON.stringify([effective(alone), Theme.disabledControlOpacity,
                 I18n.t("ui.control_unavailable"),
                 [describe(empty), describe(pending), describe(loading), describe(loaded)]]));
@@ -1082,12 +1100,13 @@ ShellRoot {
                 self.assertEqual(state["field"], dimmed)
                 self.assertEqual(state["buttons"], [dimmed] * 3)
                 self.assertEqual(state["notes"], [note] * 3)
-            # Profile not read yet: the form is full; the unselected method dims by itself, once, and
-            # the selected one stays full like the selected option of any group.
+            self.assertTrue(pending["applyShown"])
+            # Profile not read yet: the form is full and both methods, none chosen, dim by themselves.
             self.assertEqual((loading["form"], loading["field"]), (1, 1))
-            self.assertEqual(loading["buttons"][:2], [dimmed, 1])
+            self.assertEqual(loading["buttons"][:2], [dimmed] * 2)
             self.assertEqual(loading["notes"][:2], [note] * 2)
-            # Profile read: the methods are usable and the apply button is usable too.
+            # Profile read and edited: the methods and the shown apply button are usable.
+            self.assertTrue(loaded["applyShown"])
             self.assertEqual((loaded["form"], loaded["field"], loaded["buttons"]), (1, 1, [1, 1, 1]))
             self.assertEqual(loaded["notes"], [""] * 3)
 

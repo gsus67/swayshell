@@ -9,17 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Los botones del formulario IPv4 se atenúan una sola vez (#503).** Con el formulario desactivado
-  (sin perfil, `uuid` vacío, o aplicando un cambio) se atenuaba entero y además cada `IconButton`
-  se atenuaba por sí mismo, así que los botones quedaban a `0,55 × 0,55` de opacidad. Ahora el
-  formulario se atenúa como un todo cuando no está activo (`enabled`), también mientras aplica un
-  cambio, y sus botones no se atenúan otra vez: `IconButton` tiene la propiedad `dimmedByParent`,
-  que mantiene su opacidad plena cuando el padre ya atenúa todo lo que contiene. El botón sigue
-  anunciándose como no disponible (`ui.control_unavailable`) y no cambia cuándo se puede pulsar.
-  Con el formulario activo y el perfil sin leer, el método no elegido se atenúa por sí mismo, una
-  vez, y el elegido se ve entero, como en cualquier grupo. Donde hay atenuado, la opacidad efectiva
-  es `Theme.disabledControlOpacity`, igual que la de un botón desactivado en cualquier otro sitio.
-  Prueba: `test_ipv4_form_buttons_are_dimmed_once`.
+- **Los botones del formulario IPv4 se atenúan una sola vez (#503).** Sin perfil (`uuid` vacío) se
+  atenuaba el formulario entero y además cada `IconButton` por sí mismo, así que los botones quedaban
+  a `0,55 × 0,55` de opacidad. Mientras se aplicaba un cambio solo se atenuaban los botones; ahora se
+  atenúa también el formulario entero, como un todo, cada vez que no está activo (`enabled`). Sus
+  botones no se atenúan otra vez (`IconButton.dimmedByParent`), siguen anunciándose como no
+  disponibles y no cambia cuándo se pueden pulsar. Con el formulario activo y el perfil sin leer, los
+  dos botones de método se atenúan por sí mismos, una vez. Pruebas:
+  `test_ipv4_form_buttons_are_dimmed_once` y
+  `test_dimmed_by_parent_is_only_set_under_a_parent_that_dims`.
 
 - **Un `IconButton` con `enabled: false` se ve y se anuncia como no disponible (#502).** El botón
   solo se atenuaba y decía «no disponible» (`Accessible.description`) con `interactive: false`; con
