@@ -180,12 +180,12 @@ class GtkAppearanceTests(unittest.TestCase):
 
     def test_css_has_no_deprecated_gtk_style_properties(self):
         # GTK 3 reports `-GtkWidget-focus-*` as "Theme parsing error" (#519), and the `outline-*`
-        # replacement drew a clipped, thick focus ring in GTK 3.24: Thunar's icon view keeps the theme's.
+        # replacement drew a clipped, thick focus ring in GTK 3.24: every GTK 3 icon view keeps the theme's.
         for gtk3 in (True, False):
             css = self.gtk["render_css"](PALETTE, gtk3=gtk3).decode()
             self.assertNotRegex(css, r"-GtkWidget-focus-[a-z-]+\s*:")
             self.assertNotRegex(css, r"outline-(?:width|offset)\s*:\s*[34]px")
-            if gtk3:  # the GTK 4 stylesheet has no Thunar icon view
+            if gtk3:  # the GTK 4 stylesheet has no icon view rule
                 block = re.search(r"iconview, XfceIconView \{([^}]*)\}", css).group(1)
                 self.assertIn("background-color: @swayshell_view_bg;", block)
                 self.assertIn("font-family: inherit;", block)
