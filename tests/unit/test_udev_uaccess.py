@@ -177,12 +177,14 @@ class RuleTemplateTests(unittest.TestCase):
                              'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
                              'TAG+="uaccess"\n')
             self.assertEqual(module.rule_text("hidraw", "1a86", "5722"),
-                             'SUBSYSTEM=="hidraw", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
+                             'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", '
+                             'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
                              'ENV{ID_MODEL_ID}=="5722", '
                              'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
                              'TAG+="uaccess"\n')
             self.assertEqual(module.rule_text("tty", "1a86", "5722"),
-                             'SUBSYSTEM=="tty", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
+                             'SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", '
+                             'IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
                              'ENV{ID_MODEL_ID}=="5722", '
                              'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
                              'TAG+="uaccess"\n')
@@ -211,22 +213,35 @@ class RuleTemplateTests(unittest.TestCase):
             self.assertIn('ATTR{idVendor}=="1a86"', text)
             self.assertIn('ATTR{idProduct}=="5722"', text)
 
-    def test_the_hidraw_and_tty_rules_never_climb_to_a_parent_with_those_identifiers(self):
-        # `ATTRS` matches any ancestor: with the ids of a hub, every node below the hub would be tagged. The
-        # identifiers come from `usb_id`, which reads the USB device nearest to the node.
+    def test_the_hidraw_and_tty_rules_only_use_attrs_as_a_filter_before_the_import(self):
+        # `ATTRS` matches any ancestor: with the ids of a hub, every node below the hub would match it. So it is
+        # only a cheap filter ahead of `usb_id` (it keeps the builtin from running for every node); what decides
+        # is `ENV{ID_VENDOR_ID}`/`ENV{ID_MODEL_ID}`, which come from the USB device nearest to the node.
         for module in (udev_uaccess, helper):
             for subsystem in ("hidraw", "tty"):
                 with self.subTest(module=module.__name__, subsystem=subsystem):
                     text = module.rule_text(subsystem, "1a86", "5722")
-                    self.assertNotIn("ATTRS", text)
                     self.assertNotIn("SUBSYSTEMS", text)
                     self.assertNotIn("ATTR{", text)
-                    self.assertTrue(text.startswith('SUBSYSTEM=="' + subsystem + '", IMPORT{builtin}="usb_id", '))
-                    # The import comes before the comparisons that use what it sets.
+                    self.assertTrue(text.startswith('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="1a86", '
+                                                    'ATTRS{idProduct}=="5722", IMPORT{builtin}="usb_id", '))
+                    # Exactly the two identifiers are filtered, and both before the import.
+                    self.assertEqual(re.findall(r"ATTRS\{[^}]*\}\S*", text),
+                                     ['ATTRS{idVendor}=="1a86",', 'ATTRS{idProduct}=="5722",'])
+                    self.assertLess(text.rindex("ATTRS"), text.index("IMPORT"))
+                    # The import comes before the comparisons that use what it sets, and those decide.
                     self.assertLess(text.index("IMPORT"), text.index("ENV{ID_VENDOR_ID}"))
                     self.assertLess(text.index("IMPORT"), text.index("ENV{ID_MODEL_ID}"))
                     self.assertIn('ENV{ID_VENDOR_ID}=="1a86"', text)
                     self.assertIn('ENV{ID_MODEL_ID}=="5722"', text)
+                    self.assertLess(text.index("ENV{ID_MODEL_ID}"), text.index("TAG+="))
+
+    def test_the_docstrings_say_that_attrs_is_only_a_filter(self):
+        for path in ("scripts/udev_uaccess_helper.py", "lib/swayshell/udev_uaccess.py"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            with self.subTest(path=path):
+                self.assertIn("cheap filter", source)
+                self.assertNotIn("never `ATTRS`", source)
 
     def test_every_event_repeats_the_refusal_of_keyboards_wireless_hubs_and_storage(self):
         # A device that shares the identifiers and is connected after the install-time check (a card reader
@@ -822,6 +837,37 @@ class ApplyTests(unittest.TestCase):
         self.usb.add()
         self.sysfs = str(self.usb.sysfs)
 
+    def test_going_over_a_limit_of_sysfs_is_a_refusal_as_storage_and_not_a_cut(self):
+        def runner(*_args, **_kwargs):
+            raise AssertionError("started")
+
+        # Another device: sysfs lists two devices and, besides, the interface entries, which do not count.
+        self.usb.add("1-2", vendor="046d", product="c52b")
+        with patch.object(udev_uaccess, "MAX_SYSFS_ENTRIES", 2):
+            found = udev_uaccess.connected_devices("1a86", "5722", self.sysfs)
+            self.assertEqual(len(found), 1)
+            self.assertFalse(found[0]["storage"])
+        with patch.object(udev_uaccess, "MAX_SYSFS_ENTRIES", 1):
+            found = udev_uaccess.connected_devices("1a86", "5722", self.sysfs)
+            self.assertEqual(len(found), 1)
+            self.assertTrue(found[0]["storage"])
+            self.assertEqual(found[0]["classes"], [udev_uaccess.UNREADABLE_CLASS])
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.subTest(subsystem=subsystem):
+                    self.assertEqual(udev_uaccess.first_refusal(found, subsystem), "udev.storage")
+                    self.assertEqual(
+                        udev_uaccess.change(False, subsystem, "1a86", "5722",
+                                            udev_uaccess.rule_digest(subsystem, "1a86", "5722"), runner=runner,
+                                            sysfs=self.sysfs), "udev.storage")
+        # Too many interfaces in one device are not cut either: the ones that would not be read are unreadable.
+        many = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        many.add(classes=("03", "03", "03"))
+        self.assertFalse(udev_uaccess.connected_devices("1a86", "5722", str(many.sysfs))[0]["storage"])
+        with patch.object(udev_uaccess, "MAX_SYSFS_ENTRIES", 2):
+            self.assertTrue(udev_uaccess.connected_devices("1a86", "5722", str(many.sysfs))[0]["storage"])
+            self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, runner=runner,
+                                                 sysfs=str(many.sysfs)), "udev.storage")
+
     def test_installing_needs_the_device_connected_and_not_storage_before_anything_is_started(self):
         def runner(*_args, **_kwargs):
             raise AssertionError("started")
@@ -851,10 +897,29 @@ class ApplyTests(unittest.TestCase):
     def test_the_refusals_of_the_helper_as_root_are_told_apart(self):
         for code, key in ((3, "udev.storage"), (4, "udev.not_connected"), (5, "udev.hub"), (6, "udev.keyboard"),
                           (7, "udev.wireless"), (8, "udev.foreign_hid"), (9, "udev.not_allowed"),
-                          (2, "udev.failed"), (1, "udev.failed"), (10, "udev.failed")):
+                          (2, "udev.failed"), (1, "udev.failed"), (10, "udev.incomplete"),
+                          (11, "udev.failed")):
             with self.subTest(code=code):
                 self.assertEqual(udev_uaccess.change(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs,
                                                      runner=lambda *a, code=code, **k: answer(code)), key)
+        # A removal that ends uncertain is told the same way.
+        self.assertEqual(udev_uaccess.change(True, "usb", "1a86", "5722", sysfs=self.sysfs,
+                                             runner=lambda *a, **k: answer(10)), "udev.incomplete")
+
+    def test_the_uncertain_result_has_a_text_in_both_languages_that_does_not_say_it_failed_cleanly(self):
+        texts = []
+        for language in ("en", "es"):
+            with using_language(language):
+                text = udev_uaccess.t("udev.incomplete")
+            self.assertNotEqual(text, "udev.incomplete")
+            self.assertNotEqual(text, udev_uaccess.t("udev.failed"))
+            texts.append(text)
+        self.assertNotEqual(*texts)
+        for language in ("en", "es"):
+            data = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn("udev.incomplete", data)
+        # It is not a refusal: the table of refusals does not have it.
+        self.assertNotIn("udev.incomplete", udev_uaccess.HELPER_REFUSALS.values())
 
     def test_the_command_is_pkexec_with_the_helper_inside_a_named_user_unit(self):
         argv = udev_uaccess.prepare(False, "usb", "1a86", "5722", self.digest, sysfs=self.sysfs)
@@ -1034,14 +1099,162 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(self.directory.exists() and any(self.directory.iterdir()))
         self.assertEqual(self.commands, [])
 
-    def test_an_existing_rule_is_replaced_whole_and_a_failed_command_is_reported(self):
-        self.directory.mkdir()
+    def failing(self, *words, only_first=False):
+        """A runner that fails each command with one of `words` in its argv (only the first such one if asked)."""
+        failed = []
+
+        def runner(argv, **kwargs):
+            self.commands.append((list(argv), kwargs))
+            if any(word in item for item in argv for word in words) and not (only_first and failed):
+                failed.append(list(argv))
+                return answer(1)
+            return answer(0)
+        return runner
+
+    def make_rule(self, content="old\n"):
+        self.directory.mkdir(exist_ok=True)
         path = self.directory / "70-swayshell-1a86-5722.rules"
-        path.write_text("old\n", encoding="ascii")
+        if content is not None:
+            path.write_text(content, encoding="ascii")
+        return path
+
+    def test_an_existing_rule_is_replaced_whole(self):
+        path = self.make_rule()
         self.execute(self.request())
         self.assertEqual(path.read_text(encoding="ascii"), helper.rule_text("usb", "1a86", "5722"))
+
+    def test_a_failed_restorecon_puts_the_previous_rule_back_and_is_a_plain_failure(self):
+        path = self.make_rule()
         with self.assertRaises(OSError):
+            self.execute(self.request(), runner=self.failing("restorecon", only_first=True))
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o644)
+        self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()), [path.name])
+        # The new file failed its context, then the old one got its context back and udev read it again.
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/sbin/restorecon", "--", str(path)], ["/usr/sbin/restorecon", "--", str(path)],
+            ["/usr/bin/udevadm", "control", "--reload"]])
+
+    def test_a_failed_restorecon_without_a_previous_rule_deletes_the_new_one(self):
+        path = self.make_rule(None)
+        with self.assertRaises(OSError):
+            self.execute(self.request(), runner=self.failing("restorecon"))
+        self.assertFalse(path.exists())
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.assertEqual([item[0] for item in self.commands], [
+            ["/usr/sbin/restorecon", "--", str(path)], ["/usr/bin/udevadm", "control", "--reload"]])
+
+    def test_a_failed_reload_or_first_trigger_is_undone_and_is_a_plain_failure(self):
+        for word in ("--reload", "trigger"):
+            with self.subTest(word=word):
+                self.commands.clear()
+                path = self.make_rule()
+                with self.assertRaises(OSError):
+                    self.execute(self.request(), runner=self.failing(word, only_first=True))
+                self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+                # The last thing run is the reload that makes udev read the file that was put back.
+                self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
+                self.assertFalse(any(item[0][1] == "trigger" and item[0][-1].endswith("1-2")
+                                     for item in self.commands))
+
+    def test_a_trigger_that_fails_after_another_worked_is_an_uncertain_result(self):
+        second = self.usb.add("2-3", classes=("03",))
+        path = self.make_rule()
+        with self.assertRaises(helper.Incomplete):
+            self.execute(self.request(), runner=self.failing(second))
+        # What was written is gone, but the first device already got its ACL: that is what is reported.
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        self.assertEqual(self.commands[-1][0], ["/usr/bin/udevadm", "control", "--reload"])
+        self.assertTrue(any(item[0][1] == "trigger" and item[0][-1].endswith(self.device) for item in self.commands))
+
+    def test_a_failure_that_cannot_be_undone_is_an_uncertain_result(self):
+        # With a previous rule: it cannot be put back (restorecon fails again), so the new one may be in place.
+        path = self.make_rule()
+        with self.assertRaises(helper.Incomplete):
             self.execute(self.request(), runner=lambda *a, **k: answer(1))
+        self.assertEqual(path.read_text(encoding="ascii"), "old\n")
+        # Without one: the new file is deleted, but udev cannot be told to read the directory again.
+        path.unlink()
+        with self.assertRaises(helper.Incomplete):
+            self.execute(self.request(), runner=lambda *a, **k: answer(1))
+        self.assertFalse(path.exists())
+
+    def test_a_rule_that_cannot_be_read_back_stops_the_install_before_anything_is_written(self):
+        target = self.root / "target"
+        target.write_text("x\n")
+        self.directory.mkdir()
+        path = self.directory / "70-swayshell-1a86-5722.rules"
+        for name, make in (("symlink", lambda: path.symlink_to(target)), ("directory", path.mkdir),
+                           ("too big", lambda: path.write_bytes(b"#" * (helper.MAX_RULE_BYTES + 1)))):
+            with self.subTest(name=name):
+                make()
+                with self.assertRaises(OSError):
+                    self.execute(self.request())
+                self.assertEqual(self.commands, [])
+                self.assertEqual(target.read_text(), "x\n")
+                if path.is_dir():
+                    path.rmdir()
+                else:
+                    path.unlink()
+        self.assertEqual(helper.read_rule(str(path)), None)
+        path.write_bytes(b"a" * helper.MAX_RULE_BYTES)
+        self.assertEqual(helper.read_rule(str(path)), b"a" * helper.MAX_RULE_BYTES)
+
+    def test_a_removal_that_cannot_finish_after_the_file_is_gone_is_an_uncertain_result(self):
+        for word in ("--reload", "trigger"):
+            with self.subTest(word=word):
+                path = self.make_rule()
+                with self.assertRaises(helper.Incomplete):
+                    self.execute(self.request(remove=True, sha256=""), runner=self.failing(word))
+                self.assertFalse(path.exists())
+
+    def test_going_over_the_limit_of_devices_is_a_refusal_and_not_a_cut(self):
+        # Two devices; the interfaces are listed in sysfs too, but they do not count against the limit.
+        with patch.object(helper, "MAX_SYSFS_ENTRIES", 2):
+            found = helper.usb_devices("1a86", "5722", str(self.usb.sysfs))
+            self.assertEqual([item["path"] for item in found], [self.device])
+            self.assertFalse(found[0]["storage"])
+            self.assertEqual(self.execute(self.request()), 0)
+        self.commands.clear()
+        self.directory.joinpath("70-swayshell-1a86-5722.rules").unlink()
+        with patch.object(helper, "MAX_SYSFS_ENTRIES", 1):
+            found = helper.usb_devices("1a86", "5722", str(self.usb.sysfs))
+            self.assertEqual(len(found), 1)
+            self.assertTrue(found[0]["storage"])
+            self.assertEqual(found[0]["path"], "")
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.assertRaises(helper.Refused) as raised:
+                    self.execute(self.request(subsystem=subsystem,
+                                              sha256=helper.rule_digest(subsystem, "1a86", "5722")))
+                self.assertEqual(raised.exception.status, helper.EXIT_STORAGE)
+            self.assertEqual(self.commands, [])
+            self.assertEqual(list(self.directory.iterdir()), [])
+            # Nor is a list that is too long triggered in part: it is an error, and a removal says it is uncertain.
+            with self.assertRaises(OSError):
+                helper.trigger_targets("1a86", "5722", str(self.usb.sysfs), self.usb.prefix)
+            self.make_rule()
+            with self.assertRaises(helper.Incomplete):
+                self.execute(self.request(remove=True, sha256=""))
+            self.assertEqual([item[0] for item in self.commands], [["/usr/bin/udevadm", "control", "--reload"]])
+
+    def test_going_over_the_limit_of_interfaces_is_a_refusal_and_not_a_cut(self):
+        usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        usb.add(classes=("03", "03", "03"))
+        self.assertFalse(helper.usb_devices("1a86", "5722", str(usb.sysfs))[0]["storage"])
+        with patch.object(helper, "MAX_SYSFS_ENTRIES", 2):
+            self.assertTrue(helper.usb_devices("1a86", "5722", str(usb.sysfs))[0]["storage"])
+            with self.assertRaises(helper.Refused) as raised:
+                self.execute(self.request(), sysfs=str(usb.sysfs))
+            self.assertEqual(raised.exception.status, helper.EXIT_STORAGE)
+
+    def test_main_answers_10_for_an_uncertain_result_and_1_for_a_plain_failure(self):
+        arguments = ["--subsystem", "usb", "--vendor", "1a86", "--product", "5722", "--sha256", self.digest]
+        self.assertEqual(helper.EXIT_INCOMPLETE, 10)
+        for status, error in ((10, helper.Incomplete("udev may not have read it")), (1, OSError("restorecon failed"))):
+            with self.subTest(status=status), patch("os.geteuid", return_value=0), patch("os.umask"), \
+                    patch.object(helper, "execute", side_effect=error), redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(helper.main(arguments), status)
+                self.assertIn("uncertain" if status == 10 else "failed", stderr.getvalue())
 
     def test_removing_deletes_only_the_generated_file_and_triggers_change_on_the_device_tree(self):
         self.directory.mkdir()
@@ -1242,6 +1455,11 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(udev_uaccess.HID_NODE.pattern, helper.HID_NODE.pattern)
         self.assertEqual(udev_uaccess.MAX_WALK_ENTRIES, helper.MAX_WALK_ENTRIES)
         self.assertEqual(udev_uaccess.MAX_WALK_DEPTH, helper.MAX_WALK_DEPTH)
+        self.assertEqual(udev_uaccess.MAX_SYSFS_ENTRIES, helper.MAX_SYSFS_ENTRIES)
+        self.assertEqual(udev_uaccess.HELPER_INCOMPLETE, helper.EXIT_INCOMPLETE)
+        self.assertEqual(helper.EXIT_INCOMPLETE, 10)
+        self.assertEqual(udev_uaccess.OVERFLOW["classes"], [helper.UNREADABLE_CLASS])
+        self.assertTrue(udev_uaccess.OVERFLOW["storage"] and helper.OVERFLOW["storage"])
         self.assertEqual((helper.EXIT_STORAGE, helper.EXIT_NOT_CONNECTED, helper.EXIT_HUB, helper.EXIT_KEYBOARD,
                           helper.EXIT_WIRELESS, helper.EXIT_FOREIGN_HID, helper.EXIT_NOT_ALLOWED),
                          (3, 4, 5, 6, 7, 8, 9))

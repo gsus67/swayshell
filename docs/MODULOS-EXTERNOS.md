@@ -152,6 +152,15 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   hidraw y tty), con root y modo 0644, restaura el contexto SELinux, recarga udev y lanza
   `udevadm trigger --action=change --parent-match=<ruta sysfs>` sobre el dispositivo y todo
   lo que cuelga de él (hidraw, tty), no sobre todos los dispositivos del fabricante.
+  Superar cualquier límite de recorrido (dispositivos o interfaces de sysfs, profundidad,
+  nodos HID) **es un rechazo, nunca un recorte silencioso**: se trata como una clase ilegible,
+  es decir, como almacenamiento (estado 3) o, en un nodo HID, como ajeno (estado 8).
+  Si, ya escrita la regla, falla `restorecon` o `udevadm`, el ayudante **deshace la
+  escritura** (vuelve a dejar el fichero anterior, o borra el nuevo si no había ninguno, y
+  recarga udev) y lo comunica como un fallo normal (estado 1). Si no puede deshacerlo del
+  todo, o algún `trigger` ya había llegado a un nodo (su ACL `uaccess` persiste hasta
+  desconectarlo), o falla la recarga tras borrar la regla con `--remove`, el resultado es
+  **incierto** (estado 10) y la ventana lo dice y vuelve a leer el estado real.
   `--remove` borra la regla y lanza el mismo `change` sobre el árbol del dispositivo.
   Quitar la regla no retira el acceso ya concedido: el del nodo que está conectado se
   mantiene hasta que se desconecte, así que tras quitarla hay que **desconectarlo y volver
@@ -167,9 +176,15 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   (`*:e0????:*`), almacenamiento (`*:08????:*`) ni un concentrador (`*:09????:*`) y, en la
   regla `usb`, que `bDeviceClass` no sea `e0`, `09` ni `08`. Así, un teclado, un adaptador
   `e0`, un concentrador o un almacenamiento que comparta los ids y se conecte **después** no
-  recibe el acceso. Los ids **no autentican nada** y no son únicos: `5131:2007` (la pantalla
-  de la lista) es también el id que `usb.ids` registra para un lector de tarjetas
-  magnéticas que se comporta como un teclado; esa condición lo excluye. Lo que **queda**: un
+  recibe el acceso. En las reglas `hidraw` y `tty`, `ATTRS{idVendor}` y `ATTRS{idProduct}`
+  son solo un filtro barato antes de `usb_id` (dejan pasar todo nodo con esos ids en algún
+  antecesor, un superconjunto de lo que `usb_id` acepta); lo que decide es
+  `ENV{ID_VENDOR_ID}` e `ENV{ID_MODEL_ID}` después de la importación. Los ids **no
+  autentican nada** y no son únicos: `5131:2007` (la pantalla de la lista) es también el id
+  que `usb.ids` registra para un lector de tarjetas magnéticas que se comporta como un
+  teclado; **si** ese lector declara el protocolo de arranque de teclado (clase 03,
+  protocolo 01), la condición de arriba lo excluye; si no lo declara, no se distingue y lo
+  cubre el riesgo del teclado sin protocolo de arranque (más abajo). Lo que **queda**: un
   dispositivo falsificado o ajeno con los mismos ids que no declare ninguna de esas clases ni
   el protocolo de arranque de teclado se conecta **después** y recibe el mismo acceso (la
   comprobación de sysfs mira lo que está conectado en ese momento, no lo que se conectará).
@@ -183,6 +198,15 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   arranque HID (clase 03, protocolo 01) no se distingue de otro dispositivo HID, ni desde
   sysfs ni en la regla; para hidraw, el permiso lo lee entonces cualquier proceso del
   usuario. Es un riesgo residual que no se puede cerrar sin sondear el dispositivo.
+- **Descriptor malformado o mayor de unos 512 bytes.** `usb_id` lee el descriptor de
+  configuración en un búfer de unos 512 bytes y recorre sus interfaces confiando en las
+  longitudes que declara. Un dispositivo con un descriptor mayor que ese búfer o malformado
+  (por ejemplo, una longitud de descriptor menor que 3) puede hacer que `usb_id` deje
+  incompleto `ID_USB_INTERFACES` y no vea una interfaz de teclado, de modo que la
+  comparación de la regla no la rechace en un evento posterior. La comprobación al
+  instalar lee sysfs, no usa `usb_id`, y no se deja engañar por eso, pero solo mira lo que
+  está conectado entonces. Es el comportamiento de `usb_id`, y no se puede cerrar desde la
+  regla.
 - **Adaptadores Bluetooth y puentes USB (I2C, serie).** Un adaptador Bluetooth se rechaza
   siempre por su clase `e0`, tenga o no ya teclados conectados. Un puente USB–I2C o
   USB–serie no tiene una clase que lo delate (suele declarar clase de fabricante `ff` o

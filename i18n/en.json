@@ -2595,6 +2595,7 @@
   "udev.failed": "The rule of the device could not be changed.",
   "udev.cancelled": "The authorization was cancelled. Nothing was changed.",
   "udev.uncertain": "The change did not finish in time and may have been made. The state is read again.",
+  "udev.incomplete": "The change failed halfway and could not be fully undone: the rule or the access to the device may have been left changed. The state is read again.",
   "udev.identity": "{manufacturer} · {product} (USB classes: {classes})",
   "udev.not_connected_state": "It is not connected: what device it is cannot be checked. Connect it to install the permission.",
   "udev.not_connected": "The device is not connected, so what it is cannot be checked. Connect it and try again.",

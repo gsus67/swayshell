@@ -14,9 +14,11 @@ rejects the installation of any other device, even one the driver declares, with
 
 The rule of a `usb` device matches the device itself (`DEVTYPE=="usb_device"`) and never what hangs from it
 (disks, input, sound), but it gives raw access to the device through usbfs. The rule of a `hidraw` or `tty`
-node asks the `usb_id` builtin for the identifiers of the nearest USB interface or device, not those of every
-parent (as `ATTRS`, which climbs through every parent, would), so it never reaches the nodes of another USB
-device that hangs below a device with those identifiers. `usb_id` does not stop at another bus, though: a
+node decides with the identifiers that the `usb_id` builtin reads from the nearest USB interface or device,
+not with those of every parent (as `ATTRS`, which climbs through every parent, would), so it never reaches
+the nodes of another USB device that hangs below a device with those identifiers (`ATTRS{idVendor}` and
+`ATTRS{idProduct}` only come first as a cheap filter, so that the builtin runs for the nodes that have those
+identifiers above them and not for every node of the system). `usb_id` does not stop at another bus, though: a
 Bluetooth or I2C node below a USB adapter or bridge gets the identifiers of the adapter or bridge. A request
 for hidraw or tty never produces the usbfs rule, even when the vendor's rule also says `SUBSYSTEMS=="usb"`.
 
@@ -28,18 +30,27 @@ that cannot be read; all of that also inside a composite device. For hidraw it i
 USB device, there is a HID node (`BBBB:VVVV:PPPP.NNNN`) that is not on bus 0003 or does not hang directly from
 an interface of that device (also one nested below another HID node: the I2C adapter of a CP2112 or MCP2221
 hangs from the HID node of the bridge, and the keyboard behind a receiver from the one of the receiver), or when
-that part of sysfs cannot be read (links are not followed). The helper checks the same in sysfs as root: its
-client is not trusted.
+that part of sysfs cannot be read (links are not followed). Going over any limit of those walks (the entries
+of the walk, its depth, the USB devices of sysfs or the interfaces of one device) is a refusal too, never a
+silent cut: the device counts as one whose class cannot be read. The helper checks the same in sysfs as
+root: its client is not trusted. If `restorecon` or `udevadm` fails after the helper wrote the rule, the helper
+puts the previous file back and the answer is a plain failure; if it cannot, or a device had already been
+reached, the answer is uncertain (status 10) and the state is read again.
 
 The written rule repeats that refusal on every event (the interface classes through `ID_USB_INTERFACES`, and
 for `usb` the device class through `bDeviceClass`), so a keyboard, a wireless controller, a hub or a storage
 device that shares the identifiers and is connected later is not tagged. The identifiers alone are not unique:
-5131:2007 is also registered for a magnetic card reader that types as a keyboard, which that condition excludes.
+5131:2007 is also registered for a magnetic card reader that types as a keyboard; that condition excludes it
+only if it declares the boot protocol of a keyboard (03/xx/01), and if it does not it is one more case of the
+risk below.
 
 Risks that remain, and that are documented in docs/MODULOS-EXTERNOS.md: a counterfeit device that is connected
 later with the same identifiers and does not declare a keyboard boot protocol, a wireless, hub or storage
-class gets the access (the check reads what is connected now); a bridge without HID children when it is checked may get one later; usbfs lets a process of
-the user change the configuration of the device; the ACL that `uaccess` grants to a node that already exists
+class gets the access (the check reads what is connected now); a bridge without HID children when it is
+checked may get one later; `usb_id` reads the descriptors of the device with a fixed-size buffer (some 512
+bytes) and stops at a descriptor that is malformed (a length under 3), so a device made for it could leave an
+interface out of `ID_USB_INTERFACES` and so pass the condition of the rule (the check at install time reads
+sysfs and is not fooled by that); usbfs lets a process of the user change the configuration of the device; the ACL that `uaccess` grants to a node that already exists
 stays until the device is unplugged, also after the rule is removed (the `change` event the helper triggers
 does not take it away; removing the rule only stops granting it to what is connected later); and a keyboard
 that does not declare the HID boot protocol cannot be told from sysfs.
@@ -80,6 +91,10 @@ HID_NODE = re.compile(r"([0-9a-f]{4}):[0-9a-f]{4}:[0-9a-f]{4}\.[0-9a-f]{4}", re.
 MAX_SYSFS_ENTRIES = 1024
 MAX_WALK_ENTRIES = 8192
 MAX_WALK_DEPTH = 8
+# What `connected_devices` returns when sysfs lists more entries than `MAX_SYSFS_ENTRIES`: nothing is skipped
+# silently. The class cannot be read, so the device is refused as storage.
+OVERFLOW = {"manufacturer": "-", "product": "-", "classes": [UNREADABLE_CLASS], "storage": True, "hub": False,
+            "keyboard": False, "wireless": False, "foreign_hid": False}
 SUBSYSTEMS = ("usb", "hidraw", "tty")
 MAX_FILE_BYTES = 256 * 1024
 MAX_RULES_FILES = 8
@@ -99,6 +114,9 @@ PKEXEC_CANCELLED = (126, 127)
 # not on its list (when installing, before reading anything; a removal is never refused for that).
 HELPER_REFUSALS = {3: "udev.storage", 4: "udev.not_connected", 5: "udev.hub", 6: "udev.keyboard",
                    7: "udev.wireless", 8: "udev.foreign_hid", 9: "udev.not_allowed"}
+# Exit status of the helper when a change failed after it started and could not be undone, or had already reached
+# a device (or a removal failed after the file was deleted): not a refusal and not a plain failure.
+HELPER_INCOMPLETE = 10
 # The only devices the step serves (subsystem, vendor, product): the same list the helper has, fixed there as
 # root (scripts/udev_uaccess_helper.py; a test compares them).
 ALLOWED_DEVICES = frozenset({
@@ -127,21 +145,26 @@ def rule_text(subsystem, vendor, product):
 
     For `usb` it is the device itself: with `SUBSYSTEMS=="usb"` and `ATTRS` it would also tag every node that
     hangs from the device (disks, input, sound), which the vendor's rule did not. For `hidraw` and `tty` the
-    identifiers come from `usb_id`, which reads the USB device nearest to the node: `ATTRS` matches any parent,
-    so with the identifiers of a hub it would tag every node below the hub.
+    identity that decides comes from `usb_id`, which reads the USB device nearest to the node
+    (`ENV{ID_VENDOR_ID}` and `ENV{ID_MODEL_ID}`): `ATTRS` matches any parent, so with the identifiers of a hub
+    it would tag every node below the hub. Before the builtin, though, `ATTRS{idVendor}` and
+    `ATTRS{idProduct}` are only a cheap filter: they let through every node with those identifiers somewhere
+    above it (the nearest USB device or one farther up), which is a superset of what `usb_id` accepts, so the
+    builtin runs only for those nodes and the exact comparison after it is what decides; the filter never
+    tags anything by itself.
     Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
     `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
-    identifiers and is connected later is not tagged. The comparison with `usb_id` goes after the one that
-    is cheap (`ATTR` for `usb`), so the builtin runs only for the device of the rule.
+    identifiers and is connected later is not tagged. In every rule the cheap comparisons (`ATTR` for `usb`,
+    `ATTRS` for the others) go before `usb_id`.
     """
     if subsystem == "usb":
         return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
                 + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
                 + '", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
                 + '", TAG+="uaccess"\n')
-    return ('SUBSYSTEM=="' + subsystem + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor
-            + '", ENV{ID_MODEL_ID}=="' + product + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
-            + '", TAG+="uaccess"\n')
+    return ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="' + product
+            + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product
+            + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
 
 
 def rule_name(subsystem, vendor, product):
@@ -322,14 +345,17 @@ def sysfs_text(directory, name):
 def interface_classes(directory, device_name):
     """(classes, keyboard) of a USB device: its `bDeviceClass` and every `bInterfaceClass` (`??` when one
     cannot be read), and whether an interface is a HID keyboard (class 03, protocol 01; a HID interface whose
-    protocol cannot be read counts as one)."""
+    protocol cannot be read counts as one). More interfaces than `MAX_SYSFS_ENTRIES` is a refusal, never a
+    cut: the class of the ones that would not be read counts as unreadable."""
     classes = {(sysfs_text(directory, "bDeviceClass") or UNREADABLE_CLASS).lower()}
     keyboard = False
     try:
         children = sorted(entry for entry in os.listdir(directory) if entry.startswith(device_name + ":"))
     except OSError:
         return classes | {UNREADABLE_CLASS}, keyboard
-    for child in children[:MAX_SYSFS_ENTRIES]:
+    if len(children) > MAX_SYSFS_ENTRIES:
+        return classes | {UNREADABLE_CLASS}, keyboard
+    for child in children:
         path = os.path.join(directory, child)
         interface_class = (sysfs_text(path, "bInterfaceClass") or UNREADABLE_CLASS).lower()
         classes.add(interface_class)
@@ -401,16 +427,20 @@ def connected_devices(vendor, product, sysfs=SYSFS_USB):
     "wireless": bool, "foreign_hid": bool}]. `storage` is true for a mass-storage interface (class 08, also in
     a composite device) and for a class that cannot be read: it fails closed. `hub` is true for class 09 (the
     device or an interface), `keyboard` for a HID keyboard interface (class 03, protocol 01), `wireless` for
-    class e0 (the device or an interface) and `foreign_hid` as `foreign_hid` says.
+    class e0 (the device or an interface) and `foreign_hid` as `foreign_hid` says. A list longer than
+    `MAX_SYSFS_ENTRIES` is not cut: it gives one entry (`OVERFLOW`) whose class cannot be read, so that it is
+    refused as storage.
     """
     try:
-        names = sorted(os.listdir(sysfs))
+        names = sorted(name for name in os.listdir(sysfs) if ":" not in name)
     except OSError:
         return []
+    if len(names) > MAX_SYSFS_ENTRIES:
+        return [dict(OVERFLOW)]
     found = []
-    for name in names[:MAX_SYSFS_ENTRIES]:
+    for name in names:
         directory = os.path.join(sysfs, name)
-        if ":" in name or sysfs_text(directory, "idVendor") != vendor or sysfs_text(directory, "idProduct") != product:
+        if sysfs_text(directory, "idVendor") != vendor or sysfs_text(directory, "idProduct") != product:
             continue
         classes, keyboard = interface_classes(directory, name)
         found.append({
@@ -574,6 +604,8 @@ def change(remove, subsystem, vendor, product, sha256="", *, runner=None, sysfs=
                 return ""
             if result.returncode in PKEXEC_CANCELLED:
                 return "udev.cancelled"
+            if result.returncode == HELPER_INCOMPLETE:
+                return "udev.incomplete"
             return HELPER_REFUSALS.get(result.returncode, "udev.failed")
     except (subprocess.TimeoutExpired, Interrupted):
         pass

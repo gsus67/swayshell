@@ -19,10 +19,12 @@ again.
 The rule file is 70-swayshell-<vendor>-<product>.rules for `usb` and 70-swayshell-<subsystem>-<vendor>-<product>.rules
 for the others, owned by root, mode 0644. `70` comes before 73-seat-late.rules, where `uaccess` is applied.
 The `usb` rule matches only the device (`DEVTYPE=="usb_device"`), never what hangs from it. The `hidraw` and
-`tty` rules take the identifiers from the `usb_id` builtin, which reads the nearest USB interface or device
-even when another bus lies in between (a Bluetooth or I2C node below a USB adapter or bridge gets the
-identifiers of that adapter or bridge), not from `ATTRS`, which climbs through every parent and would reach
-what hangs below a hub with those identifiers.
+`tty` rules decide with the identifiers of the `usb_id` builtin, which reads the nearest USB interface or
+device even when another bus lies in between (a Bluetooth or I2C node below a USB adapter or bridge gets the
+identifiers of that adapter or bridge), not with `ATTRS`, which climbs through every parent and would reach
+what hangs below a hub with those identifiers. `ATTRS{idVendor}` and `ATTRS{idProduct}` only come first as a
+cheap filter, so that the builtin runs for the nodes that have those identifiers above them and not for every
+node of the system; the comparison with what `usb_id` exports is what decides.
 
 The client is not trusted, so, before writing anything and once the arguments are validated, the list is
 checked here as root to install (status 9; a removal is not checked against the list). Then it reads sysfs
@@ -34,7 +36,13 @@ whose protocol cannot be read as a keyboard. For `hidraw` it also refuses (statu
 there is a HID node (`BBBB:VVVV:PPPP.NNNN`) that is not on bus 0003 or does not hang directly from an interface
 of that device (a Bluetooth keyboard below an adapter, a HID device behind an I2C bridge, whose adapter hangs
 from the HID node of the bridge itself, or a keyboard nested below the HID node of a receiver), or when that
-part of sysfs cannot be read; the search goes down inside the plain HID nodes too and links are never followed. Those refusals have no way round. After a change (also a
+part of sysfs cannot be read; the search goes down inside the plain HID nodes too and links are never followed. Going over any limit of those walks (the entries of the walk, its depth, the USB
+devices of sysfs or the interfaces of one device) is a refusal too, never a silent cut: the device counts as
+one whose class cannot be read. Those refusals have no way round. If `restorecon` or `udevadm` fails after the
+rule was written, the previous file is put back (or the new one deleted) and udev reads it again, and the
+failure is reported as such (status 1); if that cannot be done, or a trigger had already reached a device
+(its access stays until it is unplugged), the outcome is reported as uncertain (status 10), also when a
+removal fails after the file was deleted. After a change (also a
 removal) it triggers a `change` event on the device and everything that hangs from it (`--parent-match`), so
 that the rule takes effect for what is connected now. Removing the rule does not take away an access that was
 already granted: the access of the node that is connected stays until the device is unplugged.
@@ -42,17 +50,22 @@ The rule repeats on every event the refusal of the interface classes (`ID_USB_IN
 keyboard 03/protocol 01, wireless e0, storage 08, hub 09) and, for `usb`, of the device class (`bDeviceClass`
 e0, 09, 08): a keyboard, a wireless controller, a hub or a storage device that shares the identifiers and is
 connected later is not tagged, whatever it declares at that moment. The identifiers alone are not unique
-(5131:2007 is also registered for a magnetic card reader that types as a keyboard, which that condition
-excludes). What remains: a device that shares the identifiers and does not declare the boot protocol of a
-keyboard gets the access too; a bridge without HID children when it is checked may get one later (the check
-reads what is connected now); and through usbfs a process of the user can change the configuration of the
-device (see docs/MODULOS-EXTERNOS.md).
+(5131:2007 is also registered for a magnetic card reader that types as a keyboard; that condition excludes
+it only if it declares the boot protocol of a keyboard, 03/xx/01, and if it does not it is one more case of
+the next risk). What remains: a device that shares the identifiers and does not declare the boot protocol
+of a keyboard gets the access too; a bridge without HID children when it is checked may get one later (the
+check reads what is connected now); `usb_id` reads the descriptors of the device with a fixed-size buffer
+(some 512 bytes) and stops at a descriptor that is malformed (a length under 3), so a device made for it
+could leave an interface out of `ID_USB_INTERFACES` and so pass the condition of the rule (the check at
+install time reads sysfs and is not fooled by that); and through usbfs a process of the user can change the
+configuration of the device (see docs/MODULOS-EXTERNOS.md).
 Everything here uses only the standard library and absolute paths: the interpreter runs isolated (`-I`).
 """
 
 import hashlib
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -73,6 +86,10 @@ HID_NODE = re.compile(r"([0-9a-f]{4}):[0-9a-f]{4}:[0-9a-f]{4}\.[0-9a-f]{4}", re.
 MAX_SYSFS_ENTRIES = 1024
 MAX_WALK_ENTRIES = 8192
 MAX_WALK_DEPTH = 8
+# What `usb_devices` returns when sysfs lists more entries than `MAX_SYSFS_ENTRIES`: nothing is skipped
+# silently. The class cannot be read (so it is refused as storage) and there is no path to trigger.
+OVERFLOW = {"path": "", "storage": True, "hub": False, "keyboard": False, "wireless": False,
+            "foreign_hid": False}
 EXIT_STORAGE = 3
 EXIT_NOT_CONNECTED = 4
 EXIT_HUB = 5
@@ -80,6 +97,8 @@ EXIT_KEYBOARD = 6
 EXIT_WIRELESS = 7
 EXIT_FOREIGN_HID = 8
 EXIT_NOT_ALLOWED = 9
+EXIT_INCOMPLETE = 10
+MAX_RULE_BYTES = 4096
 SUBSYSTEMS = ("usb", "hidraw", "tty")
 # The only devices this program serves (subsystem, vendor, product). It is closed on purpose: the client and
 # the rules of a driver are not trusted. lib/swayshell/udev_uaccess.py keeps the same list (a test compares them).
@@ -113,24 +132,34 @@ class Refused(Exception):
         self.status = status
 
 
+class Incomplete(Exception):
+    """The change failed after it started and could not be undone (or may already have reached a device): its
+    outcome is uncertain, which is told apart from a plain failure (status 10)."""
+
+
 def rule_text(subsystem, vendor, product):
     """The only rule this program writes (the device itself for `usb`, never what hangs from it).
 
-    For `hidraw` and `tty` the identifiers come from `usb_id`, which reads the USB device nearest to the node:
-    `ATTRS` matches any parent, so with the identifiers of a hub it would tag every node below the hub.
+    For `hidraw` and `tty` the identity that decides comes from `usb_id`, which reads the USB device nearest to
+    the node (`ENV{ID_VENDOR_ID}` and `ENV{ID_MODEL_ID}`): `ATTRS` matches any parent, so with the identifiers
+    of a hub it would tag every node below the hub. Before the builtin, though, `ATTRS{idVendor}` and
+    `ATTRS{idProduct}` are only a cheap filter: they let through every node with those identifiers somewhere
+    above it (the nearest USB device or one farther up), which is a superset of what `usb_id` accepts, so the
+    builtin runs only for those nodes and the exact comparison after it is what decides; the filter never
+    tags anything by itself.
     Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
     `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
-    identifiers and is connected later is not tagged. The comparison with `usb_id` goes after the one that
-    is cheap (`ATTR` for `usb`), so the builtin runs only for the device of the rule.
+    identifiers and is connected later is not tagged. In every rule the cheap comparisons (`ATTR` for `usb`,
+    `ATTRS` for the others) go before `usb_id`.
     """
     if subsystem == "usb":
         return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
                 + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
                 + '", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
                 + '", TAG+="uaccess"\n')
-    return ('SUBSYSTEM=="' + subsystem + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor
-            + '", ENV{ID_MODEL_ID}=="' + product + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
-            + '", TAG+="uaccess"\n')
+    return ('SUBSYSTEM=="' + subsystem + '", ATTRS{idVendor}=="' + vendor + '", ATTRS{idProduct}=="' + product
+            + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor + '", ENV{ID_MODEL_ID}=="' + product
+            + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES + '", TAG+="uaccess"\n')
 
 
 def rule_name(subsystem, vendor, product):
@@ -216,14 +245,17 @@ def sysfs_text(directory, name):
 def interface_classes(directory, device_name):
     """(classes, keyboard) of a USB device: its `bDeviceClass` and every `bInterfaceClass` (`??` when one
     cannot be read), and whether an interface is a HID keyboard (class 03, protocol 01; a HID interface whose
-    protocol cannot be read counts as one)."""
+    protocol cannot be read counts as one). More interfaces than `MAX_SYSFS_ENTRIES` is a refusal, never a
+    cut: the class of the ones that would not be read counts as unreadable."""
     classes = {(sysfs_text(directory, "bDeviceClass") or UNREADABLE_CLASS).lower()}
     keyboard = False
     try:
         children = sorted(entry for entry in os.listdir(directory) if entry.startswith(device_name + ":"))
     except OSError:
         return classes | {UNREADABLE_CLASS}, keyboard
-    for child in children[:MAX_SYSFS_ENTRIES]:
+    if len(children) > MAX_SYSFS_ENTRIES:
+        return classes | {UNREADABLE_CLASS}, keyboard
+    for child in children:
         path = os.path.join(directory, child)
         interface_class = (sysfs_text(path, "bInterfaceClass") or UNREADABLE_CLASS).lower()
         classes.add(interface_class)
@@ -275,16 +307,19 @@ def usb_devices(vendor, product, sysfs=SYSFS_USB):
     mass-storage interface (class 08, also in a composite device) and for a class that cannot be read. `hub`
     is true for class 09 (the device or an interface), `keyboard` for a HID keyboard interface (class 03,
     protocol 01), `wireless` for class e0 (the device or an interface) and `foreign_hid` as `foreign_hid`
-    says.
+    says. A list longer than `MAX_SYSFS_ENTRIES` is not cut: it gives one entry without a path whose class
+    cannot be read (`OVERFLOW`), so that an installation is refused as storage and a trigger fails.
     """
     try:
-        names = sorted(os.listdir(sysfs))
+        names = sorted(name for name in os.listdir(sysfs) if ":" not in name)
     except OSError:
         return []
+    if len(names) > MAX_SYSFS_ENTRIES:
+        return [dict(OVERFLOW)]
     found = []
-    for name in names[:MAX_SYSFS_ENTRIES]:
+    for name in names:
         directory = os.path.join(sysfs, name)
-        if ":" in name or sysfs_text(directory, "idVendor") != vendor or sysfs_text(directory, "idProduct") != product:
+        if sysfs_text(directory, "idVendor") != vendor or sysfs_text(directory, "idProduct") != product:
             continue
         classes, keyboard = interface_classes(directory, name)
         found.append({"path": os.path.realpath(directory),
@@ -305,7 +340,8 @@ def check_devices(devices, subsystem):
         raise Refused(EXIT_NOT_CONNECTED, "the device is not connected")
     for item in devices:
         if item["storage"]:
-            raise Refused(EXIT_STORAGE, "the device has a mass-storage interface (class 08)")
+            raise Refused(EXIT_STORAGE, "the device has a mass-storage interface (class 08) or a class that "
+                                        "cannot be read")
         if item["hub"]:
             raise Refused(EXIT_HUB, "the device is a hub (class 09)")
         if item["keyboard"]:
@@ -316,17 +352,81 @@ def check_devices(devices, subsystem):
             raise Refused(EXIT_FOREIGN_HID, "a HID node below the device is not a plain USB one")
 
 
-def reload_rules(runner, vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES):
+def reload_udev(runner):
+    run_command(runner, [UDEVADM, "control", "--reload"])
+
+
+def trigger_targets(vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES):
+    """The sysfs paths of the connected devices with those ids to trigger `change` on.
+
+    A path outside the kernel's device tree (or gone since it was listed) is never passed to udevadm. A
+    list too long to be read whole is an error (`OSError`), never a cut: a device that was not read would
+    keep what the rule gives or takes.
+    """
+    targets = []
+    for device in usb_devices(vendor, product, sysfs):
+        if not device["path"] and device["storage"]:
+            raise OSError("sysfs lists more USB devices than this program reads")
+        if device["path"].startswith(prefix) and os.path.isdir(device["path"]):
+            targets.append(device["path"])
+    return targets
+
+
+def reload_rules(runner, vendor, product, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES, done=None):
     """Reload the rules and trigger `change` on each connected device with those ids and all that hangs from it.
 
     `--parent-match` reaches the children (hidraw, tty); an `--attr-match` would only reach the device.
-    `change` and not `add`: the `add` rules of other packages are not run again.
+    `change` and not `add`: the `add` rules of other packages are not run again. `done`, when it is given,
+    receives each path whose trigger worked, so that a failure says how far it got.
     """
-    run_command(runner, [UDEVADM, "control", "--reload"])
-    for device in usb_devices(vendor, product, sysfs):
-        # A path outside the kernel's device tree (or gone since it was listed) is never passed to udevadm.
-        if device["path"].startswith(prefix) and os.path.isdir(device["path"]):
-            run_command(runner, [UDEVADM, "trigger", "--action=change", "--parent-match=" + device["path"]])
+    reload_udev(runner)
+    for path in trigger_targets(vendor, product, sysfs, prefix):
+        run_command(runner, [UDEVADM, "trigger", "--action=change", "--parent-match=" + path])
+        if done is not None:
+            done.append(path)
+
+
+def read_rule(path):
+    """The bytes of the rule file that is in place, or None when there is none (to put it back on a failure).
+
+    Anything that is not a small regular file is an error before anything is written.
+    """
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError("the rule file in place is not a regular file")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with os.fdopen(descriptor, "rb") as handle:
+        data = handle.read(MAX_RULE_BYTES + 1)
+    if len(data) > MAX_RULE_BYTES:
+        raise OSError("the rule file in place is too big to be put back")
+    return data
+
+
+def restore_rule(runner, directory, name, previous):
+    """Put the rule file back as `read_rule` found it (or delete it when there was none) and reload udev.
+
+    True when the file and what udev reads are as they were; False when any step failed.
+    """
+    path = os.path.join(directory, name)
+    try:
+        if previous is None:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+        else:
+            write_atomically(directory, name, previous)
+            run_command(runner, [RESTORECON, "--", path])
+        reload_udev(runner)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
 
 
 def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=SYSFS_USB,
@@ -342,7 +442,12 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
             os.unlink(path)
         except FileNotFoundError:
             pass
-        reload_rules(runner, vendor, product, sysfs, prefix)
+        try:
+            reload_rules(runner, vendor, product, sysfs, prefix)
+        except (OSError, subprocess.SubprocessError) as error:
+            # The file is gone but udev may still hold the rule, or a device was not triggered: not a plain failure.
+            raise Incomplete("the rule file was removed but udev did not finish applying it: "
+                             + str(error)) from error
         return 0
     # An installation, before reading sysfs or touching the rules directory: only the closed list.
     if (subsystem, vendor, product) not in ALLOWED_DEVICES:
@@ -350,9 +455,24 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
     if request["sha256"] != rule_digest(subsystem, vendor, product):
         raise UsageError("sha256 does not match the rule this program writes")
     check_devices(usb_devices(vendor, product, sysfs), subsystem)
+    previous = read_rule(path)
     write_atomically(directory, name, rule_text(subsystem, vendor, product).encode("ascii"))
-    run_command(runner, [RESTORECON, "--", path])
-    reload_rules(runner, vendor, product, sysfs, prefix)
+    done = []
+    try:
+        run_command(runner, [RESTORECON, "--", path])
+        reload_rules(runner, vendor, product, sysfs, prefix, done)
+    except (OSError, subprocess.SubprocessError) as error:
+        # The new rule is on disk and udevd may already read it: put back what was there (or nothing).
+        undone = restore_rule(runner, directory, name, previous)
+        if not undone:
+            raise Incomplete("the change failed (" + str(error) + ") and the previous rule could not be put "
+                             "back: the new rule may be in place") from error
+        if done:
+            raise Incomplete("the change failed (" + str(error) + ") after it reached some devices: the "
+                             "previous rule was put back, but their access stays until they are unplugged"
+                             ) from error
+        # Nothing reached a device and the previous rule is back: a plain failure, nothing was changed.
+        raise
     return 0
 
 
@@ -369,6 +489,9 @@ def main(argv):
     except Refused as error:
         print("udev-uaccess: refused: " + str(error), file=sys.stderr)
         return error.status
+    except Incomplete as error:
+        print("udev-uaccess: uncertain: " + str(error), file=sys.stderr)
+        return EXIT_INCOMPLETE
     except (OSError, subprocess.SubprocessError) as error:
         print("udev-uaccess: failed: " + str(error), file=sys.stderr)
         return 1
