@@ -687,9 +687,11 @@ exists() {
     [[ -e $1 || -L $1 ]]
 }
 
-# normalize_dir prints a directory path the way Path writes it in the autostart script: repeated slashes,
-# "." components and a trailing slash are dropped (the root becomes empty, so "$dir/name" stays right).
-# The profile paths then come out as the script prints them, so a warning can take its copy of the path off.
+# normalize_dir prints a directory path in a form that Path leaves unchanged in the autostart script:
+# repeated slashes, "." components and a trailing slash are dropped (the root becomes empty, so
+# "$dir/name" stays right). It is not what Path writes for every input (Path keeps two leading slashes),
+# but Path leaves its output unchanged, so the profile paths come out as the script prints them and a
+# warning can take its copy of the path off.
 normalize_dir() {
     local path=$1 previous=
     while [[ $path != "$previous" ]]; do
@@ -1606,7 +1608,9 @@ elif ! offer_tty_login; then
 fi
 if [[ -n $profile ]]; then edit_login "$profile" --check; fi
 # A block from an earlier install is refreshed where nothing was asked (no terminal, a display manager,
-# a shell without a profile, end of input), unless the user said no; --yes does not skip the question.
+# a shell without a profile, end of input with nothing typed, or a yes or blank answer not closed with
+# Enter such as "s", Ctrl-D, Ctrl-D, which is no answer and so refreshes the asked profile's old block
+# too), unless the user said no (also "n", Ctrl-D, Ctrl-D); --yes does not skip the question.
 # What stops it (a block that is damaged, a read-only profile, a link to somewhere else) is reported
 # and the install goes on.
 stale_profiles=()

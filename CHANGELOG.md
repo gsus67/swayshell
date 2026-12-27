@@ -21,7 +21,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   shell (los parches sobre la shell de login fallaban de una forma distinta en cada una: `exit` con
   trabajos en zsh, `^C` mientras lee el perfil). El lanzador termina con 0 aunque falte `sway`, así
   que ese `sh` recoge el estado de `sway` por el descriptor 4 (que `sway` y sus hijos no heredan):
-  la sesión se cierra siempre (también con un `^C`) salvo con 127 (falta `sway` o el lanzador), y
+  la sesión se cierra siempre (también con un `^C`) salvo con 127 (falta `sway` o el lanzador; un `sway` que termine él mismo con 127 es
+  indistinguible), y
   entonces el `sh` se sustituye por `"${SHELL:-/bin/sh}" -l` con `SWAYSHELL_AUTOSTART=off`
   exportada, que la condición del bloque comprueba para no entrar en bucle: esa shell lee el perfil
   otra vez (las líneas anteriores al bloque se ejecutan de nuevo) y ejecuta las que lo siguen. El
@@ -31,7 +32,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   anterior, en su sitio (las líneas del usuario que lo siguen no cambian de orden), en cada perfil
   donde esté, también con finales de línea CRLF, cuando no se preguntó (sin terminal, con un gestor
   gráfico activo, con una shell de entrada no soportada, con la ventana del instalador cuando no
-  ofreció la opción, fin de entrada sin escribir nada); con `--yes` y terminal sí se pregunta. Si se
+  ofreció la opción, fin de entrada sin escribir nada, una respuesta afirmativa o vacía no cerrada con
+  Intro como `s`, Ctrl-D, Ctrl-D o espacios, Ctrl-D, Ctrl-D); con `--yes` y terminal sí se pregunta. Si se
   responde que no (o se desmarca la opción de la ventana), los bloques antiguos quedan como estaban,
   también si la respuesta se escribió sin Intro y se cerró con el fin de entrada (`n`, Ctrl-D,
   Ctrl-D). La pregunta acepta Intro, `s`, `si`, `sí`, `y` y `yes` (mayúsculas o minúsculas); antes
@@ -40,7 +42,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   página y retorno de carro). Una respuesta no cerrada con Intro nunca cuenta como sí, en ninguna
   pregunta del instalador (también las propuestas de paquetes): si, tras quitar los espacios, es
   afirmativa o está vacía (`s`, Ctrl-D, Ctrl-D) no es una respuesta y no se instala nada ni se
-  añade el bloque (como el fin de entrada sin escribir nada); cualquier otra rechaza. Los perfiles
+  añade el bloque (como el fin de entrada sin escribir nada), y por tanto sí refresca los bloques
+  antiguos, también el del perfil por el que se preguntó; cualquier otra rechaza y los conserva
+  (`n`, Ctrl-D, Ctrl-D). Los perfiles
   candidatos (`login_profile_candidates`) se normalizan (barras repetidas o finales en `HOME` o
   `ZDOTDIR`, componentes `.`) y se quita el que sea el mismo archivo que otro (`ZDOTDIR=$HOME/`), de modo
   que cada perfil sale una sola vez en los avisos y en `--dry-run`, también si es de solo lectura. La

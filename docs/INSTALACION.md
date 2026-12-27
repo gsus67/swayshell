@@ -580,10 +580,12 @@ arrancar Sway automáticamente al iniciar sesión en la primera consola
 `si`, `sí`, `y` y `yes` (con mayúsculas o minúsculas) aceptan; antes y después de la
 respuesta se quitan los caracteres de la clase `[:space:]` de la configuración regional
 (con `LC_ALL=C`, solo espacio, tabulador, salto de línea, tabulador vertical, salto de página y
-retorno de carro). Cualquier otra respuesta rechaza, también una escrita sin Intro y cerrada con
-el fin de entrada (`n`, Ctrl-D, Ctrl-D). Una respuesta afirmativa o vacía no cerrada con
-Intro (`s`, Ctrl-D, Ctrl-D) no cuenta como sí. El fin de entrada sin escribir nada
-y la ejecución sin terminal no añaden el bloque.
+retorno de carro). Cualquier otra respuesta rechaza (no se añade el bloque y los bloques
+antiguos se conservan), también una escrita sin Intro y cerrada con el fin de entrada
+(`n`, Ctrl-D, Ctrl-D). Una respuesta afirmativa o vacía no cerrada con Intro (`s`,
+Ctrl-D, Ctrl-D; espacios, Ctrl-D, Ctrl-D) no cuenta como sí ni como no: es «sin respuesta», como
+el fin de entrada sin escribir nada y la ejecución sin terminal. No añade el bloque, pero
+sí refresca los bloques antiguos, también el del perfil por el que se preguntó (ver más abajo).
 El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 `~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
 dash y ksh. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
@@ -605,9 +607,10 @@ que hace todo, de modo que el resultado no depende de cómo trate cada shell
 `sway`, así que ese `sh` recoge el estado de `sway` por un canal aparte (el
 descriptor 4, que `sway` y sus procesos hijos no heredan, de modo que uno que
 sobreviva no retrase el cierre); la salida de `sway` y del lanzador va al
-terminal. Al salir de Sway, sea con estado 0, con error o por una señal, la
-sesión se cierra, y también con un `^C`; vuelves al inicio de sesión de la
-consola. Si falta `sway` o el lanzador (estado 127), el inicio de sesión sigue
+terminal. Al salir de Sway, sea con estado 0, con un error distinto de 127 o por
+una señal, la sesión se cierra, y también con un `^C`; vuelves al inicio de sesión
+de la consola. Si falta `sway` o el lanzador (estado 127; un `sway` que termine él
+mismo con 127 es indistinguible), el inicio de sesión sigue
 abierto: el `sh` se sustituye por tu shell (`$SHELL`, o `/bin/sh` si no está
 definida) como shell de inicio de sesión (`-l`), con `SWAYSHELL_AUTOSTART=off`
 exportada para que el bloque no vuelva a ejecutarse. Esa shell lee el perfil
@@ -620,8 +623,9 @@ usa la consola del sistema y prescinde de un gestor gráfico.
 
 Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
 gestor gráfico activo, con una shell de entrada no soportada, con la ventana
-del instalador cuando no ofreció la opción o con el fin de entrada como
-respuesta), un bloque escrito por una versión anterior se reemplaza por el
+del instalador cuando no ofreció la opción, con el fin de entrada sin escribir
+nada, o con una respuesta afirmativa o vacía no cerrada con Intro como `s`,
+Ctrl-D, Ctrl-D), un bloque escrito por una versión anterior se reemplaza por el
 actual, en su sitio, en cada perfil donde esté, también en un perfil con
 finales de línea CRLF; las líneas que lo siguen no cambian de orden. Si
 respondes que no (o desmarcas la opción en la ventana del instalador), esos

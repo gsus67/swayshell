@@ -86,7 +86,7 @@ CREATED_PROFILE = b"# swayshell created this profile"
 # The launcher ends with status 0 even when sway is missing, so the console would close and open
 # again in a loop; sway's own status travels on fd 4 (closed for sway and its children, so a child
 # that outlives it cannot hold the substitution). The session ends in every case but 127: sway or
-# the launcher does not exist and the login stays open. The launcher's own status only stands in
+# the launcher does not exist (or sway itself ends with 127) and the login stays open. The launcher's own status only stands in
 # when sway reported none, so a 127 of the launcher after sway fell does not hide how sway ended.
 # Every one of those steps is done by a non-interactive /bin/sh that replaces the login shell (exec),
 # so nothing depends on how each shell (bash, zsh, dash, ksh) treats exit, background jobs, traps or

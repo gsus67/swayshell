@@ -3160,6 +3160,9 @@ class InstallTests(unittest.TestCase):
         for label, install in (
             ("without a terminal", lambda: self.install("--yes")),
             ("with no answer", lambda: self.install_with_login_answer(b"\x04")),
+            # A yes or blank not closed with Enter is no answer either: the old block is refreshed.
+            ("with yes not closed with Enter", lambda: self.install_with_login_answer(b"s\x04\x04")),
+            ("with spaces not closed with Enter", lambda: self.install_with_login_answer(b"  \x04\x04")),
             ("accepting the offer", lambda: self.install_with_login_answer(b"s\n")),
         ):
             with self.subTest(label):
