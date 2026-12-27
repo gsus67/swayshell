@@ -14,19 +14,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # La suite tarda 26-30 min en un solo job (#338): se reparte en 3 shards que corren en paralelo. Cada módulo de
-  # tests/unit va a exactamente un shard y uno nuevo entra solo (reparto en tests/ci_shards.py, con su prueba).
+  # La suite tarda 26-30 min en un solo job (#338): se reparte en shards que corren en paralelo (4 desde #500: con 3,
+  # el shard 1 tardaba 20-24 min en main y rozaba el límite). Cada módulo de tests/unit va a exactamente un shard y
+  # uno nuevo entra solo (reparto en tests/ci_shards.py, con su prueba).
   unit-shard:
     name: unit-shard (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h). Cada shard tarda unos 10 min
-    # (la suite entera, 26-30): 30 deja margen sin dejar el job colgado horas.
+    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h). Con 3 shards el primero tardaba
+    # 20-24 min en main (#500) y con 4 reparte menos carga: 30 min sigue dejando margen sin dejar el job colgado horas.
     timeout-minutes: 30
     strategy:
       # Si un shard falla, los otros siguen: así se ven todos los fallos de una vez.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     # Imagen oficial de Fedora: Quickshell sale de los repositorios oficiales,
     # así las pruebas QML se ejecutan en lugar de omitirse.
     container:

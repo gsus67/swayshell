@@ -74,7 +74,7 @@ Para una regresión concreta, por ejemplo la política de CI:
 python3 -m unittest tests.unit.test_ci_workflows
 ```
 
-En CI la suite se reparte en 3 shards (`unit-shard` en `.github/workflows/unit.yml`) para que
+En CI la suite se reparte en 4 shards (`unit-shard` en `.github/workflows/unit.yml`) para que
 tarde un tercio: `tests/ci_shards.py` descubre los módulos `tests/unit/test*.py` y cada uno corre
 en exactamente un shard, así que un módulo nuevo entra solo. Para ver o ejecutar lo que corre un
 shard:
@@ -94,7 +94,7 @@ shard:
 )
 ```
 
-El check `unit` es el resumen de los tres shards: falla si algún shard falla, se cancela o se
+El check `unit` es el resumen de los cuatro shards: falla si algún shard falla, se cancela o se
 omite. Si añades un módulo muy lento (decenas de segundos), apunta su duración en `WEIGHTS` de
 `tests/ci_shards.py` para mantener los shards equilibrados.
 

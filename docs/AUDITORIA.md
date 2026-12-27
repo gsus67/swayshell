@@ -75,7 +75,7 @@ Las severidades califican el impacto condicionado por las precondiciones descrit
 
 ### C09 — Media (corregido): una etiqueta omite verificaciones previas a integrar
 
-- Ubicación: `.github/workflows/unit.yml` (trabajos `unit-shard`, tres shards en matriz, y `unit`, su resumen), `.github/workflows/osv.yml` (trabajo `osv-scan`), `.github/workflows/codeql.yml` (trabajo `analyze`).
+- Ubicación: `.github/workflows/unit.yml` (trabajos `unit-shard`, cuatro shards en matriz, y `unit`, su resumen), `.github/workflows/osv.yml` (trabajo `osv-scan`), `.github/workflows/codeql.yml` (trabajo `analyze`).
 - Estado actual: los tres trabajos ya no condicionan su ejecución a la ausencia de `patch`. La evidencia y el impacto siguientes describen la revisión auditada.
 - Evidencia: `rg -n 'if:|patch|permissions:|uses:' .github/workflows/*.yml`. Los tres trabajos condicionan toda su ejecución a la ausencia de `patch`. Se aplica a cualquier modificación del PR; no hay filtro por alcance de archivos. El análisis de secretos, las reglas Python y ShellCheck del flujo de seguridad permanecen activos.
 - Impacto: cambios de código etiquetados pueden llegar a revisión sin esas regresiones ni esos dos análisis. El push a `main` los ejecuta después. No se consultaron las reglas remotas de protección de rama: no se afirma que un usuario sin permisos pueda etiquetar o integrar.

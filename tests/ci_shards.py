@@ -20,7 +20,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = "tests/unit"
 
-# Módulos lentos y su duración medida en local (segundos), con la suite completa en 1294 s (#338).
+# Módulos lentos y su duración medida en local (segundos), con la suite completa en 1294 s (#338). Son medidas de
+# entonces: la suite ha crecido (en #500, el shard 1 de 3, con 777 pruebas, tardaba 18 min en local) y no se han
+# vuelto a medir módulo a módulo, así que no se cambia ningún peso sin una medición nueva.
 # Se mantiene a mano: un módulo que ya no existe en `tests/unit` hace fallar `test_ci_shards`.
 WEIGHTS = {
     "tests.unit.test_install": 347,
