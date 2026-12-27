@@ -280,7 +280,9 @@ class ShellSourceTests(unittest.TestCase):
         # The option already selected in a group stays full by itself: only groupChoice, checkable and
         # checked, never `highlighted` (a focused Confirm that cannot be used is highlighted and
         # must stay dim) and never checkable alone (a box or a switch dims when it cannot be used).
-        self.assertRegex(own, r"opacity:\s*staticDisplay\s*\|\|\s*interactive\s*\|\|"
+        # `usable` is `interactive && enabled` (#502): a disabled button dims like an unavailable one.
+        self.assertRegex(own, r"readonly property bool usable:\s*interactive\s*&&\s*enabled\b")
+        self.assertRegex(own, r"opacity:\s*staticDisplay\s*\|\|\s*usable\s*\|\|"
                               r"\s*\(groupChoice\s*&&\s*checkable\s*&&\s*checked\)"
                               r"\s*\?\s*1\s*:\s*Theme\.disabledControlOpacity")
         for path in sorted((ROOT / "shell").rglob("*.qml")):
@@ -927,6 +929,68 @@ ShellRoot {
             self.assertLess(dimmed, 1)
             self.assertEqual((now_ready, now_waiting), (1, dimmed))
             self.assertEqual((now_picked, now_other), (dimmed, 1))
+
+    def test_disabled_buttons_look_and_read_as_unavailable(self):
+        # #502: `enabled: false` (its own or inherited) is told like `interactive: false`: dimmed and
+        # announced as unavailable, except a label (staticDisplay) and the current option of a group,
+        # which stay full. Both stay as they were once the button can be used again.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text('''
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+ShellRoot {
+    IconButton { id: ready; label: "Ready" }
+    IconButton { id: off; label: "Off"; enabled: false }
+    IconButton { id: info; label: "13:45"; enabled: false; staticDisplay: true }
+    IconButton { id: picked; label: "Picked"; enabled: false; checkable: true; checked: true; groupChoice: true; highlighted: true }
+    IconButton { id: other; label: "Other"; enabled: false; checkable: true; checked: false; groupChoice: true }
+    IconButton { id: box; label: "Risk"; enabled: false; checkable: true; checked: true; highlighted: true }
+    IconButton { id: again; label: "Again"; enabled: false }
+    Item {
+        enabled: false
+        IconButton { id: inherited; label: "Inherited" }
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            const all = [ready, off, info, picked, other, box, inherited];
+            const first = [all.map(item => item.opacity), all.map(item => item.Accessible.description)];
+            again.enabled = true;
+            console.log("RESULT " + JSON.stringify([first, Theme.disabledControlOpacity,
+                I18n.t("ui.control_unavailable"), again.opacity, again.Accessible.description]));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("WARN", output)
+            payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
+            (opacities, notes), dimmed, note, again_opacity, again_note = json.loads(payload)
+            self.assertLess(dimmed, 1)
+            self.assertNotIn(note, ("", "ui.control_unavailable"))
+            # Ready, disabled, a label, the current option of a group (full for being the current one),
+            # another option, a ticked box (checkable alone, so it dims) and one disabled by its parent.
+            self.assertEqual(opacities, [1, dimmed, 1, 1, dimmed, dimmed, dimmed])
+            self.assertEqual(notes, ["", note, "", note, note, note, note])
+            self.assertEqual((again_opacity, again_note), (1, ""))
 
     def test_power_panel_requires_deliberate_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
