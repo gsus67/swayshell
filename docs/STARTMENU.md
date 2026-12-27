@@ -1232,14 +1232,14 @@ Herramientas**, usan el color de texto del tema. Los iconos a color conservan su
 paleta original. Una prueba (`test_menu_and_maintenance_never_request_icons_over_the_network`)
 comprueba que `webicons.py` y `maintenance.py` ya no tienen las funciones de la caché de
 favicons ni el subcomando `web-icons`, y que `Panel.qml` y la ventana de paquetes no mencionan
-`web-icons`, `curl` ni los ejecutores de iconos. Además lo comprueba por ejecución, con un `curl`
-falso: `web-icons` ya no es un subcomando (`main` devuelve 2) y no lo lanza, y `probe` (las
-capacidades que consulta el menú), con `subprocess.run` parcheado para que falle, tampoco. Otra prueba
+`web-icons`, `curl` ni los ejecutores de iconos. Además lo comprueba por ejecución: `web-icons` ya no es un subcomando (`main` devuelve 2) y no
+lanza el `curl` falso, y `probe` (las capacidades que consulta el menú), con `subprocess.run`
+parcheado para que falle, no pide ningún programa llamado `curl`. Otra prueba
 (`test_installing_a_catalog_web_app_uses_its_packaged_icon_and_never_runs_curl`) instala
 WhatsApp, Corsair Hub, Xbox Cloud Gaming y GeForce NOW, con el icono empaquetado y sin él, con
-`subprocess.run` parcheado para que falle si algo lanza un programa y con el `curl` falso sin
-llamadas, y exige el icono empaquetado junto al lanzador (o el genérico si falta). La descarga
-del favicon queda solo para el lanzador con la URL que escribe la persona: lo comprueba
+`subprocess.run` parcheado para que falle si algo lanza un programa, y exige el icono empaquetado
+junto al lanzador (o el genérico si falta). El lanzador con la URL que escribe la persona sí
+descarga su favicon, como comprueba
 `test_only_a_web_app_with_the_url_of_the_person_downloads_its_favicon`.
 
 ## Apariencia de Thunar

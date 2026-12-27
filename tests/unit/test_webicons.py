@@ -788,10 +788,9 @@ class WebIconsTests(unittest.TestCase):
             self.assertEqual(main(["probe"]), 0)
         self.assertIsInstance(json.loads(output.getvalue()), dict)
         self.assertTrue(asked)
-        self.assertNotIn(str(self.fake_curl), [argv[0] for argv in asked])
-        self.assertEqual(self.curl_calls(), [])
-        # The launcher a person creates with their own URL is the only one that downloads a favicon: the
-        # catalog entries never reach it (see the installation test below).
+        # Any curl, not only the fake one: webicons has its own default path to the real program.
+        self.assertNotIn("curl", [Path(argv[0]).name for argv in asked])
+        # The menu and the package window have no runner that asks for icons.
         for relative in ("shell/modules/startmenu/Panel.qml", "shell/core/PackageWindow.qml"):
             source = (ROOT / relative).read_text(encoding="utf-8")
             for forbidden in ("web-icons", "webIconsRunner", "requestIconGroup", "fetchedIconGroups", "curl"):
