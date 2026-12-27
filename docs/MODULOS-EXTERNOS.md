@@ -94,9 +94,9 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
 - Muestra la regla que **genera ella misma** con una plantilla fija y su SHA-256, y pide
   confirmación. Para `usb` es solo el dispositivo, nunca lo que cuelga de él (discos,
   entrada, sonido):
-  `SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="…", ATTR{idProduct}=="…", TAG+="uaccess"`;
+  `SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="…", ATTR{idProduct}=="…", ATTR{bDeviceClass}!="e0|09|08", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", TAG+="uaccess"`;
   para hidraw y tty, `SUBSYSTEM=="hidraw"` o `"tty"` con
-  `IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="…", ENV{ID_MODEL_ID}=="…"`: `usb_id` da los
+  `IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="…", ENV{ID_MODEL_ID}=="…", ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"`: `usb_id` da los
   identificadores del dispositivo USB más cercano al nodo, así que la regla no alcanza a los
   nodos de **otro** dispositivo que cuelgue de uno con esos identificadores (con `ATTRS`, que
   recorre todos los ancestros, un concentrador con esos ids daría `uaccess` a todo lo de
@@ -161,8 +161,17 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
 
 **Riesgos que quedan (conocidos y aceptados al instalar el permiso):**
 
-- La regla depende **solo de `idVendor:idProduct`**, que no autentican nada: un dispositivo
-  falsificado con los mismos ids que se conecte **después** recibe el mismo acceso (la
+- La regla escrita **repite en cada evento** el rechazo de las clases (no solo al instalar):
+  añade a la comparación de `idVendor:idProduct` que `ID_USB_INTERFACES` (lo exporta
+  `usb_id`) no contenga un teclado HID de arranque (`*:03??01:*`), un controlador inalámbrico
+  (`*:e0????:*`), almacenamiento (`*:08????:*`) ni un concentrador (`*:09????:*`) y, en la
+  regla `usb`, que `bDeviceClass` no sea `e0`, `09` ni `08`. Así, un teclado, un adaptador
+  `e0`, un concentrador o un almacenamiento que comparta los ids y se conecte **después** no
+  recibe el acceso. Los ids **no autentican nada** y no son únicos: `5131:2007` (la pantalla
+  de la lista) es también el id que `usb.ids` registra para un lector de tarjetas
+  magnéticas que se comporta como un teclado; esa condición lo excluye. Lo que **queda**: un
+  dispositivo falsificado o ajeno con los mismos ids que no declare ninguna de esas clases ni
+  el protocolo de arranque de teclado se conecta **después** y recibe el mismo acceso (la
   comprobación de sysfs mira lo que está conectado en ese momento, no lo que se conectará).
   Quitar la regla cuando ya no se usa el dispositivo reduce esa ventana.
 - La regla `usb` da acceso a usbfs: un proceso del usuario puede **cambiar la configuración
@@ -170,9 +179,10 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   de clase se hicieron sobre la configuración que había al instalar el permiso.
 - El ACL que concede `uaccess` **persiste hasta que se desconecta** el dispositivo: tras
   quitar la regla hay que desconectarlo y volver a conectarlo (la ventana lo avisa).
-- Un teclado que no declare el protocolo de arranque HID (clase 03, protocolo 01) no se
-  distingue de otro dispositivo HID desde sysfs; para hidraw, el permiso lo lee entonces
-  cualquier proceso del usuario.
+- Un teclado (o un lector de tarjetas que haga de teclado) que no declare el protocolo de
+  arranque HID (clase 03, protocolo 01) no se distingue de otro dispositivo HID, ni desde
+  sysfs ni en la regla; para hidraw, el permiso lo lee entonces cualquier proceso del
+  usuario. Es un riesgo residual que no se puede cerrar sin sondear el dispositivo.
 - **Adaptadores Bluetooth y puentes USB (I2C, serie).** Un adaptador Bluetooth se rechaza
   siempre por su clase `e0`, tenga o no ya teclados conectados. Un puente USB–I2C o
   USB–serie no tiene una clase que lo delate (suele declarar clase de fabricante `ff` o
@@ -180,7 +190,7 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   USB normal, pero un puente que aún no tenga ningún hijo HID cuando se comprueba puede
   ganarlo **después** (se conecta un dispositivo I2C, o el controlador lo registra más
   tarde) y recibiría entonces el permiso `uaccess`, porque la regla solo mira
-  `idVendor:idProduct` y `usb_id`. Esa ventana no se puede cerrar desde sysfs; si el
+  `idVendor:idProduct`, `usb_id` y las clases de arriba. Esa ventana no se puede cerrar desde sysfs; si el
   módulo es de un puente de ese tipo, no instales el permiso `hidraw` (el de usbfs da el
   mismo control sobre el puente) y, si ya no lo usas, quita el permiso desde la ventana y
   desconecta y vuelve a conectar el dispositivo.

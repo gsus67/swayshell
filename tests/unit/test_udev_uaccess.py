@@ -3,6 +3,7 @@
 Temporary directories and injected runners only: nothing here writes under /etc, runs pkexec or reads a file
 outside the temporary folder.
 """
+import fnmatch
 import hashlib
 import importlib.util
 import io
@@ -168,27 +169,35 @@ class RuleTemplateTests(unittest.TestCase):
         self.assertEqual(udev_uaccess.SUBSYSTEMS, helper.SUBSYSTEMS)
 
     def test_the_rule_is_the_fixed_template_with_only_the_two_identifiers(self):
-        self.assertEqual(helper.rule_text("usb", "1a86", "5722"),
-                         'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", '
-                         'ATTR{idProduct}=="5722", TAG+="uaccess"\n')
-        self.assertEqual(helper.rule_text("hidraw", "1a86", "5722"),
-                         'SUBSYSTEM=="hidraw", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
-                         'ENV{ID_MODEL_ID}=="5722", TAG+="uaccess"\n')
-        self.assertEqual(helper.rule_text("tty", "1a86", "5722"),
-                         'SUBSYSTEM=="tty", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
-                         'ENV{ID_MODEL_ID}=="5722", TAG+="uaccess"\n')
+        for module in (helper, udev_uaccess):
+            self.assertEqual(module.rule_text("usb", "1a86", "5722"),
+                             'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", '
+                             'ATTR{idProduct}=="5722", ATTR{bDeviceClass}!="e0|09|08", '
+                             'IMPORT{builtin}="usb_id", '
+                             'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
+                             'TAG+="uaccess"\n')
+            self.assertEqual(module.rule_text("hidraw", "1a86", "5722"),
+                             'SUBSYSTEM=="hidraw", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
+                             'ENV{ID_MODEL_ID}=="5722", '
+                             'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
+                             'TAG+="uaccess"\n')
+            self.assertEqual(module.rule_text("tty", "1a86", "5722"),
+                             'SUBSYSTEM=="tty", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="1a86", '
+                             'ENV{ID_MODEL_ID}=="5722", '
+                             'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*", '
+                             'TAG+="uaccess"\n')
         self.assertEqual(helper.rule_name("usb", "1a86", "5722"), "70-swayshell-1a86-5722.rules")
         self.assertEqual(helper.rule_name("tty", "1a86", "5722"), "70-swayshell-tty-1a86-5722.rules")
         for subsystem in SUBSYSTEMS_UNDER_TEST:
             text = helper.rule_text(subsystem, "1a86", "5722")
             for key in ("RUN", "PROGRAM", "GOTO", "OWNER", "GROUP", "MODE"):
                 self.assertNotRegex(text, rf"\b{key}\b")
-            # The only IMPORT is the builtin `usb_id` of the hidraw and tty rules; no ENV is ever assigned.
-            self.assertEqual(re.findall(r"IMPORT\{[^}]*\}=\S*", text),
-                             [] if subsystem == "usb" else ['IMPORT{builtin}="usb_id",'])
+            # The only IMPORT is the builtin `usb_id` (in the three rules); no ENV is ever assigned.
+            self.assertEqual(re.findall(r"IMPORT\{[^}]*\}=\S*", text), ['IMPORT{builtin}="usb_id",'])
+            interfaces = 'ENV{ID_USB_INTERFACES}!="*:03??01:*|*:e0????:*|*:08????:*|*:09????:*",'
             self.assertEqual(re.findall(r"ENV\{[^}]*\}\S*", text),
-                             ['ENV{DEVTYPE}=="usb_device",'] if subsystem == "usb"
-                             else ['ENV{ID_VENDOR_ID}=="1a86",', 'ENV{ID_MODEL_ID}=="5722",'])
+                             ['ENV{DEVTYPE}=="usb_device",', interfaces] if subsystem == "usb"
+                             else ['ENV{ID_VENDOR_ID}=="1a86",', 'ENV{ID_MODEL_ID}=="5722",', interfaces])
             self.assertIsNone(re.search(r"ENV\{[^}]*\}\s*[+:]?=(?!=)", text))
 
     def test_the_usb_rule_matches_only_the_device_and_never_what_hangs_from_it(self):
@@ -218,6 +227,76 @@ class RuleTemplateTests(unittest.TestCase):
                     self.assertLess(text.index("IMPORT"), text.index("ENV{ID_MODEL_ID}"))
                     self.assertIn('ENV{ID_VENDOR_ID}=="1a86"', text)
                     self.assertIn('ENV{ID_MODEL_ID}=="5722"', text)
+
+    def test_every_event_repeats_the_refusal_of_keyboards_wireless_hubs_and_storage(self):
+        # A device that shares the identifiers and is connected after the install-time check (a card reader
+        # that types as a keyboard, a counterfeit hub) must not be tagged: the rule itself refuses it.
+        for module in (udev_uaccess, helper):
+            self.assertEqual(module.REFUSED_INTERFACES, "*:03??01:*|*:e0????:*|*:08????:*|*:09????:*")
+            self.assertEqual(module.REFUSED_DEVICE_CLASSES, "e0|09|08")
+            for subsystem in SUBSYSTEMS_UNDER_TEST:
+                with self.subTest(module=module.__name__, subsystem=subsystem):
+                    text = module.rule_text(subsystem, "5131", "2007")
+                    self.assertEqual(text.count("IMPORT{builtin}"), 1)
+                    self.assertEqual(text.count('ENV{ID_USB_INTERFACES}!="' + module.REFUSED_INTERFACES + '"'), 1)
+                    # The comparison uses what `usb_id` exports, so it comes after the import, and the tag after it.
+                    self.assertLess(text.index("IMPORT{builtin}"), text.index("ENV{ID_USB_INTERFACES}"))
+                    self.assertLess(text.index("ENV{ID_USB_INTERFACES}"), text.index("TAG+="))
+                    self.assertEqual(text.count("TAG+="), 1)
+                    # Keyboard with the boot protocol, wireless controller, storage and hub.
+                    for pattern in ("*:03??01:*", "*:e0????:*", "*:08????:*", "*:09????:*"):
+                        self.assertIn(pattern, text)
+                    if subsystem == "usb":
+                        self.assertEqual(text.count('ATTR{bDeviceClass}!="e0|09|08"'), 1)
+                        self.assertLess(text.index("ATTR{idProduct}"), text.index("ATTR{bDeviceClass}"))
+                        self.assertLess(text.index("ATTR{bDeviceClass}"), text.index("IMPORT{builtin}"))
+                    else:
+                        self.assertNotIn("bDeviceClass", text)
+
+    def test_the_interface_condition_matches_what_usb_id_writes(self):
+        # `usb_id` writes ID_USB_INTERFACES as `:CCSSPP:CCSSPP:` (lowercase hexadecimal); udev matches `|` as
+        # alternation and `*` and `?` as globs, which fnmatch does the same for these patterns.
+        patterns = udev_uaccess.REFUSED_INTERFACES.split("|")
+        self.assertEqual(len(patterns), 4)
+
+        def refused(value):
+            return any(fnmatch.fnmatchcase(value, pattern) for pattern in patterns)
+        for value in (":030101:", ":030101:030000:", ":ff0000:030101:", ":e00101:", ":ff0000:e00104:", ":080650:",
+                      ":ff0000:080650:", ":090000:", ":030000:090000:"):
+            with self.subTest(value=value):
+                self.assertTrue(refused(value))
+        # A mouse (protocol 02), a generic HID, a vendor interface and the sample display are not refused.
+        for value in (":030102:", ":030000:", ":ff0000:", ":030000:ff0000:", ":0a0000:", ""):
+            with self.subTest(value=value):
+                self.assertFalse(refused(value))
+
+    def test_the_new_text_changes_the_digest_and_the_two_copies_hold_the_same_one(self):
+        old = {"usb": 'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="5131", '
+                      'ATTR{idProduct}=="2007", TAG+="uaccess"\n',
+               "hidraw": 'SUBSYSTEM=="hidraw", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="5131", '
+                         'ENV{ID_MODEL_ID}=="2007", TAG+="uaccess"\n'}
+        old["tty"] = old["hidraw"].replace("hidraw", "tty")
+        for subsystem, text in old.items():
+            with self.subTest(subsystem=subsystem):
+                before = hashlib.sha256(text.encode("ascii")).hexdigest()
+                self.assertNotEqual(helper.rule_digest(subsystem, "5131", "2007"), before)
+                self.assertNotEqual(udev_uaccess.rule_digest(subsystem, "5131", "2007"), before)
+                self.assertEqual(helper.rule_digest(subsystem, "5131", "2007"),
+                                 udev_uaccess.rule_digest(subsystem, "5131", "2007"))
+                self.assertEqual(helper.rule_digest(subsystem, "5131", "2007"),
+                                 hashlib.sha256(helper.rule_text(subsystem, "5131", "2007").encode("ascii"))
+                                 .hexdigest())
+
+    def test_the_text_of_the_helper_and_of_the_user_side_are_the_same_in_the_file_too(self):
+        # The two copies are written by hand: the constants of each file are compared as written there.
+        for name in ("REFUSED_INTERFACES", "REFUSED_DEVICE_CLASSES"):
+            values = []
+            for path in ("scripts/udev_uaccess_helper.py", "lib/swayshell/udev_uaccess.py"):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                match = re.search(r"^" + name + r' = "([^"]*)"$', source, re.MULTILINE)
+                self.assertIsNotNone(match, (path, name))
+                values.append(match.group(1))
+            self.assertEqual(values[0], values[1])
 
     def test_the_rule_files_match_the_names_that_the_uninstaller_removes(self):
         for subsystem in ("usb", "hidraw", "tty"):

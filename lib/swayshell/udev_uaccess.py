@@ -31,9 +31,14 @@ hangs from the HID node of the bridge, and the keyboard behind a receiver from t
 that part of sysfs cannot be read (links are not followed). The helper checks the same in sysfs as root: its
 client is not trusted.
 
-Risks that remain, and that are documented in docs/MODULOS-EXTERNOS.md: the rule depends only on vendor:product,
-so a counterfeit device that is connected later with the same identifiers gets the access (the check reads what
-is connected now); a bridge without HID children when it is checked may get one later; usbfs lets a process of
+The written rule repeats that refusal on every event (the interface classes through `ID_USB_INTERFACES`, and
+for `usb` the device class through `bDeviceClass`), so a keyboard, a wireless controller, a hub or a storage
+device that shares the identifiers and is connected later is not tagged. The identifiers alone are not unique:
+5131:2007 is also registered for a magnetic card reader that types as a keyboard, which that condition excludes.
+
+Risks that remain, and that are documented in docs/MODULOS-EXTERNOS.md: a counterfeit device that is connected
+later with the same identifiers and does not declare a keyboard boot protocol, a wireless, hub or storage
+class gets the access (the check reads what is connected now); a bridge without HID children when it is checked may get one later; usbfs lets a process of
 the user change the configuration of the device; the ACL that `uaccess` grants to a node that already exists
 stays until the device is unplugged, also after the rule is removed (the `change` event the helper triggers
 does not take it away; removing the rule only stops granting it to what is connected later); and a keyboard
@@ -81,6 +86,10 @@ MAX_RULES_FILES = 8
 MAX_DEVICES = 16
 MAX_LINES = 4000
 CHANGE_TIMEOUT_SECONDS = 120
+# What every event of the rule refuses, the same as the helper (a test compares them): see
+# scripts/udev_uaccess_helper.py.
+REFUSED_INTERFACES = "*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"
+REFUSED_DEVICE_CLASSES = "e0|09|08"
 HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 # Exit statuses of pkexec: the person dismissed the dialog or did not authenticate.
@@ -120,12 +129,19 @@ def rule_text(subsystem, vendor, product):
     hangs from the device (disks, input, sound), which the vendor's rule did not. For `hidraw` and `tty` the
     identifiers come from `usb_id`, which reads the USB device nearest to the node: `ATTRS` matches any parent,
     so with the identifiers of a hub it would tag every node below the hub.
+    Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
+    `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
+    identifiers and is connected later is not tagged. The comparison with `usb_id` goes after the one that
+    is cheap (`ATTR` for `usb`), so the builtin runs only for the device of the rule.
     """
     if subsystem == "usb":
         return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
-                + '", ATTR{idProduct}=="' + product + '", TAG+="uaccess"\n')
+                + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
+                + '", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
+                + '", TAG+="uaccess"\n')
     return ('SUBSYSTEM=="' + subsystem + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor
-            + '", ENV{ID_MODEL_ID}=="' + product + '", TAG+="uaccess"\n')
+            + '", ENV{ID_MODEL_ID}=="' + product + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
+            + '", TAG+="uaccess"\n')
 
 
 def rule_name(subsystem, vendor, product):

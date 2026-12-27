@@ -38,10 +38,15 @@ part of sysfs cannot be read; the search goes down inside the plain HID nodes to
 removal) it triggers a `change` event on the device and everything that hangs from it (`--parent-match`), so
 that the rule takes effect for what is connected now. Removing the rule does not take away an access that was
 already granted: the access of the node that is connected stays until the device is unplugged.
-The rule depends only on vendor:product: a counterfeit device connected later with the same identifiers gets
-the access too; a bridge without HID children when it is checked may get one later (the check reads what is
-connected now); and through usbfs a process of the user can change the configuration of the device (see
-docs/MODULOS-EXTERNOS.md).
+The rule repeats on every event the refusal of the interface classes (`ID_USB_INTERFACES` of `usb_id`: HID
+keyboard 03/protocol 01, wireless e0, storage 08, hub 09) and, for `usb`, of the device class (`bDeviceClass`
+e0, 09, 08): a keyboard, a wireless controller, a hub or a storage device that shares the identifiers and is
+connected later is not tagged, whatever it declares at that moment. The identifiers alone are not unique
+(5131:2007 is also registered for a magnetic card reader that types as a keyboard, which that condition
+excludes). What remains: a device that shares the identifiers and does not declare the boot protocol of a
+keyboard gets the access too; a bridge without HID children when it is checked may get one later (the check
+reads what is connected now); and through usbfs a process of the user can change the configuration of the
+device (see docs/MODULOS-EXTERNOS.md).
 Everything here uses only the standard library and absolute paths: the interpreter runs isolated (`-I`).
 """
 
@@ -83,6 +88,12 @@ ALLOWED_DEVICES = frozenset({
     ("hidraw", "1b1c", "2b0d"),  # Corsair
     ("hidraw", "5131", "2007"),  # CyberPowerPC display
 })
+# What every event of the rule refuses, the same classes as the check at install time. `usb_id` writes
+# `ID_USB_INTERFACES` as `:CCSSPP:CCSSPP:` (class, subclass, protocol of each interface, lowercase): a HID
+# keyboard (class 03, protocol 01), a wireless controller (e0), mass storage (08) and a hub (09). For `usb`
+# the class of the device itself is refused too (`bDeviceClass`, two lowercase digits).
+REFUSED_INTERFACES = "*:03??01:*|*:e0????:*|*:08????:*|*:09????:*"
+REFUSED_DEVICE_CLASSES = "e0|09|08"
 HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"}
@@ -107,12 +118,19 @@ def rule_text(subsystem, vendor, product):
 
     For `hidraw` and `tty` the identifiers come from `usb_id`, which reads the USB device nearest to the node:
     `ATTRS` matches any parent, so with the identifiers of a hub it would tag every node below the hub.
+    Every event repeats the refusal of the install-time check (`REFUSED_INTERFACES`, and for `usb` also
+    `REFUSED_DEVICE_CLASSES`): a keyboard, a wireless controller, a hub or a storage device that shares the
+    identifiers and is connected later is not tagged. The comparison with `usb_id` goes after the one that
+    is cheap (`ATTR` for `usb`), so the builtin runs only for the device of the rule.
     """
     if subsystem == "usb":
         return ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="' + vendor
-                + '", ATTR{idProduct}=="' + product + '", TAG+="uaccess"\n')
+                + '", ATTR{idProduct}=="' + product + '", ATTR{bDeviceClass}!="' + REFUSED_DEVICE_CLASSES
+                + '", IMPORT{builtin}="usb_id", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
+                + '", TAG+="uaccess"\n')
     return ('SUBSYSTEM=="' + subsystem + '", IMPORT{builtin}="usb_id", ENV{ID_VENDOR_ID}=="' + vendor
-            + '", ENV{ID_MODEL_ID}=="' + product + '", TAG+="uaccess"\n')
+            + '", ENV{ID_MODEL_ID}=="' + product + '", ENV{ID_USB_INTERFACES}!="' + REFUSED_INTERFACES
+            + '", TAG+="uaccess"\n')
 
 
 def rule_name(subsystem, vendor, product):
