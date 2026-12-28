@@ -486,7 +486,7 @@ class AssignmentTest(unittest.TestCase):
 
     def test_no_shard_is_expected_to_pass_the_time_budget_of_a_job(self):
         # #529: el shard con `test_install` entero tardaba 24-30 min en CI y se cancelaba por tiempo. Con el peso
-        # medido en local y las proporciones medidas en CI (una para los módulos enteros y otra para `test_install`),
+        # medido en local y las proporciones de CI (una en general y otra para `test_install`, partido o entero),
         # ninguno pasa de 18 min (la prueba da la alarma antes de que lo haga el workflow si la suite crece sin que
         # crezca la matriz).
         units = ci_shards.units()
