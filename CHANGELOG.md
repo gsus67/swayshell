@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La regla 1 de `AGENTS.md` declara la descarga del icono del lanzador web propio (#525).** Es la
+  excepción (g), aprobada por el usuario; la prueba de reglas compara el texto completo. El código no
+  cambia.
 - **Con el paquete opcional `sway-systemd` instalado, el arranque de la sesión ya no registra «Failed to
   register with host portal» (#522).** Sin ese paquete (y sin un `exec` propio que arranque
   `sway-session.target`) los portales siguen fallando (ver #518 más abajo) y el registro puede

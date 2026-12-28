@@ -870,6 +870,13 @@ descargado (con `npm`, que descarga él mismo, se muestra el comando completo).
 Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
 Añadir una herramienta o cambiar su método o su URL exige la aprobación del
 usuario.
+(g) Además, el icono del lanzador web propio, solo cuando la persona lo crea
+escribiendo su URL: la página de esa URL, su manifiesto y sus imágenes de icono
+(o la imagen, si la URL ya es una), con el `curl` del sistema, solo por `https`,
+en el mismo origen, sin seguir redirecciones, comprobando antes que el nombre
+resuelve a direcciones públicas y con límite de tamaño; lo descargado se valida
+y no se ejecuta. Nada automático ni al arrancar; los accesos del catálogo usan
+su icono empaquetado.
 """
 # The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
 APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}
