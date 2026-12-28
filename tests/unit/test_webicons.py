@@ -559,6 +559,16 @@ class WebIconsTests(unittest.TestCase):
                              "example.org:8443:93.184.216.34,[2606:2800:220:1::1]")
             self.assertLess(argv.index("--resolve"), argv.index("--"))
 
+    def test_the_pinned_request_only_adds_the_proxy_and_address_options(self):
+        # The approved curl argument list (test_project_rules) holds them as *options: this bounds its content.
+        pinned = self.webicons["_pinned"]
+        for url in ("https://example.org/a", "https://example.org:444/a", "https://93.184.216.34/a"):
+            with self.subTest(url=url):
+                options = pinned(url, lambda _host, _port: ("93.184.216.34",))[1]
+                self.assertEqual(options[:2], ["--noproxy", "*"])
+                self.assertIn(options[2:3], ([], ["--resolve"]))
+                self.assertEqual(len(options), 2 if "93." in url else 4)
+
     def test_a_request_without_checked_addresses_is_never_made(self):
         self.write_responses({"https://rebind.example/": make_png(32, 32)})
         download = self.webicons["download"]
@@ -585,7 +595,8 @@ class WebIconsTests(unittest.TestCase):
 
     def test_real_curl_connects_to_the_checked_address_whatever_the_form_of_the_name(self):
         curl, openssl = self.webicons["CURL"], shutil.which("openssl")
-        if openssl is None or not os.access(curl, os.X_OK):
+        # CI installs both: a missing one there is a failure, not a skip.
+        if (openssl is None or not os.access(curl, os.X_OK)) and os.environ.get("GITHUB_ACTIONS") != "true":
             self.skipTest("curl and openssl are needed")
         names = ("rebind.test", "xn--bcher-kva.test")
         certificate, key = self.root / "server.pem", self.root / "server.key"
@@ -597,6 +608,8 @@ class WebIconsTests(unittest.TestCase):
         png = make_png(32, 32)
 
         class Icon(BaseHTTPRequestHandler):
+            timeout = 10  # also bounds the TLS handshake, done at the first read of each connection
+
             def do_GET(self):
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(png)))
@@ -609,11 +622,11 @@ class WebIconsTests(unittest.TestCase):
         server = HTTPServer(("127.0.0.1", 0), Icon)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(certificate, key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        self.addCleanup(thread.join)
+        self.addCleanup(thread.join, 30)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         # The names do not exist: only --resolve can reach the server. A proxy of the environment is closed.

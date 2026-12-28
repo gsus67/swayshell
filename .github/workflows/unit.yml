@@ -40,9 +40,11 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False \
             git python3 python3-gobject-base nodejs quickshell qt6-qtdeclarative-devel gtk3 gtk4 gobject-introspection \
             bash coreutils diffutils findutils tar gzip procps-ng util-linux shadow-utils which \
-            xdg-utils desktop-file-utils firewalld zsh dash ksh
+            xdg-utils desktop-file-utils firewalld zsh dash ksh curl openssl
           command -v quickshell
           command -v node
+          command -v curl
+          command -v openssl
           test -f /usr/lib/firewalld/services/ssh.xml
           command -v xdg-mime
           command -v update-desktop-database
