@@ -38,11 +38,12 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   la unión de los cuatro shards sea exactamente el conjunto de pruebas de
   `tests/unit`, sin repeticiones; además exige que ningún shard pase de 18 min
   en CI (el 60 % del límite de 30), calculados con el peso local de cada unidad
-  por 1,45 (módulos enteros, medido en #500) o por 2,5 (pruebas de
-  `test_install`, que en CI tarda al menos eso: solo, 24 min 50 s y en otra
-  ejecución más de 30 min). Medido en #530, con la instalación de las
-  dependencias incluida, los cuatro shards tardaron 10 min 48 s, 15 min 48 s,
-  12 min 19 s y 12 min 42 s. Un shard sin unidades falla. El trabajo `unit` espera a los cuatro y falla si alguno no termina en
+  por 1,45 (en general, medido en #500) o por 2,5 (pruebas de `test_install`,
+  partido o entero: elección prudente por encima de lo medido, 2,1 veces en el
+  paso de pruebas y un intento cancelado a los 30 min). Medido en #530, con la
+  instalación de las dependencias incluida, los cuatro shards tardaron
+  10 min 48 s, 15 min 48 s, 12 min 19 s y 12 min 42 s.
+  Un shard sin unidades falla. El trabajo `unit` espera a los cuatro y falla si alguno no termina en
   éxito, también si se cancela o se omite (`if: always()` impide que un shard
   fallido deje el resumen omitido, que no bloquearía la integración). Tras
   añadir un módulo muy lento, añádelo a `WEIGHTS` para mantener el equilibrio;

@@ -22,12 +22,14 @@ from tests import ci_shards
 SHARDS = 4  # shards del workflow unit.yml (#500); `test_the_workflow_matrix_has_this_many_shards` lo comprueba
 SCRIPT = ROOT / "tests" / "ci_shards.py"
 TOTALS = range(1, 7)
-# Proporción entre el tiempo en CI y el local (suma de WEIGHTS). Los módulos enteros tardan un 45 % más (medido con
-# tres shards en el run 52066292146 de #500). `test_install`, en cambio, es al menos 2,5 veces más lento en CI: solo,
-# 715 s locales tardó 24 min 50 s y en otra ejecución (run 52201005503) pasó de 30 min. Por eso las pruebas de los
-# módulos de `SPLIT_MODULES` usan su propio factor. Ninguno de los dos cuenta instalar las dependencias.
+# Proporción entre el tiempo en CI y el local (suma de WEIGHTS). Los módulos, en general, tardan un 45 % más (medido
+# con tres shards en el run 52066292146 de #500). `test_install` es bastante más lento en CI: con 715 s locales, el
+# paso de pruebas tardó 25 min 16 s (2,1 veces) en el segundo intento del run 52201005503, y en el primero el job se
+# canceló a los 30 min con las pruebas sin terminar (al menos 2,46 veces). 2,5 es una elección prudente por encima de
+# lo medido. El factor va con el módulo, esté partido o entero, para que volver a juntarlo haga fallar la prueba.
 CI_SLOWDOWN = 1.45
-SPLIT_SLOWDOWN = 2.5
+SLOW_MODULE = "tests.unit.test_install"
+SLOW_SLOWDOWN = 2.5
 # 18 min: el 60 % del límite de 30 min del job. Medido en #530 con el reparto actual y la instalación incluida, los
 # cuatro shards tardaron 10 min 48 s, 15 min 48 s, 12 min 19 s y 12 min 42 s: los 15 min que se pensaron al principio
 # no eran realistas (el peor ya los pasaba), y 18 min sigue dejando margen frente al límite.
@@ -36,8 +38,8 @@ CI_BUDGET_SECONDS = 18 * 60
 
 def expected_ci_seconds(shard, units):
     """Segundos que se espera que tarde un shard en CI: cada prueba pesa lo suyo por el factor de su módulo."""
-    split = tuple(f"{module}." for module in ci_shards.SPLIT_MODULES)
-    return sum(units[name] * (SPLIT_SLOWDOWN if name.startswith(split) else CI_SLOWDOWN) for name in shard)
+    return sum(units[name] * (SLOW_SLOWDOWN if name == SLOW_MODULE or name.startswith(f"{SLOW_MODULE}.")
+                              else CI_SLOWDOWN) for name in shard)
 
 
 STUB = "import unittest\n\n\nclass StubTest(unittest.TestCase):\n    def test_stub(self):\n        pass\n"
