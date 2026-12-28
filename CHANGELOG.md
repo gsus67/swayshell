@@ -29,7 +29,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tardó 25 min 16 s, 2,1 veces, y otro intento se canceló a los 30 min). Los 15 min previstos al principio
   no eran realistas, porque el shard más lento ya tardó 15 min 48 s.
 
-
 - **La descarga del icono de un lanzador web ya no puede desviarse a la red local por DNS rebinding
   (#527).** `valid_favicon_url` comprobaba que el nombre resolviera solo a direcciones públicas, pero
   `curl` lo resolvía otra vez y un DNS que cambiara de respuesta podía llevarlo a una dirección local o
