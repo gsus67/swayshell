@@ -9,6 +9,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La tanda de CI con `test_install` ya no se cancela por tiempo (#529).** `tests/unit/test_install.py`
+  pesa 715 s él solo (más de un tercio de la suite) y tiene una única clase, así que el reparto por
+  módulos (#338, #500) dejaba un shard con 24-30 min de trabajo y a veces el límite de 30 min lo
+  cancelaba. `tests/ci_shards.py` puede repartir ahora un módulo prueba a prueba (`SPLIT_MODULES`, con
+  `tests.unit.test_install` dentro): lee con `ast` las clases `TestCase` del módulo y sus `def test*`
+  (también las heredadas de otras clases del módulo) y reparte cada una como unidad con el peso del módulo
+  dividido a partes iguales; una clase o una prueba nuevas entran solas, y un módulo partido sin pruebas o
+  ilegible hace fallar el reparto en lugar de ejecutar menos. Con los pesos medidos en #500, los cuatro
+  shards quedan en unos 510 s cada uno en local (antes, 715 s el primero; el peso de cada prueba de
+  `test_install` es la media del módulo, no un tiempo propio). Medido en CI en el PR #530, con la
+  instalación de las dependencias incluida, tardaron 10 min 48 s, 15 min 48 s, 12 min 19 s y 12 min 42 s.
+  No se sube el `timeout-minutes` ni se borra u omite ninguna prueba; el workflow sigue pasando la lista
+  de `ci_shards.py` a `python3 -m unittest`. `test_ci_shards` carga con `unittest` lo que imprime cada
+  shard y exige que la unión sea exactamente la de `unittest discover` sobre `tests/unit`, sin pruebas
+  repetidas entre shards, y que el shard más cargado no pase de 18 min en CI (el 60 % del límite de 30).
+  Esa estimación usa 1,45 veces el tiempo local en general (medido en #500) y 2,5 para las pruebas de
+  `test_install`, partido o entero: es una elección prudente por encima de lo medido (su paso de pruebas
+  tardó 25 min 16 s, 2,1 veces, y otro intento se canceló a los 30 min). Los 15 min previstos al principio
+  no eran realistas, porque el shard más lento ya tardó 15 min 48 s.
+
 - **La descarga del icono de un lanzador web ya no puede desviarse a la red local por DNS rebinding
   (#527).** `valid_favicon_url` comprobaba que el nombre resolviera solo a direcciones públicas, pero
   `curl` lo resolvía otra vez y un DNS que cambiara de respuesta podía llevarlo a una dirección local o

@@ -15,14 +15,17 @@ concurrency:
 
 jobs:
   # La suite tarda 26-30 min en un solo job (#338): se reparte en shards que corren en paralelo (4 desde #500: con 3,
-  # el shard 1 tardaba 20-24 min en main y rozaba el límite). Cada módulo de tests/unit va a exactamente un shard y
-  # uno nuevo entra solo (reparto en tests/ci_shards.py, con su prueba).
+  # el shard 1 tardaba 20-24 min en main y rozaba el límite). Cada prueba de tests/unit va a exactamente un shard y
+  # una nueva entra sola (reparto en tests/ci_shards.py, con su prueba). Desde #529 el módulo más lento
+  # (test_install, más de un tercio de la suite) no va entero a un shard: se reparte prueba a prueba.
   unit-shard:
     name: unit-shard (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h). Con 3 shards el primero tardaba
-    # 20-24 min en main (#500). Con 4 y los tiempos medidos módulo a módulo, el mayor es test_install solo (715 s en
-    # local; en CI el shard 1 llegó a tardar un 45 % más que en local, run 52066292146): 30 min dejan margen sin dejar el job colgado horas.
+    # Un panel colgado no debe retener el runner hasta el límite de GitHub (6 h). Con test_install entero en un
+    # shard este tardaba 24-30 min y a veces se cancelaba por tiempo (#529); repartido, los cuatro shards quedan
+    # parejos en local (unos 510 s cada uno) y en CI tardaron, medido en #530 con la instalación de las dependencias,
+    # 10 min 48 s, 15 min 48 s, 12 min 19 s y 12 min 42 s. Los 30 min dejan margen sin dejar el job colgado horas:
+    # no son el arreglo, es el reparto.
     timeout-minutes: 30
     strategy:
       # Si un shard falla, los otros siguen: así se ven todos los fallos de una vez.
@@ -59,12 +62,13 @@ jobs:
           TOTAL: ${{ strategy.job-total }}
         run: |
           set -euo pipefail
-          # Los módulos de este shard. Si el reparto falla o no le toca ninguno, el comando termina con error y
-          # el paso falla: un shard vacío no ejecutaría ninguna prueba y saldría en verde.
+          # Las unidades de este shard: módulos enteros o, en los módulos partidos, pruebas sueltas (#529). Si el
+          # reparto falla o no le toca ninguna, el comando termina con error y el paso falla: un shard vacío no
+          # ejecutaría ninguna prueba y saldría en verde.
           selection=$(python3 -B tests/ci_shards.py "$SHARD" "$TOTAL")
           mapfile -t modules <<< "$selection"
           [[ ${#modules[@]} -gt 0 && -n ${modules[0]} ]]
-          printf 'Shard %s/%s: %s modules\n' "$SHARD" "$TOTAL" "${#modules[@]}"
+          printf 'Shard %s/%s: %s units (modules or split tests)\n' "$SHARD" "$TOTAL" "${#modules[@]}"
           useradd -m runner-test
           chown -R runner-test:runner-test "$GITHUB_WORKSPACE"
           # Las pruebas crean su propio perfil (HOME, XDG_RUNTIME_DIR y configuración de Git): lo que se
