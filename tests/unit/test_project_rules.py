@@ -947,9 +947,10 @@ APPROVED_PROCESS_REFERENCES = {
         "subprocess.run(launch_command(path, None, os.environ, window), stderr=subprocess.DEVNULL, **options)",
     ),
     ("shell/modules/startmenu/webicons.py", "<module>"): ("CURL = '/usr/bin/curl'",),
-    # The favicon a person asks for when creating a web launcher: data, never executed.
+    # The favicon a person asks for when creating a web launcher: data, never executed. *options is only
+    # --noproxy and --resolve (test_the_pinned_request_only_adds_the_proxy_and_address_options).
     ("shell/modules/startmenu/webicons.py", "download"): (
-        "[curl, '-q', '-fgsS', '--proto', '=https', '--max-time', '5', '--max-filesize', str(limit), '--', url]",
+        "[curl, '-q', '-fgsS', '--proto', '=https', '--max-time', '5', '--max-filesize', str(limit), *options, '--', url]",
     ),
     ("shell/modules/startmenu/exe_handler.py", "main"): (  # the repository's own run-exe.sh
         "['/usr/bin/bash', str(RUN_EXE), str(path)]",

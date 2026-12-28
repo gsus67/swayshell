@@ -1773,31 +1773,43 @@ def _is_public_ip(ip):
             and not ip.is_multicast and not ip.is_reserved and not ip.is_unspecified)
 
 
-def valid_favicon_url(url):
-    if not wellformed_web_url(url):
-        return False
-    parsed = urlsplit(url)
-    host = (parsed.hostname or "").rstrip(".").lower()
+def public_addresses(host, port):
+    """The addresses a host name resolves to when every one is public, else ().
+
+    The favicon download connects to exactly these (curl --resolve), so the name is not resolved again.
+    """
+    host = host.rstrip(".").lower()
     if not host or host == "localhost" or host.endswith(".localhost"):
-        return False
+        return ()
     try:
-        return _is_public_ip(ipaddress.ip_address(host))
+        return (host,) if _is_public_ip(ipaddress.ip_address(host)) else ()
     except ValueError:
         pass
+    # A number as last label is an address in another notation, not a name: curl and the resolver may differ.
+    if re.fullmatch(r"[0-9]+|0x[0-9a-f]*", host.rsplit(".", 1)[-1]):
+        return ()
     try:
-        results = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        return False
-    if not results:
-        return False
+        return ()
+    addresses = []
     for _, _, _, _, sockaddr in results:
         try:
             ip = ipaddress.ip_address(sockaddr[0].split("%", 1)[0])
         except ValueError:
-            return False
+            return ()
         if not _is_public_ip(ip):
-            return False
-    return True
+            return ()
+        if str(ip) not in addresses:
+            addresses.append(str(ip))
+    return tuple(addresses)
+
+
+def valid_favicon_url(url):
+    if not wellformed_web_url(url):
+        return False
+    parsed = urlsplit(url)
+    return bool(public_addresses(parsed.hostname or "", parsed.port or 443))
 
 
 def valid_web_name(name):
@@ -1974,7 +1986,7 @@ def launcher_icon(url):
     """
     if entry_id := PACKAGED_LAUNCHER_ICONS.get(url):
         return bundled_icon_file(entry_id)
-    return favicon(CURL, url, valid_favicon_url) if available(CURL) else ("", b"")
+    return favicon(CURL, url, valid_favicon_url, public_addresses) if available(CURL) else ("", b"")
 
 
 def web_app_mutation(arguments):
