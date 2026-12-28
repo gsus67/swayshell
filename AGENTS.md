@@ -51,12 +51,13 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    Añadir una herramienta o cambiar su método o su URL exige la aprobación del
    usuario.
    (g) Además, el icono del lanzador web propio, solo cuando la persona lo crea
-   escribiendo su URL: la página de esa URL, su manifiesto y sus imágenes de icono
-   (o la imagen, si la URL ya es una), con el `curl` del sistema, solo por `https`,
-   en el mismo origen, sin seguir redirecciones, comprobando antes que el nombre
-   resuelve a direcciones públicas y con límite de tamaño; lo descargado se valida
-   y no se ejecuta. Nada automático ni al arrancar; los accesos del catálogo usan
-   su icono empaquetado.
+   escribiendo su URL: la página de esa URL (sin la consulta ni el fragmento), su
+   manifiesto y sus imágenes de icono, y `/favicon.ico` del mismo origen si no dan
+   ningún icono válido (o solo la imagen, sin la consulta ni el fragmento, si la
+   URL ya es una); con el `curl` del sistema, solo por `https`, en el mismo origen,
+   sin seguir redirecciones, comprobando antes que el nombre resuelve a direcciones
+   públicas y con límite de tamaño; lo descargado se valida y no se ejecuta. Nada
+   automático ni al arrancar; los accesos del catálogo usan su icono empaquetado.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
