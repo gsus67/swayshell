@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La descarga del icono de un lanzador web ya no puede desviarse a la red local por DNS rebinding
+  (#527).** `valid_favicon_url` comprobaba que el nombre resolviera solo a direcciones públicas, pero
+  `curl` lo resolvía otra vez y un DNS que cambiara de respuesta podía llevarlo a una dirección local o
+  privada. Ahora cada petición (página, manifiesto e imágenes) resuelve el nombre, lo rechaza si alguna
+  dirección no es pública y llama a `curl` con `--resolve nombre:puerto:dirección,…` (el nombre sin
+  mayúsculas ni punto final, como lo busca `curl`; los nombres con último tramo numérico no se
+  descargan) y con `--noproxy '*'`, porque un proxy del entorno resolvería el nombre por su cuenta.
+  Donde salir a Internet exige un proxy, el lanzador web nuevo se queda con el icono genérico.
+  `scripts/bundle-icons.py` no cambia. Detalle en `docs/STARTMENU.md`.
 - **La regla 1 de `AGENTS.md` declara la descarga del icono del lanzador web propio (#525).** Es la
   excepción (g), aprobada por el usuario; la prueba de reglas compara el texto completo. El código no
   cambia.
