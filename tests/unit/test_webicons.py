@@ -5,6 +5,7 @@ import os
 import re
 import runpy
 import shutil
+import ssl
 import struct
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import unittest
 import zlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -529,6 +531,120 @@ class WebIconsTests(unittest.TestCase):
                 self.assertNotIn(forbidden, argv)
         self.assertEqual([argv[-1] for argv in calls], [page, "https://example.org/assets/logo.png"])
 
+    def test_launcher_requests_connect_only_to_the_addresses_checked_as_public(self):
+        png = make_png(32, 32)
+        public = ("93.184.216.34", "2606:2800:220:1::1")
+        asked = []
+
+        def resolve(host, port):
+            asked.append((host, port))
+            return public
+
+        self.write_responses({
+            "https://example.org:8443/app": b'<link rel="icon" href="/logo.png">',
+            "https://example.org:8443/logo.png": png,
+        })
+        valid_url = self.maintenance["valid_favicon_url"]
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 8443))]):
+            # Upper case and the final dot name the same host, which curl must look up as written in --resolve.
+            found = self.webicons["favicon"](str(self.fake_curl), "https://Example.ORG.:8443/app", valid_url, resolve)
+        self.assertEqual(found, (".png", png))
+        self.assertEqual(asked, [("example.org", 8443)] * 2)
+        calls = self.curl_calls()
+        self.assertEqual([argv[-1] for argv in calls],
+                         ["https://example.org:8443/app", "https://example.org:8443/logo.png"])
+        for argv in calls:
+            self.assertEqual(argv[argv.index("--noproxy"):argv.index("--noproxy") + 2], ["--noproxy", "*"])
+            self.assertEqual(argv[argv.index("--resolve") + 1],
+                             "example.org:8443:93.184.216.34,[2606:2800:220:1::1]")
+            self.assertLess(argv.index("--resolve"), argv.index("--"))
+
+    def test_the_pinned_request_only_adds_the_proxy_and_address_options(self):
+        # The approved curl argument list (test_project_rules) holds them as *options: this bounds its content.
+        pinned = self.webicons["_pinned"]
+        for url in ("https://example.org/a", "https://example.org:444/a", "https://93.184.216.34/a"):
+            with self.subTest(url=url):
+                options = pinned(url, lambda _host, _port: ("93.184.216.34",))[1]
+                self.assertEqual(options[:2], ["--noproxy", "*"])
+                self.assertIn(options[2:3], ([], ["--resolve"]))
+                self.assertEqual(len(options), 2 if "93." in url else 4)
+
+    def test_a_request_without_checked_addresses_is_never_made(self):
+        self.write_responses({"https://rebind.example/": make_png(32, 32)})
+        download = self.webicons["download"]
+        self.assertEqual(download(str(self.fake_curl), "https://rebind.example/", 1024, lambda _host, _port: ()), b"")
+        self.assertEqual(download(str(self.fake_curl), "https://", 1024, lambda _host, _port: ("93.184.216.34",)), b"")
+        self.assertEqual(self.curl_calls(), [])
+
+    def test_an_address_literal_is_not_resolved_but_never_goes_through_a_proxy(self):
+        self.write_responses({"https://93.184.216.34/x": b"a", "https://[2606:2800:220:1::1]:444/x": b"b"})
+        download = self.webicons["download"]
+        for url, expected in (("https://93.184.216.34./x", b"a"), ("https://[2606:2800:220:1::1]:444/x", b"b")):
+            with self.subTest(url=url):
+                self.assertEqual(download(str(self.fake_curl), url, 1024, lambda host, _port: (host,)), expected)
+                argv = self.curl_calls()[-1]
+                self.assertIn("--noproxy", argv)
+                self.assertNotIn("--resolve", argv)
+
+    def test_the_download_without_a_resolver_keeps_the_options_of_the_icon_script(self):
+        self.write_responses({"https://example.org/": b"a"})
+        self.assertEqual(self.webicons["download"](str(self.fake_curl), "https://example.org/", 1024), b"a")
+        argv = self.curl_calls()[0]
+        self.assertNotIn("--resolve", argv)
+        self.assertNotIn("--noproxy", argv)
+
+    def test_real_curl_connects_to_the_checked_address_whatever_the_form_of_the_name(self):
+        curl, openssl = self.webicons["CURL"], shutil.which("openssl")
+        # CI has both (curl in the image, openssl installed): a missing one is a failure, not a skip.
+        if (openssl is None or not os.access(curl, os.X_OK)) and os.environ.get("GITHUB_ACTIONS") != "true":
+            self.skipTest("curl and openssl are needed")
+        names = ("rebind.test", "xn--bcher-kva.test")
+        certificate, key = self.root / "server.pem", self.root / "server.key"
+        subprocess.run(  # noqa: S603 - fixed arguments, private temporary files
+            [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+             "-keyout", str(key), "-out", str(certificate), "-days", "1", "-subj", "/CN=rebind.test",
+             "-addext", "subjectAltName=" + ",".join(f"DNS:{name}" for name in names)],
+            check=True, capture_output=True, timeout=30)
+        png = make_png(32, 32)
+
+        class Icon(BaseHTTPRequestHandler):
+            timeout = 10  # also bounds the TLS handshake, done at the first read of each connection
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(png)))
+                self.end_headers()
+                self.wfile.write(png)
+
+            def log_message(self, *_args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Icon)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(certificate, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 30)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        # The names do not exist: only --resolve can reach the server. A proxy of the environment is closed.
+        proxy = {name: "http://127.0.0.1:9" for name in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")}
+        with patch.dict(os.environ, {"CURL_CA_BUNDLE": str(certificate), "SSL_CERT_FILE": str(certificate), **proxy}):
+            for name in ("rebind.test", "REBIND.Test", "rebind.test.", "xn--bcher-kva.test", "XN--BCHER-KVA.TEST."):
+                with self.subTest(name=name):
+                    asked = []
+
+                    def resolve(host, port_number, asked=asked):
+                        asked.append((host, port_number))
+                        return ("127.0.0.1",)
+
+                    body = self.webicons["download"](curl, f"https://{name}:{port}/icon.png", 1024, resolve)
+                    self.assertEqual(body, png)
+                    self.assertEqual(asked, [(name.lower().rstrip("."), port)])
+
     def test_size_limits_and_invalid_images_are_rejected_silently(self):
         valid_url = self.maintenance["valid_web_url"]
         favicon = self.webicons["favicon"]
@@ -867,6 +983,7 @@ class WebIconsTests(unittest.TestCase):
             "available": lambda path: path in {"/usr/bin/chromium", str(self.fake_curl)},
             "CURL": str(self.fake_curl),
             "valid_favicon_url": lambda _url: True,
+            "public_addresses": lambda _host, _port: ("93.184.216.34",),
         }), patch.dict(os.environ, {"XDG_DATA_HOME": temporary, "XDG_DATA_DIRS": temporary + "/none"}):
             self.assertEqual(mutation(["create", "--", "Mine", "https://mine.example/", "/usr/bin/chromium"]), 0)
         # The page first, then the icon of the domain, which the empty answers did not give.
