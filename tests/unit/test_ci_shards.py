@@ -22,10 +22,22 @@ from tests import ci_shards
 SHARDS = 4  # shards del workflow unit.yml (#500); `test_the_workflow_matrix_has_this_many_shards` lo comprueba
 SCRIPT = ROOT / "tests" / "ci_shards.py"
 TOTALS = range(1, 7)
-# Un shard de CI tarda, medido en el run 52066292146 de #500, un 45 % más que la suma de los tiempos locales de WEIGHTS;
-# con esa proporción el shard más cargado ha de quedar en unos 15 min (#529). No cuenta instalar las dependencias.
+# Proporción entre el tiempo en CI y el local (suma de WEIGHTS). Los módulos enteros tardan un 45 % más (medido con
+# tres shards en el run 52066292146 de #500). `test_install`, en cambio, es al menos 2,5 veces más lento en CI: solo,
+# 715 s locales tardó 24 min 50 s y en otra ejecución (run 52201005503) pasó de 30 min. Por eso las pruebas de los
+# módulos de `SPLIT_MODULES` usan su propio factor. Ninguno de los dos cuenta instalar las dependencias.
 CI_SLOWDOWN = 1.45
-CI_BUDGET_SECONDS = 15 * 60
+SPLIT_SLOWDOWN = 2.5
+# 18 min: el 60 % del límite de 30 min del job. Medido en #530 con el reparto actual y la instalación incluida, los
+# cuatro shards tardaron 10 min 48 s, 15 min 48 s, 12 min 19 s y 12 min 42 s: los 15 min que se pensaron al principio
+# no eran realistas (el peor ya los pasaba), y 18 min sigue dejando margen frente al límite.
+CI_BUDGET_SECONDS = 18 * 60
+
+
+def expected_ci_seconds(shard, units):
+    """Segundos que se espera que tarde un shard en CI: cada prueba pesa lo suyo por el factor de su módulo."""
+    split = tuple(f"{module}." for module in ci_shards.SPLIT_MODULES)
+    return sum(units[name] * (SPLIT_SLOWDOWN if name.startswith(split) else CI_SLOWDOWN) for name in shard)
 
 
 STUB = "import unittest\n\n\nclass StubTest(unittest.TestCase):\n    def test_stub(self):\n        pass\n"
@@ -472,11 +484,12 @@ class AssignmentTest(unittest.TestCase):
 
     def test_no_shard_is_expected_to_pass_the_time_budget_of_a_job(self):
         # #529: el shard con `test_install` entero tardaba 24-30 min en CI y se cancelaba por tiempo. Con el peso
-        # medido en local y la proporción medida en CI, ninguno pasa de unos 15 min (la prueba da la alarma antes de
-        # que lo haga el workflow si la suite crece sin que crezca la matriz).
+        # medido en local y las proporciones medidas en CI (una para los módulos enteros y otra para `test_install`),
+        # ninguno pasa de 18 min (la prueba da la alarma antes de que lo haga el workflow si la suite crece sin que
+        # crezca la matriz).
         units = ci_shards.units()
         for index, shard in enumerate(ci_shards.assign(units, SHARDS), start=1):
-            seconds = ci_shards.weight(shard, units) * CI_SLOWDOWN
+            seconds = expected_ci_seconds(shard, units)
             self.assertLessEqual(seconds, CI_BUDGET_SECONDS, f"el shard {index} tardaría {seconds / 60:.1f} min")
 
     def test_the_weights_only_name_modules_that_exist(self):

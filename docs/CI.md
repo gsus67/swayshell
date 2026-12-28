@@ -32,11 +32,17 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   módulos `tests/unit/test*.py`, pesa los lentos de forma explícita (`WEIGHTS`)
   y reparte el resto de forma determinista: cada módulo corre en exactamente un
   shard y uno nuevo entra solo, sin tocar el workflow. Los módulos de
-  `SPLIT_MODULES` (`test_install`, casi un tercio de la suite, #529) se
+  `SPLIT_MODULES` (`test_install`, más de un tercio de la suite, #529) se
   reparten prueba a prueba (`módulo.Clase.test_x`, leídas del código con `ast`)
   y también entran solas las clases y pruebas nuevas; `test_ci_shards` exige que
   la unión de los cuatro shards sea exactamente el conjunto de pruebas de
-  `tests/unit`, sin repeticiones. Un shard sin unidades falla. El trabajo `unit` espera a los cuatro y falla si alguno no termina en
+  `tests/unit`, sin repeticiones; además exige que ningún shard pase de 18 min
+  en CI (el 60 % del límite de 30), calculados con el peso local de cada unidad
+  por 1,45 (módulos enteros, medido en #500) o por 2,5 (pruebas de
+  `test_install`, que en CI tarda al menos eso: solo, 24 min 50 s y en otra
+  ejecución más de 30 min). Medido en #530, con la instalación de las
+  dependencias incluida, los cuatro shards tardaron 10 min 48 s, 15 min 48 s,
+  12 min 19 s y 12 min 42 s. Un shard sin unidades falla. El trabajo `unit` espera a los cuatro y falla si alguno no termina en
   éxito, también si se cancela o se omite (`if: always()` impide que un shard
   fallido deje el resumen omitido, que no bloquearía la integración). Tras
   añadir un módulo muy lento, añádelo a `WEIGHTS` para mantener el equilibrio;

@@ -9,8 +9,10 @@ archivos lista los módulos. Un módulo, una clase o una prueba nuevos entran so
 workflow. Falla (código 1) si el shard pedido no recibe ninguna unidad: un shard vacío ejecutaría cero pruebas y
 saldría en verde.
 
-Por qué se parte un módulo: `test_install` pesa 715 s él solo (casi un tercio de la suite) y su única clase no se
+Por qué se parte un módulo: `test_install` pesa 715 s él solo (más de un tercio de la suite) y su única clase no se
 puede repartir entera: el shard que lo recibía tardaba 24-30 min en CI y a veces se cancelaba por tiempo (#529).
+Repartido, los cuatro shards tardaron en CI (#530, con la instalación de las dependencias) 10 min 48 s, 15 min 48 s,
+12 min 19 s y 12 min 42 s.
 Cada módulo de `SPLIT_MODULES` se reparte por pruebas (`Clase.test_y`, descubiertas leyendo el código fuente con
 `ast`, sin importarlo) y su peso de `WEIGHTS` se divide a partes iguales entre ellas.
 

@@ -77,7 +77,7 @@ python3 -m unittest tests.unit.test_ci_workflows
 En CI la suite se reparte en 4 shards (`unit-shard` en `.github/workflows/unit.yml`) para que
 tarde menos: `tests/ci_shards.py` descubre los módulos `tests/unit/test*.py` y cada uno corre
 en exactamente un shard, así que un módulo nuevo entra solo. Los módulos de `SPLIT_MODULES` (hoy
-`test_install`, casi un tercio de la suite) se reparten prueba a prueba (`módulo.Clase.test_x`,
+`test_install`, más de un tercio de la suite) se reparten prueba a prueba (`módulo.Clase.test_x`,
 leídas del código con `ast`), de modo que una clase o una prueba nueva de esos módulos también entra
 sola. Para ver o ejecutar lo que corre un shard:
 
