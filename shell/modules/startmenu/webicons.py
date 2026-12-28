@@ -1,5 +1,6 @@
 """Packaged icons, and the bounded same-origin favicon a person asks for when creating a web launcher."""
 
+import ipaddress
 import json
 import math
 import os
@@ -138,11 +139,42 @@ class IconLinks(HTMLParser):
             self.manifest = href
 
 
-def download(curl, url, limit):
+def _pinned(url, resolve):
+    """The URL and the curl options that make it connect only to the addresses resolve(host, port) checked.
+
+    The host is written the way curl looks it up (lower case, no final dot; the URL rules allow only ASCII),
+    so the --resolve entry applies to it (an address literal needs none). ("", []) refuses the request.
+    """
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".")
+    port = parts.port or 443
+    addresses = resolve(host, port) if host else ()
+    if not addresses:
+        return "", []
+    netloc = f"[{host}]" if ":" in host else host
+    if parts.port:
+        netloc += f":{parts.port}"
+    # A proxy would resolve the name itself, so the connection is always direct.
+    options = ["--noproxy", "*"]
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        entry = ",".join(f"[{address}]" if ":" in address else address for address in addresses)
+        options += ["--resolve", f"{host}:{port}:{entry}"]
+    return parts._replace(netloc=netloc).geturl(), options
+
+
+def download(curl, url, limit, resolve=None):
+    """The body of an HTTPS URL, or b"". With resolve, curl connects only to the addresses it returns."""
+    options = []
+    if resolve:
+        url, options = _pinned(url, resolve)
+        if not url:
+            return b""
     try:
         response = subprocess.run(  # noqa: S603 - fixed curl, validated HTTPS URL after option delimiter
             [curl, "-q", "-fgsS", "--proto", "=https", "--max-time", "5",
-             "--max-filesize", str(limit), "--", url],
+             "--max-filesize", str(limit), *options, "--", url],
             capture_output=True, timeout=6, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -407,9 +439,9 @@ def _same_origin_url(base, path, valid_url):
     return ""
 
 
-def _manifest_targets(curl, manifest, valid_url):
+def _manifest_targets(curl, manifest, valid_url, resolve):
     try:
-        root = json.loads(download(curl, manifest, HTML_MAX_BYTES))
+        root = json.loads(download(curl, manifest, HTML_MAX_BYTES, resolve))
     except (ValueError, RecursionError):
         return []
     entries = root.get("icons") if isinstance(root, dict) else None
@@ -436,58 +468,60 @@ def _manifest_targets(curl, manifest, valid_url):
     return sorted(sizes, key=sizes.get, reverse=True)[:3]
 
 
-def _get_image(curl, target):
-    extension, data = _detect_icon(download(curl, target, ICON_MAX_BYTES))
+def _get_image(curl, target, resolve):
+    extension, data = _detect_icon(download(curl, target, ICON_MAX_BYTES, resolve))
     if extension:
         return extension, data, classify_icon(extension, data)
     return None
 
 
-def _page_links(curl, page, valid_url, links):
+def _page_links(curl, page, valid_url, links, resolve):
     seen = set()
     for href, _ in links:
         target = _same_origin_url(page, href, valid_url)
         if not target or target in seen:
             continue
         seen.add(target)
-        if image := _get_image(curl, target):
+        if image := _get_image(curl, target, resolve):
             return image
     return None
 
 
-def _discover_icons(curl, url, valid_url):
+def _discover_icons(curl, url, valid_url, resolve):
     if not url.startswith("https://") or not valid_url(url):
         return None
     parsed = urlsplit(url)
     page = urlunsplit(("https", parsed.netloc, parsed.path or "/", "", ""))
     if _direct_icon_url(parsed):
-        return _get_image(curl, page) if valid_url(page) else None
+        return _get_image(curl, page, resolve) if valid_url(page) else None
     links = IconLinks()
     try:
-        links.feed(download(curl, page, HTML_MAX_BYTES).decode("utf-8", errors="replace"))
+        links.feed(download(curl, page, HTML_MAX_BYTES, resolve).decode("utf-8", errors="replace"))
         links.close()
     except (ValueError, AssertionError):
         pass  # A malformed page (huge character reference) keeps the links read and the fallback.
     manifest_icon = None
     if links.manifest and (manifest := _same_origin_url(page, links.manifest, valid_url)):
-        for target in _manifest_targets(curl, manifest, valid_url):
-            if image := _get_image(curl, target):
+        for target in _manifest_targets(curl, manifest, valid_url, resolve):
+            if image := _get_image(curl, target, resolve):
                 manifest_icon = manifest_icon or image
                 if image[2] == "color":
                     manifest_icon = image
                     break
-    primary = manifest_icon or _page_links(curl, page, valid_url,
-                                           sorted(links.icons, key=lambda link: -link[1])[:PAGE_ICON_LIMIT])
+    primary = manifest_icon or _page_links(
+        curl, page, valid_url, sorted(links.icons, key=lambda link: -link[1])[:PAGE_ICON_LIMIT], resolve)
     if primary is None:
         target = _same_origin_url(page, "/favicon.ico", valid_url)
         if target:
-            primary = _get_image(curl, target)
+            primary = _get_image(curl, target, resolve)
     return primary
 
 
-def favicon(curl, url, valid_url):
+def favicon(curl, url, valid_url, resolve=None):
+    """(extension, data) of a page's icon. With resolve(host, port), every request connects only to the
+    addresses it returns, so the name cannot be resolved again to somewhere else."""
     try:
-        image = _discover_icons(curl, url, valid_url)
+        image = _discover_icons(curl, url, valid_url, resolve)
     except (OSError, ValueError, RuntimeError):
         return "", b""
     return image[:2] if image else ("", b"")

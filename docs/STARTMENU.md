@@ -1161,6 +1161,19 @@ transparencia (`tRNS`) utilizable, porque Qt 6.12 lo dibuja corrupto. Para saber
 el tono de un PNG de 16 bits, el color y el alfa se redondean a 8 bits como los
 reduce Qt: un alfa de 128 o menos no se ve.
 
+Cada petición de `curl` de esa descarga (la página, el manifiesto y cada imagen) conecta solo a las
+direcciones que se acaban de comprobar como públicas: el nombre se resuelve una vez, se rechaza si
+alguna dirección es local, privada, de enlace local, reservada o de multidifusión, y se pasa esa lista
+a `curl` con `--resolve nombre:puerto:dirección,…` (las IPv6 entre corchetes), de modo que `curl` no
+vuelve a resolverlo y un DNS que cambie de respuesta (DNS rebinding) no lo desvía a la red local. El
+nombre se escribe en minúsculas y sin el punto final, tal como lo busca `curl`; las reglas de URL solo
+admiten ASCII (un dominio internacional va en `xn--`), y un nombre cuyo último tramo es un número
+(otra notación de una dirección) no se descarga. Las peticiones llevan `--noproxy '*'`: un proxy del
+entorno (`https_proxy`, `ALL_PROXY`) resolvería el nombre por su cuenta, así que con proxy obligatorio
+el lanzador usa el icono genérico. `scripts/bundle-icons.py`, herramienta manual de desarrollo, no usa
+este anclaje. Lo comprueban `test_launcher_requests_connect_only_to_the_addresses_checked_as_public`
+y, con un `curl` real contra un servidor local, `test_real_curl_connects_to_the_checked_address_whatever_the_form_of_the_name`.
+
 Los SVG, también los empaquetados, se validan con una lista blanca: lo que no
 figura en ella se rechaza. Además deben ser XML bien formado para un lector con
 espacios de nombres: todo prefijo declarado (`xlink:href` exige `xmlns:xlink`) y
