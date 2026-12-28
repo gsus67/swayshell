@@ -9,6 +9,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La tanda de CI con `test_install` ya no se cancela por tiempo (#529).** `tests/unit/test_install.py` pesa
+  715 s él solo (casi un tercio de la suite) y tiene una única clase, así que el reparto por módulos
+  (#338, #500) dejaba un shard con 24-30 min de trabajo y a veces el límite de 30 min lo cancelaba.
+  `tests/ci_shards.py` puede repartir ahora un módulo prueba a prueba (`SPLIT_MODULES`, con
+  `tests.unit.test_install` dentro): lee con `ast` las clases `TestCase` del módulo y sus `def test*`
+  (también las heredadas de otras clases del módulo) y reparte cada una como unidad con el peso del
+  módulo dividido a partes iguales; una clase o una prueba nuevas entran solas, y un módulo partido sin
+  pruebas o ilegible hace fallar el reparto en lugar de ejecutar menos. Con los pesos medidos en #500, los
+  cuatro shards quedan en unos 510 s cada uno (antes, 715 s el primero), unos 12 min en CI con la
+  proporción medida allí (el peso de cada prueba de `test_install` es la media del módulo, no un tiempo
+  propio). No se sube el `timeout-minutes` ni se borra u omite ninguna prueba; el workflow sigue pasando
+  la lista de `ci_shards.py` a `python3 -m unittest`. `test_ci_shards` carga con `unittest` lo que imprime
+  cada shard y exige que la unión sea exactamente la de `unittest discover` sobre `tests/unit`, sin
+  pruebas repetidas entre shards, y que el shard más cargado no pase de unos 15 min en CI.
+
 - **La regla 1 de `AGENTS.md` declara la descarga del icono del lanzador web propio (#525).** Es la
   excepción (g), aprobada por el usuario; la prueba de reglas compara el texto completo. El código no
   cambia.

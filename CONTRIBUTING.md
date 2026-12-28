@@ -76,8 +76,10 @@ python3 -m unittest tests.unit.test_ci_workflows
 
 En CI la suite se reparte en 4 shards (`unit-shard` en `.github/workflows/unit.yml`) para que
 tarde menos: `tests/ci_shards.py` descubre los módulos `tests/unit/test*.py` y cada uno corre
-en exactamente un shard, así que un módulo nuevo entra solo. Para ver o ejecutar lo que corre un
-shard:
+en exactamente un shard, así que un módulo nuevo entra solo. Los módulos de `SPLIT_MODULES` (hoy
+`test_install`, casi un tercio de la suite) se reparten prueba a prueba (`módulo.Clase.test_x`,
+leídas del código con `ast`), de modo que una clase o una prueba nueva de esos módulos también entra
+sola. Para ver o ejecutar lo que corre un shard:
 
 ```bash
 # Cambia el 1 por el shard (de 1 a 4). Si el reparto falla o el shard queda vacío, avisa y se
@@ -96,7 +98,8 @@ shard:
 
 El check `unit` es el resumen de los cuatro shards: falla si algún shard falla, se cancela o se
 omite. Si añades un módulo muy lento (decenas de segundos), apunta su duración en `WEIGHTS` de
-`tests/ci_shards.py` para mantener los shards equilibrados.
+`tests/ci_shards.py` para mantener los shards equilibrados; si pesa tanto que un shard con él solo
+se pasaría del tiempo, añádelo también a `SPLIT_MODULES` (`tests/unit/test_ci_shards.py` lo avisa).
 
 Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables que
 pueden faltar en el equipo. Un test omitido no valida ese comportamiento.

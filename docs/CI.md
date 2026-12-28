@@ -31,12 +31,17 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   con el usuario sin privilegios de siempre. `tests/ci_shards.py` descubre los
   módulos `tests/unit/test*.py`, pesa los lentos de forma explícita (`WEIGHTS`)
   y reparte el resto de forma determinista: cada módulo corre en exactamente un
-  shard y uno nuevo entra solo, sin tocar el workflow. Un shard sin módulos
-  falla. El trabajo `unit` espera a los cuatro y falla si alguno no termina en
+  shard y uno nuevo entra solo, sin tocar el workflow. Los módulos de
+  `SPLIT_MODULES` (`test_install`, casi un tercio de la suite, #529) se
+  reparten prueba a prueba (`módulo.Clase.test_x`, leídas del código con `ast`)
+  y también entran solas las clases y pruebas nuevas; `test_ci_shards` exige que
+  la unión de los cuatro shards sea exactamente el conjunto de pruebas de
+  `tests/unit`, sin repeticiones. Un shard sin unidades falla. El trabajo `unit` espera a los cuatro y falla si alguno no termina en
   éxito, también si se cancela o se omite (`if: always()` impide que un shard
   fallido deje el resumen omitido, que no bloquearía la integración). Tras
   añadir un módulo muy lento, añádelo a `WEIGHTS` para mantener el equilibrio;
-  `python3 tests/ci_shards.py SHARD 4` muestra los módulos de un shard.
+  `python3 tests/ci_shards.py SHARD 4` muestra las unidades (módulos o
+  pruebas) de un shard.
 - `security.yml`: detección de secretos con Gitleaks, Ruff sobre Python
   (`ruff check --select S .` y `ruff check .`, con las reglas de `ruff.toml`), revisión de scripts shell con ShellCheck y
   control de términos prohibidos en el árbol. El trabajo `shellcheck` revisa
