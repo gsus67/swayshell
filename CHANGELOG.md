@@ -16,6 +16,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   dirección no es pública y llama a `curl` con `--resolve nombre:puerto:dirección,…` (el nombre sin
   mayúsculas ni punto final, como lo busca `curl`; los nombres con último tramo numérico no se
   descargan) y con `--noproxy '*'`, porque un proxy del entorno resolvería el nombre por su cuenta.
+  Donde salir a Internet exige un proxy, el lanzador web nuevo se queda con el icono genérico.
   `scripts/bundle-icons.py` no cambia. Detalle en `docs/STARTMENU.md`.
 - **Con el paquete opcional `sway-systemd` instalado, el arranque de la sesión ya no registra «Failed to
   register with host portal» (#522).** Sin ese paquete (y sin un `exec` propio que arranque

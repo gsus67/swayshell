@@ -595,7 +595,7 @@ class WebIconsTests(unittest.TestCase):
 
     def test_real_curl_connects_to_the_checked_address_whatever_the_form_of_the_name(self):
         curl, openssl = self.webicons["CURL"], shutil.which("openssl")
-        # CI installs both: a missing one there is a failure, not a skip.
+        # CI has both (curl in the image, openssl installed): a missing one is a failure, not a skip.
         if (openssl is None or not os.access(curl, os.X_OK)) and os.environ.get("GITHUB_ACTIONS") != "true":
             self.skipTest("curl and openssl are needed")
         names = ("rebind.test", "xn--bcher-kva.test")
