@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La ventana de módulos lee los instalados y trae el repositorio oficial.** Siempre decía «No se
+  pudieron leer los módulos instalados»: `swayshellctl module list --json` imprime una lista y la ventana
+  solo aceptaba objetos. El repositorio oficial de módulos de swayshell (`gsus67/swayshell-modulos`, una
+  carpeta por módulo) aparece ya escrito; no se descarga nada hasta pulsar «Buscar módulos». Sus módulos
+  se tratan como oficiales: «Instalar» los instala, autoriza y activa, y al actualizarlos se vuelven a
+  autorizar. Solo vale para exactamente esa dirección `https`; cualquier otro origen se sigue autorizando
+  en una terminal, escribiendo el ID. Si no se puede descargar un repositorio, el aviso pide comprobar la
+  conexión y la dirección.
+
 - **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
   `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware
   (por ejemplo, en un Intel AX211) y NetworkManager no tiene su complemento Wi-Fi. El instalador no lo

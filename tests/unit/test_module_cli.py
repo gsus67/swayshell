@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import chdir, redirect_stdout
+from contextlib import chdir, contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -1302,7 +1302,7 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIn("controller, ...args]", code)
         self.assertIn('"/usr/bin/systemd-run", "--user"', code)
         # The confirmed hash travels to swayshellctl, which compares it before installing; the window
-        # installs without authorizing and never replaces a module that exists.
+        # installs without authorizing (the official repository apart) and never replaces a module that exists.
         self.assertIn('"module", "install", "--yes", "--no-overwrite", "--sha256=" + reviewed', code)
         self.assertIn('run("install", [...args, "--", foundSource])', code)
         # The commit shown in the review travels too: the install clones again and aborts if it differs.
@@ -1311,7 +1311,7 @@ class ModuleCliTests(unittest.TestCase):
         # The review of an installed module is refused unless it is the module asked for.
         self.assertIn("inspectingId = current.id", code)
         self.assertIn("entry.id !== inspectingId || entry.id !== current?.id", code)
-        for authorizing in ("--trust", "\"--enable\"", "--enable=\" + chosen"):
+        for authorizing in ("--trust", "--enable=\" + chosen"):
             self.assertNotIn(authorizing, code)
         # Authorizing is a person typing the ID in a terminal (argv as a list, no shell): the window only opens it.
         self.assertIn('terminalCommand(["module", "trust", "--sha256=" + chosen.sha256, "--", chosen.id])', code)
@@ -1353,6 +1353,223 @@ class ModuleCliTests(unittest.TestCase):
         menu = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
         self.assertIn('item("module-manager", "startmenu.module_manager", "package",', menu)
         self.assertIn('services?.moduleManager', menu)
+
+    def test_the_module_manager_starts_with_the_official_repository_already_written(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        code = re.sub(r"(?m)^\s*//[^\n]*", "", window)
+        self.assertIn('readonly property string officialSource: "https://github.com/gsus67/swayshell-modulos"', code)
+        field = re.search(r"ThemedField \{\s*id: sourceField(.*?)\n                \}", code, re.DOTALL)
+        self.assertIsNotNone(field)
+        self.assertIn("text: window.officialSource", field.group(1))
+        # An emptied field gets it back on the next opening; another address that was written is kept.
+        opening = re.search(r"function openOn\([^)]*\)[^{]*\{(.*?)\n    \}", code, re.DOTALL).group(1)
+        self.assertIn('if (sourceField.text.trim() === "")\n            sourceField.text = officialSource;', opening)
+        # Having it written is not asking for it: nothing is downloaded until the button or Enter.
+        self.assertNotIn("look()", opening)
+        self.assertEqual(len(re.findall(r"window\.look\(\)", code)), 2)
+        self.assertIn('I18n.t("modules_manager.source_hint")', code)
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn(catalog["modules_manager.look"], catalog["modules_manager.source_hint"])
+
+    def test_a_repository_with_one_folder_per_module_installs_only_the_chosen_one(self):
+        repo = self.root / "repo"
+        make_module(repo / "alpha", self.base_manifest(id="alpha"))
+        make_module(repo / "beta", self.base_manifest(id="beta"))
+        self.git(repo, "init", "--quiet")
+        commit = self.git_revision(repo)
+        url = repo.as_uri()
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                patch("tempfile.tempdir", self.root):
+            found = self.scan(url)
+            self.assertEqual([(entry["path"], entry["id"]) for entry in found["modules"]],
+                             [("alpha", "alpha"), ("beta", "beta")])
+            self.assertFalse((self.modules_dir / "alpha").exists() or (self.modules_dir / "beta").exists())
+            code, _ = self.install_reviewed(url, found["modules"][1]["sha256"], f"--commit={commit}",
+                                            path="beta")
+        self.assertEqual(code, 0)
+        self.assertTrue((self.modules_dir / "beta").is_dir())
+        self.assertFalse((self.modules_dir / "alpha").exists())
+        self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+
+    def test_a_repository_that_cannot_be_downloaded_says_to_check_the_connection(self):
+        url = (self.root / "unreachable").as_uri()
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        for language, hint in (("es", "conexión a internet"), ("en", "internet connection")):
+            # main() takes the language from the config, over the one of this process.
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            (self.config_dir / "config.json").write_text(json.dumps({"lang": language}), encoding="utf-8")
+            with self.subTest(language=language), using_language(language), \
+                    patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                    patch("tempfile.tempdir", self.root), \
+                    self.assertRaisesRegex(ConfigError, hint):
+                self.scan(url)
+        self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+
+    OFFICIAL = "https://github.com/gsus67/swayshell-modulos"
+
+    def fake_clone(self, repo, revision):
+        """Stands in for the download, without network: any address gives a private copy of `repo`."""
+        @contextmanager
+        def clone(url):
+            with tempfile.TemporaryDirectory(prefix="swayshell-module-", dir=self.root) as temporary:
+                checkout = Path(temporary) / "checkout"
+                shutil.copytree(repo, checkout)
+                yield checkout, {"url": url, "commit": revision[0]}
+        return patch.dict(GLOBALS, clone_module=clone)
+
+    def trust_record(self, module_id):
+        path = self.state_dir / "module-trust" / f"{module_id}.json"
+        return load_json(path) if path.exists() else None
+
+    def one_click(self, source, *extra):
+        """What the window runs for a module of the official repository: no terminal and no questions."""
+        return self.run_cli("module", "install", "--yes", "--no-overwrite", "--enable", *extra, "--", source,
+                            isatty=False, input_side_effect=AssertionError("asked"))
+
+    def test_an_official_module_is_installed_authorized_and_enabled_in_one_step(self):
+        self.assertEqual(manifest_module.OFFICIAL_MODULES_URL, self.OFFICIAL)
+        repo = self.root / "repo"
+        source = make_module(repo / "alpha", self.base_manifest(id="alpha"))
+        sha256 = module_fingerprint(source)["sha256"]
+        with self.fake_clone(repo, ["a" * 40]):
+            code, _ = self.one_click(self.OFFICIAL, "--path=alpha", f"--sha256={sha256}", f"--commit={'a' * 40}")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.trust_record("alpha"), module_fingerprint(self.modules_dir / "alpha"))
+        self.assertTrue(load_json(self.config_dir / "config.json")["modules"]["alpha"]["enabled"])
+        self.assertIn("alpha", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_an_official_install_still_refuses_content_that_was_not_the_reviewed_one(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        with self.fake_clone(repo, ["a" * 40]):
+            with self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_sha_mismatch"))):
+                self.one_click(self.OFFICIAL, "--sha256=" + "0" * 64)
+            with self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_commit_mismatch"))):
+                self.one_click(self.OFFICIAL, "--commit=" + "b" * 40)
+        self.assertFalse((self.modules_dir / "demo").exists())
+        self.assertIsNone(self.trust_record("demo"))
+
+    def test_any_other_origin_is_never_authorized_without_a_person(self):
+        repo = make_module(self.root / "repo", self.base_manifest(),
+                           extra={".source.json": json.dumps({"url": self.OFFICIAL, "commit": "a" * 40})})
+        official = self.OFFICIAL
+        others = (official + "/", official + ".git", official + "-extra", official.upper(),
+                  official.replace("gsus67", "gsus67x"), official.replace("github.com", "github.com:443"),
+                  official.replace("https://", "http://"), official.replace("/gsus67", "//gsus67"),
+                  "https://github.com.example.invalid/gsus67/swayshell-modulos",
+                  "https://example.invalid/gsus67/swayshell-modulos", str(repo))
+        for source in others:
+            with self.subTest(source=source), self.fake_clone(repo, ["a" * 40]):
+                code, _ = self.one_click(source)
+                self.assertEqual(code, 1)
+                self.assertTrue((self.modules_dir / "demo").is_dir())
+                self.assertIsNone(self.trust_record("demo"))
+                self.assertFalse((self.state_dir / "resolved.json").exists()
+                                 and "demo" in load_json(self.state_dir / "resolved.json")["modules"])
+                shutil.rmtree(self.modules_dir / "demo")
+
+    def test_updating_an_official_module_asks_no_authorization_and_keeps_it_as_it_was(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                module_id = "on" if enabled else "off"
+                repo = make_module(self.root / f"repo-{module_id}", self.base_manifest(id=module_id))
+                revision = ["a" * 40]
+                with self.fake_clone(repo, revision):
+                    self.assertEqual(self.one_click(self.OFFICIAL)[0], 0)
+                    if not enabled:
+                        self.assertEqual(self.run_cli("disable", module_id)[0], 0)
+                    (repo / "Widget.qml").write_text("import qs.core\nBarModule { text: 'v2' }\n",
+                                                     encoding="utf-8")
+                    revision[0] = "b" * 40
+                    code, _ = self.run_cli("module", "update", module_id, "--yes", isatty=False,
+                                           input_side_effect=AssertionError("asked"))
+                self.assertEqual(code, 0)
+                record = module_fingerprint(self.modules_dir / module_id)
+                self.assertEqual(record, module_fingerprint(repo))
+                self.assertEqual(self.trust_record(module_id), record)
+                config = load_json(self.config_dir / "config.json")
+                self.assertIs(config["modules"][module_id]["enabled"], enabled)
+                runtime = load_json(self.state_dir / "resolved.json")["modules"]
+                self.assertEqual(module_id in runtime, enabled)
+                if enabled:
+                    self.assertIn(record["sha256"], json.dumps(runtime[module_id]))
+
+    def test_an_official_update_that_cannot_be_authorized_still_refreshes_config_and_runtime(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        revision = ["a" * 40]
+        with self.fake_clone(repo, revision):
+            self.assertEqual(self.one_click(self.OFFICIAL)[0], 0)
+            (repo / "Widget.qml").write_text("import qs.core\nBarModule { text: 'v2' }\n", encoding="utf-8")
+            revision[0] = "b" * 40
+
+            def fail(*_):
+                raise ConfigError("not authorized")
+
+            with patch.dict(GLOBALS, authorize_module=fail), self.assertRaisesRegex(ConfigError, "not authorized"):
+                self.run_cli("module", "update", "demo", "--yes", isatty=False)
+        self.assertIsNone(self.trust_record("demo"))
+        self.assertFalse(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+        self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_updating_a_module_of_another_origin_still_revokes_its_authorization(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        revision = ["a" * 40]
+        with self.fake_clone(repo, revision):
+            url = self.OFFICIAL + ".git"
+            self.assertEqual(self.run_cli("module", "install", url, "--yes")[0], 0)
+            self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+            self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+            (repo / "Widget.qml").write_text("import qs.core\nBarModule { text: 'v2' }\n", encoding="utf-8")
+            revision[0] = "b" * 40
+            self.assertEqual(self.run_cli("module", "update", "demo", "--yes", isatty=False)[0], 0)
+        self.assertIsNone(self.trust_record("demo"))
+        self.assertFalse(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed to run the window's parse()")
+    def test_the_window_reads_the_array_that_list_json_really_prints(self):
+        source = make_module(self.root / "source", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "install", str(source), "--yes")[0], 0)
+        code, stdout = self.run_cli("list", "--json")
+        self.assertEqual(code, 0)
+        self.assertTrue(stdout.startswith("["), stdout[:80])
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        body = re.search(r"function parse\(text: string\): var \{\n(.*?)\n    \}\n", window, re.DOTALL).group(1)
+        script = ("const parse = function (text) {" + body + "};"
+                  "process.stdout.write(JSON.stringify(parse(require('fs').readFileSync(0, 'utf8'))));")
+
+        def parse(text):
+            result = subprocess.run(  # noqa: S603 - resolved node, the window's own function, no shell
+                [shutil.which("node"), "-e", script], input=text, capture_output=True, text=True,
+                check=True, timeout=10,
+            )
+            return json.loads(result.stdout)
+
+        self.assertIn("demo", [entry["id"] for entry in parse(stdout)])
+        # The other calls print one object, and what is not JSON is still nothing.
+        self.assertEqual(parse('notice\n{"modules": []}\n'), {"modules": []})
+        self.assertIsNone(parse("[external] not JSON\n"))
+        self.assertIsNone(parse(""))
+
+    def test_the_window_installs_an_official_module_with_one_click_and_only_from_that_address(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        code = re.sub(r"(?m)^\s*//[^\n]*", "", window)
+        self.assertIn(f'readonly property string officialSource: "{manifest_module.OFFICIAL_MODULES_URL}"', code)
+        # Exact comparison of the address that was searched, never of what the field holds now.
+        self.assertIn("readonly property bool officialReview: !reviewingInstalled "
+                      "&& foundSource === officialSource", code)
+        confirm = re.search(r"function confirm\(\)[^{]*\{(.*?)\n    \}", code, re.DOTALL).group(1)
+        self.assertIn('if (officialReview)\n            args.push("--enable");', confirm)
+        self.assertEqual(code.count('"--enable"'), 1)
+        # One click: the question is answered by the same click, and only for the official one.
+        self.assertIn('window.askModule("install", window.chosen);\n'
+                      "                            if (window.officialReview)\n"
+                      "                                window.confirm();", code)
+        self.assertEqual(len(re.findall(r"window\.confirm\(\)", code)), 2)
+        for key in ("modules_manager.official_warning", "modules_manager.official_installed_ok"):
+            self.assertIn(f'"{key}"', code)
+            for language in ("es", "en"):
+                self.assertIn(key, json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8")))
 
     def test_module_cli_i18n_keys_are_symmetric_and_license_exists(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
