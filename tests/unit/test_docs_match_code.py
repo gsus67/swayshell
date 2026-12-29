@@ -143,7 +143,7 @@ class InstallerGroupsDocTest(unittest.TestCase):
         "power": "Energía y brillo", "brightness": "Energía y brillo", "audio": "Audio",
         "privileges": "Privilegios", "lock": "Bloqueo", "windows_vm": "Máquina virtual de Windows",
         "screenshots": "Capturas", "disks": "Discos", "notifications": "Notificaciones",
-        "desktop_integration": "Escritorio",
+        "desktop_integration": "Escritorio", "wifi": "Adaptador Wi-Fi",
     }
     # Offered groups described in prose instead of the table.
     PROSE: ClassVar[set[str]] = {"fonts", "chromium", "flatpak", "btop", "bluez", "nightlight", "fastfetch", "fzf",
