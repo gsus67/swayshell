@@ -39,18 +39,23 @@ REQUIRED_KEYS = (
     "startmenu.disks_mnt_link", "startmenu.disks_mnt_missing", "startmenu.disks_point_busy",
     "startmenu.disks_point_unreadable", "startmenu.disks_mnt_link_unchanged", "startmenu.disks_mnt_absent",
     "startmenu.disks_fstab_changed", "startmenu.disks_cleanup_failed",
-    "startmenu.disks_fstab_changed_cleanup_failed",
+    "startmenu.disks_fstab_changed_cleanup_failed", "startmenu.disks_ntfs_hibernated",
+    "startmenu.disks_ntfs_unclean", "startmenu.disks_ntfs_mounted", "startmenu.disks_ntfs_unchecked",
+    "startmenu.disks_ntfs_no_driver", "startmenu.disks_ntfs_windows_warning",
+    "startmenu.disks_ntfs_hibernate_warning", "startmenu.disks_ntfs_confirm",
 )
 
 
 class FakeRunner:
     """Ejecuta los pasos de disco sobre un directorio temporal, sin privilegios y sin shell."""
 
-    def __init__(self, verify_ok=True, mount_ok=True):
+    def __init__(self, verify_ok=True, mount_ok=True, probe_code=0):
         self.calls = []
         self.mounts = []
+        self.started = []
         self.verify_ok = verify_ok
         self.mount_ok = mount_ok
+        self.probe_code = probe_code
 
     def __call__(self, args, check=False, input=None, **kwargs):
         self.calls.append(list(args))
@@ -81,8 +86,17 @@ class FakeRunner:
         if tool == "mount":
             self.mounts.append(argv[-1])
             return SimpleNamespace(returncode=0 if self.mount_ok else 1)
+        if tool == "systemd-escape":
+            return SimpleNamespace(returncode=0, stdout="mnt-DATOS.mount\n")
+        if tool == "systemctl":
+            if argv[1] == "start":
+                self.started.append(argv[2])
+                return SimpleNamespace(returncode=0 if self.mount_ok else 1)
+            return SimpleNamespace(returncode=0)
         if tool == "findmnt":
             return SimpleNamespace(returncode=0 if self.verify_ok else 1)
+        if tool == "ntfs-3g.probe":
+            return SimpleNamespace(returncode=self.probe_code)
         raise AssertionError(f"unexpected command: {args}")
 
 
@@ -171,7 +185,7 @@ class ValidationTests(unittest.TestCase):
                 self.assertFalse(disks.valid_uuid(value))
 
     def test_fstype_whitelist_rejects_everything_else(self):
-        for value in ("ext4", "btrfs", "xfs", "ntfs3", "exfat", "vfat"):
+        for value in ("ext4", "btrfs", "xfs", "ntfs", "ntfs3", "exfat", "vfat"):
             self.assertTrue(disks.valid_fstype(value))
         for value in ("", "auto", "ext2", "fuseblk", "swap", "crypto_LUKS", "LVM2_member",
                       "squashfs", "iso9660", "ext4,defaults", "ext4 ", "EXT4", None):
@@ -554,6 +568,288 @@ class MenuTests(DisksLayout):
         self.assertEqual(result, 0)
         self.assertIn(disks.t("startmenu.disks_permissions_warning"), out.getvalue())
         self.assertNotIn("uid=1000", self.fstab.read_text())
+
+
+class NtfsTests(DisksLayout):
+    """lsblk llama «ntfs» a estos discos; se montan con ntfs-3g, sin forzar nada."""
+
+    UUID = "01D9A1B2C3D4E5F6"
+    PROBE: ClassVar = ["/usr/bin/sudo", "--", "/usr/bin/ntfs-3g.probe", "--readwrite",
+                       "/dev/disk/by-uuid/01D9A1B2C3D4E5F6"]
+    RELOAD: ClassVar = ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "daemon-reload"]
+    START: ClassVar = ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "start", "mnt-DATOS.mount"]
+
+    def setUp(self):
+        super().setUp()
+        self.fstab.write_text("")
+        self.ready = self.enterContext(patch.object(disks, "ntfs_ready", return_value=True))
+
+    def ntfs(self, **changes):
+        return self.row(**{"uuid": self.UUID, "fstype": "ntfs", **changes})
+
+    def escape(self):
+        return ["/usr/bin/systemd-escape", "--path", "--suffix=mount", str(self.mount_root / "DATOS")]
+
+    def enable(self, runner, row=None, answer="s"):
+        with (patch("builtins.input", return_value=answer),
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            code = disks.run("mount-at-boot", self.UUID, 1000, 1001, rows=[row or self.ntfs()],
+                             runner=runner, **self.paths())
+        return code, out.getvalue()
+
+    def assert_untouched(self):
+        self.assertEqual(self.fstab.read_text(), "")
+        self.assertFalse(self.backup.exists())
+        self.assertEqual(list(self.mount_root.iterdir()), [])
+
+    def test_the_menu_offers_an_ntfs_disk(self):
+        entry, = disks.entries(rows=[self.ntfs()], fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual((entry["status"], entry["actionable"]), ("startmenu.disks_available", True))
+
+    def test_the_line_is_safe_and_never_forces(self):
+        options = disks.mount_options("ntfs", 1000, 1001).split(",")
+        self.assertEqual(options, ["nofail", "x-systemd.device-timeout=5", "x-gvfs-show", "uid=1000",
+                                   "gid=1001", "umask=022", "nosuid", "nodev", "norecover", "windows_names"])
+        self.assertFalse({"force", "recover", "remove_hiberfile"} & set(options))
+
+    def test_a_clean_disk_is_probed_first_then_enabled(self):
+        runner = FakeRunner()
+        code, output = self.enable(runner)
+        self.assertEqual(code, 0)
+        self.assertEqual(runner.calls[:2], [self.escape(), self.PROBE])
+        self.assertEqual(runner.calls[-2:], [self.RELOAD, self.START])
+        for command in (self.PROBE, self.RELOAD, self.START):
+            self.assertIn(shlex.join(command), output)
+        point = self.mount_root / "DATOS"
+        self.assertEqual((runner.started, runner.mounts), (["mnt-DATOS.mount"], []))
+        self.assertEqual(self.fstab.read_text(), disks.fstab_line(self.UUID, str(point), "ntfs", 1000, 1001) + "\n")
+
+    def test_an_unsafe_disk_changes_nothing_and_says_what_to_do(self):
+        for exit_code, code, key in (
+                (14, disks.NTFS_HIBERNATED, "startmenu.disks_ntfs_hibernated"),
+                (15, disks.NTFS_UNCLEAN, "startmenu.disks_ntfs_unclean"),
+                (16, disks.NTFS_MOUNTED, "startmenu.disks_ntfs_mounted"),
+                (1, disks.NTFS_UNCHECKED, "startmenu.disks_ntfs_unchecked"),
+                (13, disks.NTFS_UNCHECKED, "startmenu.disks_ntfs_unchecked")):
+            with self.subTest(exit_code=exit_code):
+                runner = FakeRunner(probe_code=exit_code)
+                result, output = self.enable(runner)
+                self.assertEqual(result, code)
+                self.assertIn(disks.t(key), output)
+                self.assertEqual(runner.calls, [self.escape(), self.PROBE])
+                self.assert_untouched()
+
+    def test_a_probe_that_cannot_run_changes_nothing(self):
+        escaped = SimpleNamespace(returncode=0, stdout="mnt-DATOS.mount\n")
+        runner = unittest.mock.Mock(side_effect=[escaped, OSError()])
+        result, _ = self.enable(runner)
+        self.assertEqual(result, disks.NTFS_UNCHECKED)
+        self.assertEqual(runner.call_count, 2)
+        self.assert_untouched()
+
+    def test_without_a_unit_name_nothing_is_changed(self):
+        for outcome in (OSError(), SimpleNamespace(returncode=1, stdout=""),
+                        SimpleNamespace(returncode=0, stdout="")):
+            with self.subTest(outcome=outcome):
+                runner = unittest.mock.Mock(side_effect=[outcome])
+                self.assertEqual(self.enable(runner)[0], 1)
+                self.assertEqual(runner.call_count, 1)
+                self.assert_untouched()
+
+    def test_a_failed_reload_or_start_restores_fstab_and_reloads(self):
+        for failing in (self.RELOAD, self.START):
+            with self.subTest(failing=failing[-1]):
+                runner, pending = FakeRunner(), [failing]
+
+                def run(args, *, runner=runner, pending=pending, **kwargs):
+                    result = runner(args, **kwargs)
+                    if args in pending:
+                        pending.remove(args)
+                        return SimpleNamespace(returncode=1)
+                    return result
+
+                self.assertEqual(self.enable(run)[0], 1)
+                self.assertEqual(self.fstab.read_text(), "")
+                self.assertEqual(list(self.mount_root.iterdir()), [])
+                self.assertEqual(runner.calls[-1], self.RELOAD)
+
+    def test_only_an_explicit_yes_accepts(self):
+        for answer in ("", "  ", "n", "x"):
+            with self.subTest(answer=answer):
+                runner = FakeRunner()
+                self.assertIsNone(self.enable(runner, answer=answer)[0])
+                self.assertEqual(runner.calls, [self.escape()])
+                self.assert_untouched()
+        for answer in ("s", "si", "Sí", "y", "YES"):
+            with self.subTest(answer=answer), patch("builtins.input", return_value=answer):
+                self.assertTrue(disks.confirm_yes("startmenu.disks_ntfs_confirm"))
+
+    def test_nothing_runs_before_the_confirmation(self):
+        runner = FakeRunner()
+        with patch("builtins.input", return_value="n"):
+            self.assertIsNone(disks.run("mount-at-boot", self.UUID, 1000, 1000, rows=[self.ntfs()],
+                                        runner=runner, **self.paths()))
+        self.assertEqual(runner.calls, [self.escape()])  # Sin privilegios: solo da el nombre.
+        self.assert_untouched()
+
+    def test_a_mounted_disk_or_missing_support_stops_before_the_terminal_steps(self):
+        for ready, row, code, key in (
+                (True, self.ntfs(mountpoint="/run/media/user/DATOS"), disks.NTFS_MOUNTED,
+                 "startmenu.disks_ntfs_mounted"),
+                (False, self.ntfs(), disks.NTFS_NO_DRIVER, "startmenu.disks_ntfs_no_driver")):
+            with self.subTest(code=code):
+                self.ready.return_value = ready
+                runner = FakeRunner()
+                result, output = self.enable(runner, row)
+                self.assertEqual(result, code)
+                self.assertIn(disks.t(key), output)
+                self.assertEqual(runner.calls, [])
+                self.assert_untouched()
+
+    def test_system_and_already_configured_partitions_stay_rejected(self):
+        for point in ("/", "/home", "/var/log", "/boot"):
+            with self.subTest(point=point):
+                runner = FakeRunner()
+                self.assertEqual(self.enable(runner, self.ntfs(mountpoint=point))[0], 2)
+                self.assertEqual(runner.calls, [])
+        foreign = f"UUID={self.UUID} /mnt/otro ntfs-3g defaults 0 0\n"
+        self.fstab.write_text(foreign)
+        runner = FakeRunner()
+        self.assertEqual(self.enable(runner)[0], 2)
+        self.assertEqual((runner.calls, self.fstab.read_text()), ([], foreign))
+
+    def test_a_hostile_label_cannot_add_fields_or_options(self):
+        runner = FakeRunner()
+        label = "../x,suid,force 0 0\nUUID=1 / ext4;$(id)"
+        self.assertEqual(self.enable(runner, self.ntfs(label=label))[0], 0)
+        lines = self.fstab.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(Path(lines[0].split()[1]).parent, self.mount_root)
+        self.assertEqual(lines[0].split()[3], disks.mount_options("ntfs", 1000, 1001))
+
+    def test_the_messages_tell_what_to_do_in_windows(self):
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("startmenu.disks_ntfs_hibernated", "startmenu.disks_ntfs_unclean"):
+                with self.subTest(language=language, key=key):
+                    self.assertIn("Windows", catalog[key])
+
+    def test_the_windows_recovery_partition_is_never_offered(self):
+        for parttype in ("de94bba4-06d1-4d40-a16a-bfd50179d6ac", "DE94BBA4-06D1-4D40-A16A-BFD50179D6AC", "0x27"):
+            with self.subTest(parttype=parttype):
+                row = self.ntfs(parttype=parttype)
+                entry, = disks.entries(rows=[row], fstab=self.fstab, mount_root=self.mount_root)
+                self.assertEqual((entry["status"], entry["actionable"]),
+                                 ("startmenu.disks_system_partition", False))
+                runner = FakeRunner()
+                self.assertEqual(self.enable(runner, row)[0], 2)
+                self.assertEqual(runner.calls, [])
+                self.assert_untouched()
+
+    def test_lsblk_is_asked_for_the_partition_type(self):
+        self.assertIn("PARTTYPE", disks.LSBLK_FIELDS.split(","))
+        row, = disks.parse_lsblk({"blockdevices": [{"name": "sda4", "type": "part", "parttype": "0x27"}]})
+        self.assertEqual(row["parttype"], "0x27")
+
+    def test_the_windows_and_hibernation_warnings_come_before_the_question(self):
+        shown = []
+        with patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch("builtins.input", side_effect=lambda *_: shown.append(out.getvalue()) or "n"):
+            disks.run("mount-at-boot", self.UUID, 1000, 1000, rows=[self.ntfs()], runner=FakeRunner(),
+                      **self.paths())
+        for key in ("startmenu.disks_ntfs_windows_warning", "startmenu.disks_ntfs_hibernate_warning"):
+            with self.subTest(key=key):
+                self.assertIn(disks.t(key), shown[0])
+
+    def test_other_filesystems_do_not_get_the_windows_warnings(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as out, patch("builtins.input", return_value="n"):
+            disks.run("mount-at-boot", "1234-ABCD", 1000, 1000, rows=[self.row()], runner=FakeRunner(),
+                      **self.paths())
+        self.assertNotIn(disks.t("startmenu.disks_ntfs_windows_warning"), out.getvalue())
+        self.assertNotIn(disks.t("startmenu.disks_ntfs_hibernate_warning"), out.getvalue())
+
+    def test_the_warnings_name_the_risk_in_both_languages(self):
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest(language=language):
+                self.assertIn("C:", catalog["startmenu.disks_ntfs_windows_warning"])
+                self.assertIn("Windows", catalog["startmenu.disks_ntfs_windows_warning"])
+                self.assertIn("Windows", catalog["startmenu.disks_ntfs_hibernate_warning"])
+
+
+class FindmntRunner(FakeRunner):
+    """findmnt como el real: falla con un UUID que no está (aun con nofail) o con una línea incompleta."""
+
+    def __init__(self, present, **kwargs):
+        super().__init__(**kwargs)
+        self.present = present
+        self.verified = []
+
+    def __call__(self, args, check=False, input=None, **kwargs):
+        if args[0] != disks.FINDMNT:
+            return super().__call__(args, check=check, input=input, **kwargs)
+        self.calls.append(list(args))
+        self.verified.append(Path(args[-1]))
+        lines = [line.split() for line in Path(args[-1]).read_text().splitlines()]
+        bad = any(fields and not fields[0].startswith("#")
+                  and (len(fields) < 4 or fields[0].removeprefix("UUID=") not in self.present)
+                  for fields in lines)
+        return SimpleNamespace(returncode=int(bad))
+
+
+class AbsentDiskTests(DisksLayout):
+    """Un disco desenchufado con su línea en fstab no impide activar o quitar otro."""
+
+    ABSENT = "UUID=DEAD-BEEF /mnt/usb exfat nofail 0 0 # swayshell:DEAD-BEEF\n"
+
+    def setUp(self):
+        super().setUp()
+        self.dev = self.directory / "dev"
+        (self.dev / "by-uuid").mkdir(parents=True)
+        (self.dev / "by-uuid" / "1234-ABCD").touch()
+        self.enterContext(patch.object(disks, "DEV_DISK", self.dev))
+
+    def change(self, action, runner):
+        with patch("builtins.input", return_value=""), patch("sys.stdout", new_callable=io.StringIO):
+            return disks.run(action, "1234-ABCD", 1000, 1000, rows=[self.row()], runner=runner, **self.paths())
+
+    def test_another_disk_can_be_enabled_and_removed(self):
+        self.fstab.write_text(self.ABSENT)
+        runner = FindmntRunner({"1234-ABCD"})
+        self.assertEqual(self.change(disks.MOUNT_AT_BOOT, runner), 0)
+        self.assertIn(self.ABSENT, self.fstab.read_text())
+        self.assertIn("UUID=1234-ABCD", self.fstab.read_text())
+        self.assertEqual(self.change(disks.REMOVE_AT_BOOT, runner), 0)
+        self.assertEqual(self.fstab.read_text(), self.ABSENT)
+        # Las copias sin las líneas ausentes son temporales y no quedan.
+        temporary = [path for path in runner.verified if path not in (self.staged, self.fstab)]
+        self.assertTrue(temporary)
+        self.assertFalse(any(path.exists() for path in temporary))
+
+    def test_real_errors_are_still_rejected(self):
+        for name, text, present in (
+                ("required disk", "UUID=DEAD-BEEF /mnt/usb exfat defaults 0 0\n", {"1234-ABCD"}),
+                ("incomplete line", "UUID=DEAD-BEEF /mnt/usb nofail\n", {"1234-ABCD"}),
+                ("bad number", "UUID=DEAD-BEEF /mnt/usb exfat nofail x 0\n", {"1234-ABCD"}),
+                ("new line", self.ABSENT, set())):
+            with self.subTest(case=name):
+                self.fstab.write_text(text)
+                self.assertEqual(self.change(disks.MOUNT_AT_BOOT, FindmntRunner(present)), 1)
+                self.assertEqual(self.fstab.read_text(), text)
+
+    def test_only_unplugged_optional_sources_are_left_out(self):
+        (self.dev / "by-label").mkdir()
+        (self.dev / "by-label" / "My\\x20Disk").touch()
+        text = ("LABEL=My\\040Disk /mnt/a ext4 nofail 0 0\n"
+                "LABEL=Gone /mnt/b ext4 nofail 0 0\n"
+                "PARTUUID=0000-01 /mnt/c ext4 noauto 0 0\n"
+                "/dev/swayshell-no-such-disk none swap nofail 0 0\n"
+                "/dev/null /mnt/d ext4 nofail 0 0\n"
+                "UUID=1234-ABCD /mnt/e ext4 nofail 0 0\n"
+                "UUID=DEAD-BEEF /mnt/f ext4 defaults 0 0\n"
+                "tmpfs /mnt/g tmpfs nofail 0 0\n")
+        self.assertEqual(disks.absent_sources(text),
+                         {"LABEL=Gone", "PARTUUID=0000-01", "/dev/swayshell-no-such-disk"})
 
 
 class MaintenanceTests(DisksLayout):

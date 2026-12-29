@@ -1060,7 +1060,8 @@ class PackageMenuTests(unittest.TestCase):
             return ""
 
         def local_run(args, **kwargs):
-            self.assertEqual(args, ["/usr/bin/lsblk", "-J", "-o", "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM"])
+            self.assertEqual(args, ["/usr/bin/lsblk", "-J", "-o",
+                                    "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM,PARTTYPE"])
             self.assertFalse(kwargs["check"])
             return SimpleNamespace(returncode=0, stdout='{"blockdevices": []}')
 
