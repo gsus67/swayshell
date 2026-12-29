@@ -178,6 +178,26 @@ class GtkAppearanceTests(unittest.TestCase):
         self.assertRegex(css, r"treeview\.view\.cell:selected \{[^}]*background-clip: padding-box;[^}]*border-radius:")
         self.assertRegex(css, r"statusbar \{[^}]*padding: 2px 8px;[^}]*alpha\(@swayshell_text, 0\.66\);")
 
+    def test_selection_rubberband_stays_translucent_over_view_backgrounds(self):
+        # The opaque view background also matches the drag rectangle (`.view.rubberband` in GTK 3),
+        # so its own rule must come after every other one and be at least as specific.
+        generic = {"rubberband", ".rubberband", ".view.rubberband", "treeview.view.rubberband"}
+        thunar = {"window.thunar .view.rubberband", "window.thunar treeview.view.rubberband"}
+        for gtk3 in (True, False):
+            for opacity, sway_opacity in ((1.0, False), (0.8, False), (0.8, True)):
+                with self.subTest(gtk3=gtk3, opacity=opacity, sway_opacity=sway_opacity):
+                    css = self.gtk["render_css"](PALETTE, gtk3=gtk3, opacity=opacity,
+                                                 sway_opacity=sway_opacity).decode()
+                    rules = css.partition("@define-color swayshell_popup_bg")[2].partition("\n")[2]
+                    blocks = [({selector.strip() for selector in selectors.split(",")}, body)
+                              for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", rules)]
+                    selectors, body = blocks[-1]
+                    self.assertEqual(selectors, generic)
+                    self.assertIn("background-color: alpha(@swayshell_accent, 0.2);", body)
+                    self.assertIn("border: 1px solid @swayshell_accent;", body)
+                    if gtk3 and sway_opacity:  # beats the opaque `window.thunar …` rules
+                        self.assertEqual(blocks[-2], (thunar, body))
+
     def test_css_has_no_deprecated_gtk_style_properties(self):
         # GTK 3 reports `-GtkWidget-focus-*` as "Theme parsing error" (#519), and the `outline-*`
         # replacement drew a clipped, thick focus ring in GTK 3.24: every GTK 3 icon view keeps the theme's.
