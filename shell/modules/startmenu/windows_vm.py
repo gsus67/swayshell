@@ -84,12 +84,22 @@ ENVIRONMENT = {
 }
 LANGUAGES = {"es": "Spanish", "en": "English"}
 DISK_GIB = 64  # Disco disperso: solo ocupa lo que Windows escribe.
-RESOURCES = {"RAM_SIZE": f"{RAM_GIB}G", "CPU_CORES": "2", "DISK_SIZE": f"{DISK_GIB}G"}
+MIN_CPU = 2
+# Mínimos de Windows: nada elegido ni guardado puede quedar por debajo.
+RESOURCES = {"ram": RAM_GIB, "cpu": MIN_CPU, "disk": DISK_GIB}
+RESOURCE_QUESTIONS = {"ram": "startmenu.windows_vm_ask_ram", "cpu": "startmenu.windows_vm_ask_cpu",
+                      "disk": "startmenu.windows_vm_ask_disk"}
+# Ventana propia del visor y lo que la hace posible.
+VIEWER_SCRIPT = Path(__file__).resolve().with_name("windows_viewer.py")
+WEBKIT_TYPELIBS = ("/usr/lib64/girepository-1.0/WebKit-6.0.typelib",
+                   "/usr/lib/girepository-1.0/WebKit-6.0.typelib")
 
 GIB = 1024 ** 3
 MIN_RAM_GIB = 6  # La memoria de la VM más un margen para el equipo anfitrión.
 MIN_DISK_GIB = 40
 COMFORT_DISK_GIB = 72
+HOST_RAM_GIB = MIN_RAM_GIB - RAM_GIB  # Lo que nunca se le quita al anfitrión.
+HOST_DISK_GIB = 16
 STATE_LIMIT = 65536
 # TPKT + petición de conexión X.224 + negociación RDP (TLS o CredSSP).
 CONNECTION_REQUEST = bytes.fromhex("030000130ee000000000000100080003000000")
@@ -111,8 +121,11 @@ def pull_argv():
     return [PODMAN, "pull", IMAGE]
 
 
-def run_argv(language):
-    environment = {**ENVIRONMENT, "LANGUAGE": LANGUAGES.get(language, "English"), **RESOURCES}
+def run_argv(language, resources=None):
+    chosen = {**RESOURCES, **(resources or {})}
+    environment = {**ENVIRONMENT, "LANGUAGE": LANGUAGES.get(language, "English"),
+                   "RAM_SIZE": f"{chosen['ram']}G", "CPU_CORES": str(chosen["cpu"]),
+                   "DISK_SIZE": f"{chosen['disk']}G"}
     argv = [PODMAN, "run", "--detach", "--name", NAME, "--label", LABEL, "--pull", "never",
             "--device", str(KVM)]
     for publication in PUBLISH:
@@ -165,14 +178,35 @@ def image_rm_argv(image=IMAGE):
     return [PODMAN, "image", "rm", image]
 
 
-def viewer_argv(environment):
+def _session_unit(environment, *command):
     # Se importa aquí: solo lo necesita el terminal, no quien consulta reason().
-    from disk_actions import SESSION_VARIABLES, SYSTEMD_RUN, XDG_OPEN
+    from disk_actions import SESSION_VARIABLES, SYSTEMD_RUN
 
     session = [f"--setenv={key}={environment[key]}" for key in SESSION_VARIABLES if environment.get(key)]
-    # Unidad propia que dura lo que dure el navegador: cerrar el terminal no lo cierra.
+    # Unidad propia que dura lo que dure la ventana: cerrar el terminal no la cierra.
     return [SYSTEMD_RUN, "--user", "--collect", "--expand-environment=no", "-p", "Type=exec",
-            "-p", "ExitType=cgroup", *session, "--", XDG_OPEN, VIEWER_URL]
+            "-p", "ExitType=cgroup", *session, "--", *command]
+
+
+def viewer_argv(environment):
+    """El visor en el navegador, para cuando falta la ventana propia."""
+    from disk_actions import XDG_OPEN
+
+    return _session_unit(environment, XDG_OPEN, VIEWER_URL)
+
+
+def window_argv(environment):
+    """El visor en su ventana propia, que entra sola."""
+    return _session_unit(environment, "/usr/bin/python3", "-IB", str(VIEWER_SCRIPT))
+
+
+def viewer_ready():
+    """¿Está instalado WebKitGTK 6.0? Solo mira el archivo, sin ejecutar nada."""
+    return any(os.path.exists(path) for path in WEBKIT_TYPELIBS)
+
+
+def running_argv():
+    return [PODMAN, "container", "inspect", "--format", "{{.State.Running}}", NAME]
 
 
 def rdp_client():
@@ -316,23 +350,30 @@ def port_busy(port):
     return False
 
 
-def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS):
+def _free_gib(storage):
+    folder = Path(storage or storage_path())
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    try:
+        return shutil.disk_usage(folder).free / GIB
+    except OSError:
+        return None
+
+
+def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS, ram=RAM_GIB):
     """Devuelve (bloqueos, avisos) como listas de (clave i18n, parámetros)."""
     blockers, warnings = [], []
     memory = memory_gib(meminfo)
     total, available = memory.get("MemTotal"), memory.get("MemAvailable")
     if total is not None and total < MIN_RAM_GIB:
         blockers.append(("startmenu.windows_vm_ram_low", {"total": int(total), "needed": MIN_RAM_GIB}))
-    elif available is not None and available < RAM_GIB:
+    elif available is not None and available < ram:
         warnings.append(("startmenu.windows_vm_ram_tight",
-                         {"available": int(available), "needed": RAM_GIB}))
-    folder = Path(storage or storage_path())
-    while not folder.exists() and folder != folder.parent:
-        folder = folder.parent
-    try:
-        free = shutil.disk_usage(folder).free / GIB
-    except OSError:
-        free = None
+                         {"available": int(available), "needed": ram}))
+    cores = os.cpu_count()
+    if cores is not None and cores < MIN_CPU:
+        blockers.append(("startmenu.windows_vm_cpu_low", {"total": cores, "needed": MIN_CPU}))
+    free = _free_gib(storage)
     if free is not None and free < MIN_DISK_GIB:
         blockers.append(("startmenu.windows_vm_disk_low", {"free": int(free), "needed": MIN_DISK_GIB}))
     elif free is not None and free < COMFORT_DISK_GIB:
@@ -340,6 +381,68 @@ def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS):
                          {"free": int(free), "needed": COMFORT_DISK_GIB}))
     blockers += [("startmenu.windows_vm_port_busy", {"port": port}) for port in ports if port_busy(port)]
     return blockers, warnings
+
+
+def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, keep_disk=False):
+    """{nombre: (lo que tiene el equipo o None, mínimo, máximo, recomendado)}.
+
+    Los máximos dejan memoria, un núcleo y disco al anfitrión. saved son los
+    valores de una instalación anterior; keep_disk, que su disco ya existe.
+    """
+    saved = saved or {}
+    limits = {name: (None, minimum, minimum, minimum) for name, minimum in RESOURCES.items()}
+    if (total := memory_gib(meminfo).get("MemTotal")) is not None:
+        maximum = max(RAM_GIB, int(total - HOST_RAM_GIB))
+        limits["ram"] = (int(total), RAM_GIB, maximum, min(maximum, 8 if total >= 15 else RAM_GIB))
+    if cores := cores or os.cpu_count():
+        maximum = max(MIN_CPU, cores - 1)
+        limits["cpu"] = (cores, MIN_CPU, maximum, min(maximum, 4, max(MIN_CPU, cores // 2)))
+    if (free := _free_gib(storage)) is not None:
+        maximum = max(DISK_GIB, int(free) - HOST_DISK_GIB)
+        limits["disk"] = (int(free), DISK_GIB, maximum, 128 if free >= 256 and maximum >= 128 else DISK_GIB)
+    for name, value in saved.items():
+        have, minimum, maximum, default = limits[name]
+        if keep_disk and name == "disk":
+            # El disco de Windows ya creado no se puede encoger.
+            limits[name] = (have, value, max(maximum, value), value)
+        elif minimum <= value <= maximum:
+            limits[name] = (have, minimum, maximum, value)
+    return limits
+
+
+def ask_resources(limits):
+    """Pregunta memoria, núcleos y disco. None si se cancela o no hay terminal."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return None
+    print(t("startmenu.windows_vm_ask_hint"))
+    chosen = {}
+    for name, (have, minimum, maximum, default) in limits.items():
+        question = t(RESOURCE_QUESTIONS[name], have="?" if have is None else have,
+                     min=minimum, max=maximum, default=default) + " "
+        while name not in chosen:
+            discard_typed_input()
+            try:
+                answer = input(question).strip()
+                value = int(answer) if answer else default
+            except (EOFError, KeyboardInterrupt):
+                return None
+            except ValueError:
+                value = None
+            if value is not None and minimum <= value <= maximum:
+                chosen[name] = value
+            else:
+                print(t("startmenu.windows_vm_ask_invalid", min=minimum, max=maximum))
+    return chosen
+
+
+def saved_resources(state):
+    """Los valores elegidos al instalar, o {} si el estado no los tiene enteros."""
+    values = (state or {}).get("resources")
+    if not isinstance(values, dict):
+        return {}
+    found = {name: values.get(name) for name in RESOURCES}
+    valid = all(type(value) is int and value >= RESOURCES[name] for name, value in found.items())
+    return found if valid else {}
 
 
 def state_path():
@@ -365,11 +468,12 @@ def read_state(path=None):
     return data if isinstance(data, dict) else {}
 
 
-def write_state(path=None, *, complete=False, replaced=False):
+def write_state(path=None, *, complete=False, replaced=False, resources=None):
     """complete: la instalación terminó y la contraseña ya se mostró.
 
     La imagen de una versión anterior se conserva en «previous» hasta que la
-    reparación ejecuta la nueva sin errores (replaced).
+    reparación ejecuta la nueva sin errores (replaced). Los recursos elegidos se
+    conservan aunque no se vuelvan a pasar.
     """
     # atomic_json crea el temporal con modo 0600 y reemplaza de forma atómica.
     data = {"version": 1, "image": IMAGE}
@@ -377,6 +481,8 @@ def write_state(path=None, *, complete=False, replaced=False):
         data["complete"] = True
     if not replaced and (previous := _previous_image(path)):
         data["previous"] = previous
+    if resources := resources or saved_resources(read_state(path)):
+        data["resources"] = resources
     atomic_json(path or state_path(), data)
 
 
@@ -474,10 +580,11 @@ def _show_password(runner):
 
 
 def _open_viewer(runner):
-    # La dirección se muestra siempre, por si no se puede abrir el navegador.
-    print(t("startmenu.windows_vm_viewer", url=VIEWER_URL))
+    # La dirección se muestra siempre, por si no se puede abrir ninguna ventana.
+    own = viewer_ready()
+    print(t("startmenu.windows_vm_window" if own else "startmenu.windows_vm_viewer", url=VIEWER_URL))
     try:
-        runner(viewer_argv(os.environ), check=False, timeout=10)
+        runner((window_argv if own else viewer_argv)(os.environ), check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -520,12 +627,23 @@ def _install(ensure, language, runner):
     if (found := _objects(runner)) is None:
         return 1
     if found["container"] == ABSENT:
+        # Primero los bloqueos: no se pregunta nada si no se va a poder crear.
         blockers, warnings = preflight()
+        if blockers:
+            for key, params in blockers + warnings:
+                print(t(key, **params))
+            return 1
+        state = read_state() or {}
+        keep_disk = found["volume"] != ABSENT and bool(state.get("complete"))
+        chosen = ask_resources(resource_limits(saved=saved_resources(state), keep_disk=keep_disk))
+        if chosen is None:
+            return None
+        blockers, warnings = preflight(ram=chosen["ram"])
         for key, params in blockers + warnings:
             print(t(key, **params))
         if blockers:
             return 1
-        print(t("startmenu.windows_vm_summary", image=IMAGE, ram=RAM_GIB, disk=DISK_GIB))
+        print(t("startmenu.windows_vm_summary", image=IMAGE, **chosen))
         if not confirm("startmenu.windows_vm_confirm"):
             return None
         # Otra terminal pudo crear algo mientras se esperaba la respuesta.
@@ -533,7 +651,7 @@ def _install(ensure, language, runner):
             print(t("startmenu.maintenance_unavailable"))
             return 1
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
-        write_state()
+        write_state(resources=chosen)
         if found["secret"] == ABSENT and (code := _step(
                 runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True)):
             return code
@@ -541,7 +659,7 @@ def _install(ensure, language, runner):
             return code
         if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):
             return code
-        if code := _step(runner, run_argv(language)):
+        if code := _step(runner, run_argv(language, chosen)):
             return code
     else:
         if read_state() is None:
@@ -685,7 +803,7 @@ def _repair(ensure, language, runner):
         runner(stop_argv(), check=False)
         if code := _step(runner, rm_argv()):
             return code
-    if code := _step(runner, run_argv(language)):
+    if code := _step(runner, run_argv(language, saved_resources(read_state()))):
         return code
     write_state(complete=complete, replaced=True)
     if previous:

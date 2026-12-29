@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La máquina virtual de Windows se ve en su propia ventana y pregunta cuánto puede usar.** Antes de
+  crearla se preguntan la memoria, los núcleos y el tamaño del disco, con lo que tiene el equipo y un
+  valor recomendado que se acepta con Enter; no se permite bajar de los mínimos de Windows y los máximos
+  dejan recursos al anfitrión. Los valores se guardan y la reparación los respeta; con la máquina ya
+  creada no se pregunta nada. La pantalla se abre en una ventana GTK4 con WebKitGTK 6.0 (dependencia
+  nueva, `webkitgtk6.0`) en lugar del navegador, y entra sola sin teclear usuario ni contraseña. Sin
+  WebKitGTK instalado se sigue abriendo el navegador.
 - **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
   `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware
   (por ejemplo, en un Intel AX211) y NetworkManager no tiene su complemento Wi-Fi. El instalador no lo

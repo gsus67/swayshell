@@ -24,6 +24,8 @@ LABEL = "swayshell.component=windows-vm"
 DIGEST = ("docker.io/dockurr/windows@sha256:"
           "16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea")
 GIB = 1024 ** 3
+# (lo que tiene el equipo, mínimo, máximo, recomendado)
+LIMITS = {"ram": (16, 4, 14, 4), "cpu": (8, 2, 7, 2), "disk": (100, 64, 84, 64)}
 
 
 def every_argv():
@@ -32,6 +34,7 @@ def every_argv():
             windows_vm.volume_create_argv(), windows_vm.volume_rm_argv(),
             windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
             windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({}),
+            windows_vm.window_argv({}), windows_vm.running_argv(),
             windows_vm.rdp_argv("/usr/bin/xfreerdp3")]
 
 
@@ -380,14 +383,22 @@ class FlowCase(unittest.TestCase):
                                                 "XDG_DATA_HOME": str(data)}),
                         patch.object(windows_vm, "reason", return_value=""),
                         patch.object(windows_vm, "preflight", return_value=([], [])),
+                        patch.object(windows_vm, "resource_limits", return_value=LIMITS),
+                        patch.object(windows_vm, "viewer_ready", return_value=True),
                         patch.object(windows_vm, "podman_installed", return_value=True),
                         patch("sys.stdin.isatty", return_value=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.podman = FakePodman()
 
-    def install(self, answer="s", ensure=lambda: 0, language="es"):
-        with patch("builtins.input", return_value=answer) as prompt, \
+    def install(self, answer="s", ensure=lambda: 0, language="es", resources=()):
+        """resources: respuestas a memoria, núcleos y disco; sin ellas, Enter."""
+        typed = iter(resources or ("", "", ""))
+
+        def reply(question):
+            return answer if "[S/n]" in question or "[Y/n]" in question else next(typed)
+
+        with patch("builtins.input", side_effect=reply) as prompt, \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             result = windows_vm.install(ensure=ensure, language=language, runner=self.podman)
         self.prompts = prompt.call_count
@@ -562,7 +573,7 @@ class OpenTests(FlowCase):
     def test_a_client_that_fails_at_once_falls_back_to_the_viewer(self):
         self.client = FakeClient(code=131)
         self.assertEqual(self.open()[0], 0)
-        self.assertEqual(self.podman.argvs[-1][-1], windows_vm.VIEWER_URL)
+        self.assertEqual(self.podman.argvs[-1], windows_vm.window_argv(os.environ))
 
     def test_open_touches_nothing_without_an_own_container(self):
         for objects in ({}, {"container": {}}):
