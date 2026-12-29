@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Una sola entrada para SELinux y el cortafuegos.** En **Sistema → Seguridad** había dos filas,
+  SELinux y Firewall, que abrían la misma ventana. Ahora hay una, **SELinux y cortafuegos**
+  (*SELinux and firewall*), que abre la ventana en la última sección visitada. La búsqueda la sigue
+  encontrando por «selinux», «firewall» y «cortafuegos», y `open selinux`, `open firewall` y
+  `open security` no cambian. Los avisos de SSH y LocalSend citan la ruta nueva.
 - **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
   `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware
   (por ejemplo, en un Intel AX211) y NetworkManager no tiene su complemento Wi-Fi. El instalador no lo

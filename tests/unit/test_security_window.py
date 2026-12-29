@@ -28,7 +28,7 @@ NEW_KEYS = (
     "selinux.state_enforcing", "selinux.state_permissive", "selinux.disabled_note",
     "selinux.policy", "selinux.config_mode", "selinux.cannot_disable", "security.nav_label",
     "security.nav_selinux", "security.nav_selinux_summary", "security.nav_firewall",
-    "security.nav_firewall_group", "ui.control_unavailable", "startmenu.selinux",
+    "security.nav_firewall_group", "ui.control_unavailable", "startmenu.firewall",
 )
 # The texts of the booleans page (SelinuxBooleansView.qml and the summary button that opens it).
 BOOLEAN_KEYS = (
@@ -8936,11 +8936,21 @@ class SecurityWindowSourceTests(unittest.TestCase):
                              + r"(?![\w.])", name)
             self.assertNotRegex(source, r"opacity:\s*view\.reading", name)
 
-    def test_start_menu_opens_the_selinux_page(self):
+    def test_start_menu_has_one_entry_for_the_security_window(self):
         panel = self.read("shell/modules/startmenu/Panel.qml")
-        self.assertRegex(panel, r'item\("selinux", "startmenu\.selinux", "shield",')
-        self.assertIn('entry.id === "firewall" || entry.id === "selinux"', panel)
-        self.assertIn("controller.openOn(targetScreen, entry.id)", panel)
+        self.assertEqual(panel.count('item("firewall", "startmenu.firewall", "firewall",'), 1)
+        self.assertNotIn('item("selinux"', panel)
+        row = panel[panel.index('item("firewall"'):panel.index('item("disks"')]
+        for word in ("SELinux", "Firewall", "Cortafuegos"):
+            with self.subTest(word=word):
+                self.assertIn(word, row)
+        # Back to the section visited last, so neither section needs a row of its own.
+        self.assertIn('controller.openModule(targetScreen, "security")', panel)
+        for language, label in (("es", "SELinux y cortafuegos"), ("en", "SELinux and firewall")):
+            with self.subTest(language=language):
+                messages = json.loads(self.read(f"i18n/{language}.json"))
+                self.assertEqual(messages["startmenu.firewall"], label)
+                self.assertNotIn("startmenu.selinux", messages)
         self.assertIn("openOn(targetScreen)", self.read("shell/core/PackageWindow.qml"))
 
     def test_window_surface_and_content_split(self):
