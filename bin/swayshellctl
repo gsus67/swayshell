@@ -1611,6 +1611,21 @@ def exe_icons(directory):
     return 0 if done else 1
 
 
+def link_keys_helper():
+    """Add the swayshell-keys link to an installation of this copy that predates it.
+
+    The base Sway bindings open the panels through it and an update does not run the installer again.
+    """
+    directory = Path.home() / ".local/bin"
+    cli, keys = directory / "swayshellctl", directory / "swayshell-keys"
+    if cli.is_symlink() and cli.resolve() == ROOT / "bin/swayshellctl" and not os.path.lexists(keys):
+        try:
+            keys.symlink_to(ROOT / "scripts/sway-keys.sh")
+        except OSError:
+            # The service must still start: the user only has to know the shortcuts will not work.
+            print(t("cli.keys_link_failed", path=keys), file=sys.stderr)
+
+
 def execute(args, config_dir):
     if args.action == "exe-icons":
         return exe_icons(args.directory)
@@ -1656,6 +1671,10 @@ def execute(args, config_dir):
     }
     if args.action == "first-steps":
         return open_first_steps(executable, config_dir)
+    # Set by scripts/sway-keys.sh when its own call hung: a second one could toggle the panel twice.
+    if os.environ.pop("SWAYSHELL_IPC_TIMED_OUT", None) and (args.action == "task-view"
+                                                            or args.action in launch_actions):
+        raise ConfigError(t(f"cli.{args.action.replace('-', '_')}_ipc_failed"))
     if args.action == "task-view":
         result = shell_ipc(executable, "toggleTaskView", timeout=5)
         if result is None or result.returncode != 0:
@@ -1801,6 +1820,8 @@ def execute(args, config_dir):
         return 0
 
     prepare = args.action == "apply" and args.if_missing
+    if prepare:
+        link_keys_helper()
     if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
         try:
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper

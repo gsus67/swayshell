@@ -589,9 +589,9 @@ class ShellUiTests(unittest.TestCase):
             (root / "swayshell").mkdir()
             (root / "swayshell/keybindings.conf").touch()
             config = (
-                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
-                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
-                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files\n"
+                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshell-keys startmenu\n"
+                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshell-keys startmenu\n"
+                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshell-keys files\n"
                 "bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager\n"
                 "set $custom custom-tool\n"
                 "bindsym F6 exec $custom"

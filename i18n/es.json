@@ -365,6 +365,7 @@
   "cli.task_view_unavailable": "La vista de tareas necesita el tema Eleven o Crystalshell y la sesión desbloqueada.",
   "cli.search_help": "Abre o cierra la paleta de búsqueda (tema crystalshell).",
   "cli.search_ipc_failed": "No se pudo abrir la paleta de búsqueda. Comprueba que swayshell está en ejecución.",
+  "cli.keys_link_failed": "No se pudo crear {path}: los atajos del menú de inicio no funcionarán. Vuelve a ejecutar scripts/install.sh.",
   "cli.startmenu_help": "Abre o cierra el menú de inicio.",
   "cli.startmenu_ipc_failed": "No se pudo alternar el menú de inicio. Comprueba que swayshell está en ejecución.",
   "cli.lock_help": "Bloquea la sesión actual.",

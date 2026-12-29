@@ -1,7 +1,40 @@
 #!/bin/sh
-# Screenshot and MPRIS actions used by the base Sway bindings.
+# Panel shortcuts, screenshot and MPRIS actions used by the base Sway bindings.
 set -eu
 umask 077
+
+# Panel shortcuts are a single IPC call that must not pay the Python startup of swayshellctl.
+# Whatever fails is handed to swayshellctl, which reports it in the configured language.
+case ${1:-} in
+    startmenu) action=$1; set -- toggleStartMenu ;;
+    search) action=$1; set -- toggleSearch ;;
+    task-view) action=$1; set -- toggleTaskView ;;
+    files) action=$1; set -- open thispc ;;
+    *) action= ;;
+esac
+if [ -n "$action" ]; then
+    self=$(readlink -f -- "$0")
+    root=${self%/scripts/*}
+    shell=$root/shell/shell.qml
+    case ${XDG_CONFIG_HOME:-} in
+        /*) config_home=$XDG_CONFIG_HOME ;;
+        *) config_home=$HOME/.config ;;
+    esac
+    # The running instance is identified by the path it was started with.
+    installed=$config_home/swayshell/app/shell/shell.qml
+    if [ "$(readlink -f -- "$installed")" = "$shell" ]; then shell=$installed; fi
+    if quickshell=$(command -v quickshell || command -v qs); then
+        status=0
+        reply=$(timeout -s KILL 5 "$quickshell" ipc -p "$shell" call swayshell "$@" 2>/dev/null) || status=$?
+        case $status:$action:$reply in
+            0:task-view:false) ;;
+            0:*) exit 0 ;;
+            # 137: the shell hung with the call; sending it again could toggle the panel twice.
+            137:*) export SWAYSHELL_IPC_TIMED_OUT=1 ;;
+        esac
+    fi
+    exec "$root/bin/swayshellctl" "$action"
+fi
 
 case ${1:-} in
     play) method=PlayPause ;;

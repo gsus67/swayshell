@@ -541,7 +541,7 @@ class InstallTests(unittest.TestCase):
     def test_super_release_bindings_send_startmenu_toggle_ipc(self):
         config = (ROOT / "config/sway-base.conf").read_text().splitlines()
         for key in ("Super_L", "Super_R"):
-            self.assertIn(f"bindsym --release {key} exec --no-startup-id ~/.local/bin/swayshellctl startmenu", config)
+            self.assertIn(f"bindsym --release {key} exec --no-startup-id ~/.local/bin/swayshell-keys startmenu", config)
         self.assertIn("bindsym $mod+Return exec $term", config)
         self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\n')
         result = self.cli("startmenu")
@@ -2102,14 +2102,14 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(installed.count(rule), 1)
                 self.assertLess(installed.index(b"# BEGIN swayshell"), installed.index(rule))
                 self.assertLess(installed.index(rule), installed.index(b"# END swayshell"))
-                files = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
+                files = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshell-keys files"
                 self.assertEqual(installed.count(files), 1)
                 self.assertLess(installed.index(files), installed.index(include))
                 task_manager = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
                 self.assertEqual(installed.count(task_manager), 1)
                 self.assertLess(installed.index(files), installed.index(task_manager))
                 self.assertLess(installed.index(task_manager), installed.index(include))
-                task_view = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshellctl task-view"
+                task_view = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshell-keys task-view"
                 self.assertEqual(installed.count(task_view), 1)
                 self.assertLess(installed.index(task_view), installed.index(include))
                 self.assertLess(installed.index(include), installed.index(b"# END swayshell"))
@@ -2150,7 +2150,7 @@ class InstallTests(unittest.TestCase):
                     user_file.touch()
 
     def test_autostart_preserves_user_files_binding(self):
-        generated = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
+        generated = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshell-keys files"
         binding = b'bindsym --no-repeat "$mod+e" exec my-file-manager\n'
         keybindings = self.config_home / "swayshell/keybindings.conf"
         keybindings.parent.mkdir(parents=True)
@@ -2196,7 +2196,7 @@ class InstallTests(unittest.TestCase):
                 self.assertIn(backward, installed)
 
     def test_autostart_adds_the_search_palette_only_on_a_free_combination(self):
-        generated = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshellctl search"
+        generated = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(b"# mine\n")
         result = self.install()
@@ -2229,7 +2229,7 @@ class InstallTests(unittest.TestCase):
                     installed = self.sway_config.read_bytes()
                     self.assertTrue(installed.startswith(user_config))
                     self.assertNotIn(generated, installed)
-                    self.assertIn(b"swayshellctl files\n", installed)
+                    self.assertIn(b"swayshell-keys files\n", installed)
                 self.assertEqual(keybindings.read_bytes(), overrides)
         self.assertEqual(shortcut_file.read_bytes(), binding)
 

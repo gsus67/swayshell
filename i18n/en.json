@@ -365,6 +365,7 @@
   "cli.task_view_unavailable": "The task view needs the Eleven or Crystalshell theme and an unlocked session.",
   "cli.search_help": "Open or close the search palette (crystalshell theme).",
   "cli.search_ipc_failed": "Could not open the search palette. Check that swayshell is running.",
+  "cli.keys_link_failed": "Could not create {path}: the Start menu shortcuts will not work. Run scripts/install.sh again.",
   "cli.startmenu_help": "Open or close the Start menu.",
   "cli.startmenu_ipc_failed": "Could not toggle the Start menu. Check that swayshell is running.",
   "cli.lock_help": "Lock the current session.",

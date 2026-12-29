@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Inicio se abre antes con la tecla Super.** Cada pulsación arrancaba `swayshellctl` en Python antes
+  de enviar la llamada IPC (unos 0,12 s frente a 0,03 s de la propia llamada). Super, la paleta de
+  búsqueda, Archivos y la vista de tareas pasan ahora por `~/.local/bin/swayshell-keys`, un script de
+  shell que envía la llamada a la misma instancia; si algo falla, `swayshellctl` sigue dando el mensaje de
+  error en el idioma configurado. Super y la búsqueda cambian al recargar Sway; Archivos y la vista de
+  tareas de una configuración ya generada siguen funcionando como antes hasta volver a ejecutar
+  `scripts/install.sh`. Una instalación anterior al enlace `swayshell-keys` lo recibe al arrancar el
+  servicio. Límite: si reasignas uno de estos atajos desde Ajustes y después vuelves a una versión
+  anterior, hay que restaurar ese atajo.
+
 - **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
   `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware
   (por ejemplo, en un Intel AX211) y NetworkManager no tiene su complemento Wi-Fi. El instalador no lo
