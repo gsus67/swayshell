@@ -499,7 +499,21 @@ def stage_adoption(worktree, tag, directory):
     ref = f"refs/tags/{tag}"
     fetch = git_args(*repo.args, *FETCH, "--depth=1", "--", ORIGIN, f"{ref}:{ref}")
     show_command(fetch)
-    run_git(fetch, error="startmenu.shell_update_fetch_failed")
+    try:
+        run_git(fetch, error="startmenu.shell_update_fetch_failed")
+    except UpdateError:
+        # Only an origin that answers can tell that the tag is missing; without it, this fails the same way.
+        listing = run_git(git_args(*repo.args, "ls-remote", "--tags", "--refs", "--", ORIGIN),
+                          error="startmenu.shell_update_fetch_failed").stdout.splitlines()
+        releases = [name for line in listing
+                    if SEMVER.fullmatch(name := line.partition("\trefs/tags/")[2])]
+        if tag in releases:
+            raise
+        if not releases:
+            raise UpdateError("startmenu.shell_update_no_release") from None
+        script = shlex.quote(str(worktree / "scripts/bootstrap.sh"))
+        way_out = t("startmenu.shell_update_adopt_install", script=script, release=max(releases, key=semver_key))
+        raise UpdateError("startmenu.shell_update_adopt_unpublished", (way_out,)) from None
     head = commit(repo.args, ref)
     run_git(git_args(*repo.args, "update-ref", "HEAD", head))
     run_git(git_args(*repo.args, "read-tree", head))
@@ -538,7 +552,6 @@ def print_adoption(adoption):
         print(f"  • {printable(entry[3:])}")
     if len(adoption.changes) > SUBJECT_LIMIT:
         print(t("startmenu.shell_update_more", count=len(adoption.changes) - SUBJECT_LIMIT))
-    print(t("startmenu.shell_update_adopt_keep", path=adoption.staged.worktree))
 
 
 def rollback_checkout(path, directory, *, assume_yes=False):
@@ -656,6 +669,9 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
             except UpdateError:
                 groups = None
             print_changes(changes, groups)
+        # Only when there is something to apply: up to date, the folder stays where it is.
+        if adoption and adoption.changes:
+            print(t("startmenu.shell_update_adopt_keep", path=adoption.staged.worktree))
         if not assume_yes and not confirm("startmenu.shell_update_confirm"):
             print(t("startmenu.shell_update_cancelled"))
             return 1

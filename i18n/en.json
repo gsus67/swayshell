@@ -1144,6 +1144,8 @@
   "startmenu.shell_update_adopt_changes": "These files differ from that release:",
   "startmenu.shell_update_adopt_keep": "If you update, the whole current folder is kept next to {path} and the official files take its place.",
   "startmenu.shell_update_adopt_backup": "Your previous folder, with its changes, is in {path}.",
+  "startmenu.shell_update_adopt_unpublished": "This installed version is not published in the official repository, so it cannot be updated from here. Nothing was changed.",
+  "startmenu.shell_update_adopt_install": "To get out of this, install the latest published release: bash {script} --release {release}",
   "startmenu.shell_update_config": "The checkout has an unsupported or unsafe Git configuration or index.",
   "startmenu.shell_update_origin": "The checkout does not have the exact official origin.",
   "startmenu.shell_update_branch": "The current branch must track a branch at the official origin.",

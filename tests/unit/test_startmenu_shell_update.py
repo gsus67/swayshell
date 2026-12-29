@@ -89,7 +89,7 @@ class ShellUpdateTests(unittest.TestCase):
             if args[:3] == ["/usr/bin/python3", "-IB", str(self.clone / "shell/modules/startmenu/exe_handler.py")]:
                 self.assertEqual(args[3:], ["install"])
                 return subprocess.CompletedProcess(args, 0)
-            if args[0] == "/usr/bin/git" and "fetch" in args:
+            if args[0] == "/usr/bin/git" and ("fetch" in args or "ls-remote" in args):
                 self.assertIn(shell_update.ORIGIN, args)
                 self.assertEqual(options["env"]["GIT_ALLOW_PROTOCOL"], "https")
                 self.assertEqual(options["env"]["GIT_CONFIG_NOSYSTEM"], "1")
@@ -1917,7 +1917,55 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(status, 1, output)
         prompt.assert_not_called()
         self.assertIn("official swayshell repository", output)
+        self.assertNotIn("not published", output)
         self.assertEqual(self.snapshot(), before)
+
+    def test_published_copy_of_an_unpublished_version_is_told_how_to_get_out(self):
+        self.published_copy()
+        self.newer_version()
+        self.git(self.upstream, "tag", "v0.0.10", "HEAD")
+        self.git(self.upstream, "tag", "v9.0.0-rc1", "HEAD")
+        (self.clone / "VERSION").write_text("0.0.99\n")
+        before = self.snapshot()
+        script = self.clone / "scripts/bootstrap.sh"
+        for language, expected in (("en", "not published"), ("es", "no está publicada")):
+            with self.subTest(language=language):
+                status, output, prompt = self.run_update("y", language=language)
+                self.assertEqual(status, 1, output)
+                self.assertIn(expected, output)
+                self.assertIn(f"bash {script} --release v0.0.10\n", output)
+                prompt.assert_not_called()
+                self.assertEqual(self.snapshot(), before)
+
+    def test_up_to_date_published_copy_with_changes_is_not_told_it_will_be_moved(self):
+        self.published_copy()
+        (self.clone / "first").write_text("personal edit")
+        before = self.snapshot()
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertIn("  • first\n", output)
+        self.assertNotIn("is kept next to", output)
+        prompt.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_apply_failure_after_adopting_restores_the_release_and_keeps_the_previous_folder(self):
+        self.published_copy()
+        (self.clone / "first").write_text("personal edit")
+        cli = self.upstream / "bin/swayshellctl"
+        cli.write_text("#!/usr/bin/python3\nraise SystemExit(4)\n")
+        self.git(self.upstream, "add", "--", "bin/swayshellctl")
+        self.add_commit(self.upstream, "broken", "make apply fail")
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("swayshellctl apply failed", output)
+        self.assertIn("restored", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        shell_update.checkout_state(shell_update.locate(self.clone))
+        backup, = (item for item in self.clone.parent.iterdir() if item != self.clone)
+        self.assertIn(str(backup), output)
+        self.assertEqual((backup / "first").read_text(), "personal edit")
+        self.assertEqual([args[1:] for args in self.calls if args[0] == str(self.cli)],
+                         [["apply"], ["--help"], ["restart"]])
 
     def test_published_copy_with_changes_is_preserved_whole_and_announced(self):
         self.published_copy()
@@ -1934,6 +1982,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(status, 1, output)
         for name in ("first", "published", "notes.txt"):
             self.assertIn(f"  • {name}\n", output)
+        self.assertIn("is kept next to", output)
         self.assertNotIn("\x1b", output)
         self.assertEqual(self.snapshot(), before)
         status, output, _ = self.run_update("y")
