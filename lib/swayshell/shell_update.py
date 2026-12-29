@@ -153,7 +153,34 @@ def locate(path):
     return Checkout(worktree, git_dir, common_dir)
 
 
+def published_release(path):
+    """The release tag of the official copy published without Git data, or None. Reads files only.
+
+    scripts/bootstrap.sh publishes a release there as plain files: from a local file, such as the one
+    an installation medium carries, the copy has no .git until the first update.
+    """
+    try:
+        destination = Path.home() / ".local/share/swayshell-src"
+        worktree = path.resolve(strict=True)
+        if (destination.is_symlink() or worktree != destination.resolve(strict=True)
+                or worktree.stat().st_uid != os.getuid() or os.path.lexists(worktree / ".git")):
+            return None
+        descriptor = os.open(worktree / "VERSION", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return None
+            data = source.read(65)
+        if len(data) > 64:
+            return None
+        tag = "v" + data.decode("ascii").removesuffix("\n")
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return tag if SEMVER.fullmatch(tag) else None
+
+
 def available(path):
+    if published_release(path):
+        return True
     try:
         locate(path)
     except UpdateError:
@@ -198,12 +225,17 @@ def checkout_state(repo):
     index = run_git(git_args(*repo.args, "ls-files", "-v", "--stage", "-z", "--")).stdout.split("\0")
     if any(entry.startswith("S ") or entry[:1].islower() or entry[2:9] == "160000 " for entry in index):
         raise UpdateError(config_error)
-    status = run_git(git_args(*repo.args, "status", "--porcelain=v1", "-z", "--untracked-files=all",
-                              "--ignored", "--ignore-submodules=none", "--")).stdout
-    if any(entry and not (entry.startswith("!! ") and "__pycache__" in entry[3:].split("/")[:-1])
-           for entry in status.split("\0")):
+    if local_changes(repo):
         raise UpdateError("startmenu.shell_update_dirty")
     return ref, upstream, commit(repo.args, "HEAD")
+
+
+def local_changes(repo):
+    """Porcelain entries for everything that differs from the index, except Python caches."""
+    status = run_git(git_args(*repo.args, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                              "--ignored", "--ignore-submodules=none", "--")).stdout
+    return [entry for entry in status.split("\0")
+            if entry and not (entry.startswith("!! ") and "__pycache__" in entry[3:].split("/")[:-1])]
 
 
 def commit(repo_args, name):
@@ -445,7 +477,74 @@ def _restore_checkpoint(repo, data, directory):
         atomic_bytes(runtime_path, runtime)
 
 
+@dataclass(frozen=True)
+class Adoption:
+    """Git data staged outside a published copy until the person confirms the update."""
+
+    staged: Checkout
+    tag: str
+    commit: str
+    changes: list[str]
+
+
+def stage_adoption(worktree, tag, directory):
+    """Build in `directory` the Git data of a quick install at `tag`; `worktree` is only read."""
+    staging = directory / "staging"
+    run_git(git_args("init", "--template=", "--initial-branch=main", "--", str(staging)))
+    repo = Checkout(worktree, staging / ".git", staging / ".git")
+    for key, value in (("remote.origin.url", ORIGIN),
+                       ("remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"),
+                       ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main")):
+        run_git(git_args(*repo.args, "config", key, value))
+    ref = f"refs/tags/{tag}"
+    fetch = git_args(*repo.args, *FETCH, "--depth=1", "--", ORIGIN, f"{ref}:{ref}")
+    show_command(fetch)
+    run_git(fetch, error="startmenu.shell_update_fetch_failed")
+    head = commit(repo.args, ref)
+    run_git(git_args(*repo.args, "update-ref", "HEAD", head))
+    run_git(git_args(*repo.args, "read-tree", head))
+    return Adoption(repo, tag, head, local_changes(repo))
+
+
+def apply_adoption(adoption, directory):
+    """Give the published copy its Git data. A changed copy is moved aside whole, never edited."""
+    worktree, git_dir = adoption.staged.worktree, adoption.staged.git_dir
+    if not adoption.changes:
+        os.rename(git_dir, worktree / ".git")
+        return
+    fresh = directory / "swayshell-src"
+    fresh.mkdir()
+    run_git(git_args("--git-dir", str(git_dir), "--work-tree", str(fresh), "checkout-index", "--all", "--index"))
+    os.chmod(fresh, stat.S_IMODE(worktree.stat().st_mode))
+    os.rename(git_dir, fresh / ".git")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    previous = worktree.with_name(f"{worktree.name}.previous.{stamp}")
+    with recovery_guard():
+        os.rename(worktree, previous)
+        try:
+            os.rename(fresh, worktree)
+        except BaseException:
+            os.rename(previous, worktree)
+            raise
+    print(t("startmenu.shell_update_adopt_backup", path=previous))
+
+
+def print_adoption(adoption):
+    print(t("startmenu.shell_update_adopt", version=adoption.tag))
+    if not adoption.changes:
+        return
+    print(t("startmenu.shell_update_adopt_changes"))
+    for entry in adoption.changes[:SUBJECT_LIMIT]:
+        print(f"  • {printable(entry[3:])}")
+    if len(adoption.changes) > SUBJECT_LIMIT:
+        print(t("startmenu.shell_update_more", count=len(adoption.changes) - SUBJECT_LIMIT))
+    print(t("startmenu.shell_update_adopt_keep", path=adoption.staged.worktree))
+
+
 def rollback_checkout(path, directory, *, assume_yes=False):
+    if published_release(path):
+        # Never updated: there is nothing to go back to.
+        raise UpdateError("startmenu.shell_update_no_checkpoint")
     repo = locate(path)
     state = checkout_state(repo)
     try:
@@ -467,18 +566,36 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
     channel = configured_channel() if channel is None else channel
     if channel not in ("stable", "main"):
         raise UpdateError("startmenu.shell_update_channel_invalid")
-    repo = locate(path)
-    state = checkout_state(repo)
-    _, _, current = state
+    tag = published_release(path)
+    if tag is None:
+        repo = locate(path)
+        state = checkout_state(repo)
+        print_header(channel)
+        return preview_update(path, repo, state, None, directory=directory, assume_yes=assume_yes, channel=channel)
+    worktree = path.resolve(strict=True)
+    print_header(channel)
+    # A closed window or SIGTERM must remove the staging folder too.
+    with update_signal_guard(), tempfile.TemporaryDirectory(prefix=".swayshell-adopt-", dir=worktree.parent) as temp:
+        adoption = stage_adoption(worktree, tag, Path(temp))
+        print_adoption(adoption)
+        return preview_update(path, adoption.staged, None, adoption,
+                              directory=directory, assume_yes=assume_yes, channel=channel)
+
+
+def print_header(channel):
+    host = printable(socket.gethostname())
+    print(t("startmenu.terminal_action", action=t("startmenu.update_shell")))
+    print(t("startmenu.terminal_source", host=host, source=ORIGIN))
+    print(t("startmenu.shell_update_channel", channel=channel))
+
+
+def preview_update(path, repo, state, adoption, *, directory, assume_yes, channel):
+    """Show what would arrive and, once confirmed, apply it; `adoption` is set for a published copy."""
+    current = adoption.commit if adoption else state[2]
     # Both channels fetch main and release tags (explicit refspecs; --no-tags stays): tags name the
     # versions, and a `--depth 1` checkout of main only links to a release through main's history.
     upstream = ("refs/heads/main:refs/remotes/origin/main",
                 "refs/tags/v*:refs/tags/v*" if channel == "main" else "refs/tags/*:refs/tags/*")
-    host = printable(socket.gethostname())
-    print(t("startmenu.terminal_action", action=t("startmenu.update_shell")))
-    print(t("startmenu.terminal_source", host=host, source=ORIGIN))
-
-    print(t("startmenu.shell_update_channel", channel=channel))
 
     # Preview in a disposable repository so a decline or divergence leaves
     # the installed repository (including FETCH_HEAD and its objects) intact.
@@ -543,18 +660,32 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             print(t("startmenu.shell_update_cancelled"))
             return 1
 
-    fetch = git_args(*repo.args, *FETCH, "--no-write-fetch-head", "--", ORIGIN, latest)
-    merge = git_args(*repo.args, "merge", "--ff-only", "--no-overwrite-ignore", "--", latest)
+    # Where the Git data will be once a published copy is adopted.
+    final = Checkout(repo.worktree, repo.worktree / ".git", repo.worktree / ".git") if adoption else repo
+    fetch = (*FETCH, "--no-write-fetch-head", "--", ORIGIN, latest)
+    merge = git_args(*final.args, "merge", "--ff-only", "--no-overwrite-ignore", "--", latest)
     cli = repo.worktree / "bin/swayshellctl"
     apply = [str(cli), "apply"]
     restart = [str(cli), "restart"]
-    for command in (fetch, merge, apply, restart):
+    for command in (git_args(*final.args, *fetch), merge, apply, restart):
         show_command(command)
-    if locate(path) != repo or checkout_state(repo) != state:
+
+    def unchanged():
+        if adoption:
+            return published_release(path) == adoption.tag and local_changes(repo) == adoption.changes
+        return locate(path) == repo and checkout_state(repo) == state
+
+    if not unchanged():
         raise UpdateError("startmenu.shell_update_changed")
-    run_git(fetch, error="startmenu.shell_update_fetch_failed")
-    if locate(path) != repo or checkout_state(repo) != state:
+    run_git(git_args(*repo.args, *fetch), error="startmenu.shell_update_fetch_failed")
+    if not unchanged():
         raise UpdateError("startmenu.shell_update_changed")
+    if adoption:
+        # Only now, confirmed and with everything downloaded, is the copy touched.
+        apply_adoption(adoption, repo.git_dir.parents[1])
+        repo = locate(path)
+        if repo != final or checkout_state(repo)[2] != current:
+            raise UpdateError("startmenu.shell_update_changed")
     checkpoint = save_checkpoint(repo, current, directory)
     # The recovery stays inside: outside, termination would end the process before it restores.
     with update_signal_guard():
