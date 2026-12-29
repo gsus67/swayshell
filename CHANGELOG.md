@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La ventana de SELinux y cortafuegos se puede mover.** Se arrastra por su título, sin salirse de la
+  pantalla, y un clic fuera ya no la cierra: se cierra con el botón «×» de la barra de título o con
+  Esc. Mientras está abierta solo recibe el ratón sobre su marco, así que el resto del escritorio se
+  puede seguir usando. Al volver a abrirla aparece centrada. Las demás ventanas y menús no cambian.
 - **Una sola entrada para SELinux y el cortafuegos.** En **Sistema → Seguridad** había dos filas,
   SELinux y Firewall, que abrían la misma ventana. Ahora hay una, **SELinux y cortafuegos**
   (*SELinux and firewall*), que abre la ventana en la última sección visitada. La búsqueda la sigue
