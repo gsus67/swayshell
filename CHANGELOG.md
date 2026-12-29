@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las terminales propias de swayshell ya no salen con el icono genérico en la barra de tareas y el
+  dock.** Las ventanas del administrador de tareas, la información del sistema y las de instalar,
+  quitar y actualizar usan un `app_id` propio sin entrada `.desktop` ni icono con ese nombre. Ahora el
+  administrador de tareas muestra el icono de btop, la información del sistema el de fastfetch si el
+  tema lo tiene (y si no, el de foot) y el resto el de foot.
 - **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
   `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware
   (por ejemplo, en un Intel AX211) y NetworkManager no tiene su complemento Wi-Fi. El instalador no lo
