@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
+  `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware
+  (por ejemplo, en un Intel AX211) y NetworkManager no tiene su complemento Wi-Fi. El instalador no lo
+  cubría: solo comprobaba `nmcli` e instala con `install_weak_deps=False`. Hay un grupo opcional nuevo,
+  solo en Fedora, con `NetworkManager-wifi`, `wpa_supplicant` (no si está `iwd`), `wireless-regdb` y el
+  firmware de Intel, Realtek, Qualcomm Atheros, MediaTek, Broadcom y NXP; se ofrece únicamente lo que
+  falta y, tras instalarlo, hay que reiniciar. `iwlwifi-mvm-firmware` depende de
+  `iwlbluetooth-firmware`, así que también llega el firmware de Bluetooth de Intel. Límite: descargarlo
+  requiere otra conexión, por ejemplo cable.
+
 - **La tanda de CI con `test_install` ya no se cancela por tiempo (#529).** `tests/unit/test_install.py`
   pesa 715 s él solo (más de un tercio de la suite) y tiene una única clase, así que el reparto por
   módulos (#338, #500) dejaba un shard con 24-30 min de trabajo y a veces el límite de 30 min lo

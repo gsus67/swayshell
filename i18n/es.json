@@ -684,6 +684,7 @@
   "install.optional_fuzzel": "Abre un lanzador de emergencia con Super+D en la configuración base de Sway, incluso con swayshell parado.",
   "install.optional_hotspot": "Genera el código QR del punto de acceso y copia sus datos de conexión al portapapeles.",
   "install.optional_network": "Habilita los controles de Wi-Fi y de red, el test de velocidad y la medición de latencia. El instalador no activa ni inicia el servicio NetworkManager.",
+  "install.optional_wifi": "Necesario para que funcione el adaptador Wi-Fi. Reinicia el equipo después de instalarlo.",
   "install.optional_wireguard": "Habilita la gestión de VPN WireGuard.",
   "install.optional_firewall": "Habilita el panel del cortafuegos. El instalador no activa ni inicia el servicio firewalld.",
   "install.optional_drivers": "Identifica las GPU para la entrada Controladores del menú de inicio.",

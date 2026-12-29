@@ -354,6 +354,7 @@ son los de Fedora y Arch):
 |---|---|---|
 | Punto de acceso | `qrencode`, `wl-clipboard` | QR y copia de los datos del hotspot |
 | Red | `NetworkManager`/`networkmanager`, `curl`, `iputils` | Wi-Fi, test de velocidad y latencia |
+| Adaptador Wi-Fi (solo Fedora) | `NetworkManager-wifi`, `wpa_supplicant` (no se ofrece si está `iwd`), `wireless-regdb`, `iwlwifi-mvm-firmware`, `iwlwifi-mld-firmware`, `iwlwifi-dvm-firmware`, `iwlegacy-firmware`, `realtek-firmware`, `atheros-firmware`, `mt7xxx-firmware`, `brcmfmac-firmware`, `nxpwireless-firmware` | Complemento Wi-Fi de NetworkManager, autenticación, base de datos regulatoria y firmware de adaptadores Intel, Realtek, Qualcomm Atheros, MediaTek, Broadcom y NXP; tras instalarlo, reinicia el equipo. En un equipo sin ellos, el instalador necesita otra conexión (por ejemplo, cable) para descargarlos |
 | VPN | `wireguard-tools` | WireGuard |
 | Cortafuegos | `firewalld`, `iproute` (Fedora) o `iproute2` (Arch) | Panel del cortafuegos (en Arch también vale `ufw`) y lista de conexiones (`ss`) |
 | Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |

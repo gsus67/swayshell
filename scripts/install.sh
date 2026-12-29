@@ -291,6 +291,10 @@ available() {
         bluez-utils) has_command bluetoothctl ;;
         sway-systemd|xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
+        NetworkManager-wifi|wireless-regdb|*-firmware) has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
+        # NetworkManager-wifi works with either supplicant.
+        wpa_supplicant) has_command rpm &&
+            { rpm -q -- wpa_supplicant >/dev/null 2>&1 || rpm -q -- iwd >/dev/null 2>&1; } ;;
         python3-gobject-base|glib2)
             local package=$1
             if [[ $package == python3-gobject-base ]]; then package=python-gobject; fi
@@ -344,6 +348,12 @@ detect_package_manager() {
             [xdg-desktop-portal]=xdg-desktop-portal [xdg-desktop-portal-wlr]=xdg-desktop-portal-wlr
             [xdg-desktop-portal-gtk]=xdg-desktop-portal-gtk [gnome-keyring]=gnome-keyring [libsecret]=libsecret
             [google-noto-color-emoji-fonts]=google-noto-color-emoji-fonts
+            # Wi-Fi: with weak dependencies off and no hardware groups, nothing else brings these in.
+            [NetworkManager-wifi]=NetworkManager-wifi [wpa_supplicant]=wpa_supplicant [wireless-regdb]=wireless-regdb
+            [iwlwifi-mvm-firmware]=iwlwifi-mvm-firmware [iwlwifi-mld-firmware]=iwlwifi-mld-firmware
+            [iwlwifi-dvm-firmware]=iwlwifi-dvm-firmware [iwlegacy-firmware]=iwlegacy-firmware
+            [realtek-firmware]=realtek-firmware [atheros-firmware]=atheros-firmware [mt7xxx-firmware]=mt7xxx-firmware
+            [brcmfmac-firmware]=brcmfmac-firmware [nxpwireless-firmware]=nxpwireless-firmware
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             # Fedora ships bluetoothctl in bluez itself, so both keys name that package.
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [bluez-utils]=bluez [nightlight]=gammastep
@@ -551,6 +561,9 @@ collect_optionals() {
         collect_optional fonts 'google-noto-color-emoji-fonts:Noto Color Emoji'
         collect_optional desktop_integration sway-systemd xdg-desktop-portal xdg-desktop-portal-wlr \
             xdg-desktop-portal-gtk gnome-keyring libsecret
+        collect_optional wifi NetworkManager-wifi wpa_supplicant wireless-regdb \
+            iwlwifi-mvm-firmware iwlwifi-mld-firmware iwlwifi-dvm-firmware iwlegacy-firmware \
+            realtek-firmware atheros-firmware mt7xxx-firmware brcmfmac-firmware nxpwireless-firmware
     fi
     collect_optional chromium chromium:Chromium
     collect_optional flatpak flatpak

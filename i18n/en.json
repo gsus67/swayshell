@@ -684,6 +684,7 @@
   "install.optional_fuzzel": "Opens an emergency launcher with Super+D in the base Sway configuration, even when swayshell is stopped.",
   "install.optional_hotspot": "Generates the hotspot QR code and copies its connection details to the clipboard.",
   "install.optional_network": "Enables Wi-Fi and network controls, the speed test and latency checks. The installer does not enable or start the NetworkManager service.",
+  "install.optional_wifi": "Needed for the Wi-Fi adapter to work. Restart the computer after installing it.",
   "install.optional_wireguard": "Enables WireGuard VPN management.",
   "install.optional_firewall": "Enables the firewall panel. The installer does not enable or start the firewalld service.",
   "install.optional_drivers": "Identifies GPUs for the Drivers entry in the start menu.",
