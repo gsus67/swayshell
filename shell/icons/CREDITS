@@ -39,7 +39,8 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   whatsapp.svg -> https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
     Adaptado: la hoja de estilo y sus clases se sustituyen por el atributo fill.
   xbox-cloud-gaming.png -> https://assets.play.xbox.com/playxbox/static/media/manifest-icon-512.8ee22594.png
-system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso:
+system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso (la excepción es
+          computer.svg, dibujado para este proyecto):
   thunar.svg, mousepad.svg   Proyecto Xfce, GPL-2.0-or-later (licenses/GPL-2.0.txt)
   mpv.svg                    Proyecto mpv, GPL-2.0-or-later (licenses/GPL-2.0.txt)
   foot.svg                   Proyecto foot, MIT (licenses/MIT-foot.txt)
