@@ -163,7 +163,7 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_eleven_taskbar_surface_indicator_icons_menu_and_clock(self):
         data = self.probe(ELEVEN_PROBE)
-        # Other themes keep their look and their menu below the button.
+        # Other themes keep their look; on every theme the menu opens away from the bar.
         self.assertEqual(data["plain"], {"surface": False, "indicators": [[12, 2], [6, 2]], "menu": True,
                                          "lines": ["14:05", ""]})
         widget = (ROOT / "shell/modules/tasks/Widget.qml").read_text(encoding="utf-8")
@@ -204,6 +204,23 @@ class TaskbarTests(unittest.TestCase):
         for language in ("es", "en"):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertIn("taskbar.group_hint", messages)
+
+    def test_task_surfaces_show_every_title_in_a_window_of_their_own(self):
+        for name in ("Dock.qml", "Widget.qml"):
+            with self.subTest(name=name):
+                source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
+                self.assertIn("TaskbarModel.details(button.modelData", source)
+                self.assertIn("popupType: Controls.Popup.Window", source)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_and_menu_are_whole_and_clear_of_the_bar(self):
+        data = self.probe(NOTICE_PROBE)
+        expected = dict.fromkeys(("window", "shown", "text", "plain", "whole", "clear",
+                                  "menuShown", "menuWhole", "menuClear"), True)
+        for theme in ("retro-terminal", "cielo", "crystalshell", "eleven"):
+            for edge in ("bottom", "top", "left", "right"):
+                with self.subTest(theme=theme, edge=edge):
+                    self.assertEqual(data[f"{theme} {edge}"], expected)
 
     def test_dock_is_wired_only_when_enabled(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
@@ -946,6 +963,117 @@ ShellRoot {
 """
 
 
+# The hover notice and the menu of a group with long titles, on every theme and bar edge.
+NOTICE_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property int phase: 0
+    property var result: ({})
+    // Third-party titles: long, unbroken and with markup.
+    readonly property string longTitle: "<b>Report</b> " + "quarterly figures ".repeat(16) + "end-of-title"
+    readonly property string unbroken: "x".repeat(200) + "tail"
+    readonly property var themes: ["retro-terminal", "cielo", "crystalshell", "eleven"]
+    readonly property var edges: ["bottom", "top", "left", "right"]
+    QtObject {
+        id: mock
+        readonly property var first: ({id: 1, title: root.longTitle})
+        readonly property var second: ({id: 2, title: root.unbroken})
+        property var items: [{application: {id: "editor.desktop", name: "Editor"}, window: first,
+            windows: [first, second], pinned: false}]
+        property var workspaces: [{number: 2, name: "Second"}]
+        function icon(item) { return ""; }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 280; y: 280; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function button() { return find(widget, "taskbarItem-0"); }
+    function tip() {
+        const data = button().data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === "taskbarToolTip") return data[i];
+        return null;
+    }
+    function whole(text) {
+        return !!text && text.width > 0 && !text.truncated && text.paintedWidth <= text.width + 0.5
+            && text.height + 0.5 >= text.implicitHeight;
+    }
+    // Whether a popup at that offset stays clear of the bar the button sits in.
+    function clear(at, popup) {
+        const item = button();
+        const side = widget.barPosition === "left" || widget.barPosition === "right";
+        const margin = Math.max(0, (Theme.barHeight - (side ? item.width : item.height)) / 2);
+        return widget.barPosition === "bottom" ? at.y + popup.implicitHeight <= -margin
+            : widget.barPosition === "top" ? at.y >= item.height + margin
+            : widget.barPosition === "left" ? at.x >= item.width + margin : at.x + popup.implicitWidth <= -margin;
+    }
+    function menuWhole() {
+        const menu = widget.contextMenu;
+        // Open, pin, move, close all and one entry for each window.
+        if (menu.count < 6) return false;
+        for (let i = 0; i < menu.count; ++i)
+            if (!whole(menu.itemAt(i).contentItem)) return false;
+        return true;
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        onTriggered: {
+            const index = Math.floor(root.phase / 3);
+            const step = root.phase % 3;
+            if (index >= root.themes.length * root.edges.length) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            root.phase++;
+            const theme = root.themes[Math.floor(index / root.edges.length)];
+            const edge = root.edges[index % root.edges.length];
+            const key = theme + " " + edge;
+            if (step === 0) {
+                Theme.themeName = theme;
+                widget.barPosition = edge;
+                widget.vertical = edge === "left" || edge === "right";
+                root.tip().delay = 0;
+                root.tip().visible = true;
+            } else if (step === 1) {
+                const popup = root.tip();
+                const text = popup.contentItem.text;
+                root.result[key] = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
+                    text: ["Editor", root.longTitle, root.unbroken].every(line => text.includes(line)),
+                    plain: popup.contentItem.textFormat === Text.PlainText,
+                    whole: root.whole(popup.contentItem), clear: root.clear(popup.at, popup)};
+                popup.visible = false;
+                widget.showMenu(root.button());
+            } else {
+                const menu = widget.contextMenu;
+                root.result[key].menuShown = menu.visible;
+                root.result[key].menuWhole = root.menuWhole();
+                root.result[key].menuClear = root.clear(widget.lastMenuOffset, menu);
+                menu.close();
+            }
+        }
+    }
+}
+"""
+
+
 MIDDLE_PROBE = """
 import QtQuick
 import Quickshell
@@ -1070,7 +1198,7 @@ ShellRoot {
             // A window popup's position is not settled right after popup().
             const at = widget.lastMenuOffset;
             const opened = widget.contextMenu.popupType === Popup.Window && widget.contextMenu.height > 26
-                && at.x === 0 && at.y === button(0).height;
+                && at.x === 0 && at.y + widget.contextMenu.implicitHeight <= 0;
             widget.contextMenu.close();
             result.plain = {surface: find(button(0), "taskbarSurface").visible, indicators: indicators(),
                 menu: opened, lines: lines()};

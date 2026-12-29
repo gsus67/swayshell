@@ -1,5 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+// Qualified: Controls has its own ContextMenu type, which would hide ours.
+import QtQuick.Controls.Basic as Controls
 import qs.core
 import qs.ui
 import "../../core/TaskbarModel.js" as TaskbarModel
@@ -35,24 +37,27 @@ BarModule {
         taskbar: widget.taskbar
     }
 
-    // Where the context menu opens, relative to its button.
-    function menuOffset(button: var): var {
-        if (!Theme.eleven) return {x: 0, y: button.height};
-        // Open away from the bar, towards the middle of the screen.
-        const gap = Theme.panelGap;
-        // The menu has no height until its list is laid out.
-        contextMenu.contentItem.forceLayout();
+    // Menus and tooltips open away from the bar, towards the middle of the screen, clear of every icon.
+    function popupOffset(button: var, popupWidth: real, popupHeight: real, centered: bool): var {
+        const side = barPosition === "left" || barPosition === "right";
+        // The button sits in the middle of the bar: also clear the rest of its thickness.
+        const gap = Theme.panelGap
+            + Math.max(0, Math.ceil((Theme.barHeight - (side ? button.width : button.height)) / 2));
         const x = barPosition === "left" ? button.width + gap
-            : barPosition === "right" ? -contextMenu.implicitWidth - gap : 0;
-        const y = barPosition === "bottom" ? -contextMenu.implicitHeight - gap
-            : barPosition === "top" ? button.height + gap : 0;
+            : barPosition === "right" ? -popupWidth - gap
+            : centered ? Math.round((button.width - popupWidth) / 2) : 0;
+        const y = barPosition === "top" ? button.height + gap
+            : barPosition === "bottom" ? -popupHeight - gap
+            : centered ? Math.round((button.height - popupHeight) / 2) : 0;
         return {x: x, y: y};
     }
 
     function showMenu(button: var): void {
         if (suppressClick) return;
         contextMenu.entry = button.modelData;
-        const at = menuOffset(button);
+        // The menu has no height until its list is laid out.
+        contextMenu.contentItem.forceLayout();
+        const at = popupOffset(button, contextMenu.implicitWidth, contextMenu.implicitHeight, false);
         menuState.offset = at;
         contextMenu.popup(button, at.x, at.y);
     }
@@ -141,9 +146,16 @@ BarModule {
                 }
                 HoverHandler { id: titleHover }
                 PlainToolTip {
-                    visible: titleHover.hovered
-                    description: button.description + "\n" + I18n.t(
-                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")
+                    objectName: "taskbarToolTip"
+                    readonly property var at: widget.popupOffset(button, implicitWidth, implicitHeight, true)
+                    // A window of its own: the bar surface is too small to hold it.
+                    popupType: Controls.Popup.Window
+                    x: at.x
+                    y: at.y
+                    visible: titleHover.hovered && !contextMenu.visible
+                    description: [TaskbarModel.details(button.modelData, text => Theme.plainText(text, 512)), I18n.t(
+                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")]
+                        .filter(Boolean).join("\n")
                 }
             }
         }

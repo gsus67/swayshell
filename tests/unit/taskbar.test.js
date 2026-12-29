@@ -155,4 +155,24 @@ assert.deepEqual(clean(model.workspaceGroups(spaced).map(group => [group.name, g
     group.windows.map(window => window.id)])),
 [['2', false, [14]], ['10', false, [12]], ['web', false, [13]], ['__i3_scratch', true, [11]]]);
 assert.deepEqual(clean(model.workspaceGroups([])), []);
+
+// Hover notice: the application and the whole title of every window of the entry.
+const same = value => value;
+const draft = {title: 'Report draft'}, notes = {title: '<b>Notes</b>'};
+assert.equal(model.details({application: editor, window: draft, windows: [draft, notes]}, same),
+    'Editor\n\u2022 Report draft\n\u2022 <b>Notes</b>');
+assert.equal(model.details({application: editor, window: draft, windows: [draft]}, same), 'Editor\nReport draft');
+assert.equal(model.details({application: pinned, window: null, windows: []}, same), 'Viewer');
+assert.equal(model.details({window: {title: 'Tool', appId: 'Tool'}}, same), 'Tool');
+assert.equal(model.details({window: {title: '', appId: 'legacy'}}, same), 'legacy');
+// Every third-party line goes through the cleaner the surface gives.
+assert.equal(model.details({application: editor, window: draft}, value => '[' + value + ']'),
+    '[Editor]\n[Report draft]');
+
+// A menu is as wide as its widest entry, between the style's own width and a maximum.
+const list = widths => ({count: widths.length, implicitBackgroundWidth: 200, leftInset: 0, rightInset: 0,
+    leftPadding: 1, rightPadding: 1, itemAt: index => ({implicitWidth: widths[index]})});
+assert.equal(model.menuWidth(list([120]), 420), 200);
+assert.equal(model.menuWidth(list([120, 300.5]), 420), 303);
+assert.equal(model.menuWidth(list([900]), 420), 420);
 console.log('taskbar model: ok');

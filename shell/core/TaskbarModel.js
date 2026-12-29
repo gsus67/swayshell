@@ -97,6 +97,24 @@ function opensWindow(item) {
     return !!item.application && (item.windows?.length ?? 0) > 1;
 }
 
+// Lines of the hover notice: the application and the title of every window of the entry.
+// `clean` is applied to each line on its own: names and titles are third-party text.
+function details(item, clean) {
+    const windows = item.windows?.length ? item.windows : item.window ? [item.window] : [];
+    const name = clean(item.application?.name || item.window?.appId || "");
+    const titles = windows.map(window => clean(window.title ?? "")).filter(Boolean);
+    const lines = windows.length > 1 ? titles.map(title => "\u2022 " + title) : titles.filter(title => title !== name);
+    return [name, ...lines].filter(Boolean).join("\n");
+}
+
+// Width that holds the widest entry of a menu, from the style's own width up to `maximum`.
+function menuWidth(menu, maximum) {
+    let width = menu.implicitBackgroundWidth + menu.leftInset + menu.rightInset;
+    for (let i = 0; i < menu.count; ++i)
+        width = Math.max(width, (menu.itemAt(i)?.implicitWidth ?? 0) + menu.leftPadding + menu.rightPadding);
+    return Math.min(maximum, Math.ceil(width));
+}
+
 function moveCommand(id, workspace) {
     if (!Number.isSafeInteger(id) || id <= 0) return "";
     if (Number.isSafeInteger(workspace) && workspace > 0)

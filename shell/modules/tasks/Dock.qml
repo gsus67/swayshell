@@ -196,8 +196,9 @@ Rectangle {
                     x: at.x
                     y: at.y
                     visible: titleHover.hovered && !contextMenu.visible
-                    description: button.description + "\n" + I18n.t(
-                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")
+                    description: [TaskbarModel.details(button.modelData, text => Theme.plainText(text, 512)), I18n.t(
+                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")]
+                        .filter(Boolean).join("\n")
                 }
             }
         }
