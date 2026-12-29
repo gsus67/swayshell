@@ -206,6 +206,18 @@ for (const [command, action] of Object.entries(ACTIONS)) {
     const customized = keys.parseConfig(config.replace('Super_R exec --no-startup-id', 'Super_R exec custom'));
     assert.equal(keys.startMenuPair(customized.bindings, customized.variables).length, 0);
 }
+// Shipped defaults: Start on Super (alone) and Super+Space, Alt+F4 closes beside Super+Shift+Q.
+{
+    const shipped = keys.parseConfig(fs.readFileSync(
+        path.join(__dirname, '../../config/sway-base.conf'), 'utf8'));
+    const pair = keys.startMenuPair(shipped.bindings, shipped.variables);
+    assert.equal(pair.length, 2);
+    const rows = keys.shortcutRows(shipped.bindings, pair, shipped.variables);
+    const combos = action => plain(rows.filter(row => row.action === action).map(row => row.binding.combo));
+    assert.deepEqual(combos('startmenu'), ['Super_L', 'Mod4+space']);
+    assert.deepEqual(combos('kill'), ['Mod4+Shift+q', 'Mod1+F4']);
+    assert.deepEqual(combos('focus_mode_toggle'), ['Mod4+Control+space']);
+}
 assert.equal(keys.typedCombo(' Shift + Super + T '), 'Mod4+Shift+t');
 assert.equal(keys.typedCombo('Super+Return'), 'Mod4+Return');
 assert.equal(keys.typedCombo('q', ['Mod4']), 'Mod4+q');

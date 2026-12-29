@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+import json
 import os
 import re
 import shlex
@@ -207,6 +208,15 @@ DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MA
                     b"mod1+tab": NEXT_WINDOW, b"mod1+shift+tab": PREVIOUS_WINDOW}
 # Sway accepts several names for one modifier; compare combinations by a single one.
 MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4"}
+START_COMBO = frozenset((b"mod4", b"space"))
+TOGGLE_COMBO = frozenset((b"mod4", b"control", b"space"))
+CLOSE_COMBO = frozenset((b"mod1", b"f4"))
+OPEN_START = b"Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu"
+FOCUS_TOGGLE = b"focus mode_toggle"
+TOGGLE_FOCUS = b"bindsym Mod4+Control+space " + FOCUS_TOGGLE
+CLOSE_WINDOW = b"bindsym Mod1+F4 kill"
+# The first line of a keybindings.conf written from Settings (shell/core/SwayKeys.js).
+OVERRIDES_TAG = b"# swayshell-overrides: "
 
 
 def client_colors(palette):
@@ -386,29 +396,114 @@ def config_words(line):
         yield line[start:]
 
 
-def missing_default_bindings(content, source, keybindings):
-    include = f"\ninclude {shlex.quote(str(keybindings))}"
+def combo_key(combo):
+    return frozenset(MODIFIER_ALIASES.get(part, part) for part in combo.strip(b"\"'").lower().split(b"+"))
+
+
+def scan_bindings(content, source):
+    """Every combination bound in `content` and, for the default mode, the commands given to each."""
     try:
-        content = expand_config(content.decode() + include, source, None)["config"].encode()
+        content = expand_config(content.decode(), source, None)["config"].encode()
     except (OSError, ValueError, RuntimeError):
         # A dynamic or unreadable include must not stop the installer from checking the main file.
         pass
     variables = {}
     existing = set()
+    commands = {}
+    depth = 0
+
+    def expand(word):
+        return re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), word)
+
     for _, _, line in logical_lines(content.splitlines(keepends=True)):
         words = list(config_words(line))
         if not words:
             continue
         directive = words[0].lower()
+        if directive == b"}":
+            depth -= 1
+        elif words[-1].endswith(b"{"):
+            depth += 1
         if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
-            variables[words[1]] = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]),
-                                        b" ".join(words[2:]).strip(b"\"'"))
+            variables[words[1]] = expand(b" ".join(words[2:]).strip(b"\"'"))
         if directive == b"bindsym":
-            combo = next((word for word in words[1:] if not word.startswith(b"--")), b"").strip(b"\"'")
-            combo = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), combo)
-            modifiers = combo.lower().split(b"+")
-            existing.add(frozenset(MODIFIER_ALIASES.get(part, part) for part in modifiers))
-    return [line for combo, line in DEFAULT_BINDINGS.items() if frozenset(combo.split(b"+")) not in existing]
+            index = next((i for i in range(1, len(words)) if not words[i].startswith(b"--")), len(words))
+            key = combo_key(expand(words[index] if index < len(words) else b""))
+            existing.add(key)
+            if depth == 0:
+                commands.setdefault(key, []).append(expand(b" ".join(words[index + 1:])))
+    return existing, commands
+
+
+def missing_default_bindings(content, source, keybindings):
+    """The managed bindings that `content` (without the managed block) still lacks."""
+    include = f"\ninclude {shlex.quote(str(keybindings))}".encode()
+    existing, _ = scan_bindings(content + include, source)
+    missing = [line for combo, line in DEFAULT_BINDINGS.items() if combo_key(combo) not in existing]
+    # Settings bindings load after the block and win over it. These defaults ignore them, so
+    # that the combinations Settings unbinds are still there on the next update.
+    _, commands = scan_bindings(content, source)
+    start, toggle = commands.get(START_COMBO), commands.get(TOGGLE_COMBO)
+    if start is None:
+        missing.append(b"bindsym " + OPEN_START)
+    elif set(start) == {FOCUS_TOGGLE} and set(toggle or ()) <= {FOCUS_TOGGLE}:
+        # The stock binding of Super+Space moves to Super+Ctrl+Space.
+        missing.append(b"bindsym --no-warn " + OPEN_START)
+        if toggle is None:
+            missing.append(TOGGLE_FOCUS)
+    if CLOSE_COMBO not in commands:
+        missing.append(CLOSE_WINDOW)
+    return missing
+
+
+def migrated_overrides(content, commands):
+    """keybindings.conf adapted to the new defaults, keeping every choice made in Settings.
+
+    `commands` are the bindings in effect before keybindings.conf loads.
+    """
+    lines = content.split(b"\n")
+    tag = next((i for i, line in enumerate(lines) if line.startswith(OVERRIDES_TAG)), None)
+    if tag is None:
+        return content
+    try:
+        items = json.loads(lines[tag][len(OVERRIDES_TAG):])
+    except ValueError:
+        return content
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return content
+
+    start, toggle = commands.get(START_COMBO), commands.get(TOGGLE_COMBO)
+    moved = bool(start) and start[-1].endswith(b" startmenu") and bool(toggle) and toggle[-1] == FOCUS_TOGGLE
+    old = {"mode": "default", "from": "Mod4+space", "command": FOCUS_TOGGLE.decode(), "flags": []}
+    item = next((item for item in items if old.items() <= item.items()), None)
+    if moved and item is not None and b"unbindsym Mod4+space" in lines:
+        index = lines.index(b"unbindsym Mod4+space")
+        if item.get("to") == "Mod4+Control+space":
+            # The user's choice is the default now: nothing is left to override.
+            items.remove(item)
+            del lines[index]
+            if TOGGLE_FOCUS in lines:
+                lines.remove(TOGGLE_FOCUS)
+        else:
+            item["from"] = "Mod4+Control+space"
+            lines[index] = b"unbindsym Mod4+Control+space"
+        lines[tag] = OVERRIDES_TAG + json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
+
+    # A combination chosen in Settings while it was free is a default now: the choice still
+    # wins, without Sway warning that it overwrites a binding.
+    unbound = set()
+    for index, line in enumerate(lines):
+        words = line.split()
+        if len(words) < 2 or line != line.lstrip():
+            continue
+        flags = [word for word in words[1:] if word.startswith(b"--")]
+        key = next((combo_key(word) for word in words[1:] if not word.startswith(b"--")), None)
+        if words[0] == b"unbindsym":
+            unbound.add(key)
+        elif (words[0] == b"bindsym" and b"--no-warn" not in flags and key not in unbound
+                and key in (START_COMBO, TOGGLE_COMBO, CLOSE_COMBO) and key in commands):
+            lines[index] = line.replace(b"bindsym ", b"bindsym --no-warn ", 1)
+    return b"\n".join(lines)
 
 
 def direct_program(arguments):
@@ -775,9 +870,18 @@ def restore_written(path, target, original, mode, written):
     return True
 
 
+def write_overrides(path, original, updated):
+    """Replace keybindings.conf; returns the call that puts the previous text back."""
+    target = path.resolve()
+    mode = target.stat().st_mode & 0o777
+    written = file_version(write_file(target, updated, mode))
+    return lambda: restore_written(path, target, original, mode, written)
+
+
 def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None, validate=False):
     original = None
     upgrade = None
+    overrides = None
     mode = 0o600
     exists = os.path.lexists(path)
     if not exists and uninstall:
@@ -829,9 +933,10 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         wallpaper = default_wallpaper(converted, target, theme_wallpaper(palette)) + preserved
         wallpaper += (listener_lines(b"\n".join([converted, *preserved])) if upgrade is None
                       else upgraded_listener_lines(upgrade))
+        bindings = missing_default_bindings(converted, target, keybindings)
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
-                             bindings=missing_default_bindings(converted, target, keybindings),
+                             bindings=bindings,
                              systemd_session=not loads_systemd_session(converted, target),
                              autostart=session_target_start(converted, target))
         if not check:
@@ -847,6 +952,13 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                 missing.append(user_file)
             elif not stat.S_ISREG(user_file.lstat().st_mode):
                 raise ValueError(t("autostart.regular_user_file", path=user_file))
+        if keybindings not in missing:
+            previous = keybindings.read_bytes()
+            commands = scan_bindings(b"\n".join((converted, *bindings)), target)[1]
+            migrated = migrated_overrides(previous, commands)
+            if migrated != previous:
+                check_writable_directory(keybindings.resolve().parent)
+                overrides = (keybindings, previous, migrated)
     if updated == original:
         if dry_run or check:
             if validate and not uninstall:
@@ -854,6 +966,12 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         elif not uninstall:
             for user_file in missing:
                 ensure_user_file(user_file)
+            if overrides is not None:
+                # The base file can bring new defaults while the Sway config stays the same.
+                with deferred_stop() if validate else nullcontext(()) as stopped:
+                    restore = write_overrides(*overrides)
+                    if validate:
+                        require_valid_reload(path, restore, stopped=stopped)
         return
 
     remove_file = (uninstall and (parts is not None or has_managed_base)
@@ -884,10 +1002,12 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
             write_file(backup, original, 0o600, backup=True)
         with deferred_stop() if validate and not uninstall else nullcontext(()) as stopped:
             metadata = write_file(target, updated, mode)
+            undo = write_overrides(*overrides) if overrides is not None else lambda: True
             if validate and not uninstall:
                 written = file_version(metadata)
                 # `path`, not the resolved link: Sway resolves relative includes from where it reads.
-                require_valid_reload(path, lambda: restore_written(path, target, original, mode, written),
+                require_valid_reload(path, lambda: all([restore_written(path, target, original, mode, written),
+                                                        undo()]),
                                      stopped=stopped)
         if not uninstall and bar_count:
             print(t("autostart.disabled_bars", count=bar_count, path=path))
