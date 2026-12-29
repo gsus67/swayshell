@@ -10,6 +10,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 ## v0.1.123
+- **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
+  instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
+  opción quedaba desactivada. Ahora, al pedir la actualización, se descarga del repositorio oficial la
+  etiqueta `v<VERSION>` en una carpeta temporal y se compara con la copia. La aplicación no cambia
+  hasta confirmar, ni si no hay red; al instalar no se descarga nada. Si la copia es idéntica solo
+  recibe `.git`; si tiene cambios se muestran y la carpeta entera se conserva como
+  `swayshell-src.previous.<fecha>`. **Las instalaciones ya hechas con 0.1.122 o anterior ejecutan su
+  propio código antiguo:** necesitan una vez
+  `bash ~/.local/share/swayshell-src/scripts/bootstrap.sh --release <versión con este arreglo>`.
 
 - **El recuadro de selección por arrastre ya no tapa los archivos.** El fondo opaco que el CSS de
   `scripts/gtk-appearance.py` pone a las vistas alcanzaba también al recuadro (en Thunar, con el tema
