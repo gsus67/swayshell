@@ -185,7 +185,7 @@ class ViewerWindowTests(unittest.TestCase):
     def setUp(self):
         self.podman = FakePodman()
         self.podman.objects = {"container": self.podman.labels, "secret": self.podman.labels}
-        self.podman.password = "clave-secreta"
+        self.podman.password = "clave-secreta"  # noqa: S105 - clave falsa de prueba
         self.running = True
 
     def runner(self, argv, **kwargs):

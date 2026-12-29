@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Windows se instala desde una ventana, sin terminal.** La fila Windows abre una ventana con
+  deslizadores de memoria, núcleos y disco (con el valor recomendado), un botón «Instalar» y el progreso
+  por pasos; al terminar abre el visor. Solo se pide la contraseña de administrador (Polkit) si faltan
+  paquetes. Con la máquina creada, el botón ⚙ (o «Ajustes de la máquina virtual de Windows» en el menú)
+  cambia memoria y núcleos: avisa de que Windows se apaga y vuelve a arrancar, recrea solo el contenedor y
+  conserva el disco y los archivos.
 - **La máquina virtual de Windows se ve en su propia ventana y pregunta cuánto puede usar.** Antes de
   crearla se preguntan la memoria, los núcleos y el tamaño del disco, con lo que tiene el equipo y un
   valor recomendado que se acepta con Enter; no se permite bajar de los mínimos de Windows y los máximos

@@ -401,7 +401,7 @@ def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, ke
         maximum = max(DISK_GIB, int(free) - HOST_DISK_GIB)
         limits["disk"] = (int(free), DISK_GIB, maximum, 128 if free >= 256 and maximum >= 128 else DISK_GIB)
     for name, value in saved.items():
-        have, minimum, maximum, default = limits[name]
+        have, minimum, maximum, _ = limits[name]
         if keep_disk and name == "disk":
             # El disco de Windows ya creado no se puede encoger.
             limits[name] = (have, value, max(maximum, value), value)
@@ -607,23 +607,50 @@ def _exclusive():
         os.close(descriptor)
 
 
-def install(*, ensure, language, runner=None):
+class Unattended:
+    """Instalación desde la ventana: valores ya elegidos, sin preguntas y con aviso de cada paso.
+
+    Sin recursos solo abre una máquina que ya existe.
+    """
+
+    def __init__(self, resources=None, report=None):
+        self.resources = resources
+        self.report = report or (lambda step: None)
+
+
+def checked_resources(values, limits):
+    """Los valores de la ventana si caben en los límites; None, con el motivo en pantalla, si no."""
+    if values is None:
+        print(t("startmenu.windows_vm_not_created"))
+        return None
+    for name, value in values.items():
+        _, minimum, maximum, _ = limits[name]
+        if not minimum <= value <= maximum:
+            print(t("startmenu.windows_vm_ask_invalid", min=minimum, max=maximum))
+            return None
+    return values
+
+
+def install(*, ensure, language, runner=None, setup=None):
     """Crea o continúa la instalación. Devuelve None si se cancela.
 
     ensure instala los paquetes que falten. Cada paso comprueba antes lo que ya
-    existe, así que repetir la acción retoma una instalación cortada.
+    existe, así que repetir la acción retoma una instalación cortada. Con setup
+    no pregunta ni muestra la contraseña: la ventana del visor entra sola.
     """
     runner = runner or subprocess.run
     if key := reason():
         print(t(key))
         return 1
     with _exclusive() as free:
-        return _install(ensure, language, runner) if free else 1
+        return _install(ensure, language, runner, setup) if free else 1
 
 
-def _install(ensure, language, runner):
+def _install(ensure, language, runner, setup):
+    report = setup.report if setup else lambda step: None
     if (result := ensure()) != 0:
         return result
+    report("check")
     if (found := _objects(runner)) is None:
         return 1
     if found["container"] == ABSENT:
@@ -635,42 +662,104 @@ def _install(ensure, language, runner):
             return 1
         state = read_state() or {}
         keep_disk = found["volume"] != ABSENT and bool(state.get("complete"))
-        chosen = ask_resources(resource_limits(saved=saved_resources(state), keep_disk=keep_disk))
-        if chosen is None:
-            return None
+        limits = resource_limits(saved=saved_resources(state), keep_disk=keep_disk)
+        if setup is None:
+            if (chosen := ask_resources(limits)) is None:
+                return None
+        elif (chosen := checked_resources(setup.resources, limits)) is None:
+            return 1
         blockers, warnings = preflight(ram=chosen["ram"])
         for key, params in blockers + warnings:
             print(t(key, **params))
         if blockers:
             return 1
-        print(t("startmenu.windows_vm_summary", image=IMAGE, **chosen))
-        if not confirm("startmenu.windows_vm_confirm"):
-            return None
+        if setup is None:
+            print(t("startmenu.windows_vm_summary", image=IMAGE, **chosen))
+            if not confirm("startmenu.windows_vm_confirm"):
+                return None
         # Otra terminal pudo crear algo mientras se esperaba la respuesta.
         if _objects(runner) != found:
             print(t("startmenu.maintenance_unavailable"))
             return 1
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
         write_state(resources=chosen)
-        if found["secret"] == ABSENT and (code := _step(
-                runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True)):
-            return code
-        if found["volume"] == ABSENT and (code := _step(runner, volume_create_argv())):
-            return code
-        if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):
-            return code
+        if found["secret"] == ABSENT:
+            report("password")
+            if code := _step(runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True):
+                return code
+        if found["volume"] == ABSENT:
+            report("disk")
+            if code := _step(runner, volume_create_argv()):
+                return code
+        if runner(image_exists_argv(), check=False).returncode:
+            report("download")
+            if code := _step(runner, pull_argv()):
+                return code
+        report("create")
         if code := _step(runner, run_argv(language, chosen)):
             return code
     else:
         if read_state() is None:
             write_state()
+        report("start")
         if code := _step(runner, start_argv()):
             return code
     if not (read_state() or {}).get("complete"):
-        if code := _show_password(runner):
+        if setup is None and (code := _show_password(runner)):
             return code
         write_state(complete=True)
     write_launcher()
+    report("open")
+    _open_viewer(runner)
+    return 0
+
+
+def reconfigure(ram, cpu, *, language, runner=None, report=None):
+    """Cambia memoria y núcleos: apaga y recrea el contenedor. El disco no se toca."""
+    runner = runner or subprocess.run
+    if key := reason():
+        print(t(key))
+        return 1
+    with _exclusive() as free:
+        if not free:
+            return 1
+        return _reconfigure({"ram": ram, "cpu": cpu}, language, runner, report or (lambda step: None))
+
+
+def _reconfigure(values, language, runner, report):
+    report("check")
+    if (found := _objects(runner)) is None:
+        return 1
+    if ABSENT in found.values():
+        print(t("startmenu.windows_vm_not_created"))
+        return 1
+    state = read_state() or {}
+    saved = saved_resources(state)
+    if checked_resources(values, resource_limits(saved=saved, keep_disk=True)) is None:
+        return 1
+    chosen = {**RESOURCES, **saved, **values}
+    previous = _previous_image()
+    # La imagen se descarga antes de apagar nada: si falla, todo sigue como estaba.
+    if runner(image_exists_argv(), check=False).returncode:
+        report("download")
+        if code := _step(runner, pull_argv()):
+            return code
+    complete = bool(state.get("complete"))
+    # Antes de borrar el contenedor: si algo falla después, «Instalar» lo recrea con los mismos datos.
+    write_state(complete=complete, resources=chosen)
+    report("stop")
+    # El resultado lo decide «rm», que no borra un contenedor en marcha.
+    runner(stop_argv(), check=False)
+    if code := _step(runner, rm_argv()):
+        return code
+    report("create")
+    if code := _step(runner, run_argv(language, chosen)):
+        return code
+    write_state(complete=True, replaced=True)
+    if previous:
+        runner(image_rm_argv(previous), check=False)
+    write_launcher()
+    report("open")
     _open_viewer(runner)
     return 0
 

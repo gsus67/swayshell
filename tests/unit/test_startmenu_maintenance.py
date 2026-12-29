@@ -750,6 +750,7 @@ class MaintenanceTests(unittest.TestCase):
         for name, handler in (
             ("PackageWindow", "window.visible = false"),
             ("ExeSavesWindow", "window.close()"),
+            ("WindowsSetupWindow", "window.close()"),
             ("ModuleManagerWindow", "window.close()"),
             ("SpeedTestView", "view.closeRequested()"),
         ):
