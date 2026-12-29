@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.123
+
 - **El recuadro de selección por arrastre ya no tapa los archivos.** El fondo opaco que el CSS de
   `scripts/gtk-appearance.py` pone a las vistas alcanzaba también al recuadro (en Thunar, con el tema
   retro, salía negro). Ahora tiene su propia regla: fondo de acento translúcido y borde de acento.
