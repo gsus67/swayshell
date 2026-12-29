@@ -128,6 +128,7 @@
   "battery.full": "Full",
   "battery.not_charging": "Not charging",
   "battery.open": "Battery · click to open",
+  "battery.open_profiles": "Power · click to open",
   "battery.power_profile": "Power mode",
   "battery.profile_balanced": "Balanced",
   "battery.profile_failed": "Could not change the power mode",

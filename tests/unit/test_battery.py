@@ -174,6 +174,7 @@ class BatteryModuleTests(unittest.TestCase):
             "battery.profile_performance",
             "battery.profile_failed",
             "battery.profiles_unavailable",
+            "battery.open_profiles",
             "battery.show_percent",
             "battery.time",
             "cli.apply_setting_help",
@@ -358,7 +359,13 @@ ShellRoot {
                 normal: Qt.colorEqual(shownWidget.contentColor, Theme.barForeground)
             };
             root.batteryState = {available: false, percent: 0, entries: []};
-            console.log("RESULT " + JSON.stringify({initial, low, plugged, absentWanted: shownHost.wanted}));
+            const absent = {
+                wanted: shownHost.wanted, text: shownWidget.children[0].label, icon: shownWidget.icon,
+                expectedIcon: Icons.glyph("profile-performance"), tooltip: shownWidget.tooltip,
+                expectedTooltip: I18n.t("battery.open_profiles"),
+                normal: Qt.colorEqual(shownWidget.contentColor, Theme.barForeground)
+            };
+            console.log("RESULT " + JSON.stringify({initial, low, plugged, absent}));
             Qt.quit();
         }
     }
@@ -379,7 +386,15 @@ ShellRoot {
         self.assertEqual(data["plugged"]["icon"], data["plugged"]["expectedCharging"])
         self.assertFalse(data["plugged"]["critical"])
         self.assertTrue(data["plugged"]["normal"])
-        self.assertFalse(data["absentWanted"])
+        # Without a battery the button stays, with the profile icon and no percentage.
+        absent = data["absent"]
+        self.assertTrue(absent["wanted"])
+        self.assertEqual(absent["text"], "")
+        self.assertTrue(absent["icon"])
+        self.assertEqual(absent["icon"], absent["expectedIcon"])
+        self.assertEqual(absent["tooltip"], absent["expectedTooltip"])
+        self.assertNotEqual(absent["tooltip"], "battery.open_profiles")
+        self.assertTrue(absent["normal"])
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_qml_panel_compact_profiles_and_show_percent_switch(self):
@@ -498,8 +513,12 @@ ShellRoot {
                 })
             };
             root.find(panel, "profile-power-saver").clicked();
+            // A computer without a battery has no percentage to show in the bar.
+            const switchWithBattery = toggle.visible;
+            root.batteryState = {available: false, percent: 0, entries: []};
+            const noBattery = {switchWithBattery, switchVisible: toggle.visible, sectionVisible: section.visible};
             console.log("RESULT " + JSON.stringify({
-                full, afterToggle, afterFailure, noPerf, availableHeight, availableNotice, pending, absent,
+                full, afterToggle, afterFailure, noPerf, availableHeight, availableNotice, pending, absent, noBattery,
                 profileCalls: root.profileCalls, writerCalls: root.writerCalls
             }));
             Qt.quit();
@@ -524,6 +543,8 @@ ShellRoot {
         self.assertEqual(data["pending"],
                          {"noticeVisible": False, "height": data["availableHeight"], "enabled": []})
         self.assertGreater(data["absent"]["height"], data["availableHeight"])
+        self.assertEqual(data["noBattery"],
+                         {"switchWithBattery": True, "switchVisible": False, "sectionVisible": True})
         self.assertTrue(data["absent"]["sectionVisible"])
         self.assertTrue(data["absent"]["noticeVisible"])
         for mode in data["absent"]["modes"]:

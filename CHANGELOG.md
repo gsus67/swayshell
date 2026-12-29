@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había
+  forma de llegar a los perfiles de rendimiento. Con batería no cambia; sin ella lleva el icono de
+  rendimiento, abre los mismos perfiles (con un aviso si el servicio no está disponible) y no ofrece
+  mostrar el porcentaje.
 - **El recuadro de selección por arrastre ya no tapa los archivos.** El fondo opaco que el CSS de
   `scripts/gtk-appearance.py` pone a las vistas alcanzaba también al recuadro (en Thunar, con el tema
   retro, salía negro). Ahora tiene su propia regla: fondo de acento translúcido y borde de acento.
