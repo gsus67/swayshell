@@ -9,6 +9,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Al cerrar la ventana de Windows, la máquina virtual se detiene.** Cerrar la ventana, sea la de
+  escritorio remoto (FreeRDP) o la del visor, hace una parada normal del contenedor, con su margen de dos
+  minutos para que Windows se apague. No se detiene si falla la conexión o el arranque, si queda otra
+  ventana de Windows abierta, si hay otra operación en curso o si Windows todavía se instala: en ese caso
+  un aviso lo explica. Se considera instalado cuando su escritorio remoto ha respondido alguna vez.
+  Desconectarse o cerrar la sesión desde Windows, o cerrar la pestaña del navegador, no detiene la
+  máquina. Tampoco se detiene mientras quede una conexión al visor en el navegador o a otro
+  escritorio remoto.
+- **La clave de Windows se puede ver o copiar desde los ajustes de su ventana**, solo al pedirlo; la
+  acción de ajustes del menú abre ya en ellos. El visor deja de recargar tras varias contraseñas
+  rechazadas, y un cambio de memoria o núcleos que falla conserva los valores anteriores.
 - **Windows se instala desde una ventana, sin terminal.** La fila Windows abre una ventana con
   deslizadores de memoria, núcleos y disco (con el valor recomendado), un botón «Instalar» y el progreso
   por pasos; al terminar abre el visor. Solo se pide la contraseña de administrador (Polkit) si faltan

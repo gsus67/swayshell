@@ -88,6 +88,38 @@ class UnattendedTests(SetupCase):
         self.assertEqual(self.reconfigure(6, 3), 125)
         self.assertEqual(self.podman.changes, ["pull"])
 
+    def test_a_failed_change_keeps_the_previous_values_and_can_be_retried(self):
+        self.installed()
+        # Un fallo de «stop» no decide nada por sí solo: lo decide «rm».
+        for step in ("rm", "run"):
+            with self.subTest(step=step):
+                self.podman.fail = step
+                self.assertEqual(self.reconfigure(6, 3), 125)
+                self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()), CHOSEN)
+        # «run» falló: «Instalar» crea de nuevo el contenedor y ya se puede repetir el cambio.
+        self.podman.fail = ""
+        self.assertEqual(self.unattended(CHOSEN)[0], 0)
+        self.assertEqual(self.reconfigure(6, 3), 0)
+        self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()),
+                         {"ram": 6, "cpu": 3, "disk": 64})
+
+    def test_a_container_left_by_a_failed_run_is_removed(self):
+        self.installed()
+        podman = self.podman
+
+        def runner(argv, **kwargs):
+            done = podman(argv, **kwargs)
+            if argv == windows_vm.run_argv("es", {"ram": 6, "cpu": 3, "disk": 64}):
+                podman.objects["container"] = podman.labels
+                done.returncode = 125
+            return done
+
+        with patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(windows_vm.reconfigure(6, 3, language="es", runner=runner,
+                                                    report=self.steps.append), 125)
+        self.assertNotIn("container", podman.objects)
+        self.assertEqual(podman.changes, ["stop", "rm", "run", "rm"])
+
 
 class StatusTests(SetupCase):
     def test_new_then_installed_with_the_current_values(self):
@@ -123,6 +155,27 @@ class ProtocolTests(SetupCase):
         self.assertIs(lines[-1]["done"], True)
         self.assertNotIn(self.podman.password, json.dumps(lines))
 
+    def test_the_password_travels_only_in_the_pipe_and_on_request(self):
+        self.installed()
+        self.podman.argvs.clear()
+        code, lines = self.lines("password")
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], {"user": windows_vm.USERNAME, "password": self.podman.password})
+        self.assertIs(lines[-1]["done"], True)
+        self.assertNotIn(self.podman.password, json.dumps(lines[1:]))
+        self.assertNotIn(self.podman.password, repr(self.podman.argvs))
+        self.assertEqual(self.podman.changes, [])
+
+    def test_the_password_of_a_missing_or_foreign_secret_is_not_read(self):
+        for objects in ({}, {"secret": {}}):
+            with self.subTest(objects=objects):
+                self.podman.objects, self.podman.argvs = objects, []
+                code, lines = self.lines("password")
+                self.assertEqual(code, 1)
+                self.assertEqual(len(lines), 1)
+                self.assertTrue(lines[0]["message"])
+                self.assertFalse([argv for argv in self.podman.argvs if "--showsecret" in argv])
+
     def test_failures_end_with_a_message(self):
         self.podman.fail = "run"
         code, lines = self.lines("install", "8", "4", "64")
@@ -156,6 +209,15 @@ class WindowSourceTests(unittest.TestCase):
         self.assertIn("component StatusText: Text {", source)
         self.assertIn("textFormat: Text.PlainText", source)
         self.assertNotRegex(source, r"https?:|RichText|StyledText|MarkdownText")
+
+    def test_settings_open_directly_and_the_password_is_copied_through_stdin(self):
+        source = (ROOT / "shell/core/WindowsSetupWindow.qml").read_text(encoding="utf-8")
+        panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('openWindowsSetup(entry.id === "windows-vm-settings");', panel)
+        self.assertIn("setup.openOn(screen, settings);", panel)
+        self.assertIn('command: ["/usr/bin/wl-copy", "--sensitive"]', source)
+        self.assertIn('write(window.credentials?.password ?? "");', source)
+        self.assertNotRegex(source, r"console\.")
 
 
 if __name__ == "__main__":

@@ -1622,15 +1622,15 @@ FocusScope {
         } else if (entry.id === "step-files") {
             maintenance.openComputer();
         } else {
-            openWindowsSetup();
+            openWindowsSetup(false);
         }
     }
 
     // La ventana propia instala y ajusta sin terminal; sin ella queda el instalador de siempre.
-    function openWindowsSetup(): void {
+    function openWindowsSetup(settings: bool): void {
         const setup = services?.windowsSetup;
         if (setup) {
-            setup.openOn(screen);
+            setup.openOn(screen, settings);
             close();
         } else {
             maintenance.run("windows-vm", "");
@@ -1715,7 +1715,7 @@ FocusScope {
                 close();
             }
         } else if (entry.id === "windows-vm" || entry.id === "windows-vm-settings") {
-            openWindowsSetup();
+            openWindowsSetup(entry.id === "windows-vm-settings");
         } else if (entry.id === "exe-saves") {
             const controller = services?.exeSaves;
             if (controller) {

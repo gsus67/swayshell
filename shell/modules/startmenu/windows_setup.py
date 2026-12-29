@@ -1,9 +1,11 @@
 """Trabajo de la ventana «Instalar Windows»: un objeto JSON por línea en la salida.
 
-Uso: windows_setup.py IDIOMA status | install RAM CPU DISCO | open | apply RAM CPU
+Uso: windows_setup.py IDIOMA status | install RAM CPU DISCO | open | apply RAM CPU | password
 
 La ventana lo lanza en una unidad de usuario propia. No pregunta nada: la única
 clave que se pide es la de Polkit (pkexec), y solo para instalar paquetes.
+«password» entrega la contraseña de Windows solo por la tubería del protocolo,
+nunca en un mensaje, un argumento ni un registro.
 """
 
 import contextlib
@@ -48,6 +50,14 @@ def status(runner=subprocess.run):
     return {"state": "installed" if installed else "new", "resources": resources,
             "packages": not maintenance.component_available("windows-vm"),
             "notice": t("windows_setup.notice", image=windows_vm.IMAGE)}
+
+
+def password(runner=subprocess.run):
+    """La contraseña de nuestra máquina, o "" con el motivo en pantalla."""
+    if windows_vm.owned("secret", runner=runner) is not True:
+        print(t("startmenu.windows_vm_password_unavailable"))
+        return ""
+    return windows_vm._password(runner)[1]
 
 
 def install_packages(report, runner=subprocess.run):
@@ -99,7 +109,12 @@ def main(arguments, channel, runner=subprocess.run):
             if command == "status" and not values:
                 emit(channel, status(runner))
                 return 0
-            result = run(command, values, language, lambda step: emit(channel, {"step": step}), runner)
+            if command == "password" and not values:
+                if secret := password(runner):
+                    emit(channel, {"user": windows_vm.USERNAME, "password": secret})
+                result = 0 if secret else 1
+            else:
+                result = run(command, values, language, lambda step: emit(channel, {"step": step}), runner)
         except (OSError, ValueError, subprocess.SubprocessError):
             print(t("startmenu.maintenance_exec_failed"))
             result = 1

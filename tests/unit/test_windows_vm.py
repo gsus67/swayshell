@@ -40,6 +40,8 @@ def every_argv():
 
 # Prefijo con el que run y start sobreviven al cierre del terminal flotante.
 SCOPE = ["/usr/bin/systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+# El cliente de FreeRDP se lanza a través del programa que vigila su ventana.
+WATCH = ["/usr/bin/python3", "-IB", str(windows_vm.VIEWER_SCRIPT), "rdp"]
 
 
 class ArgvTests(unittest.TestCase):
@@ -551,7 +553,7 @@ class OpenTests(FlowCase):
         self.assertEqual(result, 0)
         self.assertEqual(self.podman.changes, ["start"])
         self.assertIn(windows_vm.start_argv(), self.podman.argvs)
-        self.assertEqual(self.client.argv, [*SCOPE, self.CLIENT, "/args-from:stdin"])
+        self.assertEqual(self.client.argv, [*SCOPE, *WATCH, self.CLIENT])
         self.assertTrue(self.client.kwargs["start_new_session"])
         self.assertEqual(self.client.options.splitlines(), [
             "/v:127.0.0.1:13389", "/u:swayshell", f"/p:{self.podman.password}", "/cert:tofu",
@@ -574,6 +576,14 @@ class OpenTests(FlowCase):
         self.client = FakeClient(code=131)
         self.assertEqual(self.open()[0], 0)
         self.assertEqual(self.podman.argvs[-1], windows_vm.window_argv(os.environ))
+
+    def test_closing_the_window_at_once_does_not_open_the_viewer(self):
+        for code in (0, 11, 145):
+            with self.subTest(code=code):
+                self.client = FakeClient(code=code)
+                self.podman.argvs.clear()
+                self.assertEqual(self.open()[0], 0)
+                self.assertNotIn(windows_vm.window_argv(os.environ), self.podman.argvs)
 
     def test_open_touches_nothing_without_an_own_container(self):
         for objects in ({}, {"container": {}}):

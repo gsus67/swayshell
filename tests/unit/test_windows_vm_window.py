@@ -157,6 +157,172 @@ class OwnWindowTests(FlowCase):
         self.assertEqual(self.podman.argvs[-1], windows_vm.viewer_argv(os.environ))
 
 
+class StopOnCloseTests(FlowCase):
+    def setUp(self):
+        super().setUp()
+        self.podman.objects = {"container": self.podman.labels, "volume": self.podman.labels}
+        self.running, self.notices = True, []
+        # Un /proc simulado: las conexiones reales del equipo no cuentan.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.proc = Path(directory.name)
+        patcher = patch.object(windows_vm, "PROC", self.proc)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def connect_to(self, port, *, inode="4242", table="tcp"):
+        """Una conexión local establecida hacia ese puerto en el /proc simulado."""
+        (self.proc / "net").mkdir(exist_ok=True)
+        (self.proc / "net" / table).write_text(
+            "  sl  local_address rem_address   st\n"
+            f"   0: 0100007F:C350 0100007F:{port:04X} 01 00000000:00000000 00:00000000 00000000"
+            f"  1000        0 {inode} 1\n", encoding="ascii")
+
+    def own_socket(self, pid, parent, inode):
+        (self.proc / str(pid) / "fd").mkdir(parents=True)
+        (self.proc / str(pid) / "stat").write_text(f"{pid} (un nombre) S {parent} 0\n", encoding="ascii")
+        (self.proc / str(pid) / "fd/3").symlink_to(f"socket:[{inode}]")
+
+    def test_another_session_keeps_the_machine_running(self):
+        for port, table in ((18006, "tcp"), (13389, "tcp6")):
+            with self.subTest(port=port):
+                self.connect_to(port, table=table)
+                self.assertEqual(self.close(rdp=True), 0)
+                self.assertEqual(self.podman.changes, [])
+                (self.proc / "net" / table).unlink()
+        # Una conexión a otro puerto no es una sesión de Windows.
+        self.connect_to(22)
+        self.assertEqual(self.close(rdp=True), 0)
+        self.assertEqual(self.podman.changes, ["stop"])
+
+    def test_the_sockets_of_the_closing_window_do_not_count(self):
+        self.own_socket(os.getpid(), 1, "4242")
+        self.own_socket(99999999, os.getpid(), "4343")
+        for inode in ("4242", "4343"):
+            self.connect_to(18006, inode=inode)
+            self.assertEqual(self.close(rdp=True), 0)
+        self.assertEqual(self.podman.changes, ["stop", "stop"])
+
+    def runner(self, argv, **kwargs):
+        if argv == windows_vm.running_argv():
+            return subprocess.CompletedProcess(argv, 0, stdout=f"{str(self.running).lower()}\n")
+        if argv[0] == windows_vm.NOTIFY:
+            self.notices.append(argv[-1])
+            return subprocess.CompletedProcess(argv, 0)
+        return self.podman(argv, **kwargs)
+
+    def close(self, *, rdp):
+        with patch.object(windows_vm, "rdp_ready", return_value=rdp), \
+                patch("sys.stdout", new_callable=io.StringIO), windows_vm.using_language("es"):
+            return windows_vm.stop_on_close(runner=self.runner)
+
+    def test_an_installed_windows_is_stopped_the_normal_way(self):
+        self.assertEqual(self.close(rdp=True), 0)
+        self.assertEqual(self.podman.argvs[-1], windows_vm.stop_argv())
+        self.assertEqual((self.podman.changes, self.notices), (["stop"], []))
+        self.assertIs(windows_vm.read_state()["ready"], True)
+        # Ya consta que está instalado: se detiene aunque esté arrancando.
+        self.assertEqual(self.close(rdp=False), 0)
+        self.assertEqual(self.podman.changes, ["stop", "stop"])
+
+    def test_an_installation_in_progress_keeps_running_and_says_so(self):
+        windows_vm.write_state(complete=True)
+        self.assertEqual(self.close(rdp=False), 0)
+        self.assertEqual(self.podman.changes, [])
+        self.assertEqual(len(self.notices), 1)
+        self.assertIn("instalándose", self.notices[0])
+
+    def test_nothing_happens_without_our_running_machine(self):
+        self.running = False
+        self.assertEqual(self.close(rdp=True), 0)
+        self.running, self.podman.objects["container"] = True, {}
+        self.assertEqual(self.close(rdp=True), 0)
+        self.podman.objects.pop("container")
+        self.assertEqual(self.close(rdp=True), 0)
+        self.assertEqual((self.podman.changes, self.notices), ([], []))
+
+    def test_a_machine_busy_with_another_operation_is_left_alone(self):
+        with patch.object(windows_vm, "CLOSE_WAIT_SECONDS", 0), \
+                patch("sys.stdout", new_callable=io.StringIO), windows_vm._exclusive() as free:
+            self.assertTrue(free)
+            self.assertEqual(self.close(rdp=True), 1)
+        self.assertEqual(self.podman.changes, [])
+
+    def test_another_open_window_keeps_the_machine_running(self):
+        with windows_vm.open_window():
+            self.assertEqual(self.close(rdp=True), 0)
+            self.assertEqual(self.podman.changes, [])
+        self.assertEqual(self.close(rdp=True), 0)
+        self.assertEqual(self.podman.changes, ["stop"])
+
+    def test_it_waits_for_the_launcher_to_release_the_machine(self):
+        launcher = windows_vm._exclusive()
+        self.assertTrue(launcher.__enter__())
+        with patch.object(windows_vm.time, "sleep",
+                          side_effect=lambda _: launcher.__exit__(None, None, None)) as sleep:
+            self.assertEqual(self.close(rdp=True), 0)
+        self.assertEqual((sleep.call_count, self.podman.changes), (1, ["stop"]))
+
+    def test_a_failed_stop_is_reported(self):
+        self.podman.fail = "stop"
+        self.assertEqual(self.close(rdp=True), 125)
+        self.assertEqual(len(self.notices), 1)
+
+    def test_an_unresponsive_podman_is_reported(self):
+        def runner(argv, **kwargs):
+            if argv[0] == windows_vm.NOTIFY:
+                return self.runner(argv, **kwargs)
+            raise subprocess.TimeoutExpired(argv, 30)
+
+        with patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(windows_vm.stop_on_close(runner=runner), 1)
+        self.assertEqual(len(self.notices), 1)
+
+    def test_only_a_new_disk_forgets_that_windows_was_installed(self):
+        windows_vm.mark_ready()
+        windows_vm.write_state(complete=True)
+        self.assertIs(windows_vm.read_state()["ready"], True)
+        self.podman.objects = {}
+        self.assertEqual(self.install()[0], 0)
+        self.assertNotIn("ready", windows_vm.read_state())
+
+
+class RdpWindowTests(FlowCase):
+    CLIENT = "/usr/bin/xfreerdp3"
+
+    def watch(self, code, *, client=CLIENT):
+        """windows_viewer.main(["rdp", …]); da su código, las órdenes y las paradas pedidas."""
+        seen = []
+
+        def run(argv, **_kwargs):
+            seen.append((argv, windows_vm._other_window()))
+            return subprocess.CompletedProcess(argv, code)
+
+        with patch.object(windows_viewer.subprocess, "run", side_effect=run), \
+                patch.object(windows_viewer, "configured_language", return_value="en"), \
+                patch.object(windows_vm, "stop_on_close") as stop:
+            result = windows_viewer.main(["rdp", client])
+        return result, seen, stop.call_count
+
+    def test_closing_the_remote_desktop_window_stops_the_machine(self):
+        for code in (0, 11, 145):
+            with self.subTest(code=code):
+                result, seen, stops = self.watch(code)
+                # Las opciones siguen llegando por la entrada estándar, que se hereda.
+                self.assertEqual(seen, [([self.CLIENT, "/args-from:stdin"], True)])
+                self.assertEqual((result, stops), (code, 1))
+                self.assertFalse(windows_vm._other_window())
+
+    def test_a_failure_or_a_session_ended_by_windows_stops_nothing(self):
+        # Desconexión o cierre de sesión desde Windows, sesión reemplazada, fallos y señales.
+        for code, expected in ((1, 1), (2, 2), (5, 5), (12, 12), (131, 131), (147, 147), (-9, 137)):
+            with self.subTest(code=code):
+                self.assertEqual(self.watch(code)[::2], (expected, 0))
+
+    def test_only_a_known_client_is_run(self):
+        self.assertEqual(self.watch(0, client="/usr/bin/true"), (2, [], 0))
+
+
 class FakeRequest:
     def __init__(self, *, host="127.0.0.1", port=18006, proxy=False, retry=False):
         self.host, self.port, self.proxy, self.retry = host, port, proxy, retry
@@ -220,8 +386,12 @@ class ViewerWindowTests(unittest.TestCase):
             with self.subTest(uri=uri):
                 self.assertIs(windows_viewer.allowed(uri), allowed)
 
-    def test_the_window_loads_the_viewer_in_a_private_session(self):
-        log = []
+    def run_window(self, *, user_closes=False, primary=True):
+        """main() con GTK simulado; da los objetos creados y las paradas pedidas."""
+        log, marked, case = [], [], self
+        self.marked = marked
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
 
         class Widget:
             def __init__(self, **options):
@@ -251,23 +421,67 @@ class ViewerWindowTests(unittest.TestCase):
                 return None
 
             def run(self, _arguments):
-                self.signals["activate"](self)
+                # Una segunda instancia solo avisa a la primera y termina.
+                if primary:
+                    self.signals["activate"](self)
+                    marked.append(windows_vm._other_window())
+                if user_closes:
+                    case.assertIs(log[-1].signals["close-request"](log[-1]), False)
                 return 0
 
         webkit = SimpleNamespace(WebView=View, NetworkSession=SimpleNamespace(new_ephemeral=lambda: "ephemeral"))
-        repository = SimpleNamespace(GLib=SimpleNamespace(), WebKit=webkit,
+        self.glib = SimpleNamespace()
+        repository = SimpleNamespace(GLib=self.glib, WebKit=webkit,
                                      Gtk=SimpleNamespace(Application=Application, ApplicationWindow=Window))
         gi = SimpleNamespace(require_version=lambda *_: None, repository=repository)
         with patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}), \
-                patch.object(windows_viewer, "configured_language", return_value="en"):
+                patch.dict(os.environ, {"XDG_STATE_HOME": directory.name}), \
+                patch.object(windows_viewer, "configured_language", return_value="en"), \
+                patch.object(windows_vm, "stop_on_close",
+                             side_effect=lambda: marked.append(windows_vm._other_window())) as stop:
             self.assertEqual(windows_viewer.main(), 0)
-        app, view, window = log
+        return log, stop.call_count
+
+    def test_only_the_user_closing_the_window_stops_the_machine(self):
+        self.assertEqual(self.run_window(user_closes=True)[1], 1)
+        # La ventana consta como abierta mientras dura y ya no al pedir la parada.
+        self.assertEqual(self.marked, [True, False])
+        # Una ventana que termina sin que la cierren, o una segunda instancia, no detiene nada.
+        self.assertEqual(self.run_window()[1], 0)
+        self.assertEqual(self.run_window(primary=False)[1], 0)
+
+    def test_the_window_loads_the_viewer_in_a_private_session(self):
+        (app, view, window), _ = self.run_window()
         self.assertEqual(app.options["application_id"], "org.swayshell.WindowsVm")
         self.assertEqual(view.options["network_session"], "ephemeral")
         self.assertEqual(view.uri, windows_vm.VIEWER_URL)
         self.assertEqual(sorted(view.signals), ["authenticate", "decide-policy", "load-failed"])
         self.assertIs(window.child, view)
         self.assertTrue(window.shown)
+
+    def test_rejected_passwords_stop_the_reloads(self):
+        (_app, view, _window), _ = self.run_window()
+        scheduled = []
+        self.glib.timeout_add_seconds = lambda *call: scheduled.append(call)
+
+        def fail():
+            view.signals["load-failed"](view, None, windows_vm.VIEWER_URL, None)
+
+        fail()
+        self.assertEqual(len(scheduled), 1)
+        with patch.object(windows_viewer, "authenticate",
+                          side_effect=lambda *_, refused: refused() or True):
+            for _ in range(windows_viewer.AUTH_FAILURES):
+                view.signals["authenticate"](view, FakeRequest())
+        fail()
+        self.assertEqual(len(scheduled), 1)
+
+    def test_a_refused_request_is_counted(self):
+        refused = []
+        for options in ({"retry": True}, {}):
+            windows_viewer.authenticate(FakeRequest(**options), lambda *pair: pair, self.runner,
+                                        refused=lambda: refused.append(True))
+        self.assertEqual(len(refused), 1)
 
 
 if __name__ == "__main__":

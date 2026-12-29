@@ -5,7 +5,13 @@ se llaman desde swayshell.service, donde NoNewPrivileges impide newuidmap y
 ProtectSystem=strict deja el almacén de Podman en solo lectura. run() sí lo
 ejecuta y solo se llama desde el terminal flotante. Todo se publica en 127.0.0.1
 y la contraseña vive en un secreto de Podman, nunca en un argv ni en el archivo
-de estado.
+de estado. La ventana de ajustes la pide solo si la persona quiere verla: llega
+por la tubería de windows_setup.py y, al copiarla, por la entrada estándar de
+wl-copy.
+
+Al cerrar el usuario la ventana de Windows la máquina se detiene, salvo que
+quede otra sesión abierta: otra ventana propia o una conexión ajena al visor
+web o al escritorio remoto (se mira en /proc/net, sin ejecutar nada).
 """
 
 import fcntl
@@ -20,7 +26,7 @@ import stat
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
@@ -49,6 +55,7 @@ RDP_CLIENTS = ("/usr/bin/sdl-freerdp3", "/usr/bin/xfreerdp3",
                "/usr/bin/sdl-freerdp", "/usr/bin/xfreerdp")
 KVM = Path("/dev/kvm")
 MEMINFO = Path("/proc/meminfo")
+PROC = Path("/proc")
 
 NAME = "swayshell-windows"
 VOLUME = "swayshell-windows-data"
@@ -104,6 +111,15 @@ STATE_LIMIT = 65536
 # TPKT + petición de conexión X.224 + negociación RDP (TLS o CredSSP).
 CONNECTION_REQUEST = bytes.fromhex("030000130ee000000000000100080003000000")
 TPKT_VERSION = b"\x03\x00"
+# 127.0.0.1 y «conexión establecida» tal como los escribe /proc/net/tcp.
+PROC_LOOPBACK = "0100007F"
+PROC_ESTABLISHED = "01"
+# Códigos con los que FreeRDP termina al cerrar el usuario su ventana: 0, 11
+# (desconectado por el usuario) y 145 (conexión cancelada). Los demás son fallos
+# o una sesión que terminó Windows, y no apagan la máquina.
+RDP_CLOSED_CODES = frozenset({0, 11, 145})
+# Quien cierra la ventana espera a que «Abrir» suelte la máquina.
+CLOSE_WAIT_SECONDS = RDP_SETTLE_SECONDS + 5
 
 
 def _scoped(argv):
@@ -217,9 +233,10 @@ def rdp_client():
 def rdp_argv(client):
     """Las opciones, contraseña incluida, llegan solo por la entrada estándar.
 
-    El «scope» mantiene la sesión abierta al cerrarse el terminal flotante.
+    El «scope» mantiene la sesión abierta al cerrarse el terminal flotante. El
+    cliente lo lanza windows_viewer.py, que espera a que se cierre su ventana.
     """
-    return _scoped([client, "/args-from:stdin"])
+    return _scoped(["/usr/bin/python3", "-IB", str(VIEWER_SCRIPT), "rdp", client])
 
 
 def rdp_input(password):
@@ -468,22 +485,32 @@ def read_state(path=None):
     return data if isinstance(data, dict) else {}
 
 
-def write_state(path=None, *, complete=False, replaced=False, resources=None):
+def write_state(path=None, *, complete=False, replaced=False, resources=None, new_disk=False):
     """complete: la instalación terminó y la contraseña ya se mostró.
 
     La imagen de una versión anterior se conserva en «previous» hasta que la
     reparación ejecuta la nueva sin errores (replaced). Los recursos elegidos se
-    conservan aunque no se vuelvan a pasar.
+    conservan aunque no se vuelvan a pasar. «ready» (Windows instalado) se
+    conserva mientras el disco sea el mismo.
     """
     # atomic_json crea el temporal con modo 0600 y reemplaza de forma atómica.
     data = {"version": 1, "image": IMAGE}
     if complete:
         data["complete"] = True
+    if not new_disk and (read_state(path) or {}).get("ready") is True:
+        data["ready"] = True
     if not replaced and (previous := _previous_image(path)):
         data["previous"] = previous
     if resources := resources or saved_resources(read_state(path)):
         data["resources"] = resources
     atomic_json(path or state_path(), data)
+
+
+def mark_ready():
+    """Anota que Windows ya está instalado: su RDP ha respondido."""
+    state = read_state() or {}
+    if state.get("ready") is not True:
+        atomic_json(state_path(), {**state, "ready": True})
 
 
 def owned(kind="container", *, runner=None):
@@ -589,20 +616,54 @@ def _open_viewer(runner):
         pass
 
 
-@contextmanager
-def _exclusive():
-    """Una sola ventana crea o abre la máquina a la vez; da False si hay otra."""
-    path = state_path().with_suffix(".lock")
+def _lock_file(suffix):
+    path = state_path().with_suffix(suffix)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+
+
+def _try_lock(descriptor):
     try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+@contextmanager
+def _exclusive(wait=0):
+    """Una sola ventana crea o abre la máquina a la vez; da False si hay otra.
+
+    wait: segundos que se espera a que la otra termine antes de rendirse.
+    """
+    descriptor = _lock_file(".lock")
+    try:
+        deadline = time.monotonic() + wait
+        while not (free := _try_lock(descriptor)) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        if not free:
             print(t("startmenu.windows_vm_busy"))
-            yield False
-        else:
-            yield True
+        yield free
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def open_window():
+    """Marca que hay una ventana de Windows abierta mientras dure el bloque."""
+    descriptor = _lock_file(".windows")
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _other_window():
+    """¿Queda alguna ventana de Windows abierta?"""
+    descriptor = _lock_file(".windows")
+    try:
+        return not _try_lock(descriptor)
     finally:
         os.close(descriptor)
 
@@ -682,7 +743,7 @@ def _install(ensure, language, runner, setup):
             print(t("startmenu.maintenance_unavailable"))
             return 1
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
-        write_state(resources=chosen)
+        write_state(resources=chosen, new_disk=found["volume"] == ABSENT)
         if found["secret"] == ABSENT:
             report("password")
             if code := _step(runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True):
@@ -746,7 +807,8 @@ def _reconfigure(values, language, runner, report):
             return code
     complete = bool(state.get("complete"))
     # Antes de borrar el contenedor: si algo falla después, «Instalar» lo recrea con los mismos datos.
-    write_state(complete=complete, resources=chosen)
+    # Los valores nuevos no se anotan hasta que funcionan.
+    write_state(complete=complete)
     report("stop")
     # El resultado lo decide «rm», que no borra un contenedor en marcha.
     runner(stop_argv(), check=False)
@@ -754,8 +816,11 @@ def _reconfigure(values, language, runner, report):
         return code
     report("create")
     if code := _step(runner, run_argv(language, chosen)):
+        # «run» puede dejarlo creado con los valores nuevos: sin él, «Instalar» usa los anteriores.
+        if owned(runner=runner) is True:
+            runner(rm_argv(), check=False)
         return code
-    write_state(complete=True, replaced=True)
+    write_state(complete=True, replaced=True, resources=chosen)
     if previous:
         runner(image_rm_argv(previous), check=False)
     write_launcher()
@@ -787,7 +852,8 @@ def _connect(client, password, popen):
     except BrokenPipeError:
         pass  # El código de salida dice qué pasó.
     try:
-        return process.wait(timeout=RDP_SETTLE_SECONDS) == 0
+        # Cerrar la ventana nada más abrirse no es un fallo: no se abre el visor.
+        return process.wait(timeout=RDP_SETTLE_SECONDS) in RDP_CLOSED_CODES
     except subprocess.TimeoutExpired:
         return True
 
@@ -795,11 +861,15 @@ def _connect(client, password, popen):
 def _fall_back_to_viewer(runner):
     message = t("startmenu.windows_vm_fallback", url=VIEWER_URL)
     print(message)
+    _notify(message, runner)
+    _open_viewer(runner)
+
+
+def _notify(message, runner):
     try:
         runner([NOTIFY, "--", t("startmenu.windows_vm"), message], check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    _open_viewer(runner)
 
 
 def open_vm(*, runner=None, popen=None):
@@ -824,6 +894,7 @@ def open_vm(*, runner=None, popen=None):
         if code := _step(runner, start_argv()):
             return code
         if _wait_for_rdp():
+            mark_ready()
             code, password = _password(runner)
             if code:
                 return code
@@ -856,6 +927,84 @@ def _stop(runner):
         return code
     print(t("startmenu.windows_vm_stopped"))
     return 0
+
+
+def _own_sockets():
+    """Inodos de los sockets de este proceso y de sus hijos (los de la ventana del visor)."""
+    children = {}
+    for entry in PROC.glob("[0-9]*"):
+        try:
+            # El nombre del programa va entre paréntesis y puede llevar espacios.
+            parent = int((entry / "stat").read_text(errors="replace").rpartition(")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        children.setdefault(parent, []).append(int(entry.name))
+    sockets, pending = set(), [os.getpid()]
+    while pending:
+        pid = pending.pop()
+        pending += children.pop(pid, [])
+        with suppress(OSError):
+            for descriptor in (PROC / str(pid) / "fd").iterdir():
+                with suppress(OSError):
+                    if (target := os.readlink(descriptor)).startswith("socket:["):
+                        sockets.add(target[len("socket:["):-1])
+    return sockets
+
+
+def _other_session():
+    """¿Hay una conexión ajena: el visor en un navegador u otro escritorio remoto?"""
+    peers = tuple(f"{PROC_LOOPBACK}:{port:04X}" for port in PORTS)
+    found = set()
+    for name in ("net/tcp", "net/tcp6"):
+        try:
+            lines = (PROC / name).read_text(errors="replace").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            # Posición, dirección local, remota, estado… y el inodo en la décima columna.
+            fields = line.split()
+            if len(fields) > 9 and fields[3] == PROC_ESTABLISHED and fields[2].endswith(peers):
+                found.add(fields[9])
+    return bool(found) and bool(found - _own_sockets())
+
+
+def stop_on_close(*, runner=None):
+    """El usuario cerró la ventana de Windows: parada normal de la máquina.
+
+    Con otra sesión aún abierta no se detiene. Mientras Windows se instala
+    tampoco: la imagen aún no puede pedirle que se apague y cortarlo dañaría la
+    instalación. Solo consta que está instalado si su RDP responde o respondió
+    antes.
+    """
+    runner = runner or subprocess.run
+    with _exclusive(CLOSE_WAIT_SECONDS) as free:
+        # Otra operación en curso está usando la máquina: no se le quita.
+        if not free:
+            return 1
+        if _other_window():
+            return 0
+        try:
+            found = owned(runner=runner)
+            if found is False or found == ABSENT:
+                return 0
+            running = None if found is None else runner(
+                running_argv(), capture_output=True, text=True, timeout=30, check=False)
+            if running is None or running.returncode:
+                _notify(t("startmenu.windows_vm_podman_failed"), runner)
+                return 1
+            if running.stdout.strip() != "true" or _other_session():
+                return 0
+            if (read_state() or {}).get("ready") is not True:
+                if not rdp_ready():
+                    _notify(t("startmenu.windows_vm_still_installing"), runner)
+                    return 0
+                mark_ready()
+            code = _stop(runner)
+        except (OSError, subprocess.SubprocessError):
+            code = 1
+        if code:
+            _notify(t("startmenu.windows_vm_failed"), runner)
+        return code
 
 
 def repair(*, ensure, language, runner=None):
