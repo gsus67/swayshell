@@ -175,5 +175,7 @@ assert.deepEqual(clean(model.iconNames('swayshell-system-information')), ['fastf
 const actions = vm.runInContext('Object.keys(maintenanceTitles)', terminals);
 for (const appId of ['swayshell-maintenance', ...actions.map(action => 'swayshell-maintenance-' + action)])
     assert.equal(packaged(appId), 'file:///icons/foot.svg', appId);
+// An external module opens its foot window with app_id ai-team: it has no icon of its own either.
+assert.equal(packaged('ai-team'), 'file:///icons/foot.svg');
 assert.deepEqual(clean(model.iconNames('swayshell-other')), ['swayshell-other', 'swayshell-other']);
 console.log('taskbar model: ok');
