@@ -156,18 +156,30 @@ assert.deepEqual(clean(model.workspaceGroups(spaced).map(group => [group.name, g
 [['2', false, [14]], ['10', false, [12]], ['web', false, [13]], ['__i3_scratch', true, [11]]]);
 assert.deepEqual(clean(model.workspaceGroups([])), []);
 
-// Hover notice: the application and the whole title of every window of the entry.
+// Hover notice: the application and the titles of the first windows of the entry, plus how many are left.
 const same = value => value;
 const draft = {title: 'Report draft'}, notes = {title: '<b>Notes</b>'};
-assert.equal(model.details({application: editor, window: draft, windows: [draft, notes]}, same),
-    'Editor\n\u2022 Report draft\n\u2022 <b>Notes</b>');
-assert.equal(model.details({application: editor, window: draft, windows: [draft]}, same), 'Editor\nReport draft');
-assert.equal(model.details({application: pinned, window: null, windows: []}, same), 'Viewer');
-assert.equal(model.details({window: {title: 'Tool', appId: 'Tool'}}, same), 'Tool');
-assert.equal(model.details({window: {title: '', appId: 'legacy'}}, same), 'legacy');
+const details = (item, clearer = same) => clean(model.details(item, clearer, 2));
+assert.deepEqual(details({application: editor, window: draft, windows: [draft, notes]}),
+    {lines: ['Editor', '\u2022 Report draft', '\u2022 <b>Notes</b>'], hidden: 0});
+assert.deepEqual(details({application: editor, window: draft, windows: [draft, notes, draft, notes, draft]}),
+    {lines: ['Editor', '\u2022 Report draft', '\u2022 <b>Notes</b>'], hidden: 3});
+assert.deepEqual(details({application: editor, window: draft, windows: [draft]}),
+    {lines: ['Editor', 'Report draft'], hidden: 0});
+assert.deepEqual(details({application: pinned, window: null, windows: []}), {lines: ['Viewer'], hidden: 0});
+assert.deepEqual(details({window: {title: 'Tool', appId: 'Tool'}}), {lines: ['Tool'], hidden: 0});
+assert.deepEqual(details({window: {title: '', appId: 'legacy'}}), {lines: ['legacy'], hidden: 0});
 // Every third-party line goes through the cleaner the surface gives.
-assert.equal(model.details({application: editor, window: draft}, value => '[' + value + ']'),
-    '[Editor]\n[Report draft]');
+assert.deepEqual(details({application: editor, window: draft}, value => '[' + value + ']').lines,
+    ['[Editor]', '[Report draft]']);
+
+// A menu is as tall as its entries, up to the maximum; without a known screen it has no cap.
+const column = height => ({contentHeight: height, implicitBackgroundHeight: 40, topInset: 0, bottomInset: 0,
+    topPadding: 2, bottomPadding: 2});
+assert.equal(model.menuHeight(column(10), 700), 40);
+assert.equal(model.menuHeight(column(300.5), 700), 305);
+assert.equal(model.menuHeight(column(2000), 700), 700);
+assert.equal(model.menuHeight(column(2000), -40), 2004);
 
 // A menu is as wide as its widest entry, between the style's own width and a maximum.
 const list = widths => ({count: widths.length, implicitBackgroundWidth: 200, leftInset: 0, rightInset: 0,

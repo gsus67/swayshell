@@ -9,13 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **El aviso y el menú de la barra de tareas se ven enteros.** En la barra, el aviso al pasar el ratón
-  sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene ventana
-  propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la barra y en
-  el dock muestra la aplicación y el título de cada ventana del icono (hasta 512 caracteres por título),
-  siempre como texto plano. El menú contextual ya no recorta las entradas: se ensancha hasta un máximo y
-  reparte en varias líneas lo que no quepa, y se abre hacia fuera de la barra en todos los temas, no solo
-  en Eleven.
+- **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
+  ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
+  ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
+  barra y en el dock muestra la aplicación y los títulos de hasta cinco ventanas del icono, cada uno en
+  dos líneas como mucho, y «y N más» con el resto, siempre como texto plano. Al pulsar el icono el aviso
+  se oculta. El menú contextual se ensancha hasta un máximo, reparte cada entrada en dos líneas como
+  mucho, no pasa del alto de la pantalla (se desplaza) y se vuelve a colocar si cambia de tamaño abierto;
+  se abre hacia fuera de la barra en todos los temas, no solo en Eleven.
 
 - **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
   `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware

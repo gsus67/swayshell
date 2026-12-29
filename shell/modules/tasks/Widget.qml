@@ -1,10 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-// Qualified: Controls has its own ContextMenu type, which would hide ours.
-import QtQuick.Controls.Basic as Controls
 import qs.core
 import qs.ui
-import "../../core/TaskbarModel.js" as TaskbarModel
 
 BarModule {
     id: widget
@@ -26,6 +23,10 @@ BarModule {
     implicitWidth: vertical ? slotWidth : slots * slotWidth
     implicitHeight: vertical ? slots * Theme.controlHeight : Theme.controlHeight
 
+    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt with the task list.
+    property string dismissed: ""
+    HoverHandler { onHoveredChanged: if (!hovered) widget.dismissed = "" }
+
     QtObject {
         id: menuState
         property var offset: null
@@ -35,6 +36,10 @@ BarModule {
         id: contextMenu
         objectName: "taskbarContextMenu"
         taskbar: widget.taskbar
+        maximumHeight: widget.Screen.height - Theme.barHeight - 2 * Theme.panelGap
+        // The list is laid out, or changes, after the menu was placed.
+        onHeightChanged: widget.placeMenu()
+        onWidthChanged: widget.placeMenu()
     }
 
     // Menus and tooltips open away from the bar, towards the middle of the screen, clear of every icon.
@@ -57,9 +62,21 @@ BarModule {
         contextMenu.entry = button.modelData;
         // The menu has no height until its list is laid out.
         contextMenu.contentItem.forceLayout();
+        contextMenu.contentItem.positionViewAtBeginning();
         const at = popupOffset(button, contextMenu.implicitWidth, contextMenu.implicitHeight, false);
         menuState.offset = at;
         contextMenu.popup(button, at.x, at.y);
+        placeMenu();
+    }
+
+    // Moves the open menu to where its current size fits.
+    function placeMenu(): void {
+        const button = contextMenu.parent;
+        if (!contextMenu.visible || !button) return;
+        const at = popupOffset(button, contextMenu.width, contextMenu.height, false);
+        menuState.offset = at;
+        contextMenu.x = at.x;
+        contextMenu.y = at.y;
     }
 
     Flickable {
@@ -105,15 +122,25 @@ BarModule {
                 highlighted: modelData.active ?? modelData.window?.active === true
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
-                onClicked: if (!widget.suppressClick) widget.taskbar?.activate(modelData)
+                readonly property string noticeKey: String(modelData.application?.id ?? modelData.window?.id ?? "")
+                onClicked: {
+                    widget.dismissed = noticeKey;
+                    if (!widget.suppressClick) widget.taskbar?.activate(modelData);
+                }
 
                 TapHandler {
                     acceptedButtons: Qt.MiddleButton
-                    onTapped: if (!widget.suppressClick) widget.taskbar?.secondaryActivate(button.modelData)
+                    onTapped: {
+                        widget.dismissed = button.noticeKey;
+                        if (!widget.suppressClick) widget.taskbar?.secondaryActivate(button.modelData);
+                    }
                 }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
-                    onTapped: widget.showMenu(button)
+                    onTapped: {
+                        widget.dismissed = button.noticeKey;
+                        widget.showMenu(button);
+                    }
                 }
                 Keys.onMenuPressed: widget.showMenu(button)
                 Keys.onPressed: event => {
@@ -144,18 +171,18 @@ BarModule {
                     visible: !!button.modelData.window
                     color: button.urgent ? Theme.warning : button.highlighted ? Theme.barAccent : Theme.muted
                 }
-                HoverHandler { id: titleHover }
-                PlainToolTip {
+                HoverHandler {
+                    id: titleHover
+                    onHoveredChanged: if (hovered && widget.dismissed !== button.noticeKey) widget.dismissed = ""
+                }
+                TaskToolTip {
                     objectName: "taskbarToolTip"
                     readonly property var at: widget.popupOffset(button, implicitWidth, implicitHeight, true)
-                    // A window of its own: the bar surface is too small to hold it.
-                    popupType: Controls.Popup.Window
                     x: at.x
                     y: at.y
-                    visible: titleHover.hovered && !contextMenu.visible
-                    description: [TaskbarModel.details(button.modelData, text => Theme.plainText(text, 512)), I18n.t(
-                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")]
-                        .filter(Boolean).join("\n")
+                    entry: button.modelData
+                    pointed: titleHover.hovered
+                    suppressed: contextMenu.visible || widget.dismissed === button.noticeKey
                 }
             }
         }

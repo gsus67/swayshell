@@ -197,30 +197,33 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data, {"single": "", "unknown": "", "group": "editor.desktop"})
 
     def test_task_surfaces_explain_the_group_clicks(self):
-        for name in ("Dock.qml", "Widget.qml"):
-            source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
-            self.assertIn('TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint"',
-                          source)
+        source = (ROOT / "shell/modules/tasks/TaskToolTip.qml").read_text(encoding="utf-8")
+        self.assertIn('TaskbarModel.opensWindow(entry) ? "taskbar.group_hint" : "taskbar.menu_hint"', source)
         for language in ("es", "en"):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertIn("taskbar.group_hint", messages)
 
-    def test_task_surfaces_show_every_title_in_a_window_of_their_own(self):
+    def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
             with self.subTest(name=name):
                 source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
-                self.assertIn("TaskbarModel.details(button.modelData", source)
-                self.assertIn("popupType: Controls.Popup.Window", source)
+                self.assertIn("TaskToolTip {", source)
+        notice = (ROOT / "shell/modules/tasks/TaskToolTip.qml").read_text(encoding="utf-8")
+        self.assertIn("popupType: Controls.Popup.Window", notice)
 
     @unittest.skipUnless(QS, "quickshell requerido")
-    def test_notice_and_menu_are_whole_and_clear_of_the_bar(self):
+    def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
         data = self.probe(NOTICE_PROBE)
-        expected = dict.fromkeys(("window", "shown", "text", "plain", "whole", "clear",
-                                  "menuShown", "menuWhole", "menuClear"), True)
+        expected = dict.fromkeys(("window", "shown", "text", "plain", "bounded", "clear",
+                                  "menuShown", "menuBounded", "menuClear"), True)
         for theme in ("retro-terminal", "cielo", "crystalshell", "eleven"):
             for edge in ("bottom", "top", "left", "right"):
                 with self.subTest(theme=theme, edge=edge):
                     self.assertEqual(data[f"{theme} {edge}"], expected)
+        # The menu grows while open: it is placed again.
+        self.assertEqual(data["grown"], {"taller": True, "clear": True})
+        # Pressing the icon hides the notice, also after the task list is rebuilt under the pointer.
+        self.assertEqual(data["pressed"], {"before": True, "after": False, "rebuilt": False, "left": True})
 
     def test_dock_is_wired_only_when_enabled(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
@@ -983,10 +986,16 @@ ShellRoot {
         id: mock
         readonly property var first: ({id: 1, title: root.longTitle})
         readonly property var second: ({id: 2, title: root.unbroken})
-        property var items: [{application: {id: "editor.desktop", name: "Editor"}, window: first,
-            windows: [first, second], pinned: false}]
+        function entry(count) {
+            const windows = [first, second];
+            for (let i = 3; i <= count; ++i) windows.push({id: i, title: i + " " + root.longTitle});
+            return {application: {id: "editor.desktop", name: "Editor"}, window: first,
+                windows: windows.slice(0, count), pinned: false};
+        }
+        property var items: [entry(30)]
         property var workspaces: [{number: 2, name: "Second"}]
         function icon(item) { return ""; }
+        function activate(item) {}
     }
     Window {
         visible: true; width: 600; height: 600
@@ -1011,26 +1020,72 @@ ShellRoot {
             if (data[i]?.objectName === "taskbarToolTip") return data[i];
         return null;
     }
-    function whole(text) {
-        return !!text && text.width > 0 && !text.truncated && text.paintedWidth <= text.width + 0.5
-            && text.height + 0.5 >= text.implicitHeight;
+    // Every line inside its width, on two lines at most when it is a third-party title.
+    function fits(text) {
+        const title = !!text && (text.text.includes("quarterly") || text.text.includes("xxxx"));
+        return !!text && text.width > 0 && text.paintedWidth <= text.width + 0.5
+            && text.height + 0.5 >= text.implicitHeight && (!title || text.lineCount <= 2);
+    }
+    function noticeLines() {
+        return Array.from(tip().contentItem.children).filter(child => child.textFormat !== undefined);
     }
     // Whether a popup at that offset stays clear of the bar the button sits in.
-    function clear(at, popup) {
+    function clear(at, width, height) {
         const item = button();
         const side = widget.barPosition === "left" || widget.barPosition === "right";
         const margin = Math.max(0, (Theme.barHeight - (side ? item.width : item.height)) / 2);
-        return widget.barPosition === "bottom" ? at.y + popup.implicitHeight <= -margin
+        return widget.barPosition === "bottom" ? at.y + height <= -margin
             : widget.barPosition === "top" ? at.y >= item.height + margin
-            : widget.barPosition === "left" ? at.x >= item.width + margin : at.x + popup.implicitWidth <= -margin;
+            : widget.barPosition === "left" ? at.x >= item.width + margin : at.x + width <= -margin;
     }
-    function menuWhole() {
+    function menuBounded() {
         const menu = widget.contextMenu;
-        // Open, pin, move, close all and one entry for each window.
-        if (menu.count < 6) return false;
+        // Open, pin, move, close all and one entry for each window: more than fit, so it scrolls.
+        if (menu.count !== 34) return false;
         for (let i = 0; i < menu.count; ++i)
-            if (!whole(menu.itemAt(i).contentItem)) return false;
-        return true;
+            if (!fits(menu.itemAt(i).contentItem)) return false;
+        return menu.height <= widget.Screen.height - Theme.barHeight
+            && menu.contentItem.contentHeight > menu.height && menu.contentItem.interactive;
+    }
+    property int extra: 0
+    // After every theme and edge: a menu that grows while open, and a pressed icon.
+    function finish() {
+        if (extra === 0) {
+            widget.barPosition = "bottom";
+            widget.vertical = false;
+            mock.items = [mock.entry(2)];
+        } else if (extra === 1) {
+            widget.showMenu(button());
+        } else if (extra === 2) {
+            result.grown = {small: widget.contextMenu.height};
+            widget.contextMenu.entry = mock.entry(12);
+        } else if (extra === 3) {
+            const menu = widget.contextMenu;
+            result.grown = {taller: menu.height > result.grown.small,
+                clear: clear(widget.lastMenuOffset, menu.width, menu.height)};
+            menu.close();
+        } else if (extra === 4) {
+            const popup = tip();
+            popup.delay = 0;
+            popup.pointed = true;
+            result.pressed = {before: popup.visible};
+            button().clicked();
+            result.pressed.after = popup.visible;
+            mock.items = [mock.entry(30)];
+        } else if (extra === 5) {
+            const popup = tip();
+            popup.delay = 0;
+            popup.pointed = true;
+            result.pressed.rebuilt = popup.visible;
+            popup.pointed = false;
+            widget.dismissed = "";
+            popup.pointed = true;
+            result.pressed.left = popup.visible;
+        } else {
+            console.log("TASKBAR " + JSON.stringify(result));
+            Qt.quit();
+        }
+        extra++;
     }
     Timer {
         interval: 60; running: true; repeat: true
@@ -1038,8 +1093,7 @@ ShellRoot {
             const index = Math.floor(root.phase / 3);
             const step = root.phase % 3;
             if (index >= root.themes.length * root.edges.length) {
-                console.log("TASKBAR " + JSON.stringify(root.result));
-                Qt.quit();
+                root.finish();
                 return;
             }
             root.phase++;
@@ -1054,18 +1108,22 @@ ShellRoot {
                 root.tip().visible = true;
             } else if (step === 1) {
                 const popup = root.tip();
-                const text = popup.contentItem.text;
+                const lines = root.noticeLines();
+                const text = lines.map(line => line.text).join("\\n");
                 root.result[key] = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
-                    text: ["Editor", root.longTitle, root.unbroken].every(line => text.includes(line)),
-                    plain: popup.contentItem.textFormat === Text.PlainText,
-                    whole: root.whole(popup.contentItem), clear: root.clear(popup.at, popup)};
+                    text: ["Editor", root.longTitle, root.unbroken,
+                        I18n.t("taskbar.more_windows", {count: 25})].every(line => text.includes(line))
+                        && !text.includes("6 <b>"),
+                    plain: lines.length > 0 && lines.every(line => line.textFormat === Text.PlainText),
+                    bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight,
+                    clear: root.clear(popup.at, popup.implicitWidth, popup.implicitHeight)};
                 popup.visible = false;
                 widget.showMenu(root.button());
             } else {
                 const menu = widget.contextMenu;
                 root.result[key].menuShown = menu.visible;
-                root.result[key].menuWhole = root.menuWhole();
-                root.result[key].menuClear = root.clear(widget.lastMenuOffset, menu);
+                root.result[key].menuBounded = root.menuBounded();
+                root.result[key].menuClear = root.clear(widget.lastMenuOffset, menu.width, menu.height);
                 menu.close();
             }
         }

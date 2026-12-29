@@ -1895,6 +1895,7 @@
   "polkit.agent_already_registered": "Could not register the polkit agent. If this session already has another agent, the existing one is preserved.",
   "taskbar.menu_hint": "Middle click: close · Right click: menu",
   "taskbar.group_hint": "Click: switch window · Middle click: new window · Right click: menu",
+  "taskbar.more_windows": "and {count} more",
   "tray.show_hidden": "Show hidden icons",
   "tray.empty": "No tray icons",
   "tray.back": "Back",
