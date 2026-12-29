@@ -1304,6 +1304,12 @@ ensure_directory() {
     fi
 }
 
+link_commands() {
+    ensure_directory "${cli%/*}"
+    if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
+    if ! exists "$keys"; then ln -sT -- "$root/scripts/sway-keys.sh" "$keys"; fi
+}
+
 edit_sway() {
     "$translator" -I "$root/scripts/sway-autostart.py" "$@" --keybindings "$config_dir/keybindings.conf"
 }
@@ -1729,6 +1735,9 @@ running=false
 if systemctl --user is-active --quiet "$unit"; then
     running=true
 else
+    # An earlier install: link the commands first, or apply warns that swayshell-keys cannot answer.
+    # A new one links them later, so that a failed migration leaves none behind.
+    if exists "$app"; then link_commands; fi
     # Migrate before creating the destination. On restart, ExecStartPre prepares it.
     "$root/bin/swayshellctl" apply --if-missing
 fi
@@ -1750,8 +1759,7 @@ if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; t
     message install.default_app_failed "name=Proton" >&2
 fi
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
-if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
-if ! exists "$keys"; then ln -sT -- "$root/scripts/sway-keys.sh" "$keys"; fi
+link_commands
 
 edit_sway "$sway_config" "${sway_options[@]}" || fail install.sway_partial "path=$sway_config"
 

@@ -4833,6 +4833,18 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(keys.read_text(), "user helper\n")
 
+    def test_reinstall_with_missing_command_links_does_not_warn(self):
+        keys = self.home / ".local/bin/swayshell-keys"
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.cli_link.unlink()
+        keys.unlink()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("cli.keys_link_unusable", result.stderr, path=keys), result.stderr)
+        self.assertTrue(self.cli_link.is_symlink())
+        self.assertEqual(keys.resolve(), ROOT / "scripts/sway-keys.sh")
+
     def test_missing_dependencies_abort_before_writing(self):
         (self.tools / "sway").unlink()
         (self.tools / "quickshell").unlink()
