@@ -253,7 +253,7 @@ ShellRoot {
         property color accent
         property color edge
         property string detail: ""
-        implicitHeight: root.sz(detail ? 40 : 28)
+        implicitHeight: Math.max(root.sz(detail ? 40 : 28), labels.implicitHeight + 6)
         checkable: true
         contentItem: Item {
             Rectangle {
@@ -280,6 +280,7 @@ ShellRoot {
                 }
             }
             Column {
+                id: labels
                 anchors.left: track.right
                 anchors.leftMargin: 10
                 anchors.right: parent.right
@@ -290,7 +291,7 @@ ShellRoot {
                     textFormat: Text.PlainText
                     color: toggle.ink
                     font.pixelSize: root.sz(13)
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                 }
                 Text {
                     width: parent.width
@@ -300,7 +301,7 @@ ShellRoot {
                     color: toggle.ink
                     opacity: 0.65
                     font.pixelSize: root.sz(11)
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                 }
             }
         }

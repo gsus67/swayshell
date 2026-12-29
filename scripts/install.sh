@@ -291,10 +291,9 @@ available() {
         bluez-utils) has_command bluetoothctl ;;
         sway-systemd|xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
-        NetworkManager-wifi|wireless-regdb|*-firmware) has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
-        # NetworkManager-wifi works with either supplicant.
-        wpa_supplicant) has_command rpm &&
-            { rpm -q -- wpa_supplicant >/dev/null 2>&1 || rpm -q -- iwd >/dev/null 2>&1; } ;;
+        # wpa_supplicant is offered even with iwd installed: NetworkManager uses iwd only if configured to.
+        NetworkManager-wifi|wpa_supplicant|wireless-regdb|*-firmware)
+            has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
         python3-gobject-base|glib2)
             local package=$1
             if [[ $package == python3-gobject-base ]]; then package=python-gobject; fi

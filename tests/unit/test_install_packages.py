@@ -1822,15 +1822,23 @@ class InstallerPackagesTests(unittest.TestCase):
         self.gobject_system("fedora")
         # nmcli is present, so only the Wi-Fi support itself is missing: the case of a base system.
         self.rpm_without(*self.WIFI_PACKAGES, "iwd")
-        result, targets = self.wifi_targets()
-        self.assertEqual(targets, list(self.WIFI_PACKAGES))
-        self.assertIn(f"  - {' + '.join(self.WIFI_PACKAGES)}. Necesario para que funcione el adaptador Wi-Fi.",
-                      result.stderr)
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for language, reason in (("es", "Si el Wi-Fi no funciona, instálalo y reinicia el equipo."),
+                                 ("en", "If Wi-Fi does not work, install it and restart the computer.")):
+            with self.subTest(language=language):
+                config.write_text(f'{{"lang": "{language}"}}', encoding="utf-8")
+                result, targets = self.wifi_targets()
+                self.assertEqual(targets, list(self.WIFI_PACKAGES))
+                line = next(line for line in result.stderr.splitlines()
+                            if line.startswith(f"  - {' + '.join(self.WIFI_PACKAGES)}. "))
+                self.assertIn(reason, line)
 
     def test_fedora_offers_only_the_missing_wifi_packages(self):
         self.gobject_system("fedora")
         for absent, offered in (((), []), (("iwlwifi-mvm-firmware",), ["iwlwifi-mvm-firmware"]),
-                                (("wpa_supplicant",), []), (("iwd",), []),
+                                # iwd installed or not, NetworkManager needs wpa_supplicant unless configured.
+                                (("wpa_supplicant",), ["wpa_supplicant"]), (("iwd",), []),
                                 (("wpa_supplicant", "iwd"), ["wpa_supplicant"])):
             with self.subTest(absent=absent):
                 self.rpm_without(*absent)
