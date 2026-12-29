@@ -278,8 +278,8 @@ class PermissiveInterfaceTests(unittest.TestCase):
 
     def test_the_services_of_the_window_never_ask_for_authorization_at_once(self):
         # The window knows what its other services do: the summary waits while the contexts (and ports and
-        # fixes of the alerts) or the firewall change something, even after a click outside closed the
-        # window and `open selinux` shows it again; and those pages wait while the read holds its prompt.
+        # fixes of the alerts) or the firewall change something, even after the x button or Esc closed
+        # the window and `open selinux` shows it again; and those pages wait while the read holds its prompt.
         view = self.read("shell/core/SelinuxSummaryView.qml")
         self.assertIn("property bool windowWorking: false", view)
         for function in ("function armPermissive()", "function confirmRead()", "function armEnforcing()",

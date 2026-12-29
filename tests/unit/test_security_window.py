@@ -28,7 +28,7 @@ NEW_KEYS = (
     "selinux.state_enforcing", "selinux.state_permissive", "selinux.disabled_note",
     "selinux.policy", "selinux.config_mode", "selinux.cannot_disable", "security.nav_label",
     "security.nav_selinux", "security.nav_selinux_summary", "security.nav_firewall",
-    "security.nav_firewall_group", "ui.control_unavailable", "startmenu.selinux",
+    "security.nav_firewall_group", "ui.control_unavailable", "startmenu.firewall",
 )
 # The texts of the booleans page (SelinuxBooleansView.qml and the summary button that opens it).
 BOOLEAN_KEYS = (
@@ -394,7 +394,7 @@ ShellRoot {
         fakeFirewall.busy = false;
         fakeFirewall.terminalRunning = false;
 
-        // The lock only holds while the window is open: a click outside may close it while the
+        // The lock only holds while the window is open: it may be closed while the
         // firewall works, and `open selinux` then shows SELinux (with the keyboard and lastPage).
         win.openOn(null, "firewall");
         fakeFirewall.busy = true;
@@ -1124,7 +1124,7 @@ ShellRoot {
         waitingRow.Accessible.pressAction();
         check("wide_press_action", win.page === "selinux" && waitingRow.Accessible.selected);
         win.page = "firewall";
-        // Closed by a click outside while the firewall works: nothing is locked any more.
+        // Closed while the firewall works: nothing is locked any more.
         win.firewall.busy = true;
         win.open = false;
         check("wide_closed_free", !win.pageLocked && waitingRow.Accessible.description === "");
@@ -8719,6 +8719,145 @@ ShellRoot {
         self.assertEqual(found, set(self.KEYS))
 
 
+class SecurityWindowMoveTests(QuickshellCase):
+    """The window moves by its title bar, stays on screen and only its button or Esc close it."""
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el arrastre de la ventana")
+    def test_drag_by_the_title_and_no_close_on_outside_click(self):
+        self.run_qml("""
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    SelinuxService { id: sel; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxContextsService { id: ctx; interpreter: "/nonexistent/swayshell-python3" }
+    FirewallService { id: fw }
+    SecurityWindow { id: win; selinux: sel; contexts: ctx; firewall: fw }
+
+    Window {
+        id: host
+        visible: true
+        width: 1280
+        height: 800
+        SecurityWindowBody { id: body; controller: win; anchors.fill: parent }
+    }
+
+    TestEvent { id: events }
+
+    function find(item, name) {
+        if (!item) return null;
+        if (item.objectName === name) return item;
+        for (const child of item.children || []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    // In the coordinates of the body, which does not move while the frame does.
+    function center(name) {
+        const item = find(body, name);
+        return item.mapToItem(body, item.width / 2, item.height / 2);
+    }
+    function click(point) {
+        events.mouseClick(body, point.x, point.y, Qt.LeftButton, Qt.NoModifier, 0);
+    }
+    function drag(from, dx, dy) {
+        events.mousePress(body, from.x, from.y, Qt.LeftButton, Qt.NoModifier, 0);
+        for (let i = 1; i <= 5; ++i)
+            events.mouseMove(body, from.x + dx * i / 5, from.y + dy * i / 5, 0, Qt.LeftButton,
+                             Qt.NoModifier);
+        events.mouseRelease(body, from.x + dx, from.y + dy, Qt.LeftButton, Qt.NoModifier, 0);
+    }
+    function at(x, y) {
+        return Math.abs(body.frameItem.x - x) < 1 && Math.abs(body.frameItem.y - y) < 1;
+    }
+    function inside() {
+        const frame = body.frameItem;
+        return frame.x >= 0 && frame.y >= 0 && frame.x + frame.width <= body.width + 0.5
+            && frame.y + frame.height <= body.height + 0.5;
+    }
+
+    property var failed: []
+    function check(name, ok) { if (!ok) failed.push(name); }
+    property real startX: 0
+    property real startY: 0
+
+    property var steps: [
+        () => { win.openOn(null, "selinux"); host.requestActivate(); },
+        () => {
+            startX = body.frameItem.x;
+            startY = body.frameItem.y;
+            check("starts_centred", at(Math.round((body.width - body.frameItem.width) / 2),
+                Math.round((body.height - body.frameItem.height) / 2)));
+            click(Qt.point(5, 5));
+            check("outside_click_keeps_it_open", win.open);
+            const bar = find(body, "securityTitleBar");
+            check("title_bar", bar !== null && find(bar, "securityTitle") !== null);
+            if (!bar)
+                return;
+            drag(center("securityTitle"), 50, 30);
+            check("moved_by_title", at(startX + 50, startY + 30));
+            drag(center("securitySidebar"), -40, -20);
+            check("not_moved_by_the_content", at(startX + 50, startY + 30));
+            drag(center("securityTitle"), -3000, -3000);
+            check("stops_top_left", at(0, 0));
+            drag(center("securityTitle"), 3000, 3000);
+            const right = body.width - body.frameItem.width;
+            check("stops_right", Math.abs(body.frameItem.x - right) < 1 && inside());
+            drag(center("securityTitle"), -10, 0);
+            check("no_dead_zone", Math.abs(body.frameItem.x - (right - 10)) < 1);
+            check("drag_keeps_it_open", win.open);
+            host.width = 700;
+            host.height = 480;
+        },
+        () => {
+            check("smaller_screen_keeps_it_inside", inside());
+            host.width = 1280;
+            host.height = 800;
+        },
+        () => {
+            if (!find(body, "securityClose")) {
+                check("close_button", false);
+                return;
+            }
+            click(center("securityClose"));
+            check("close_button", !win.open);
+            win.openOn(null, "selinux");
+            body.focusCurrentPage();
+            events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+            check("escape", !win.open);
+        }
+    ]
+    Timer {
+        property int step: 0
+        interval: 250
+        running: true
+        repeat: true
+        onTriggered: {
+            if (step < root.steps.length) {
+                root.steps[step++]();
+                return;
+            }
+            running = false;
+            // console.warn: this test's final console.log does not show up in quickshell's output.
+            console.warn("MOVE " + (root.failed.length ? root.failed.join(",") : "ok"));
+            Qt.quit();
+        }
+    }
+}
+""", "MOVE ok")
+
+    def test_the_surface_takes_input_only_over_the_frame(self):
+        # The offscreen platform has no layer surface: the input mask that leaves the rest of the
+        # desktop usable is checked in the source.
+        window = (CORE / "SecurityWindow.qml").read_text(encoding="utf-8")
+        self.assertIn("mask: Region { item: windowBody.frameItem }", window)
+
+
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
         return (ROOT / relative).read_text(encoding="utf-8")
@@ -8936,11 +9075,21 @@ class SecurityWindowSourceTests(unittest.TestCase):
                              + r"(?![\w.])", name)
             self.assertNotRegex(source, r"opacity:\s*view\.reading", name)
 
-    def test_start_menu_opens_the_selinux_page(self):
+    def test_start_menu_has_one_entry_for_the_security_window(self):
         panel = self.read("shell/modules/startmenu/Panel.qml")
-        self.assertRegex(panel, r'item\("selinux", "startmenu\.selinux", "shield",')
-        self.assertIn('entry.id === "firewall" || entry.id === "selinux"', panel)
-        self.assertIn("controller.openOn(targetScreen, entry.id)", panel)
+        self.assertEqual(panel.count('item("firewall", "startmenu.firewall", "firewall",'), 1)
+        self.assertNotIn('item("selinux"', panel)
+        row = panel[panel.index('item("firewall"'):panel.index('item("disks"')]
+        for word in ("SELinux", "Firewall", "Cortafuegos"):
+            with self.subTest(word=word):
+                self.assertIn(word, row)
+        # Back to the section visited last, so neither section needs a row of its own.
+        self.assertIn('controller.openModule(targetScreen, "security")', panel)
+        for language, label in (("es", "SELinux y cortafuegos"), ("en", "SELinux and firewall")):
+            with self.subTest(language=language):
+                messages = json.loads(self.read(f"i18n/{language}.json"))
+                self.assertEqual(messages["startmenu.firewall"], label)
+                self.assertNotIn("startmenu.selinux", messages)
         self.assertIn("openOn(targetScreen)", self.read("shell/core/PackageWindow.qml"))
 
     def test_window_surface_and_content_split(self):
@@ -9102,7 +9251,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertNotRegex(terminal_function, r"pkexec|sudo|setenforce|execDetached")
         self.assertIn("if (terminalNeverStarted)", service)
         self.assertEqual(window.count("contexts.terminalRunning"), 2)
-        self.assertIn("contexts.terminalRunning", body)
+        self.assertNotRegex(body, r"MouseArea \{[^}]*controller\.close\(\)")
         # Only the confirmation of a previewed retry starts it, and the click of the button only arms it.
         self.assertEqual(view.count("contexts.retryInTerminal("), 1)
         confirm_body = view[view.index("function confirmPending()"):view.index("function typeLabel(")]
