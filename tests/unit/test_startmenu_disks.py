@@ -496,6 +496,8 @@ class DisableTests(DisksLayout):
                          "# comentario suelto\n")
         self.assertEqual(self.backup.read_text(), self.TEXT)
         self.assertEqual(runner.mounts, [])
+        # systemd debe olvidar la unidad .mount generada para la línea retirada.
+        self.assertEqual(runner.calls[-1], ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "daemon-reload"])
 
     def test_disable_refuses_unmarked_or_unknown_entries(self):
         text = "UUID=1234-ABCD /mnt/DOS ext4 defaults 0 0\n"

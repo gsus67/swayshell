@@ -629,6 +629,7 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "commands": [backup_step(fstab, backup), stage_step(staged, updated),
                      (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
+        "reload": [SUDO, "--", SYSTEMCTL, "daemon-reload"],
         "mount": None,
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
