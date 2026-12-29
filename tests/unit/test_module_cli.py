@@ -1512,6 +1512,34 @@ class ModuleCliTests(unittest.TestCase):
         self.assertFalse(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
         self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
 
+    def test_updating_an_official_module_that_was_never_authorized_does_not_authorize_it(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        revision = ["a" * 40]
+        with self.fake_clone(repo, revision):
+            self.assertEqual(self.run_cli("module", "install", self.OFFICIAL, "--yes")[0], 0)
+            self.assertIsNone(self.trust_record("demo"))
+            (repo / "Widget.qml").write_text("import qs.core\nBarModule { text: 'v2' }\n", encoding="utf-8")
+            revision[0] = "b" * 40
+            self.assertEqual(self.run_cli("module", "update", "demo", "--yes", isatty=False)[0], 0)
+        self.assertIsNone(self.trust_record("demo"))
+        self.assertFalse(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+        self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_an_official_reinstall_that_cannot_be_authorized_disables_the_active_module(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        with self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.one_click(self.OFFICIAL)[0], 0)
+            self.assertIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+
+            def fail(*_):
+                raise ConfigError("not authorized")
+
+            with patch.dict(GLOBALS, authorize_module=fail), self.assertRaisesRegex(ConfigError, "not authorized"):
+                self.run_cli("module", "install", "--yes", "--enable", "--", self.OFFICIAL, isatty=False)
+        self.assertIsNone(self.trust_record("demo"))
+        self.assertFalse(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+        self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+
     def test_updating_a_module_of_another_origin_still_revokes_its_authorization(self):
         repo = make_module(self.root / "repo", self.base_manifest())
         revision = ["a" * 40]

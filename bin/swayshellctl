@@ -35,8 +35,8 @@ from swayshell.config import (
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
     GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
-    install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_source, revoke_trust,
-    scan_modules, setting_value, validate_module_source,
+    install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_source, read_trust,
+    revoke_trust, scan_modules, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve, unlisted_order
 from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
@@ -1211,12 +1211,20 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         # Only what was just cloned from the official address is authorized without the question in a terminal.
         official = origin is not None and origin["url"] == OFFICIAL_MODULES_URL
         reviewed = module_fingerprint(source_root) if official and enable else None
+        failure = None
         with state_lock(state_dir):
             installed_path = install_module_tree(source_root, modules_dir, module_id,
                                                  overwrite=overwrite, origin=origin, expected_sha256=sha256)
             revoke_trust(state_dir / "module-trust", module_id)
             if reviewed is not None:
-                authorize_module(installed_path, state_dir / "module-trust", reviewed)
+                try:
+                    authorize_module(installed_path, state_dir / "module-trust", reviewed)
+                except (ConfigError, OSError) as error:
+                    failure = error
+    if failure is not None:
+        # The authorization is already revoked: config and runtime must not keep offering the module.
+        execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
+        raise failure
     print(t("cli.module_installed", id=module_id, path=installed_path))
     if overwrite:
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
@@ -1267,11 +1275,12 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
             target = module_target(modules_dir, module_id)
             if read_module_source(target) != previous:
                 raise ConfigError(t("cli.module_update_conflict", id=module_id))
+            was_trusted = read_trust(state_dir / "module-trust", module_id) == previous_fingerprint
             install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
             if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
                 revoke_trust(state_dir / "module-trust", module_id)
-                if official:
-                    # An official module is authorized again and stays enabled or disabled, as it was.
+                if official and was_trusted:
+                    # An authorized official module is authorized again and stays enabled or disabled, as it was.
                     try:
                         authorize_module(modules_dir / module_id, state_dir / "module-trust", reviewed)
                     except (ConfigError, OSError) as error:
