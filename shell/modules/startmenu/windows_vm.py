@@ -418,7 +418,7 @@ def ask_resources(limits):
     chosen = {}
     for name, (have, minimum, maximum, default) in limits.items():
         question = t(RESOURCE_QUESTIONS[name], have="?" if have is None else have,
-                     min=minimum, max=maximum, default=default) + " "
+                     min=minimum, max=maximum, recommended=default) + " "
         while name not in chosen:
             discard_typed_input()
             try:
