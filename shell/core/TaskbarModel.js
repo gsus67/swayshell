@@ -112,7 +112,13 @@ function command(id, action) {
         ? "[con_id=" + id + "] " + action : "";
 }
 
+// swayshell's own foot windows carry a private app_id (ThemedTerminal.js, the installer scripts and the
+// Windows VM shortcut) with no desktop entry: name the tool's icon, or else the terminal's. The same goes
+// for ai-team, the foot window that opens that external module.
 function iconNames(appId) {
-    return typeof appId === "string" && /^[A-Za-z0-9_.+-]+$/.test(appId)
-        ? [appId, appId.toLowerCase()] : [];
+    if (typeof appId !== "string" || !/^[A-Za-z0-9_.+-]+$/.test(appId)) return [];
+    if (appId === "swayshell-task-manager") return ["btop"];
+    if (appId === "swayshell-system-information") return ["fastfetch", "foot"];
+    if (appId === "ai-team" || /^swayshell-maintenance(-[a-z-]+)?$/.test(appId)) return ["foot"];
+    return [appId, appId.toLowerCase()];
 }
