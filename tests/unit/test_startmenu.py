@@ -3032,8 +3032,8 @@ ShellRoot {
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-theme"));
                 root.require(panel.page === "appearance-theme"
-                    && panel.menuEntries.map(entry => entry.id).join(",") === "themes,accents",
-                    "Theme submenu must only list palette and accent");
+                    && panel.menuEntries.map(entry => entry.id).join(",") === "themes,accents,folder-colors",
+                    "Theme submenu must only list palette, accent and folder color");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "accents"));
                 root.require(panel.page === "accents" && panel.menuEntries.length === 6, "accent list missing");
                 root.require(!panel.statusMessage, "Accent must open without a footer");

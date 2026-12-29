@@ -19,7 +19,8 @@
     "iconSet": "auto",
     "panelOpacity": 1.0,
     "panelMode": "dark",
-    "accent": "auto"
+    "accent": "auto",
+    "folderColor": "auto"
   },
   "layout": {
     "left": [["startmenu"], ["workspaces"]],

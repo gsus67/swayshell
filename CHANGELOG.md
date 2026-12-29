@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las carpetas de Thunar (GTK) siguen el color de acento o un color fijo.** En Apariencia > Tema hay
+  «Color de carpetas»: automático (el acento, por defecto), uno de los colores del tema o un `#RRGGBB`
+  escrito en el buscador (`bar.folderColor`; también `swayshellctl appearance folderColor`). Antes se usaba
+  la variante de Papirus más parecida al acento; ahora se repintan las carpetas azules de Papirus con el
+  color exacto en un tema propio de `~/.local/share/icons` que hereda del original, sin descargas y sin
+  escribir a través de enlaces. Límites: solo con Papirus (si elegiste otro tema de iconos se respeta) y
+  cada color usado deja su tema generado.
+
 - **El recuadro de selección por arrastre ya no tapa los archivos.** El fondo opaco que el CSS de
   `scripts/gtk-appearance.py` pone a las vistas alcanzaba también al recuadro (en Thunar, con el tema
   retro, salía negro). Ahora tiene su propia regla: fondo de acento translúcido y borde de acento.

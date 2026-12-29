@@ -1,5 +1,6 @@
 """Apply the shell palette to GTK and configure Thunar before opening a path."""
 
+import colorsys
 import json
 import math
 import os
@@ -26,6 +27,8 @@ THUNAR_OPACITY_STATE = "thunar-opacity"
 MIN_OPACITY = 0.1
 PAPIRUS_THEMES = {True: "Papirus-Dark", False: "Papirus"}  # keyed by dark mode
 PAPIRUS_GENERATED = "SwayShell-Papirus-"
+PAPIRUS_TEMPLATE = "blue"  # the folder variant that is repainted with the chosen color
+SVG_PAINT = re.compile(r"""((?:fill|stroke|stop-color|color)\s*[=:]\s*["']?)(#[0-9a-fA-F]{6})\b""")
 THUNAR_SETTINGS = {
     "/default-view": ("string", "ThunarIconView"),
     "/last-side-pane": ("string", "ThunarShortcutsPane"),
@@ -345,7 +348,7 @@ progressbar progress, scale highlight {
 
 
 def validate_palette(palette):
-    if (not isinstance(palette, dict) or set(palette) != set(COLORS)
+    if (not isinstance(palette, dict) or set(palette) - {"folder"} != set(COLORS)
             or any(not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)
                    for color in palette.values())):
         raise ValueError("Invalid GTK palette")
@@ -580,21 +583,37 @@ def rgb(color):
     return tuple(int(color[index:index + 2], 16) for index in (1, 3, 5))
 
 
-def closest_folder_color(theme, accent):
-    target = rgb(accent)
-    distances = {}
-    for icon in (theme / "48x48/places").glob("folder-*.svg"):
-        color = icon.stem.removeprefix("folder-")
-        if not re.fullmatch(r"[a-z0-9-]+", color) or not icon.with_name(f"{icon.stem}-documents.svg").is_file():
-            continue
-        fills = re.findall(r'''fill\s*(?:=\s*["']|:\s*)(#[0-9a-fA-F]{6})\b''', icon.read_text())
-        shades = [fill for fill in fills if fill.lower() not in {"#000000", "#ffffff"}]
-        if shades:
-            distances[color] = sum((a - b) ** 2 for a, b in zip(target, rgb(shades[-1])))
-    return min(distances, key=lambda color: (distances[color], color), default=None)
+def hls(color):
+    return colorsys.rgb_to_hls(*(channel / 255 for channel in rgb(color)))
 
 
-def papirus_icon_theme(data, accent, dark):
+def folder_shade(svg):
+    """The main color of a folder icon: its last paint that is not a neutral."""
+    shades = [color for _, color in SVG_PAINT.findall(svg) if hls(color)[2] >= 0.2]
+    return shades[-1] if shades else None
+
+
+def recolor_folder(svg, main, color):
+    """Repaint every shade of the hue of `main` with the matching shade of `color`."""
+    main_hue, main_light, _ = hls(main)
+
+    def repaint(match):
+        hue, light, saturation = hls(match[2])
+        distance = abs(hue - main_hue)
+        # Paper, shadows and highlights keep their own color.
+        if saturation < 0.2 or min(distance, 1 - distance) > 0.08:
+            return match[0]
+        if light <= main_light:
+            channels = [channel * light / main_light for channel in rgb(color)]
+        else:
+            mix = (light - main_light) / (1 - main_light)
+            channels = [channel + (255 - channel) * mix for channel in rgb(color)]
+        return match[1] + "#" + "".join(f"{round(channel):02x}" for channel in channels)
+
+    return SVG_PAINT.sub(repaint, svg)
+
+
+def papirus_icon_theme(data, color, dark):
     base = PAPIRUS_THEMES[dark]
     roots = (data, *(Path(root) for root in (os.environ.get("XDG_DATA_DIRS") or
                                             "/usr/local/share:/usr/share").split(":") if root.startswith("/")))
@@ -603,19 +622,26 @@ def papirus_icon_theme(data, accent, dark):
     if source is None:
         return None
     try:
-        return papirus_folder_theme(data, source, accent) or base
+        return papirus_folder_theme(data, source, color) or base
     except (OSError, UnicodeError):
         return base
 
 
-def papirus_folder_theme(data, source, accent):
-    color = closest_folder_color(source, accent)
-    if color is None:
+def papirus_folder_theme(data, source, color):
+    template = source / f"48x48/places/folder-{PAPIRUS_TEMPLATE}.svg"
+    if not template.is_file():
         return None
-    # A user theme inherits the full icon set and overrides only the colored folders.
-    name = f"SwayShell-{source.name}-{color}"
+    main = folder_shade(template.read_text(encoding="utf-8"))
+    if main is None:
+        return None
+    color = color.lower()
+    # A user theme inherits the full icon set and overrides only the repainted folders.
+    name = f"SwayShell-{source.name}-{color[1:]}"
     icons = data / "icons"
     destination = icons / name
+    # Never write or select through a link: it belongs to whoever made it.
+    if icons.is_symlink() or destination.is_symlink():
+        return None
     if (destination / "index.theme").is_file():
         return name
 
@@ -628,11 +654,13 @@ def papirus_folder_theme(data, source, accent):
             if not re.fullmatch(r"[0-9]+x[0-9]+", size):
                 continue
             relative = f"{size}/places"
-            for icon in sorted(places.glob(f"*-{color}*.svg")):
-                match = re.fullmatch(rf"(folder|user)-{color}((?:-[a-z0-9-]+)?\.svg)", icon.name)
+            for icon in sorted(places.glob(f"*-{PAPIRUS_TEMPLATE}*.svg")):
+                match = re.fullmatch(rf"(folder|user)-{PAPIRUS_TEMPLATE}((?:-[a-z0-9-]+)?\.svg)", icon.name)
                 if match and icon.is_file():
                     (theme / relative).mkdir(mode=0o700, parents=True, exist_ok=True)
-                    (theme / relative / "".join(match.groups())).symlink_to(icon)
+                    # Exclusive creation inside the private staging directory: no link is followed.
+                    with open(theme / relative / "".join(match.groups()), "x", encoding="utf-8") as output:
+                        output.write(recolor_folder(icon.read_text(encoding="utf-8"), main, color))
             if (theme / relative).is_dir():
                 directories.append(relative)
         if not directories:
@@ -675,7 +703,7 @@ def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
     if text_scale is not None:
         set_gsettings("text-scaling-factor", text_scale)
     try:
-        icon_theme = papirus_icon_theme(data, palette["accent"], dark)
+        icon_theme = papirus_icon_theme(data, palette.get("folder", palette["accent"]), dark)
     except (OSError, UnicodeError):
         icon_theme = None
     icon_setting = icon_theme.encode("ascii") if icon_theme else None

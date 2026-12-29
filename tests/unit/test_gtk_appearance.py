@@ -64,32 +64,81 @@ class GtkAppearanceTests(unittest.TestCase):
             for path in directory.iterdir():
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
-    def test_papirus_uses_the_closest_installed_color_in_a_user_theme(self):
+    def assert_icon_theme(self, name):
+        for version in (3, 4):
+            self.assertIn(f"gtk-icon-theme-name={name}\n",
+                          (self.root / f"gtk-{version}.0/settings.ini").read_text())
+
+    def test_papirus_repaints_the_blue_folders_in_a_user_theme(self):
         icons = self.root / "data/icons"
         places = icons / "Papirus-Dark/48x48/places"
         places.mkdir(parents=True)
-        for color, fill in (("blue", "#2020cc"), ("orange", "#ff9c36")):
-            (places / f"folder-{color}.svg").write_text(f'<svg><path fill="{fill}"/></svg>')
-            (places / f"folder-{color}-documents.svg").touch()
-            (places / f"user-{color}-home.svg").touch()
+        variants = ("folder-blue", "folder-blue-documents", "user-blue-home", "folder-orange")
+        for variant in variants:
+            (places / f"{variant}.svg").write_text('<svg><path fill="#2020cc"/></svg>')
         original = places / "folder.svg"
         original.symlink_to("folder-blue.svg")
         with patch("subprocess.run"):
             self.gtk["configure_gtk"]({**PALETTE, "accent": "#ee902c"})
-        name = "SwayShell-Papirus-Dark-orange"
+        name = "SwayShell-Papirus-Dark-ee902c"
         theme = icons / name
         self.assertIn("Inherits=Papirus-Dark", (theme / "index.theme").read_text())
-        for version in (3, 4):
-            self.assertIn(f"gtk-icon-theme-name={name}", (self.root / f"gtk-{version}.0/settings.ini").read_text())
-        for icon, variant in (("folder", "folder-orange"), ("folder-documents", "folder-orange-documents"),
-                              ("user-home", "user-orange-home")):
-            self.assertEqual((theme / f"48x48/places/{icon}.svg").resolve(), places / f"{variant}.svg")
+        self.assert_icon_theme(name)
+        self.assertEqual(sorted(path.name for path in (theme / "48x48/places").iterdir()),
+                         ["folder-documents.svg", "folder.svg", "user-home.svg"])
+        for path in (theme / "48x48/places").iterdir():
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(path.read_text(), '<svg><path fill="#ee902c"/></svg>')
+        for variant in variants:
+            self.assertEqual((places / f"{variant}.svg").read_text(), '<svg><path fill="#2020cc"/></svg>')
         self.assertEqual(original.readlink(), Path("folder-blue.svg"))
         with patch("subprocess.run"):
-            self.gtk["configure_gtk"]({**PALETTE, "accent": "#2030cc"})
-        for version in (3, 4):
-            self.assertIn("gtk-icon-theme-name=SwayShell-Papirus-Dark-blue",
-                          (self.root / f"gtk-{version}.0/settings.ini").read_text())
+            self.gtk["configure_gtk"]({**PALETTE, "accent": "#2030CC"})
+        self.assert_icon_theme("SwayShell-Papirus-Dark-2030cc")
+
+    def test_folder_shades_follow_the_color_and_neutrals_stay(self):
+        svg = ('<svg><path fill="#4877b1"/><path style="fill:#e4e4e4"/><stop stop-color="#a9c9f1"/>'
+               '<path fill="#5294e2"/></svg>')
+        main = self.gtk["folder_shade"](svg)
+        self.assertEqual(main, "#5294e2")
+        result = self.gtk["recolor_folder"](svg, main, "#ee902c")
+        back, paper, light, front = re.findall(r"#[0-9a-f]{6}", result)
+        self.assertEqual((paper, front), ("#e4e4e4", "#ee902c"))
+        hls = self.gtk["hls"]
+        self.assertLess(hls(back)[1], hls(front)[1])
+        self.assertGreater(hls(light)[1], hls(front)[1])
+        self.assertAlmostEqual(hls(back)[0], hls(front)[0], delta=0.02)
+
+    def test_a_fixed_folder_color_wins_over_the_accent(self):
+        self.colored_papirus()
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"]({**PALETTE, "folder": "#123456"})
+        self.assert_icon_theme("SwayShell-Papirus-Dark-123456")
+        self.assertNotIn(b"#123456", (self.root / "gtk-3.0/gtk.css").read_bytes())
+
+    def test_an_invalid_folder_color_is_rejected(self):
+        for color in ("red", "#12345", "#123456\n", "../../x", None):
+            with self.subTest(color=color), self.assertRaises(ValueError):
+                self.gtk["configure_gtk"]({**PALETTE, "folder": color})
+        self.assertFalse((self.root / "gtk-3.0").exists())
+
+    def test_a_linked_theme_or_icons_directory_is_never_written(self):
+        self.colored_papirus()
+        icons = self.root / "data/icons"
+        outside = self.root / "outside"
+        outside.mkdir()
+        (icons / "SwayShell-Papirus-Dark-abcdef").symlink_to(outside)
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assert_icon_theme("Papirus-Dark")
+        moved = self.root / "moved-icons"
+        icons.rename(moved)
+        icons.symlink_to(moved)
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"]({**PALETTE, "accent": "#123456"})
+        self.assertFalse((moved / "SwayShell-Papirus-Dark-123456").exists())
+        self.assert_icon_theme("Papirus-Dark")
 
     def colored_papirus(self):
         for theme in ("Papirus", "Papirus-Dark"):
@@ -101,7 +150,7 @@ class GtkAppearanceTests(unittest.TestCase):
     def test_icons_follow_the_mode_in_both_directions(self):
         self.colored_papirus()
         for mode, base in (("dark", "Papirus-Dark"), ("light", "Papirus"), ("dark", "Papirus-Dark")):
-            name = f"SwayShell-{base}-blue"
+            name = f"SwayShell-{base}-abcdef"
             with self.subTest(mode=mode), patch("os.access", return_value=True), patch("subprocess.run") as run:
                 self.gtk["configure_gtk"](PALETTE, mode)
                 self.assertEqual(run.call_args_list[-1].args[0][-2:], ["icon-theme", name])

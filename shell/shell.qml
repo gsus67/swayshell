@@ -202,7 +202,8 @@ ShellRoot {
             surface: "#" + String(Theme.surface).slice(-6),
             text: "#" + String(Theme.text).slice(-6),
             accent: "#" + String(Theme.accent).slice(-6),
-            accent_text: "#" + String(Theme.accentText).slice(-6)
+            accent_text: "#" + String(Theme.accentText).slice(-6),
+            folder: "#" + String(Theme.folderColor).slice(-6)
         }) : ""
         // GTK's text-scaling-factor follows the interface text size, but only once config.json declares it
         // (or the user changes it): a value the user already had in gsettings is not overwritten.
@@ -306,6 +307,7 @@ ShellRoot {
                     root.dock = candidate.dock;
                 Theme.panelMode = candidate.bar.panelMode;
                 Theme.accentChoice = candidate.bar.accent;
+                Theme.folderColorChoice = candidate.bar.folderColor;
                 const nextLayout = Resolved.layoutState(candidate);
                 if (JSON.stringify(nextLayout) !== JSON.stringify(root.runtime)) {
                     const openEntry = panelHost.entry;
