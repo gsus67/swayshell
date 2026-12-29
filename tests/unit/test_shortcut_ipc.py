@@ -138,6 +138,42 @@ class ShortcutIpcTest(unittest.TestCase):
         subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)
         self.assertFalse(os.path.lexists(keys))
 
+    def test_apply_warns_when_the_keys_link_cannot_answer_and_replaces_nothing(self):
+        app = self.home / ".config/swayshell/app"
+        app.parent.mkdir(parents=True)
+        app.symlink_to(ROOT)
+        cli, keys = self.local / "swayshellctl", self.local / "swayshell-keys"
+        other = self.home / "other"
+        other.write_text("#!/bin/sh\n", encoding="utf-8")
+        command = [str(ROOT / "bin/swayshellctl"), "apply", "--if-missing"]
+
+        def apply():
+            return subprocess.run(command, env=self.environment, capture_output=True, text=True,
+                                  timeout=60, check=True).stderr
+
+        self.assertNotIn(str(keys), apply())
+        for name, target in (("broken", self.home / "gone"), ("another copy", other), ("plain file", None),
+                             ("loop", keys)):
+            with self.subTest(keys=name):
+                keys.unlink()
+                if target is None:
+                    keys.write_text("mine", encoding="utf-8")
+                else:
+                    keys.symlink_to(target)
+                self.assertIn(str(keys), apply())
+                if target is None:
+                    self.assertEqual(keys.read_text(encoding="utf-8"), "mine")
+                else:
+                    self.assertEqual(os.readlink(keys), str(target))
+        keys.unlink()
+        for name, target in (("another copy", other), ("broken", self.home / "gone"), ("missing", None)):
+            with self.subTest(cli=name):
+                cli.unlink(missing_ok=True)
+                if target is not None:
+                    cli.symlink_to(target)
+                self.assertIn(str(keys), apply())
+                self.assertFalse(os.path.lexists(keys))
+
 
 if __name__ == "__main__":
     unittest.main()
