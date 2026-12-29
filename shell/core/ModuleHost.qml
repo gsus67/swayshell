@@ -20,8 +20,9 @@ Item {
     readonly property bool contractValid: widget !== null
     // Only the ids of a list, as a new array: a module can declare anything here and the bar must go on.
     // Not Array.isArray: the list may be a QML one.
-    readonly property var replaces: {
-        const declared = contractValid ? widget.replaces : [];
+    readonly property var replaces: idList(contractValid ? widget.replaces : [])
+    readonly property var standsBy: idList(contractValid ? widget.standsBy : [])
+    function idList(declared: var): var {
         return typeof declared?.filter === "function"
             ? Array.from(declared).filter(id => typeof id === "string") : [];
     }

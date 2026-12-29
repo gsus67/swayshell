@@ -358,14 +358,17 @@ ShellRoot {
                 critical: Qt.colorEqual(shownWidget.contentColor, Theme.critical),
                 normal: Qt.colorEqual(shownWidget.contentColor, Theme.barForeground)
             };
-            root.batteryState = {available: false, percent: 0, entries: []};
+            // Not read yet: nothing is shown, neither a level nor the profile icon.
+            root.batteryState = {known: false, available: false, percent: 0, entries: []};
+            const unread = {wanted: shownHost.wanted, text: shownWidget.text, icon: shownWidget.icon};
+            root.batteryState = {known: true, available: false, percent: 0, entries: []};
             const absent = {
-                wanted: shownHost.wanted, text: shownWidget.children[0].label, icon: shownWidget.icon,
+                wanted: shownHost.wanted,text: shownWidget.children[0].label, icon: shownWidget.icon,
                 expectedIcon: Icons.glyph("profile-performance"), tooltip: shownWidget.tooltip,
                 expectedTooltip: I18n.t("battery.open_profiles"),
                 normal: Qt.colorEqual(shownWidget.contentColor, Theme.barForeground)
             };
-            console.log("RESULT " + JSON.stringify({initial, low, plugged, absent}));
+            console.log("RESULT " + JSON.stringify({initial, low, plugged, unread, absent}));
             Qt.quit();
         }
     }
@@ -386,6 +389,7 @@ ShellRoot {
         self.assertEqual(data["plugged"]["icon"], data["plugged"]["expectedCharging"])
         self.assertFalse(data["plugged"]["critical"])
         self.assertTrue(data["plugged"]["normal"])
+        self.assertEqual(data["unread"], {"wanted": False, "text": "", "icon": ""})
         # Without a battery the button stays, with the profile icon and no percentage.
         absent = data["absent"]
         self.assertTrue(absent["wanted"])

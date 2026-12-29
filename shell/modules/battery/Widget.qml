@@ -4,6 +4,8 @@ import qs.core
 BarModule {
     id: widget
     readonly property var monitor: services?.battery ?? null
+    // Not read yet is not the same as no battery: nothing is drawn until it is known which.
+    readonly property bool unread: monitor?.known === false
     // Without a battery the button stays: its panel holds the power profiles.
     readonly property bool hasBattery: monitor?.available === true
     readonly property var primary: hasBattery && monitor.entries.length > 0 ? monitor.entries[0] : null
@@ -11,7 +13,7 @@ BarModule {
         || primary.status === "Charging" || primary.status === "Not charging" || primary.status === "Full")
     readonly property bool critical: hasBattery && !plugged && monitor.percent < 15
     icon: hasBattery ? Icons.batteryIcon(monitor.percent, plugged, primary ? (primary.status || "") : "")
-        : Icons.glyph("profile-performance")
+        : unread ? "" : Icons.glyph("profile-performance")
     text: hasBattery ? monitor.percent + "%" : ""
     contentColor: critical ? Theme.critical : Theme.barForeground
     stateKind: critical ? "critical" : ""

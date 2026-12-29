@@ -658,6 +658,7 @@ ShellRoot {
                 (root / name).symlink_to(path, target_is_directory=True)
                 for field, value in fields.items():
                     (path / field).write_text(value)
+            (root / "empty").mkdir()
 
         output = self.run_qml('''
 import QtQuick
@@ -671,12 +672,17 @@ ShellRoot {
     Timer { interval: 600; running: true; onTriggered: baseline = updates }
     SysfsService { id: brightness; batteryMode: false; settings: ({interval: 1}); directory: FIXTURE }
     SysfsService { id: absent; settings: ({}); directory: FIXTURE + "/absent" }
+    SysfsService { id: empty; settings: ({}); directory: FIXTURE + "/empty" }
+    property var unread: null
+    Component.onCompleted: unread = [battery.known, absent.known, empty.known]
     FileView { id: writer; path: FIXTURE + "/BAT0/capacity"; printErrors: false }
     Timer {
         interval: 1600; running: true
         onTriggered: {
             console.log("FIRST " + JSON.stringify({battery: battery.entries, brightness: brightness.entries, absent: absent.available}));
             console.log("STABLE " + (baseline === updates));
+            console.log("KNOWN " + JSON.stringify({unread: unread, read: [battery.known, absent.known, empty.known],
+                empty: empty.available}));
             writer.setText("malformed");
             finish.start();
         }
@@ -695,6 +701,9 @@ ShellRoot {
         self.assertFalse(data["absent"])
         self.assertIn("INVALID false", output)
         self.assertIn("STABLE true", output)
+        # Not read yet is told apart from no battery: an empty or missing directory ends up known.
+        known = json.loads(next(line.split("KNOWN ", 1)[1] for line in output.splitlines() if "KNOWN " in line))
+        self.assertEqual(known, {"unread": [False] * 3, "read": [True] * 3, "empty": False})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_brightness_write_error_is_visible(self):
