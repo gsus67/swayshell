@@ -1798,6 +1798,68 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotIn("bluez-utils", result.stderr)
         self.assertFalse((self.home / "pacman.log").exists())
 
+    WIFI_PACKAGES = (
+        "NetworkManager-wifi", "wpa_supplicant", "wireless-regdb", "iwlwifi-mvm-firmware", "iwlwifi-mld-firmware",
+        "iwlwifi-dvm-firmware", "iwlegacy-firmware", "realtek-firmware", "atheros-firmware", "mt7xxx-firmware",
+        "brcmfmac-firmware", "nxpwireless-firmware")
+
+    def rpm_without(self, *absent):
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; else\n'
+                  f'case " {" ".join(absent)} " in *" $3 "*) exit 1 ;; esac; fi\n')
+
+    def wifi_targets(self):
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.log.exists())
+        targets = []
+        for line in result.stderr.splitlines():
+            if line.startswith(str(self.bin / "sudo")):
+                command = shlex.split(line)
+                targets += command[command.index("install") + 1:]
+        return result, targets
+
+    def test_fedora_offers_every_wifi_package_that_is_missing(self):
+        self.gobject_system("fedora")
+        # nmcli is present, so only the Wi-Fi support itself is missing: the case of a base system.
+        self.rpm_without(*self.WIFI_PACKAGES, "iwd")
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for language, reason in (("es", "Si el Wi-Fi no funciona, instálalo y reinicia el equipo."),
+                                 ("en", "If Wi-Fi does not work, install it and restart the computer.")):
+            with self.subTest(language=language):
+                config.write_text(f'{{"lang": "{language}"}}', encoding="utf-8")
+                result, targets = self.wifi_targets()
+                self.assertEqual(targets, list(self.WIFI_PACKAGES))
+                line = next(line for line in result.stderr.splitlines()
+                            if line.startswith(f"  - {' + '.join(self.WIFI_PACKAGES)}. "))
+                self.assertIn(reason, line)
+
+    def test_fedora_offers_only_the_missing_wifi_packages(self):
+        self.gobject_system("fedora")
+        for absent, offered in (((), []), (("iwlwifi-mvm-firmware",), ["iwlwifi-mvm-firmware"]),
+                                # iwd installed or not, NetworkManager needs wpa_supplicant unless configured.
+                                (("wpa_supplicant",), ["wpa_supplicant"]), (("iwd",), []),
+                                (("wpa_supplicant", "iwd"), ["wpa_supplicant"])):
+            with self.subTest(absent=absent):
+                self.rpm_without(*absent)
+                result, targets = self.wifi_targets()
+                self.assertEqual(targets, offered, result.stderr)
+
+    def test_arch_is_never_offered_the_fedora_wifi_packages(self):
+        self.gobject_system("arch")
+        self.pacman_without("nothing")
+        result, targets = self.wifi_targets()
+        self.assertEqual(targets, [], result.stderr)
+        self.assertNotIn("Wi-Fi.", result.stderr)
+
+    def test_yes_installs_the_missing_wifi_support(self):
+        self.gobject_system("fedora")
+        self.floating_terminal()
+        self.rpm_without("NetworkManager-wifi", "iwlwifi-mvm-firmware")
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dnf <install>\ndnf <NetworkManager-wifi>\ndnf <iwlwifi-mvm-firmware>\n", self.log.read_text())
+
     def test_dnf_uses_the_first_regular_fedora_key_for_both_repositories(self):
         self.existing_source()
         self.share_key.touch()

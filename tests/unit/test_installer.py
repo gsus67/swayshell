@@ -23,6 +23,7 @@ from tests.unit.profile_env import isolate_profile, isolated_environment
 sys.path.insert(0, str(ROOT / "lib"))
 HELPER = runpy.run_path(str(ROOT / "scripts/installer_ui.py"))
 from tests.unit.probe_process import popen_in_group, read_line, run_in_group
+from tests.unit.qml_source import block_end
 
 CATALOG = {
     "lang": "es", "theme": "eleven", "ttyLogin": True,
@@ -845,6 +846,55 @@ class InstallerWindowProbe(unittest.TestCase):
 
     def test_preview_with_a_declared_text_scale_walks_through_the_steps_without_qml_errors(self):
         self.walk_through_the_steps(150)
+
+    def test_long_option_names_and_reasons_wrap_instead_of_being_cut(self):
+        source = (ROOT / "shell/installer/installer.qml").read_text(encoding="utf-8")
+        start = source.index("component Toggle:")
+        component = source[start:block_end(source, source.index("{", start)) + 1]
+        long_text = " + ".join(["iwlwifi-mvm-firmware"] * 12)
+        with tempfile.TemporaryDirectory() as directory:
+            shell = Path(directory) / "shell.qml"
+            shell.write_text(f"""import QtQuick
+import QtQuick.Controls.Basic
+import Quickshell
+
+ShellRoot {{
+    id: root
+    function sz(size) {{ return size; }}
+    {component}
+    Toggle {{ id: longOne; width: 300; text: "{long_text}"; detail: "{long_text}" }}
+    Toggle {{ id: shortOne; width: 300; text: "btop"; detail: "btop" }}
+    function report(name, item) {{
+        if (item.truncated !== undefined)
+            console.log("TEXT", name, item.truncated, item.lineCount);
+        for (const child of item.children)
+            report(name, child);
+    }}
+    Timer {{
+        interval: 100
+        running: true
+        onTriggered: {{
+            root.report("long", longOne.contentItem);
+            root.report("short", shortOne.contentItem);
+            console.log("HEIGHT", longOne.height, longOne.contentItem.children[1].implicitHeight, shortOne.height);
+            Qt.quit();
+        }}
+    }}
+}}
+""", encoding="utf-8")
+            result = run_in_group([shutil.which("quickshell"), "-p", str(shell), "--no-color"],
+                                  env=isolated_environment(directory, directory), timeout=30)
+        output = result.stdout + result.stderr
+        texts = re.findall(r"TEXT (long|short) (true|false) (\d+)", output)
+        self.assertEqual(len(texts), 4, output)
+        for name, truncated, lines in texts:
+            self.assertEqual(truncated, "false", output)
+            self.assertEqual(int(lines) > 1, name == "long", output)
+        height, labels, short = (float(value) for value in
+                                 re.search(r"HEIGHT ([\d.]+) ([\d.]+) ([\d.]+)", output).groups())
+        self.assertGreaterEqual(height, labels, output)
+        # A short option keeps its usual height (40), give or take the height of the fonts present.
+        self.assertTrue(40 <= short < 48, output)
 
     def walk_through_the_steps(self, text_scale):
         with tempfile.TemporaryDirectory() as directory:
