@@ -50,6 +50,7 @@ PlainToolTip {
     contentWidth: Math.max(columns ? columns * thumbnailWidth + (columns - 1) * 4 : 0,
                            Math.min(naturalTextWidth, maximumTextWidth))
     onPointedChanged: {
+        chosen = false;
         if (pointed && typeof taskbar?.refreshTree === "function") taskbar.refreshTree();
         track();
     }
@@ -66,8 +67,15 @@ PlainToolTip {
         interval: tooltip.lingerTime
         onTriggered: tooltip.held = false
     }
+    // A window was picked: the notice stays closed until the pointer leaves or returns to the icon.
+    property bool chosen: false
+    // The pointer is over the notice. Apart from the handler so tests can drive it: offscreen, hover is unreliable.
+    property bool overNotice: over.hovered
+    onOverNoticeChanged: track()
     function track(): void {
-        if (pointed || (visible && over.hovered)) {
+        // Closing changes the hover: it must not hold the notice again.
+        if (chosen) return;
+        if (pointed || (visible && overNotice)) {
             linger.stop();
             held = true;
         } else if (visible) {
@@ -84,6 +92,7 @@ PlainToolTip {
     function pick(windowId: string): void {
         const target = windows.find(candidate => String(candidate.id) === windowId);
         if (target) taskbar?.dispatch(target.id, "focus");
+        chosen = true;
         release();
     }
     readonly property var notice: TaskbarModel.details(Object.assign({}, entry, {windows: ordered}),
@@ -91,6 +100,7 @@ PlainToolTip {
     // Application and titles come first; our own lines follow and are never cut.
     readonly property var lines: notice.lines.concat([
         notice.hidden > 0 ? I18n.t("taskbar.more_windows", {count: notice.hidden}) : "",
+        windows.length > 0 ? I18n.t("taskbar.thumbnail_hint") : "",
         entry ? I18n.t(TaskbarModel.opensWindow(entry) ? "taskbar.group_hint" : "taskbar.menu_hint") : ""
     ].filter(Boolean))
     description: lines.join("\n")
@@ -104,7 +114,6 @@ PlainToolTip {
             id: over
             // The padding around the content is part of the notice.
             margin: tooltip.leftPadding
-            onHoveredChanged: tooltip.track()
         }
         Flow {
             objectName: "thumbnails"

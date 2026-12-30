@@ -1995,6 +1995,7 @@
   "taskbar.menu_hint": "Middle click: close · Right click: menu",
   "taskbar.group_hint": "Click: switch window · Middle click: new window · Right click: menu",
   "taskbar.more_windows": "and {count} more",
+  "taskbar.thumbnail_hint": "Click a thumbnail to go to its window",
   "taskbar.no_preview": "Not on screen",
   "tray.show_hidden": "Show hidden icons",
   "tray.empty": "No tray icons",

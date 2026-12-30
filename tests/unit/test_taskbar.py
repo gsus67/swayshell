@@ -740,6 +740,12 @@ import Quickshell
 import qs.core
 ShellRoot {
     id: root
+    // As in AUTOHIDE_PROBE: the notice under the synthetic cursor would keep the dock from hiding.
+    Component.onCompleted: {
+        const data = find(floating.contentItem, "dockItem-0").data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === "dockToolTip") data[i].suppressed = true;
+    }
     property var report: ({})
     property var steps: [["eleven", "eleven", true], ["crystalshell", "crystalshell", true],
                          ["disabled", "eleven", false], ["other", "retro-terminal", true]]
@@ -1032,12 +1038,18 @@ def floating_dock_window():
 
 # Each step lasts longer than the hide delay, except the check right after leaving.
 # The pointer is set by hand: offscreen, HoverHandler does not follow synthetic moves.
+# The synthetic cursor may rest on the icon, so its notice, which would hold the dock, is kept shut.
 AUTOHIDE_PROBE = """
 import QtQuick
 import Quickshell
 import qs.core
 ShellRoot {
     id: root
+    Component.onCompleted: {
+        const data = find(floating.contentItem, "dockItem-0").data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === "dockToolTip") data[i].suppressed = true;
+    }
     property var states: []
     property int step: 0
     QtObject {
@@ -2076,6 +2088,8 @@ ShellRoot {
             if (step === 0) {
                 popup.delay = 0;
                 popup.lingerTime = 250;
+                // Offscreen, the hover of the notice stays on after leaving: set it by hand.
+                popup.overNotice = false;
                 popup.pointed = true;
             } else if (step === 1) {
                 root.result.held = dock.noticeOpen;
