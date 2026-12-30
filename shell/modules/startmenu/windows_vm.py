@@ -1179,6 +1179,23 @@ def _remove_without_podman():
     return 0
 
 
+def _container_resources(runner):
+    """Los recursos con los que se creó el contenedor, o {} si no se pueden leer."""
+    try:
+        result = runner([PODMAN, "container", "inspect", NAME], capture_output=True,
+                        text=True, timeout=30, check=False)
+        if result.returncode:
+            return {}
+        env = json.loads(result.stdout)[0]["Config"]["Env"]
+        values = dict(entry.split("=", 1) for entry in env)
+        found = {"ram": int(values["RAM_SIZE"].removesuffix("G")), "cpu": int(values["CPU_CORES"]),
+                 "disk": int(values["DISK_SIZE"].removesuffix("G"))}
+    except (OSError, subprocess.TimeoutExpired, ValueError, LookupError, TypeError,
+            AttributeError, RecursionError):
+        return {}
+    return saved_resources({"resources": found})
+
+
 def _remove(runner):
     if not podman_installed():
         return _remove_without_podman()
@@ -1195,8 +1212,13 @@ def _remove(runner):
             return None
         if (found := _own_objects(runner)) is None:
             return 1
-        # El estado se mantiene mientras quede algo que quitar.
-        if read_state() is None:
+        # El estado se mantiene mientras quede algo que quitar. Si no tiene los recursos, se
+        # leen del contenedor antes de borrarlo: sin ellos se podría pedir un disco menor.
+        state = read_state()
+        if "container" in found and not saved_resources(state):
+            write_state(complete=bool((state or {}).get("complete")),
+                        resources=_container_resources(runner), disk_used=True)
+        elif state is None:
             write_state()
         if "container" in found:
             # El resultado lo decide «rm», que no borra un contenedor en marcha.

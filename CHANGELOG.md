@@ -65,8 +65,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   creada no se pregunta nada. La pantalla se abre en una ventana GTK4 con WebKitGTK 6.0 (dependencia
   nueva, `webkitgtk6.0`) en lugar del navegador, y entra sola sin teclear usuario ni contraseña. Sin
   WebKitGTK instalado se sigue abriendo el navegador. Un disco existente nunca admite un tamaño menor,
-  tampoco tras un reintento fallido, una interrupción, un fallo al mostrar la contraseña o quitar sin
-  Podman; si al reintentar desde la terminal se crea una contraseña, se muestra.
+  tampoco tras un reintento fallido, una interrupción, un fallo al mostrar la contraseña, quitar sin
+  Podman o quitar la máquina sin su archivo de estado (el tamaño se lee del contenedor); si al
+  reintentar desde la terminal se crea una contraseña, se muestra.
 - **Bluetooth queda listo al instalar.** En Fedora, junto a BlueZ se ofrece `iwlbluetooth-firmware`, sin el
   que un adaptador Intel se queda sin controlador. Si la propia instalación trae BlueZ, activa e inicia
   `bluetooth.service`; si ya estaba instalado y lo tienes desactivado, no lo toca. Cuando trae firmware

@@ -326,6 +326,7 @@ class FakePodman:
         self.image = False
         self.changes = []
         self.argvs = []
+        self.env = []
         self.fail = ""
         self.labels = {"swayshell.component": "windows-vm"}
 
@@ -354,6 +355,8 @@ class FakePodman:
             stdout = f"{self.password}\n"
         elif action == "inspect":
             data = {"Labels": self.objects[kind]}
+            if kind == "container":
+                data["Env"] = self.env
             stdout = json.dumps([{"Config": data} if kind == "container" else
                                  {"Spec": data} if kind == "secret" else data])
         else:
@@ -370,6 +373,7 @@ class FakePodman:
                 self.image = True
             elif step == "run":
                 self.objects["container"] = self.labels
+                self.env = [argv[index + 1] for index, word in enumerate(argv) if word == "--env"]
         return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr="")
 
 
@@ -854,6 +858,15 @@ class RemoveTests(FlowCase):
         self.assertEqual(self.podman.changes, [])
         self.assertEqual(set(self.podman.objects), {"container", "volume", "secret"})
         self.assertEqual(self.desktop.read_bytes(), foreign)
+
+    def test_removing_without_a_state_remembers_the_disk_size_of_the_container(self):
+        self.remove("s", "s")
+        self.assertEqual(self.install(resources=("8", "4", "80"))[0], 0)
+        windows_vm.state_path().unlink()
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        state = windows_vm.read_state()
+        self.assertTrue(windows_vm.disk_in_use(state))
+        self.assertEqual(windows_vm.saved_resources(state), {"ram": 8, "cpu": 4, "disk": 80})
 
     def test_a_failed_container_removal_keeps_the_state_and_the_data(self):
         self.podman.fail = "rm"

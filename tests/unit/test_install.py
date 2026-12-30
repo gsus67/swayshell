@@ -4859,8 +4859,9 @@ class InstallTests(unittest.TestCase):
 
     def test_autostart_restarts_even_when_unit_was_not_loaded(self):
         # A wiring of the user that does not start the target: the host's sway-systemd cannot pick the verb.
+        # It must be kept: without --keep-original-bar the installer disables the system includes.
         self.write_sway_config(self.SESSION_WIRING + b"50-systemd-user.conf\n")
-        result = self.install()
+        result = self.install("--keep-original-bar")
         self.assertEqual(result.returncode, 0, result.stderr)
         prefix = "exec --no-startup-id "
         commands = [line.removeprefix(prefix) for line in self.sway_config.read_text().splitlines()
