@@ -12,6 +12,8 @@ var SWAY_DISPLAY_MODS = {Mod4: "Super", Control: "Ctrl", Mod1: "Alt"};
 var SWAY_OVERRIDES_TAG = "# swayshell-overrides: ";
 var SWAY_FILE_HEADER = "# Generado por swayshell (módulo about). Se regenera al reasignar atajos; no lo edites a mano.";
 var SWAY_EDITOR_MODS = ["Mod4", "Control", "Mod1", "Shift"];
+// Defaults that a rolled back version does not bind: removing one needs a binding to remove.
+var SWAY_NEW_DEFAULTS = ["Mod4+Control+space", "Mod1+F4"];
 var SWAY_BINDING_FLAGS = ["--release", "--locked", "--inhibited", "--whole-window", "--border", "--exclude-titlebar"];
 var SWAYSHELL_ACTIONS = {
     list: "list", enable: "enable", disable: "disable", move: "move_module", "bar-layout": "bar_layout",
@@ -316,8 +318,11 @@ function renderOverrides(bindings, overrides, pair = []) {
         const replaced = state.filter(binding => !binding.code && binding.mode === override.mode && binding.combo === override.to
             && !sources.includes(binding));
         state = state.filter(binding => !sources.includes(binding));
-        const lines = sources.map(binding => statement(binding.flags, "unbindsym", binding.combo));
-        lines.push(...replaced.map(binding => statement(binding.flags, "unbindsym", override.to)));
+        const unbind = (flags, combo) => (override.mode === "default" && SWAY_NEW_DEFAULTS.includes(combo)
+            ? [statement(["--no-warn"].concat(flags), "bindsym", combo, "nop")] : [])
+            .concat(statement(flags, "unbindsym", combo));
+        const lines = sources.flatMap(binding => unbind(binding.flags, binding.combo));
+        lines.push(...replaced.flatMap(binding => unbind(binding.flags, override.to)));
         state = state.filter(binding => !replaced.includes(binding));
         lines.push(statement(override.flags, "bindsym", override.to, override.superPair ? source.command : override.command));
         state.push(Object.assign({}, source, {combo: override.to}));
@@ -456,7 +461,10 @@ function restoreOverride(overrides, binding, pair = []) {
     // shortcut must be confirmed before removing the override that displaced it.
     const conflicts = overrides.filter(item => !current.includes(item)
         && sources.some(source => item.mode === source.mode && item.to === source.origin));
-    return {overrides: overrides.filter(item => !current.includes(item) && !conflicts.includes(item)),
+    // A migrated swap moves one shortcut in two overrides: restoring over it drops both.
+    const displaced = overrides.filter(item => conflicts.some(other => other.mode === item.mode
+        && other.from === item.from && sameBindingFlags(other.flags, item.flags)));
+    return {overrides: overrides.filter(item => !current.includes(item) && !displaced.includes(item)),
         conflicts};
 }
 

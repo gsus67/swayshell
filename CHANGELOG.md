@@ -13,6 +13,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   siguen igual. «Alternar foco flotante», que usaba Super+Espacio, pasa a **Super+Ctrl+Espacio**. El
   instalador añade los nuevos atajos a las instalaciones existentes sin pisar combinaciones propias y
   conserva lo reasignado desde Ajustes.
+- El instalador también respeta los atajos propios escritos en un bloque `bindsym { … }`. Al migrar
+  `keybindings.conf`, lo que lee Ajustes coincide con lo que carga Sway, y el archivo sigue siendo
+  válido si se vuelve a la versión anterior.
 
 - **Inicio se abre antes con la tecla Super.** Cada pulsación arrancaba `swayshellctl` en Python antes
   de enviar la llamada IPC (unos 0,12 s frente a 0,03 s de la propia llamada). Super, la paleta de

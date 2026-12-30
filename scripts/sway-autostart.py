@@ -214,6 +214,9 @@ CLOSE_COMBO = frozenset((b"mod1", b"f4"))
 OPEN_START = b"Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu"
 FOCUS_TOGGLE = b"focus mode_toggle"
 TOGGLE_FOCUS = b"bindsym Mod4+Control+space " + FOCUS_TOGGLE
+UNBIND_TOGGLE = b"unbindsym Mod4+Control+space"
+# A rolled back base does not bind Mod4+Control+space, and Sway rejects removing a missing binding.
+TOGGLE_GUARD = b"bindsym --no-warn Mod4+Control+space nop"
 CLOSE_WINDOW = b"bindsym Mod1+F4 kill"
 # The first line of a keybindings.conf written from Settings (shell/core/SwayKeys.js).
 OVERRIDES_TAG = b"# swayshell-overrides: "
@@ -410,7 +413,10 @@ def scan_bindings(content, source):
     variables = {}
     existing = set()
     commands = {}
-    depth = 0
+    # Open blocks: the words of a `bindsym … {` header, which Sway puts in front of each of its
+    # lines, or None for any other block (mode, bar).
+    blocks = []
+    previous = []
 
     def expand(word):
         return re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), word)
@@ -419,18 +425,26 @@ def scan_bindings(content, source):
         words = list(config_words(line))
         if not words:
             continue
+        if words[0] == b"}":
+            del blocks[-1:]
+            continue
+        if words == [b"{"]:
+            # The brace can be on the line after its header.
+            words = previous + words
+        elif blocks and blocks[-1]:
+            words = blocks[-1] + words
+        previous = words
+        if words[-1].endswith(b"{"):
+            blocks.append(words[:-1] if words[0].lower() == b"bindsym" and words[-1] == b"{" else None)
+            continue
         directive = words[0].lower()
-        if directive == b"}":
-            depth -= 1
-        elif words[-1].endswith(b"{"):
-            depth += 1
         if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
             variables[words[1]] = expand(b" ".join(words[2:]).strip(b"\"'"))
         if directive == b"bindsym":
             index = next((i for i in range(1, len(words)) if not words[i].startswith(b"--")), len(words))
             key = combo_key(expand(words[index] if index < len(words) else b""))
             existing.add(key)
-            if depth == 0:
+            if None not in blocks:
                 # The options stay with the command: a binding with --locked or --to-code is not the stock one.
                 commands.setdefault(key, []).append(expand(b" ".join(words[1:index] + words[index + 1:])))
     return existing, commands
@@ -490,26 +504,37 @@ def migrated_overrides(content, commands):
         new = "Mod4+Control+space"
         # Settings may have bound something else to the new combination before moving the toggle.
         taken = next((i for i, line in enumerate(lines) if binds(line, TOGGLE_COMBO)), None)
-        if item.get("to") == new:
-            # The user's choice is the default now: neither it nor what it replaced is left to override.
-            items[:position + 1] = [other for other in items[:position] if other.get("to") != new]
+        first = next((i for i, other in enumerate(items[:position]) if other.get("to") == new), None)
+        if first is None and item.get("to") == new:
+            # The user's choice is the default now: nothing is left to override.
+            del items[position]
             if TOGGLE_FOCUS in lines and lines.index(TOGGLE_FOCUS) == taken:
                 del lines[taken]
             lines.remove(b"unbindsym Mod4+space")
         else:
             item["from"] = new
             # Freed ahead of every bindsym of the combination, so that none of them is lost.
-            del lines[index]
-            lines.insert(index if taken is None else min(index, taken), b"unbindsym Mod4+Control+space")
-            first = next((i for i, other in enumerate(items[:position]) if other.get("to") == new), None)
-            if first is not None:
-                # Settings applies the entries in order. Those that free its destination go with it.
-                ahead = [item]
-                for other in reversed(items[first:position]):
-                    if any(other.get("from") == later.get("to") for later in ahead):
-                        ahead.insert(0, other)
-                items[first:position + 1] = ahead + [other for other in items[first:position] if other not in ahead]
+            at = index if taken is None else min(index, taken)
+            # Settings applies the entries in order, and each one erases whatever is at its destination.
+            # The toggle now starts on the new combination: it has to leave it before `first` lands there.
+            if first is None or not any(item.get("to") in (other.get("from"), other.get("to"))
+                                        for other in items[first:position]):
+                del lines[index]
+                lines.insert(at, UNBIND_TOGGLE)
+                if first is not None:
+                    items.insert(first, items.pop(position))
+            else:
+                # Going first would not do (a swap, or the toggle replaced that binding): it waits on
+                # a free combination until its turn.
+                used = {combo_key(word) for line in lines for word in line.split()} | set(commands)
+                parked = next(combo for combo in (f"Mod4+Control+Mod3+F{number}" for number in range(35, 12, -1))
+                              if combo_key(combo.encode()) not in used)
+                items.insert(first, {**old, "from": new, "to": parked})
+                lines[index] = b"unbindsym " + parked.encode()
+                lines[at:at] = [UNBIND_TOGGLE, b"bindsym " + parked.encode() + b" " + FOCUS_TOGGLE]
         lines[tag] = OVERRIDES_TAG + json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
+        lines = [kept for line in lines
+                 for kept in ((TOGGLE_GUARD, line) if line == UNBIND_TOGGLE else (line,))]
 
     # A combination chosen in Settings while it was free is a default now: the choice still
     # wins, without Sway warning that it overwrites a binding.

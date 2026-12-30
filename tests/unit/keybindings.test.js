@@ -372,3 +372,25 @@ for (const mode of ['', 'resize"\nexec a', 'resize\\name', 'resize;exec a', 'res
 assert.deepEqual(plain(keys.parseOverrides('# swayshell-overrides: ' +
     JSON.stringify([{...plan, mode: 'Cambiar tamaño'}]))).map(item => item.mode), ['Cambiar tamaño']);
 assert.equal(keys.canonicalCombo('x\nexec a'), null);
+
+// A migrated swap: the toggle waits on a free combination, and a rolled back base accepts the file.
+const move = (from, to, command) => ({mode: 'default', from, to, command, flags: []});
+const swapBase = keys.parseConfig(
+    'bindsym Mod4+g exec mine\nbindsym Mod4+Control+space focus mode_toggle').bindings;
+const swap = [move('Mod4+Control+space', 'Mod4+Control+Mod3+F35', 'focus mode_toggle'),
+    move('Mod4+g', 'Mod4+Control+space', 'exec mine'),
+    move('Mod4+Control+space', 'Mod4+g', 'focus mode_toggle')];
+const swapped = keys.applyOverrides(swapBase, swap);
+assert.deepEqual(plain(swapped).map(binding => [binding.combo, binding.command]).sort(),
+    [['Mod4+Control+space', 'exec mine'], ['Mod4+g', 'focus mode_toggle']]);
+swapped.forEach(binding => assert.deepEqual(plain(keys.restoreOverride(swap, binding).overrides), [],
+    'restoring either side of the swap leaves nothing parked'));
+const swapText = keys.renderOverrides(swapBase, swap);
+assert.deepEqual(plain(keys.parseOverrides(swapText)), swap);
+assert.match(swapText, /^bindsym --no-warn Mod4\+Control\+space nop\nunbindsym Mod4\+Control\+space$/m);
+const bound = new Set(['Mod4+g', 'Mod4+space']); // the previous base
+swapText.split('\n').forEach(line => {
+    const [action, combo] = line.split(' ').filter(word => !word.startsWith('--'));
+    if (action === 'bindsym') bound.add(combo);
+    if (action === 'unbindsym') assert.ok(bound.delete(combo), line);
+});
