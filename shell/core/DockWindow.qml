@@ -14,8 +14,8 @@ PanelWindow {
     property int barMargin: 0
     // Apart from held so tests can drive it: offscreen, hover is unreliable.
     property bool pointerInside: hover.hovered
-    // The pointer, an open menu or an icon being dragged keeps an autohidden dock on screen.
-    readonly property bool held: pointerInside || dock.menuOpen || dock.dragging
+    // The pointer, an open menu or notice, or an icon being dragged keeps an autohidden dock on screen.
+    readonly property bool held: pointerInside || dock.menuOpen || dock.dragging || dock.noticeOpen
     property bool revealed: false
     readonly property bool shown: !autohide || revealed
     // Autohidden, the window reaches the screen edge and holds the gap itself,

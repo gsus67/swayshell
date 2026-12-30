@@ -331,6 +331,13 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["regrouped"], {"kept": True, "titles": ["Other", "Renamed", "New"]})
         self.assertEqual(data["alone"], {"kept": True, "titles": [""]})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_stays_on_the_way_to_it_and_a_thumbnail_focuses_its_window(self):
+        data = self.probe(NOTICE_PICK_PROBE)
+        # held, picked: an autohidden dock stays for as long as the notice does.
+        self.assertEqual(data, {"held": True, "lingers": True, "left": [False, False],
+                                "picked": [[[3, "focus"]], False, False], "brief": False})
+
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
                      "core/OutputCapture.qml"):
@@ -1479,7 +1486,8 @@ ShellRoot {
     }
     Window {
         visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+        // Closed well before the next step.
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
     }
     function find(parent) {
         if (parent.objectName === "thumbnailCapture") return parent;
@@ -2014,6 +2022,79 @@ ShellRoot {
                 root.read([{id: 2, title: "Renamed"}]);
             } else {
                 root.result.alone = {kept: root.kept(), titles: root.titles().map(text => text.text)};
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+NOTICE_PICK_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var dispatched: []
+    QtObject {
+        id: mock
+        property var items: [{application: null, window: {id: 2, title: "Notes"},
+            windows: [{id: 2, title: "Notes"}, {id: 3, title: "Other"}], pinned: false}]
+        property var previews: ({})
+        property var workspaces: []
+        function icon(item) { return ""; }
+        function dispatch(id, action) { root.dispatched.push([id, action]); }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Dock {
+            id: dock
+            x: 100; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) find(child, name, found);
+        return found;
+    }
+    function tip() {
+        const data = find(dock, "dockItem-0", [])[0].data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === "dockToolTip") return data[i];
+        return null;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const popup = root.tip();
+            if (step === 0) {
+                popup.delay = 0;
+                popup.lingerTime = 250;
+                popup.pointed = true;
+            } else if (step === 1) {
+                root.result.held = dock.noticeOpen;
+                popup.pointed = false;
+                root.result.lingers = popup.visible;
+            } else if (step === 5) {
+                root.result.left = [popup.visible, dock.noticeOpen];
+                popup.pointed = true;
+            } else if (step === 6) {
+                // The title of a thumbnail is a child of it.
+                root.find(popup.contentItem, "thumbnailTitle", [])[1].parent.picked();
+                root.result.picked = [root.dispatched, popup.visible, dock.noticeOpen];
+                popup.pointed = false;
+                // Over the icon for less than the delay: the notice never shows.
+                popup.delay = 200;
+                popup.pointed = true;
+                popup.pointed = false;
+            } else if (step === 10) {
+                root.result.brief = popup.visible;
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
