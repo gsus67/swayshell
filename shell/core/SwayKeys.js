@@ -167,7 +167,9 @@ function bindingTitle(binding, variables) {
 }
 
 function swayshellCommand(command) {
-    return /^exec\s+(?:--no-startup-id\s+)?(?:"(?:[^"]*\/)?swayshellctl"|'(?:[^']*\/)?swayshellctl'|(?:[^\s"']*\/)?swayshellctl)\s+([\w-]+)(?:\s+(.*))?$/.exec(command);
+    // swayshell-keys opens the panels without Python; its other actions are not swayshell commands.
+    return /^exec\s+(?:--no-startup-id\s+)?(?:"(?:[^"]*\/)?swayshellctl"|'(?:[^']*\/)?swayshellctl'|(?:[^\s"']*\/)?swayshellctl)\s+([\w-]+)(?:\s+(.*))?$/.exec(command)
+        || /^exec\s+(?:--no-startup-id\s+)?(?:[^\s"']*\/)?swayshell-keys\s+(startmenu|files|search|task-view)(?:\s+(.*))?$/.exec(command);
 }
 
 function shortcutAction(expanded) {
