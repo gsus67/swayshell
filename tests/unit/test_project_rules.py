@@ -64,6 +64,7 @@ concatenated, split in lines or with its extension in a variable; program checks
 import ast
 import builtins
 import inspect
+import itertools
 import os
 import pty
 import re
@@ -2391,7 +2392,7 @@ class ProjectRulesTests(unittest.TestCase):
 
     def test_every_changelog_section_is_separated_by_a_blank_line(self):
         lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
-        glued = [line for before, line in zip(lines, lines[1:]) if line.startswith("## ") and before.strip()]
+        glued = [line for before, line in itertools.pairwise(lines) if line.startswith("## ") and before.strip()]
         self.assertEqual([], glued)
 
     def test_binary_files_are_not_scanned(self):
