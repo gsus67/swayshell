@@ -14,7 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el aviso de lista incompleta cuenta bien las líneas que faltan. Si no se puede escribir la frase
   final, la tarea no se da por fallida; si no se puede escribir el resultado, se reintenta y, si sigue
   fallando, la ventana se cierra en vez de quedarse como trabajando. Mientras la tarea sigue en marcha,
-  una frase lo dice. «Cancelar» mientras se busca una actualización ya no deja carpetas temporales.
+  una frase lo dice. Interrumpir `swayshellctl update` o cerrar su terminal mientras se busca una
+  actualización ya no deja carpetas temporales.
 
 ## v0.1.125
 
