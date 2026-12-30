@@ -459,6 +459,29 @@ class CliStopTests(TemporaryCase):
             self.update(self.url)
         self.assert_started_again()
 
+    def test_an_interrupted_change_starts_the_service_again(self):
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        # One patch each: the removal is interrupted while publishing, the others while installing.
+        failure = patch.dict(harness.GLOBALS, install_module_tree=interrupt)
+        source = self.make(self.root / "new", "new")
+        with self.subTest("install"):
+            with failure, self.assertRaises(KeyboardInterrupt):
+                self.run_cli("module", "install", str(source), "--yes", isatty=False)
+            self.assert_started_again()
+        self.actions.clear()
+        with self.subTest("update"):
+            with failure, self.assertRaises(KeyboardInterrupt):
+                self.update(self.url)
+            self.assert_started_again()
+        self.actions.clear()
+        with self.subTest("remove"):
+            with patch.dict(harness.GLOBALS, publish=interrupt), self.assertRaises(KeyboardInterrupt):
+                self.run_cli("module", "remove", MODULE, "--yes", isatty=False)
+            self.assertTrue(self.installed.is_dir())
+            self.assert_started_again()
+
     def test_a_modified_module_is_not_started_again_after_a_failed_update(self):
         def refuse(*args, **kwargs):
             raise harness.ConfigError("boom")

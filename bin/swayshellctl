@@ -1221,7 +1221,7 @@ def restarted_on_failure(stopped, module_id, config_dir, state_dir):
     """Start again what was stopped for a change that failed and left the module in place."""
     try:
         yield
-    except Exception:
+    except (Exception, KeyboardInterrupt):
         if stopped and (config_dir / "modules" / module_id).is_dir():
             finish_module_setup(module_id, config_dir, state_dir)
         raise
@@ -1279,7 +1279,7 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
                         authorize_module(installed_path, state_dir / "module-trust", reviewed)
                     except (ConfigError, OSError) as error:
                         failure = error
-        except Exception:
+        except (Exception, KeyboardInterrupt):
             # The module stays as it was, so what was stopped is started again.
             if stopped:
                 finish_module_setup(module_id, config_dir, state_dir)
@@ -1356,7 +1356,7 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
                         choices = settings.get("modules") if isinstance(settings, dict) else None
                         choice = choices.get(module_id) if isinstance(choices, dict) else None
                         keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
-        except Exception:
+        except (Exception, KeyboardInterrupt):
             # The module stays as it was, so what was stopped is started again.
             if stopped:
                 finish_module_setup(module_id, modules_dir.parent, state_dir)
