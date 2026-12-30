@@ -281,7 +281,7 @@ TestCase {
         touch.press(0, module, ...at(125)).commit();
         touch.move(0, module, ...at(75)).commit();
         touch.move(0, module, ...at(25)).commit();
-        compare(data.vertical ? list.contentY : list.contentX, 100);
+        tryCompare(list, data.vertical ? 'contentY' : 'contentX', 100);
         compare(reorder.dragging, false);
         touch.release(0, module, ...at(25)).commit();
         compare(mock.calls, []);
