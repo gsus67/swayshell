@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
+  **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
+  **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y
+  el tamaño de texto se aplican también a él.
+- **Este equipo vuelve a aplicar los ajustes de Thunar** (vista de iconos, barra de menú oculta, ruta y
+  buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar.
+
 ## v0.1.134
 
 - **Las miniaturas se pueden pinchar.** En la barra de tareas y en el dock, el aviso de un icono ya no

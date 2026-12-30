@@ -1206,6 +1206,12 @@ config_dir=$config_home/swayshell
 app=$config_dir/app
 cli=$HOME/.local/bin/swayshellctl
 keys=$HOME/.local/bin/swayshell-keys
+# The «Open terminal here» entry that scripts/gtk-appearance.py links for Nautilus.
+case ${XDG_DATA_HOME:-} in
+    /*) nautilus_extension=$XDG_DATA_HOME ;;
+    *) nautilus_extension=$HOME/.local/share ;;
+esac
+nautilus_extension+=/nautilus-python/extensions/swayshell_terminal.py
 unit_dir=$config_home/systemd/user
 legacy_unit=sway-bar.service
 unit=swayshell.service
@@ -1640,6 +1646,7 @@ if $uninstall; then
     if ! $blocks_kept; then
         if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
         if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
+        if owns_link "$nautilus_extension" "$root/scripts/nautilus-terminal.py"; then rm -- "$nautilus_extension"; fi
         if owns_link "$app" "$root"; then rm -- "$app"; fi
         foot_removed=false
         # The foot.ini is dealt with before the generated theme goes: when it cannot be

@@ -535,7 +535,7 @@ FocusScope {
         "appearance-theme": [
             item("themes", "startmenu.theme_palette", "appearance", "Theme Palette Preset Tema Paleta", true),
             item("accents", "startmenu.accent", "palette", "Accent", true),
-            item("folder-colors", "startmenu.folder_color", "palette", "Folder color Thunar Carpetas", true)
+            item("folder-colors", "startmenu.folder_color", "palette", "Folder color Thunar Nautilus Carpetas", true)
         ],
         "appearance-fonts": [
             item("shell-font", "startmenu.shell_font", "font", "Interface font", true)
@@ -1469,7 +1469,7 @@ FocusScope {
                 return "";
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (entry.id === "step-files")
-                return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
+                return maintenanceData.thunar || maintenanceData.nautilus ? "" : "startmenu.thunar_missing";
             // Without /dev/kvm nothing is installed. Without a launcher the step installs: only a list that was
             // read can say there is none.
             if (maintenanceData.windows_vm_reason)
@@ -1536,7 +1536,7 @@ FocusScope {
         if (entry.id === "thispc" || entry.id === "task-manager") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (maintenance.launching) return "settings.working";
-            if (entry.id === "thispc") return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
+            if (entry.id === "thispc") return maintenanceData.thunar || maintenanceData.nautilus ? "" : "startmenu.thunar_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
         if (level === "energy") {

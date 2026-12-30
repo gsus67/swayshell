@@ -58,9 +58,20 @@ repositorio Extra y en Fedora desde el COPR `jdxcode/mise` con `dnf`.
 actualizaciones disponibles antes de pedir confirmación.
 [Guía del menú de inicio](STARTMENU.md).
 
-**Aplicaciones → Este equipo** abre `computer:///` en Thunar. También se abre
-con `swayshellctl files` o **Super+E** cuando Sway deja libre ese atajo.
-Si falta Thunar, la entrada permanece visible y la línea de estado indica el motivo.
+**Aplicaciones → Este equipo** abre `computer:///` en el explorador de archivos
+elegido. También se abre con `swayshellctl files` o **Super+E** cuando Sway deja
+libre ese atajo. Si faltan Thunar y Nautilus, la entrada permanece visible y la
+línea de estado indica el motivo.
+
+El explorador es Thunar salvo que elijas otro. En Fedora, **Inicio →
+Predeterminadas → Archivos** ofrece además Nautilus, con un botón para
+instalarlo; los dos quedan instalados y puedes cambiar cuando quieras. Si
+instalaste Nautilus por otra vía, elígelo ahí: hasta entonces otras aplicaciones
+pueden seguir el predeterminado del sistema al abrir una carpeta. Nautilus añade
+**Abrir terminal aquí** (Foot) al menú del clic derecho; si ya estaba abierto,
+ciérralo con `nautilus -q` para que cargue esa entrada. **Mostrar en carpeta**,
+desde un navegador u otra aplicación, lo atiende el servicio
+`org.freedesktop.FileManager1` de la sesión y no sigue esta elección.
 
 En `eleven` y `crystalshell`, `swayshellctl task-view` o **Super+Tab** (si está
 libre) abre la [vista de tareas](TEMAS.md#vista-de-tareas).
@@ -71,7 +82,8 @@ Los temas de swayshell controlan tanto la paleta de colores como las formas de
 la interfaz (radios de controles y paneles, grosor de borde, estilo de filas e
 interruptores cuadrados o en píldora mediante la clave `shape`; consulta la
 [guía de temas](TEMAS.md) y [Diseño y arquitectura](DISENO.md)). La paleta de swayshell
-se aplica a GTK 3 y GTK 4 y cambia con el tema de Apariencia. Thunar abre en
+se aplica a GTK 3 y GTK 4 (también a los colores de libadwaita, los de Nautilus)
+y cambia con el tema de Apariencia. Al abrirlo desde **Este equipo**, Thunar abre en
 vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
 una selección redondeada en el panel lateral. Los iconos siguen el modo:
 swayshell usa Papirus-Dark en oscuro y Papirus en claro (el instalador incluye

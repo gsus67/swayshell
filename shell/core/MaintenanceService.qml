@@ -43,7 +43,13 @@ Scope {
     }
 
     function openComputer(): void {
-        launch(["/usr/bin/thunar", "computer:///"], true);
+        // Super+E reaches here without the menu's check, and the script's own failure is not reported back.
+        if (data.thunar === false && data.nautilus === false) {
+            launchFinished(false, true);
+            return;
+        }
+        // The script opens the chosen file manager and applies Thunar's settings first.
+        launch(["/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"), "files", "computer:///"], true);
     }
 
     function openTaskManager(): void {

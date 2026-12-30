@@ -996,7 +996,7 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
     let closed = 0;
     const context = vm.createContext({data, terminal, launching: false,
         sessionLockScreen: {locked: false},
-        Quickshell: {screens: [{name: 'DP-1'}], env: () => '',
+        Quickshell: {screens: [{name: 'DP-1'}], env: () => '', shellPath: path => '/shell/' + path,
             execDetached: args => messages.push(args)},
         workspaceService: {focusedOutput: 'DP-1'}, panelHost: {close: () => closed++},
         I18n: {t: key => key}});
@@ -1008,7 +1008,8 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
     assert.equal(terminal.running, true);
     assert.equal(terminal.files, true);
     assert.deepEqual(Array.from(terminal.command), ['/usr/bin/systemd-run', '--user', '--collect',
-        '--expand-environment=no', '-p', 'Type=exec', '--', '/usr/bin/thunar', 'computer:///']);
+        '--expand-environment=no', '-p', 'Type=exec', '--', '/usr/bin/python3', '-B',
+        '/shell/../scripts/gtk-appearance.py', 'files', 'computer:///']);
     assert.ok(notification, 'session launch failures must notify the user');
     assert.ok(exit);
     context.maintenance = {launchFinished: vm.runInContext(
@@ -1017,11 +1018,20 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
     const onExited = vm.runInContext(`(code, status) => ${exit[1]}`, context);
     onExited(0, 0);
     assert.equal(messages.length, 0);
-    onExited(1, 0); // Type=exec reports a missing Thunar executable as failure.
+    onExited(1, 0); // a user unit that cannot start is a failure.
     assert.equal(messages.length, 1);
     assert.deepEqual(Array.from(messages[0]), ['/usr/bin/notify-send', '--',
         'startmenu.this_pc', 'startmenu.files_failed']);
 }
+// Without any file manager nothing is launched and the failure is reported (Super+E skips the menu's check).
+const terminal = {running: false};
+const failures = [];
+const context = vm.createContext({data: {thunar: false, nautilus: false}, terminal, launching: false,
+    launchFinished: (success, files) => failures.push([success, files])});
+vm.runInContext(method(service, 'openComputer'), context);
+context.openComputer();
+assert.equal(terminal.running, false);
+assert.deepEqual(failures, [[false, true]]);
 """
         subprocess.run([node, "-e", script], cwd=ROOT, check=True, timeout=10)  # noqa: S603 - resolved node, script built by this test
 

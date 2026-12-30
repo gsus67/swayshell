@@ -669,6 +669,55 @@ class GtkAppearanceTests(unittest.TestCase):
                 self.gtk["open_files"]("/")
                 launch.assert_called_once_with("/usr/bin/thunar", ["/usr/bin/thunar", "--", "/"])
 
+    def test_this_pc_gets_the_thunar_settings_too(self):
+        with patch("os.geteuid", return_value=1000), patch("os.access", return_value=True), \
+                patch("subprocess.run") as run, patch("os.execv") as launch:
+            self.gtk["main"](["files", "computer:///"])
+        self.assertEqual(run.call_count, len(self.gtk["THUNAR_SETTINGS"]))
+        launch.assert_called_once_with("/usr/bin/thunar", ["/usr/bin/thunar", "--", "computer:///"])
+        with patch("os.geteuid", return_value=1000), patch("os.execv") as launch:
+            self.assertEqual(self.gtk["main"](["files", "trash:///"]), 2)
+        launch.assert_not_called()
+
+    def test_files_opens_nautilus_only_when_chosen_and_links_its_terminal_entry(self):
+        link = self.root / "data/nautilus-python/extensions/swayshell_terminal.py"
+        (self.root / "mimeapps.list").write_text("[Added Associations]\ninode/directory=thunar.desktop;\n"
+                                                 "[Default Applications]\ninode/directory=org.gnome.Nautilus.desktop;\n")
+        with patch("os.access", return_value=True), patch("subprocess.run") as run, patch("os.execv") as launch:
+            self.gtk["open_files"]("/")
+        run.assert_not_called()  # the Thunar settings are only for Thunar
+        launch.assert_called_once_with("/usr/bin/nautilus", ["/usr/bin/nautilus", "--", "/"])
+        self.assertEqual(link.resolve(), SCRIPT.resolve().with_name("nautilus-terminal.py"))
+        # A desktop list is more specific than the general one; a file of the user's is kept.
+        (self.root / "sway-mimeapps.list").write_text("[Default Applications]\ninode/directory=thunar.desktop;\n")
+        link.unlink()
+        link.write_text("mine")
+        with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "sway"}), patch("os.access", return_value=True), \
+                patch("subprocess.run"), patch("os.execv") as launch:
+            self.gtk["open_files"]("/")
+            self.gtk["link_nautilus_extension"](self.root / "data")
+        launch.assert_called_once_with("/usr/bin/thunar", ["/usr/bin/thunar", "--", "/"])
+        self.assertEqual(link.read_text(), "mine")
+
+    def test_only_the_installed_file_manager_is_opened(self):
+        for installed, expected in (("/usr/bin/nautilus", "/usr/bin/nautilus"),
+                                    ("/usr/bin/thunar", "/usr/bin/thunar"), (None, None)):
+            with self.subTest(installed=installed), \
+                    patch("os.access", side_effect=lambda path, *_, installed=installed: path == installed), \
+                    patch("subprocess.run"), patch("os.execv") as launch:
+                result = self.gtk["open_files"]("/")
+                if expected:
+                    launch.assert_called_once_with(expected, [expected, "--", "/"])
+                else:
+                    self.assertEqual(result, 1)
+                    launch.assert_not_called()
+
+    def test_libadwaita_colors_come_from_the_palette_in_gtk_4_only(self):
+        css = self.gtk["render_css"](PALETTE).decode()
+        for name in ("window_bg_color", "view_bg_color", "headerbar_bg_color", "sidebar_bg_color", "accent_bg_color"):
+            self.assertRegex(css, rf"@define-color {name} @swayshell_\w+;")
+        self.assertNotIn("window_bg_color", self.gtk["render_css"](PALETTE, gtk3=True).decode())
+
     def test_translucent_and_solid_css_follow_opacity(self):
         glass = self.gtk["render_css"](PALETTE, gtk3=True, opacity=0.80).decode()
         self.assertIn("@define-color swayshell_window_bg alpha(@swayshell_base, 0.80);", glass)
