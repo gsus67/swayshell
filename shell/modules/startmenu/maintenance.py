@@ -1950,6 +1950,17 @@ def web_app_exists(url):
     return False
 
 
+def web_app_lacks_icon(url, directory_fd=None):
+    """Whether the shortcut of a person's own URL kept the generic icon, so creating it again may replace it."""
+    if url in PACKAGED_LAUNCHER_ICONS:
+        return False
+    if directory_fd is None:
+        with open_app_directory(web_app_directory()) as fd:
+            return fd is not None and web_app_lacks_icon(url, fd)
+    fields = web_app_fields(directory_fd, web_app_id(url))
+    return fields is not None and fields.get("Icon") == "web-browser"
+
+
 def web_app_class_taken(directory_fd, app_id, window_class):
     # The taskbar ignores case and gives no icon when two entries claim the same window.
     wanted = window_class.lower()
@@ -1983,7 +1994,7 @@ def web_app_command(installing, name_or_id, url="", *, required=False, chromium_
             issue = "startmenu.web_app_name_invalid"
         elif not valid_web_url(url):
             issue = "startmenu.web_app_url_invalid"
-        elif web_app_exists(url):
+        elif web_app_exists(url) and not web_app_lacks_icon(url):
             issue = "startmenu.web_app_exists"
         elif web_app_window_taken(url, browser):
             issue = "startmenu.web_app_window_taken"
@@ -2021,18 +2032,25 @@ def web_app_mutation(arguments):
             # Keep temporary-file creation and cleanup in the directory we checked.
             extension, image = launcher_icon(url)
             app_id = web_app_id(url)
+            icon_name = f".{app_id}{extension}"
+            icon_path = str(directory / icon_name)
+            # A desktop entry cannot name an icon whose path has a backslash or unprintable characters.
+            usable_icon = bool(image) and icon_path.isprintable() and "\\" not in icon_path
             with open_app_directory(directory, create=True) as fd, tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=f"/proc/self/fd/{fd}",
             ) as entry:
                 fcntl.flock(fd, fcntl.LOCK_EX)
-                if os.path.lexists(f"/proc/self/fd/{fd}/{app_id}"):
-                    raise FileExistsError(app_id)
+                exists = os.path.lexists(f"/proc/self/fd/{fd}/{app_id}")
+                # A shortcut left without icon is written again, and only once it can name an icon.
+                if exists:
+                    if not web_app_lacks_icon(url, fd):
+                        raise FileExistsError(app_id)
+                    if not usable_icon:
+                        raise CatalogError("startmenu.web_app_icon_missing")
                 if web_app_class_taken(fd, app_id, window_class):
                     raise CatalogError("startmenu.web_app_window_taken")
-                icon_name = f".{app_id}{extension}"
-                icon_path = str(directory / icon_name)
                 icon = "web-browser"
-                if image and icon_path.isprintable() and "\\" not in icon_path:
+                if usable_icon:
                     with tempfile.NamedTemporaryFile(dir=f"/proc/self/fd/{fd}") as icon_file:
                         icon_file.write(image)
                         icon_file.flush()
@@ -2047,7 +2065,12 @@ def web_app_mutation(arguments):
                             f'Icon={icon}\nTerminal=false\nStartupWMClass={window_class}\n'
                             f'{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
                 entry.flush()
-                os.link(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                if exists:
+                    os.replace(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd)
+                    # Python 3.11 fails to close a temporary file whose name is gone: give it back.
+                    os.link(app_id, Path(entry.name).name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                else:
+                    os.link(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
             return 0
         if len(arguments) == 3 and arguments[:2] == ["remove", "--"]:
             app_id = arguments[2]

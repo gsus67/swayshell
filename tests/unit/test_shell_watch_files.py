@@ -14,8 +14,13 @@ from tests.unit.qml_source import bare, block_end
 
 SHELL = ROOT / "shell"
 OPTION = re.compile(r"^[ \t]*settings\.watchFiles[ \t]*:[ \t]*false[ \t]*;?[ \t]*$", re.MULTILINE)
+<<<<<<< HEAD
 # Roots the repository ships: the bar, the Polkit agent, the installer window and the window of a long task.
 EXPECTED = {"shell/shell.qml", "shell/polkit.qml", "shell/installer/installer.qml", "shell/task.qml"}
+=======
+# Roots the repository ships: the bar, the Polkit agent, the installer window and the module authorization.
+EXPECTED = {"shell/shell.qml", "shell/polkit.qml", "shell/installer/installer.qml", "shell/trust.qml"}
+>>>>>>> origin/main
 
 
 def roots_without_option(source: str) -> int:

@@ -18,6 +18,8 @@ from icon_colors import MAX_EDGE, PNG_SIGNATURE, classify_icon, whole_ico, whole
 
 CURL = "/usr/bin/curl"
 HTML_MAX_BYTES = 512 * 1024
+# A page over its limit is dropped whole with the icons it declares, and large sites pass 512 KiB.
+PAGE_MAX_BYTES = 2 * 1024 * 1024
 ICON_MAX_BYTES = 256 * 1024
 # Image formats of a launcher icon: the file stored next to its entry and the path of a direct icon URL.
 IMAGE_EXTENSIONS = (".png", ".ico", ".svg")
@@ -496,7 +498,7 @@ def _discover_icons(curl, url, valid_url, resolve):
         return _get_image(curl, page, resolve) if valid_url(page) else None
     links = IconLinks()
     try:
-        links.feed(download(curl, page, HTML_MAX_BYTES, resolve).decode("utf-8", errors="replace"))
+        links.feed(download(curl, page, PAGE_MAX_BYTES, resolve).decode("utf-8", errors="replace"))
         links.close()
     except (ValueError, AssertionError):
         pass  # A malformed page (huge character reference) keeps the links read and the fallback.

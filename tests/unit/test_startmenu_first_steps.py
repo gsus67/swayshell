@@ -367,7 +367,7 @@ ShellRoot {
         function appIcon(ids, candidates, generic, themeFirst) { return ""; }
         function busy() { return false; }
         function refresh() {}
-        function launch(entry, origin) {}
+        function launch(entry, origin) { return true; }
         function togglePinned(entry) {}
         function setMoreOpen(open) {}
     }
@@ -460,6 +460,11 @@ ShellRoot {
                     if (root.scenario === "no-thunar")
                         root.check(loader.item.unavailableReason(root.row("step-files")) === "startmenu.thunar_missing",
                             "Once asked, a missing Thunar dims the files step");
+                    if (root.scenario === "guide") {
+                        loader.item.launchApp(root.app("foot.desktop"));
+                        root.check(loader.item.closing && loader.item.localMessage === "",
+                            "A started launch closes the menu without saying it is busy");
+                    }
                     console.log("LOGIN_OK"); Qt.quit();
                 }
             } catch (error) {

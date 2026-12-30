@@ -64,6 +64,7 @@ concatenated, split in lines or with its extension in a variable; program checks
 import ast
 import builtins
 import inspect
+import itertools
 import os
 import pty
 import re
@@ -842,7 +843,8 @@ sin redirecciones (`http.followRedirects=false`), sin plantillas
 (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), en un directorio
 temporal privado, mostrando el commit y el SHA-256 del contenido antes de
 instalar; nada automático ni al arrancar, y nunca se autoriza su código sin
-que una persona escriba su ID en una terminal, salvo los módulos clonados
+que una persona pulse «Sí» en la ventana Sí/No de autorización o escriba su
+ID en una terminal, salvo los módulos clonados
 exactamente de esa dirección (`OFFICIAL_MODULES_URL`, comparada carácter a
 carácter), que se autorizan cuando la persona pulsa Instalar o usa
 `module install --enable`, y de nuevo al aceptar una actualización; (f) las instalaciones que el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
@@ -2387,6 +2389,11 @@ class ProjectRulesTests(unittest.TestCase):
             code |= found
         self.assertEqual(set(), {name for name in code if not is_code(name)}, "AGENTS.md: code not read as code")
         self.assertLessEqual(code, texts)
+
+    def test_every_changelog_section_is_separated_by_a_blank_line(self):
+        lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+        glued = [line for before, line in itertools.pairwise(lines) if line.startswith("## ") and before.strip()]
+        self.assertEqual([], glued)
 
     def test_binary_files_are_not_scanned(self):
         names = set(scanned_names())

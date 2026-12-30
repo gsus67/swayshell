@@ -30,6 +30,8 @@ PROCESS_LIFETIME = {
     "core/PackageWindow.qml": 1,
     "core/ExeSavesWindow.qml": 1,
     "modules/quicksettings/QuickSettings.qml": 1,
+    # The root of the authorization window's own process: it only exits it.
+    "trust.qml": 1,
 }
 
 # What builds objects that can die before the shell does: a screen's surface, the rows of a list.
@@ -57,6 +59,7 @@ DEFERRED_TIMERS = {
     "core/FirewallView.qml": {"activityLater": ["view.loadActivity()"], "keepFocusLater": ["view.keepFocus()"],
                               "restoreFocusLater": ["view.restoreFocus()"]},
     "core/LockBox.qml": {"focusLater": ["box.focusInput()"]},
+    "core/ModuleTrustWindow.qml": {"focusLater": ["buttons.cancelItem.forceActiveFocus()"]},
     "core/NightlightService.qml": {"toggleLater": ["service.toggle()"]},
     "core/NotificationService.qml": {"limitLater": ["service.enforceLimit()"]},
     "core/PolkitPrompt.qml": {"focusLater": ["prompt.focusInput()"]},
