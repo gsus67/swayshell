@@ -142,7 +142,7 @@ BarModule {
                     // Forgotten once the release is handled: the keyboard has no press to compare with.
                     onPressedChanged: {
                         if (pressed) button.pressedKey = button.menuKey;
-                        else Qt.callLater(() => button.pressedKey = "");
+                        else Qt.callLater(() => { if (button) button.pressedKey = ""; });
                     }
                 }
                 TapHandler {

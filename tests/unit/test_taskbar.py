@@ -257,7 +257,7 @@ class TaskbarTests(unittest.TestCase):
     def test_click_is_ignored_when_the_list_reorders_before_the_release(self):
         data = self.probe(REORDER_CLICK_PROBE)
         expected = {"left": [], "middle": [], "still_left": ["activate:1"],
-                    "still_middle": ["secondary:1"], "no_press": ["activate:2"]}
+                    "still_middle": ["secondary:1"], "no_press": ["activate:2"], "resized": []}
         self.assertEqual(data, {"widget": expected, "dock": expected})
 
     def test_thumbnails_never_reach_the_disk(self):
@@ -1608,6 +1608,13 @@ ShellRoot {
                     root.actions = [];
                     button.clicked();
                     result.no_press = root.actions;
+                    // A shorter list rebuilds the buttons while the icon is still held.
+                    const at = button.mapToItem(surface, button.width / 2, button.height / 2);
+                    root.actions = [];
+                    mouse.mousePress(surface, at.x, at.y, Qt.LeftButton);
+                    mock.items = [root.one];
+                    mouse.mouseRelease(surface, at.x, at.y, Qt.LeftButton);
+                    result.resized = root.actions;
                 }
             }
             step++;
@@ -1618,7 +1625,7 @@ ShellRoot {
 
 
 MIDDLE_PROBE = """
-importQtQuick
+import QtQuick
 import Quickshell
 import qs.core
 ShellRoot {
