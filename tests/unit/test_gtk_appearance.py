@@ -293,6 +293,61 @@ class GtkAppearanceTests(unittest.TestCase):
                 self.gtk["configure_gtk"](PALETTE)
                 self.assertEqual((theme / "48x48/places" / added).read_text(), "<svg/>")
 
+    def test_a_replaced_icon_keeps_the_theme(self):
+        self.colored_papirus()
+        icons = self.root / "data/icons"
+        source = icons / "Papirus-Dark/48x48/places"
+        same = self.root / "same.svg"
+        for color, replacement in (("111111", "content"), ("222222", "link")):
+            with self.subTest(replacement=replacement), patch("subprocess.run"):
+                theme = icons / f"SwayShell-Papirus-Dark-{color}"
+                icon = theme / "48x48/places/folder.svg"
+                self.gtk["configure_gtk"]({**PALETTE, "accent": f"#{color}"})
+                self.assertTrue(self.gtk["own_theme"](theme))
+                if replacement == "content":
+                    icon.write_text("<svg/>")
+                else:
+                    # Even with the same content, a link is not what swayshell wrote.
+                    same.write_bytes(icon.read_bytes())
+                    icon.unlink()
+                    icon.symlink_to(same)
+                mine = icon.read_bytes()
+                self.assertFalse(self.gtk["own_theme"](theme))
+                # Neither a Papirus change nor another color may take the replaced icon away.
+                (source / f"folder-blue-{color}.svg").write_text('<svg><path fill="#2020cc"/></svg>')
+                self.gtk["configure_gtk"]({**PALETTE, "accent": f"#{color}"})
+                self.assertFalse((theme / f"48x48/places/folder-{color}.svg").exists())
+                self.gtk["configure_gtk"](PALETTE)
+                self.assertEqual(icon.read_bytes(), mine)
+
+    def test_an_unreadable_icon_keeps_the_theme_selected(self):
+        self.colored_papirus()
+        theme = self.root / "data/icons/SwayShell-Papirus-Dark-abcdef"
+        read_bytes = Path.read_bytes
+
+        def read(path):
+            if theme in path.parents and path.suffix == ".svg":
+                raise PermissionError(path)
+            return read_bytes(path)
+
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+            (self.root / "data/icons/Papirus-Dark/48x48/places/folder-blue-music.svg").touch()
+            with patch.object(Path, "read_bytes", read):
+                self.gtk["configure_gtk"](PALETTE)
+                self.assertFalse(self.gtk["own_theme"](theme))
+        self.assert_icon_theme(theme.name)
+
+    def test_a_user_svg_in_an_old_theme_is_never_deleted(self):
+        self.colored_papirus()
+        # Published versions only made links: a plain file with a folder name is the user's.
+        old = self.old_theme("SwayShell-Papirus-Dark-orange")
+        (old / "48x48/places/folder-mio.svg").write_text("<svg/>")
+        self.assertFalse(self.gtk["own_theme"](old))
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        self.assertEqual((old / "48x48/places/folder-mio.svg").read_text(), "<svg/>")
+
     def old_theme(self, name, header=None):
         """A theme in the shape of the earlier generated ones: links to the Papirus icons."""
         theme = self.root / "data/icons" / name

@@ -672,9 +672,13 @@ def source_stamp(sources):
     return digest.hexdigest()
 
 
-def icons_stamp(names):
-    """A fingerprint of the exact set of icons of a generated theme (paths inside it)."""
-    return hashlib.sha256(b"\0".join(sorted(map(os.fsencode, names)))).hexdigest()
+def icons_stamp(theme, names):
+    """A fingerprint of the exact icons of a generated theme: their paths inside it and content."""
+    digest = hashlib.sha256()
+    for name in sorted(names):
+        # A path has no NUL and a digest has a fixed length: the entries cannot run together.
+        digest.update(os.fsencode(name) + b"\0" + hashlib.sha256((theme / name).read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def own_theme(theme):
@@ -698,16 +702,25 @@ def own_theme(theme):
         if len(parts) < 3:
             if entry.is_symlink() or not entry.is_dir():
                 return False
-        # Earlier versions linked the icons instead of writing them; a link is removed, not followed.
         elif (
             len(parts) > 3
-            or (entry.is_dir() and not entry.is_symlink())
-            or (not listed and not LEGACY_ICON.fullmatch(parts[2]))
+            # Listed icons are plain files. A link or a special file there is not ours.
+            or (listed and (entry.is_symlink() or not entry.is_file()))
+            # Earlier versions only linked the icons; a link is removed, not followed.
+            or (
+                not listed
+                and not (entry.is_symlink() and LEGACY_ICON.fullmatch(parts[2]))
+            )
         ):
             return False
         else:
             icons.append("/".join(parts))
-    return not listed or listed[1] == icons_stamp(icons).encode("ascii")
+    if not listed:
+        return True
+    try:
+        return listed[1] == icons_stamp(theme, icons).encode("ascii")
+    except OSError:
+        return False  # an icon that cannot be checked may be the user's
 
 
 def remove_old_themes(data, current):
@@ -758,7 +771,7 @@ def papirus_folder_theme(data, source, color):
             with open(theme / relative / target, "x", encoding="utf-8") as output:
                 output.write(recolor_folder(icon.read_text(encoding="utf-8"), main, color))
         directories = list(dict.fromkeys(relative for relative, _, _ in sources))
-        icons_key = icons_stamp(f"{relative}/{target}" for relative, target, _ in sources)
+        icons_key = icons_stamp(theme, (f"{relative}/{target}" for relative, target, _ in sources))
         index = (f"[Icon Theme]\nName={name}\nInherits={source.name}\n"
                  f"Directories={','.join(directories)}\n{stamp}{PAPIRUS_ICONS}={icons_key}\n")
         for directory in directories:
