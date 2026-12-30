@@ -87,6 +87,15 @@ class ModulePackagesWindowTests(unittest.TestCase):
                 with self.subTest(language=language, key=key):
                     self.assertIn("{packages}", messages["modules_manager." + key])
 
+    def test_the_yes_no_window_never_promises_an_installation_from_a_terminal(self):
+        # The same text is shown when nothing installs them: "Authorize" alone, or --window from a terminal.
+        for language, words in (("es", ("al activarlo", "desde una terminal no")),
+                                ("en", ("when it enables", "from a terminal they are not"))):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for word in words:
+                with self.subTest(language=language, word=word):
+                    self.assertIn(word, messages["modules_manager.packages_preview"])
+
     def test_the_names_reach_the_engine_as_one_argument_without_a_shell(self):
         body = re.search(r"\n    function packagesCommand\(.*?\n    \}\n", WINDOW, re.DOTALL).group(0)
         self.assertIn('"module_packages", I18n.selectedLanguage, "install", names.join(" "), "--"', body)

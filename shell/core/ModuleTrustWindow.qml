@@ -9,7 +9,7 @@ import qs.ui
 // The Yes/No question to authorize an external module or to remove a module (shell/trust.qml). It sits in the
 // overlay layer and owns the keyboard. No has the focus and Yes is only enabled one second after the window is
 // on screen, so a click or a key meant for something else never accepts. It shows the name, the ID and the warning;
-// to authorize, the rest is behind a details button.
+// to authorize, the rest is behind a details button, except what gets installed.
 PanelWindow {
     id: window
 
@@ -23,9 +23,13 @@ PanelWindow {
     property bool armed: false
     // Closed again for every request.
     property bool detailsOpen: false
+    readonly property string setupText: String(request?.setup ?? "")
     signal answered(bool accepted)
 
-    onRequestChanged: detailsOpen = false
+    onRequestChanged: {
+        detailsOpen = false;
+        scroll.contentY = 0;
+    }
     onDetailsOpenChanged: scroll.contentY = 0
 
     visible: request !== null
@@ -54,7 +58,7 @@ PanelWindow {
 
     // What does not fit is also reached with the keyboard: the buttons leave Page Up and Page Down alone.
     function scrollPage(step: int): void {
-        if (!detailsOpen)
+        if (!scroll.visible)
             return;
         const bottom = Math.max(0, scroll.contentHeight - scroll.height);
         scroll.contentY = Math.max(0, Math.min(bottom, scroll.contentY + step * scroll.height * 0.8));
@@ -95,7 +99,7 @@ PanelWindow {
             width: Math.min(parent.width - 2 * Theme.spacing, Theme.menuWidth * 1.5)
             height: Math.min(parent.height - 2 * Theme.spacing,
                 header.height + footer.height + 3 * Theme.menuPadding
-                    + (window.detailsOpen ? details.implicitHeight + Theme.menuPadding : 0))
+                    + (scroll.visible ? content.implicitHeight + Theme.menuPadding : 0))
             radius: Theme.panelRadius
             color: Theme.panelBackground
             border.width: Theme.borderWidth
@@ -151,13 +155,6 @@ PanelWindow {
                         : "modules_manager.trust_window_warning")
                     color: Theme.warning
                 }
-                // Never behind the details button: the Yes also starts this.
-                Line {
-                    id: setupNotice
-                    visible: text !== ""
-                    text: String(window.request?.setup ?? "")
-                    color: Theme.text
-                }
             }
 
             Flickable {
@@ -169,37 +166,53 @@ PanelWindow {
                     bottom: footer.top
                     leftMargin: Theme.menuPadding
                     rightMargin: Theme.menuPadding
-                    topMargin: window.detailsOpen ? Theme.menuPadding : 0
+                    topMargin: scroll.visible ? Theme.menuPadding : 0
                     bottomMargin: Theme.menuPadding
                 }
-                visible: window.detailsOpen
+                visible: window.detailsOpen || window.setupText !== ""
                 clip: true
                 // The room of the bar is always kept: the wrapped height never depends on whether it shows.
                 contentWidth: width - scrollBar.implicitWidth - Theme.menuRowSpacing
-                contentHeight: details.implicitHeight
+                contentHeight: content.implicitHeight
                 ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
 
                 Column {
-                    id: details
+                    id: content
                     width: parent.width
                     spacing: Theme.spacing
 
-                    Field { key: "modules_manager.field_id"; value: window.request?.id }
-                    Field { key: "modules_manager.field_origin"; value: window.request?.origin }
-                    Field {
-                        visible: !!window.request?.commit
-                        key: "modules_manager.field_commit"
-                        value: window.request?.commit
+                    // Never behind the details button: the Yes also starts this. It scrolls, so a long list of
+                    // programs never pushes the buttons off the screen.
+                    Line {
+                        id: setupNotice
+                        visible: window.setupText !== ""
+                        text: window.setupText
+                        color: Theme.text
                     }
-                    Field { key: "modules_manager.field_sha256"; value: window.request?.sha256 }
-                    Field {
-                        key: "modules_manager.field_network"
-                        value: I18n.t(window.request?.network === true
-                            ? "modules_manager.network_yes" : "modules_manager.network_no")
+
+                    Column {
+                        id: details
+                        visible: window.detailsOpen
+                        width: parent.width
+                        spacing: Theme.spacing
+
+                        Field { key: "modules_manager.field_id"; value: window.request?.id }
+                        Field { key: "modules_manager.field_origin"; value: window.request?.origin }
+                        Field {
+                            visible: !!window.request?.commit
+                            key: "modules_manager.field_commit"
+                            value: window.request?.commit
+                        }
+                        Field { key: "modules_manager.field_sha256"; value: window.request?.sha256 }
+                        Field {
+                            key: "modules_manager.field_network"
+                            value: I18n.t(window.request?.network === true
+                                ? "modules_manager.network_yes" : "modules_manager.network_no")
+                        }
+                        Field { key: "modules_manager.field_capabilities"; value: window.request?.capabilities }
+                        Field { key: "modules_manager.field_required"; value: window.request?.required }
+                        Field { key: "modules_manager.field_optional"; value: window.request?.optional }
                     }
-                    Field { key: "modules_manager.field_capabilities"; value: window.request?.capabilities }
-                    Field { key: "modules_manager.field_required"; value: window.request?.required }
-                    Field { key: "modules_manager.field_optional"; value: window.request?.optional }
                 }
             }
 

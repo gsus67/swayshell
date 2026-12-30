@@ -1377,7 +1377,9 @@ class ModuleCliTests(unittest.TestCase):
         # The only Text type is the plain one; a second one would need its own PlainText.
         self.assertEqual(len(re.findall(r"\bText\s*\{", code)), 1)
         self.assertIn("component StatusText: Text {\n        color: Theme.muted\n        textFormat: Text.PlainText", code)
-        self.assertEqual(code.count("Quickshell.shellPath("), 1)
+        # The second path is the progress window that installs the missing programs, and nothing else.
+        self.assertEqual(code.count("Quickshell.shellPath("), 2)
+        self.assertEqual(code.count('Quickshell.shellPath("core/task_runner.py"),'), 1)
         self.assertIn('readonly property string controller: Quickshell.shellPath("../bin/swayshellctl")', code)
         self.assertIn("controller, ...args]", code)
         self.assertIn('"/usr/bin/systemd-run", "--user"', code)

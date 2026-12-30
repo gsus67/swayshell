@@ -2631,7 +2631,7 @@
   "modules_manager.state_disabled": "Disabled",
   "modules_manager.state_untrusted": "Not authorized",
   "modules_manager.state_missing": "Missing packages",
-  "modules_manager.packages_preview": "These programs will be installed: {packages}. The system may ask for your password.",
+  "modules_manager.packages_preview": "It needs these missing programs: {packages}. The module window installs them when it enables the module, and the system may ask for your password; from a terminal they are not installed automatically.",
   "modules_manager.confirm_install": "Install {module}? These programs will be installed: {packages}. The system may ask for your password.",
   "modules_manager.confirm_enable": "Enable {module}? These programs will be installed: {packages}. The system may ask for your password.",
   "modules_manager.confirm_packages": "Install what {module} lacks? These programs will be installed: {packages}. The system may ask for your password.",

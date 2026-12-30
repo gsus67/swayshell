@@ -182,7 +182,7 @@ def packages_to_install(packages):
 
 
 def install_notice(packages):
-    """What enabling the module installs, in the person's language; "" with nothing missing."""
+    """The programs it lacks and who installs them, in the person's language; "" with nothing missing."""
     names = packages_to_install(packages)
     return t("modules_manager.packages_preview", packages=", ".join(names)) if names else ""
 
@@ -1202,7 +1202,7 @@ def ask_trust_window(module, *, origin, commit, sha256):
         "capabilities": plain_text(", ".join(module["permissions"]), 1024),
         "required": shortened_list(package_list(packages.get("required", []))),
         "optional": shortened_list(package_list(packages.get("optional", []))),
-        # Never shortened nor behind the details: the module window installs these after the Yes.
+        # Never shortened nor behind the details (the window scrolls it): the module window installs these.
         "setup": "\n".join(filter(None, (install_notice(packages), setup_notice(module["id"])))),
     })
 

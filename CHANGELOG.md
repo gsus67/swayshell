@@ -16,6 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   sistema, y el módulo aparece solo. Si se cancela o falla, queda como «Faltan paquetes», dice cuáles y
   ofrece «Reintentar»; Ajustes también los nombra. `swayshellctl module update` en terminal no los
   instala: se hace después desde la ventana de módulos.
+- **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin
+  cambiar el tamaño de la ficha, y el botón Atrás del ratón vuelve a Ajustes rápidos desde los paneles sin
+  botón propio en la barra, como Pantallas, Red o Batería, también sobre sus controles.
 
 ## v0.1.134
 
