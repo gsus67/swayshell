@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import io
 import json
 import os
@@ -1027,6 +1028,26 @@ class WebIconsTests(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(directory)), sorted([app_id, icon.name]))
             # With its icon it is an ordinary duplicate again.
             self.assertIsNone(command(True, "Mine", page))
+
+    def test_replacing_a_web_app_keeps_the_temporary_name_until_it_is_closed(self):
+        mutation = self.maintenance["web_app_mutation"]
+        real = tempfile.NamedTemporaryFile
+
+        @contextlib.contextmanager
+        def strict(*args, **kwargs):
+            with real(*args, **kwargs) as entry:
+                yield entry
+                os.lstat(entry.name)  # Python 3.11 raises on close when the name is already gone.
+
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(mutation.__globals__, {
+            "web_app_directory": lambda: Path(temporary), "available": lambda _path: True,
+            "launcher_icon": Mock(side_effect=[("", b""), (".png", make_png())]),
+        }), patch.dict(os.environ, {"XDG_DATA_HOME": temporary, "XDG_DATA_DIRS": temporary + "/none"}):
+            create = ["create", "--", "Mine", "https://mine.example/", "/usr/bin/chromium"]
+            self.assertEqual(mutation(create), 0)
+            with patch("tempfile.NamedTemporaryFile", strict):
+                self.assertEqual(mutation(create), 0)
+            self.assertEqual(len(os.listdir(temporary)), 2)
 
     def test_bundle_script_takes_the_page_icons_only_for_the_corsair_hub(self):
         script = self.bundle_script()

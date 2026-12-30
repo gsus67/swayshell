@@ -2020,8 +2020,11 @@ def web_app_mutation(arguments):
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 exists = os.path.lexists(f"/proc/self/fd/{fd}/{app_id}")
                 # A shortcut left without icon is written again, and only once an icon has arrived.
-                if exists and not (image and web_app_lacks_icon(url, fd)):
-                    raise FileExistsError(app_id)
+                if exists:
+                    if not web_app_lacks_icon(url, fd):
+                        raise FileExistsError(app_id)
+                    if not image:
+                        raise CatalogError("startmenu.web_app_icon_missing")
                 if web_app_class_taken(fd, app_id, window_class):
                     raise CatalogError("startmenu.web_app_window_taken")
                 icon_name = f".{app_id}{extension}"
@@ -2044,6 +2047,8 @@ def web_app_mutation(arguments):
                 entry.flush()
                 if exists:
                     os.replace(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd)
+                    # Python 3.11 fails to close a temporary file whose name is gone: give it back.
+                    os.link(app_id, Path(entry.name).name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
                 else:
                     os.link(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
             return 0

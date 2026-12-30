@@ -1725,9 +1725,19 @@ class PackageMenuTests(unittest.TestCase):
     def test_web_app_reports_name_url_and_duplicate_errors_in_each_language(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
             "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium",
+            "launcher_icon": lambda page: (".png", b"icon") if page == "https://example.org/" else ("", b""),
         }):
-            url = "https://example.org/"
-            self.assertEqual(self.helper["web_app_mutation"](["create", "--", "Editor", url, "/usr/bin/chromium"]), 0)
+            url, bare = "https://example.org/", "https://bare.example/"
+            for page in (url, bare):
+                create = ["create", "--", "Editor", page, "/usr/bin/chromium"]
+                self.assertEqual(self.helper["web_app_mutation"](create), 0)
+            # Left without icon it is not a duplicate yet: it is offered again and says why nothing changed.
+            self.assertIsNotNone(self.helper["web_app_command"](True, "Editor", bare))
+            with patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["web_app_mutation"](create), 1)
+            message = self.functions["t"]("startmenu.web_app_icon_missing")
+            self.assertNotEqual(message, "startmenu.web_app_icon_missing")
+            self.assertEqual(output.getvalue(), message + "\n")
             for inputs, spanish, english in (
                 (["Editor /"], "nombre del acceso no es válido", "shortcut name is invalid"),
                 (["Editor", "http://example.org/"], "URL HTTPS no es válida", "HTTPS URL is invalid"),
