@@ -381,6 +381,7 @@ class TaskRoutingTest(unittest.TestCase):
     def test_declared_actions_run_in_the_window(self):
         for engine, action in (("maintenance", "add-flathub"), ("maintenance", "shell-update"),
                                ("maintenance", "shell-update-main"), ("maintenance", "shell-rollback"),
+                               ("maintenance", "install-package"), ("maintenance", "remove-game"),
                                *(("cleanup", action) for action in
                                  ("tmp", "cache", "packages", "orphans", "coredumps", "journal"))):
             with self.subTest(action=action):
@@ -393,6 +394,7 @@ class TaskRoutingTest(unittest.TestCase):
     def test_anything_else_keeps_its_terminal(self):
         for label, options, engine, action in (
                 ("undeclared", {}, "maintenance", "upgrade"),
+                ("picks from a list in a terminal", {}, "maintenance", "install-messaging"),
                 ("needs a password in a terminal", {"installed": False}, "maintenance", "shell-update")):
             with self.subTest(label):
                 self.assertEqual(self.route(engine, action, **options), [("foot", self.FOOT)])
@@ -433,6 +435,19 @@ class EngineTest(unittest.TestCase):
                 [["dnf5", "upgrade"]], "Packages", "startmenu.source_fedora", list))
         text, = asked
         self.assertIn("dnf5 upgrade", text)
+
+    def test_maintenance_elevates_with_polkit_and_answers_the_manager_only_in_the_window(self):
+        import maintenance
+
+        args = [maintenance.SUDO, "--", maintenance.DNF5, "install", "--", "btop"]
+        command = maintenance.window_command(args)
+        self.assertEqual(command[0], maintenance.SYSTEMD_RUN)
+        self.assertEqual(command[command.index(maintenance.PKEXEC) + 1:],
+                         [maintenance.DNF5, "--assumeyes", "install", "--", "btop"])
+        self.assertNotIn(maintenance.SUDO, command)
+        with patch.dict(os.environ):
+            del os.environ[task_progress.TASK_ENV]
+            self.assertEqual(maintenance.window_command(args), args)
 
     def test_cleanup_shows_what_it_will_delete_before_asking(self):
         import cleanup
@@ -850,11 +865,14 @@ class TaskWiringTest(unittest.TestCase):
         import maintenance
 
         everything = ["add-flathub", "shell-rollback", "shell-update", "shell-update-main"]
+        installs = [action for action, (component, _) in maintenance.WINDOW_ACTIONS.items() if component is None]
+        for action in ("install-package", "install-ai", "remove-game", "remove-windows-vm"):
+            self.assertIn(action, installs)
         with patch.object(maintenance.exe_thumbnail, "registered", lambda: True):
             with patch.object(maintenance, "component_available", lambda name: name == "flatpak"):
-                self.assertEqual(maintenance.window_actions(), ["add-flathub"])
+                self.assertEqual(maintenance.window_actions(), sorted(["add-flathub", *installs]))
             with patch.object(maintenance, "component_available", lambda _name: True):
-                self.assertEqual(maintenance.window_actions(), everything)
+                self.assertEqual(maintenance.window_actions(), sorted([*everything, *installs]))
 
     def test_icon_tools_are_only_needed_with_exe_thumbnails_on(self):
         import maintenance

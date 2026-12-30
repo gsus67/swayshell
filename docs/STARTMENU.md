@@ -735,19 +735,42 @@ valores.
   habilitados en fwupd.
 
 Elige la acción en el menú. **Añadir Flathub**, **Actualizar swayshell**,
-**Actualizar desarrollo (main)**, **Restaurar última versión funcional** y las
-limpiezas de **Eliminar → Limpieza** se siguen en una ventana de progreso: una
-frase dice lo que ocurre y cómo termina, y «Ver detalles» muestra la salida
-técnica (Detalles). Antes de cambiar algo enseña lo que va a hacer y pregunta
-con los botones «Sí» y «No»; hasta que aceptes puedes cancelar, y después la
-acción termina aunque cierres la ventana. Las limpiezas del sistema piden la
-clave en el diálogo de Polkit (`pkexec`).
+**Actualizar desarrollo (main)**, **Restaurar última versión funcional**, las
+limpiezas de **Eliminar → Limpieza** y lo que instala o desinstala se siguen en
+una ventana de progreso: una frase dice lo que ocurre y cómo termina, y «Ver
+detalles» muestra la salida técnica (Detalles), oculta al principio. Antes de
+cambiar algo enseña lo que va a hacer y pregunta con los botones «Sí» y «No»;
+hasta que aceptes puedes cancelar, y después la acción termina aunque cierres la
+ventana. Cuando hace falta ser administrador, la clave se pide en el diálogo de
+Polkit (`pkexec`), y el «Sí» de la ventana sustituye a la pregunta del gestor de
+paquetes; por eso, al desinstalar paquetes del sistema, la pregunta incluye lo
+que se quitará con ellos.
 
-Las demás acciones abren un terminal flotante foot, igual que las anteriores si
-la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o, solo con las
-miniaturas de `.exe` activadas, `wrestool`, `icotool` o `bwrap` (las tres de
-swayshell). El terminal muestra la acción, el equipo, el origen y el comando
-completo. En la pregunta `[S/n]`, Intro o `s`
+Van en la ventana, además de las anteriores:
+
+- **Instalar** (paquetes y aplicaciones elegidos en el catálogo, componentes y
+  herramientas), **Eliminar** (herramientas y aplicaciones de mensajería),
+  **Predeterminadas**, **AI**, **mise**, **Servidor SSH** e **Instalar o
+  actualizar controladores Mesa** (en Fedora).
+- **Steam**, **Lutris**, **Battle.net (Lutris)**, **Proton-GE (Steam)**,
+  **Corsair Hub**, **Xbox Cloud Gaming**, **NVIDIA GeForce NOW**, **Epic Games
+  (Heroic)**, **Roblox (Sober)** y la desinstalación de **Juegos** (incluido
+  **umu-launcher**).
+- **LocalSend**, **Bitwarden** y **RustDesk**.
+- **Quitar compatibilidad con .exe y .msi**, **Quitar miniaturas de .exe**,
+  **Abrir .exe y .msi con Proton por defecto**, **Quitar la asociación de .exe y
+  .msi con Proton** y **Quitar la máquina virtual de Windows** (que pregunta
+  aparte antes de borrar el disco con los datos).
+
+Siguen en un terminal flotante foot las que eligen en una lista o piden escribir:
+los selectores de paquetes, Flatpak, aplicaciones web y AUR, quitar juegos o
+mensajería sin haber elegido cuál, `yay` y abrir un `.exe`. La máquina virtual de
+Windows se instala con su propio asistente, y los módulos con su propia ventana
+de Sí y No. Las demás acciones también abren el terminal, igual que las
+anteriores si la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o,
+solo con las miniaturas de `.exe` activadas, `wrestool`, `icotool` o `bwrap` (las
+tres de swayshell). El terminal muestra la acción, el equipo, el origen y el
+comando completo. En la pregunta `[S/n]`, Intro o `s`
 aceptan (`y` en inglés); las limpiezas preguntan `[s/N]` e Intro las declina. El
 fin de entrada o la ausencia de terminal declinan la operación. Si el comando
 necesita autenticarte, `sudo` pide la contraseña en el terminal. El terminal se

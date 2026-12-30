@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Instalar y desinstalar en la ventana de progreso.** Paquetes del catálogo, componentes, herramientas,
+  AI, juegos, mensajería, LocalSend, Bitwarden, RustDesk, mise, controladores Mesa (Fedora), compatibilidad
+  con `.exe` y la desinstalación de la máquina virtual de Windows usan la misma ventana que actualizar: una
+  pregunta con **Sí** y **No**, barra de progreso y la salida técnica en **Detalles**. La clave se pide con
+  Polkit y, al desinstalar paquetes, la pregunta muestra lo que se quitará con ellos. Siguen en la terminal
+  las rutas que eligen en una lista o piden escribir.
+
 ## v0.1.135
 
 - **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin
