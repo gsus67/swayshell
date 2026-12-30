@@ -33,7 +33,7 @@ from swayshell.config import (
     load_json, load_theme, load_theme_strict, migrate_config, remove_module_references, retire_bar_modules,
     sync_directory, validate_config, validate_layout, valid_theme_name, xdg_dir,
 )
-from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
+from swayshell.i18n import LANGUAGES, argparse_messages, confirm, current_language, t, using_language
 from swayshell.manifest import (
     GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
     install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_origin, read_module_source,
@@ -1125,6 +1125,21 @@ def shortened_list(text, limit=1024):
     return f"{shown} {t('cli.module_trust_more', count=text.count(', ', len(shown)))}"
 
 
+def applied_look():
+    """The theme fields of resolved.json for the Yes/No window, or None to keep its default theme.
+
+    Without the modules and their settings: the request travels in an environment string, which has a size limit.
+    """
+    try:
+        data = load_json(xdg_dir("XDG_STATE_HOME", ".local/state") / "resolved.json")
+    except (OSError, ConfigError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    keys = ("version", "revision", "theme", "themeSource", "themeName", "font", "textScale", "panels", "bar")
+    return {**{key: data[key] for key in keys if key in data}, "layout": {}, "modules": {}}
+
+
 def ask_trust_window(module, *, origin, commit, sha256):
     """Ask Yes or No in a window of its own process. True only for the exit code of the Yes button.
 
@@ -1143,6 +1158,8 @@ def ask_trust_window(module, *, origin, commit, sha256):
         "capabilities": plain_text(", ".join(module["permissions"]), 1024),
         "required": shortened_list(package_list(packages.get("required", []))),
         "optional": shortened_list(package_list(packages.get("optional", []))),
+        "lang": current_language(),
+        "look": applied_look(),
     })
     try:
         answer = subprocess.run(  # noqa: S603 - absolute Quickshell and bundled QML, without a shell

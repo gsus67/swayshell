@@ -33,7 +33,7 @@ Reemplazar un módulo ya instalado pide además su confirmación `[S/n]`, salvo 
 `--yes`. `module trust` solo autoriza, no activa. La ventana empieza con el foco
 en «No», «Sí» se activa al cabo de un segundo y Esc responde «No». Si no hay
 sesión Wayland, la ventana no se puede abrir o pasan 120 segundos sin respuesta,
-cuenta como «No». `--window` no tiene efecto en `install` sin `--enable`.
+cuenta como «No». `install --window` exige `--enable`; sin él es un error de uso.
 
 `--yes` acepta instalar o actualizar, pero no autoriza ejecutar QML. La excepción
 son los módulos clonados exactamente del repositorio oficial

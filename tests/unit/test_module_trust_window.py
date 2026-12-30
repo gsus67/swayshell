@@ -158,6 +158,20 @@ class ModuleTrustWindowTests(unittest.TestCase):
         for forbidden in ("Process", "IpcHandler", "FileView", "Socket"):
             self.assertNotIn(forbidden, source + trust)
 
+    def test_the_window_speaks_the_configured_language_with_the_configured_theme(self):
+        look = {"version": 1, "revision": "r", "layout": {}, "modules": {}, "textScale": 150,
+                "theme": {"base": "#123456", "panelMode": "dark"},
+                "bar": {"position": "top", "height": 26, "margin": 4}}
+        script = ("console.log('LOOK', buttons.confirmItem.label, String(Theme.base), Theme.textScale);"
+                  " window.answer(false)")
+        code, output, _ = self.answer(2500, script, {**REQUEST, "lang": "en", "look": look})
+        self.assertEqual(code, 0, output)
+        self.assertIn("LOOK Yes #123456 150", output)
+        # An unusable look keeps the default theme and still asks.
+        code, output, _ = self.answer(2500, script, {**REQUEST, "lang": "es", "look": {"version": 2}})
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r"LOOK Sí #\w{6} 100")
+
     def test_the_manager_enables_only_after_a_yes(self):
         # The manager's calls go to a script that records them; `list` finds nothing, `trust` answers as wanted.
         root = """import Quickshell

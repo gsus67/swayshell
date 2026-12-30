@@ -13,7 +13,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el nombre, el ID, el origen, el commit, el SHA-256 y lo que el módulo declara, y pregunta Sí o No: solo
   «Sí» autoriza, el foco empieza en «No» y «Sí» se activa al cabo de un segundo. El aviso queda siempre a
   la vista, las listas de paquetes que no caben dicen cuántos faltan y los datos y el SHA-256 salen de la
-  misma copia del módulo. En la terminal se sigue escribiendo el ID.
+  misma copia del módulo. En la terminal se sigue escribiendo el ID. La ventana sale en el idioma
+  configurado y con el tema aplicado.
 
 ## v0.1.125
 
@@ -75,6 +76,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
   abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
   ejecutar `scripts/install.sh` y recargar Sway.
+
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la

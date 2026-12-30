@@ -1802,6 +1802,35 @@ class ModuleCliTests(unittest.TestCase):
         with patch("sys.stderr", StringIO()), self.assertRaises(SystemExit):
             self.run_cli("module", "install", "--window", "--", str(source))
         self.assert_not_installed()
+        document = (ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8")
+        self.assertNotIn("`--window` no tiene efecto", document)
+        self.assertIn("`install --window` exige `--enable`", document)
+
+    def test_the_window_gets_the_configured_language_and_look(self):
+        source = make_module(self.root / "repo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(source))[0], 0)
+        self.assertEqual(self.run_cli("set", "lang", "en")[0], 0)
+        runtime = self.state_dir / "resolved.json"
+        applied = load_json(runtime)
+
+        def look():
+            window, asked = self.yes_no_window(0)
+            with window:
+                self.run_cli("module", "trust", "--window", "--", "demo", isatty=False)
+            request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+            self.assertEqual(request["lang"], "en")
+            return request["look"]
+
+        sent = look()
+        for key in ("version", "revision", "theme", "bar"):
+            self.assertEqual(sent[key], applied[key], key)
+        # The modules and their settings stay out of the request: an environment string has a size limit.
+        self.assertEqual((sent["layout"], sent["modules"]), ({}, {}))
+        # A damaged or missing runtime file never stops the question: the window keeps its default theme.
+        for damage in (lambda: runtime.write_text("[", encoding="utf-8"),
+                       lambda: runtime.write_text("[]", encoding="utf-8"), runtime.unlink):
+            damage()
+            self.assertIsNone(look())
 
     def test_the_manager_leaves_time_to_install_after_a_slow_clone_and_a_late_yes(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
