@@ -426,7 +426,8 @@ detect_package_manager() {
             # Start menu tools: mapped, never offered here.
             [gcc]=gcc [make]=make [pip3]=python-pip [node]=nodejs [nvim]=neovim [rg]=ripgrep [jq]=jq [gh]=github-cli
             [obs]=obs-studio [kdenlive]=kdenlive [audacity]=audacity [gimp]=gimp [inkscape]=inkscape
-            [krita]=krita [blender]=blender [ghb]=handbrake [ffmpeg]=ffmpeg [firefox]=firefox)
+            [krita]=krita [blender]=blender [ghb]=handbrake [ffmpeg]=ffmpeg [firefox]=firefox
+            [librewolf]=librewolf [vivaldi-stable]=vivaldi)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }

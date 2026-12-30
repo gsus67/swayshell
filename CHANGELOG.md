@@ -10,10 +10,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Navegadores en el menú de inicio.** **Instalar → Navegadores** ofrece Firefox y Chromium (repositorios
-  oficiales) y Brave, LibreWolf, Zen, Chrome, Vivaldi y Edge (Flathub). Chrome, Vivaldi y Edge no están
-  verificados en Flathub y se avisa antes de instalarlos; Edge solo aparece en x86_64. **Eliminar →
-  Navegadores** quita los que instaló swayshell. En Arch, una herramienta sin paquete propio ya no se da
-  por instalada: llega desde Flathub.
+  oficiales), LibreWolf y Vivaldi (repositorios oficiales en Arch, Flathub en Fedora) y Brave, Zen, Chrome
+  y Edge (Flathub). Chrome, Edge y, en Fedora, Vivaldi no están verificados en Flathub y se avisa antes de
+  instalarlos; Edge solo aparece en x86_64. **Eliminar → Navegadores** quita los que instaló swayshell.
 
 ## v0.1.135
 

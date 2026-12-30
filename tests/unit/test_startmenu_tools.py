@@ -200,9 +200,19 @@ class CatalogToolTests(unittest.TestCase):
         }
         for distribution in ("fedora", "arch"):
             for name, install in expected.items():
+                if distribution == "arch" and name in ("librewolf", "vivaldi"):
+                    continue
                 with self.subTest(distribution=distribution, name=name):
                     self.assertEqual(self.install_from_flathub(name, distribution), (0, [install]))
                     self.assertEqual(self.helper["owned_tools"]()[name], {"flatpak": "--user"})
+
+    def test_librewolf_and_vivaldi_on_arch_use_their_packages(self):
+        for name in ("librewolf", "vivaldi"):
+            with self.subTest(name=name):
+                result, run = self.install(name, "n", [{"bash"}, {"bash"}], preview=f"{name}\n")
+                self.assertIsNone(result)
+                run.assert_not_called()
+                self.assertIn(f"/usr/bin/pacman -S --noconfirm -- {name}", self.output.getvalue())
 
     def test_edge_is_refused_outside_x86_64(self):
         self.assertEqual(self.install_from_flathub("edge", "fedora", "aarch64"), (1, []))

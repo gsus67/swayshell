@@ -1079,10 +1079,10 @@ Con la aplicación ya instalada, la fila la abre.
 | Firefox | `firefox` | `firefox` |
 | Chromium | `chromium` | `chromium` |
 | Brave | Flathub `com.brave.Browser` | Flathub |
-| LibreWolf | Flathub `io.gitlab.librewolf-community` | Flathub |
+| LibreWolf | Flathub `io.gitlab.librewolf-community` | `librewolf` |
 | Zen Browser | Flathub `app.zen_browser.zen` | Flathub |
 | Google Chrome | Flathub `com.google.Chrome` (sin verificar) | Flathub |
-| Vivaldi | Flathub `com.vivaldi.Vivaldi` (sin verificar) | Flathub |
+| Vivaldi | Flathub `com.vivaldi.Vivaldi` (sin verificar) | `vivaldi` |
 | Microsoft Edge | Flathub `com.microsoft.Edge` (sin verificar, solo x86_64) | Flathub |
 
 «Sin verificar» significa que Flathub no confirma que el paquete lo publique el
@@ -1095,8 +1095,8 @@ lo abre.
 Cada fila abre un terminal flotante, muestra el origen y el comando y pide
 confirmación. `sudo` pide la contraseña en ese terminal; swayshell no la lee.
 Se usan los repositorios oficiales; las excepciones llegan desde Flathub:
-HandBrake en Fedora, que no lo distribuye, y los navegadores que no son Firefox
-ni Chromium.
+HandBrake en Fedora, que no lo distribuye, y los navegadores sin paquete en la
+tabla de **Instalar → Navegadores**.
 
 swayshell anota lo que instala en `installed-tools.json`, en su directorio de
 estado. **Eliminar → Desarrollo**, **Eliminar → Creación y streaming** y

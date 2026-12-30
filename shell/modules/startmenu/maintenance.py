@@ -189,10 +189,10 @@ BROWSER_TOOLS = {
     "firefox": (("/usr/bin/firefox",), ("firefox",), ("firefox",)),
     "chromium": (CHROMIUM_BROWSERS, ("chromium",), ("chromium",)),
     "brave": (("/usr/bin/brave-browser", "/usr/bin/brave"), (), ()),
-    "librewolf": (("/usr/bin/librewolf",), (), ()),
+    "librewolf": (("/usr/bin/librewolf",), (), ("librewolf",)),
     "zen": (("/usr/bin/zen-browser",), (), ()),
     "chrome": (("/usr/bin/google-chrome-stable", "/usr/bin/google-chrome"), (), ()),
-    "vivaldi": (("/usr/bin/vivaldi-stable",), (), ()),
+    "vivaldi": (("/usr/bin/vivaldi-stable",), (), ("vivaldi",)),
     "edge": (("/usr/bin/microsoft-edge-stable",), (), ()),
 }
 CATALOG_TOOLS = DEVELOPMENT_TOOLS | CREATION_TOOLS | BROWSER_TOOLS
