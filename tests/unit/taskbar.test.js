@@ -75,6 +75,14 @@ assert.deepEqual(Object.keys(crops(outputs([], [floater(4, 1700, 100, 400, 200)]
     [], [floater(8, 2000, 150, 50, 50)]))), ['4']);
 assert.deepEqual(Object.keys(crops(outputs([], [floater(4, 1600, 100, 300, 200)],
     [], [floater(8, 1750, 150, 200, 50)]))), []);
+// A rect leaves out the title bar, which is drawn above it and covers too.
+const titled = {deco_rect: {x: 0, y: 0, width: 200, height: 27}};
+assert.deepEqual(Object.keys(crops(screen([], [floater(4, 1100, 127, 200, 400),
+    floater(5, 1100, 527, 200, 50, titled)]))), ['5']);
+// A floating stacked container draws one bar per window above the shown one.
+const stacked = {type: 'floating_con', id: 6, layout: 'stacked', rect: {x: 1100, y: 300, width: 200, height: 200},
+    nodes: [view(7, 1100, 354, 200, 146, titled), view(8, 1100, 354, 200, 146, {...titled, visible: false})]};
+assert.deepEqual(Object.keys(crops(screen([], [floater(4, 1100, 100, 200, 220), stacked]))), ['7']);
 // Only the part inside the output is cut; nothing inside it means no thumbnail.
 assert.deepEqual(crops(screen([], [floater(4, 900, 500, 200, 200), floater(5, 5000, 0, 10, 10)])),
     {4: {output: 'DP-1', x: 0, y: 500, width: 100, height: 100}});

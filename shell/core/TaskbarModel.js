@@ -37,7 +37,7 @@ function previews(tree) {
             shown.push({id: node.id, output, stack, rect: node.rect});
         for (const child of node?.nodes ?? []) pending.push([child, output, stack]);
         const floating = node?.floating_nodes ?? [];
-        floating.forEach((child, index) => pending.push([child, output, {list: floating, index}]));
+        floating.forEach((child, index) => pending.push([child, output, {list: floating, index, node: child}]));
     }
     const overlap = (a, b) => ({x: Math.max(a.x, b.x), y: Math.max(a.y, b.y),
         width: Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
@@ -52,7 +52,11 @@ function previews(tree) {
         const covered = shown.some(other => {
             if (other === window || !other.stack) return false;
             if (window.stack?.list === other.stack.list && other.stack.index <= window.stack.index) return false;
-            const common = overlap(part, other.rect);
+            // A rect leaves out the title bar above it. The floating container's own rect holds
+            // every tab and stack bar of the windows inside it.
+            const frame = other.stack.node, bar = frame.deco_rect?.height ?? 0;
+            const common = overlap(part, {x: frame.rect.x, y: frame.rect.y - bar,
+                width: frame.rect.width, height: frame.rect.height + bar});
             return common.width > 0 && common.height > 0;
         });
         if (covered || !(part.width > 0 && part.height > 0)) continue;
