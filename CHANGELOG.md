@@ -19,6 +19,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   kernel, o que no está en los repositorios oficiales), no se instala ninguno y la ventana de progreso lo
   nombra. `packages.required` admite como máximo 100 nombres, y las listas largas se desplazan sin sacar
   «Sí/No» de la vista.
+
+## v0.1.136
+
+- **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
+  **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con
   una cabecera (icono, título de hasta dos líneas y botón ✕) sobre su imagen en su proporción real,
   centrada en la tarjeta; la señalada se realza con el color de acento. El botón ✕ cierra esa ventana sin
