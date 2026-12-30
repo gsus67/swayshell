@@ -13,7 +13,8 @@ import qs.ui
 PanelWindow {
     id: window
 
-    // {id, name, origin, commit, sha256, network, capabilities, required, optional} from swayshellctl.
+    // {id, name, origin, commit, sha256, network, capabilities, required, optional, setup} from swayshellctl.
+    // `setup` is swayshell's own text of what activating the module also installs, or "".
     property var request: null
     property bool armed: false
     // Closed again for every request.
@@ -141,6 +142,13 @@ PanelWindow {
                     id: warning
                     text: I18n.t("modules_manager.trust_window_warning")
                     color: Theme.warning
+                }
+                // Never behind the details button: the Yes also starts this.
+                Line {
+                    id: setupNotice
+                    visible: text !== ""
+                    text: String(window.request?.setup ?? "")
+                    color: Theme.text
                 }
             }
 

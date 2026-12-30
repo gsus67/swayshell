@@ -14,7 +14,10 @@ import qs.ui
 // pkexec for a helper that writes a udev uaccess rule generated from a fixed template, after the user has
 // seen that rule, the identity of the connected device (read from sysfs) and its SHA-256 and confirmed (the
 // helper's real limit is its closed list of devices, its fixed template and its strict arguments, not the
-// hash). The source is only read (never executed) until the user confirms the SHA-256 shown: the confirmation
+// hash). A module with a setup recipe (lib/swayshell/module_setup.py) shows what will be installed before the
+// person installs or enables it, and then `swayshellctl module setup` does it by itself, with one password
+// request; a button remains only to run it after a failure or an interruption. The source is only read (never
+// executed) until the user confirms the SHA-256 shown: the confirmation
 // is passed back to swayshellctl, which aborts if the content is no longer exactly that one. Nothing is read
 // when the shell starts; the window looks at the installed modules only when it is opened, and at a source
 // only when the user asks.
@@ -60,10 +63,16 @@ FloatingWindow {
     property var permission: null
     property string permissionId: ""
     property var permissionTarget: null
+    // What `module setup --check` says is missing for the selected module, or null, and the module whose setup
+    // failed last (its button says to retry).
+    property var setup: null
+    property string setupFailedId: ""
+    // The module just installed or enabled: its setup starts by itself once the check says what is missing.
+    property string chainId: ""
     // Counts the times the window was closed: the answer of a scan or a review that was asked before is dropped.
     property int generation: 0
     readonly property bool listing: chosen === null && permission === null
-    readonly property bool busy: runner.running || lister.running || elevator.running
+    readonly property bool busy: runner.running || stopper.running || lister.running || elevator.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
 
     // No confirmation outlives its answer, and one for a module is dropped when another one is selected or reviewed.
@@ -77,6 +86,10 @@ FloatingWindow {
     onSelectedIdChanged: {
         if (confirming === "remove" && selectedId !== confirmingId)
             confirming = "";
+        if (selectedId !== chainId)
+            chainId = "";
+        setup = null;
+        checkSetup();
     }
     onChosenChanged: {
         if (confirming === "install" && (chosen?.id !== confirmingId || chosen?.sha256 !== confirmingSha))
@@ -110,6 +123,8 @@ FloatingWindow {
         permissionTarget = null;
         enableAfter = false;
         found = null;
+        setup = null;
+        chainId = "";
         notice = "";
         detail = "";
     }
@@ -167,10 +182,12 @@ FloatingWindow {
             .map(name => [name, Quickshell.env(name)])
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
+        // A setup may wait for the password and install packages: it gets longer than the other calls.
+        const limit = !confined && args[1] === "setup" ? "3600s" : "180s";
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--expand-environment=no", ...(confined ? ["-p", "NoNewPrivileges=yes"] : []), "-p", "UMask=0077",
             // With --window there is also a person to wait for, after a clone that may be slow.
-            "-p", args.includes("--window") ? "RuntimeMaxSec=240s" : "RuntimeMaxSec=180s", ...environment, "--",
+            "-p", args.includes("--window") ? "RuntimeMaxSec=240s" : "RuntimeMaxSec=" + limit, ...environment, "--",
             controller, ...args];
     }
 
@@ -182,8 +199,85 @@ FloatingWindow {
         runner.operation = operation;
         runner.generation = generation;
         runner.permissionFor = operation === "udev_plan" ? permissionId : "";
-        runner.command = command(args);
+        // The setup asks pkexec for the helper, so its unit must not set NoNewPrivileges either.
+        runner.command = operation === "setup" ? unitCommand(args, false) : command(args);
         runner.running = true;
+    }
+
+    // Asks what the selected module still needs; it only reads files and elevates nothing.
+    function checkSetup(): void {
+        // Looked up here: the binding of the selected entry may still be the old one in onSelectedIdChanged.
+        const entry = installed.find(item => item.id === selectedId) ?? null;
+        // A disabled module is asked too: what enabling it installs is shown before the click.
+        if (!visible || checker.running || !entry || entry.trusted !== true
+                || !/^[a-z][a-z0-9-]{0,63}$/.test(entry.id ?? ""))
+            return;
+        checker.moduleId = entry.id;
+        checker.command = command(["module", "setup", "--check", "--", entry.id]);
+        checker.running = true;
+    }
+
+    // Starts what installing or enabling asked for. It is dropped, leaving the button, if the person moved to
+    // another view or the device whose permission is missing is not connected. While busy it waits: the list is
+    // read again and the check repeated.
+    function chainSetup(): void {
+        if (chainId === "" || chainId !== current?.id || busy)
+            return;
+        chainId = "";
+        if (listing && confirming === "" && setup && !(setup.permission === true && setup.connected !== true))
+            finishSetup();
+    }
+
+    function enableModule(moduleId: string): void {
+        runner.target = moduleId;
+        run("enable", ["apply", "--enable=" + moduleId]);
+    }
+
+    // Does what is missing: by itself after installing or enabling, or from the button after a failure.
+    function finishSetup(): void {
+        if (busy || !setup || setup.id !== current?.id || !/^[a-z][a-z0-9-]{0,63}$/.test(setup.id ?? ""))
+            return;
+        setupFailedId = "";
+        runner.target = setup.id;
+        run("setup", ["module", "setup", "--", setup.id]);
+    }
+
+    // The text of what is missing, one line for each thing; with `preview`, before the module is enabled.
+    function setupSummary(setup: var, preview: bool): string {
+        if (!setup)
+            return "";
+        const lines = [I18n.t(preview ? "modules_manager.setup_preview" : "modules_manager.setup_pending")];
+        if ((setup.packages ?? []).length > 0)
+            lines.push(I18n.t("modules_manager.setup_packages", {packages: joined(setup.packages)}));
+        if (setup.permission === true)
+            lines.push(I18n.t("modules_manager.setup_permission"));
+        if (setup.root === true) {
+            lines.push(I18n.t("modules_manager.setup_helper"));
+            lines.push(I18n.t("modules_manager.setup_password"));
+        }
+        lines.push(I18n.t("modules_manager.setup_service"));
+        // Only the permission needs the device: with it in place the setup goes on without it.
+        if (setup.permission === true && setup.connected !== true)
+            lines.push(I18n.t("modules_manager.setup_disconnected"));
+        return lines.join("\n");
+    }
+
+    // What the setup started is stopped first; the module is disabled even if that failed, and it is said.
+    function disableModule(moduleId: string): void {
+        runner.target = moduleId;
+        runStop("setup_stop", "--remove");
+    }
+
+    // The stop orders have their own Process: the disable between them and they start each other on exit, so no
+    // Process is ever started again from its own exit.
+    function runStop(operation: string, flag: string): void {
+        if (stopper.running)
+            return;
+        notice = "";
+        detail = "";
+        stopper.operation = operation;
+        stopper.command = command(["module", "setup", flag, "--", runner.target]);
+        stopper.running = true;
     }
 
     // The last JSON object or array printed: swayshellctl prints one per call (`list --json` prints an array).
@@ -197,6 +291,9 @@ FloatingWindow {
     }
 
     function look(): void {
+        // Enter in the field is not disabled while busy, and the disable that follows a stop needs `runner` free.
+        if (stopper.running)
+            return;
         const source = cleanSource(sourceField.text);
         if (source === "") {
             notice = "modules_manager.source_invalid";
@@ -379,6 +476,18 @@ FloatingWindow {
             permission = plan;
             return;
         }
+        if (operation === "setup") {
+            const answer = parse(output);
+            if (ok && answer !== null && answer.error === "") {
+                notice = "modules_manager.setup_ready";
+            } else {
+                setupFailedId = runner.target;
+                notice = "modules_manager.setup_failed";
+                detail = answer && typeof answer.message === "string" ? plain(answer.message, 240) : lastLine(errors);
+            }
+            reload();
+            return;
+        }
         if (operation === "authorize") {
             notice = ok ? "modules_manager.authorized_ok" : "modules_manager.authorize_failed";
             if (ok) {
@@ -387,13 +496,27 @@ FloatingWindow {
                 enableAfter = false;
                 if (runner.enableOnSuccess) {
                     // The person answered Yes: only now it can be enabled. The runner has already exited.
-                    run("enable", ["apply", "--enable=" + runner.moduleId]);
+                    enableModule(runner.moduleId);
                     notice = "modules_manager.authorized_ok";
                     return;
                 }
             } else {
                 detail = lastLine(errors) || lastLine(output);
             }
+            reload();
+            return;
+        }
+        if (operation === "setup_stop") {
+            runner.stopFailed = !ok;
+            runner.stopDetail = ok ? "" : plain(parse(output)?.message ?? "", 240) || lastLine(errors);
+            run("disable", ["apply", "--disable=" + runner.target]);
+            return;
+        }
+        if (operation === "stop_check") {
+            // Disabling tries the stop again: the warning stays only if something is still to be stopped.
+            const pending = !ok || parse(output)?.stopPending !== false;
+            notice = pending ? "modules_manager.disabled_stop_failed" : "modules_manager.disabled_ok";
+            detail = pending ? runner.stopDetail : "";
             reload();
             return;
         }
@@ -428,10 +551,15 @@ FloatingWindow {
             return;
         }
         confirming = "";
+        if (operation === "disable" && runner.stopFailed) {
+            runStop("stop_check", "--check");
+            return;
+        }
         notice = {
             install: "modules_manager.installed_ok",
             enable: "modules_manager.enabled_ok",
-            disable: "modules_manager.disabled_ok", remove: "modules_manager.removed_ok"
+            disable: "modules_manager.disabled_ok",
+            remove: "modules_manager.removed_ok"
         }[operation] ?? "";
         if (operation === "install") {
             found = null;
@@ -441,6 +569,9 @@ FloatingWindow {
         } else if (operation === "remove") {
             selectedId = "";
         }
+        // After the selection. A window closed meanwhile does not ask for the password when it is opened again.
+        if ((operation === "install" || operation === "enable") && visible && runner.generation === generation)
+            chainId = operation === "install" ? justInstalled : runner.target;
         reload();
     }
 
@@ -460,6 +591,25 @@ FloatingWindow {
                 .sort((first, second) => first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
             if (!window.installed.some(entry => entry.id === window.selectedId))
                 window.selectedId = "";
+            window.checkSetup();
+        }
+    }
+
+    Process {
+        id: checker
+        property string moduleId: ""
+        stdinEnabled: false
+        stdout: StdioCollector { id: checked }
+        onExited: (code, exitStatus) => {
+            // The selection moved on while it ran: that module is asked for instead.
+            if (window.current?.id !== checker.moduleId) {
+                window.checkSetup();
+                return;
+            }
+            const data = code === 0 && exitStatus === 0 ? window.parse(checked.text) : null;
+            window.setup = data && data.id === checker.moduleId && data.supported === true && data.done !== true
+                ? data : null;
+            window.chainSetup();
         }
     }
 
@@ -469,6 +619,11 @@ FloatingWindow {
         // The window generation and the driver whose permissions were read when the call started.
         property int generation: 0
         property string permissionFor: ""
+        // The module being enabled, set up or stopped.
+        property string target: ""
+        // Whether the stop that preceded the last disable failed.
+        property bool stopFailed: false
+        property string stopDetail: ""
         // The module being authorized and whether to enable it afterwards.
         property string moduleId: ""
         property bool enableOnSuccess: false
@@ -477,6 +632,17 @@ FloatingWindow {
         stderr: StdioCollector { id: errors }
         onExited: (code, exitStatus) => window.finish(runner.operation, code === 0 && exitStatus === 0,
             output.text, errors.text)
+    }
+
+    // Stops what the setup started, and asks again after a failed stop.
+    Process {
+        id: stopper
+        property string operation: ""
+        stdinEnabled: false
+        stdout: StdioCollector { id: stopped }
+        stderr: StdioCollector { id: stopErrors }
+        onExited: (code, exitStatus) => window.finish(stopper.operation, code === 0 && exitStatus === 0,
+            stopped.text, stopErrors.text)
     }
 
     // The one call that elevates: `swayshellctl module udev-apply` asks pkexec for the helper. It starts only
@@ -723,7 +889,18 @@ FloatingWindow {
 
                     StatusText {
                         Layout.fillWidth: true
+                        visible: window.chosen?.setup?.supported !== true
                         text: I18n.t("modules_manager.system_step")
+                        wrapMode: Text.Wrap
+                    }
+
+                    // A module with a setup recipe: what the same click also installs.
+                    StatusText {
+                        Layout.fillWidth: true
+                        visible: window.chosen?.setup?.supported === true
+                        text: window.setupSummary(window.chosen?.setup?.supported === true ? window.chosen.setup : null,
+                                                  true)
+                        color: Theme.text
                         wrapMode: Text.Wrap
                     }
 
@@ -902,6 +1079,28 @@ FloatingWindow {
                 }
             }
 
+            // What the selected module still needs, or what enabling it will install.
+            StatusText {
+                id: setupText
+                Layout.fillWidth: true
+                visible: window.confirming === "" && window.listing && window.setup !== null
+                    && window.setup.id === window.current?.id && window.current?.trusted === true
+                wrapMode: Text.Wrap
+                color: window.current?.enabled === true ? Theme.warning : Theme.muted
+                text: window.setupSummary(window.setup, window.current?.enabled !== true)
+            }
+
+            // Only for a setup that did not start or did not finish by itself.
+            IconButton {
+                Layout.alignment: Qt.AlignRight
+                visible: setupText.visible && window.current?.enabled === true
+                    && !(runner.running && runner.operation === "setup")
+                label: I18n.t(window.setupFailedId === window.setup?.id ? "modules_manager.setup_retry"
+                    : "modules_manager.setup_run")
+                enabled: !window.busy
+                onClicked: window.finishSetup()
+            }
+
             StatusText {
                 Layout.fillWidth: true
                 visible: text !== ""
@@ -921,6 +1120,8 @@ FloatingWindow {
                         });
                     if (elevator.running)
                         return I18n.t("modules_manager.waiting_authorization");
+                    if (runner.running && runner.operation === "setup")
+                        return I18n.t("modules_manager.setup_working");
                     const message = window.notice ? I18n.t(window.notice)
                         : window.busy ? I18n.t("settings.working") : "";
                     return window.detail ? message + " " + window.detail : message;
@@ -1018,8 +1219,10 @@ FloatingWindow {
                     enabled: !window.busy
                     onClicked: {
                         const enabling = window.current.enabled !== true;
-                        window.run(enabling ? "enable" : "disable",
-                            ["apply", (enabling ? "--enable=" : "--disable=") + window.current.id]);
+                        if (enabling)
+                            window.enableModule(window.current.id);
+                        else
+                            window.disableModule(window.current.id);
                     }
                 }
 

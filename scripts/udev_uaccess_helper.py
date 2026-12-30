@@ -15,6 +15,12 @@ again.
 
     udev-uaccess --subsystem usb --vendor 0416 --product 5302 --sha256 HASH
     udev-uaccess --remove --subsystem usb --vendor 0416 --product 5302
+    udev-uaccess --setup thermalright-lcd
+
+`--setup` does in one authentication what a module of the closed list `SETUPS` needs as root (Fedora only): it
+installs the missing packages written there, from the Fedora repositories and checking their signatures, and then
+writes the rule of the device written there, with every check below. The client only gives the ID: packages,
+devices and texts are fixed in this file, and no file of the module is opened.
 
 The rule file is 70-swayshell-<vendor>-<product>.rules for `usb` and 70-swayshell-<subsystem>-<vendor>-<product>.rules
 for the others, owned by root, mode 0644. `70` comes before 73-seat-late.rules, where `uaccess` is applied.
@@ -86,6 +92,7 @@ Everything here uses only the standard library and absolute paths: the interpret
 import errno
 import hashlib
 import os
+import platform
 import re
 import stat
 import subprocess
@@ -120,6 +127,18 @@ EXIT_WIRELESS = 7
 EXIT_FOREIGN_HID = 8
 EXIT_NOT_ALLOWED = 9
 EXIT_INCOMPLETE = 10
+EXIT_NOT_FEDORA = 11
+EXIT_PACKAGES = 12
+DNF = "/usr/bin/dnf"
+PACKAGE_SECONDS = 1800
+GPG_DIRECTORIES = ("/etc/pki/rpm-gpg", "/usr/share/pki/rpm-gpg")
+# What `--setup` serves: ID -> ((package, file that shows it is installed)..., device of ALLOWED_DEVICES).
+# lib/swayshell/module_setup.py keeps the same list (a test compares them).
+SETUPS = {
+    "thermalright-lcd": ((("gcc-c++", "/usr/bin/g++"), ("pkgconf-pkg-config", "/usr/bin/pkg-config"),
+                          ("qt6-qtbase-devel", "/usr/lib64/pkgconfig/Qt6Core.pc"),
+                          ("libusb1-devel", "/usr/lib64/pkgconfig/libusb-1.0.pc")), ("usb", "0416", "5302")),
+}
 MAX_RULE_BYTES = 4096
 FILE_NOT_BACK = "the rule file could not be put back as it was (or deleted when there was none)"
 SUBSYSTEMS = ("usb", "hidraw", "tty")
@@ -591,12 +610,70 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
     return 0
 
 
+def package_command(names, release, machine, gpg_directories=GPG_DIRECTORIES):
+    """The DNF argv that installs `names`: the same repositories and signature checks as scripts/install.sh."""
+    version = release.get("VERSION_ID", "")
+    if release.get("ID") != "fedora" or not re.fullmatch(r"[0-9]+", version) \
+            or not re.fullmatch(r"[A-Za-z0-9_]+", machine):
+        raise Refused(EXIT_NOT_FEDORA, "packages are only installed on Fedora")
+    paths = [os.path.join(directory, "RPM-GPG-KEY-fedora-" + version + "-" + machine)
+             for directory in gpg_directories]
+    key = next((path for path in paths if os.path.isfile(path)), None)
+    if key is None:
+        raise Refused(EXIT_NOT_FEDORA, "the Fedora signing key of this release is missing")
+    # The kernel is left alone, but not kernel-headers: the compiler needs it through glibc-devel.
+    argv = [DNF, "--no-plugins", "--repo=fedora", "--repo=updates",
+            "--exclude=kernel,kernel-core,kernel-modules*,kernel-uki-virt*,kernel-debug*,kernel-rt*,kernel-64k*",
+            "--setopt=install_weak_deps=False", "-y"]
+    for repo, channel in (("fedora", "fedora-$releasever"), ("updates", "updates-released-f$releasever")):
+        argv += ["--setopt=" + repo + ".baseurl=", "--setopt=" + repo + ".mirrorlist=",
+                 "--setopt=" + repo + ".metalink=https://mirrors.fedoraproject.org/metalink?repo=" + channel
+                 + "&arch=$basearch",
+                 "--setopt=" + repo + ".sslverify=True", "--setopt=" + repo + ".pkg_gpgcheck=True",
+                 "--setopt=" + repo + ".gpgkey=file://" + key]
+    return [*argv, "install", *names]
+
+
+def operating_system():
+    try:
+        return platform.freedesktop_os_release()
+    except OSError:
+        return {}
+
+
+def setup(arguments, *, runner=subprocess.run, release=None, machine=None, gpg_directories=GPG_DIRECTORIES,
+          directory=RULES_DIRECTORY, sysfs=SYSFS_USB, prefix=SYSFS_DEVICES, exists=os.path.exists):
+    """`--setup ID`: the missing packages of that recipe and the rule of its device; returns the status."""
+    if len(arguments) != 1 or arguments[0] not in SETUPS:
+        raise UsageError("setup")
+    packages, (subsystem, vendor, product) = SETUPS[arguments[0]]
+    names = [name for name, path in packages if not exists(path)]
+    rule = rule_text(subsystem, vendor, product).encode("ascii")
+    in_place = read_rule(os.path.join(directory, rule_name(subsystem, vendor, product))) == rule
+    if names:
+        argv = package_command(names, operating_system() if release is None else release,
+                               os.uname().machine if machine is None else machine, gpg_directories)
+        # Nothing is installed for a device whose rule is going to be refused.
+        if not in_place:
+            check_devices(usb_devices(vendor, product, sysfs), subsystem)
+        result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=PACKAGE_SECONDS)
+        if result.returncode != 0:
+            raise Refused(EXIT_PACKAGES, "the packages could not be installed")
+    if in_place:
+        return 0
+    request = {"remove": False, "subsystem": subsystem, "vendor": vendor, "product": product,
+               "sha256": rule_digest(subsystem, vendor, product)}
+    return execute(request, directory=directory, runner=runner, sysfs=sysfs, prefix=prefix)
+
+
 def main(argv):
     if os.geteuid() != 0:
         print("udev-uaccess: it has to run as root through pkexec", file=sys.stderr)
         return 1
     os.umask(0o022)
     try:
+        if argv[:1] == ["--setup"]:
+            return setup(argv[1:])
         return execute(parse(argv))
     except UsageError as error:
         print("udev-uaccess: rejected: " + str(error), file=sys.stderr)

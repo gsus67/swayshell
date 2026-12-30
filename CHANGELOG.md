@@ -9,6 +9,34 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La configuración de un módulo con dispositivo USB se hace con un solo clic.** Para los módulos con
+  receta incluida (por ahora, la pantalla LCD Thermalright), al instalarlo o activarlo desde el gestor de
+  módulos la configuración se completa sola: instala los paquetes de Fedora y el permiso del dispositivo
+  con una sola contraseña y activa su servicio con tu usuario. Lo que se instalará se ve antes, en la
+  ficha del módulo y en la ventana Sí/No. Si no arrancó o falló, quedan «Configurar» o «Reintentar».
+  También `swayshellctl module setup ID`.
+  Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio se detiene, aunque sus archivos se
+  hayan modificado; si la eliminación, la reinstalación o la actualización falla o se interrumpe con
+  Ctrl+C (también mientras se detiene el servicio), se vuelve a activar, salvo que sus archivos se hayan
+  modificado. `scripts/install.sh --uninstall` también lo detiene. Una parada interrumpida deja la configuración como pendiente. Con el dispositivo
+  desconectado y sin su permiso no se pide la contraseña ni se instala nada; solo se instalan los paquetes
+  que falten si el permiso ya está puesto.
+- **Desactivar un módulo configurado avisa si su servicio no se detuvo.** El aviso sale en color de
+  advertencia y la desactivación se lanza cuando ha terminado la orden de parada.
+- El gestor de módulos solo pide conectar el dispositivo cuando falta su permiso; si ya está puesto,
+  la configuración sigue sin él.
+- Si tu usuario no puede leer la regla del dispositivo, una configuración ya terminada no queda pendiente
+  para siempre.
+- La documentación de módulos externos e instalación describe `module setup`, la configuración de un solo
+  clic y que el ayudante de administrador también instala paquetes de Fedora.
+- La instalación de paquetes de un módulo ya no excluye `kernel-headers`, que el compilador necesita; el
+  núcleo sigue excluido.
+- `swayshellctl module setup ID` no arranca el servicio de un módulo desactivado; si se desactiva mientras
+  se configura, no lo activa o lo vuelve a detener.
+- El mensaje de paquetes no instalados por falta de Fedora o de su clave nombra la clave de firma; ni ese
+  ni el de petición rechazada aseguran ya que no se cambió nada.
+- Si al desactivar un módulo falla la primera parada de su servicio y el reintento funciona, la ventana ya
+  no avisa del fallo.
 - **La máquina de Windows ya no usa valores por defecto sobre un disco del que no sabe el tamaño.**
   Instalar, reparar, cambiar memoria o núcleos y quitar deciden igual, a partir de si existe el
   disco y de lo que digan el contenedor y el archivo de estado. «Reparar» y cambiar memoria o

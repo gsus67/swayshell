@@ -4,6 +4,10 @@ Run by `scripts/install.sh` (`--driver-permissions`, and `--uninstall` for the w
 
     udev_helper_setup.py install [--yes]
     udev_helper_setup.py remove [--yes | --check]
+    udev_helper_setup.py setup ID
+
+`setup` is run by lib/swayshell/module_setup.py after the person reviewed what a module needs: with one `pkexec`
+authentication it installs the helper (only when it is missing or differs) and runs `udev-uaccess --setup ID`.
 
 The helper has to be owned by root, so it cannot come from the tarball of the user. This program reads the
 two files of the repository once (the helper and its Polkit action), shows their SHA-256 and, after the
@@ -28,6 +32,7 @@ from swayshell.config import configured_language  # noqa: E402
 from swayshell.i18n import confirm, t, using_language  # noqa: E402
 
 SUDO = "/usr/bin/sudo"
+PKEXEC = "/usr/bin/pkexec"
 PYTHON = "/usr/bin/python3"
 HELPER_SOURCE = ROOT / "scripts" / "udev_uaccess_helper.py"
 POLICY_SOURCE = ROOT / "config" / "polkit" / "org.swayshell.udev-uaccess.policy"
@@ -36,6 +41,9 @@ POLICY_TARGET = "/usr/share/polkit-1/actions/org.swayshell.udev-uaccess.policy"
 RULES_DIRECTORY = "/etc/udev/rules.d"
 MAX_BYTES = 128 * 1024
 SUDO_SECONDS = 600
+# The authentication and the package installation of `setup`.
+SETUP_SECONDS = 2000
+MODULE_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
 # The names the helper generates (the same pattern as the program that runs as root).
 GENERATED_RULE = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?[0-9a-f]{4}-[0-9a-f]{4}\.rules")
 # Exit status of "remove --check" when there is nothing of ours to remove.
@@ -62,6 +70,7 @@ GENERATED = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?([0-9a-f]{4})-([0-9a-f
 SYSFS_USB = "/sys/bus/usb/devices"
 SYSFS_DEVICES = "/sys/devices/"
 DIGEST = re.compile(r"[0-9a-f]{64}")
+MODULE_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
 LIMIT = 131072
 
 
@@ -184,6 +193,12 @@ def main(argv):
     try:
         if argv[:1] == ["install"] and len(argv) == 3 and all(DIGEST.fullmatch(item) for item in argv[1:]):
             install(argv[1], argv[2])
+        elif (argv[:1] == ["setup"] and len(argv) == 4 and all(DIGEST.fullmatch(item) for item in argv[1:3])
+                and MODULE_ID.fullmatch(argv[3])):
+            install(argv[1], argv[2])
+            # The helper just published decides what the ID means; its status is the answer.
+            return subprocess.run([HELPER, "--setup", argv[3]], stdin=subprocess.DEVNULL, env=ENVIRONMENT,
+                                  check=False, timeout=1900).returncode
         elif argv == ["remove"]:
             remove()
         else:
@@ -236,6 +251,32 @@ def elevate(arguments, payload=b""):
         timeout=SUDO_SECONDS).returncode
 
 
+def is_current(path, data):
+    """True when the installed file has exactly those bytes."""
+    try:
+        return read_regular(path) == data
+    except OSError:
+        return False
+
+
+def setup(module_id):
+    """Run the recipe `module_id` as root with one authentication; returns the status of pkexec."""
+    try:
+        helper = read_regular(HELPER_SOURCE)
+        policy = read_regular(POLICY_SOURCE)
+    except OSError:
+        print(t("udev_helper.unreadable"), file=sys.stderr)
+        return 1
+    if is_current(HELPER_TARGET, helper) and is_current(POLICY_TARGET, policy):
+        argv, payload = [PKEXEC, HELPER_TARGET, "--setup", module_id], b""
+    else:
+        argv = [PKEXEC, PYTHON, "-I", "-c", ROOT_PROGRAM, "setup", sha256(helper).hexdigest(),
+                sha256(policy).hexdigest(), module_id]
+        payload = b"%d %d\n" % (len(helper), len(policy)) + helper + policy
+    return subprocess.run(  # noqa: S603 - fixed argv, without a shell
+        argv, input=payload, check=False, timeout=SETUP_SECONDS).returncode
+
+
 def install(*, yes=False):
     try:
         helper = read_regular(HELPER_SOURCE)
@@ -280,6 +321,9 @@ def remove(*, yes=False, check=False):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "setup" and MODULE_ID.fullmatch(argv[1]):
+        with using_language(configured_language()):
+            return setup(argv[1])
     options = [item for item in argv[1:] if item in {"--yes", "--check"}]
     if (not argv or argv[0] not in {"install", "remove"} or len(options) != len(argv) - 1
             or (argv[0] == "install" and "--check" in options)):
