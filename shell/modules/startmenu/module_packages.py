@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 import maintenance  # it puts lib on sys.path
-from swayshell import task_progress
+from swayshell import system_information, task_progress
 from swayshell.config import ConfigError
 from swayshell.i18n import t, using_language
 from swayshell.manifest import MODULE_MAX_PACKAGES
@@ -58,18 +58,24 @@ def install(value):
     # A manifest has this limit too, but one name may stand for two packages of this distribution.
     if len(names) > MODULE_MAX_PACKAGES:
         return refuse(t("modules_manager.packages_too_many", count=len(names), limit=MODULE_MAX_PACKAGES))
-    task_progress.status(t("modules_manager.packages_installing", packages=", ".join(names)))
-    try:
-        args = install_command(names)
-    except Refused as refusal:
-        return refuse(str(refusal))
-    print(t("startmenu.terminal_command", command=shlex.join(args)), flush=True)
+    # One installed meanwhile is not listed as available: asking for it would refuse the whole retry.
+    wanted = [name for name in names if not system_information.package_installed(name)]
+    args = None
+    if wanted:
+        task_progress.status(t("modules_manager.packages_installing", packages=", ".join(wanted)))
+        try:
+            args = install_command(wanted)
+        except Refused as refusal:
+            return refuse(str(refusal))
+        print(t("startmenu.terminal_command", command=shlex.join(args)), flush=True)
     # A cancel would leave the root transaction writing to a closed pipe; the password dialog has its own.
     task_progress.update(task_progress.active(), cancellable=False)
-    with maintenance.interrupt_held():
-        code = subprocess.run(args, check=False).returncode  # noqa: S603 - fixed program, validated names
+    code = 0
+    if args:
+        with maintenance.interrupt_held():
+            code = subprocess.run(args, check=False).returncode  # noqa: S603 - fixed program, validated names
     if code == 0:
-        # So that the module appears at once.
+        # So that the module appears at once, also when there was nothing left to install.
         code = subprocess.run(maintenance.module_command("apply"), check=False).returncode  # noqa: S603
     return code if code >= 0 else 128 - code
 

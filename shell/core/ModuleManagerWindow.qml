@@ -219,6 +219,7 @@ FloatingWindow {
         if (runner.running)
             return;
         notice = "";
+        packagesNotice = "";
         detail = "";
         runner.operation = operation;
         runner.generation = generation;
@@ -590,6 +591,7 @@ FloatingWindow {
         if (!ok) {
             confirming = "";
             pendingPackages = null;
+            packagesNotice = "";
             notice = operation === "scan" ? "modules_manager.scan_failed"
                 : operation === "inspect" ? "modules_manager.review_failed" : "modules_manager.failed";
             detail = lastLine(errors) || lastLine(output);
@@ -659,6 +661,7 @@ FloatingWindow {
             const data = window.parse(listing.text);
             if (code !== 0 || exitStatus !== 0 || !data) {
                 window.notice = "modules_manager.list_failed";
+                window.packagesNotice = "";
                 return;
             }
             window.installed = Object.values(data)
@@ -678,17 +681,19 @@ FloatingWindow {
         }
     }
 
-    // The exit code says whether the progress window could be run, not how the installation went: the list,
-    // read again, says whether the programs are there.
+    // The exit code says whether the installation and the apply after it went well; the list, read again, says
+    // whether the programs are there.
     Process {
         id: packager
         property string success: ""
         stdinEnabled: false
         onExited: (code, exitStatus) => {
-            if (code !== 0 || exitStatus !== 0)
+            if (code !== 0 || exitStatus !== 0) {
+                window.packagesNotice = "";
                 window.notice = "modules_manager.failed";
-            else
+            } else {
                 window.packagesNotice = packager.success;
+            }
             window.reload();
         }
     }

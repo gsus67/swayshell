@@ -62,7 +62,7 @@ def stop(directory, engine):
     return True
 
 
-def follow(directory, command, environment, window):
+def follow(directory, command, environment, window, codes=None):
     """Run the engine, keep its output in the state and record how it ended; False if that cannot be written.
 
     Once the engine runs, a state that cannot be written is no reason to leave it: closing its pipe would
@@ -108,6 +108,8 @@ def follow(directory, command, environment, window):
             if not running and not chunk:
                 break
     code = engine.returncode
+    if codes is not None:
+        codes.append(code)
     percent = -1
     for attempt in range(END_ATTEMPTS):
         if attempt:
@@ -130,7 +132,7 @@ def follow(directory, command, environment, window):
     return False
 
 
-def run_task(title, engine, window, *, ready_timeout=15):
+def run_task(title, engine, window, *, ready_timeout=15, codes=None):
     """Show the window and run `engine` behind it; False, with nothing run, if the window does not start."""
     try:
         directory = task_progress.create(title)
@@ -145,7 +147,7 @@ def run_task(title, engine, window, *, ready_timeout=15):
             return False
         if not wait_ready(directory, shown, ready_timeout):
             return False
-        if follow(directory, engine, environment, shown):
+        if follow(directory, engine, environment, shown, codes):
             shown.wait()  # the result stays until the person closes it
         # Else the window would look busy for ever, without a Close button: it is closed below.
         return True
@@ -168,8 +170,10 @@ def main(arguments):
             if declared and component_ready(module, declared[0]):
                 engine = [PYTHON, "-B", *ENGINES[name](language, action, value)]
                 window = [QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/task.qml")]
-                if run_task(t(declared[1]), engine, window):
-                    return 0
+                codes = []
+                if run_task(t(declared[1]), engine, window, codes=codes):
+                    # The module window announces success only with this code; a menu action has shown its own.
+                    return int(name == "module_packages" and codes != [0])
     except (OSError, ConfigError, ImportError) as error:
         print(error, file=sys.stderr)
     os.execv(terminal[0], terminal)  # noqa: S606 - the menu's own terminal command, no shell

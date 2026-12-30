@@ -209,6 +209,9 @@ cambiar la disposición lo quita al instante. El Dock se oculta sin animación.
 La misma opción gobierna la [ampliación de iconos del Dock](MODULOS.md#dock) de
 `crystalshell`.
 
+En cambio, el fundido del aviso de miniaturas de la barra de tareas y el Dock
+usa `panels.animation` en todos los temas.
+
 Está activado por defecto y se guarda en `panels.animation`:
 
 ```sh

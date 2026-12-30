@@ -12,10 +12,12 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+sys.path.insert(0, str(ROOT / "shell/core"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 import maintenance
 import module_packages
+import task_runner
 from swayshell.config import SECTIONS, ConfigError
 from swayshell.manifest import validate_manifest
 
@@ -61,6 +63,7 @@ class ModulePackagesEngineTests(unittest.TestCase):
     def refused_install(self, value, **patches):
         with patch.object(module_packages, "task_progress") as progress, \
                 patch.object(module_packages.subprocess, "run") as run, \
+                patch.object(module_packages.system_information, "package_installed", return_value=False), \
                 patch.multiple(module_packages, **patches) if patches else nullcontext(), \
                 patch("builtins.print"):
             code = module_packages.install(value)
@@ -90,25 +93,55 @@ class ModulePackagesEngineTests(unittest.TestCase):
                 self.assertEqual(module_packages.install(value), 2)
                 run.assert_not_called()
 
-    def install(self, code):
+    def install(self, code, value="openrgb", installed=(), apply_code=0):
         calls = []
 
         def run(command, **_options):
             calls.append(command)
-            return Mock(returncode=code)
+            return Mock(returncode=code if command[0] == "install" else apply_code)
 
-        with patch.object(module_packages, "install_command", return_value=["install"]), \
+        with patch.object(module_packages, "install_command", side_effect=lambda names: ["install", *names]), \
+                patch.object(module_packages.system_information, "package_installed",
+                             side_effect=lambda name: name in installed), \
                 patch.object(module_packages, "task_progress"), \
                 patch.object(module_packages.subprocess, "run", side_effect=run), \
                 patch("builtins.print"):
-            return module_packages.install("openrgb"), calls
+            return module_packages.install(value), calls
 
     def test_the_module_is_applied_only_after_the_packages_are_installed(self):
         code, calls = self.install(0)
-        self.assertEqual((code, calls), (0, [["install"], maintenance.module_command("apply")]))
+        self.assertEqual((code, calls), (0, [["install", "openrgb"], maintenance.module_command("apply")]))
         # 126: the password dialog was dismissed.
         code, calls = self.install(126)
-        self.assertEqual((code, calls), (126, [["install"]]))
+        self.assertEqual((code, calls), (126, [["install", "openrgb"]]))
+
+    def test_what_is_already_installed_is_left_out_and_the_module_is_still_applied(self):
+        apply = maintenance.module_command("apply")
+        code, calls = self.install(0, "present openrgb", installed=("present",))
+        self.assertEqual((code, calls), (0, [["install", "openrgb"], apply]))
+        code, calls = self.install(0, "present", installed=("present",))
+        self.assertEqual((code, calls), (0, [apply]))
+
+    def test_a_failed_apply_is_the_result_of_the_engine(self):
+        self.assertEqual(self.install(0, apply_code=1)[0], 1)
+        self.assertEqual(self.install(0, "present", installed=("present",), apply_code=1)[0], 1)
+
+    def test_the_runner_exits_with_an_error_when_this_engine_fails(self):
+        def exit_code(name, action, engine_code):
+            def shown(*_args, codes, **_options):
+                codes.append(engine_code)
+                return True
+
+            with patch.object(task_runner, "run_task", shown), \
+                    patch.object(task_runner, "component_ready", return_value=True):
+                return task_runner.main([name, "en", action, "openrgb", "--", "/usr/bin/false"])
+
+        self.assertEqual(exit_code("module_packages", "install", 0), 0)
+        for engine_code in (1, 126, -15):
+            with self.subTest(engine_code=engine_code):
+                self.assertEqual(exit_code("module_packages", "install", engine_code), 1)
+        # A menu action shows its own result in the progress window.
+        self.assertEqual(exit_code("cleanup", "tmp", 1), 0)
 
 
 class ModulePackagesListTests(unittest.TestCase):
@@ -133,6 +166,13 @@ class ModulePackagesWindowTests(unittest.TestCase):
                       '                window.notice = missing ? "" : window.packagesNotice;', WINDOW)
         self.assertIn('modelData.status === "missing" ? "modules_manager.state_missing"', WINDOW)
         self.assertIn('window.askModule("packages", window.current)', WINDOW)
+
+    def test_an_error_drops_the_success_that_was_waiting_for_the_list(self):
+        for body in (r"function run\(.*?runner\.running = true;", r"if \(!ok\) \{\n\s*confirming.*?return;\n        \}",
+                     r'"modules_manager\.list_failed";.*?return;',
+                     r"if \(code !== 0 \|\| exitStatus !== 0\) \{\n\s*window\.packagesNotice.*?\} else"):
+            with self.subTest(body=body):
+                self.assertIn('packagesNotice = "";', re.search(body, WINDOW, re.DOTALL).group(0))
 
     def test_a_long_list_scrolls_instead_of_pushing_the_buttons_out(self):
         component = re.search(r"\n    component ScrollingText: Flickable \{.*?\n    \}\n", WINDOW, re.DOTALL).group(0)
