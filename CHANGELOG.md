@@ -15,6 +15,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   El aviso que pide la clave de administrador toma también el tema y el idioma elegidos. Las dos ventanas
   siguen además los cambios de tema mientras están abiertas. Con la pregunta y los detalles a la vista, los
   cuadros de texto se ajustan al alto de la ventana para que solo ellos se desplacen.
+- **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
+  «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
+  confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se
+  instalan desde los repositorios oficiales con la ventana de progreso y la petición de contraseña del
+  sistema, y el módulo aparece solo. Si se cancela o falla, queda como «Faltan paquetes», dice cuáles y
+  ofrece «Reintentar»; Ajustes también los nombra. `swayshellctl module update` en terminal no los
+  instala: se hace después desde la ventana de módulos. Si algún paquete no se puede instalar (del
+  kernel, o que no está en los repositorios oficiales), no se instala ninguno y la ventana de progreso lo
+  nombra. `packages.required` admite como máximo 100 nombres, y las listas largas se desplazan sin sacar
+  «Sí/No» de la vista.
+
+## v0.1.136
+
+- **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
+  **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con
   una cabecera (icono, título de hasta dos líneas y botón ✕) sobre su imagen en su proporción real,
   centrada en la tarjeta; la señalada se realza con el color de acento. El botón ✕ cierra esa ventana sin
