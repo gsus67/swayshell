@@ -121,6 +121,8 @@ class InstallTests(unittest.TestCase):
         self.executable("pgrep", '[ -f "$HOME/waybar-running" ]\n')
         self.executable(
             "systemctl",
+            # Bluetooth is left out of the log: these tests are about the shell's own units.
+            'case "$*" in *" bluetooth.service") exit 0 ;; esac\n'
             'printf "%s\\n" "$*" >> "$HOME/systemctl.log"\n'
             'if [ "$*" = "is-active --quiet display-manager.service" ]; then '
             '[ -f "$HOME/display-manager" ]; exit $?; fi\n'

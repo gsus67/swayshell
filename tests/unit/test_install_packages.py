@@ -44,6 +44,9 @@ class InstallerPackagesTests(unittest.TestCase):
         self.etc_key = self.etc_keys / "RPM-GPG-KEY-fedora-45-x86_64"
         self.share_key = self.share_keys / self.etc_key.name
         self.etc_key.touch()
+        # Absent unless a test creates them: the host's own Bluetooth hardware must not show through.
+        self.btusb = self.home / "sys/bus/usb/drivers/btusb"
+        self.sys_bluetooth = self.home / "sys/class/bluetooth"
         self.stub("rpm", 'if [[ $* == "-E %fedora" ]]; then printf "45\\n"; fi\n')
         self.stub("uname", '[[ $1 == -m ]] && printf "x86_64\\n"\n')
         # Keep the production lookup fixed to system directories and redirect only the test copies.
@@ -55,7 +58,9 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("install.sh", "bootstrap.sh"):
             script = (ROOT / "scripts" / name).read_text(encoding="utf-8")
             for original, directory in (("/etc/pki/rpm-gpg", self.etc_keys),
-                                        ("/usr/share/pki/rpm-gpg", self.share_keys)):
+                                        ("/usr/share/pki/rpm-gpg", self.share_keys),
+                                        ("/sys/bus/usb/drivers/btusb", self.btusb),
+                                        ("/sys/class/bluetooth", self.sys_bluetooth)):
                 script = script.replace(original, shlex.quote(str(directory)))
             script = script.replace("/usr/sbin/ufw", shlex.quote(str(self.bin / "ufw")))
             path = checkout / "scripts" / name
@@ -76,6 +81,7 @@ class InstallerPackagesTests(unittest.TestCase):
                   '  foot|btop|fastfetch|fuzzel|gvfs|papirus-icon-theme|mousepad|imv|mpv) ln -s sway "$STUB_BIN/$package" ;;\n'
                   '  Thunar) ln -s sway "$STUB_BIN/thunar" ;;\n'
                   '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime" ;;\n'
+                  '  iwlbluetooth-firmware) : > "$HOME/bluetooth-firmware" ;;\n'
                   '  cascadia-mono-nf-fonts) printf "Cascadia Mono NF\\n" >> "$HOME/fonts.list" ;;\n'
                   '  google-noto-sans-symbols-2-fonts) printf "Noto Sans Symbols 2\\n" >> "$HOME/fonts.list" ;;\n'
                   'esac\n'
@@ -1799,6 +1805,91 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(shlex.split(command)[-1], "bluez")
         self.assertNotIn("bluez-utils", result.stderr)
         self.assertFalse((self.home / "pacman.log").exists())
+
+    RELOAD = "sudo </usr/sbin/modprobe>\nsudo <-r>\nsudo <btusb>\nsudo </usr/sbin/modprobe>\nsudo <btusb>\n"
+    ENABLE = "sudo </usr/bin/systemctl>\nsudo <enable>\nsudo <--now>\nsudo <bluetooth.service>\n"
+
+    def bluetooth_host(self):
+        """A Fedora host whose btusb adapter booted without the Intel Bluetooth firmware.
+
+        Marker files in HOME change it: bluetooth-on (service enabled and active), controller,
+        enable-fails, modprobe-fails and controller-stays-missing.
+        """
+        self.gobject_system("fedora")
+        self.floating_terminal()
+        (self.btusb / "1-14:1.0").mkdir(parents=True)
+        self.sys_bluetooth.mkdir(parents=True)
+        (self.bin / "timeout").symlink_to(shutil.which("timeout"))
+        self.stub("sleep")
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; elif [[ $3 == iwlbluetooth-firmware ]]; then '
+                  '[[ -f $HOME/bluetooth-firmware ]]; fi\n')
+        self.stub("sudo", 'printf "sudo <%s>\\n" "$@" >> "$LOG"\n'
+                  'case $1 in\n'
+                  '  /usr/bin/dnf) shift; exec "$STUB_BIN/dnf" "$@" ;;\n'
+                  '  /usr/bin/systemctl) [[ ! -f $HOME/enable-fails ]] ;;\n'
+                  '  /usr/sbin/modprobe) [[ ! -f $HOME/modprobe-fails ]] || exit 1\n'
+                  '    if [[ $2 == btusb ]]; then : > "$HOME/btusb-loaded"; fi ;;\n'
+                  '  *) exit 90 ;;\n'
+                  'esac\n')
+        self.stub("systemctl", 'if [[ $* == *bluetooth.service ]]; then [[ -f $HOME/bluetooth-on ]]; '
+                  'else [[ $2 != is-active ]]; fi\n')
+        self.stub("bluetoothctl", 'if [[ -f $HOME/controller || '
+                  '( -f $HOME/btusb-loaded && ! -f $HOME/controller-stays-missing ) ]]; then '
+                  'printf "Controller 00:11:22:33:44:55 host [default]\\n"; fi\n')
+
+    def test_new_bluetooth_firmware_enables_the_service_and_reloads_btusb(self):
+        self.bluetooth_host()
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertIn("dnf <install>\ndnf <iwlbluetooth-firmware>\n", log)
+        self.assertIn(self.ENABLE, log)
+        self.assertIn(self.RELOAD, log)
+        self.assertLess(log.index(self.ENABLE), log.index(self.RELOAD))
+        self.assertNotIn("Reinicia el equipo", result.stderr)
+
+    def test_bluetooth_that_cannot_be_recovered_asks_for_a_restart_without_failing(self):
+        self.bluetooth_host()
+        for marker in ("modprobe-fails", "controller-stays-missing"):
+            with self.subTest(marker=marker):
+                for name in ("bluetooth-firmware", "btusb-loaded", "modprobe-fails"):
+                    (self.home / name).unlink(missing_ok=True)
+                (self.home / marker).touch()
+                result = self.install("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Reinicia el equipo", result.stderr)
+
+    def test_bluetooth_service_that_cannot_be_enabled_only_warns(self):
+        self.bluetooth_host()
+        (self.home / "enable-fails").touch()
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no se pudo activar bluetooth.service", result.stderr)
+
+    def test_working_bluetooth_is_left_alone(self):
+        self.bluetooth_host()
+        for name in ("bluetooth-on", "controller"):
+            (self.home / name).touch()
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertNotIn(self.ENABLE, log)
+        self.assertNotIn("modprobe", log)
+
+    def test_btusb_is_not_reloaded_without_new_firmware(self):
+        self.bluetooth_host()
+        (self.home / "bluetooth-firmware").touch()
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("modprobe", self.log.read_text())
+        self.assertNotIn("Reinicia el equipo", result.stderr)
+
+    def test_dry_run_offers_the_bluetooth_firmware_and_changes_nothing(self):
+        self.bluetooth_host()
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("iwlbluetooth-firmware", result.stderr)
+        self.assertFalse(self.log.exists())
 
     WIFI_PACKAGES = (
         "NetworkManager-wifi", "wpa_supplicant", "wireless-regdb", "iwlwifi-mvm-firmware", "iwlwifi-mld-firmware",
