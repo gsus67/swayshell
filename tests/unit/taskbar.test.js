@@ -156,6 +156,51 @@ assert.deepEqual(clean(model.workspaceGroups(spaced).map(group => [group.name, g
 [['2', false, [14]], ['10', false, [12]], ['web', false, [13]], ['__i3_scratch', true, [11]]]);
 assert.deepEqual(clean(model.workspaceGroups([])), []);
 
+// Hover notice: the application and the titles of the first windows of the entry, plus how many are left.
+const same = value => value;
+const draft = {title: 'Report draft'}, notes = {title: '<b>Notes</b>'};
+const details = (item, clearer = same) => clean(model.details(item, clearer, 2));
+assert.deepEqual(details({application: editor, window: draft, windows: [draft, notes]}),
+    {lines: ['Editor', '\u2022 Report draft', '\u2022 <b>Notes</b>'], hidden: 0});
+assert.deepEqual(details({application: editor, window: draft, windows: [draft, notes, draft, notes, draft]}),
+    {lines: ['Editor', '\u2022 Report draft', '\u2022 <b>Notes</b>'], hidden: 3});
+assert.deepEqual(details({application: editor, window: draft, windows: [draft]}),
+    {lines: ['Editor', 'Report draft'], hidden: 0});
+assert.deepEqual(details({application: pinned, window: null, windows: []}), {lines: ['Viewer'], hidden: 0});
+assert.deepEqual(details({window: {title: 'Tool', appId: 'Tool'}}), {lines: ['Tool'], hidden: 0});
+assert.deepEqual(details({window: {title: '', appId: 'legacy'}}), {lines: ['legacy'], hidden: 0});
+// Every third-party line goes through the cleaner the surface gives.
+assert.deepEqual(details({application: editor, window: draft}, value => '[' + value + ']').lines,
+    ['[Editor]', '[Report draft]']);
+
+// Hidden hover notice: one key per window when independent, one per application when combined.
+const keys = (values, grouping) => clean(model.items(values, catalog, [pinned.id], grouping)
+    .map(item => model.noticeKey(item, grouping)));
+const twins = [{id: 2, appId: 'editor'}, {id: 3, appId: 'editor'}, {id: 6, appId: 'Tool'},
+    {id: 8, appId: 'Tool'}, {id: 7}];
+const viewerKey = 'app:' + pinned.id;
+assert.deepEqual(keys(twins, 'independent'),
+    [viewerKey, 'window:2', 'window:3', 'window:6', 'window:8', 'window:7']);
+assert.deepEqual(keys(twins, 'combined'), [viewerKey, 'app:editor.desktop', 'id:tool', 'window:7']);
+// Another window of the group becoming active keeps its key.
+assert.deepEqual(keys(twins.map(window => ({...window, active: window.id === 3 || window.id === 8})), 'combined'),
+    keys(twins, 'combined'));
+
+// A menu is as tall as its entries, up to the maximum; without a known screen it has no cap.
+const column = height => ({contentHeight: height, implicitBackgroundHeight: 40, topInset: 0, bottomInset: 0,
+    topPadding: 2, bottomPadding: 2});
+assert.equal(model.menuHeight(column(10), 700), 40);
+assert.equal(model.menuHeight(column(300.5), 700), 305);
+assert.equal(model.menuHeight(column(2000), 700), 700);
+assert.equal(model.menuHeight(column(2000), -40), 2004);
+
+// A menu is as wide as its widest entry, between the style's own width and a maximum.
+const list = widths => ({count: widths.length, implicitBackgroundWidth: 200, leftInset: 0, rightInset: 0,
+    leftPadding: 1, rightPadding: 1, itemAt: index => ({implicitWidth: widths[index]})});
+assert.equal(model.menuWidth(list([120]), 420), 200);
+assert.equal(model.menuWidth(list([120, 300.5]), 420), 303);
+assert.equal(model.menuWidth(list([900]), 420), 420);
+
 // swayshell's own terminals have a private app_id and no desktop entry: none may show the generic icon,
 // even when the icon theme knows none of them.
 const load = file => {
