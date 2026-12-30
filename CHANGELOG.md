@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
+  pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
+  instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
+  cambia nada; `--yes` las acepta, como los demás opcionales. Actualizar no vuelve a preguntar ni
+  reactiva las que hayas retirado, y sin ellas no se piden icoutils ni bubblewrap al actualizar.
+
 ## v0.1.124
 
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había

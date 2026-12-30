@@ -83,6 +83,35 @@ class ExeThumbnailTests(unittest.TestCase):
         self.assertFalse(settings.exists())
         self.assertEqual(other.read_text(), "other")
 
+    def test_actions_record_the_refusal_without_touching_what_was_not_asked(self):
+        config = self.root / "user config"
+        folder = exe_thumbnail.registration_directory()
+        refusal = config / "swayshell/exe-thumbnails-opt-out"
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
+            self.assertEqual(exe_thumbnail.main(["decline"]), 0)
+            self.assertTrue(refusal.is_file())
+            self.assertFalse(folder.exists())
+            self.assertEqual(exe_thumbnail.main(["install"]), 0)
+            self.assertTrue(exe_thumbnail.registered())
+            self.assertFalse(refusal.exists())
+            self.assertEqual(exe_thumbnail.main(["remove"]), 0)
+            self.assertFalse(exe_thumbnail.registered())
+            self.assertEqual(stat.S_IMODE(refusal.stat().st_mode), 0o600)
+            # The uninstaller removes through setup(): that is not the person refusing them.
+            refusal.unlink()
+            exe_thumbnail.setup(True)
+            exe_thumbnail.setup(False)
+            self.assertFalse(refusal.exists())
+
+    def test_recording_the_refusal_never_follows_a_link(self):
+        config = self.root / "user config"
+        (config / "swayshell").mkdir(parents=True)
+        target = self.root / "target"
+        (config / "swayshell/exe-thumbnails-opt-out").symlink_to(target)
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
+            self.assertEqual(exe_thumbnail.main(["decline"]), 0)
+        self.assertFalse(target.exists())
+
     def test_registration_never_follows_links(self):
         other = self.root / "other"
         other.write_text("other")
@@ -312,7 +341,7 @@ class ExeThumbnailTests(unittest.TestCase):
             self.assertEqual(exe_thumbnail.cache_thumbnail(program), 1)
             self.assertEqual(exe_thumbnail.cache_thumbnail(program), 1)
             run.assert_called_once()
-            note = thumbnails / "fail/swayshell-exe" / digest_name(uri)
+            note = thumbnails / "fail/swayshell-exe-2" / digest_name(uri)
             self.assertEqual(text_chunks(note.read_bytes())["Thumb::URI"], uri)
             self.assertEqual(stat.S_IMODE(note.stat().st_mode), 0o600)
             self.assertFalse((thumbnails / "normal").exists() or (thumbnails / "large").exists())
@@ -516,6 +545,117 @@ class ExeThumbnailTests(unittest.TestCase):
         with patch.object(exe_thumbnail, "WORK", work), \
                 patch.object(exe_thumbnail.subprocess, "run", side_effect=only_broken):
             self.assertEqual(exe_thumbnail.extract_icon(), exe_thumbnail.NO_ICON)
+
+    def test_disable_userns_is_left_out_only_where_selinux_refuses_it(self):
+        program = self.root / "program.exe"
+        program.write_bytes(b"MZ")
+        attribute = self.root / "attribute"
+        self.enterContext(patch.object(exe_thumbnail, "SELINUX_CONTEXT", str(attribute)))
+        confined = b"system_u:system_r:thumb_t:s0-s0:c0.c1023\0"
+        unconfined = b"unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\0"
+        refused = (1, b"bwrap: sysctl user.max_user_namespaces = 1: Permission denied\n")
+        other = (1, b"bwrap: Can't mount tmpfs\n")
+        no_icon = (exe_thumbnail.NO_ICON, b"")
+        # Context (None: unreadable), failed runs, whether each run disabled user namespaces, outcome.
+        cases = (
+            (confined, (), [False], None),
+            (confined, (refused,), [False], subprocess.CalledProcessError),
+            (unconfined, (), [True], None),
+            (unconfined, (refused,), [True], subprocess.CalledProcessError),
+            (None, (), [True], None),
+            (None, (refused,), [True, False], None),
+            (None, (other,), [True], subprocess.CalledProcessError),
+            (None, (refused, refused), [True, False], subprocess.CalledProcessError),
+            (None, (refused, no_icon), [True, False], exe_thumbnail.NoIcon),
+        )
+        for context, failures, disabled, error in cases:
+            attribute.unlink(missing_ok=True)
+            if context is not None:
+                attribute.write_bytes(context)
+            pending, commands = list(failures), []
+
+            def run(command, *, stdout, stderr, pending=pending, commands=commands, **options):
+                commands.append(list(command))
+                if not pending:
+                    stdout.write(png(48))
+                    return
+                status, message = pending.pop(0)
+                if stderr != subprocess.DEVNULL:
+                    stderr.write(message)
+                raise subprocess.CalledProcessError(status, command)
+
+            with self.subTest(context=context, failures=failures), \
+                    patch.object(exe_thumbnail.subprocess, "run", side_effect=run):
+                if error:
+                    with self.assertRaises(error):
+                        exe_thumbnail.render(program, ["extract"])
+                else:
+                    self.assertEqual(exe_thumbnail.render(program, ["extract"]), png(48))
+                self.assertEqual(["--disable-userns" in command for command in commands], disabled)
+                for command in commands:
+                    self.assertLessEqual({"--unshare-all", "--unshare-user", "--die-with-parent", "--new-session",
+                                          "--clearenv", "--cap-drop", "--remount-ro"}, set(command))
+
+    def extract_from_group(self, group, images):
+        """Run the extractor on a program whose plain group extraction yields nothing.
+
+        Return its status and every .ico that reached icotool.
+        """
+        work = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.root)))
+        icons = []
+
+        def run(command, *, stdout=None, **options):
+            if command[0] != exe_thumbnail.WRESTOOL:
+                icons.append(Path(command[-1]).read_bytes())
+                (work / "resources_1_48x48x32.png").write_bytes(png(48))
+            elif "--raw" in command and "--type=14" in command:
+                stdout.write(group)
+            elif "--raw" in command:
+                self.assertIn("--type=3", command)
+                name = next(part for part in command if part.startswith("--name="))
+                stdout.write(images.get(int(name.removeprefix("--name=")), b""))
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(exe_thumbnail, "WORK", work), \
+                patch.object(exe_thumbnail.subprocess, "run", side_effect=run), \
+                patch.object(exe_thumbnail.sys, "stdout", create=True):
+            return exe_thumbnail.extract_icon(), icons
+
+    def test_icon_whose_group_and_images_differ_in_language_is_rebuilt(self):
+        small, big = b"small image", b"the big image"
+        group = struct.pack("<HHH", 0, 1, 2) + \
+            struct.pack("<BBBBHHIH", 16, 16, 0, 0, 1, 32, len(small), 7) + \
+            struct.pack("<BBBBHHIH", 48, 48, 0, 0, 1, 32, len(big), 9)
+        expected = struct.pack("<HHH", 0, 1, 2) + \
+            struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, len(small), 38) + \
+            struct.pack("<BBBBHHII", 48, 48, 0, 0, 1, 32, len(big), 38 + len(small)) + small + big
+        # wrestool appends every language: only the first group and each entry's own size count.
+        status, icons = self.extract_from_group(group * 2, {7: small + b"other language", 9: big})
+        self.assertEqual((status, icons), (0, [expected]))
+        # An image the program lacks is left out and the others still count.
+        status, icons = self.extract_from_group(group, {9: big})
+        only_big = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 48, 48, 0, 0, 1, 32, len(big), 22) + big
+        self.assertEqual((status, icons), (0, [only_big]))
+
+    def test_icon_that_cannot_be_rebuilt_is_reported_as_missing(self):
+        entry = struct.pack("<BBBBHHIH", 16, 16, 0, 0, 1, 32, 5, 7)
+        cases = {"no group": b"", "not an icon group": struct.pack("<HHH", 0, 2, 1) + entry,
+                 "cut entries": struct.pack("<HHH", 0, 1, 2) + entry,
+                 "too many entries": struct.pack("<HHH", 0, 1, 65) + entry * 65,
+                 "no images": struct.pack("<HHH", 0, 1, 1) + entry}
+        for reason, group in cases.items():
+            images = {} if reason == "no images" else {7: b"image"}
+            with self.subTest(reason=reason):
+                self.assertEqual(self.extract_from_group(group, images), (exe_thumbnail.NO_ICON, []))
+
+    def test_missing_icon_notes_of_the_previous_extractor_are_retried(self):
+        thumbnails, program = self.seed_environment()
+        failure = subprocess.CalledProcessError(exe_thumbnail.NO_ICON, "bwrap")
+        with patch.object(exe_thumbnail.subprocess, "run", side_effect=failure):
+            self.assertEqual(exe_thumbnail.cache_thumbnail(program), 1)
+        (thumbnails / "fail/swayshell-exe-2").rename(thumbnails / "fail/swayshell-exe")
+        with patch.object(exe_thumbnail.subprocess, "run", side_effect=self.renderer):
+            self.assertEqual(exe_thumbnail.cache_thumbnail(program), 0)
 
     def test_damaged_png_is_never_written(self):
         thumbnails, program = self.seed_environment()

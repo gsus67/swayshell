@@ -111,6 +111,8 @@ ui_tty=0
 ui_optional=
 ui_enable=
 ui_disable=
+# Answer about the .exe thumbnails, applied once the files are being written.
+exe_choice=
 temporary=
 for argument in "$@"; do
     case $argument in
@@ -191,7 +193,7 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           data / "swayshell/swayshell-run-exe.sh", legacy / "swayshell/swayshell-run-exe.sh",
           legacy / "applications/swayshell-run-exe.desktop",
           config / "mimeapps.list", config / "sway-mimeapps.list",
-          config / "swayshell/exe-handler-opt-out"]
+          config / "swayshell/exe-handler-opt-out", config / "swayshell/exe-thumbnails-opt-out"]
 # zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME,
 # and only an unset one means HOME. An empty one makes zsh read /.zprofile: for a zsh login shell that
 # is outside HOME and stops the install here like ZDOTDIR=/; for another shell nothing reads it. The
@@ -695,6 +697,8 @@ collect_required() {
         if ! available "$dependency"; then missing_desktop_extras+=("$dependency"); fi
     done
     missing_icon_tools=()
+    # Only for thumbnails that are already active: otherwise they are asked about first.
+    if ! exists "$(exe_thumbnailer_file)"; then return 0; fi
     for dependency in bwrap icotool wrestool; do
         if ! available "$dependency"; then missing_icon_tools+=("$dependency"); fi
     done
@@ -727,6 +731,54 @@ discard_typed_input() {
 
 exists() {
     [[ -e $1 || -L $1 ]]
+}
+
+exe_thumbnailer_file() {
+    local data=$HOME/.local/share
+    if [[ ${XDG_DATA_HOME:-} == /* ]]; then data=$XDG_DATA_HOME; fi
+    printf '%s\n' "$data/thumbnailers/swayshell-exe.thumbnailer"
+}
+
+# The .exe thumbnails are asked about once: not where they are active or were refused, nor where
+# swayshell is already installed (a removal made by an earlier version left no record).
+exe_thumbnails_unanswered() {
+    local config=$HOME/.config
+    if [[ ${XDG_CONFIG_HOME:-} == /* ]]; then config=$XDG_CONFIG_HOME; fi
+    ! exists "$(exe_thumbnailer_file)" && ! exists "$config/swayshell/app" &&
+        ! exists "$config/swayshell/exe-thumbnails-opt-out"
+}
+
+# Sets exe_choice to install or decline; it stays empty when nobody answered. Accepting also brings
+# the missing packages.
+ask_exe_thumbnails() {
+    local status=0 dependency
+    local -a needed=() unavailable=()
+    if $gui; then
+        exe_choice=decline
+        if [[ " $ui_optional " == *" exe-thumbnails "* ]]; then exe_choice=install; fi
+    elif $dry_run; then
+        message install.exe_thumbnails_offer >&2
+    elif $yes; then
+        exe_choice=install
+    else
+        confirm_default_yes install.exe_thumbnails_prompt || status=$?
+        case $status in
+            0) exe_choice=install ;;
+            1) exe_choice=decline ;;
+        esac
+    fi
+    if [[ $exe_choice != install ]]; then return 0; fi
+    for dependency in bwrap icotool wrestool tumbler; do
+        if ! available "$dependency"; then needed+=("$dependency"); fi
+    done
+    if (( ${#needed[@]} == 0 )); then return 0; fi
+    offer_packages optional "${needed[@]}" || message install.optional_batch_failed "status=$?" >&2
+    for dependency in "${needed[@]}"; do
+        if ! available "$dependency"; then unavailable+=("$dependency"); fi
+    done
+    if (( ${#unavailable[@]} )); then
+        message install.icon_tools_unavailable "dependencies=${unavailable[*]}" >&2
+    fi
 }
 
 # normalize_dir prints a directory path in a form that Path leaves unchanged in the autostart script:
@@ -844,6 +896,10 @@ start_installer_ui() {
     for index in "${!optional_names[@]}"; do
         options+=(--optional "${optional_keys[index]}|${optional_names[index]}|${optional_reasons[index]}")
     done
+    # Not a package of its own: its switch answers the thumbnails question.
+    if exe_thumbnails_unanswered; then
+        options+=(--optional "exe-thumbnails|bubblewrap + icoutils + tumbler (.exe)|install.optional_exe_thumbnails")
+    fi
     # Pressing Install installs the missing required packages: the window lists them before that.
     collect_required
     for dependency in "${missing[@]}" "${missing_desktop_extras[@]}" "${missing_icon_tools[@]}"; do
@@ -1046,6 +1102,7 @@ print(configured_language())
         fi
         if ! $dry_run; then show_optionals install.optional_unavailable; fi
     fi
+    if exe_thumbnails_unanswered; then ask_exe_thumbnails; fi
     if ! $dry_run; then
         seed_default_app mousepad Mousepad editor
         seed_default_app imv imv images
@@ -1758,6 +1815,11 @@ if ! exists "$portal_config"; then
 fi
 if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; then
     message install.default_app_failed "name=Proton" >&2
+fi
+# Before the application link: an installation that has it counts as already asked.
+if [[ -n $exe_choice ]] &&
+    ! "$translator" -IB "$root/shell/modules/startmenu/exe_thumbnail.py" "$exe_choice"; then
+    message install.exe_thumbnails_failed >&2
 fi
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 link_commands

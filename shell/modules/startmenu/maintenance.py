@@ -3180,7 +3180,8 @@ def execute(action, value):
             return 2
 
         def ensure_exe_icon_tools():
-            if not component_available("icoutils") and ensure_component("icoutils") != 0:
+            if (exe_thumbnail.registered() and not component_available("icoutils")
+                    and ensure_component("icoutils") != 0):
                 raise shell_update.UpdateError("startmenu.shell_update_icon_tools_failed")
 
         return shell_update.update(installed_checkout(), on_success=ensure_exe_icon_tools,
