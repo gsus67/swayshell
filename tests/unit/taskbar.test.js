@@ -58,9 +58,23 @@ assert.deepEqual(crops(screen([view(2, 1000, 20, 400, 580), view(3, 1400, 20, 40
 // A floating window covers what is under it, and is shown itself.
 assert.deepEqual(Object.keys(crops(screen([view(2, 1000, 0, 400, 600), view(3, 1400, 0, 400, 600)],
     [floater(4, 1100, 100, 200, 200)]))), ['3', '4']);
-// Between floating windows that overlap, only the focused one is known to be on top.
-assert.deepEqual(Object.keys(crops(screen([], [floater(4, 1100, 100, 200, 200),
-    floater(5, 1200, 200, 200, 200, {focused: true})]))), ['5']);
+// Focus does not raise a window (focus_follows_mouse): floating_nodes is the stacking order, bottom first.
+assert.deepEqual(Object.keys(crops(screen([], [floater(4, 1100, 100, 200, 200, {focused: true}),
+    floater(5, 1200, 200, 200, 200)]))), ['5']);
+// Rects are global: a floating window of another output covers what it reaches into.
+const outputs = (left, leftFloating, right, rightFloating) => {
+    const root = screen(left, leftFloating);
+    root.nodes.push({type: 'output', name: 'DP-2', rect: {x: 1800, y: 0, width: 800, height: 600},
+        nodes: [{type: 'workspace', nodes: right, floating_nodes: rightFloating}]});
+    return root;
+};
+assert.deepEqual(Object.keys(crops(outputs([view(2, 1000, 0, 800, 600)], [],
+    [], [floater(6, 1700, 100, 400, 200)]))), ['6']);
+// Only the captured part counts, and floating_nodes does not order windows of two outputs.
+assert.deepEqual(Object.keys(crops(outputs([], [floater(4, 1700, 100, 400, 200)],
+    [], [floater(8, 2000, 150, 50, 50)]))), ['4']);
+assert.deepEqual(Object.keys(crops(outputs([], [floater(4, 1600, 100, 300, 200)],
+    [], [floater(8, 1750, 150, 200, 50)]))), []);
 // Only the part inside the output is cut; nothing inside it means no thumbnail.
 assert.deepEqual(crops(screen([], [floater(4, 900, 500, 200, 200), floater(5, 5000, 0, 10, 10)])),
     {4: {output: 'DP-1', x: 0, y: 500, width: 100, height: 100}});

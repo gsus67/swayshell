@@ -20,6 +20,12 @@ Column {
     readonly property var screen: crop
         ? Array.from(Quickshell.screens).find(candidate => candidate.name === crop.output) ?? null : null
     readonly property bool captured: capture.item?.hasContent === true
+    // A frame cut for other geometry shows the wrong part, and a new one would include the notice
+    // itself: the icon stays until the notice opens again.
+    readonly property string cropKey: crop ? [crop.output, crop.x, crop.y, crop.width, crop.height].join() : ""
+    property bool stale: false
+    onCropKeyChanged: if (capture.item) stale = true
+    onShowingChanged: if (!showing) stale = false
     spacing: 2
 
     Rectangle {
@@ -42,7 +48,8 @@ Column {
             clip: true
             Loader {
                 id: capture
-                active: thumbnail.showing && thumbnail.screen !== null
+                objectName: "thumbnailCapture"
+                active: thumbnail.showing && thumbnail.screen !== null && !thumbnail.stale
                 sourceComponent: ScreencopyView {
                     captureSource: thumbnail.screen
                     // One frame for each time the notice opens.

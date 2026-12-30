@@ -224,6 +224,11 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["refreshed"], 1)
         self.assertTrue(data["plain"])
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_discards_the_frame_when_the_crop_changes(self):
+        data = self.probe(THUMBNAIL_CROP_PROBE)
+        self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True})
+
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("WindowThumbnail.qml", "TaskToolTip.qml"):
             with self.subTest(name=name):
@@ -1202,6 +1207,66 @@ ShellRoot {
                 tip.entry = {application: {id: "viewer.desktop", name: "Viewer"}, window: null, windows: []};
             } else {
                 root.result.closed = root.read();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_CROP_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var first: null
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function find(parent) {
+        if (parent.objectName === "thumbnailCapture") return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child);
+            if (found) return found;
+        }
+        return null;
+    }
+    // Every tree read gives a new object, with the same values or not.
+    function place(x) {
+        mock.previews = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: 100, height: 100}};
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.place(0);
+                tip.entry = {window: {id: 2}, windows: [{id: 2}]};
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.first = root.find(tip.contentItem).item;
+                root.result.open = root.first !== null;
+                root.place(0);
+            } else if (step === 2) {
+                root.result.kept = root.find(tip.contentItem).item === root.first;
+                root.place(10);
+            } else if (step === 3) {
+                root.result.moved = root.find(tip.contentItem).active;
+                tip.pointed = false;
+            } else if (step === 4) {
+                tip.pointed = true;
+            } else {
+                root.result.reopened = root.find(tip.contentItem).item !== null;
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
