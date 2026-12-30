@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
@@ -23,8 +24,35 @@ Item {
 
     implicitHeight: body.implicitHeight + Theme.spacing * 4
 
-    // Every state read is a new object: only a new question empties what was typed.
-    onQuestionIdChanged: field.text = ""
+    // Every state read is a new object: only a new question empties what was typed and reads from the start.
+    onQuestionIdChanged: {
+        field.text = "";
+        reviewBox.rewind();
+    }
+
+    // What a new stage asks for takes the keyboard: the safe answer, the field, the first option or Close.
+    readonly property string stage: running ? kind + questionId : "end"
+    onStageChanged: Qt.callLater(focusStage)
+    Component.onCompleted: Qt.callLater(focusStage)
+
+    function focusStage(): void {
+        const target = !running ? closeButton : kind === "yesno" ? noButton
+            : kind === "text" ? field.textInput : kind === "list" ? options.itemAt(0) : null;
+        // While it only works, no button: a second Enter must not cancel it.
+        (target || view).forceActiveFocus();
+    }
+
+    // Escape is No, Cancel or Close. A held key answers once.
+    Keys.onEscapePressed: event => {
+        if (event.isAutoRepeat)
+            return;
+        if (!running)
+            closeRequested();
+        else if (kind === "yesno")
+            answered(question.id, false);
+        else if (task.cancellable === true)
+            cancelRequested();
+    }
 
     component Plain: Text {
         textFormat: Text.PlainText
@@ -34,6 +62,7 @@ Item {
         font.pixelSize: Theme.bodyFontSize
     }
 
+    // Text that can be longer than its box: a bar says so, and the keyboard reads it to its end.
     component TextBox: Rectangle {
         id: box
         property string text: ""
@@ -41,20 +70,58 @@ Item {
         property string fontFamily: Theme.fontFamily
         radius: Theme.controlRadius
         color: Theme.surface
+        border.width: Theme.borderWidth
+        border.color: scroll.activeFocus ? Theme.accent : Theme.clear
+        onNewestChanged: scroll.follow()
+
+        function rewind(): void {
+            scroll.contentY = 0;
+            scroll.following = true;
+            scroll.follow();
+        }
 
         Flickable {
             id: scroll
+            objectName: box.objectName + "Area"
+            // Output follows its newest line only while the person has not scrolled up.
+            property bool following: true
             anchors.fill: parent
             anchors.margins: Theme.spacing
             clip: true
-            contentWidth: width
+            contentWidth: width - scrollBar.implicitWidth - Theme.menuRowSpacing
             contentHeight: output.height
-            // Output follows its newest line; a list to review starts at the top.
-            onContentHeightChanged: if (box.newest) contentY = Math.max(0, contentHeight - height)
+            boundsBehavior: Flickable.StopAtBounds
+            activeFocusOnTab: true
+            Accessible.role: Accessible.StaticText
+            Accessible.name: Theme.plainText(box.text.replace(/\n/g, " "), 20000)
+            onContentYChanged: following = contentY >= contentHeight - height - 1
+            onContentHeightChanged: follow()
+            onHeightChanged: follow()
+            ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
+            function moveTo(y: real): void {
+                contentY = Math.max(0, Math.min(contentHeight - height, y));
+            }
+            function follow(): void {
+                if (box.newest && following)
+                    moveTo(contentHeight - height);
+            }
+
+            Keys.onPressed: event => {
+                const line = Theme.bodyFontSize * 2;
+                const page = height * 0.8;
+                const moves = {[Qt.Key_Up]: contentY - line, [Qt.Key_Down]: contentY + line,
+                    [Qt.Key_PageUp]: contentY - page, [Qt.Key_PageDown]: contentY + page,
+                    [Qt.Key_Home]: 0, [Qt.Key_End]: contentHeight};
+                if (moves[event.key] === undefined)
+                    return;
+                moveTo(moves[event.key]);
+                event.accepted = true;
+            }
 
             Plain {
                 id: output
-                width: scroll.width
+                width: scroll.contentWidth
                 text: box.text
                 wrapMode: Text.WrapAnywhere
                 font.family: box.fontFamily
@@ -91,9 +158,10 @@ Item {
         }
 
         TextBox {
+            id: reviewBox
             objectName: "reviewText"
             width: body.width
-            height: Theme.rowHeight * 5
+            height: Theme.scaled(140)
             visible: text !== ""
             // A task that only printed what will change must still show it before the person accepts.
             text: view.question ? view.question.text || (view.kind === "yesno" ? view.log : "") : ""
@@ -106,41 +174,31 @@ Item {
             visible: view.kind === "list"
 
             Repeater {
-                model: view.question && view.question.kind === "list" ? view.question.options : []
+                id: options
+                // By count: a later state of the same question keeps the buttons, and the focus on one.
+                model: view.kind === "list" ? view.question?.options?.length ?? 0 : 0
 
                 IconButton {
-                    required property string modelData
                     required property int index
                     objectName: "option" + index
                     width: body.width
                     elideLabel: true
-                    label: modelData
-                    onClicked: view.answered(view.question.id, modelData)
+                    ignoreAutoRepeat: true
+                    label: view.question?.options?.[index] ?? ""
+                    onClicked: view.answered(view.question.id, view.question.options[index])
                 }
             }
         }
 
-        Rectangle {
+        ThemedField {
+            id: field
+            objectName: "answerField"
             width: body.width
-            height: Theme.rowHeight
+            implicitHeight: Theme.scaled(Theme.rowHeight)
             visible: view.kind === "text"
-            radius: Theme.controlRadius
-            color: Theme.surface
-
-            TextInput {
-                id: field
-                objectName: "answerField"
-                anchors.fill: parent
-                anchors.margins: Theme.spacing / 2
-                clip: true
-                color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize
-                activeFocusOnTab: true
-                Accessible.role: Accessible.EditableText
-                Accessible.name: Theme.plainText(view.question ? view.question.prompt : "", 128)
-                onAccepted: if (view.kind === "text") view.answered(view.question.id, text)
-            }
+            placeholder: view.question ? view.question.prompt : ""
+            onEdited: value => text = value
+            onAccepted: if (view.kind === "text") view.answered(view.question.id, text)
         }
 
         Row {
@@ -148,31 +206,39 @@ Item {
 
             IconButton {
                 objectName: "yesButton"
+                ignoreAutoRepeat: true
                 visible: view.kind === "yesno"
                 label: I18n.t("task.yes")
                 onClicked: view.answered(view.question.id, true)
             }
             IconButton {
+                id: noButton
                 objectName: "noButton"
+                ignoreAutoRepeat: true
                 visible: view.kind === "yesno"
                 label: I18n.t("task.no")
                 onClicked: view.answered(view.question.id, false)
             }
             IconButton {
                 objectName: "acceptButton"
+                ignoreAutoRepeat: true
                 visible: view.kind === "text"
                 label: I18n.t("task.accept")
                 onClicked: view.answered(view.question.id, field.text)
             }
             IconButton {
                 objectName: "cancelButton"
-                visible: view.running
+                ignoreAutoRepeat: true
+                // A yes or no question already has its way out.
+                visible: view.running && view.kind !== "yesno"
                 enabled: view.task.cancellable === true
                 label: I18n.t("installer.cancel")
                 onClicked: view.cancelRequested()
             }
             IconButton {
+                id: closeButton
                 objectName: "closeButton"
+                ignoreAutoRepeat: true
                 visible: !view.running
                 label: I18n.t("installer.close")
                 onClicked: view.closeRequested()
@@ -188,7 +254,7 @@ Item {
         TextBox {
             objectName: "detailsLog"
             width: body.width
-            height: Theme.rowHeight * 6
+            height: Theme.scaled(168)
             visible: view.details && view.log !== ""
             text: view.log
             newest: true

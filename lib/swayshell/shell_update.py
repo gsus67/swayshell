@@ -621,17 +621,18 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
         state = checkout_state(repo)
         print_header(channel)
         # Interrupted (SIGTERM) or terminal closed (SIGHUP): the preview folder must not outlive it.
-        with update_signal_guard():
+        with update_signal_guard(), task_progress.copied_output() as shown:
             return preview_update(path, repo, state, None, directory=directory, assume_yes=assume_yes,
-                                  channel=channel)
+                                  channel=channel, shown=shown)
     worktree = path.resolve(strict=True)
     print_header(channel)
     # A closed window or SIGTERM must remove the staging folder too.
-    with update_signal_guard(), tempfile.TemporaryDirectory(prefix=".swayshell-adopt-", dir=worktree.parent) as temp:
+    with update_signal_guard(), task_progress.copied_output() as shown, \
+            tempfile.TemporaryDirectory(prefix=".swayshell-adopt-", dir=worktree.parent) as temp:
         adoption = stage_adoption(worktree, tag, Path(temp))
         print_adoption(adoption)
         return preview_update(path, adoption.staged, None, adoption,
-                              directory=directory, assume_yes=assume_yes, channel=channel)
+                              directory=directory, assume_yes=assume_yes, channel=channel, shown=shown)
 
 
 def print_header(channel):
@@ -647,7 +648,7 @@ def nothing_to_apply(message):
     return 0
 
 
-def preview_update(path, repo, state, adoption, *, directory, assume_yes, channel):
+def preview_update(path, repo, state, adoption, *, directory, assume_yes, channel, shown):
     """Show what would arrive and, once confirmed, apply it; `adoption` is set for a published copy."""
     current = adoption.commit if adoption else state[2]
     # Both channels fetch main and release tags (explicit refspecs; --no-tags stays): tags name the
@@ -715,7 +716,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         # Only when there is something to apply: up to date, the folder stays where it is.
         if adoption and adoption.changes:
             print(t("startmenu.shell_update_adopt_keep", path=adoption.staged.worktree))
-        if not assume_yes and not confirm("startmenu.shell_update_confirm"):
+        if not assume_yes and not confirm("startmenu.shell_update_confirm", review=shown.getvalue()):
             print(t("startmenu.shell_update_cancelled"))
             return 1
 

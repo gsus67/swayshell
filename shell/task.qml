@@ -1,8 +1,10 @@
 import QtCore
 import QtQuick
+import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Io
 import qs.core
+import qs.ui
 import "core/Resolved.js" as Resolved
 
 // Window of one long task, in its own process so that it survives a restart of the shell. It only talks
@@ -149,13 +151,42 @@ ShellRoot {
             id: scroll
             anchors.fill: parent
             clip: true
-            contentWidth: width
+            // The room of the bar is always kept: the wrapped height never depends on whether it shows.
+            contentWidth: width - scrollBar.implicitWidth - Theme.menuRowSpacing
             contentHeight: view.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
+            // A long sentence or a low screen leave controls outside: the focused one is brought into view.
+            readonly property Item focusedItem: scroll.Window.activeFocusItem
+            onFocusedItemChanged: reveal(focusedItem)
+            onContentHeightChanged: reveal(focusedItem)
+
+            function moveTo(y: real): void {
+                contentY = Math.max(0, Math.min(contentHeight - height, y));
+            }
+            function reveal(item: var): void {
+                for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
+                    if (ancestor !== view)
+                        continue;
+                    const top = item.mapToItem(view, 0, 0).y;
+                    moveTo(Math.min(top, Math.max(contentY, top + item.height - height)));
+                    return;
+                }
+            }
+
+            // The sentence above the focused button is read with Page Up and Page Down.
+            Keys.onPressed: event => {
+                const step = event.key === Qt.Key_PageDown ? 1 : event.key === Qt.Key_PageUp ? -1 : 0;
+                if (step === 0)
+                    return;
+                moveTo(contentY + step * height * 0.8);
+                event.accepted = true;
+            }
 
             TaskView {
                 id: view
-                width: scroll.width
+                width: scroll.contentWidth
                 task: root.task
                 onAnswered: (id, value) => root.answer(id, value)
                 onCancelRequested: cancelFile.setText("1")

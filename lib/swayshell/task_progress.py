@@ -6,10 +6,12 @@ answers.json (written by the window) and the marks "ready", "cancel" and "closed
 
 import contextlib
 import fcntl
+import io
 import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import time
 from collections import deque
@@ -111,6 +113,31 @@ def _review(text):
     room = TEXT_LENGTH - len(warning(len(text)))
     # A newline right at the cut ends the last line shown, not one that is missing.
     return warning(text[room:].removeprefix("\n").rstrip("\n").count("\n") + 1) + text[:room]
+
+
+class CopiedOutput(io.StringIO):
+    """What is printed still goes to `stream`; the copy kept here is the text a question shows."""
+
+    def __init__(self, stream):
+        super().__init__()
+        self.stream = stream
+
+    def write(self, text):
+        self.stream.write(text)
+        return super().write(text)
+
+    def flush(self):
+        self.stream.flush()
+
+
+@contextlib.contextmanager
+def copied_output():
+    """Keep what is printed for the question of a window; a terminal is left as it is."""
+    if active() is None:
+        yield io.StringIO()
+        return
+    with contextlib.redirect_stdout(CopiedOutput(sys.stdout)) as shown:
+        yield shown
 
 
 def ask(kind, prompt, *, options=(), text="", directory=None, timeout=None):

@@ -227,6 +227,23 @@ class TaskStateTest(unittest.TestCase):
             self.assertTrue(confirm("startmenu.terminal_confirm"))
         self.assertEqual(asked, [("yesno", "¿Continuar?")])
 
+    def test_confirm_sends_the_text_to_review_with_the_question(self):
+        asked = []
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(self.directory)}), \
+                patch.object(task_progress, "ask", lambda *_args, **options: asked.append(options["text"])), \
+                using_language("en"):
+            confirm("startmenu.shell_update_confirm", review="two new commits")
+        self.assertEqual(asked, ["two new commits"])
+
+    def test_printed_output_is_kept_for_the_question_only_in_a_window(self):
+        for folder, kept in ((str(self.directory), "rm old.log\n"), ("", "")):
+            with self.subTest(folder=folder):
+                stream = io.StringIO()
+                with patch.dict(os.environ, {task_progress.TASK_ENV: folder}), patch("sys.stdout", stream), \
+                        task_progress.copied_output() as shown:
+                    print("rm old.log", flush=True)
+                self.assertEqual((stream.getvalue(), shown.getvalue()), ("rm old.log\n", kept))
+
 
 class TaskRunnerTest(unittest.TestCase):
     def setUp(self):
@@ -264,6 +281,14 @@ class TaskRunnerTest(unittest.TestCase):
         self.assertTrue(self.run_task("fail"))
         last = self.states()[-1]
         self.assertEqual((last["phase"], last["status"], last["percent"]), ("error", t("task.failed"), -1))
+
+    def test_an_engine_that_cannot_start_leaves_the_reason_in_details(self):
+        engine = [str(self.root / "missing")]
+        window = [sys.executable, "-I", "-c", FAKE_WINDOW, "true", "answer", str(self.record)]
+        self.assertTrue(task_runner.run_task("Title", engine, window, ready_timeout=10))
+        last = self.states()[-1]
+        self.assertEqual((last["phase"], last["status"]), ("error", t("task.failed")))
+        self.assertIn("missing", last["log"])
 
     def test_the_engine_can_give_its_own_final_sentence(self):
         self.assertTrue(self.run_task("summary"))
@@ -391,6 +416,17 @@ class EngineTest(unittest.TestCase):
             self.assertFalse(task_progress.read(self.directory)["declined"])
             self.assertEqual(maintenance.finish_terminal(None), 0)
         self.assertTrue(task_progress.read(self.directory)["declined"])
+
+    def test_maintenance_puts_the_commands_inside_the_question(self):
+        import maintenance
+
+        asked = []
+        with patch.object(task_progress, "ask", lambda *_args, **options: asked.append(options["text"])), \
+                patch("sys.stdout", io.StringIO()):
+            self.assertIsNone(maintenance.confirm_commands(
+                [["dnf5", "upgrade"]], "Packages", "startmenu.source_fedora", lambda: []))
+        text, = asked
+        self.assertIn("dnf5 upgrade", text)
 
     def test_cleanup_shows_what_it_will_delete_before_asking(self):
         import cleanup
@@ -527,8 +563,136 @@ ShellRoot {
 '''
 
 
+KEYS_FIXTURE = '''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var sent: []
+    property var seen: ({})
+    property int step: 0
+    readonly property string lines: "line\\n".repeat(80)
+
+    TestCase { id: keys; when: false }
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function focused() {
+        if (window.activeFocusItem === find(view, "answerField").textInput)
+            return "answerField";
+        return window.activeFocusItem?.objectName ?? "";
+    }
+
+    function atEnd(area) {
+        return area.contentY > 0 && Math.abs(area.contentY - (area.contentHeight - area.height)) < 1;
+    }
+
+    function state(changes) {
+        return Object.assign({title: "Title", phase: "running", status: "Working", percent: -1,
+            question: null, log: "", cancellable: true}, changes);
+    }
+
+    function ask(id, kind, text, options) {
+        view.task = state({question: {id: id, kind: kind, prompt: "?", text: text, options: options}});
+    }
+
+    // One per tick: the view moves the focus after the new state is in place.
+    property var steps: [
+        () => { window.requestActivate(); ask(1, "yesno", lines, []); },
+        () => {
+            const area = find(view, "reviewTextArea");
+            seen.yesno = focused();
+            keys.keyClick(Qt.Key_Backtab);
+            keys.keyClick(Qt.Key_Backtab);
+            seen.tabbed = focused();
+            keys.keyClick(Qt.Key_End);
+            seen.end = atEnd(area);
+            keys.keyClick(Qt.Key_PageUp);
+            seen.pageUp = area.contentY > 0 && !atEnd(area);
+            keys.keyClick(Qt.Key_Home);
+            seen.home = area.contentY === 0;
+            keys.keyClick(Qt.Key_Down);
+            seen.down = area.contentY > 0;
+            keys.keyClick(Qt.Key_Escape);
+        },
+        () => ask(2, "yesno", lines, []),
+        () => { seen.rewound = find(view, "reviewTextArea").contentY === 0; view.task = state({}); },
+        () => { seen.working = focused(); keys.keyClick(Qt.Key_Escape); view.task = state({cancellable: false}); },
+        () => { keys.keyClick(Qt.Key_Escape); ask(3, "text", "", []); },
+        () => {
+            seen.text = focused();
+            find(view, "answerField").text = "typed";
+            keys.keyClick(Qt.Key_Escape);
+            ask(4, "text", "", []);
+        },
+        () => { seen.emptied = find(view, "answerField").text === ""; ask(5, "list", "", ["a", "b"]); },
+        () => { seen.list = focused(); view.task = state({log: lines}); find(view, "detailsButton").clicked(); },
+        () => {
+            const area = find(view, "detailsLogArea");
+            seen.follows = atEnd(area);
+            area.moveTo(0);
+            view.task = state({log: lines + "more"});
+        },
+        () => {
+            const area = find(view, "detailsLogArea");
+            seen.stays = area.contentY === 0;
+            area.moveTo(area.contentHeight);
+            view.task = state({log: lines + "more\\nand more"});
+        },
+        () => {
+            seen.followsAgain = atEnd(find(view, "detailsLogArea"));
+            view.task = state({phase: "done", cancellable: false});
+        },
+        () => { seen.ended = focused(); keys.keyClick(Qt.Key_Escape); Theme.textScale = 150; },
+        () => {
+            seen.heights = [find(view, "reviewText").height, find(view, "answerField").implicitHeight,
+                find(view, "detailsLog").height];
+            console.info("RESULT " + JSON.stringify({seen: seen, sent: sent}));
+            Qt.quit();
+        }
+    ]
+
+    Window {
+        id: window
+        visible: true
+        width: 600
+        height: 500
+
+        TaskView {
+            id: view
+            objectName: "view"
+            width: 600
+            height: 500
+            onAnswered: (id, value) => root.sent.push([id, value])
+            onCancelRequested: root.sent.push("cancel")
+            onCloseRequested: root.sent.push("close")
+        }
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        repeat: true
+        onTriggered: root.steps[root.step++]()
+    }
+}
+'''
+
+
 def environment(directory):
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+    env ={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
            "QT_QUICK_BACKEND": "software", "QT_LOGGING_RULES": "qml.debug=true",
            "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
            "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
@@ -549,24 +713,37 @@ class TaskWindowTest(unittest.TestCase):
             self.assertNotIn(error, output)
         return output
 
-    def test_bar_question_details_and_buttons(self):
+    def run_fixture(self, fixture):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "shell"
             root.mkdir()
             (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
             for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
-            (root / "shell.qml").write_text(FIXTURE, encoding="utf-8")
+            (root / "shell.qml").write_text(fixture, encoding="utf-8")
             output = self.run_quickshell(root / "shell.qml", environment(directory))
         line = next((line for line in output.splitlines() if "RESULT " in line), None)
         self.assertIsNotNone(line, output[-2500:])
-        result = json.loads(line.split("RESULT ", 1)[1])
-        common = {"details": False, "log": False, "review": False, "status": "Working", "fill": 25,
+        return json.loads(line.split("RESULT ", 1)[1])
+
+    def test_the_keyboard_answers_reads_and_leaves_the_window(self):
+        result = self.run_fixture(KEYS_FIXTURE)
+        self.assertEqual(result["seen"], {
+            "yesno": "noButton", "tabbed": "reviewTextArea", "end": True, "pageUp": True, "home": True,
+            "down": True, "rewound": True, "working": "view", "text": "answerField", "emptied": True,
+            "list": "option0", "follows": True, "stays": True, "followsAgain": True, "ended": "closeButton",
+            "heights": [210, 42, 252],
+        })
+        self.assertEqual(result["sent"], [[1, False], "cancel", "cancel", "close"])
+
+    def test_bar_question_details_and_buttons(self):
+        result = self.run_fixture(FIXTURE)
+        common ={"details": False, "log": False, "review": False, "status": "Working", "fill": 25,
                   "failed": False, "yes": False, "cancel": True, "close": False}
         self.assertEqual(result["states"], [
             common,
-            {**common, "review": True, "status": "Continue?", "yes": True},
-            {**common, "review": True, "status": "Update?", "yes": True},
+            {**common, "review": True, "status": "Continue?", "yes": True, "cancel": False},
+            {**common, "review": True, "status": "Update?", "yes": True, "cancel": False},
             {**common, "details": True, "log": True, "cancel": False},
             {**common, "details": True, "log": False, "status": "It failed.", "fill": 100, "failed": True,
              "cancel": False, "close": True},
@@ -594,6 +771,11 @@ class TaskWiringTest(unittest.TestCase):
     def test_the_window_is_a_separate_process_without_hot_reload(self):
         qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
         self.assertIn("settings.watchFiles: false", qml)
+
+    def test_the_window_has_a_scroll_bar_and_follows_the_focus(self):
+        qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
+        self.assertIn("ScrollBar.vertical: ThemedScrollBar", qml)
+        self.assertIn("onFocusedItemChanged: reveal(focusedItem)", qml)
 
     def test_the_menu_sends_only_declared_actions_to_the_runner(self):
         qml = (ROOT / "shell/core/MaintenanceService.qml").read_text(encoding="utf-8")

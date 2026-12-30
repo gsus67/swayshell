@@ -71,8 +71,9 @@ def follow(directory, command, environment, window):
     try:
         engine = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL,  # noqa: S603 - fixed engine
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    except OSError:
-        task_progress.update(directory, phase="error", status=t("task.failed"), cancellable=False)
+    except OSError as error:
+        # The sentence sends the person to Details: the reason has to be there.
+        task_progress.update(directory, phase="error", status=t("task.failed"), cancellable=False, log=str(error))
         return True
     stopped = dirty = False
     published = 0.0

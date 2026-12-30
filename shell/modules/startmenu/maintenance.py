@@ -2670,17 +2670,18 @@ def confirm_commands(commands, label, source, recheck, *, warning="", warning_ar
         print(t("startmenu.maintenance_unavailable"))
         return 1
     host = "".join(char for char in socket.gethostname() if char.isprintable())
-    print(t("startmenu.terminal_action", action=label))
-    print(t("startmenu.terminal_source", host=host, source=t(source, **(source_args or {}))))
-    for args in commands:
-        print(t("startmenu.terminal_command", command=shlex.join(args)))
-    try:
+    with task_progress.copied_output() as shown:
+        print(t("startmenu.terminal_action", action=label))
+        print(t("startmenu.terminal_source", host=host, source=t(source, **(source_args or {}))))
+        for args in commands:
+            print(t("startmenu.terminal_command", command=shlex.join(args)))
         if warning:
             print(t(warning, **(warning_args or {})))
+    try:
         if extra_confirm and not confirm("startmenu.proton_confirm"):
             return None
         prompt = "startmenu.component_install_prompt" if install else "startmenu.terminal_confirm"
-        if not confirm(prompt, name=label):
+        if not confirm(prompt, name=label, review=shown.getvalue()):
             return None
         # The list and the package manager configuration may have changed since
         # the menu was opened or while the prompt was waiting for an answer.
