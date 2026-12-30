@@ -722,10 +722,11 @@ def papirus_folder_theme(data, source, color):
         return None
     stamp = f"{PAPIRUS_STAMP}={source_stamp(sources)}\n"
     existing = destination / "index.theme"
-    if existing.is_file():
-        # Repaint only our own theme, and only when Papirus changed since it was painted.
-        if f"\n{stamp}".encode("ascii") in existing.read_bytes() or not own_theme(destination):
-            return name
+    # Repaint only our own theme, and only when Papirus changed since it was painted.
+    if existing.is_file() and (
+        f"\n{stamp}".encode("ascii") in existing.read_bytes() or not own_theme(destination)
+    ):
+        return name
 
     icons.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".swayshell-icons-", dir=icons) as staging:
