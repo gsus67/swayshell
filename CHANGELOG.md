@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.132
+
 - **El menú del clic derecho ya no se cierra solo.** En el dock y en la barra de tareas se cerraba en
   cuanto cualquier ventana cambiaba de título. Se sigue cerrando al abrirse o cerrarse una entrada de
   la lista, al abrirse o cerrarse una ventana de su grupo o al cambiar de sitio su icono.
