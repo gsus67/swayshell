@@ -195,7 +195,12 @@ FLOAT_ABOUT = b'for_window [app_id="^swayshell-about$"] floating enable'
 FLOAT_UTILITIES = b'for_window [app_id="^swayshell-(task-manager|system-information)$"] floating enable'
 LEGACY_UTILITY_BORDER = b'for_window [app_id="^swayshell-(task-manager|system-information)$"] border pixel'
 TERMINAL_BORDER = b'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-manager|system-information)$"] border csd'
-WINDOW_RULES = (FLOAT_ABOUT, FLOAT_MAINTENANCE, FLOAT_UTILITIES, TERMINAL_BORDER)
+# The Windows VM desktop (windows_vm.rdp_input) tiles like any window, also if its client maps it with a
+# fixed size and Sway floats it: app_id with sdl-freerdp (Wayland), class with xfreerdp (XWayland).
+TILE_WINDOWS_VM = b'for_window [app_id="^swayshell-windows-vm$"] floating disable'
+TILE_WINDOWS_VM_X11 = b'for_window [class="^swayshell-windows-vm$"] floating disable'
+WINDOW_RULES = (FLOAT_ABOUT, FLOAT_MAINTENANCE, FLOAT_UTILITIES, TERMINAL_BORDER,
+                TILE_WINDOWS_VM, TILE_WINDOWS_VM_X11)
 OPEN_FILES = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshell-keys files"
 OPEN_TASK_MANAGER = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
 OPEN_TASK_VIEW = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshell-keys task-view"
