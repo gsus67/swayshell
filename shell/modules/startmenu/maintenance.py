@@ -3197,8 +3197,8 @@ def execute(action, value):
         if value:
             return 2
         return windows_vm.run(action, ensure=lambda: ensure_component("windows-vm"), language=current_language())
-    if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
-                  *FLOATING_TOOLS, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
+    if action in {"install-component", "install-default", "install-package", "remove-modules", "remove-gaming",
+                  "add-flathub", "task-manager", *FLOATING_TOOLS, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS, *TOOL_ACTIONS}:
         try:
             if action in TOOL_ACTIONS:

@@ -14,6 +14,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
   cambia nada; `--yes` las acepta, como los demás opcionales. Actualizar no vuelve a preguntar ni
   reactiva las que hayas retirado, y sin ellas no se piden icoutils ni bubblewrap al actualizar.
+## v0.1.126
+
+- **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
+  terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
+  la instalación de los paquetes elegidos.
+
 ## v0.1.125
 - **Las carpetas de Thunar (GTK) siguen el color de acento o un color fijo.** En Apariencia > Tema hay
   «Color de carpetas»: automático (el acento, por defecto), uno de los colores del tema o un `#RRGGBB`
@@ -129,6 +135,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
   abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
   ejecutar `scripts/install.sh` y recargar Sway.
+
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
