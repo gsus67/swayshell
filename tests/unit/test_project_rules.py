@@ -968,7 +968,8 @@ APPROVED_PROGRAM_PATHS = frozenset(
     # (.github/workflows/security.yml) only admits the multi-line literal form, so keep it.
     [f"/usr/bin/{name}" for name in """
         audacity bash blender brave brave-browser brave-browser-beta brave-browser-nightly brave-browser-stable brightnessctl
-        btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
+        btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firefox firewall-cmd flatpak foot
+        librewolf microsoft-edge-stable vivaldi-stable zen-browser
         fwupdmgr fzf g++ gcc gdbus getenforce getsebool gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
         make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm ntfs-3g.probe nvim obs paccache pacman pacman-conf pactl paru

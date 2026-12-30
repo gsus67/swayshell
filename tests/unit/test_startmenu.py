@@ -3638,6 +3638,7 @@ ShellRoot {
                     const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
                         && (entry.id !== "development" || panel.removals.mise || panel.removals.development?.length)
                         && (entry.id !== "creation" || panel.removals.creation?.length)
+                        && (entry.id !== "browsers" || panel.removals.browsers?.length)
                         && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden
                             || panel.removals.rustdesk || panel.removals.windows_vm));
                     const remove = panel.pages.remove;

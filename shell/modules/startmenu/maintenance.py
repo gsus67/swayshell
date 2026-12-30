@@ -183,8 +183,31 @@ CREATION_TOOLS = {
     "handbrake": (("/usr/bin/ghb",), (), ("handbrake",)),
     "ffmpeg": (("/usr/bin/ffmpeg",), ("ffmpeg-free",), ("ffmpeg",)),
 }
-CATALOG_TOOLS = DEVELOPMENT_TOOLS | CREATION_TOOLS
-TOOL_FALLBACK_FLATPAKS = {"handbrake": "app/fr.handbrake.ghb//stable"}
+# Browsers list alternative launchers: any one of them means it is already there. Those without a package
+# for the distribution come from Flathub.
+BROWSER_TOOLS = {
+    "firefox": (("/usr/bin/firefox",), ("firefox",), ("firefox",)),
+    "chromium": (CHROMIUM_BROWSERS, ("chromium",), ("chromium",)),
+    "brave": (("/usr/bin/brave-browser", "/usr/bin/brave"), (), ()),
+    "librewolf": (("/usr/bin/librewolf",), (), ()),
+    "zen": (("/usr/bin/zen-browser",), (), ()),
+    "chrome": (("/usr/bin/google-chrome-stable", "/usr/bin/google-chrome"), (), ()),
+    "vivaldi": (("/usr/bin/vivaldi-stable",), (), ()),
+    "edge": (("/usr/bin/microsoft-edge-stable",), (), ()),
+}
+CATALOG_TOOLS = DEVELOPMENT_TOOLS | CREATION_TOOLS | BROWSER_TOOLS
+TOOL_FALLBACK_FLATPAKS = {
+    "handbrake": "app/fr.handbrake.ghb//stable",
+    "brave": "app/com.brave.Browser//stable",
+    "librewolf": "app/io.gitlab.librewolf-community//stable",
+    "zen": "app/app.zen_browser.zen//stable",
+    "chrome": "app/com.google.Chrome//stable",
+    "vivaldi": "app/com.vivaldi.Vivaldi//stable",
+    "edge": "app/com.microsoft.Edge//stable",
+}
+# Flathub packages that Flathub has not verified as published by the browser's maker.
+TOOL_UNVERIFIED_FLATPAKS = {"chrome", "vivaldi", "edge"}
+TOOL_ARCHITECTURES = {"edge": {"x86_64"}}
 TOOL_ACTIONS = ("install-tool", "remove-tool")
 TOOL_RECORD_LIMIT = 1024 * 1024
 SOBER = "org.vinegarhq.Sober"
@@ -666,6 +689,7 @@ def capabilities(*, include_removals=False):
         "windows_vm_launcher": windows_vm.launcher_entry(),
         "windows_vm_launcher_gone": windows_vm.launcher_gone(),
         "tools_installed": installed_tools(),
+        "edge_supported": tool_supported("edge"),
         "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),
         "thunar": available(THUNAR),
@@ -1590,10 +1614,18 @@ def installed_package_set():
     return set(probe(*query, timeout=15).split())
 
 
+def tool_supported(name):
+    return name not in TOOL_ARCHITECTURES or platform.machine() in TOOL_ARCHITECTURES[name]
+
+
+def tool_present(name):
+    binaries = CATALOG_TOOLS[name][0]
+    return (any if name in BROWSER_TOOLS else all)(map(available, binaries))
+
+
 def installed_tools():
     owned = owned_tools()
-    return [name for name, (binaries, _, _) in CATALOG_TOOLS.items()
-            if all(map(available, binaries)) or "flatpak" in owned.get(name, {})]
+    return [name for name in CATALOG_TOOLS if tool_present(name) or "flatpak" in owned.get(name, {})]
 
 
 def removable_tools():
@@ -1643,19 +1675,24 @@ def execute_catalog_tool_flatpak(name):
     if (result := ensure_flathub()) != 0:
         return result
     scope = flathub_scope()
-    result = install_flatpak_app(TOOL_FALLBACK_FLATPAKS[name], {"name": label})
+    warning = "startmenu.browser_unverified_warning" if name in TOOL_UNVERIFIED_FLATPAKS else ""
+    result = install_flatpak_app(TOOL_FALLBACK_FLATPAKS[name], {"name": label}, warning=warning)
     if result == 0:
         record_tool(name, {"flatpak": scope})
     return result
 
 
 def execute_catalog_tool_install(name):
-    binaries, fedora, arch = CATALOG_TOOLS[name]
+    _, fedora, arch = CATALOG_TOOLS[name]
     label = catalog_tool_label(name)
-    if all(map(available, binaries)):
+    if tool_present(name):
         print(t("startmenu.tool_already_installed", name=label))
         return 0
-    if name in TOOL_FALLBACK_FLATPAKS and distribution() == "fedora":
+    if not tool_supported(name):
+        print(t("startmenu.tool_arch_unsupported", name=label))
+        return 1
+    # No declared package for this distribution: an empty package list must not read as installed.
+    if name in TOOL_FALLBACK_FLATPAKS and {"fedora": fedora, "arch": arch}.get(distribution()) == ():
         return execute_catalog_tool_flatpak(name)
     context = package_context(True)
     if context is None:
@@ -3158,6 +3195,7 @@ def removal_inventory():
     return {
         "development": [name for name in DEVELOPMENT_TOOLS if name in tools],
         "creation": [name for name in CREATION_TOOLS if name in tools],
+        "browsers": [name for name in BROWSER_TOOLS if name in tools],
         "packages": bool(installed),
         "user_packages": bool(explicit),
         "aur": bool(context and context[0] == PACMAN and foreign_package_names()),
