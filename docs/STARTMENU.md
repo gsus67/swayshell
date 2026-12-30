@@ -880,10 +880,12 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   quitarlas.
 - **Eliminar → Desarrollo → mise** desinstala el paquete del sistema con
   confirmación. El comando conserva las dependencias que deja de necesitar.
-- **Eliminar → Módulos** desactiva los módulos integrados que se pueden quitar y
-  archiva los módulos de usuario en un directorio privado junto a sus archivos.
-  El terminal muestra la ubicación del archivo para poder recuperarlo. Los
-  módulos nucleares quedan protegidos.
+- **Eliminar → Módulos** muestra los módulos y pregunta **Sí** o **No** en una
+  ventana, sin terminal. Los módulos integrados que se pueden quitar se
+  desactivan; los módulos de usuario se borran junto con sus archivos, también
+  los que tienen el manifiesto dañado, y no se pueden recuperar. Si falla, se
+  avisa con una notificación. Los módulos nucleares quedan protegidos y un
+  módulo que es un enlace simbólico no se elimina.
 
 El terminal vuelve a verificar la selección antes de ejecutar. El submenú
 Instalar usa los orígenes configurados y los helpers instalados.

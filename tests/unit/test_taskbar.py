@@ -126,6 +126,52 @@ class TaskbarTests(unittest.TestCase):
             update("toggle", "viewer.desktop", env)
             self.assertEqual(update("list", environment=env)["pinned"], ["old.desktop"])
 
+    def test_pinned_order_is_saved_where_pins_are(self):
+        sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+        update = runpy.run_path(str(ROOT / "shell/modules/startmenu/preferences.py"))["update"]
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            for name in ("a", "gone", "b", "c"):
+                update("toggle", f"{name}.desktop", env)
+            # Pins left out (uninstalled, hidden) keep their place; ids that are not pinned are not added.
+            data = update("reorder", json.dumps(["c.desktop", "new.desktop", "a.desktop", "b.desktop"]), env)
+            expected = ["c.desktop", "gone.desktop", "a.desktop", "b.desktop"]
+            self.assertEqual(data["pinned"], expected)
+            saved = Path(directory) / "swayshell/startmenu/applications.json"
+            self.assertEqual(json.loads(saved.read_text())["pinned"], expected)
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+            for value in ("", "a.desktop", "{}", "1", '["a.desktop", 2]', '["../a.desktop"]', "[" * 5000,
+                          json.dumps([f"{index}.desktop" for index in range(49)])):
+                with self.subTest(value=value[:40]), self.assertRaises(ValueError):
+                    update("reorder", value, env)
+            self.assertEqual(update("list", environment=env)["pinned"], expected)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_service_reorders_saves_pins_and_forgets_closed_entries(self):
+        data = self.probe(REORDER_SERVICE_PROBE)
+        self.assertEqual(data["start"], ["app:editor.desktop", "app:viewer.desktop", "id:other",
+                                         "app:tool.desktop"])
+        moved = ["app:viewer.desktop", "app:tool.desktop", "app:editor.desktop", "id:other"]
+        self.assertEqual(data["moved"], moved)
+        # Applied at once, then read back from the file.
+        self.assertEqual(data["pins"], ["viewer.desktop", "editor.desktop"])
+        self.assertEqual(data["saved"], ["viewer.desktop", "editor.desktop"])
+        # Pinning a moved icon keeps it where it is, also after a restart.
+        self.assertEqual(data["pinnedInPlace"], moved)
+        self.assertEqual(data["pinnedSaved"], ["viewer.desktop", "tool.desktop", "editor.desktop"])
+        # Closed and opened again: last.
+        self.assertEqual(data["front"][0], "id:other")
+        self.assertEqual(data["reopened"], moved)
+        self.assertEqual(data["disabled"], moved)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_pinning_an_app_with_several_windows_moves_no_other_pin(self):
+        data = self.probe(PIN_GROUP_PROBE)
+        self.assertEqual(data["moved"], ["window:9", "app:viewer.desktop", "window:7"])
+        # The new pin holds the first window, so it stays where that window was.
+        self.assertEqual(data["pinned"], ["window:9", "app:viewer.desktop", "app:editor.desktop"])
+        self.assertEqual(data["saved"], ["viewer.desktop", "editor.desktop"])
+
     def test_optional_module_preserves_default_layout(self):
         modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
@@ -154,6 +200,7 @@ class TaskbarTests(unittest.TestCase):
         self.assertTrue(data["urgent"])
         self.assertTrue(data["plain"])
         self.assertTrue(data["scroll"])
+        self.assertEqual(data["wheel"], [0.25, 0.5, 0.75, 0])
         self.assertTrue(data["vertical"])
         self.assertEqual(data["columns"], [[44, 0, 0], [40, 4, 4], [44, 2, 2]])
         self.assertEqual(data["row"], [0, 0])
@@ -314,7 +361,8 @@ class TaskbarTests(unittest.TestCase):
         window = (ROOT / "shell/core/DockWindow.qml").read_text(encoding="utf-8")
         self.assertIn("exclusiveZone: dockWindow.autohide ? 0 : dock.thickness", window)
         self.assertIn("WlrLayershell.layer: WlrLayer.Top", window)
-        self.assertIn("WlrLayershell.keyboardFocus: WlrKeyboardFocus.None", window)
+        self.assertIn("WlrLayershell.keyboardFocus: dock.menuOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None",
+                      window)
         # The autohide probe overrides this binding, so check it here.
         self.assertIn("property bool pointerInside: hover.hovered", window)
         self.assertIn("readonly property bool held: pointerInside || dock.menuOpen", window)
@@ -378,7 +426,16 @@ class TaskbarTests(unittest.TestCase):
             with self.subTest(position=position):
                 self.assertEqual(data["positions"][position], [True, True, True])
         self.assertTrue(data["overflow"], data)
+        self.assertEqual(data["wheel"], [0.25, 0.5, 0])
         self.assertEqual(data["window"], [True] * 4)
+
+    def test_task_lists_accept_the_wheel_and_the_touchpad(self):
+        for name in ("Widget.qml", "Dock.qml"):
+            with self.subTest(name=name):
+                source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
+                self.assertIn("acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad", source)
+                self.assertIn("orientation: Qt.Horizontal", source)
+                self.assertIn("TouchScroll { list: reorder }", source)
 
     def test_shell_passes_the_bar_position_to_modules(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
@@ -516,6 +573,13 @@ ShellRoot {
                 plain: first.description === "<b>Notes</b>" && tooltip.contentItem.text === first.description
                     && tooltip.contentItem.textFormat === Text.PlainText,
                 scroll: find(widget, "taskbarViewport").contentWidth > widget.width};
+            // Sideways only first (no earlier wheel event), a quarter of a notch, one sideways with
+            // jitter, and past the start.
+            const viewport = find(widget, "taskbarViewport");
+            result.wheel = [[-30, 0], [0, -30], [-30, 8], [0, 1200]].map(angle => {
+                mouse.mouseWheel(widget, widget.width / 2, widget.height / 2, angle[0], angle[1]);
+                return Math.round(viewport.contentX / widget.slotWidth * 100) / 100;
+            });
             widget.vertical = true;
             result.vertical = widget.height === 2 * Theme.controlHeight
                 && find(widget, "taskbarViewport").contentHeight > widget.height;
@@ -641,6 +705,11 @@ ShellRoot {
             dock.width = 100;
             const viewport = find(dock, "dockViewport");
             result.overflow = viewport.contentWidth > viewport.width;
+            // Fine deltas along either axis add up; a swipe's larger axis wins.
+            result.wheel = [[-30, 0], [0, -30], [60, 8]].map(angle => {
+                mouse.mouseWheel(dock, 50, dock.height / 2, angle[0], angle[1]);
+                return Math.round(viewport.contentX / dock.slotSize * 100) / 100;
+            });
 
             const short = floating.visible && floating.implicitWidth === dock.length
                 && floating.implicitHeight === dock.thickness;
@@ -826,6 +895,118 @@ ShellRoot {
             root.report[name].left = root.state();
             root.phase = 0;
             root.step++;
+        }
+    }
+}
+"""
+
+
+# No Sway here: the window snapshots are given by hand. Pins go through the real preferences helper.
+REORDER_SERVICE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var report: ({})
+    property int step: 0
+    TaskbarService { id: taskbar }
+    function keys() { return taskbar.items.map(item => item.key); }
+    function open(windows) {
+        taskbar.update(windows.map(([id, appId]) => ({id: id, appId: appId, title: appId})));
+    }
+    // Forget what is in memory and read the file again, after whatever is queued before.
+    function reread() {
+        const apps = taskbar.applications;
+        apps.preferences = {pinned: [], recent: []};
+        apps.preference("list", "");
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            const apps = taskbar.applications;
+            if (root.step === 0) {
+                if (apps.loading) return;
+                apps.entries = [{id: "editor.desktop"}, {id: "viewer.desktop"}, {id: "tool.desktop"}];
+                apps.togglePinned({id: "editor.desktop"});
+                apps.togglePinned({id: "viewer.desktop"});
+                root.step++;
+            } else if (root.step === 1) {
+                if (apps.pinnedIds.length !== 2) return;
+                root.open([[1, "other"], [2, "tool"]]);
+                root.report.start = root.keys();
+                taskbar.reorder("app:viewer.desktop", 0);
+                taskbar.reorder("app:tool.desktop", 1);
+                root.report.moved = root.keys();
+                root.report.pins = apps.pinnedIds;
+                root.reread();
+                root.step++;
+            } else if (root.step === 2) {
+                if (apps.pinnedIds.length !== 2) return;
+                root.report.saved = apps.pinnedIds;
+                taskbar.togglePinned(taskbar.items[1]);
+                root.step++;
+            } else if (root.step === 3) {
+                if (apps.pinnedIds.length !== 3 || apps.pinnedIds[1] !== "tool.desktop") return;
+                root.report.pinnedInPlace = root.keys();
+                root.reread();
+                root.step++;
+            } else if (root.step === 4) {
+                if (apps.pinnedIds.length !== 3) return;
+                root.report.pinnedSaved = apps.pinnedIds;
+                taskbar.reorder("id:other", 0);
+                root.report.front = root.keys();
+                root.open([[2, "tool"]]);
+                root.open([[2, "tool"], [3, "other"]]);
+                root.report.reopened = root.keys();
+                taskbar.dragReorder = false;
+                taskbar.reorder("id:other", 0);
+                root.report.disabled = root.keys();
+                console.log("TASKBAR " + JSON.stringify(root.report));
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+
+PIN_GROUP_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var report: ({})
+    property int step: 0
+    TaskbarService { id: taskbar; grouping: "independent" }
+    function keys() { return taskbar.items.map(item => item.key); }
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            const apps = taskbar.applications;
+            if (root.step === 0) {
+                if (apps.loading) return;
+                apps.entries = [{id: "editor.desktop"}, {id: "viewer.desktop"}];
+                apps.togglePinned({id: "viewer.desktop"});
+                root.step++;
+            } else if (root.step === 1) {
+                if (apps.pinnedIds.length !== 1) return;
+                taskbar.update([7, 9].map(id => ({id: id, appId: "editor", title: "editor"})));
+                taskbar.reorder("window:9", 0);
+                root.report.moved = root.keys();
+                taskbar.togglePinned(taskbar.items[0]);
+                // Read the file again, after the writes queued above.
+                apps.preferences = {pinned: [], recent: []};
+                apps.preference("list", "");
+                root.step++;
+            } else if (root.step === 2) {
+                if (apps.pinnedIds.length !== 2) return;
+                root.report.pinned = root.keys();
+                root.report.saved = apps.pinnedIds;
+                console.log("TASKBAR " + JSON.stringify(root.report));
+                Qt.quit();
+            }
         }
     }
 }
@@ -1130,8 +1311,8 @@ ShellRoot {
     }
     function menuBounded() {
         const menu = widget.contextMenu;
-        // Open, pin, move, close all and one entry for each window: more than fit, so it scrolls.
-        if (menu.count !== 34) return false;
+        // Open, pin, the three moves, close all and each window: more than fit, so it scrolls.
+        if (menu.count !== 36) return false;
         for (let i = 0; i < menu.count; ++i)
             if (!fits(menu.itemAt(i).contentItem)) return false;
         return menu.height <= widget.Screen.height - Theme.barHeight
@@ -2065,6 +2246,10 @@ ShellRoot {
     QtObject {
         id: mock
         property var workspaces: [{number: 2, name: "<b>Second</b>"}]
+        property var items: []
+        property bool dragReorder: true
+        property var reordered: []
+        function reorder(key, index) { reordered = reordered.concat([[key, index]]); }
         function close(item) { root.closed = item.windows.map(window => window.id); }
         function move(item, number) { root.moved = [number, ...item.windows.map(window => window.id)]; }
         function activate(item) { root.activated = [item.window.id]; }
@@ -2088,27 +2273,43 @@ ShellRoot {
             menu.entry = actual.items[1];
             menu.popup();
             const popup = menu.popupType === Popup.Window && menu.height > 26;
-            const submenu = menu.itemAt(4).subMenu;
-            const grouped = menu.count === 6 && menu.itemAt(3).text === I18n.t("taskbar.close_all");
-            const plain = menu.itemAt(4).contentItem.textFormat === Text.PlainText
-                && menu.itemAt(4).text === "<b>Notes</b>";
+            const submenu = menu.itemAt(6).subMenu;
+            const grouped = menu.count === 8 && menu.itemAt(5).text === I18n.t("taskbar.close_all");
+            const plain = menu.itemAt(6).contentItem.textFormat === Text.PlainText
+                && menu.itemAt(6).text === "<b>Notes</b>";
             submenu.itemAt(0).triggered();
             submenu.itemAt(1).subMenu.itemAt(0).triggered();
             const singleMove = JSON.stringify(root.moved) === JSON.stringify(["<b>Second</b>", 2]);
             submenu.itemAt(2).triggered();
             const single = JSON.stringify(root.closed) === "[2]" && root.activated[0] === 2;
             menu.itemAt(2).subMenu.itemAt(0).triggered();
-            menu.itemAt(3).triggered();
+            menu.itemAt(5).triggered();
             const multiple = JSON.stringify(root.closed) === "[2,3]"
                 && JSON.stringify(root.moved) === JSON.stringify(["<b>Second</b>", 2, 3]);
             menu.close();
             menu.entry = actual.items[0];
-            const pinned = menu.count === 4 && menu.itemAt(0).enabled && menu.itemAt(1).enabled
-                && !menu.itemAt(2).enabled && !menu.itemAt(3).enabled;
+            const pinned = menu.count === 6 && menu.itemAt(0).enabled && menu.itemAt(1).enabled
+                && !menu.itemAt(2).enabled && !menu.itemAt(5).enabled;
+            // One place earlier or later; off at that end of the list and with reordering off.
+            const before = menu.itemAt(3), after = menu.itemAt(4);
+            const unknown = !before.enabled && !after.enabled;
+            mock.items = actual.items;
+            const first = !before.enabled && after.enabled
+                && before.text === I18n.t("taskbar.move_before") && before.text !== "taskbar.move_before"
+                && after.text === I18n.t("taskbar.move_after") && after.text !== "taskbar.move_after";
+            after.triggered();
+            menu.entry = actual.items[1];
+            const last = before.enabled && !after.enabled;
+            before.triggered();
+            const reordered = unknown && first && last && JSON.stringify(mock.reordered)
+                === JSON.stringify([[actual.items[0].key, 1], [actual.items[1].key, 0]]);
+            mock.dragReorder = false;
+            const locked = !before.enabled && !after.enabled;
             actual.grouping = "independent";
             const independent = actual.items.length === 3 && actual.items[1].windows.length === 1
                 && actual.items[2].windows.length === 1;
-            console.log("TASKBAR " + JSON.stringify({combined, grouped, plain, singleMove, single, multiple, pinned, independent, popup}));
+            console.log("TASKBAR " + JSON.stringify({combined, grouped, plain, singleMove, single, multiple, pinned, reordered,
+                locked, independent, popup}));
             Qt.quit();
         }
     }

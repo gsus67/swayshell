@@ -3,9 +3,9 @@ import Quickshell
 import qs.core
 import "core/Resolved.js" as Resolved
 
-// The Yes/No authorization of an external module, in a process of its own that swayshellctl starts and waits
-// for. The only answer is the exit code: 42 for Yes, anything else (also a failure to load) is No. No socket,
-// answer file or IPC.
+// The Yes/No authorization of an external module or removal of a module, in a process of its own that
+// swayshellctl starts and waits for. The only answer is the exit code: 42 for Yes, anything else (also a
+// failure to load) is No. No socket, answer file or IPC.
 ShellRoot {
     id: root
 
@@ -21,8 +21,13 @@ ShellRoot {
         } catch (error) {
             return null;
         }
-        return data !== null && typeof data === "object" && typeof data.id === "string"
-            && typeof data.sha256 === "string" && /^[0-9a-f]{64}$/.test(data.sha256) ? data : null;
+        if (data === null || typeof data !== "object" || typeof data.id !== "string")
+            return null;
+        // A removal carries no content to authorize.
+        if (data.action === "remove" || data.action === "disable")
+            return data;
+        return data.action === undefined && typeof data.sha256 === "string" && /^[0-9a-f]{64}$/.test(data.sha256)
+            ? data : null;
     }
 
     Binding { target: I18n; property: "language"; value: root.request?.lang ?? "es" }

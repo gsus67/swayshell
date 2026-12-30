@@ -19,6 +19,8 @@ Item {
                                    || (loader.status === Loader.Ready && !contractValid)
     readonly property BarModule widget: loader.item as BarModule
     readonly property bool contractValid: widget !== null
+    // Optional: only a module with its own menu declares it.
+    readonly property bool menuOpen: contractValid && loader.item?.menuOpen === true
     // Only the ids of a list, as a new array: a module can declare anything here and the bar must go on.
     // Not Array.isArray: the list may be a QML one.
     readonly property var replaces: idList(contractValid ? widget.replaces : [])

@@ -6,16 +6,20 @@ import Quickshell.Wayland
 import qs.core
 import qs.ui
 
-// The Yes/No question to authorize an external module (shell/trust.qml). It sits in the overlay layer and owns
-// the keyboard. No has the focus and Yes is only enabled one second after the window is on screen, so a click
-// or a key meant for something else never accepts. It shows the name and the warning; the rest is behind a
-// details button.
+// The Yes/No question to authorize an external module or to remove a module (shell/trust.qml). It sits in the
+// overlay layer and owns the keyboard. No has the focus and Yes is only enabled one second after the window is
+// on screen, so a click or a key meant for something else never accepts. It shows the name, the ID and the warning;
+// to authorize, the rest is behind a details button.
 PanelWindow {
     id: window
 
-    // {id, name, origin, commit, sha256, network, capabilities, required, optional, setup} from swayshellctl.
+    // {id, name, origin, commit, sha256, network, capabilities, required, optional, setup} from swayshellctl, or
+    // {action: "remove" | "disable", id, name} to remove a module.
     // `setup` is swayshell's own text of what activating the module also installs, or "".
     property var request: null
+    // Not `title`: the window that stands in for this one in the tests already has a property with that name.
+    readonly property string questionTitle: I18n.t(request?.action === "remove" ? "modules_manager.remove_title"
+        : request?.action === "disable" ? "modules_manager.disable_title" : "modules_manager.trust_title")
     property bool armed: false
     // Closed again for every request.
     property bool detailsOpen: false
@@ -111,7 +115,7 @@ PanelWindow {
 
                 Line {
                     id: heading
-                    text: I18n.t("modules_manager.trust_title")
+                    text: window.questionTitle
                     color: Theme.text
                     font.pixelSize: Math.round(Theme.bodyFontSize * 1.3)
                     font.bold: true
@@ -132,15 +136,19 @@ PanelWindow {
                         x: Theme.spacing
                         y: Theme.spacing
                         width: parent.width - 2 * Theme.spacing
-                        text: Theme.plainText(String(window.request?.name ?? ""), 1024)
-                            || I18n.t("modules_manager.none")
+                        // With the ID: two modules may have the same name.
+                        text: (Theme.plainText(String(window.request?.name ?? ""), 1024)
+                            || I18n.t("modules_manager.none"))
+                            + " · " + Theme.plainText(String(window.request?.id ?? ""), 1024)
                         color: Theme.text
                         font.bold: true
                     }
                 }
                 Line {
                     id: warning
-                    text: I18n.t("modules_manager.trust_window_warning")
+                    text: I18n.t(window.request?.action === "remove" ? "modules_manager.remove_window_warning"
+                        : window.request?.action === "disable" ? "modules_manager.disable_window_warning"
+                        : "modules_manager.trust_window_warning")
                     color: Theme.warning
                 }
                 // Never behind the details button: the Yes also starts this.
@@ -208,6 +216,8 @@ PanelWindow {
                 // Joins the keyboard cycle of the buttons: No, Yes, details.
                 IconButton {
                     id: detailsButton
+                    // A removal has nothing technical to show.
+                    visible: !window.request?.action
                     anchors {
                         left: parent.left
                         verticalCenter: parent.verticalCenter
@@ -233,7 +243,7 @@ PanelWindow {
                     extraStop: detailsButton
                     cancelLabel: I18n.t("modules_manager.trust_no")
                     confirmLabel: I18n.t("modules_manager.trust_yes")
-                    question: I18n.t("modules_manager.trust_title")
+                    question: window.questionTitle
                     onCanceled: window.answer(false)
                     onConfirmed: window.answer(true)
                 }

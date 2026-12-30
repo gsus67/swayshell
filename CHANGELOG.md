@@ -21,6 +21,37 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las miniaturas no se rehacen al cambiar un título.** Con el aviso abierto, un título nuevo volvía a
   capturar todas las ventanas, y el propio aviso podía salir dentro. Ahora cada miniatura sigue a su
   ventana y solo cambia el texto.
+- **Las pruebas del instalador aguantan un runner cargado.** Tienen más margen de tiempo.
+
+## v0.1.131
+
+- **Eliminar un módulo vuelve a funcionar.** El menú respondía «módulo desconocido» al eliminar un
+  módulo que estaba en la barra. Ahora **Eliminar → Módulos** muestra los módulos en el propio menú y
+  pregunta **Sí** o **No** en una ventana, sin terminal. Los módulos instalados, también los externos y
+  los que tienen el manifiesto dañado, se borran (ya no se archivan); los integrados se desactivan. Si
+  falla, o no se puede abrir la ventana, se avisa con una notificación.
+  `swayshellctl module remove --window` hace lo mismo.
+- **Ordenar los iconos sin arrastrar.** El menú del clic derecho de la barra de tareas y del dock añade
+  «Mover antes» y «Mover después», que mueven el icono un puesto. Se desactivan en el extremo de la lista
+  y con `bar.dragReorder` desactivado.
+- **El touchpad desplaza la lista de iconos que no cabe.** En la barra de tareas y en el dock valía solo la
+  rueda del ratón; ahora también los desplazamientos finos y horizontales del touchpad.
+- **Con pantalla táctil el dedo desplaza la lista de iconos.** Arrastrar un icono con el dedo no lo
+  reordena: eso se hace con el ratón, con el touchpad o con «Mover antes» y «Mover después».
+- **El menú del clic derecho de la barra de tareas y del dock pide el teclado.** La barra y el dock lo
+  solicitan solo mientras el menú está abierto, para manejarlo con las flechas, `Intro` y `Escape`.
+- **La documentación de módulos explica cómo ordenar los iconos.** «Reordenar con el ratón» describe el
+  arrastre en la barra de tareas y en el dock, incluido que `Escape` no lo cancela y que el módulo `tasks`
+  ya no se arrastra desde los iconos, y aclara que los anclados van primero mientras no se reordenen.
+- **Los iconos de la barra de tareas y del dock se pueden ordenar arrastrándolos.** Valen los anclados y
+  los que no lo están, en barras horizontales y verticales. El icono solo se mueve dentro de la parte
+  visible de su lista: soltarlo fuera lo deja en el extremo más cercano, y arrastrarlo no mueve el módulo
+  entero. El orden de los anclados se guarda con los anclados (también cambia en Inicio); el de los demás
+  dura mientras sigan abiertos. Con `bar.dragReorder` desactivado no se mueven. Si los iconos ocupan todo
+  el módulo, este ya no se arrastra desde ellos, y la lista que no cabe se desplaza con la rueda.
+
+## v0.1.130
+
 - **La configuración de un módulo con dispositivo USB se hace con un solo clic.** Para los módulos con
   receta incluida (por ahora, la pantalla LCD Thermalright), al instalarlo o activarlo desde el gestor de
   módulos la configuración se completa sola: instala los paquetes de Fedora y el permiso del dispositivo

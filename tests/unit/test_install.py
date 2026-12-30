@@ -153,7 +153,7 @@ class InstallTests(unittest.TestCase):
 
     def run_command(self, path, *args, cwd=None):
         # No stdin and no controlling terminal: the installer also asks through /dev/tty.
-        return run_in_group([str(path), *args], cwd=cwd, env=self.env, timeout=15)
+        return run_in_group([str(path), *args], cwd=cwd, env=self.env, timeout=60)
 
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
@@ -171,7 +171,8 @@ class InstallTests(unittest.TestCase):
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env,
                                     cwd=cwd) as process:
-                    deadline = time.monotonic() + 15
+                    # Only a hung run gets this far: wide enough for a loaded CI runner.
+                    deadline = time.monotonic() + 60
                     while process.poll() is None and time.monotonic() < deadline:
                         if answer and question in os.pread(err.fileno(), 1 << 20, 0):
                             os.write(master, answer)
@@ -1733,7 +1734,7 @@ class InstallTests(unittest.TestCase):
                 with popen_in_group([str(ROOT / "scripts/install.sh")], stdin=terminal, stdout=subprocess.DEVNULL,
                                     stderr=err, env=self.env) as process:
                     answered = asked = 0
-                    deadline = time.monotonic() + 30
+                    deadline = time.monotonic() + 60
                     while process.poll() is None and time.monotonic() < deadline:
                         questions = os.pread(err.fileno(), 1 << 20, 0).split(b"[S/n]")[:-1]
                         if len(questions) > answered:
@@ -3867,7 +3868,7 @@ class InstallTests(unittest.TestCase):
                 ["/bin/sh", "-c", '. "$1"; printf "continued\\n"', "sh", str(profile)],
                 env={**self.env, "TEST_TTY": f"/dev/tty{tty}", "WAYLAND_DISPLAY": display,
                      "XDG_CURRENT_DESKTOP": "test-desktop"},
-                timeout=15,
+                timeout=60,
             )
             result.check_returncode()
             self.assertEqual(result.stdout.strip(), expected)
@@ -3913,7 +3914,7 @@ class InstallTests(unittest.TestCase):
         """A login shell reading the profile (see `login_shell_environment` for the options)."""
         environment = self.login_shell_environment(SHELL=shell, **options)
         return run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
-                            env=environment, timeout=15)
+                            env=environment, timeout=60)
 
     # What the tests of a login that stays open look for in the output (the system's profiles may print more).
     LOGIN_MARKS: ClassVar = ("launcher started", "started as sway", "launcher done", "after the block",
@@ -3950,7 +3951,7 @@ class InstallTests(unittest.TestCase):
         environment["PS1"] = environment["PROMPT"] = ""
         with typed.open("rb") as stdin:
             result = run_in_group([shell, "-c", '. "$1"; printf "continued\\n"', "login", str(profile)],
-                                  env=environment, timeout=15, stdin=stdin)
+                                  env=environment, timeout=60, stdin=stdin)
         output = self.without_osc(result.stdout)
         return [line for line in output.splitlines() if line in self.LOGIN_MARKS]
 
@@ -3984,7 +3985,7 @@ class InstallTests(unittest.TestCase):
             os.write(master, b"sleep 300 & printf 'JOB=%s\\n' $!\n")
             os.write(master, f". '{profile}'\n".encode())
             os.write(master, b"printf 'CONT%s\\n' INUED\n")
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 60
             while time.monotonic() < deadline and b"CONTINUED" not in output:
                 ended = os.waitpid(pid, os.WNOHANG)[0] != 0
                 read_available(0.1)
@@ -4002,6 +4003,11 @@ class InstallTests(unittest.TestCase):
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(int(found.group(1)), signal.SIGKILL)
             if not ended:
+                # What runs in the foreground (a sway that no ^C ended, and its sleep) goes too.
+                with contextlib.suppress(OSError):
+                    group = os.tcgetpgrp(master)
+                    if group > 1:  # 0 would be the group of the tests themselves
+                        os.killpg(group, signal.SIGKILL)
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
                 # Reaped with a limit: if the killed child is not gone in 5 s, kill it again (only this child).
@@ -4067,7 +4073,7 @@ class InstallTests(unittest.TestCase):
 
     def test_tty_login_on_kmscon_does_not_wait_for_a_child_that_outlives_sway(self):
         profile = self.installed_login_profile()
-        body = 'printf "started as sway\\n"\nsleep 60 &\n'
+        body = 'printf "started as sway\\n"\nsleep 240 &\n'
         for shell, path in self.login_shells().items():
             with self.subTest(shell=shell):
                 # The child may not hold the status channel: the run ends well before the child (or the timeout).
@@ -4092,7 +4098,7 @@ class InstallTests(unittest.TestCase):
         profile = self.installed_login_profile()
         # The ^C reaches the sh that replaced the shell and everything under it (as when sway falls and the
         # terminal gets it): the session ends in every shell, with no prompt left open.
-        scripts = {"sway": 'printf "started as sway\\n"\nsleep 30\n'}
+        scripts = {"sway": 'printf "started as sway\\n"\nsleep 300\n'}
         for shell, path in self.login_shells().items():
             if shell == "sh":  # the same program as one of the others
                 continue
@@ -4137,7 +4143,7 @@ class InstallTests(unittest.TestCase):
                     environment["SHELL"] = value
                 with typed.open("rb") as stdin:
                     result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
-                                          env=environment, timeout=15, stdin=stdin)
+                                          env=environment, timeout=60, stdin=stdin)
                 marks = [line for line in result.stdout.splitlines() if line in self.LOGIN_MARKS]
                 self.assertEqual(marks, ["after the block", "login open"])
 
@@ -4382,13 +4388,13 @@ class InstallTests(unittest.TestCase):
                 del environment["XDG_CURRENT_DESKTOP"]
                 with typed.open("rb") as stdin:
                     result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
-                                          env=environment, timeout=15, stdin=stdin)
+                                          env=environment, timeout=60, stdin=stdin)
                 self.assertIn("desktop=unset", self.without_osc(result.stdout).splitlines())
             with self.subTest(shell=shell, case="sway present"):
                 environment = self.login_shell_environment(SHELL=path, **self.KMS_CONSOLE)
                 del environment["XDG_CURRENT_DESKTOP"]
                 result = run_in_group(["/bin/sh", "-c", '. "$1"', "login", str(profile)],
-                                      env=environment, timeout=15)
+                                      env=environment, timeout=60)
                 self.assertIn("started as sway", result.stdout.splitlines())
 
     def test_tty_login_runs_the_fixed_launcher_name_and_never_the_launcher_variable(self):
