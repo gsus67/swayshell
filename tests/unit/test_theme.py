@@ -91,7 +91,8 @@ class ThemeTests(unittest.TestCase):
             expected = b"\n".join((legacy_border, autostart["BEGIN"], autostart["FLOAT_ABOUT"], autostart["FLOAT_MAINTENANCE"],
                                   autostart["END"], b""))
             self.assertEqual(path.read_bytes(), expected.replace(autostart["END"], b"\n".join((
-                rule, border, *colors, autostart["END"],
+                rule, border, autostart["TILE_WINDOWS_VM"], autostart["TILE_WINDOWS_VM_X11"], *colors,
+                autostart["END"],
             ))))
 
     def test_sway_refresh_removes_the_panel_effects_of_earlier_releases(self):
