@@ -96,6 +96,8 @@ DISK_GIB = 64  # Disco disperso: solo ocupa lo que Windows escribe.
 MIN_CPU = 2
 # Mínimos de Windows: nada elegido ni guardado puede quedar por debajo.
 RESOURCES = {"ram": RAM_GIB, "cpu": MIN_CPU, "disk": DISK_GIB}
+# Lo que responde disk_size().
+NO_DISK, KNOWN_SIZE, UNKNOWN_SIZE = "no-disk", "known", "unknown"
 RESOURCE_QUESTIONS = {"ram": "startmenu.windows_vm_ask_ram", "cpu": "startmenu.windows_vm_ask_cpu",
                       "disk": "startmenu.windows_vm_ask_disk"}
 # Ventana propia del visor y lo que la hace posible.
@@ -463,15 +465,19 @@ def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, ke
     return limits
 
 
-def ask_resources(limits):
-    """Pregunta memoria, núcleos y disco. None si se cancela o no hay terminal."""
+def ask_resources(limits, *, typed=False):
+    """Pregunta memoria, núcleos y disco. None si se cancela o no hay terminal.
+
+    Con typed no hay valores recomendados: la persona tiene que escribir cada uno.
+    """
     if sys.stdin is None or not sys.stdin.isatty():
         return None
-    print(t("startmenu.windows_vm_ask_hint"))
+    print(t("startmenu.windows_vm_size_unknown_install" if typed else "startmenu.windows_vm_ask_hint"))
     chosen = {}
-    for name, (have, minimum, maximum, default) in limits.items():
+    for name, (have, minimum, maximum, recommended) in limits.items():
+        default = None if typed else recommended
         question = t(RESOURCE_QUESTIONS[name], have="?" if have is None else have,
-                     min=minimum, max=maximum, recommended=default) + " "
+                     min=minimum, max=maximum, recommended="?" if typed else recommended) + " "
         while name not in chosen:
             discard_typed_input()
             try:
@@ -496,6 +502,30 @@ def saved_resources(state):
     found = {name: values.get(name) for name in RESOURCES}
     valid = all(type(value) is int and value >= RESOURCES[name] for name, value in found.items())
     return found if valid else {}
+
+
+def disk_size(volume, container, state):
+    """La única decisión sobre lo que usa la máquina: (tamaño, recursos).
+
+    volume: ¿existe el disco?; container: los recursos leídos del contenedor, o {} si no hay
+    o no se puede leer; state: el de read_state(). UNKNOWN_SIZE nunca lleva recursos: con él
+    no se crea ni se anota nada con los originales. NO_DISK lleva los elegidos antes, si constan.
+    """
+    saved = saved_resources(state)
+    if not volume:
+        return NO_DISK, saved
+    if found := saved or container:
+        return KNOWN_SIZE, found
+    # Un estado legible sin «resources» es de una versión anterior, que solo usaba los originales.
+    if state and "resources" not in state:
+        return KNOWN_SIZE, dict(RESOURCES)
+    return UNKNOWN_SIZE, {}
+
+
+def current_size(found, state, runner):
+    """disk_size() con los hechos de ahora; found es lo que dice owned() de cada objeto."""
+    container = _container_resources(runner) if found["container"] is True else {}
+    return disk_size(found["volume"] is True, container, state)
 
 
 def state_path():
@@ -527,16 +557,15 @@ def disk_in_use(state):
 
 
 def write_state(path=None, *, complete=False, replaced=False, resources=None, new_disk=False,
-                disk_used=None, unknown_size=False):
+                disk_used=None):
     """complete: la instalación terminó y la contraseña ya se mostró.
 
     La imagen de una versión anterior se conserva en «previous» hasta que la
     reparación ejecuta la nueva sin errores (replaced). Los recursos elegidos se
     conservan aunque no se vuelvan a pasar. «ready» (Windows instalado) y
     «disk_used» (un contenedor ya pudo usar el disco) se conservan mientras el
-    disco sea el mismo. «resources»: null es un tamaño desconocido (unknown_size, o no
-    había un estado legible del que saberlo); un estado sin la clave es de una versión
-    anterior.
+    disco sea el mismo. «resources»: null es que no constan (no se pasan y no había un
+    estado legible que los tuviera); un estado sin la clave es de una versión anterior.
     """
     # atomic_json crea el temporal con modo 0600 y reemplaza de forma atómica.
     data = {"version": 1, "image": IMAGE}
@@ -551,9 +580,9 @@ def write_state(path=None, *, complete=False, replaced=False, resources=None, ne
     if not replaced and (previous := _previous_image(path)):
         data["previous"] = previous
     state = read_state(path)
-    if not unknown_size and (resources := resources or saved_resources(state)):
+    if resources := resources or saved_resources(state):
         data["resources"] = resources
-    elif unknown_size or not state or "resources" in state:
+    elif not state or "resources" in state:
         data["resources"] = None
     atomic_json(path or state_path(), data)
 
@@ -775,12 +804,14 @@ def _install(ensure, language, runner, setup):
                 print(t(key, **params))
             return 1
         state = read_state() or {}
-        keep_disk = found["volume"] != ABSENT and disk_in_use(state)
-        complete = keep_disk and bool(state.get("complete"))
-        unknown = keep_disk and "resources" in state and not saved_resources(state)
-        limits = resource_limits(saved=saved_resources(state), keep_disk=keep_disk)
+        size, saved = current_size(found, state, runner)
+        unknown = size == UNKNOWN_SIZE
+        # Un disco que ya se usó, o del que no se sabe, no admite dar por buenos otros valores.
+        kept = unknown or (size == KNOWN_SIZE and disk_in_use(state))
+        complete = size != NO_DISK and bool(state.get("complete"))
+        limits = resource_limits(saved=saved, keep_disk=kept)
         if setup is None:
-            if (chosen := ask_resources(limits)) is None:
+            if (chosen := ask_resources(limits, typed=unknown)) is None:
                 return None
         elif (chosen := checked_resources(setup.resources, limits)) is None:
             return 1
@@ -799,9 +830,9 @@ def _install(ensure, language, runner, setup):
             return 1
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
         # «complete» sigue valiendo mientras el disco exista: con él no se puede pedir uno menor.
-        # Con ese disco, los valores nuevos no se anotan hasta que funcionan.
-        write_state(complete=complete, resources=None if keep_disk else chosen,
-                    new_disk=found["volume"] == ABSENT)
+        # Con un disco así, los valores nuevos no se anotan hasta que funcionan.
+        previous = saved if kept else chosen
+        write_state(complete=complete, resources=previous, new_disk=size == NO_DISK)
         if found["secret"] == ABSENT:
             report("password")
             if code := _step(runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True):
@@ -818,19 +849,18 @@ def _install(ensure, language, runner, setup):
             if code := _step(runner, pull_argv()):
                 return code
         report("create")
-        # Sin tamaño anterior, lo provisional es lo elegido, no los valores por defecto.
-        previous = {**RESOURCES, **(chosen if unknown else saved_resources(read_state()))}
-        # El tamaño se anota antes de «run»: si el proceso muere después, el disco pudo crecer.
-        write_state(complete=complete, resources={**previous, "disk": chosen["disk"]}, disk_used=True)
+        # El disco se anota antes de «run»: si el proceso muere después, pudo crecer. Si no se
+        # sabía su tamaño, sigue sin saberse hasta que «run» funcione.
+        write_state(complete=complete, disk_used=True,
+                    resources=None if unknown else {**previous, "disk": chosen["disk"]})
         if code := _step(runner, run_argv(language, chosen)):
             # «run» puede dejarlo creado con los valores nuevos, que no quedan anotados.
-            left = owned(runner=runner) if keep_disk else ABSENT
+            left = owned(runner=runner) if kept else ABSENT
             if left is True and not runner(rm_argv(), check=False).returncode:
                 left = ABSENT
             # Si sigue ahí, «Instalar» lo arrancaría con ese disco: el tamaño no se olvida.
             if left == ABSENT:
-                write_state(complete=complete, resources=previous, disk_used=keep_disk,
-                            unknown_size=unknown)
+                write_state(complete=complete, resources=previous, disk_used=kept)
             return code
         write_state(complete=complete, resources=chosen)
     else:
@@ -870,13 +900,13 @@ def _reconfigure(values, language, runner, report):
         print(t("startmenu.windows_vm_not_created"))
         return 1
     state = read_state() or {}
-    # Sin saber lo que usa, se recrearía con los valores por defecto.
-    if not (saved := current_resources(state, runner)):
+    size, saved = current_size(found, state, runner)
+    if size == UNKNOWN_SIZE:
         print(t("startmenu.windows_vm_size_unknown"))
         return 1
     if checked_resources(values, resource_limits(saved=saved, keep_disk=True)) is None:
         return 1
-    chosen = {**RESOURCES, **saved, **values}
+    chosen = {**saved, **values}
     previous = _previous_image()
     # La imagen se descarga antes de apagar nada: si falla, todo sigue como estaba.
     if runner(image_exists_argv(), check=False).returncode:
@@ -1115,11 +1145,8 @@ def _repair(ensure, language, runner):
     complete = bool(state.get("complete"))
     previous = _previous_image()
     absent = found["container"] == ABSENT
-    resources = {} if absent else current_resources(state, runner)
-    damaged = "resources" in state and not saved_resources(state)
-    # Sin saber lo que usa, se recrearía con los valores por defecto. Sin contenedor hace falta
-    # un estado legible: uno sin «resources» es de antes, que usaba esos valores.
-    if (not state or damaged) if absent else not resources:
+    size, resources = current_size(found, state, runner)
+    if size == UNKNOWN_SIZE:
         # Sin contenedor, reintentar no sirve: la salida es «Instalar».
         print(t("startmenu.windows_vm_size_unknown_absent" if absent
                 else "startmenu.windows_vm_size_unknown"))
@@ -1134,7 +1161,7 @@ def _repair(ensure, language, runner):
         runner(stop_argv(), check=False)
         if code := _step(runner, rm_argv()):
             return code
-    if code := _step(runner, run_argv(language, saved_resources(read_state()))):
+    if code := _step(runner, run_argv(language, resources)):
         # Un «run» fallido que no deja contenedor no usó el disco: se anota como estaba.
         if absent and owned(runner=runner) == ABSENT:
             write_state(complete=complete, disk_used=state.get("disk_used") is True)
@@ -1223,11 +1250,6 @@ def _container_resources(runner):
     return saved_resources({"resources": found})
 
 
-def current_resources(state, runner):
-    """Los recursos del estado o, si no los tiene, los del contenedor, que debe existir."""
-    return saved_resources(state) or _container_resources(runner)
-
-
 def _remove(runner):
     if not podman_installed():
         return _remove_without_podman()
@@ -1244,12 +1266,13 @@ def _remove(runner):
             return None
         if (found := _own_objects(runner)) is None:
             return 1
-        # El estado se mantiene mientras quede algo que quitar. Si no tiene los recursos, se
-        # leen del contenedor antes de borrarlo: sin ellos se podría pedir un disco menor.
+        # El estado se mantiene mientras quede algo que quitar. Lo que se sabe del tamaño se anota
+        # antes de borrar el contenedor: sin ello se podría pedir un disco menor.
         state = read_state()
-        if "container" in found and not saved_resources(state):
-            write_state(complete=bool((state or {}).get("complete")),
-                        resources=_container_resources(runner), disk_used=True)
+        if "container" in found:
+            _, resources = disk_size("volume" in found, _container_resources(runner), state)
+            write_state(complete=bool((state or {}).get("complete")), resources=resources,
+                        disk_used=True)
         elif state is None:
             write_state()
         if "container" in found:

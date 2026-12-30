@@ -9,10 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Reparar y cambiar memoria o núcleos de Windows ya no usan valores por defecto a ciegas.** Si no
-  se puede saber lo que usa la máquina, no se cambia nada. Sin contenedor, «Reparar» necesita un
-  archivo de estado legible, y el disco se anota antes de crearlo. Un tamaño desconocido queda
-  anotado como tal (no se confunde con el de una versión anterior) y el aviso indica usar «Instalar».
+- **La máquina de Windows ya no usa valores por defecto sobre un disco del que no sabe el tamaño.**
+  Instalar, reparar, cambiar memoria o núcleos y quitar deciden igual, a partir de si existe el
+  disco y de lo que digan el contenedor y el archivo de estado. «Reparar» y cambiar memoria o
+  núcleos no tocan nada si no se sabe. «Instalar» pide que escribas los valores (en la ventana, que
+  confirmes el disco) y, si falla, el tamaño sigue constando como desconocido. El disco se anota
+  antes de crearlo.
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se

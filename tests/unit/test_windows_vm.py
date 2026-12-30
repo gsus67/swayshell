@@ -996,7 +996,7 @@ class RemoveTests(FlowCase):
         windows_vm.atomic_json(windows_vm.state_path(),
                                {"version": 1, "disk_used": True, "resources": None})
         self.podman.fail = "run"
-        self.assertEqual(self.install(resources=("", "", "80"))[0], 125)
+        self.assertEqual(self.install(resources=("8", "4", "80"))[0], 125)
         self.assert_repair_needs_install()
 
     def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
