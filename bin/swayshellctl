@@ -1510,6 +1510,7 @@ def parse_args():
         "--if-missing", action="store_true",
         help=t("cli.prepare_help"),
     )
+    apply.add_argument("--from-installer", action="store_true", help=argparse.SUPPRESS)
     apply.add_argument("--appearance", action="append", nargs=2,
                        metavar=(t("cli.setting_metavar"), value_metavar),
                        default=[], help=t("cli.apply_appearance_help", keys=", ".join(APPEARANCE_KEYS)))
@@ -1881,7 +1882,9 @@ def execute(args, config_dir):
     prepare = args.action == "apply" and args.if_missing
     if prepare:
         link_keys_helper(config_dir)
-        add_new_shortcuts(config_dir)
+        # The installer gives them itself, with its checks and --no-reload.
+        if not args.from_installer:
+            add_new_shortcuts(config_dir)
     if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
         try:
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper

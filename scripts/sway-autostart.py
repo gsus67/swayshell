@@ -872,7 +872,7 @@ def add_new_shortcuts(keybindings):
     lines[index:index] = [line + b"\n" for line in new_shortcuts(own, target)]
     write_file(target, b"".join(lines), target.stat().st_mode & 0o777)
     # Sway already loaded the previous text, and without the installer nothing else reloads it.
-    if not in_session() or blocks(reload_config()):
+    if in_session() and blocks(reload_config()):
         print(t("cli.keybindings_reload_needed", path=config), file=sys.stderr)
 
 

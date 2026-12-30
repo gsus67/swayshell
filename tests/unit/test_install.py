@@ -2271,6 +2271,25 @@ class InstallTests(unittest.TestCase):
         self.assertLess(content.index(self.NEW_SHORTCUTS[0]), content.index(b"keybindings.conf"))
         self.assertEqual((self.home / "swaymsg.log").read_text().splitlines().count("reload"), 1)
 
+    def test_the_installer_adds_the_new_shortcuts_without_reloading_when_asked_not_to(self):
+        self.installed_before_the_new_shortcuts()
+        self.set_sway_session()
+        self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
+        (self.home / "active").unlink(missing_ok=True)  # The service is stopped.
+        result = self.install("--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_new_shortcuts(self.sway_config.read_bytes(), 1)
+        log = self.home / "swaymsg.log"
+        self.assertNotIn("reload", log.read_text().splitlines() if log.exists() else [])
+
+    def test_without_a_sway_session_no_reload_is_asked_for(self):
+        self.installed_before_the_new_shortcuts()
+        self.env.pop("SWAYSOCK", None)
+        result = self.cli("apply", "--if-missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_new_shortcuts(self.sway_config.read_bytes(), 1)
+        self.assertNotIn("swaymsg reload", result.stderr)
+
     def test_a_shortcut_changed_in_settings_leaves_every_key_as_it_was(self):
         changed = (
             (b'# swayshell-overrides: [{"mode":"default","from":"Mod4+space","to":"Mod4+t",'
