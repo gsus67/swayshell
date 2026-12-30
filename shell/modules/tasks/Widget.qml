@@ -7,6 +7,8 @@ import "../../core/TaskbarModel.js" as TaskbarModel
 BarModule {
     id: widget
     readonly property alias contextMenu: contextMenu
+    // The bar takes the keyboard while this is true.
+    readonly property bool menuOpen: contextMenu.visible
     readonly property var taskbar: services?.taskbar
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])

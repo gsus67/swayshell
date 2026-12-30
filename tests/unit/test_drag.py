@@ -471,6 +471,7 @@ class BarDragTests(unittest.TestCase):
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory}
             result = run_in_group([QML_TEST, "-input", str(fixture)], env=env, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("Binding loop", result.stdout + result.stderr)
 
     @unittest.skipUnless(QML_TEST, "qmltestrunner requerido")
     def test_icon_drag_stays_in_its_area_and_never_drags_the_module(self):
@@ -487,6 +488,7 @@ class BarDragTests(unittest.TestCase):
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory}
             result = run_in_group([QML_TEST, "-input", str(fixture)], env=env, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("Binding loop", result.stdout + result.stderr)
 
     def test_press_drag_cancel_and_persist_through_argument_list(self):
         with tempfile.TemporaryDirectory() as directory:

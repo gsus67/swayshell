@@ -364,7 +364,8 @@ su lista.
   módulo donde ya está no ejecuta nada. El CLI valida de nuevo, escribe
   `config.json` y publica `resolved.json`, que la barra recarga en caliente.
 - `Escape` cancela el arrastre de un módulo (la barra solicita el teclado solo
-  mientras dura). Una recarga del estado o la desaparición del módulo también
+  mientras dura, o mientras está abierto el menú de un icono; el dock, solo con
+  su menú abierto). Una recarga del estado o la desaparición del módulo también
   cancela el arrastre. Con `"dragReorder": false` se desactivan los dos
   arrastres, el de módulos y el de iconos.
 - Si falla el guardado aparece un aviso en la barra. El diario de

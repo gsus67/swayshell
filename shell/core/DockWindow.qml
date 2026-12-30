@@ -76,7 +76,8 @@ PanelWindow {
     }
     exclusiveZone: dockWindow.autohide ? 0 : dock.thickness
     WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // Keyboard focus only while the menu is open, for its arrows, Enter and Escape.
+    WlrLayershell.keyboardFocus: dock.menuOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     implicitWidth: dock.vertical ? thickness : length
     implicitHeight: dock.vertical ? length : thickness
     surfaceFormat.opaque: false

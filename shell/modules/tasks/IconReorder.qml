@@ -70,6 +70,7 @@ DragHandler {
     }
     onCanceled: sourceKey = ""
     onAllowedChanged: if (!allowed) sourceKey = ""
-    // The dragged window closed.
-    onSourceIndexChanged: if (sourceKey && sourceIndex < 0) sourceKey = ""
+    // The dragged window closed. Watched on the list: clearing the key from sourceIndex's own
+    // change handler is a binding loop.
+    onEntriesChanged: if (sourceKey && !entries.some(entry => entry.key === sourceKey)) sourceKey = ""
 }

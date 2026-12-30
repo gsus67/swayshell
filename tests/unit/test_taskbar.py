@@ -305,7 +305,8 @@ class TaskbarTests(unittest.TestCase):
         window = (ROOT / "shell/core/DockWindow.qml").read_text(encoding="utf-8")
         self.assertIn("exclusiveZone: dockWindow.autohide ? 0 : dock.thickness", window)
         self.assertIn("WlrLayershell.layer: WlrLayer.Top", window)
-        self.assertIn("WlrLayershell.keyboardFocus: WlrKeyboardFocus.None", window)
+        self.assertIn("WlrLayershell.keyboardFocus: dock.menuOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None",
+                      window)
         # The autohide probe overrides this binding, so check it here.
         self.assertIn("property bool pointerInside: hover.hovered", window)
         self.assertIn("readonly property bool held: pointerInside || dock.menuOpen", window)

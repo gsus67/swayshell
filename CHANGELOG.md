@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El menú del clic derecho de la barra de tareas y del dock pide el teclado.** La barra y el dock lo
+  solicitan solo mientras el menú está abierto, para manejarlo con las flechas, `Intro` y `Escape`.
 - **La documentación de módulos explica cómo ordenar los iconos.** «Reordenar con el ratón» describe el
   arrastre en la barra de tareas y en el dock, incluido que `Escape` no lo cancela y que el módulo `tasks`
   ya no se arrastra desde los iconos, y aclara que los anclados van primero mientras no se reordenen.
