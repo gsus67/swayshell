@@ -926,17 +926,33 @@ class RemoveTests(FlowCase):
             return self.podman(argv, **kwargs)
 
         del self.podman.objects["container"]
-        windows_vm.atomic_json(windows_vm.state_path(), {})
+        # Legible y sin «resources», como lo dejaba una versión anterior: se puede reparar.
+        windows_vm.atomic_json(windows_vm.state_path(), {"version": 1})
         with patch("builtins.input", return_value="s"), \
                 patch("sys.stdout", new_callable=io.StringIO), \
                 self.assertRaises(KeyboardInterrupt):
             windows_vm.repair(ensure=lambda: 0, language="es", runner=dies)
         self.assertTrue(windows_vm.read_state()["disk_used"])
         # Un «run» que falla sin dejar contenedor no usó el disco: no se fija su tamaño.
-        windows_vm.atomic_json(windows_vm.state_path(), {})
+        windows_vm.atomic_json(windows_vm.state_path(), {"version": 1})
         self.podman.fail = "run"
         self.assertEqual(self.repair()[0], 125)
         self.assertNotIn("disk_used", windows_vm.read_state())
+
+    def test_repair_without_a_container_needs_a_readable_state(self):
+        del self.podman.objects["container"]
+        path = windows_vm.state_path()
+        partial = json.dumps({"version": 1, "resources": {"ram": 8}})
+        for name, text in (("missing", None), ("damaged", "{"), ("partial", partial)):
+            with self.subTest(state=name):
+                path.unlink(missing_ok=True)
+                if text is not None:
+                    path.write_text(text)
+                result, output = self.repair()
+                self.assertEqual(result, 1)
+                self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown"), output)
+                self.assertEqual(self.podman.changes, [])
+                self.assertEqual(path.read_text() if path.exists() else None, text)
 
     def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
         self.assertIsNone(self.repair("n")[0])

@@ -1107,8 +1107,10 @@ def _repair(ensure, language, runner):
     previous = _previous_image()
     absent = found["container"] == ABSENT
     resources = {} if absent else current_resources(state, runner)
-    # Con contenedor y sin saber lo que usa, se recrearía con los valores por defecto.
-    if not (absent or resources):
+    damaged = "resources" in state and not saved_resources(state)
+    # Sin saber lo que usa, se recrearía con los valores por defecto. Sin contenedor hace falta
+    # un estado legible: uno sin «resources» es de antes, que usaba esos valores.
+    if (not state or damaged) if absent else not resources:
         print(t("startmenu.windows_vm_size_unknown"))
         return 1
     # La imagen se descarga antes de tocar nada: si falla, todo sigue como estaba.
