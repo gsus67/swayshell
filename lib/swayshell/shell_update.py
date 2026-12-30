@@ -8,13 +8,12 @@ import os
 import re
 import shlex
 import signal
-import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,6 +64,7 @@ ANSI_ESCAPE = re.compile(
 TECHNICAL_PREFIX = re.compile(
     r"(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()]*\))?!?:\s*", re.IGNORECASE)
 MERGE_SUBJECT = re.compile(r"merge\s+pull\s+request\b", re.IGNORECASE)
+URL_CREDENTIALS = re.compile(r"(?<=://)[^/\s'\"]+@")
 SUBJECT_LIMIT = 60
 # Versions without visible subjects still cost a Git call: keep a bounded margin.
 VERSION_LIMIT = 2 * SUBJECT_LIMIT
@@ -88,7 +88,7 @@ if not modules or errors:
 
 
 class UpdateError(Exception):
-    """Carries a localized error key; Git output travels apart, as detail, to print after the message."""
+    """Carries a localized error key; the failed command and its output travel apart, as detail."""
 
     def __init__(self, key, detail=()):
         super().__init__(key)
@@ -110,7 +110,7 @@ def git_args(*args):
     return [GIT, *OPTIONS, *args]
 
 
-def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), alternates=None):
+def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), alternates=None, show_stdout=True):
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(
         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null",
@@ -126,12 +126,14 @@ def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), a
             check=False, timeout=120,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise UpdateError(error) from exc
-    if result.returncode not in accepted:
-        raise UpdateError(error)
+        output = (*text_lines(getattr(exc, "stderr", None)), *error_detail(exc))
+        raise UpdateError(error, command_lines(args, output)) from exc
     # Decode explicitly: text mode translates embedded CR into record separators.
-    result.stdout = result.stdout.decode("utf-8", errors="replace")
-    result.stderr = result.stderr.decode("utf-8", errors="replace")
+    result.stdout = decoded(result.stdout)
+    result.stderr = decoded(result.stderr)
+    if result.returncode not in accepted:
+        output = git_output_lines(result) if show_stdout else text_lines(result.stderr)
+        raise UpdateError(error, command_lines(args, (*output, exit_line(result.returncode))))
     return result
 
 
@@ -149,7 +151,7 @@ def locate(path):
         if common.exists():
             common_dir = (git_dir / common.read_text(encoding="utf-8").rstrip("\n")).resolve(strict=True)
     except (OSError, RuntimeError, ValueError) as exc:
-        raise UpdateError(error) from exc
+        raise UpdateError(error, error_detail(exc)) from exc
     return Checkout(worktree, git_dir, common_dir)
 
 
@@ -198,12 +200,14 @@ def checkout_state(repo):
     except FileNotFoundError:
         pass
     except OSError as exc:
-        raise UpdateError(config_error) from exc
+        raise UpdateError(config_error, error_detail(exc)) from exc
     else:
         raise UpdateError(config_error)
     config_file = str(repo.common_dir / "config")
     config = {}
-    result = run_git(git_args("config", "--file", config_file, "--no-includes", "--null", "--list"), error=config_error)
+    # A malformed file makes Git list the entries read so far, secrets included: never show them.
+    result = run_git(git_args("config", "--file", config_file, "--no-includes", "--null", "--list"),
+                     error=config_error, show_stdout=False)
     for record in result.stdout.split("\0"):
         if not record:
             continue
@@ -263,26 +267,62 @@ def subjects(stdout):
     return lines
 
 
+def decoded(data):
+    """Captured output as text: it may be bytes, already text or absent."""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return data or ""
+
+
+def text_lines(data):
+    """Printable lines of captured output."""
+    return tuple(text for line in decoded(data).splitlines() if (text := printable(line)))
+
+
 def git_output_lines(result):
     return [text for line in (result.stdout + result.stderr).splitlines() if (text := printable(line))]
 
 
-def print_git_output(result):
-    for text in git_output_lines(result):
-        print(text)
+def command_lines(args, output=()):
+    """Technical detail of a failed command: printed only after an error message."""
+    command = "\n".join(map(printable, shlex.join(map(str, args)).split("\n")))
+    return (t("startmenu.terminal_command", command=command), *output)
+
+
+def exit_line(code):
+    return t("startmenu.shell_update_exit_code", code=code)
+
+
+def error_detail(error):
+    """Technical lines of an exception: ours carry them; the others explain themselves."""
+    if isinstance(error, UpdateError):
+        return error.detail
+    return tuple(text for line in str(error).split("\n") if (text := printable(line)))
+
+
+def print_lines(lines, file=None):
+    """Print technical detail, hiding the credentials of any URL."""
+    for line in lines:
+        print(URL_CREDENTIALS.sub("***@", line), file=file)
+
+
+def progress(key):
+    # Flushed: the commands that follow write to the same terminal on their own.
+    print(t(key), flush=True)
 
 
 def incoming_subjects(preview_args, current, latest):
     """Return the incoming commit subjects, or None when Git cannot list them."""
+    command = git_args(*preview_args, "log", "--no-merges", "--format=%s", f"{current}..{latest}", "--")
     try:
-        result = run_git(git_args(*preview_args, "log", "--no-merges", "--format=%s", f"{current}..{latest}", "--"),
-                         accepted=range(256))
-    except UpdateError:
+        result = run_git(command, accepted=range(256))
+    except UpdateError as exc:
         print(t("startmenu.shell_update_log_failed"))
+        print_lines(exc.detail)
         return None
     if result.returncode:
         print(t("startmenu.shell_update_log_failed"))
-        print_git_output(result)
+        print_lines(command_lines(command, (*git_output_lines(result), exit_line(result.returncode))))
         return None
     return subjects(result.stdout)
 
@@ -370,17 +410,13 @@ def print_changes(changes, groups):
         print(t("startmenu.shell_update_more", count=len(changes) - shown))
 
 
-def show_command(args):
-    print(t("startmenu.terminal_command", command=printable(shlex.join(args))))
-
-
 def configured_channel():
     path = xdg_dir("XDG_CONFIG_HOME", ".config") / "config.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         channel = data.get("updateChannel", "stable")
     except (OSError, ValueError, AttributeError) as exc:
-        raise UpdateError("startmenu.shell_update_channel_invalid") from exc
+        raise UpdateError("startmenu.shell_update_channel_invalid", error_detail(exc)) from exc
     if channel not in ("stable", "main"):
         raise UpdateError("startmenu.shell_update_channel_invalid")
     return channel
@@ -456,7 +492,7 @@ def _restore_checkpoint(repo, data, directory):
     try:
         target = commit(repo.args, data["commit"])
     except UpdateError as exc:
-        raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+        raise UpdateError("startmenu.shell_update_no_checkpoint", exc.detail) from exc
     try:
         runtime = base64.b64decode(data["runtime"], validate=True) if data.get("runtime") is not None else None
     except (ValueError, TypeError) as exc:
@@ -498,10 +534,9 @@ def stage_adoption(worktree, tag, directory):
         run_git(git_args(*repo.args, "config", key, value))
     ref = f"refs/tags/{tag}"
     fetch = git_args(*repo.args, *FETCH, "--depth=1", "--", ORIGIN, f"{ref}:{ref}")
-    show_command(fetch)
     try:
         run_git(fetch, error="startmenu.shell_update_fetch_failed")
-    except UpdateError:
+    except UpdateError as failure:
         # Only an origin that answers can tell that the tag is missing; without it, this fails the same way.
         listing = run_git(git_args(*repo.args, "ls-remote", "--tags", "--refs", "--", ORIGIN),
                           error="startmenu.shell_update_fetch_failed").stdout.splitlines()
@@ -510,10 +545,10 @@ def stage_adoption(worktree, tag, directory):
         if tag in releases:
             raise
         if not releases:
-            raise UpdateError("startmenu.shell_update_no_release") from None
+            raise UpdateError("startmenu.shell_update_no_release", failure.detail) from None
         script = shlex.quote(str(worktree / "scripts/bootstrap.sh"))
         way_out = t("startmenu.shell_update_adopt_install", script=script, release=max(releases, key=semver_key))
-        raise UpdateError("startmenu.shell_update_adopt_unpublished", (way_out,)) from None
+        raise UpdateError("startmenu.shell_update_adopt_unpublished", (way_out, *failure.detail)) from None
     head = commit(repo.args, ref)
     run_git(git_args(*repo.args, "update-ref", "HEAD", head))
     run_git(git_args(*repo.args, "read-tree", head))
@@ -563,12 +598,13 @@ def rollback_checkout(path, directory, *, assume_yes=False):
     try:
         data = json.loads((directory / "last-working.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+        raise UpdateError("startmenu.shell_update_no_checkpoint", error_detail(exc)) from exc
     if not assume_yes and not confirm("startmenu.shell_update_rollback_confirm"):
         print(t("startmenu.shell_update_cancelled"))
         return 1
     if checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")
+    progress("startmenu.shell_update_restoring")
     with recovery_guard():
         restore_version(repo, data, directory, [str(repo.worktree / "bin/swayshellctl"), "restart"])
     print(t("startmenu.shell_update_restored"))
@@ -596,10 +632,9 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
 
 
 def print_header(channel):
-    host = printable(socket.gethostname())
     print(t("startmenu.terminal_action", action=t("startmenu.update_shell")))
-    print(t("startmenu.terminal_source", host=host, source=ORIGIN))
     print(t("startmenu.shell_update_channel", channel=channel))
+    progress("startmenu.shell_update_checking")
 
 
 def preview_update(path, repo, state, adoption, *, directory, assume_yes, channel):
@@ -620,7 +655,6 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         run_git(git_args("init", "--bare", "--template=", f"--object-format={object_format}", "--", str(preview)))
         preview_args = ("--git-dir", str(preview))
         fetch = git_args(*preview_args, *FETCH, "--", ORIGIN, *upstream)
-        show_command(fetch)
         run_git(fetch, error="startmenu.shell_update_fetch_failed")
         if channel == "stable":
             tags = run_git(git_args(*preview_args, "tag", "--list")).stdout.splitlines()
@@ -648,11 +682,12 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
             # lacks (main was rewritten); in a complete checkout it is a real failure (such as a
             # damaged object), shown as such instead of as a divergence.
             if channel == "stable":
-                reverse = run_git(git_args(*preview_args, "merge-base", "--is-ancestor", latest, current),
-                                  accepted=(0, 1, 128), alternates=repo.common_dir / "objects")
+                command = git_args(*preview_args, "merge-base", "--is-ancestor", latest, current)
+                reverse = run_git(command, accepted=(0, 1, 128), alternates=repo.common_dir / "objects")
                 if reverse.returncode == 128 and run_git(
                         git_args(*repo.args, "rev-parse", "--is-shallow-repository")).stdout.strip() != "true":
-                    raise UpdateError("startmenu.shell_update_git_failed", git_output_lines(reverse))
+                    output = (*git_output_lines(reverse), exit_line(reverse.returncode))
+                    raise UpdateError("startmenu.shell_update_git_failed", command_lines(command, output))
                 if not reverse.returncode:
                     print(t("startmenu.shell_update_ahead_stable"))
                     return 0
@@ -683,8 +718,6 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     cli = repo.worktree / "bin/swayshellctl"
     apply = [str(cli), "apply"]
     restart = [str(cli), "restart"]
-    for command in (git_args(*final.args, *fetch), merge, apply, restart):
-        show_command(command)
 
     def unchanged():
         if adoption:
@@ -693,6 +726,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
 
     if not unchanged():
         raise UpdateError("startmenu.shell_update_changed")
+    progress("startmenu.shell_update_downloading")
     run_git(git_args(*repo.args, *fetch), error="startmenu.shell_update_fetch_failed")
     if not unchanged():
         raise UpdateError("startmenu.shell_update_changed")
@@ -706,27 +740,34 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     # The recovery stays inside: outside, termination would end the process before it restores.
     with update_signal_guard():
         try:
+            progress("startmenu.shell_update_installing")
             run_git(merge, error="startmenu.shell_update_merge_failed")
+            progress("startmenu.shell_update_applying")
             run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
             handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
             try:
                 run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
                         "install.default_app_failed")
-            except (UpdateError, OSError, ConfigError):
+            except (UpdateError, OSError, ConfigError) as exc:
                 print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
+                print_lines(error_detail(exc), file=sys.stderr)
+            progress("startmenu.shell_update_restarting")
             run_cli(cli, restart, "startmenu.shell_update_restart_failed")
-        except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
+        except (UpdateError, OSError, ConfigError, KeyboardInterrupt) as failure:
             try:
                 try:
-                    with recovery_guard():
-                        restore_version(repo, checkpoint, directory, restart)
+                    announce_and_restore(repo, checkpoint, directory, restart)
                 except KeyboardInterrupt:
                     # A signal cut in before the guard was up: under it none can interrupt.
-                    with recovery_guard():
-                        restore_version(repo, checkpoint, directory, restart)
+                    announce_and_restore(repo, checkpoint, directory, restart)
             except (UpdateError, OSError, ConfigError) as exc:
-                raise UpdateError("startmenu.shell_update_recovery_failed") from exc
+                second = error_detail(exc)
+                # The second failure's own message, unless it is the one about to be shown.
+                if isinstance(exc, UpdateError) and str(exc) != "startmenu.shell_update_recovery_failed":
+                    second = (t(str(exc)), *second)
+                raise UpdateError("startmenu.shell_update_recovery_failed",
+                                  (*error_detail(failure), *second)) from exc
             print(t("startmenu.shell_update_restored"))
             raise
     print(t("startmenu.shell_update_done"))
@@ -739,6 +780,15 @@ def opens_panels(repo):
         return b"toggleStartMenu" in (repo.worktree / "scripts/sway-keys.sh").read_bytes()
     except OSError:
         return False
+
+
+def announce_and_restore(repo, checkpoint, directory, command):
+    """Restore under the guard, announcement included, so no signal can cut in between."""
+    with recovery_guard():
+        # A closed terminal makes printing fail: that must not stop the recovery.
+        with suppress(OSError):
+            progress("startmenu.shell_update_restoring")
+        restore_version(repo, checkpoint, directory, command)
 
 
 def restore_version(repo, checkpoint, directory, command):
@@ -781,15 +831,28 @@ def health_check(repo):
 
 def run_cli(cli, command, error):
     try:
-        if cli.resolve(strict=True) != cli or not cli.is_file() or not os.access(cli, os.X_OK):
-            raise UpdateError(error)
+        if cli.resolve(strict=True) != cli:
+            rejected = "startmenu.shell_update_cli_link"
+        elif not cli.is_file():
+            rejected = "startmenu.shell_update_cli_not_file"
+        elif not os.access(cli, os.X_OK):
+            rejected = "startmenu.shell_update_cli_not_executable"
+        else:
+            rejected = None
+        if rejected:
+            raise UpdateError(error, command_lines(command, (t(rejected, path=printable(str(cli))),)))
         # A restart also reloads and restarts units, and may undo it: give it time for all of that.
         timeout = units.RESTART_BUDGET + 60 if command[-1] == "restart" else 120
-        result = subprocess.run(command, check=False, timeout=timeout)  # noqa: S603 - validated absolute checkout CLI, fixed action
+        # --help only proves that the CLI starts: its text is noise on screen.
+        quiet = command[-1] == "--help"
+        result = subprocess.run(command, check=False, timeout=timeout, capture_output=quiet)  # noqa: S603 - validated absolute checkout CLI, fixed action
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        raise UpdateError(error) from exc
+        output = (*text_lines(getattr(exc, "stderr", None)), *error_detail(exc))
+        raise UpdateError(error, command_lines(command, output)) from exc
     if result.returncode:
-        raise UpdateError(error)
+        # Unless captured, its output already went to the terminal.
+        output = (*text_lines(result.stderr), exit_line(result.returncode))
+        raise UpdateError(error, command_lines(command, output))
 
 
 def update(path, *, on_success=None, assume_yes=False, channel=None, rollback=False):
@@ -807,12 +870,12 @@ def update(path, *, on_success=None, assume_yes=False, channel=None, rollback=Fa
         return result
     except UpdateError as error:
         print(t(str(error)))
-        for line in error.detail:
-            print(line)
+        print_lines(error.detail)
     except (EOFError, KeyboardInterrupt):
         print(t("startmenu.maintenance_interrupted"))
-    except (OSError, ConfigError):
+    except (OSError, ConfigError) as error:
         print(t("startmenu.maintenance_exec_failed"))
+        print_lines(error_detail(error))
     return 1
 
 
