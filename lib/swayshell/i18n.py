@@ -82,7 +82,7 @@ def confirm(key, *, review="", **args):
 
     if task_progress.active() is not None:
         # With the question, not from the log: that one reaches the window a moment later.
-        return task_progress.ask("yesno", window_prompt(key, **args), text=review) is True
+        return task_progress.ask(window_prompt(key, **args), text=review) is True
     if sys.stdin is None or not sys.stdin.isatty():
         return False
     # Enter accepts, so one typed during a download must not answer yes.

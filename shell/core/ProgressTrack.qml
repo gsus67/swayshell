@@ -11,6 +11,10 @@ Rectangle {
     property bool failed: false
     property string description: ""
     readonly property bool unknown: percent < 0 && !failed
+    // What assistive technology reads as the value of the bar; none while the amount is unknown.
+    readonly property var value: percent < 0 ? undefined : Math.min(100, percent)
+    readonly property real minimumValue: 0
+    readonly property real maximumValue: 100
 
     implicitHeight: Theme.scaled(8)
     radius: Theme.controlRadius
@@ -18,6 +22,8 @@ Rectangle {
     clip: true
     Accessible.role: Accessible.ProgressBar
     Accessible.name: Theme.plainText(description, 128)
+    // Said as text too: not every Qt version reads the value of a progress bar.
+    Accessible.description: percent < 0 ? "" : Math.round(value) + " %"
 
     Rectangle {
         id: fill

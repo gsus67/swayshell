@@ -14,7 +14,7 @@ Item {
     readonly property string phase: task.phase || "running"
     readonly property bool running: phase === "running"
     readonly property var question: running ? task.question || null : null
-    readonly property string kind: question ? question.kind : ""
+    readonly property bool asking: question !== null
     readonly property string log: task.log || ""
     readonly property int questionId: question ? question.id : 0
 
@@ -24,14 +24,11 @@ Item {
 
     implicitHeight: body.implicitHeight + Theme.spacing * 4
 
-    // Every state read is a new object: only a new question empties what was typed and reads from the start.
-    onQuestionIdChanged: {
-        field.text = "";
-        reviewBox.rewind();
-    }
+    // Every state read is a new object: only a new question reads from the start.
+    onQuestionIdChanged: reviewBox.rewind()
 
-    // What a new stage asks for takes the keyboard: the safe answer, the field, the first option or Close.
-    readonly property string stage: running ? kind + questionId : "end"
+    // What a new stage asks for takes the keyboard: the safe answer or Close.
+    readonly property int stage: running ? questionId : -1
     onStageChanged: focusLater.restart()
     Component.onCompleted: focusLater.restart()
 
@@ -42,8 +39,7 @@ Item {
     }
 
     function focusStage(): void {
-        const target = !running ? closeButton : kind === "yesno" ? noButton
-            : kind === "text" ? field.textInput : kind === "list" ? options.itemAt(0) : null;
+        const target = !running ? closeButton : asking ? noButton : null;
         // While it only works, no button: a second Enter must not cancel it.
         (target || view).forceActiveFocus();
     }
@@ -54,7 +50,7 @@ Item {
             return;
         if (!running)
             closeRequested();
-        else if (kind === "yesno")
+        else if (asking)
             answered(question.id, false);
         else if (task.cancellable === true)
             cancelRequested();
@@ -179,41 +175,8 @@ Item {
             height: Theme.scaled(140)
             visible: text !== ""
             // A task that only printed what will change must still show it before the person accepts.
-            text: view.question ? view.question.text || (view.kind === "yesno" ? view.log : "") : ""
+            text: view.question ? view.question.text || view.log : ""
             newest: view.question !== null && !view.question.text
-        }
-
-        Column {
-            width: body.width
-            spacing: Theme.spacing
-            visible: view.kind === "list"
-
-            Repeater {
-                id: options
-                // By count: a later state of the same question keeps the buttons, and the focus on one.
-                model: view.kind === "list" ? view.question?.options?.length ?? 0 : 0
-
-                IconButton {
-                    required property int index
-                    objectName: "option" + index
-                    width: body.width
-                    elideLabel: true
-                    ignoreAutoRepeat: true
-                    label: view.question?.options?.[index] ?? ""
-                    onClicked: view.answered(view.question.id, view.question.options[index])
-                }
-            }
-        }
-
-        ThemedField {
-            id: field
-            objectName: "answerField"
-            width: body.width
-            implicitHeight: Theme.scaled(Theme.rowHeight)
-            visible: view.kind === "text"
-            placeholder: view.question ? view.question.prompt : ""
-            onEdited: value => text = value
-            onAccepted: if (view.kind === "text") view.answered(view.question.id, text)
         }
 
         Row {
@@ -222,7 +185,7 @@ Item {
             IconButton {
                 objectName: "yesButton"
                 ignoreAutoRepeat: true
-                visible: view.kind === "yesno"
+                visible: view.asking
                 label: I18n.t("task.yes")
                 onClicked: view.answered(view.question.id, true)
             }
@@ -230,22 +193,15 @@ Item {
                 id: noButton
                 objectName: "noButton"
                 ignoreAutoRepeat: true
-                visible: view.kind === "yesno"
+                visible: view.asking
                 label: I18n.t("task.no")
                 onClicked: view.answered(view.question.id, false)
-            }
-            IconButton {
-                objectName: "acceptButton"
-                ignoreAutoRepeat: true
-                visible: view.kind === "text"
-                label: I18n.t("task.accept")
-                onClicked: view.answered(view.question.id, field.text)
             }
             IconButton {
                 objectName: "cancelButton"
                 ignoreAutoRepeat: true
                 // A yes or no question already has its way out.
-                visible: view.running && view.kind !== "yesno"
+                visible: view.running && !view.asking
                 enabled: view.task.cancellable === true
                 label: I18n.t("installer.cancel")
                 onClicked: view.cancelRequested()

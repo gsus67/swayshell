@@ -640,7 +640,6 @@
   "task.failed": "No se ha podido completar. El motivo está en Detalles.",
   "task.yes": "Sí",
   "task.no": "No",
-  "task.accept": "Aceptar",
   "task.truncated": "Atención: la lista está incompleta. Líneas que no se muestran enteras: {count}.",
   "install.disable_failed": "No se pudo deshabilitar {unit}.",
   "install.dry_configure_sway": "Se retiraría {legacy_unit} si existe y se configuraría el autoarranque en {path}.",

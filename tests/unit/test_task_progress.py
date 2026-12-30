@@ -68,7 +68,7 @@ mode, marker = sys.argv[2], Path(sys.argv[3])
 print("\\x1b[31mworking\\x1b[0m", flush=True)
 if mode == "sleep":
     time.sleep(20)
-if not task_progress.ask("yesno", "Continue?", text="one file"):
+if not task_progress.ask("Continue?", text="one file"):
     sys.exit(1)
 time.sleep(0.3)
 if mode == "noisy":  # more than a pipe holds: it breaks or blocks here if nobody keeps reading
@@ -118,34 +118,28 @@ class TaskStateTest(unittest.TestCase):
 
     def test_accepting_ends_the_chance_to_cancel(self):
         self.answer_later(True)
-        self.assertIs(self.ask("yesno", "Continue?"), True)
+        self.assertIs(self.ask("Continue?"), True)
         state = task_progress.read(self.directory)
         self.assertEqual((state["question"], state["cancellable"], state["declined"]), (None, False, False))
 
     def test_declining_is_remembered_and_stays_cancellable(self):
         self.answer_later(False)
-        self.assertIs(self.ask("yesno", "Continue?"), False)
+        self.assertIs(self.ask("Continue?"), False)
         state = task_progress.read(self.directory)
         self.assertEqual((state["cancellable"], state["declined"]), (True, True))
 
-    def test_list_and_text_answers_are_checked(self):
-        self.answer_later("b")
-        self.assertEqual(self.ask("list", "Which?", options=["a", "b"]), "b")
-        self.answer_later("host")
-        self.assertEqual(self.ask("text", "Name?"), "host")
-
     def test_wrong_answers_are_ignored(self):
-        for kind, value, identifier in (("yesno", "yes", None), ("list", "z", None), ("yesno", True, 99)):
-            with self.subTest(kind=kind, value=value, identifier=identifier):
+        for value, identifier in (("yes", None), (1, None), (True, 99)):
+            with self.subTest(value=value, identifier=identifier):
                 self.answer_later(value, identifier)
-                self.assertIsNone(task_progress.ask(kind, "?", options=["a"], directory=self.directory, timeout=0.3))
+                self.assertIsNone(task_progress.ask("?", directory=self.directory, timeout=0.3))
 
     def test_a_closed_or_cancelled_window_answers_nothing(self):
         for name in ("closed", "cancel"):
             with self.subTest(name):
                 (self.directory / name).write_text("1")
                 self.answer_later(True)
-                self.assertIsNone(self.ask("yesno", "Continue?"))
+                self.assertIsNone(self.ask("Continue?"))
                 (self.directory / name).unlink()
 
     def test_a_cut_list_says_so_before_it_can_be_accepted(self):
@@ -155,7 +149,7 @@ class TaskStateTest(unittest.TestCase):
         (self.directory / "closed").write_text("1")
         with using_language("en"), patch.object(
                 task_progress, "atomic_json", lambda path, data: written.append(data) or real(path, data)):
-            self.ask("yesno", "Continue?", text=text)
+            self.ask("Continue?", text=text)
             shown = written[0]["question"]["text"]
             warning, kept = shown.split("\n", 1)
             self.assertTrue(text.startswith(kept))
@@ -169,7 +163,7 @@ class TaskStateTest(unittest.TestCase):
         with using_language("en"), patch.object(
                 task_progress, "atomic_json", lambda path, data: written.append(data) or real(path, data)):
             room = task_progress.TEXT_LENGTH - len(t("task.truncated", count=10000) + "\n")
-            self.ask("yesno", "Continue?", text="x" * room + "\n" + "a\n" * 100)
+            self.ask("Continue?", text="x" * room + "\n" + "a\n" * 100)
             warning, kept = written[0]["question"]["text"].split("\n", 1)
             self.assertEqual(kept, "x" * room)
             self.assertEqual(warning, t("task.truncated", count=100))
@@ -218,14 +212,14 @@ class TaskStateTest(unittest.TestCase):
     def test_confirm_asks_in_the_window_without_the_key_hint(self):
         asked = []
 
-        def ask(kind, prompt, **_options):
-            asked.append((kind, prompt))
+        def ask(prompt, **_options):
+            asked.append(prompt)
             return True
 
         with patch.dict(os.environ, {task_progress.TASK_ENV: str(self.directory)}), \
                 patch.object(task_progress, "ask", ask), using_language("es"):
             self.assertTrue(confirm("startmenu.terminal_confirm"))
-        self.assertEqual(asked, [("yesno", "¿Continuar?")])
+        self.assertEqual(asked, ["¿Continuar?"])
 
     def test_confirm_sends_the_text_to_review_with_the_question(self):
         asked = []
@@ -270,7 +264,7 @@ class TaskRunnerTest(unittest.TestCase):
         self.assertTrue(self.run_task("ok"))
         states = self.states()
         question = next(state["question"] for state in states if state["question"])
-        self.assertEqual((question["kind"], question["prompt"], question["text"]), ("yesno", "Continue?", "one file"))
+        self.assertEqual((question["prompt"], question["text"]), ("Continue?", "one file"))
         last = states[-1]
         self.assertEqual((last["phase"], last["percent"], last["status"]), ("done", 100, t("task.done")))
         self.assertIn("working", last["log"])
@@ -442,7 +436,7 @@ class EngineTest(unittest.TestCase):
                 patch("builtins.print"):
             self.assertEqual(cleanup.terminal("tmp"), 0)
         (args, options), = asked
-        self.assertEqual(args, ("yesno", "Proceed with cleanup?"))
+        self.assertEqual(args, ("Proceed with cleanup?",))
         self.assertIn("2.0 KiB", options["text"])
         self.assertIn("old.log", options["text"])
 
@@ -499,6 +493,7 @@ ShellRoot {
             details: view.details,
             log: find(view, "detailsLog").visible,
             review: find(view, "reviewText").visible,
+            said: fill.parent.Accessible.description,
             status: find(view, "statusText").text,
             fill: Math.round(fill.width / fill.parent.width * 100),
             failed: Qt.colorEqual(fill.color, Theme.critical),
@@ -535,21 +530,14 @@ ShellRoot {
             const states = [];
             view.task = root.state({});
             states.push(root.snapshot());
-            view.task = root.state({question: {id: 1, kind: "yesno", prompt: "Continue?", text: "old.log", options: []},
-                log: "rm old.log"});
+            view.task = root.state({question: {id: 1, prompt: "Continue?", text: "old.log"}, log: "rm old.log"});
             states.push(root.snapshot());
             // A preview that was only printed is shown with its question, not hidden in Details.
-            view.task = root.state({question: {id: 1, kind: "yesno", prompt: "Update?", text: "", options: []},
-                log: "new commits"});
+            view.task = root.state({question: {id: 1, prompt: "Update?", text: ""}, log: "new commits"});
             states.push(root.snapshot());
             root.find(view, "yesButton").clicked();
             root.find(view, "noButton").clicked();
             root.find(view, "cancelButton").clicked();
-            view.task = root.state({question: {id: 2, kind: "list", prompt: "Which?", text: "", options: ["a", "b"]}});
-            root.find(view, "option1").clicked();
-            view.task = root.state({question: {id: 3, kind: "text", prompt: "Name?", text: "", options: []}});
-            root.find(view, "answerField").text = "host";
-            root.find(view, "acceptButton").clicked();
             view.task = root.state({cancellable: false, percent: 25, log: "rm old.log"});
             root.find(view, "detailsButton").clicked();
             states.push(root.snapshot());
@@ -593,8 +581,6 @@ ShellRoot {
     }
 
     function focused() {
-        if (window.activeFocusItem === find(view, "answerField").textInput)
-            return "answerField";
         return window.activeFocusItem?.objectName ?? "";
     }
 
@@ -607,13 +593,13 @@ ShellRoot {
             question: null, log: "", cancellable: true}, changes);
     }
 
-    function ask(id, kind, text, options) {
-        view.task = state({question: {id: id, kind: kind, prompt: "?", text: text, options: options}});
+    function ask(id, text) {
+        view.task = state({question: {id: id, prompt: "?", text: text}});
     }
 
     // One per tick: the view moves the focus after the new state is in place.
     property var steps: [
-        () => { window.requestActivate(); ask(1, "yesno", lines, []); },
+        () => { window.requestActivate(); ask(1, lines); },
         () => {
             const area = find(view, "reviewTextArea");
             seen.yesno = focused();
@@ -630,18 +616,10 @@ ShellRoot {
             seen.down = area.contentY > 0;
             keys.keyClick(Qt.Key_Escape);
         },
-        () => ask(2, "yesno", lines, []),
+        () => ask(2, lines),
         () => { seen.rewound = find(view, "reviewTextArea").contentY === 0; view.task = state({}); },
         () => { seen.working = focused(); keys.keyClick(Qt.Key_Escape); view.task = state({cancellable: false}); },
-        () => { keys.keyClick(Qt.Key_Escape); ask(3, "text", "", []); },
-        () => {
-            seen.text = focused();
-            find(view, "answerField").text = "typed";
-            keys.keyClick(Qt.Key_Escape);
-            ask(4, "text", "", []);
-        },
-        () => { seen.emptied = find(view, "answerField").text === ""; ask(5, "list", "", ["a", "b"]); },
-        () => { seen.list = focused(); view.task = state({log: lines}); find(view, "detailsButton").clicked(); },
+        () => { keys.keyClick(Qt.Key_Escape); view.task = state({log: lines}); find(view, "detailsButton").clicked(); },
         () => {
             const area = find(view, "detailsLogArea");
             seen.follows = atEnd(area);
@@ -660,8 +638,7 @@ ShellRoot {
         },
         () => { seen.ended = focused(); keys.keyClick(Qt.Key_Escape); Theme.textScale = 150; },
         () => {
-            seen.heights = [find(view, "reviewText").height, find(view, "answerField").implicitHeight,
-                find(view, "detailsLog").height];
+            seen.heights = [find(view, "reviewText").height, find(view, "detailsLog").height];
             console.info("RESULT " + JSON.stringify({seen: seen, sent: sent}));
             Qt.quit();
         }
@@ -729,7 +706,7 @@ ShellRoot {
     property var steps: [
         () => { ask(null); view.width = 600; },
         () => look(),
-        () => { look(); ask({id: 1, kind: "yesno", prompt: "Continue?", text: "", options: []}); },
+        () => { look(); ask({id: 1, prompt: "Continue?", text: ""}); },
         () => { look(); ask(null); },
         () => { look(); console.info("RESULT " + JSON.stringify(seen)); Qt.quit(); }
     ]
@@ -756,7 +733,7 @@ ShellRoot {
 
 
 def environment(directory):
-    env ={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
            "QT_QUICK_BACKEND": "software", "QT_LOGGING_RULES": "qml.debug=true",
            "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
            "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
@@ -794,28 +771,26 @@ class TaskWindowTest(unittest.TestCase):
         result = self.run_fixture(KEYS_FIXTURE)
         self.assertEqual(result["seen"], {
             "yesno": "noButton", "tabbed": "reviewTextArea", "end": True, "pageUp": True, "home": True,
-            "down": True, "rewound": True, "working": "view", "text": "answerField", "emptied": True,
-            "list": "option0", "follows": True, "stays": True, "followsAgain": True, "ended": "closeButton",
-            "heights": [210, 42, 252],
+            "down": True, "rewound": True, "working": "view", "follows": True, "stays": True,
+            "followsAgain": True, "ended": "closeButton", "heights": [210, 252],
         })
-        self.assertEqual(result["sent"], [[1, False], "cancel", "cancel", "close"])
+        self.assertEqual(result["sent"], [[1, False], "cancel", "close"])
 
     def test_bar_question_details_and_buttons(self):
         result = self.run_fixture(FIXTURE)
-        common ={"alert": True, "details": False,"log": False, "review": False, "status": "Working", "fill": 25,
-                  "failed": False, "yes": False, "cancel": True, "close": False}
+        common = {"alert": True, "details": False, "log": False, "review": False, "status": "Working", "fill": 25,
+                  "said": "", "failed": False, "yes": False, "cancel": True, "close": False}
         self.assertEqual(result["states"], [
             common,
             {**common, "review": True, "status": "Continue?", "yes": True, "cancel": False},
             {**common, "review": True, "status": "Update?", "yes": True, "cancel": False},
-            {**common, "details": True, "log": True, "cancel": False},
+            {**common, "details": True, "log": True, "said": "25 %", "cancel": False},
             {**common, "details": True, "log": False, "status": "It failed.", "fill": 100, "failed": True,
              "cancel": False, "close": True},
-            {**common, "details": True, "log": False, "status": "Done.", "fill": 100,
+            {**common, "details": True, "log": False, "status": "Done.", "fill": 100, "said": "100 %",
              "cancel": False, "close": True},
         ])
-        self.assertEqual(result["sent"],
-                         [[1, True], [1, False], "cancel", [2, "b"], [3, "host"], "close"])
+        self.assertEqual(result["sent"], [[1, True], [1, False], "cancel", "close"])
 
     def test_the_bar_moves_from_the_start_and_stops_while_a_question_waits(self):
         seen = self.run_fixture(MOTION_FIXTURE)

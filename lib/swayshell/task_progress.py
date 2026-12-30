@@ -95,7 +95,7 @@ def _stopped(directory):
     return (directory / "cancel").exists() or (directory / "closed").exists()
 
 
-def _answer(path, identifier, kind, options):
+def _answer(path, identifier):
     try:
         answer = load_json(path)
     except (OSError, ConfigError):
@@ -103,11 +103,7 @@ def _answer(path, identifier, kind, options):
     if not isinstance(answer, dict) or answer.get("id") != identifier:
         return None
     value = answer.get("value")
-    if kind == "yesno":
-        return value if isinstance(value, bool) else None
-    if not isinstance(value, str) or len(value) > TEXT_LENGTH:
-        return None
-    return value if kind == "text" or value in options else None
+    return value if isinstance(value, bool) else None
 
 
 def _review(text):
@@ -148,28 +144,26 @@ def copied_output():
         yield shown
 
 
-def ask(kind, prompt, *, options=(), text="", directory=None, timeout=None):
-    """Ask in the window ("yesno", "list" or "text"); None when nobody can or will answer.
+def ask(prompt, *, text="", directory=None, timeout=None):
+    """Ask yes or no in the window; None when nobody can or will answer.
 
-    Accepting a yes/no question starts the work: from then on it cannot be cancelled.
+    Accepting starts the work: from then on it cannot be cancelled.
     """
     directory = directory or active()
     if directory is None:
         return None
-    options = list(options)
     answers = directory / "answers.json"
     with locked(directory):
         state = read(directory)
         identifier = state["asked"] + 1
         answers.unlink(missing_ok=True)
-        question = {"id": identifier, "kind": kind, "prompt": prompt, "text": _review(text),
-                    "options": options}
+        question = {"id": identifier, "prompt": prompt, "text": _review(text)}
         atomic_json(directory / "state.json", {**state, "asked": identifier, "question": question})
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         # Read first what ended the wait: an answer written before the window closed is still found.
         over = _stopped(directory) or (deadline is not None and time.monotonic() >= deadline)
-        value = _answer(answers, identifier, kind, options)
+        value = _answer(answers, identifier)
         if value is not None or over:
             break
         time.sleep(0.1)
@@ -180,7 +174,7 @@ def ask(kind, prompt, *, options=(), text="", directory=None, timeout=None):
         answers.unlink(missing_ok=True)
         state["question"] = None
         state["declined"] = value is None or value is False
-        if kind == "yesno" and value is True:
+        if value is True:
             state["cancellable"] = False
         atomic_json(directory / "state.json", state)
     return value

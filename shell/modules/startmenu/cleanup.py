@@ -726,7 +726,7 @@ def report(result, failed=False):
 
 def confirmed(review=""):
     if task_progress.active() is not None:
-        return task_progress.ask("yesno", window_prompt("cleanup.confirm"), text=review) is True
+        return task_progress.ask(window_prompt("cleanup.confirm"), text=review) is True
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         return False
     discard_typed_input()
