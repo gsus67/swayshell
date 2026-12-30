@@ -13,6 +13,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   forma de llegar a los perfiles de rendimiento. Con batería no cambia; sin ella lleva el icono de
   rendimiento, abre los mismos perfiles (con un aviso si el servicio no está disponible) y no ofrece
   mostrar el porcentaje.
+- **«Montar al iniciar» admite discos NTFS.** `lsblk` los llama `ntfs` y la lista de sistemas
+  admitidos solo tenía `ntfs3`, así que todos salían como «no compatible». La línea de fstab es de tipo
+  `ntfs` (ntfs-3g) con `nofail`, `uid`/`gid` del usuario, `umask=022`, `nosuid`, `nodev` y `norecover`.
+  Antes de cambiar nada, `ntfs-3g.probe` comprueba el disco sin montarlo: si Windows lo dejó hibernado
+  o sin cerrar, si está montado o si no se puede comprobar, no se toca y se dice qué hacer. Se usa
+  ntfs-3g y no el driver `ntfs3` porque este no detecta la hibernación en los arranques posteriores.
+  El instalador ofrece `ntfs-3g` en las opciones de discos.
+  La línea lleva además `windows_names`. La partición de recuperación de Windows no se ofrece. Antes de
+  confirmar un NTFS se avisa de que, si es la de Windows (C:), se podría borrar Windows, y de que
+  hibernar este equipo con el disco montado y arrancar Windows puede estropearlo. La confirmación exige
+  escribir «s» (Enter no acepta). El primer montaje lo hace systemd (`daemon-reload` y `start` de la
+  unidad `.mount`), para que ntfs-3g no dependa de la terminal.
+
+- **Un disco desenchufado ya no impide activar o quitar otro.** `findmnt --verify` rechaza las líneas de
+  discos ausentes aunque lleven `nofail`. Las que ya estaban en `/etc/fstab`, con `nofail` o `noauto` y
+  el disco desenchufado, quedan fuera de esa comprobación; el resto de errores se sigue rechazando.
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la

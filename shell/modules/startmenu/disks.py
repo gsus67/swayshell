@@ -18,6 +18,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
@@ -25,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from swayshell import ownership, selinux_preflight
 from swayshell import selinux as se
 from swayshell.config import xdg_dir
-from swayshell.i18n import confirm, t
+from swayshell.i18n import confirm, discard_typed_input, t
 
 LSBLK = "/usr/bin/lsblk"
 FINDMNT = "/usr/bin/findmnt"
@@ -37,6 +38,11 @@ MKDIR = "/usr/bin/mkdir"
 RMDIR = "/usr/bin/rmdir"
 RM = "/usr/bin/rm"
 MOUNT = "/usr/bin/mount"
+# Del paquete ntfs-3g: la comprobación sin montar y el ayudante que usa «mount -t ntfs».
+NTFS_PROBE = "/usr/bin/ntfs-3g.probe"
+NTFS_HELPER = "/usr/sbin/mount.ntfs"
+SYSTEMCTL = "/usr/bin/systemctl"
+SYSTEMD_ESCAPE = "/usr/bin/systemd-escape"
 SEMANAGE = "/usr/sbin/semanage"
 RESTORECON = "/usr/sbin/restorecon"
 SELINUX_ENFORCE = Path("/sys/fs/selinux/enforce")
@@ -46,7 +52,12 @@ USER_TYPE = "user_home_t"
 # Final de una regla fcontext que abarca una carpeta y todo su contenido.
 TREE = "(/.*)?"
 REGEX_META = ".^$*+?{}[]|()\\"
-LSBLK_FIELDS = "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM"
+LSBLK_FIELDS = "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM,PARTTYPE"
+# Tipo de la partición de recuperación de Windows (GPT y MBR): nunca se monta.
+RECOVERY_PARTTYPES = frozenset({"de94bba4-06d1-4d40-a16a-bfd50179d6ac", "0x27"})
+# Donde udev publica los discos presentes, y la carpeta de cada clase de fuente de fstab.
+DEV_DISK = Path("/dev/disk")
+SOURCE_TAGS = {"UUID": "by-uuid", "LABEL": "by-label", "PARTUUID": "by-partuuid", "PARTLABEL": "by-partlabel"}
 
 FSTAB = Path("/etc/fstab")
 BACKUP = Path("/etc/fstab.swayshell.bak")
@@ -66,6 +77,14 @@ FSTAB_CHANGED = 10
 CLEANUP_FAILED = 11
 # Ambas cosas a la vez: fstab cambió (no se tocó) y además no se pudo retirar lo temporal.
 FSTAB_CHANGED_CLEANUP_FAILED = 12
+# NTFS: nada se ha tocado todavía cuando se devuelve cualquiera de estos.
+NTFS_HIBERNATED = 13
+NTFS_UNCLEAN = 14
+NTFS_MOUNTED = 15
+NTFS_UNCHECKED = 16
+NTFS_NO_DRIVER = 17
+# Códigos de salida de ntfs-3g.probe; cualquier otro fallo es NTFS_UNCHECKED.
+NTFS_PROBE_CODES = {14: NTFS_HIBERNATED, 15: NTFS_UNCLEAN, 16: NTFS_MOUNTED}
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -78,8 +97,9 @@ NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 DROP = re.compile(r"[^A-Za-z0-9_-]+")
 HEX = re.compile(r"[^0-9A-Fa-f]")
 MAX_ID = 2**31 - 1
-FSTYPES = frozenset({"ntfs3", "exfat", "vfat", "ext4", "btrfs", "xfs"})
-MEDIA_FSTYPES = frozenset({"ntfs3", "exfat", "vfat"})
+# lsblk llama «ntfs» a un disco NTFS.
+FSTYPES = frozenset({"ntfs", "ntfs3", "exfat", "vfat", "ext4", "btrfs", "xfs"})
+MEDIA_FSTYPES = frozenset({"ntfs", "ntfs3", "exfat", "vfat"})
 SYSTEM_FSTYPES = frozenset({"swap"})
 SYSTEM_MOUNTPOINTS = frozenset({
     "/", "/boot", "/boot/efi", "/efi", "/home", "/root", "/opt", "/srv", "/usr", "/var",
@@ -128,7 +148,15 @@ def mount_name(label, uuid):
 
 def mount_options(fstype, uid, gid):
     options = f"nofail,x-systemd.device-timeout=5,{GVFS_SHOW}"
-    return f"{options},uid={uid},gid={gid}" if fstype in MEDIA_FSTYPES else options
+    if fstype in MEDIA_FSTYPES:
+        options += f",uid={uid},gid={gid}"
+    # norecover: ntfs-3g no borra el registro pendiente de Windows; el kernel no admite la opción.
+    # windows_names: no deja crear nombres que Windows no admite.
+    return f"{options},umask=022,nosuid,nodev,norecover,windows_names" if fstype == "ntfs" else options
+
+
+def ntfs_ready():
+    return all(os.access(path, os.X_OK) for path in (NTFS_PROBE, NTFS_HELPER))
 
 
 def fstab_line(uuid, mountpoint, fstype, uid, gid):
@@ -188,6 +216,34 @@ def used_mountpoints(text):
     # «/mnt/x/», «//mnt/x» y «/mnt/./x» nombran el mismo punto que «/mnt/x».
     return {os.path.normpath("/" + fields[1].lstrip("/")) for fields in entry_fields(text)
             if len(fields) >= 2 and fields[1].startswith("/")}
+
+
+def fstab_unescape(value):
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
+
+
+def source_present(source):
+    """False solo si la fuente de una línea de fstab nombra un dispositivo que ahora no está."""
+    tag, separator, value = source.partition("=")
+    if separator and tag in SOURCE_TAGS:
+        # udev escribe como \xNN los caracteres que no admite en un nombre.
+        name = "".join(char if char.isalnum() or char in "#+-.:=@_" or ord(char) > 127 else f"\\x{ord(char):02x}"
+                       for char in fstab_unescape(value).strip("\"'"))
+        return (DEV_DISK / SOURCE_TAGS[tag] / name).exists()
+    return not source.startswith("/dev/") or os.path.exists(fstab_unescape(source))
+
+
+def unplugged(fields):
+    """Línea bien formada que el arranque no exige (nofail o noauto) y cuyo disco está desenchufado."""
+    return (len(fields) >= 4 and not fields[0].startswith("#")
+            and (fields[1] == "none" or fields[1].startswith("/"))
+            and bool({"nofail", "noauto"} & set(fields[3].split(",")))
+            and all(field.isdigit() or field.startswith("#") for field in fields[4:6])
+            and not source_present(fields[0]))
+
+
+def absent_sources(text):
+    return {fields[0] for fields in entry_fields(text) if unplugged(fields)}
 
 
 def linked_root(mount_root=MOUNT_ROOT, *, display=False):
@@ -265,6 +321,8 @@ def rejected_bases(mount_root, real_root):
 def is_system(row, mount_root=MOUNT_ROOT, *, display=False, bases=None):
     """bases: carpetas cuyo contenido no es del sistema; si faltan, la real de un mount_root enlazado."""
     point = str(row.get("mountpoint") or "")
+    if str(row.get("parttype") or "").lower() in RECOVERY_PARTTYPES:
+        return True
     if row.get("fstype") in SYSTEM_FSTYPES or point in SYSTEM_MOUNTPOINTS:
         return True
     if bases is None:
@@ -296,6 +354,7 @@ def parse_lsblk(payload):
                     "size": str(node.get("size") or ""),
                     "type": kind,
                     "rm": node.get("rm") in (True, 1, "1", "true"),
+                    **({"parttype": str(node["parttype"])} if node.get("parttype") else {}),
                 })
             visit(children)
 
@@ -418,6 +477,17 @@ def verify_step(fstab):
     return [FINDMNT, "--verify", "--tab-file", str(fstab)]
 
 
+def mount_unit(point, runner):
+    """Nombre de la unidad .mount que systemd genera desde fstab para point; None si no se obtiene."""
+    try:
+        result = runner([SYSTEMD_ESCAPE, "--path", "--suffix=mount", point],
+                        check=False, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    name = result.stdout.strip() if succeeded(result) else ""
+    return name if name.endswith(".mount") else None
+
+
 def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, staged=STAGED,
                  mount_root=MOUNT_ROOT, runner=None):
     """Prepara los pasos de activación. Devuelve (código, plan); código None si es ejecutable.
@@ -451,6 +521,12 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return (MNT_MISSING, {"name": missing}) if missing else (MNT_LINK, None)
     if uuid in referenced_uuids(text):
         return 2, None
+    ntfs = row["fstype"] == "ntfs"
+    if ntfs and not ntfs_ready():
+        return NTFS_NO_DRIVER, None
+    # Montado no se puede comprobar.
+    if ntfs and row.get("mountpoint"):
+        return NTFS_MOUNTED, None
     name = mount_name(row.get("label", ""), uuid)
     if not valid_name(name):
         return 2, None
@@ -477,14 +553,25 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return POINT_UNREADABLE, {"name": str(point)}
     if busy:
         return POINT_BUSY, {"name": str(point)}
+    mount, reload = [SUDO, "--", MOUNT, "--", str(point)], None
+    if ntfs:
+        # Lo monta systemd: desde la terminal, el proceso de ntfs-3g podría morir al cerrarla.
+        unit = mount_unit(str(point), runner or subprocess.run)
+        if unit is None:
+            return 1, None
+        mount, reload = [SUDO, "--", SYSTEMCTL, "start", unit], [SUDO, "--", SYSTEMCTL, "daemon-reload"]
     line = fstab_line(uuid, str(point), row["fstype"], int(uid), int(gid))
     updated = text if not text or text.endswith("\n") else text + "\n"
     create = [([SUDO, "--", MKDIR, "-m", "0755", "--", str(point)], None)] if created else []
+    # Comprueba, sin montar, que Windows no dejó el disco hibernado o sin cerrar. uuid ya está validado.
+    probe = [SUDO, "--", NTFS_PROBE, "--readwrite", f"/dev/disk/by-uuid/{uuid}"] if ntfs else None
     return None, {
+        "probe": probe,
         "commands": [backup_step(fstab, backup), stage_step(staged, updated + line + "\n"),
                      *create, (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
-        "mount": [SUDO, "--", MOUNT, "--", str(point)],
+        "reload": reload,
+        "mount": mount,
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": [SUDO, "--", RMDIR, "--", str(point)],
@@ -542,6 +629,7 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "commands": [backup_step(fstab, backup), stage_step(staged, updated),
                      (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
+        "reload": [SUDO, "--", SYSTEMCTL, "daemon-reload"],
         "mount": None,
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
@@ -563,6 +651,25 @@ def run_step(runner, args, data=None):
     try:
         return runner(args, check=False, **({"input": data} if data is not None else {}))
     except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def run_verify(runner, args, absent):
+    """«findmnt --verify» sin las líneas de discos desenchufados, que daría por errores.
+
+    Solo quedan fuera las líneas cuya fuente está en absent (las del fstab que había, no la nueva).
+    """
+    text = read_fstab(Path(args[-1])) if absent else None
+    lines = (text or "").splitlines(keepends=True)
+    kept = [line for line in lines if not (unplugged(line.split()) and line.split()[0] in absent)]
+    if len(kept) == len(lines):
+        return run_step(runner, args)
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", prefix="swayshell-fstab-") as copy:
+            copy.write("".join(kept))
+            copy.flush()
+            return run_step(runner, [*args[:-1], copy.name])
+    except OSError:
         return None
 
 
@@ -594,8 +701,14 @@ def apply(plan, runner):
     def abort(restore, done, failed):
         return done if clean(restore) else failed
 
+    if plan.get("probe"):
+        result = run_step(runner, plan["probe"])
+        if not succeeded(result):
+            return NTFS_PROBE_CODES.get(getattr(result, "returncode", None), NTFS_UNCHECKED)
+    # El paso de reemplazo lleva por entrada el fstab con el que se preparó el cambio.
+    absent = absent_sources(plan["commands"][-1][1].decode("utf-8"))
     for args, data in plan["commands"]:
-        result = run_step(runner, args, data)
+        result = run_verify(runner, args, absent) if args[0] == FINDMNT else run_step(runner, args, data)
         if not succeeded(result):
             if not backed_up:
                 return 5
@@ -610,9 +723,15 @@ def apply(plan, runner):
         replaced = replaced or args == replace_args
         if MKDIR in args and plan.get("created"):
             point_created = True
-    for args in (plan["verify"], plan.get("mount")):
-        if args and not succeeded(run_step(runner, args)):
-            return abort(True, 1, 4)
+    if not succeeded(run_verify(runner, plan["verify"], absent)):
+        return abort(True, 1, 4)
+    reload = plan.get("reload")
+    if (reload and not succeeded(run_step(runner, reload))) or (
+            plan.get("mount") and not succeeded(run_step(runner, plan["mount"]))):
+        code = abort(True, 1, 4)
+        if reload:
+            run_step(runner, reload)  # Para que systemd olvide la línea retirada.
+        return code
     return 0
 
 
@@ -944,6 +1063,18 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
     return 0
 
 
+def confirm_yes(key):
+    """Como confirm, pero Enter no acepta: solo vale un sí escrito."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    discard_typed_input()
+    try:
+        answer = input(t(key) + " ").strip().casefold()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer in {"s", "si", "sí", "y", "yes"}
+
+
 def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, staged=STAGED,
         mount_root=MOUNT_ROOT, runner=None, selinux=None):
     """Confirma en el terminal y aplica el cambio. Devuelve None si se cancela."""
@@ -961,25 +1092,39 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         print(t({2: "startmenu.disks_rejected", 3: "startmenu.disks_already" if action == MOUNT_AT_BOOT
                  else "startmenu.disks_not_enabled", MNT_LINK: "startmenu.disks_mnt_link_unchanged",
                  POINT_BUSY: "startmenu.disks_point_busy", POINT_UNREADABLE: "startmenu.disks_point_unreadable",
-                 MNT_MISSING: "startmenu.disks_mnt_missing"}.get(code, "startmenu.disks_failed"), **(plan or {})))
+                 MNT_MISSING: "startmenu.disks_mnt_missing", NTFS_MOUNTED: "startmenu.disks_ntfs_mounted",
+                 NTFS_NO_DRIVER: "startmenu.disks_ntfs_no_driver"}.get(code, "startmenu.disks_failed"),
+                **(plan or {})))
         return code
     host = "".join(char for char in socket.gethostname() if char.isprintable())
     label = "startmenu.disks_repair" if plan.get("repair") else ACTIONS_LABELS[action]
     print(t("startmenu.terminal_action", action=t(label)))
     print(t("startmenu.terminal_source", host=host, source=t("startmenu.source_fstab")))
+    if plan.get("probe"):
+        print(t("startmenu.terminal_command", command=shlex.join(plan["probe"])))
     for args, _ in plan["commands"]:
         print(t("startmenu.terminal_command", command=shlex.join(args)))
-    if plan.get("mount"):
-        print(t("startmenu.terminal_command", command=shlex.join(plan["mount"])))
+    for args in (plan.get("reload"), plan.get("mount")):
+        if args:
+            print(t("startmenu.terminal_command", command=shlex.join(args)))
     if action == MOUNT_AT_BOOT and not plan["media"]:
         print(t("startmenu.disks_permissions_warning"))
-    if not confirm("startmenu.terminal_confirm"):
+    # Solo un NTFS lleva comprobación previa. Sin montarlo no se sabe si es donde está Windows.
+    if plan.get("probe"):
+        print(t("startmenu.disks_ntfs_windows_warning"))
+        print(t("startmenu.disks_ntfs_hibernate_warning"))
+    accepted = (confirm_yes("startmenu.disks_ntfs_confirm") if plan.get("probe")
+                else confirm("startmenu.terminal_confirm"))
+    if not accepted:
         return None
     result = apply(plan, runner)
     print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed",
              FSTAB_CHANGED: "startmenu.disks_fstab_changed",
              CLEANUP_FAILED: "startmenu.disks_cleanup_failed",
-             FSTAB_CHANGED_CLEANUP_FAILED: "startmenu.disks_fstab_changed_cleanup_failed"}.get(
+             FSTAB_CHANGED_CLEANUP_FAILED: "startmenu.disks_fstab_changed_cleanup_failed",
+             NTFS_HIBERNATED: "startmenu.disks_ntfs_hibernated", NTFS_UNCLEAN: "startmenu.disks_ntfs_unclean",
+             NTFS_MOUNTED: "startmenu.disks_ntfs_mounted",
+             NTFS_UNCHECKED: "startmenu.disks_ntfs_unchecked"}.get(
         result, "startmenu.disks_rolled_back")) if result else
           t("startmenu.disks_repaired" if plan.get("repair") else "startmenu.disks_enabled"
             if action == MOUNT_AT_BOOT else "startmenu.disks_disabled", name=plan["name"]))
