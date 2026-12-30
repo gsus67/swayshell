@@ -521,13 +521,20 @@ def read_state(path=None):
     return data if isinstance(data, dict) else {}
 
 
-def write_state(path=None, *, complete=False, replaced=False, resources=None, new_disk=False):
+def disk_in_use(state):
+    """El disco ya pudo llegar al tamaño anotado: no se puede pedir uno menor."""
+    return bool(state.get("complete") or state.get("disk_used"))
+
+
+def write_state(path=None, *, complete=False, replaced=False, resources=None, new_disk=False,
+                disk_used=None):
     """complete: la instalación terminó y la contraseña ya se mostró.
 
     La imagen de una versión anterior se conserva en «previous» hasta que la
     reparación ejecuta la nueva sin errores (replaced). Los recursos elegidos se
-    conservan aunque no se vuelvan a pasar. «ready» (Windows instalado) se
-    conserva mientras el disco sea el mismo.
+    conservan aunque no se vuelvan a pasar. «ready» (Windows instalado) y
+    «disk_used» (un contenedor ya pudo usar el disco) se conservan mientras el
+    disco sea el mismo.
     """
     # atomic_json crea el temporal con modo 0600 y reemplaza de forma atómica.
     data = {"version": 1, "image": IMAGE}
@@ -535,6 +542,10 @@ def write_state(path=None, *, complete=False, replaced=False, resources=None, ne
         data["complete"] = True
     if not new_disk and (read_state(path) or {}).get("ready") is True:
         data["ready"] = True
+    if disk_used is None:
+        disk_used = not new_disk and (read_state(path) or {}).get("disk_used") is True
+    if disk_used:
+        data["disk_used"] = True
     if not replaced and (previous := _previous_image(path)):
         data["previous"] = previous
     if resources := resources or saved_resources(read_state(path)):
@@ -758,7 +769,8 @@ def _install(ensure, language, runner, setup):
                 print(t(key, **params))
             return 1
         state = read_state() or {}
-        keep_disk = found["volume"] != ABSENT and bool(state.get("complete"))
+        keep_disk = found["volume"] != ABSENT and disk_in_use(state)
+        complete = keep_disk and bool(state.get("complete"))
         limits = resource_limits(saved=saved_resources(state), keep_disk=keep_disk)
         if setup is None:
             if (chosen := ask_resources(limits)) is None:
@@ -781,14 +793,14 @@ def _install(ensure, language, runner, setup):
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
         # «complete» sigue valiendo mientras el disco exista: con él no se puede pedir uno menor.
         # Con ese disco, los valores nuevos no se anotan hasta que funcionan.
-        write_state(complete=keep_disk, resources=None if keep_disk else chosen,
+        write_state(complete=complete, resources=None if keep_disk else chosen,
                     new_disk=found["volume"] == ABSENT)
         if found["secret"] == ABSENT:
             report("password")
             if code := _step(runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True):
                 return code
             # Con «complete» ya no se enseña al final: se enseña al crearla.
-            if keep_disk and setup is None and (code := _show_password(runner)):
+            if complete and setup is None and (code := _show_password(runner)):
                 return code
         if found["volume"] == ABSENT:
             report("disk")
@@ -799,19 +811,26 @@ def _install(ensure, language, runner, setup):
             if code := _step(runner, pull_argv()):
                 return code
         report("create")
+        previous = {**RESOURCES, **saved_resources(read_state())}
+        # El tamaño se anota antes de «run»: si el proceso muere después, el disco pudo crecer.
+        write_state(complete=complete, resources={**previous, "disk": chosen["disk"]}, disk_used=True)
         if code := _step(runner, run_argv(language, chosen)):
             # «run» puede dejarlo creado con los valores nuevos, que no quedan anotados.
-            if keep_disk and owned(runner=runner) is True:
-                runner(rm_argv(), check=False)
+            left = owned(runner=runner) if keep_disk else ABSENT
+            if left is True and not runner(rm_argv(), check=False).returncode:
+                left = ABSENT
+            # Si sigue ahí, «Instalar» lo arrancaría con ese disco: el tamaño no se olvida.
+            if left == ABSENT:
+                write_state(complete=complete, resources=previous, disk_used=keep_disk)
             return code
-        if keep_disk:
-            write_state(complete=True, resources=chosen)
+        write_state(complete=complete, resources=chosen)
     else:
         if read_state() is None:
             write_state()
         report("start")
         if code := _step(runner, start_argv()):
             return code
+        write_state(complete=bool((read_state() or {}).get("complete")), disk_used=True)
     if not (read_state() or {}).get("complete"):
         if setup is None and (code := _show_password(runner)):
             return code
@@ -1093,7 +1112,7 @@ def _repair(ensure, language, runner):
             return code
     if code := _step(runner, run_argv(language, saved_resources(read_state()))):
         return code
-    write_state(complete=complete, replaced=True)
+    write_state(complete=complete, replaced=True, disk_used=True)
     if previous:
         runner(image_rm_argv(previous), check=False)
     if not complete:
@@ -1146,13 +1165,15 @@ def _remove_launcher():
 
 
 def _remove_without_podman():
-    """Sin Podman solo quedan el acceso directo, el certificado y el estado."""
+    """Sin Podman se quitan el acceso directo y el certificado.
+
+    El estado se mantiene: el disco puede seguir ahí y su tamaño no se debe olvidar.
+    """
     if _own_launcher() and not confirm("startmenu.windows_vm_remove_confirm"):
         return None
     _remove_launcher()
     _remove_icon()
     certificate_path().unlink(missing_ok=True)
-    state_path().unlink(missing_ok=True)
     # El disco sigue en el almacén de Podman, que ya no se puede consultar.
     print(t("startmenu.windows_vm_data_kept"))
     return 0

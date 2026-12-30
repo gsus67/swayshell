@@ -37,7 +37,7 @@ def status(runner=subprocess.run):
     state = windows_vm.read_state() or {}
     saved = windows_vm.saved_resources(state)
     installed = found["container"] is True
-    keep_disk = found["volume"] is True and (installed or bool(state.get("complete")))
+    keep_disk = found["volume"] is True and (installed or windows_vm.disk_in_use(state))
     usual = windows_vm.resource_limits()
     limits = windows_vm.resource_limits(saved=saved, keep_disk=keep_disk)
     resources = {}

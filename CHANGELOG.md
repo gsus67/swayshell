@@ -9,10 +9,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Reintentar la instalación de la máquina de Windows ya no olvida el disco existente.** Tras un
-  intento fallido se podía aceptar un tamaño menor que el del disco guardado. Además, un reintento
-  fallido no cambia los valores anotados, y la contraseña que se cree para un disco existente se
-  muestra al instalar desde la terminal.
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
@@ -68,7 +64,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   dejan recursos al anfitrión. Los valores se guardan y la reparación los respeta; con la máquina ya
   creada no se pregunta nada. La pantalla se abre en una ventana GTK4 con WebKitGTK 6.0 (dependencia
   nueva, `webkitgtk6.0`) en lugar del navegador, y entra sola sin teclear usuario ni contraseña. Sin
-  WebKitGTK instalado se sigue abriendo el navegador.
+  WebKitGTK instalado se sigue abriendo el navegador. Un disco existente nunca admite un tamaño menor,
+  tampoco tras un reintento fallido, una interrupción, un fallo al mostrar la contraseña o quitar sin
+  Podman; si al reintentar desde la terminal se crea una contraseña, se muestra.
 - **Bluetooth queda listo al instalar.** En Fedora, junto a BlueZ se ofrece `iwlbluetooth-firmware`, sin el
   que un adaptador Intel se queda sin controlador. Si la propia instalación trae BlueZ, activa e inicia
   `bluetooth.service`; si ya estaba instalado y lo tienes desactivado, no lo toca. Cuando trae firmware

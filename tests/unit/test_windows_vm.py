@@ -506,6 +506,48 @@ class FlowTests(FlowCase):
         self.assertEqual(self.install(resources=("", "", "80"))[0], 125)
         self.assertNotIn("container", podman.objects)
 
+    def test_dying_after_the_run_does_not_forget_the_grown_disk(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"]
+        podman = self.podman
+
+        def run_succeeds_and_dies(argv, **kwargs):
+            result = podman(argv, **kwargs)
+            if "run" in argv:
+                raise KeyboardInterrupt
+            return result
+
+        self.podman = run_succeeds_and_dies
+        with self.assertRaises(KeyboardInterrupt):
+            self.install(resources=("8", "", "80"))
+        saved = windows_vm.saved_resources(windows_vm.read_state())
+        # El disco ya puede medir 80; lo demás no se anota hasta que funciona.
+        self.assertEqual(saved, {"ram": 4, "cpu": 2, "disk": 80})
+
+    def test_a_failed_password_display_still_remembers_the_disk(self):
+        for left_by_run in (False, True):
+            with self.subTest(left_by_run=left_by_run):
+                self.podman = FakePodman()
+                windows_vm.state_path().unlink(missing_ok=True)
+                podman = self.podman
+
+                def run(argv, *, podman=podman, left_by_run=left_by_run, **kwargs):
+                    result = podman(argv, **kwargs)
+                    if left_by_run and "run" in argv:
+                        result.returncode = 125  # creado, pero «run» falla
+                    if "--showsecret" in argv:
+                        result.returncode = 125
+                    return result
+
+                self.podman = run
+                if left_by_run:
+                    self.assertEqual(self.install()[0], 125)
+                self.assertEqual(self.install()[0], 125)
+                self.assertNotIn("complete", windows_vm.read_state())
+                del podman.objects["container"]
+                self.install()
+                self.assertTrue(windows_vm.resource_limits.call_args.kwargs["keep_disk"])
+
     def test_a_new_secret_for_an_existing_disk_is_shown_even_if_a_later_step_fails(self):
         self.assertEqual(self.install()[0], 0)
         del self.podman.objects["container"], self.podman.objects["secret"]
@@ -871,15 +913,16 @@ class RemoveTests(FlowCase):
         with patch.object(windows_vm, "podman_installed", return_value=False):
             self.assertIsNone(self.remove("n")[0])
             self.assertTrue(self.desktop.exists())
-            self.assertIsNotNone(windows_vm.read_state())
+            state = windows_vm.read_state()
+            self.assertIsNotNone(state)
             self.assertEqual(self.remove("s")[0], 0)
             self.assertFalse(self.desktop.exists())
             self.assertFalse(self.certificate.exists())
-            self.assertIsNone(windows_vm.read_state())
+            # El disco puede seguir en Podman: no se olvida lo que mide.
+            self.assertEqual(windows_vm.read_state(), state)
             # Sin acceso directo no queda nada que preguntar.
-            windows_vm.write_state()
             self.assertEqual(self.remove()[0], 0)
-            self.assertIsNone(windows_vm.read_state())
+            self.assertEqual(windows_vm.read_state(), state)
 
     def test_a_launcher_replaced_while_asking_is_left_alone(self):
         foreign = b"[Desktop Entry]\nName=Other\n"

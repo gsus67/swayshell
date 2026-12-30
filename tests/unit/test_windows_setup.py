@@ -57,6 +57,12 @@ class UnattendedTests(SetupCase):
         self.assertNotIn(self.podman.password, output)
         self.assertTrue(windows_vm.read_state()["complete"])
 
+    def test_the_window_keeps_a_used_disk_of_an_unfinished_install(self):
+        self.podman.objects["volume"] = self.podman.labels
+        windows_vm.write_state(resources=CHOSEN, disk_used=True)
+        self.assertEqual(windows_setup.status(self.podman)["state"], "new")
+        self.assertTrue(windows_vm.resource_limits.call_args.kwargs["keep_disk"])
+
     def test_values_out_of_range_change_nothing(self):
         for name in CHOSEN:
             with self.subTest(name=name):
