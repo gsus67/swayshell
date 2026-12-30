@@ -97,6 +97,41 @@ function opensWindow(item) {
     return !!item.application && (item.windows?.length ?? 0) > 1;
 }
 
+// Identity of an entry, to keep its hover notice hidden: its window when every window has its own
+// entry; otherwise the application, which stays while a group changes its active window.
+function noticeKey(item, grouping) {
+    if (item.window && grouping !== "combined") return "window:" + item.window.id;
+    if (item.application) return "app:" + item.application.id;
+    const appId = item.window?.appId;
+    return appId ? "id:" + appId.toLowerCase() : "window:" + item.window?.id;
+}
+
+// Lines of the hover notice: the application and the titles of the first `limit` windows of the
+// entry, plus how many windows are left out.
+// `clean` is applied to each line on its own: names and titles are third-party text.
+function details(item, clean, limit) {
+    const windows = item.windows?.length ? item.windows : item.window ? [item.window] : [];
+    const name = clean(item.application?.name || item.window?.appId || "");
+    const titles = windows.slice(0, limit).map(window => clean(window.title ?? "")).filter(Boolean);
+    const lines = windows.length > 1 ? titles.map(title => "\u2022 " + title) : titles.filter(title => title !== name);
+    return {lines: [name, ...lines].filter(Boolean), hidden: Math.max(0, windows.length - limit)};
+}
+
+// Height of a menu: all its entries, up to `maximum` when the screen is known; the list then scrolls.
+function menuHeight(menu, maximum) {
+    const height = Math.ceil(Math.max(menu.implicitBackgroundHeight + menu.topInset + menu.bottomInset,
+        menu.contentHeight + menu.topPadding + menu.bottomPadding));
+    return maximum > 0 ? Math.min(maximum, height) : height;
+}
+
+// Width that holds the widest entry of a menu, from the style's own width up to `maximum`.
+function menuWidth(menu, maximum) {
+    let width = menu.implicitBackgroundWidth + menu.leftInset + menu.rightInset;
+    for (let i = 0; i < menu.count; ++i)
+        width = Math.max(width, (menu.itemAt(i)?.implicitWidth ?? 0) + menu.leftPadding + menu.rightPadding);
+    return Math.min(maximum, Math.ceil(width));
+}
+
 function moveCommand(id, workspace) {
     if (!Number.isSafeInteger(id) || id <= 0) return "";
     if (Number.isSafeInteger(workspace) && workspace > 0)
