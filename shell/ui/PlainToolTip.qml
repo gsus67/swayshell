@@ -6,12 +6,14 @@ Controls.ToolTip {
     id: tooltip
     property string description: ""
     readonly property int maximumTextWidth: 320
+    // Room a subclass needs for content wider than the description.
+    property int minimumTextWidth: 0
     delay: 500
     leftPadding: Theme.spacing
     rightPadding: Theme.spacing
     topPadding: Math.max(2, Math.round(Theme.spacing / 2))
     bottomPadding: topPadding
-    contentWidth: Math.min(probe.implicitWidth, maximumTextWidth)
+    contentWidth: Math.max(minimumTextWidth, Math.min(probe.implicitWidth, maximumTextWidth))
     background: Rectangle {
         color: Theme.panelBackground
         radius: Theme.controlRadius

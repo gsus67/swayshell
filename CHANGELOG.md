@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La barra de tareas enseña miniaturas de las ventanas.** Al pasar el ratón sobre un icono, en la barra
+  y en el dock, el aviso muestra de cada ventana (hasta cinco) la parte de la pantalla que ocupa. Sway
+  solo permite capturar pantallas enteras, así que no hay miniatura de las ventanas que no están a la
+  vista, de las que puede tapar una flotante ni de las de una pantalla girada: en su lugar aparecen el
+  icono y «No está a la vista». Se captura un fotograma cada vez que se abre el aviso; se queda en
+  memoria y no se escribe en disco.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la

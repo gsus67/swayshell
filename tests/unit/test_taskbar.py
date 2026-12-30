@@ -212,6 +212,26 @@ class TaskbarTests(unittest.TestCase):
         self.assertIn("popupType: Controls.Popup.Window", notice)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_shows_a_thumbnail_or_the_icon_of_each_window(self):
+        data = self.probe(THUMBNAIL_PROBE)
+        missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
+        self.assertEqual(data["group"]["titles"], ["<b>Notes</b>", "Other"])
+        self.assertEqual(data["group"]["missing"], [missing] * 2)
+        self.assertEqual(data["single"], {"titles": [""], "missing": [missing]})
+        # A pinned application with no window has nothing to show.
+        self.assertEqual(data["closed"], {"titles": [], "missing": []})
+        # Hovering asks for the current geometry.
+        self.assertEqual(data["refreshed"], 1)
+        self.assertTrue(data["plain"])
+
+    def test_thumbnails_never_reach_the_disk(self):
+        for name in ("WindowThumbnail.qml", "TaskToolTip.qml"):
+            with self.subTest(name=name):
+                source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
+                for forbidden in ("grabToImage", "saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
+                    self.assertNotIn(forbidden, source)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
         data = self.probe(NOTICE_PROBE)
         expected = dict.fromkeys(("window", "shown", "text", "plain", "bounded", "clear",
@@ -1127,6 +1147,65 @@ ShellRoot {
                 root.result[key].menuClear = root.clear(widget.lastMenuOffset, menu.width, menu.height);
                 menu.close();
             }
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property int refreshed: 0
+    property var result: ({})
+    // The language the test reads its expected text from.
+    Component.onCompleted: I18n.language = "en"
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function refreshTree() { root.refreshed++; }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    function read() {
+        const titles = collect(tip.contentItem, "thumbnailTitle", []);
+        const missing = collect(tip.contentItem, "thumbnailMissing", []).filter(text => text.visible);
+        return {titles: titles.map(text => text.text), missing: missing.map(text => text.text)};
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const notes = {id: 2, title: "<b>Notes</b>"}, other = {id: 3, title: "Other"};
+            if (step === 0) {
+                tip.entry = {window: notes, windows: [notes, other]};
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.result.group = root.read();
+                root.result.refreshed = root.refreshed;
+                root.result.plain = root.collect(tip.contentItem, "thumbnailTitle", [])
+                    .every(text => text.textFormat === Text.PlainText);
+                tip.entry = {window: notes, windows: [notes]};
+            } else if (step === 2) {
+                root.result.single = root.read();
+                tip.entry = {application: {id: "viewer.desktop", name: "Viewer"}, window: null, windows: []};
+            } else {
+                root.result.closed = root.read();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
         }
     }
 }

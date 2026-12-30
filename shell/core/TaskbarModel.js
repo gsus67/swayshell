@@ -24,6 +24,42 @@ function windows(tree) {
     return result;
 }
 
+// Sway lets the shell capture whole outputs, not single windows: a thumbnail is the part of the
+// output a window takes, so only windows on screen with no window over them have one.
+// Returns window id → {output, x, y, width, height}, relative to the output.
+function previews(tree) {
+    const shown = [];
+    const pending = [[tree, null, false]];
+    while (pending.length) {
+        const [node, inheritedOutput, inheritedFloating] = pending.pop();
+        const output = node?.type === "output" ? node : inheritedOutput;
+        const floating = inheritedFloating || node?.type === "floating_con";
+        if (node?.visible === true && node.rect && output?.rect && Number.isSafeInteger(node.id) && node.id > 0)
+            shown.push({id: node.id, output, floating, active: node.focused === true, rect: node.rect});
+        for (const child of (node?.nodes ?? []).concat(node?.floating_nodes ?? []))
+            pending.push([child, output, floating]);
+    }
+    const overlap = (a, b) => ({x: Math.max(a.x, b.x), y: Math.max(a.y, b.y),
+        width: Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
+        height: Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)});
+    const result = {};
+    for (const window of shown) {
+        // A rotated output is captured unrotated.
+        if ((window.output.transform ?? "normal") !== "normal") continue;
+        // The tree gives no stacking order: only the focused floating window is surely on top.
+        const covered = !(window.floating && window.active) && shown.some(other => {
+            if (other === window || !other.floating || other.output !== window.output) return false;
+            const common = overlap(window.rect, other.rect);
+            return common.width > 0 && common.height > 0;
+        });
+        const part = overlap(window.rect, window.output.rect);
+        if (covered || !(part.width > 0 && part.height > 0)) continue;
+        result[window.id] = {output: window.output.name, x: part.x - window.output.rect.x,
+            y: part.y - window.output.rect.y, width: part.width, height: part.height};
+    }
+    return result;
+}
+
 // Task view order: numbered workspaces, then named ones, then the scratchpad.
 function workspaceGroups(values) {
     const groups = new Map();
