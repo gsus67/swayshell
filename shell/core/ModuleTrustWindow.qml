@@ -16,7 +16,8 @@ PanelWindow {
     // {id, name, origin, commit, sha256, network, capabilities, required, optional} from swayshellctl, or
     // {action: "remove" | "disable", id, name} to remove a module.
     property var request: null
-    readonly property string title: I18n.t(request?.action === "remove" ? "modules_manager.remove_title"
+    // Not `title`: the window that stands in for this one in the tests already has a property with that name.
+    readonly property string questionTitle: I18n.t(request?.action === "remove" ? "modules_manager.remove_title"
         : request?.action === "disable" ? "modules_manager.disable_title" : "modules_manager.trust_title")
     property bool armed: false
     // Closed again for every request.
@@ -113,7 +114,7 @@ PanelWindow {
 
                 Line {
                     id: heading
-                    text: window.title
+                    text: window.questionTitle
                     color: Theme.text
                     font.pixelSize: Math.round(Theme.bodyFontSize * 1.3)
                     font.bold: true
@@ -232,7 +233,7 @@ PanelWindow {
                     extraStop: detailsButton
                     cancelLabel: I18n.t("modules_manager.trust_no")
                     confirmLabel: I18n.t("modules_manager.trust_yes")
-                    question: window.title
+                    question: window.questionTitle
                     onCanceled: window.answer(false)
                     onConfirmed: window.answer(true)
                 }

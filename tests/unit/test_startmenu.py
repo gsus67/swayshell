@@ -1654,10 +1654,17 @@ class DesktopEntryTests(unittest.TestCase):
         (session / "ProbeHost.qml").write_text(host, encoding="utf-8")
         # QtTest sends keys, so expose the IME composition state in the copied input.
         panel = menu / "Panel.qml"
-        panel.write_text(panel.read_text(encoding="utf-8").replace(
+        # The removal order is recorded instead of sent: the probe must never reach the real systemd-run.
+        removal_order = 'Quickshell.execDetached(["/usr/bin/systemd-run"'
+        panel_source = panel.read_text(encoding="utf-8")
+        self.assertEqual(panel_source.count(removal_order), 1)
+        panel.write_text(panel_source.replace(
+            removal_order, 'panel.testRemovals.push(["/usr/bin/systemd-run"',
+        ).replace(
             'objectName: "menuSearch"', 'objectName: "menuSearch"\n                property string preeditText: ""',
         ).replace(
             "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance\n"
+            "    property var testRemovals: []\n"
             "    property alias testShortcuts: shortcutPanel\n"
             "    property alias testDiskRunner: diskRunner\n"
             "    property alias testConfiguration: configuration\n"
@@ -3684,6 +3691,37 @@ ShellRoot {
                 host.press(Qt.Key_Return);
                 phase = 17;
             } else if (phase === 17 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 917;
+            } else if (phase === 917 && host.isOpen && panel.maintenanceData.terminal) {
+                // Remove → Modules: one row per module of the inventory, and the order a row sends.
+                const inventory = panel.maintenanceData;
+                panel.testMaintenance.data = Object.assign({}, inventory, {ai: {}, removals: {modules: [
+                    {id: "zeta", name: "Zeta"}, {id: "alpha", name: "Alpha"}]}});
+                panel.setPage("remove");
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "remove-modules",
+                    "Remove must offer Modules when there is a module to remove");
+                panel.activate(panel.menuEntries[0]);
+                root.require(panel.page === "remove-modules"
+                    && panel.menuEntries.map(entry => entry.id).join(",") === "remove-module-zeta,remove-module-alpha"
+                    && panel.menuEntries.map(entry => entry.label).join(",") === "Zeta,Alpha"
+                    && panel.menuEntries.every(entry => panel.interactive(entry))
+                    && root.findButton(panel, "remove-module-zeta", "objectName"),
+                    "wrong module removal rows");
+                const row = panel.menuEntries[1];
+                panel.testMaintenance.data = inventory;
+                panel.activate(row);
+                const sent = panel.testRemovals[0] ?? [];
+                root.require(panel.testRemovals.length === 1 && !panel.testMaintenance.launching
+                    && sent.slice(0, 9).join(" ") === "/usr/bin/systemd-run --user --quiet --collect "
+                        + "--expand-environment=no -p NoNewPrivileges=yes -p UMask=0077"
+                    && sent.slice(9, -7).every(value => value.startsWith("--setenv="))
+                    && sent.slice(9, -7).some(value => value.startsWith("--setenv=XDG_CONFIG_HOME="))
+                    && sent.slice(-7)[0] === "--" && String(sent.slice(-6)[0]).endsWith("/bin/swayshellctl")
+                    && sent.slice(-5).join(" ") === "module remove --window -- alpha",
+                    "wrong module removal order: " + JSON.stringify(panel.testRemovals));
+                phase = 918;
+            } else if (phase === 918 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 18;
             } else if (phase === 18 && host.isOpen && panel.maintenanceData.terminal) {

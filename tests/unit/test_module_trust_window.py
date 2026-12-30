@@ -120,15 +120,17 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 self.assertEqual(code, 1, output)
 
     def test_a_removal_asks_without_technical_details_and_answers_with_the_same_exit_code(self):
-        script = ("console.log('ASKS', heading.text === I18n.t('modules_manager.{}_title'),"
-                  " warning.text === I18n.t('modules_manager.{}_window_warning'), detailsButton.visible);"
+        script = ("console.log('ASKS', heading.text, warning.text, detailsButton.visible);"
                   " buttons.confirmItem.clicked()")
+        texts = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
         for action in ("remove", "disable"):
             with self.subTest(action=action):
                 request = {"action": action, "id": "demo", "name": "Demo"}
-                code, output, _ = self.answer(2500, script.replace("{}", action), request)
+                code, output, _ = self.answer(2500, script, request)
                 self.assertEqual(code, 42, output)
-                self.assertIn("ASKS true true false", output)
+                title = texts[f"modules_manager.{action}_title"]
+                warning = texts[f"modules_manager.{action}_window_warning"]
+                self.assertIn(f"ASKS {title} {warning} false", output)
 
     def test_the_details_are_closed_on_each_new_request(self):
         state = "window.detailsOpen, scroll.visible, detailsButton.label"
