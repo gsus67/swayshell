@@ -71,18 +71,20 @@ PanelWindow {
             anchors.centerIn: parent
             width: Math.min(parent.width - 2 * Theme.spacing, Theme.menuWidth * 1.8)
             height: Math.min(parent.height - 2 * Theme.spacing,
-                details.implicitHeight + buttons.height + 2 * Theme.menuPadding + Theme.spacing)
+                details.implicitHeight + warning.implicitHeight + buttons.height
+                    + 2 * Theme.menuPadding + 2 * Theme.spacing)
             radius: Theme.panelRadius
             color: Theme.panelBackground
             border.width: Theme.borderWidth
             border.color: Theme.warning
 
             Flickable {
+                id: scroll
                 anchors {
                     top: parent.top
                     left: parent.left
                     right: parent.right
-                    bottom: buttons.top
+                    bottom: warning.top
                     margins: Theme.menuPadding
                     bottomMargin: Theme.spacing
                 }
@@ -114,11 +116,21 @@ PanelWindow {
                     Line { text: window.field("modules_manager.field_capabilities", window.request?.capabilities) }
                     Line { text: window.field("modules_manager.field_required", window.request?.required) }
                     Line { text: window.field("modules_manager.field_optional", window.request?.optional) }
-                    Line {
-                        text: I18n.t("modules_manager.trust_window_warning")
-                        color: Theme.warning
-                    }
                 }
+            }
+
+            // Outside the scrolled area: what the module declares never pushes the warning out of sight.
+            Line {
+                id: warning
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    bottom: buttons.top
+                    margins: Theme.menuPadding
+                    bottomMargin: Theme.spacing
+                }
+                text: I18n.t("modules_manager.trust_window_warning")
+                color: Theme.warning
             }
 
             ConfirmationButtons {

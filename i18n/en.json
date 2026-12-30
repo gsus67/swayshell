@@ -2513,6 +2513,7 @@
   "cli.module_trust_sha256_help": "abort unless the content has exactly this SHA-256; it does not replace typing the ID in the terminal or pressing \"Yes\" in the window",
   "cli.module_window_help": "ask in a Yes/No window instead of the terminal; only \"Yes\" authorizes",
   "cli.module_window_needs_enable": "--window is only used together with --enable",
+  "cli.module_trust_more": "and {count} more",
   "cli.type_sha256": "64 hexadecimal characters",
   "cli.type_hexadecimal_id": "4 lowercase hexadecimal digits",
   "cli.type_commit": "40 or 64 hexadecimal characters",

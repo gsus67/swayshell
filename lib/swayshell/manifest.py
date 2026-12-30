@@ -273,6 +273,18 @@ def _process_module_tree(root, target=None, *, skip_metadata=True):
     visit(root, target, 0)
 
 
+def review_copy(directory, holder):
+    """Copy a module folder into holder, a private temporary folder.
+
+    What is shown before an authorization and its SHA-256 are both read from this copy, so they describe
+    the same bytes even if the folder changes meanwhile.
+    """
+    staging = Path(holder) / "module"
+    staging.mkdir(mode=0o700)
+    _process_module_tree(directory.resolve(strict=True), staging)
+    return staging
+
+
 def module_fingerprint(directory):
     """Hash installed code and relative names, excluding installer metadata."""
     if directory.is_symlink() or not directory.is_dir():

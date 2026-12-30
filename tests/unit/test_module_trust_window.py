@@ -108,6 +108,18 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 code, output, _ = self.run_shell("trust.qml", patches=patches, request=request)
                 self.assertEqual(code, 1, output)
 
+    def test_the_warning_stays_on_screen_with_long_package_lists(self):
+        packages = ", ".join(f"package-{number:03d}" for number in range(80))
+        request = {**REQUEST, "required": packages, "optional": packages}
+        size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
+        script = ("const top = warning.mapToItem(null, 0, 0).y; console.log('BOX', window.height, top >= 0,"
+                  " warning.height > 0, top + warning.height <= buttons.mapToItem(null, 0, 0).y,"
+                  " scroll.contentHeight > scroll.height); window.answer(false)")
+        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, size, self.probe(500, script)]}
+        code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(request))
+        self.assertEqual(code, 0, output)
+        self.assertIn("BOX 768 true true true true", output)
+
     def test_the_window_is_an_overlay_that_owns_the_keyboard(self):
         source = (CORE / "ModuleTrustWindow.qml").read_text(encoding="utf-8")
         for expected, _ in FLOATING:

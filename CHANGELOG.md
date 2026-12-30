@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Autorizar un módulo ya no pide una terminal desde la ventana de módulos.** Una ventana aparte muestra
+  el nombre, el ID, el origen, el commit, el SHA-256 y lo que el módulo declara, y pregunta Sí o No: solo
+  «Sí» autoriza, el foco empieza en «No» y «Sí» se activa al cabo de un segundo. El aviso queda siempre a
+  la vista, las listas de paquetes que no caben dicen cuántos faltan y los datos y el SHA-256 salen de la
+  misma copia del módulo. En la terminal se sigue escribiendo el ID.
+
 ## v0.1.124
 
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había

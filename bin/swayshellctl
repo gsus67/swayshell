@@ -16,6 +16,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import NamedTuple
 from uuid import uuid4
@@ -36,7 +37,7 @@ from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_langu
 from swayshell.manifest import (
     GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
     install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_source, read_trust,
-    revoke_trust, scan_modules, setting_value, validate_module_source,
+    review_copy, revoke_trust, scan_modules, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve, unlisted_order
 from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
@@ -59,6 +60,8 @@ TRUST_QUICKSHELL = "/usr/bin/quickshell"
 TRUST_WINDOW_YES = 42
 # Shorter than the 180 s the graphical window gives the whole command: there is time left to install.
 TRUST_WINDOW_SECONDS = 120
+# Characters that are drawn as blank without being white space: Hangul fillers and the empty Braille pattern.
+BLANK_GLYPHS = str.maketrans(dict.fromkeys("\u115f\u1160\u2800\u3164\uffa0", " "))
 
 
 class Arrangement(NamedTuple):
@@ -1104,6 +1107,24 @@ def module_info(module, source):
     print(t("cli.module_trust_notice"))
 
 
+def one_line(value, limit):
+    """Module or repository text for the window, with every run of blanks as one space.
+
+    A long run would wrap what follows onto a line of its own, where it passes for another field.
+    """
+    return " ".join(plain_text(value, limit).translate(BLANK_GLYPHS).split())
+
+
+def shortened_list(text, limit=1024):
+    """A comma-separated list cut between names to fit in limit, saying how many are left out."""
+    if len(text) <= limit:
+        return text
+    # No count is longer than the one of the whole text.
+    room = limit - len(t("cli.module_trust_more", count=len(text))) - 1
+    shown = text[:room].rpartition(", ")[0]
+    return f"{shown} {t('cli.module_trust_more', count=text.count(', ', len(shown)))}"
+
+
 def ask_trust_window(module, *, origin, commit, sha256):
     """Ask Yes or No in a window of its own process. True only for the exit code of the Yes button.
 
@@ -1114,14 +1135,14 @@ def ask_trust_window(module, *, origin, commit, sha256):
     packages = module["packages"]
     request = json.dumps({
         "id": module["id"],
-        "name": plain_text(module["name"], 80),
-        "origin": plain_text(origin, 1024),
+        "name": one_line(module["name"], 80),
+        "origin": one_line(origin, 1024),
         "commit": commit,
         "sha256": sha256,
         "network": module["network"],
         "capabilities": plain_text(", ".join(module["permissions"]), 1024),
-        "required": plain_text(package_list(packages.get("required", [])), 1024),
-        "optional": plain_text(package_list(packages.get("optional", [])), 1024),
+        "required": shortened_list(package_list(packages.get("required", []))),
+        "optional": shortened_list(package_list(packages.get("optional", []))),
     })
     try:
         answer = subprocess.run(
@@ -1146,8 +1167,11 @@ def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_s
     target = module_target(config_dir / "modules", identifier(module_id))
     if not target.is_dir():
         raise ConfigError(t("cli.module_not_installed", id=module_id))
-    _, module = validate_module_source(target, bundled_root=ROOT / "shell/modules")
-    reviewed = module_fingerprint(target)
+    with tempfile.TemporaryDirectory(prefix="swayshell-review-") as holder:
+        # authorize_module refuses the installed folder if it is no longer what this copy holds.
+        copy = review_copy(target, holder)
+        _, module = validate_module_source(copy, bundled_root=ROOT / "shell/modules")
+        reviewed = module_fingerprint(copy)
     if show_info:
         module_info(module, target)
     print(t("cli.module_info_hash", sha256=reviewed["sha256"]))
@@ -1226,12 +1250,17 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         raise ConfigError(t("cli.module_as_root"))
     modules_dir = config_dir / "modules"
     subpath = clean_subpath(path) if path is not None else None
-    with module_source(source) as (checkout, origin):
+    with module_source(source) as (checkout, origin), \
+            tempfile.TemporaryDirectory(prefix="swayshell-review-") as holder:
         # The scan and this install clone separately: the commit the person reviewed has to be the one installed.
         if commit is not None and (origin is None or origin["commit"] != commit):
             raise ConfigError(t("cli.module_commit_mismatch"))
         directory = module_subdirectory(checkout, subpath)
-        source_root, module = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
+        source_root, _ = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
+        # The data and the SHA-256 come from one private copy; with that hash, install_module_tree and
+        # authorize_module refuse the source if it is no longer the same.
+        reviewed_root, module = validate_module_source(review_copy(source_root, holder),
+                                                       bundled_root=ROOT / "shell/modules")
         module_id = module["id"]
         target = module_target(modules_dir, module_id)
         # The graphical window never replaces a module: it does not depend on its own (possibly failed) list.
@@ -1245,7 +1274,7 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         if origin:
             # What a repository gives is shown before the question: the whole commit and the hash of the content.
             print(t("cli.module_info_commit", commit=origin["commit"]))
-            print(t("cli.module_info_hash", sha256=module_fingerprint(source_root)["sha256"]))
+            print(t("cli.module_info_hash", sha256=module_fingerprint(reviewed_root)["sha256"]))
         if not enable:
             print(t("cli.module_default_enabled" if module["defaultEnabled"] else "cli.module_default_disabled"))
         # With --no-overwrite nothing is replaced, not even a module that appears after the check above:
@@ -1259,7 +1288,7 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         if not yes and (overwrite or not ask_window) and not confirm(prompt_key, id=module_id):
             print(t("cli.module_cancelled"))
             return 1
-        reviewed = module_fingerprint(source_root) if enable and (official or ask_window) else None
+        reviewed = module_fingerprint(reviewed_root) if enable and (official or ask_window) else None
         expected = sha256
         if ask_window:
             if sha256 is not None and reviewed["sha256"] != sha256:

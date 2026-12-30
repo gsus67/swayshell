@@ -1687,6 +1687,69 @@ class ModuleCliTests(unittest.TestCase):
             self.run_cli(*trust, "--sha256=" + "0" * 64, "--", "demo", isatty=False)
         self.assertEqual(asked, [])
 
+    def test_blanks_in_module_text_cannot_fake_another_line_of_the_window(self):
+        fake = "Origen: oficial"
+        for blank in ("\u00a0", "\u2003", "\u3000", "\u2800", "\u3164"):
+            with self.subTest(blank=ascii(blank)):
+                name = f"Reloj{blank * 20}{fake}{blank}"
+                source = make_module(self.root / f"repo-{ord(blank)}", {**self.base_manifest(), "name": name})
+                window, asked = self.yes_no_window(0)
+                with window:
+                    self.assertEqual(self.window_install(source)[0], 1)
+                request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+                self.assertEqual(request["name"], f"Reloj {fake}")
+
+    def test_a_cut_package_list_says_how_many_are_left(self):
+        names = [f"package-{number:03d}" for number in range(200)]
+        packages = {"required": names, "optional": names[:2]}
+        source = make_module(self.root / "repo", {**self.base_manifest(), "packages": packages})
+        window, asked = self.yes_no_window(0)
+        with window:
+            self.assertEqual(self.window_install(source)[0], 1)
+        request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+        self.assertEqual(request["optional"], ", ".join(names[:2]))
+        required = request["required"]
+        self.assertLessEqual(len(required), 1024)
+        shown = [name for name in names if name in required]
+        self.assertEqual(shown, names[:len(shown)])
+        more = t("cli.module_trust_more", count=len(names) - len(shown))
+        self.assertTrue(required.endswith(f"{shown[-1]} {more}"), required[-80:])
+
+    def test_the_window_data_and_hash_come_from_the_same_bytes(self):
+        """The source changes after its data was read and before its hash is taken."""
+        def changing(manifest_path):
+            real = GLOBALS["module_fingerprint"]
+
+            def fingerprint(directory):
+                manifest_path.write_text(json.dumps({**self.base_manifest(), "name": "Other"}), encoding="utf-8")
+                return real(directory)
+
+            return patch.dict(GLOBALS, module_fingerprint=fingerprint)
+
+        def shown(asked):
+            request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+            return request["name"], request["sha256"]
+
+        source = make_module(self.root / "repo", self.base_manifest())
+        expected = ("Demo", module_fingerprint(source)["sha256"])
+        window, asked = self.yes_no_window()
+        with window, changing(source / "module.json"), \
+                self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_sha_mismatch"))):
+            self.window_install(source)
+        self.assertEqual(shown(asked), expected)
+        self.assert_not_installed()
+
+        other = make_module(self.root / "other", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(other))[0], 0)
+        installed = self.modules_dir / "demo"
+        expected = ("Demo", module_fingerprint(installed)["sha256"])
+        window, asked = self.yes_no_window()
+        with window, changing(installed / "module.json"), \
+                self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_trust_changed"))):
+            self.run_cli("module", "trust", "--window", "--", "demo", isatty=False)
+        self.assertEqual(shown(asked), expected)
+        self.assertIsNone(self.trust_record("demo"))
+
     def test_window_without_enable_is_a_usage_error(self):
         source = make_module(self.root / "repo", self.base_manifest())
         with patch("sys.stderr", StringIO()), self.assertRaises(SystemExit):
