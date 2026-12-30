@@ -24,30 +24,13 @@ BarModule {
     implicitWidth: vertical ? slotWidth : slots * slotWidth
     implicitHeight: vertical ? slots * Theme.controlHeight : Theme.controlHeight
 
-    // Buttons are slots: the keyboard focus goes along with its application when the list is reordered.
-    property Item focusedButton: null
-    property string focusedKey: ""
-    // Buttons built. Set by hand, to read the focus before a list of another length rebuilds them.
+    // Buttons built. Set by hand, to close the menu before a list of another length rebuilds them.
     property int shown: 0
     Component.onCompleted: shown = entries.length
     onEntriesChanged: {
-        const key = focusedButton?.focus ? focusedKey : "";
-        if (entries.length !== shown) {
-            contextMenu.close();
-            shown = entries.length;
-        }
-        if (key) followFocus(key);
-    }
-
-    function followFocus(key: string): void {
-        const index = entries.findIndex(item => TaskbarModel.noticeKey(item, taskbar?.grouping) === key);
-        const target = buttons.itemAt(index);
-        if (target) {
-            if (target !== focusedButton) target.forceActiveFocus();
-        } else if (focusedButton?.focus) {
-            // Its application is gone: the focus stays in the slot, which now holds another one.
-            focusedKey = TaskbarModel.noticeKey(entries[focusedButton.index] ?? ({}), taskbar?.grouping);
-        }
+        if (entries.length === shown) return;
+        contextMenu.close();
+        shown = entries.length;
     }
 
     // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt when the list changes length.
@@ -155,11 +138,6 @@ BarModule {
                 // The open menu lists what the entry held when it was opened.
                 readonly property string menuKey: TaskbarModel.menuKey(modelData, widget.taskbar?.grouping)
                 onMenuKeyChanged: if (contextMenu.parent === button) contextMenu.close()
-                onFocusChanged: {
-                    if (!focus) return;
-                    widget.focusedButton = button;
-                    widget.focusedKey = noticeKey;
-                }
                 // A list reordered between press and release puts another entry under the pointer.
                 property string pressedKey: ""
                 readonly property bool moved: pressedKey !== "" && pressedKey !== menuKey

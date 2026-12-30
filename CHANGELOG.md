@@ -16,8 +16,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que estaban a la vista no eran de las cinco primeras. Ahora van delante.
 - **Clic mientras cambia la lista.** En el dock y en la barra de tareas, si la entrada bajo el puntero
   cambia entre pulsar y soltar, el clic se ignora.
-- **Teclado en el dock y la barra de tareas.** Al reordenarse la lista, el foco sigue a la misma
-  aplicación. El dock abre su menú con la tecla Menú y con Mayús+F10, como la barra.
 
 ## v0.1.129
 

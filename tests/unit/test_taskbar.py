@@ -255,13 +255,6 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data, {"widget": expected, "dock": expected})
 
     @unittest.skipUnless(QS, "quickshell requerido")
-    def test_keyboard_focus_follows_its_application_and_opens_the_menu(self):
-        data = self.probe(KEYBOARD_PROBE)
-        expected = {"start": ["a"], "reordered": ["a"], "shorter": ["a"], "longer": ["a"], "left": [],
-                    "menu_key": True, "shift_f10": True, "plain_f10": False}
-        self.assertEqual(data, {"widget": expected, "dock": expected})
-
-    @unittest.skipUnless(QS, "quickshell requerido")
     def test_click_is_ignored_when_the_list_reorders_before_the_release(self):
         data = self.probe(REORDER_CLICK_PROBE)
         expected = {"left": [], "middle": [], "still_left": ["activate:1"],
@@ -1627,104 +1620,6 @@ ShellRoot {
                     mouse.mouseRelease(surface, at.x, at.y, Qt.LeftButton);
                     result.resized = root.actions;
                 }
-            }
-            step++;
-        }
-    }
-}
-"""
-
-
-KEYBOARD_PROBE = """
-import QtQuick
-import QtTest
-import Quickshell
-import "modules/tasks" as Taskbar
-ShellRoot {
-    id: root
-    property var result: ({widget: {}, dock: {}})
-    function entry(name, id) {
-        const window = {id: id, title: name};
-        return {application: {id: name + ".desktop", name: name}, window: window, windows: [window],
-            pinned: false};
-    }
-    readonly property var a: entry("a", 1)
-    readonly property var b: entry("b", 2)
-    readonly property var c: entry("c", 3)
-    QtObject {
-        id: mock
-        property string grouping: "combined"
-        property var items: []
-        property var workspaces: []
-        function icon(item) { return ""; }
-    }
-    Window {
-        id: window
-        visible: true; width: 600; height: 600
-        TestCase { id: keys; when: false }
-        Item { id: elsewhere }
-        Taskbar.Widget {
-            id: widget
-            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
-            width: implicitWidth; height: implicitHeight
-        }
-        Taskbar.Dock {
-            id: dock
-            x: 300; y: 500; width: implicitWidth; height: implicitHeight
-            taskbar: mock
-        }
-    }
-    function find(parent, name) {
-        if (parent.objectName === name) return parent;
-        for (const child of parent.children ?? []) {
-            const found = find(child, name);
-            if (found) return found;
-        }
-        return null;
-    }
-    // Applications of the buttons holding the keyboard focus.
-    function focused(surface, prefix) {
-        return mock.items.filter((item, index) => find(surface, prefix + index)?.focus)
-            .map(item => item.application.name);
-    }
-    Timer {
-        interval: 100; running: true; repeat: true
-        property int step: 0
-        onTriggered: {
-            if (step === 10) {
-                console.log("TASKBAR " + JSON.stringify(root.result));
-                Qt.quit();
-                return;
-            }
-            const docked = step >= 5;
-            const surface = docked ? dock : widget;
-            const prefix = docked ? "dockItem-" : "taskbarItem-";
-            const result = root.result[docked ? "dock" : "widget"];
-            const phase = step % 5;
-            if (phase === 0) {
-                window.requestActivate();
-                mock.items = [root.a, root.b, root.c];
-            } else if (phase === 1) {
-                root.find(surface, prefix + 0).forceActiveFocus();
-                result.start = root.focused(surface, prefix);
-                mock.items = [root.b, root.c, root.a];
-                result.reordered = root.focused(surface, prefix);
-                mock.items = [root.c, root.a];
-                result.shorter = root.focused(surface, prefix);
-                mock.items = [root.b, root.c, root.a];
-                result.longer = root.focused(surface, prefix);
-                // Focus taken out of the list is not brought back.
-                elsewhere.forceActiveFocus();
-                mock.items = [root.a, root.b, root.c];
-                result.left = root.focused(surface, prefix);
-            } else {
-                const button = root.find(surface, prefix + 0);
-                button.forceActiveFocus();
-                if (phase === 2) keys.keyClick(Qt.Key_Menu);
-                else if (phase === 3) keys.keyClick(Qt.Key_F10, Qt.ShiftModifier);
-                else keys.keyClick(Qt.Key_F10);
-                result[["menu_key", "shift_f10", "plain_f10"][phase - 2]] = surface.contextMenu.visible;
-                surface.contextMenu.close();
             }
             step++;
         }
