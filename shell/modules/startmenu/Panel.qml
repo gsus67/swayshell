@@ -250,7 +250,7 @@ FocusScope {
         "appearance-fonts": "appearance", "appearance-layout": "appearance",
         "taskbar-grouping": "appearance-bar", style: "appearance-bar", bgmode: "appearance-bar",
         "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
-        themes: "appearance-theme", accents: "appearance-theme",
+        themes: "appearance-theme", accents: "appearance-theme", "folder-colors": "appearance-theme",
         "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar", "dock-position": "appearance-bar"
     })
     // The arrangement that belongs to the theme in use: "eleven", "crystal" or none.
@@ -278,6 +278,7 @@ FocusScope {
     readonly property var choices: ({
         themes: {key: "theme", icon: "appearance", options: themeOptions},
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
+        "folder-colors": {key: "folderColor", icon: "palette", options: Theme.accentOptions},
         style: {key: "style", icon: "bar-style", options: ["auto", "plano", "gotas"]},
         bgmode: {key: "background.mode", icon: "background-mode", options: backgroundModes},
         "panel-bgmode": {key: "panels.background.mode", icon: "background-mode", options: backgroundModes},
@@ -291,12 +292,13 @@ FocusScope {
     readonly property var optionPages: Object.keys(choices).reduce((all, id) => {
         all[id] = choices[id].options.map(value => ({
             id: value, label: optionLabel(value), icon: choices[id].icon, aliases: [I18n.fallback[optionKey(value)] ?? ""],
-            description: id === "panel-bgmode" ? I18n.t("startmenu.panel_background_" + value) : ""
+            description: id === "panel-bgmode" ? I18n.t("startmenu.panel_background_" + value)
+                : id === "folder-colors" && value === "auto" ? I18n.t("startmenu.folder_color_auto") : ""
         }));
         return all;
     }, {})
     readonly property string typed: search.text.trim()
-    readonly property var customEntries: page === "accents" && /^#[0-9a-fA-F]{6}$/.test(typed)
+    readonly property var customEntries: (page === "accents" || page === "folder-colors") && /^#[0-9a-fA-F]{6}$/.test(typed)
         ? [{id: "custom", page, label: I18n.t("startmenu.use_value", {value: typed}),
             icon: choices[page].icon, aliases: []}]
         : []
@@ -526,7 +528,8 @@ FocusScope {
         ],
         "appearance-theme": [
             item("themes", "startmenu.theme_palette", "appearance", "Theme Palette Preset Tema Paleta", true),
-            item("accents", "startmenu.accent", "palette", "Accent", true)
+            item("accents", "startmenu.accent", "palette", "Accent", true),
+            item("folder-colors", "startmenu.folder_color", "palette", "Folder color Thunar Carpetas", true)
         ],
         "appearance-fonts": [
             item("shell-font", "startmenu.shell_font", "font", "Interface font", true)
@@ -1057,6 +1060,12 @@ FocusScope {
     function currentChoice(level: string): string {
         if (level === "accents")
             return Theme.accentChoice;
+        if (level === "folder-colors") {
+            // A named color is stored as the hex of the mode it was picked in: match either tone.
+            const color = Theme.folderColorChoice;
+            return Object.keys(Theme.namedAccents).find(name => Theme.namedAccents[name]
+                .some(tone => tone.toLowerCase() === color.toLowerCase())) ?? color;
+        }
         if (level === "themes")
             return configuration.data?.themeName || Theme.selectedThemeName;
         const bar = configuration.data?.bar;
@@ -1081,7 +1090,10 @@ FocusScope {
     function saveChoice(level: string, entry: var): void {
         const custom = entry.id === "custom";
         const emptyValue = entry.id === "auto" && level === "shell-font";
-        appearance.save(choices[level].key, custom ? typed : emptyValue ? "" : entry.id);
+        // The folder color is fixed: a named choice saves its current hex, not the name.
+        const tones = level === "folder-colors" ? Theme.namedAccents[entry.id] : undefined;
+        appearance.save(choices[level].key,
+            custom ? typed : emptyValue ? "" : tones ? tones[Theme.light ? 1 : 0] : entry.id);
         if (custom)
             search.clear();
     }

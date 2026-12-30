@@ -10,7 +10,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 ## v0.1.125
-
+- **Las carpetas de Thunar (GTK) siguen el color de acento o un color fijo.** En Apariencia > Tema hay
+  «Color de carpetas»: automático (el acento, por defecto), uno de los colores del tema o un `#RRGGBB`
+  escrito en el buscador (`bar.folderColor`; también `swayshellctl appearance folderColor`). Antes se usaba
+  la variante de Papirus más parecida al acento; ahora se repintan las carpetas azules de Papirus con el
+  color exacto en un tema propio de `~/.local/share/icons` que hereda del original, sin descargas y sin
+  escribir a través de enlaces. El tema se vuelve a generar si ya no es idéntico al que saldría ahora.
+  No se borra ningún tema: antes de regenerar uno, o de retirar los generados antes al aplicar uno
+  nuevo, se mueve entero a `~/.local/share/swayshell/icon-themes-backup/` (si no se puede mover, no se
+  toca). Si no se puede generar, se usa Papirus sin colorear de forma provisional, anotado en
+  `settings.ini` para no confundirlo con un tema elegido por ti. Límites: solo con Papirus (si elegiste
+  otro tema de iconos se respeta y entonces no se retira ningún tema generado).
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la

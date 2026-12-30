@@ -2126,6 +2126,7 @@ ShellRoot {
                 configuration.data = Object.assign({}, configuration.data, {dock: dock});
             } else if (key === "panelMode") Theme.panelMode = value;
             else if (key === "accent") Theme.accentChoice = value;
+            else if (key === "folderColor") Theme.folderColorChoice = value;
             else if (key === "panels.background.mode") Theme.panelBackgroundMode = value;
             else if (key === "panels.background.transparency")
                 Theme.panelTransparency = value === "auto" ? value : Number(value);
@@ -3029,8 +3030,8 @@ ShellRoot {
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-theme"));
                 root.require(panel.page === "appearance-theme"
-                    && panel.menuEntries.map(entry => entry.id).join(",") === "themes,accents",
-                    "Theme submenu must only list palette and accent");
+                    && panel.menuEntries.map(entry => entry.id).join(",") === "themes,accents,folder-colors",
+                    "Theme submenu must only list palette, accent and folder color");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "accents"));
                 root.require(panel.page === "accents" && panel.menuEntries.length === 6, "accent list missing");
                 root.require(!panel.statusMessage, "Accent must open without a footer");
@@ -3049,6 +3050,27 @@ ShellRoot {
                 root.require(panel.visibleEntries[0]?.id === "custom", "Accent did not offer the typed hex value");
                 host.press(Qt.Key_Return);
                 root.require(Theme.accentChoice === "#AaBbCc" && !accentInput.text, "Custom accent was not saved");
+                panel.back();
+                // A named color is saved as the hex of the current mode: the page opens on its row and marks it.
+                const tone = Theme.namedAccents.blue[Theme.light ? 1 : 0];
+                Theme.folderColorChoice = tone.toUpperCase();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "folder-colors"));
+                root.require(panel.page === "folder-colors" && panel.menuEntries.length === 6,
+                    "folder color list missing");
+                const named = root.findButton(panel, panel.menuEntries[1].label);
+                root.require(named?.selected && named.detail === "✓", "Saved folder hex must mark its name");
+                Theme.folderColorChoice = "auto";
+                root.require(named.detail === "", "Auto folder color kept a named mark");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "blue"));
+                root.require(appearance.writes.pop() === "folderColor:" + tone && named.detail === "✓",
+                    "A named folder color must save the hex of the current mode");
+                accentInput.text = "#aabbcg";
+                root.require(!panel.customEntries.length, "Folder color accepted an invalid hex value");
+                accentInput.text = "#AaBbCc";
+                root.require(panel.visibleEntries[0]?.id === "custom", "Folder color did not offer the typed value");
+                host.press(Qt.Key_Return);
+                root.require(appearance.writes.pop() === "folderColor:#AaBbCc" && !accentInput.text,
+                    "Typed folder color was not saved as written");
                 panel.back();
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));

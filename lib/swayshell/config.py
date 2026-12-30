@@ -41,7 +41,7 @@ THEME_ROW_STYLES = ("flat", "card")
 ACCENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 BUNDLED_THEMES_DIR = Path(__file__).resolve().parents[2] / "themes"
 PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "critical")
-APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
+APPEARANCE_KEYS = ("panelMode", "accent", "folderColor", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
                    "panels.background.transparency", "panels.startMenuPosition", "panels.animation", "groups", "iconFont", "font",
                    "textScale", "position", "taskbarGrouping", "dock.enabled", "dock.position", "dock.autohide")
@@ -582,6 +582,9 @@ def invalid_appearance(key, value, named_accents=None):
     elif key == "accent":
         if not valid_accent(value, named_accents):
             return t("cli.expected_accent")
+    elif key == "folderColor":
+        if not isinstance(value, str) or (value != "auto" and not RGB_PATTERN.fullmatch(value)):
+            return t("cli.expected_folder_color")
     elif key == "theme":
         if not valid_theme_name(value):
             return t("cli.expected_theme_name")
@@ -750,7 +753,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
         theme = identifier(theme)
     bar = {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
            "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "auto", "iconFont": "",
-           "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined",
+           "dragReorder": True, "panelMode": "dark", "accent": "auto", "folderColor": "auto",
+           "taskbarGrouping": "combined",
            "overflow": []}
     default_bar = defaults.get("bar", {})
     if "look" not in default_bar and ({"color", "opacity"} & default_bar.keys()
@@ -872,6 +876,9 @@ def validate_config(data, defaults=None, *, named_accents=None):
         if not valid_accent(bar["accent"], named_accents):
             LOG.warning(t("config.accent_fallback"))
             bar["accent"] = "auto"
+        if invalid_appearance("folderColor", bar["folderColor"]) is not None:
+            LOG.warning(t("config.folder_color_fallback"))
+            bar["folderColor"] = "auto"
 
     inherited_layout = {} if "layout" in data or section_layout else defaults.get("layout", {})
     layout = validate_layout(data.get("layout", section_layout), inherited_layout)
