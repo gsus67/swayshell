@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ajustes rápidos: mosaicos del mismo ancho.** El mosaico que queda solo en su fila, como **Pantallas**,
+  ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin
   cambiar el tamaño de la ficha, y el botón Atrás del ratón vuelve a Ajustes rápidos desde los paneles sin
   botón propio en la barra, como Pantallas, Red o Batería, también sobre sus controles.
