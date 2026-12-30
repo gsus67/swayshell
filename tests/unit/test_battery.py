@@ -368,7 +368,14 @@ ShellRoot {
                 expectedTooltip: I18n.t("battery.open_profiles"),
                 normal: Qt.colorEqual(shownWidget.contentColor, Theme.barForeground)
             };
-            console.log("RESULT " + JSON.stringify({initial, low, plugged, unread, absent}));
+            root.batteryState = {known: true, available: false, unreadable: true, percent: 0, entries: []};
+            const unreadable = {
+                wanted: shownHost.wanted, text: shownWidget.text, icon: shownWidget.icon,
+                expectedIcon: Icons.glyph("battery-unknown"), tooltip: shownWidget.tooltip,
+                expectedTooltip: I18n.t("battery.open"),
+                normal: Qt.colorEqual(shownWidget.contentColor, Theme.barForeground)
+            };
+            console.log("RESULT " + JSON.stringify({initial, low, plugged, unread, absent, unreadable}));
             Qt.quit();
         }
     }
@@ -399,6 +406,14 @@ ShellRoot {
         self.assertEqual(absent["tooltip"], absent["expectedTooltip"])
         self.assertNotEqual(absent["tooltip"], "battery.open_profiles")
         self.assertTrue(absent["normal"])
+        # A battery that cannot be read keeps the battery button, with no level and no profile icon.
+        unreadable = data["unreadable"]
+        self.assertTrue(unreadable["wanted"])
+        self.assertEqual(unreadable["text"], "")
+        self.assertTrue(unreadable["icon"])
+        self.assertEqual(unreadable["icon"], unreadable["expectedIcon"])
+        self.assertEqual(unreadable["tooltip"], unreadable["expectedTooltip"])
+        self.assertTrue(unreadable["normal"])
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_qml_panel_compact_profiles_and_show_percent_switch(self):
@@ -521,6 +536,8 @@ ShellRoot {
             const switchWithBattery = toggle.visible;
             root.batteryState = {available: false, percent: 0, entries: []};
             const noBattery = {switchWithBattery, switchVisible: toggle.visible, sectionVisible: section.visible};
+            root.batteryState = {available: false, unreadable: true, percent: 0, entries: []};
+            noBattery.switchUnreadable = toggle.visible;
             console.log("RESULT " + JSON.stringify({
                 full, afterToggle, afterFailure, noPerf, availableHeight, availableNotice, pending, absent, noBattery,
                 profileCalls: root.profileCalls, writerCalls: root.writerCalls
@@ -548,7 +565,8 @@ ShellRoot {
                          {"noticeVisible": False, "height": data["availableHeight"], "enabled": []})
         self.assertGreater(data["absent"]["height"], data["availableHeight"])
         self.assertEqual(data["noBattery"],
-                         {"switchWithBattery": True, "switchVisible": False, "sectionVisible": True})
+                         {"switchWithBattery": True, "switchVisible": False, "sectionVisible": True,
+                          "switchUnreadable": True})
         self.assertTrue(data["absent"]["sectionVisible"])
         self.assertTrue(data["absent"]["noticeVisible"])
         for mode in data["absent"]["modes"]:

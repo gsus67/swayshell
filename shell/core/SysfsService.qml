@@ -16,8 +16,11 @@ Item {
     property var entries: []
     // False until the directory and every device in it have been read once: empty entries then mean nothing yet.
     property bool known: false
+    // A system battery is there but cannot be read: empty entries then do not mean there is none.
+    property bool unreadable: false
     function updateEntries(): void {
         const result = [];
+        let broken = false;
         let read = folders.status === FolderListModel.Ready && sources.count === folders.count;
         for (let i = 0; i < sources.count; i++) {
             const entry = sources.itemAt(i);
@@ -25,8 +28,11 @@ Item {
                 result.push(Object.assign({name: entry.fileName}, entry.reader.row));
             if (!entry || (entry.reader && !entry.reader.read))
                 read = false;
+            if (entry && entry.reader && entry.reader.unreadable)
+                broken = true;
         }
         if (JSON.stringify(entries) !== JSON.stringify(result)) entries = result;
+        unreadable = broken;
         if (read) known = true;
     }
     readonly property bool available: entries.length > 0
@@ -125,6 +131,9 @@ Item {
                     // Every file has been loaded, or has failed to.
                     readonly property bool read: files.count > 0 && Object.keys(values).length === files.count
                     onReadChanged: sources.updateLater.start()
+                    readonly property bool unreadable: service.batteryMode && read && row === null
+                        && Model.systemBattery(values, entry.fileName)
+                    onUnreadableChanged: sources.updateLater.start()
                     onValuesChanged: {
                         const percent = service.batteryMode ? null : Model.brightness(values);
                         const next = service.batteryMode ? Model.battery(values, entry.fileName)

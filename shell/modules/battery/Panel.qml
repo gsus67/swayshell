@@ -231,7 +231,7 @@ Item {
         ListRow {
             id: showPercentRow
             objectName: "showPercentSwitch"
-            visible: panel.monitor?.available === true
+            visible: panel.monitor?.available === true || panel.monitor?.unreadable === true
             width: parent.width
             label: I18n.t("battery.show_percent")
             switchVisible: true
