@@ -239,6 +239,20 @@ class ChangelogTest(unittest.TestCase):
         self.assertEqual(glued, [])
 
 
+class IconReorderDocTest(unittest.TestCase):
+    def test_pins_are_only_promised_first_until_the_icons_are_dragged(self):
+        modules = flat("docs/MODULOS.md")
+        for heading, following in (("### Barra de tareas integrada", "###"), ("## Dock", "## ")):
+            section = modules.partition(f" {heading} ")[2].partition(f" {following}")[0]
+            self.assertIn("mientras no reordenes los iconos", section, heading)
+
+    def test_the_mouse_reorder_section_covers_the_task_icons(self):
+        section = (flat("docs/MODULOS.md").partition("### Reordenar con el ratón")[2]
+                   .partition("## Espacios de trabajo")[0])
+        for claim in ("barra de tareas", "dock", "`Escape` no cancela", "ya no se arrastra desde los iconos"):
+            self.assertIn(claim, section)
+
+
 class StartupDocTest(unittest.TestCase):
     def test_modules_doc_states_that_startup_may_add_the_new_shortcuts(self):
         self.assertIn('"--new-shortcuts"', read("bin/swayshellctl"))

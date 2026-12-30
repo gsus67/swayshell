@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La documentación de módulos explica cómo ordenar los iconos.** «Reordenar con el ratón» describe el
+  arrastre en la barra de tareas y en el dock, incluido que `Escape` no lo cancela y que el módulo `tasks`
+  ya no se arrastra desde los iconos, y aclara que los anclados van primero mientras no se reordenen.
 - **Los iconos de la barra de tareas y del dock se pueden ordenar arrastrándolos.** Valen los anclados y
   los que no lo están, en barras horizontales y verticales. El icono solo se mueve dentro de la parte
   visible de su lista: soltarlo fuera lo deja en el extremo más cercano, y arrastrarlo no mueve el módulo

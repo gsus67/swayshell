@@ -141,7 +141,8 @@ Admite tres ajustes en `config.json`:
 desactivado por defecto. Se coloca en la sección izquierda y admite el mismo
 editor de grupos que los demás módulos. No cambia la barra al estar desactivado.
 Muestra un botón por ventana de Sway, incluidas las flotantes y XWayland, y las
-aplicaciones ancladas de Inicio primero. Clic enfoca la ventana o lanza el
+aplicaciones ancladas de Inicio primero, mientras no reordenes los iconos
+[arrastrándolos](#reordenar-con-el-ratón). Clic enfoca la ventana o lanza el
 anclado; clic central cierra esa ventana; clic derecho ancla o desancla si existe
 una entrada en el catálogo. Con las ventanas agrupadas (`taskbarGrouping`
 `combined`, el valor por defecto), un botón con varias ventanas de la misma
@@ -312,7 +313,29 @@ por sección en `bar` prevalecen sobre `bar.groups`. El editor guarda en
 ### Reordenar con el ratón
 
 Con `bar.dragReorder` activo (booleano, `true` por defecto) los módulos se
-reordenan arrastrándolos directamente en la barra.
+reordenan arrastrándolos directamente en la barra, y los iconos de la
+[barra de tareas](#barra-de-tareas-integrada) y del [dock](#dock), dentro de
+su lista.
+
+#### Iconos de la barra de tareas y del dock
+
+- Mantén pulsado el botón izquierdo sobre un icono y muévelo más de 6 px. El
+  icono sigue al cursor, los demás le hacen sitio y al soltarlo se queda en esa
+  posición. Valen los anclados y los que no lo están, en listas horizontales y
+  verticales.
+- El icono solo se mueve dentro de la parte visible de su lista: si lo sueltas
+  fuera, queda en el extremo más cercano. La lista que no cabe se desplaza con
+  la rueda, no arrastrándola.
+- El orden de los anclados se guarda con los anclados, así que también cambia
+  en Inicio. El de los demás iconos dura mientras sigan abiertos y
+  `swayshell.service` siga en marcha.
+- `Escape` no cancela este arrastre: para dejar el orden como estaba, suelta el
+  icono en su sitio.
+- El módulo `tasks` ya no se arrastra desde los iconos. Para moverlo usa el
+  editor de grupos, `swayshellctl move` o, en estilo **Gotas**, la zona libre
+  del borde de su gota.
+
+#### Módulos
 
 - Mantén pulsado el botón izquierdo sobre un módulo y muévelo. Por debajo de
   6 px un clic abre el panel. Al alcanzar el umbral empieza el
@@ -334,9 +357,10 @@ reordenan arrastrándolos directamente en la barra.
   deben cumplir `^[a-z][a-z0-9-]{0,63}$` y existir en `resolved.json`; soltar el
   módulo donde ya está no ejecuta nada. El CLI valida de nuevo, escribe
   `config.json` y publica `resolved.json`, que la barra recarga en caliente.
-- `Escape` cancela el arrastre (la barra solicita el teclado solo mientras
-  dura). Una recarga del estado o la desaparición del módulo también
-  cancela el arrastre. Con `"dragReorder": false` se desactiva el arrastre.
+- `Escape` cancela el arrastre de un módulo (la barra solicita el teclado solo
+  mientras dura). Una recarga del estado o la desaparición del módulo también
+  cancela el arrastre. Con `"dragReorder": false` se desactivan los dos
+  arrastres, el de módulos y el de iconos.
 - Si falla el guardado aparece un aviso en la barra. El diario de
   `swayshell.service` incluye el mensaje de la CLI.
 
@@ -396,7 +420,9 @@ Se guarda en `config.json` como
 en `swayshellctl list --settings`. Un archivo sin `dock` sigue siendo válido.
 
 Con `dock.enabled` en `true` aparece una superficie en cada pantalla, centrada en
-el borde elegido, con las aplicaciones ancladas primero y después las abiertas.
+el borde elegido, con las aplicaciones ancladas primero y después las abiertas,
+mientras no reordenes los iconos
+[arrastrándolos](#reordenar-con-el-ratón).
 Reserva su espacio, así que no tapa las ventanas en mosaico; la pantalla completa
 lo cubre. Las acciones son las de la [barra de tareas](#barra-de-tareas-integrada):
 clic enfoca o lanza, clic central cierra y clic derecho abre el menú, que se
