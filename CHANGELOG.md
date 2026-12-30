@@ -31,6 +31,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `{"version": 1}`, no se distingue del de una versión anterior a ellas y se toma por los valores
   originales (disco de 64 GB), aunque v0.1.127 y v0.1.128 también podían dejarlo tras elegir
   otros.
+- **Los colores de acento se distinguen entre sí en todos los temas.** Había parejas que parecían el
+  mismo color (naranja, rojo y amarillo; azul y magenta o morado; cian y verde; marrón y otros), y las
+  carpetas se pintan con ellos. Se han ajustado los colores con nombre de CrystalShell, Eleven, Cielo y
+  Retro Terminal, en oscuro y en claro, para que cualquier pareja quede al menos a 45 de distancia CIELAB
+  (dE76), con los mismos mínimos de contraste. El marrón de CrystalShell oscuro pasa a ser un tostado
+  claro y, en CrystalShell claro, la barra admite como mucho un 8 % de transparencia (antes, 18 %) para
+  seguir siendo legible. Por eso, en CrystalShell claro la barra con cristal automático se ve más opaca:
+  pasa del 16 al 8 % de transparencia, el máximo legible. Un color fijo de carpetas elegido antes
+  conserva su tono anterior y no aparecerá marcada ninguna opción con nombre: vuelve a elegirlo
+  para usar el nuevo. El rojo de CrystalShell oscuro pasa a ser un rojo rosado.
+- **La documentación de temas muestra los acentos actuales.** El ejemplo de `docs/TEMAS.md` usa el rosa
+  y el morado nuevos de Cielo.
+
+## v0.1.129
+
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.
