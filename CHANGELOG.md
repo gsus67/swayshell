@@ -15,7 +15,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pasa a llamarse **Pantallas**; lo demás de su panel no cambia.
 - **Botón combinado de la barra: un solo clic.** Cada icono (red, Bluetooth, volumen, pantalla y
   batería) abre directamente lo suyo; si su módulo está apagado, el panel de ajustes rápidos se abre
-  en esa parte.
+  desplazado hasta esa parte o, si está oculta (como la lista de Bluetooth con el adaptador apagado),
+  hasta su interruptor.
 
 ## v0.1.136
 

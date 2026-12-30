@@ -1040,6 +1040,28 @@ ShellRoot {
         keys.wait(50);
     }
 
+    // With the list of the asked part hidden, the panel scrolls to the switch of that function.
+    function checkHiddenSection() {
+        const controls = bar.item.quickSettings;
+        controls.section = "bluetooth";
+        const extra = Qt.createComponent(PANEL_URL).createObject(window.contentItem,
+            {settings: {}, screen: null, services: panel.item.services, width: 390, height: 200});
+        require(extra !== null, "sin panel para la parte oculta");
+        keys.wait(100);
+        const control = find(extra, "bluetooth");
+        let view = control.parent;
+        while (view.contentY === undefined)
+            view = view.parent;
+        const wanted = Math.min(control.mapToItem(view.contentItem, 0, 0).y, view.contentHeight - view.height);
+        require(!find(extra, "bluetoothList").visible && control.visible && wanted > 0
+            && Math.abs(view.contentY - wanted) < 1,
+            "el interruptor de Bluetooth no queda a la vista: " + view.contentY + " de " + wanted);
+        extra.destroy();
+        for (let tries = 0; tries < 100 && controls.probingGamma; tries++)
+            keys.wait(50);
+        keys.wait(50);
+    }
+
     function record(call) { calls = calls.concat([call]); }
     function find(item, name) {
         if (item.objectName === name)
@@ -2567,6 +2589,7 @@ ShellRoot {
             bluetooth.powered = false;
             require(!manage.visible && find(panel.item, "bluetoothSearch") === null,
                 "gestión de Bluetooth abierta con el adaptador apagado");
+            checkHiddenSection();
             bluetooth.powered = true;
             require(manage.visible && find(panel.item, "bluetoothSearch") === null
                 && manage.label === I18n.t("bluetooth.manage"), "encender el adaptador reabre la gestión");

@@ -114,9 +114,11 @@ Item {
         onTriggered: panel.showSection()
     }
     function showSection(): void {
-        const item = ({network: wifiList, bluetooth: bluetoothList, audio: volumeCard,
-                       battery: batteryLink})[panel.section];
-        if (!item?.visible)
+        // With its list hidden (radio off), a part shows at its switch, or its tile.
+        const item = ({network: [wifiList, panel.tileLayout ? wifiTile : wifiSwitch],
+                       bluetooth: [bluetoothList, panel.tileLayout ? bluetoothTile : bluetoothSwitch],
+                       audio: [volumeCard], battery: [batteryLink]})[panel.section]?.find(part => part.visible);
+        if (!item)
             return;
         contents.forceLayout();
         scroll.contentY = Math.max(0, Math.min(item.mapToItem(scroll.contentItem, 0, 0).y,
@@ -238,6 +240,7 @@ Item {
                     && !!(panel.controls.wifiReady || panel.bluetooth?.available || panel.controls.nightlightReady)
 
                 Toggle {
+                    id: wifiSwitch
                     objectName: "wifi"
                     visible: panel.controls.wifiReady
                     switchInteractive: visible && !panel.network.busy
@@ -247,6 +250,7 @@ Item {
                     onSwitchRequested: panel.network.setWifi(!panel.network.wifiEnabled)
                 }
                 Toggle {
+                    id: bluetoothSwitch
                     objectName: "bluetooth"
                     visible: !!panel.bluetooth?.available
                     switchInteractive: visible && !panel.bluetooth.busy && !panel.bluetooth.stale
@@ -316,6 +320,7 @@ Item {
                 }
 
                 ElevenQuickTile {
+                    id: wifiTile
                     objectName: "eleven-wifi"
                     width: tiles.widthFor(0)
                     visible: tiles.offered[0]
@@ -329,6 +334,7 @@ Item {
                     onRequested: panel.network.setWifi(!panel.network.wifiEnabled)
                 }
                 ElevenQuickTile {
+                    id: bluetoothTile
                     objectName: "eleven-bluetooth"
                     width: tiles.widthFor(1)
                     visible: tiles.offered[1]
