@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
+  pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
+  misma dirección. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se

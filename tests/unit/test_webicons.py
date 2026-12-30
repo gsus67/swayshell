@@ -990,6 +990,44 @@ class WebIconsTests(unittest.TestCase):
         self.assertEqual([call[-1] for call in self.curl_calls()],
                          ["https://mine.example/", "https://mine.example/favicon.ico"])
 
+    def test_a_large_page_keeps_its_declared_icon(self):
+        page, png = "https://large.example/", make_png()
+        self.write_responses({page: b'<link rel="icon" href="/a.png">' + b" " * (600 * 1024), page + "a.png": png})
+        favicon = self.webicons["favicon"]
+        self.assertEqual(favicon(str(self.fake_curl), page, self.maintenance["valid_web_url"]), (".png", png))
+
+    def test_creating_again_a_web_app_left_without_icon_retries_it(self):
+        mutation = self.maintenance["web_app_mutation"]
+        command = self.maintenance["web_app_command"]
+        page, png = "https://mine.example/", make_png()
+        app_id = self.maintenance["web_app_id"](page)
+        self.write_responses({})
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(mutation.__globals__, {
+            "web_app_directory": lambda: Path(temporary) / "applications",
+            "available": lambda path: path in {"/usr/bin/chromium", str(self.fake_curl)},
+            "CURL": str(self.fake_curl),
+            "valid_favicon_url": lambda _url: True,
+            "public_addresses": lambda _host, _port: ("93.184.216.34",),
+        }), patch.dict(os.environ, {"XDG_DATA_HOME": temporary, "XDG_DATA_DIRS": temporary + "/none"}):
+            directory = Path(temporary) / "applications"
+            create = ["create", "--", "Mine", page, "/usr/bin/chromium"]
+            self.assertEqual(mutation(create), 0)
+            saved = (directory / app_id).read_bytes()
+            # Still no icon: the shortcut stays as it was.
+            with patch("sys.stdout", new=io.StringIO()):
+                self.assertEqual(mutation(create), 1)
+            self.assertEqual((directory / app_id).read_bytes(), saved)
+            self.assertEqual(os.listdir(directory), [app_id])
+            self.write_responses({page: b'<link rel="icon" href="/a.png">', page + "a.png": png})
+            self.assertIsNotNone(command(True, "Mine", page))
+            self.assertEqual(mutation(create), 0)
+            icon = directory / f".{app_id}.png"
+            self.assertEqual(icon.read_bytes(), png)
+            self.assertIn(f"Icon={icon}\n", (directory / app_id).read_text(encoding="utf-8"))
+            self.assertEqual(sorted(os.listdir(directory)), sorted([app_id, icon.name]))
+            # With its icon it is an ordinary duplicate again.
+            self.assertIsNone(command(True, "Mine", page))
+
     def test_bundle_script_takes_the_page_icons_only_for_the_corsair_hub(self):
         script = self.bundle_script()
         validators = {}

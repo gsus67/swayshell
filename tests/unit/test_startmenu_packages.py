@@ -1331,7 +1331,7 @@ class PackageMenuTests(unittest.TestCase):
         with patch.dict(favicon.__globals__, {"download": fetch}):
             self.assertEqual(favicon("/usr/bin/curl", page, self.functions["valid_web_url"]), (".png", png))
         self.assertEqual([call.args[1:] for call in fetch.call_args_list],
-                         [(page, 512 * 1024, None), ("https://example.org/real.png", 256 * 1024, None)])
+                         [(page, 2 * 1024 * 1024, None), ("https://example.org/real.png", 256 * 1024, None)])
 
     def test_favicon_rejects_localhost_private_loopback_and_link_local_addresses(self):
         valid_favicon = self.functions["valid_favicon_url"]
