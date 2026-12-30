@@ -72,6 +72,7 @@ DEFERRED_TIMERS = {
     "core/SystemInfoService.qml": {"writeDefaultLater": [
         ("{ if (!info.configReady) fastfetchFile.setText(About.fastfetchConfig({ accent: String(Theme.accent), "
          "text: String(Theme.text), muted: String(Theme.muted) })); }")]},
+    "core/TaskView.qml": {"focusLater": ["view.focusStage()"]},
     "modules/clock/ElevenNotifications.qml": {"syncLater": ["center.sync()"]},
     "modules/display/Panel.qml": {"recheckLater": ["panel.refresh()"], "revealFocusLater": ["panel.revealFocus()"],
                                   "revealConfirmationLater": ["panel.revealConfirmation()"],

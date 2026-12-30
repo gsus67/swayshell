@@ -28,13 +28,14 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cleanup
 import disks
 import exe_handler
 import exe_thumbnail
 import windows_vm
 from apps import discover as desktop_applications
 from default_apps import RECOMMENDED, set_recommended, xdg_environment
-from swayshell import distro, shell_update, vpn
+from swayshell import distro, shell_update, task_progress, vpn
 from swayshell.config import (
     atomic_json,
     configured_language,
@@ -325,6 +326,14 @@ CHATGPT_ARCHITECTURES = {"x86_64", "aarch64"}
 CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
 UMU_RPM_MAX_BYTES = 10 * 1024 * 1024
 AI_SCRIPT_MAX_BYTES = 1024 * 1024
+# Acciones que pueden ir en la ventana de progreso: (componente que deben tener ya, título). Sin él se
+# instalaría con una clave escrita en una terminal. Lo no declarado sigue en la terminal.
+WINDOW_ACTIONS = {
+    "add-flathub": ("flatpak", "startmenu.add_flathub"),
+    "shell-update": ("icoutils", "startmenu.update_shell"),
+    "shell-update-main": ("icoutils", "startmenu.shell_update_main"),
+    "shell-rollback": ("icoutils", "startmenu.shell_update_rollback"),
+}
 ACTIONS = {
     "install-component": "startmenu.install",
     "install-package": "startmenu.install",
@@ -605,6 +614,13 @@ def installed_checkout():
     return app if app.exists() or app.is_symlink() else Path(__file__).resolve().parents[3]
 
 
+def window_actions():
+    # Actualizar y restaurar solo piden las herramientas de iconos con las miniaturas de .exe activas.
+    thumbnails = exe_thumbnail.registered()
+    return sorted(action for action, (component, _) in WINDOW_ACTIONS.items()
+                  if (component == "icoutils" and not thumbnails) or component_available(component))
+
+
 def capabilities(*, include_removals=False):
     system = distribution()
     package_manager = manager()
@@ -671,6 +687,8 @@ def capabilities(*, include_removals=False):
         "messaging_icons": {name.lower(): flatpak_app_icon(flathub, app_id)
                             for name, app_id in MESSAGING if not valid_web_url(app_id)} if flathub else {},
         "web_icons": packaged_web_icons(ALL_WEB_ICON_URLS),
+        "window_actions": window_actions(),
+        "window_cleanup": sorted(cleanup.WINDOW_ACTIONS),
     }
     if include_removals:
         data["removals"] = removal_inventory()
@@ -2617,17 +2635,18 @@ def confirm_commands(commands, label, source, recheck, *, warning="", warning_ar
         print(t("startmenu.maintenance_unavailable"))
         return 1
     host = "".join(char for char in socket.gethostname() if char.isprintable())
-    print(t("startmenu.terminal_action", action=label))
-    print(t("startmenu.terminal_source", host=host, source=t(source, **(source_args or {}))))
-    for args in commands:
-        print(t("startmenu.terminal_command", command=shlex.join(args)))
-    try:
+    with task_progress.copied_output() as shown:
+        print(t("startmenu.terminal_action", action=label))
+        print(t("startmenu.terminal_source", host=host, source=t(source, **(source_args or {}))))
+        for args in commands:
+            print(t("startmenu.terminal_command", command=shlex.join(args)))
         if warning:
             print(t(warning, **(warning_args or {})))
+    try:
         if extra_confirm and not confirm("startmenu.proton_confirm"):
             return None
         prompt = "startmenu.component_install_prompt" if install else "startmenu.terminal_confirm"
-        if not confirm(prompt, name=label):
+        if not confirm(prompt, name=label, review=shown.getvalue()):
             return None
         # The list and the package manager configuration may have changed since
         # the menu was opened or while the prompt was waiting for an answer.
@@ -3293,6 +3312,13 @@ def execute(action, value):
 
 
 def finish_terminal(result):
+    task = task_progress.active()
+    if task is not None:
+        # La ventana de progreso muestra el final: aquí no hay Enter que esperar.
+        if result is None:
+            task_progress.update(task, declined=True)
+            return 0
+        return result if result >= 0 else 128 - result
     if result is None:
         print(t("startmenu.terminal_cancelled"))
         return 0

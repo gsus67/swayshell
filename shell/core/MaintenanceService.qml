@@ -29,8 +29,17 @@ Scope {
             return;
         }
         const command = ThemedTerminal.maintenance(action, Theme, I18n);
-        if (command.length)
+        if (command.length && (data.window_actions || []).includes(action))
+            launch(windowed("maintenance", action, value,
+                [...command, "--", "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value]));
+        else if (command.length)
             launch([...command, "--", "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value]);
+    }
+
+    // The progress window, for a declared action. `terminal` is what runs instead if it cannot start.
+    function windowed(engine: string, action: string, value: string, terminal: var): var {
+        return ["/usr/bin/python3", "-B", Quickshell.shellPath("core/task_runner.py"), engine,
+            I18n.selectedLanguage, action, value, "--", ...terminal];
     }
 
     function openComputer(): void {
@@ -47,8 +56,9 @@ Scope {
         if (!["tmp", "cache", "packages", "orphans", "coredumps", "journal"].includes(action))
             return;
         const command = ThemedTerminal.command("swayshell-maintenance-cleanup", I18n.t("startmenu.cleanup"), Theme);
-        launch([...command, "--hold", "--", "/usr/bin/python3", "-B",
-            Quickshell.shellPath("modules/startmenu/cleanup.py"), "terminal", I18n.selectedLanguage, action]);
+        const terminal = [...command, "--hold", "--", "/usr/bin/python3", "-B",
+            Quickshell.shellPath("modules/startmenu/cleanup.py"), "terminal", I18n.selectedLanguage, action];
+        launch((data.window_cleanup || []).includes(action) ? windowed("cleanup", action, "", terminal) : terminal);
     }
 
     function launch(args: var, files = false): void {

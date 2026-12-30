@@ -651,9 +651,11 @@ valores.
 
 ## Actualizar
 
-- **Actualizar swayshell** abre foot con la copia instalada, normalmente la ruta
-  resuelta de `$XDG_CONFIG_HOME/swayshell/app` (`~/.config/swayshell/app` por
-  defecto). La fila queda atenuada si falta una copia Git utilizable. Instala
+- **Actualizar swayshell** abre la ventana de progreso (o el terminal, como se
+  explica al final de esta sección) y trabaja con la copia instalada,
+  normalmente la ruta resuelta de `$XDG_CONFIG_HOME/swayshell/app`
+  (`~/.config/swayshell/app` por defecto). La fila queda atenuada si falta una
+  copia Git utilizable. Instala
   swayshell desde una copia del repositorio oficial para habilitarla. Exige un
   árbol limpio, una rama que siga a `origin` y el origen exacto
   `https://github.com/gsus67/swayshell.git`. Git solo usa HTTPS, ignora la
@@ -682,9 +684,10 @@ valores.
   quitado); no activa las miniaturas de `.exe`, que solo se activan cuando las
   pides. Si falla, avisa y la actualización continúa. Si ya está al día, hay cambios locales, el historial
   se ha desviado, Git falla al comparar el historial en una copia completa con
-  el canal estable (el terminal muestra «No se pudo inspeccionar la copia Git» y
-  después el error de Git) o el origen no coincide, el terminal explica el
-  motivo. Cuando la acción del menú termina bien (también si no había nada que
+  el canal estable («No se pudo inspeccionar la copia Git» y después el error de
+  Git) o el origen no coincide, la ventana lo dice: que ya está al día, en su
+  frase final; el motivo de un fallo, en Detalles. Cuando la acción del menú
+  termina bien (también si no había nada que
   actualizar) y faltan herramientas de iconos (`wrestool`, `icotool` o `bwrap`),
   ofrece instalar `icoutils` y `bubblewrap` mostrando el comando y pidiendo
   confirmación. Si lo rechazas o la instalación no se completa, la acción
@@ -731,12 +734,25 @@ valores.
   del paquete `fwupd`. Ejecuta `fwupdmgr update` con los orígenes de firmware
   habilitados en fwupd.
 
-Elige la acción en el menú. Se abre un terminal flotante foot con la acción, el
-equipo, el origen y el comando completo. En la pregunta `[S/n]`, Intro o `s`
-aceptan (`y` en inglés). El fin de entrada o la ausencia de terminal declinan la
-operación. Si el comando necesita autenticarte, `sudo` pide la contraseña en el
-terminal. El terminal se mantiene abierto para que puedas leer el resultado.
-Quickshell y el terminal se ejecutan como tu usuario. El instalador avisa si
+Elige la acción en el menú. **Añadir Flathub**, **Actualizar swayshell**,
+**Actualizar desarrollo (main)**, **Restaurar última versión funcional** y las
+limpiezas de **Eliminar → Limpieza** se siguen en una ventana de progreso: una
+frase dice lo que ocurre y cómo termina, y «Ver detalles» muestra la salida
+técnica (Detalles). Antes de cambiar algo enseña lo que va a hacer y pregunta
+con los botones «Sí» y «No»; hasta que aceptes puedes cancelar, y después la
+acción termina aunque cierres la ventana. Las limpiezas del sistema piden la
+clave en el diálogo de Polkit (`pkexec`).
+
+Las demás acciones abren un terminal flotante foot, igual que las anteriores si
+la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o, solo con las
+miniaturas de `.exe` activadas, `wrestool`, `icotool` o `bwrap` (las tres de
+swayshell). El terminal muestra la acción, el equipo, el origen y el comando
+completo. En la pregunta `[S/n]`, Intro o `s`
+aceptan (`y` en inglés); las limpiezas preguntan `[s/N]` e Intro las declina. El
+fin de entrada o la ausencia de terminal declinan la operación. Si el comando
+necesita autenticarte, `sudo` pide la contraseña en el terminal. El terminal se
+mantiene abierto para que puedas leer el resultado. Quickshell, la ventana y el
+terminal se ejecutan como tu usuario. El instalador avisa si
 faltan `foot`, `sudo`, `fastfetch` o `fzf`, y ofrece con confirmación `pciutils`
 (Controladores) y `fwupd` (Firmware). Las acciones que cambian paquetes del
 sistema requieren `sudo` cuando lo usa el gestor nativo. La vista detallada de
