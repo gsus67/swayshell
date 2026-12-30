@@ -12,6 +12,7 @@ var FILES = {
     "web-browser": "web-browser.svg", "internet-web-browser": "web-browser.svg",
     "image-x-generic": "image-x-generic.svg",
     "video-x-generic": "video-x-generic.svg", "multimedia-video-player": "video-x-generic.svg",
+    "computer": "computer.svg",
     "application-x-executable": "application-x-executable.svg"
 };
 
