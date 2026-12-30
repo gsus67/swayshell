@@ -2340,6 +2340,14 @@ class InstallTests(unittest.TestCase):
         # The combination the user took is left alone.
         self.assertNotIn(self.NEW_SHORTCUTS[3], lines)
 
+    def test_own_shortcuts_written_with_the_base_variables_keep_their_keys(self):
+        self.install_twice()
+        self.add_own_lines(b"bindsym $mod+space exec mine", b"bindsym $mod+Control+space exec other")
+        lines = self.install_twice().splitlines()
+        self.assertNotIn(self.NEW_SHORTCUTS[1], lines)
+        self.assertNotIn(self.NEW_SHORTCUTS[2], lines)
+        self.assertEqual(lines.count(self.NEW_SHORTCUTS[3]), 1)
+
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
         shortcut_file = self.sway_config.parent / "shortcuts"

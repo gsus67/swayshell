@@ -480,6 +480,11 @@ def shortcuts_untouched(content, source, keybindings):
 
 def new_shortcuts(content, source):
     """The block lines for the new shortcuts whose combination `content` leaves free."""
+    # The base's bindings do not take a combination, as the new shortcuts replace them, but its
+    # variables (`$mod`) name the keys of the user's own.
+    base = (ROOT / "config/sway-base.conf").read_bytes().splitlines()
+    variables = b"\n".join(line for line in base if line.split()[:1] == [b"set"])
+    content = b"\n".join(variables if line == BASE_INCLUDE else line for line in content.splitlines())
     _, taken = bound_combos(content, source)
     free = [line for line in NEW_SHORTCUTS
             if combo_key(next(word for word in line.split()[1:] if not word.startswith(b"--"))) not in taken]
@@ -867,9 +872,7 @@ def add_new_shortcuts(keybindings):
     if not shortcuts_untouched(content, target, keybindings):
         return
     index = lines.index(include)
-    # The base's own bindings do not take a combination: the new shortcuts replace them.
-    own = b"\n".join(line for line in content.splitlines() if line != BASE_INCLUDE)
-    lines[index:index] = [line + b"\n" for line in new_shortcuts(own, target)]
+    lines[index:index] = [line + b"\n" for line in new_shortcuts(content, target)]
     write_file(target, b"".join(lines), target.stat().st_mode & 0o777)
     # Sway already loaded the previous text, and without the installer nothing else reloads it.
     if in_session() and blocks(reload_config()):
@@ -934,8 +937,7 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         # Once given they stay, even if other shortcuts are changed later.
         if (NEW_SHORTCUTS_MARK in (original or b"").splitlines()
                 or shortcuts_untouched(converted, target, keybindings)):
-            own = b"\n".join(line for line in converted.splitlines() if line != BASE_INCLUDE)
-            bindings += new_shortcuts(own, target)
+            bindings += new_shortcuts(converted, target)
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
                              bindings=bindings,
