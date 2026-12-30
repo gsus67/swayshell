@@ -218,6 +218,13 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(source, r"if \(window\.readerCatalog !== window\.catalog\) \{\s*"
                                  r"Qt\.callLater\(window\.reload\);\s*return;\s*\}")
 
+    def test_package_window_marks_the_focused_field_and_the_picked_rows(self):
+        source = strip_qml_comments((ROOT / "shell/core/PackageWindow.qml").read_text(encoding="utf-8"))
+        for field in ("search", "address"):
+            self.assertIn(f"border.color: {field}.activeFocus ? Theme.accent : Theme.muted", source)
+        self.assertIn('accessibleDescription: window.selectedRefs.includes(modelData.ref) '
+                      '? I18n.t("startmenu.selected") : ""', source)
+
     def test_services_guard_every_json_parse_against_invalid_data(self):
         for name in ("SystemInfoService", "WorkspaceService"):
             source = (ROOT / f"shell/core/{name}.qml").read_text(encoding="utf-8")

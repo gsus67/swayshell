@@ -941,16 +941,17 @@ ShellRoot {
                 catalog.toggle("a");
                 catalog.install();
                 root.step = 2;
-            } else if (root.step === 2 && root.finished === 1) {
-                catalog.toggle("b");
-                catalog.install();
-                root.step = 3;
-            } else if (root.step === 3 && root.finished === 2) {
+            } else if (root.step === 2 && root.finished === 1 && idle && catalog.entries.length === 1) {
+                // The list was read again on its own once the removal ended.
                 catalog.toggle("a");
+                catalog.toggle("b");
                 service.refresh();
-                root.step = 4;
-            } else if (root.step === 4 && idle && catalog.entries.length === 1) {
+                root.step = 3;
+            } else if (root.step === 3 && idle && catalog.entries.length === 1) {
                 root.seen.kept = catalog.selectedRefs;
+                catalog.install();
+                root.step = 4;
+            } else if (root.step === 4 && root.finished === 2 && idle) {
                 catalog.openList("install-web-apps", Quickshell.screens[0], {foot: true});
                 catalog.testSearch.text = "My app";
                 catalog.testAddress.text = "https://example.com/a b";
@@ -962,7 +963,20 @@ ShellRoot {
                 catalog.install();
                 root.step = 5;
             } else if (root.step === 5 && root.finished === 3) {
+                root.seen.fields = [catalog.testSearch.text, catalog.testAddress.text];
+                catalog.openList("run-exe", Quickshell.screens[0], {foot: true});
+                catalog.testDialog.selectedFile = "https://example.com/a.exe";
+                catalog.testDialog.accepted();
+                root.seen.remote = [catalog.message, catalog.visible];
+                catalog.testDialog.selectedFile = "file:///tmp/%FF.exe";
+                catalog.testDialog.accepted();
+                root.seen.undecodable = [catalog.message, catalog.visible];
+                catalog.testDialog.selectedFile = "file:///tmp/a.exe";
+                catalog.testDialog.accepted();
                 root.step = 6;
+            } else if (root.step === 6 && root.finished === 4) {
+                root.step = 7;
+                root.seen.closed = !catalog.visible;
                 console.info("RESULT " + JSON.stringify(root.seen));
                 Qt.quit();
             }
@@ -1030,13 +1044,17 @@ class TaskWindowTest(unittest.TestCase):
                 "    print(json.dumps(rows))\n",
                 encoding="utf-8")
 
-            # Stands for systemd: records the action and the value, and runs nothing.
+            # Stands for systemd: records the action, the value and whether it is waited for, and runs
+            # nothing. A waited unit is announced and lasts a moment.
             sent = base / "sent"
             launcher = base / "systemd-run"
             launcher.write_text(
-                "#!/usr/bin/python3\nimport json, sys\n"
+                "#!/usr/bin/python3\nimport json, sys, time\n"
                 f"with open({str(sent)!r}, 'a') as log:\n"
-                "    log.write(json.dumps(sys.argv[-2:]) + '\\n')\n",
+                "    log.write(json.dumps([*sys.argv[-2:], '--wait' in sys.argv]) + '\\n')\n"
+                "if '--wait' in sys.argv:\n"
+                "    print('Running as unit: run-u1.service', file=sys.stderr, flush=True)\n"
+                "    time.sleep(0.5)\n",
                 encoding="utf-8")
             launcher.chmod(0o700)
 
@@ -1046,7 +1064,10 @@ class TaskWindowTest(unittest.TestCase):
                          "    id: window\n"
                          "    property alias testSearch: search\n"
                          "    property alias testAddress: address\n"
-                         "    property alias testMaintenance: maintenance\n")
+                         "    property alias testMaintenance: maintenance\n"
+                         "    property alias testDialog: executableDialog\n")
+            # The file is given to the dialog, which is never shown.
+            patch_source(window, "            executableDialog.open();\n        } else {", "        } else {")
             # No applications are listed for their icons.
             patch_source(window, "active: window.visible", "active: false")
 
@@ -1057,12 +1078,15 @@ class TaskWindowTest(unittest.TestCase):
             values = [json.loads(entry) for entry in sent.read_text(encoding="utf-8").splitlines()]
 
         self.assertEqual(json.loads(line.split("RESULT ", 1)[1]), {
-            "kept": [], "refused": "startmenu.web_app_url_invalid", "launched": False, "cleared": "",
+            "kept": ["b"], "refused": "startmenu.web_app_url_invalid", "launched": False, "cleared": "",
+            "fields": ["", ""], "remote": ["startmenu.exe_path_invalid", True],
+            "undecodable": ["startmenu.exe_path_invalid", True], "closed": True,
         })
         self.assertEqual(values, [
-            ["remove-user-packages", "a"],
-            ["remove-user-packages", "b"],
-            ["install-web-apps", "https://example.com/a My app"],
+            ["remove-user-packages", "a", True],
+            ["remove-user-packages", "b", True],
+            ["install-web-apps", "https://example.com/a My app", False],
+            ["run-exe", "/tmp/a.exe", False],
         ])
 
     def test_the_keyboard_answers_reads_and_leaves_the_window(self):

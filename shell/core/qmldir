@@ -59,6 +59,7 @@ ApplicationService 1.0 ApplicationService.qml
 ConfigurationService 1.0 ConfigurationService.qml
 ConfigurationWriterService 1.0 ConfigurationWriterService.qml
 MaintenanceService 1.0 MaintenanceService.qml
+FollowedUnit 1.0 FollowedUnit.qml
 ModuleRemoval 1.0 ModuleRemoval.qml
 WindowsVmState 1.0 WindowsVmState.qml
 LayoutCopy 1.0 LayoutCopy.qml

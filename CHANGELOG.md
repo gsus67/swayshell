@@ -17,6 +17,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   desinstalar (paquetes, Flatpak y aplicaciones web) se marca en la ventana de paquetes; ahí se escriben
   también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
   la terminal AUR (su receta se revisa a mano), `yay` y quitar juegos o mensajería sin haber elegido cuál.
+
+## v0.1.136
+
 - **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
   **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con

@@ -160,13 +160,28 @@ FloatingWindow {
     MaintenanceService {
         id: maintenance
         probeOnStart: false
+        followRemovals: true
         onLoadingChanged: if (!loading && window.visible) window.reload()
+        // Lo desinstalado sale de la lista: se vuelve a leer al acabar la tarea.
+        onTaskEnded: {
+            if (window.visible && window.removal) {
+                window.stopReader();
+                maintenance.refresh();
+            }
+        }
         onLaunchFinished: (success, files) => {
-            if (!success)
+            if (!success) {
                 window.message = "startmenu.terminal_failed";
-            else if (!window.singleApp)
+            } else if (window.exePicker) {
+                // Ya lanzado, no queda nada que mostrar.
+                window.visible = false;
+            } else if (window.webForm) {
+                search.clear();
+                address.clear();
+            } else if (!window.singleApp) {
                 // Lo ya enviado no puede volver a viajar en el envío siguiente.
                 window.selectedRefs = [];
+            }
         }
     }
 
@@ -183,6 +198,7 @@ FloatingWindow {
             } catch (error) {
                 // A path with invalid URL encoding cannot be used as a local file.
             }
+            window.message = path ? "" : "startmenu.exe_path_invalid";
             if (path)
                 maintenance.run("run-exe", path);
         }
@@ -260,7 +276,7 @@ FloatingWindow {
                 background: Rectangle {
                     color: Theme.surfaceGlass
                     radius: Theme.controlRadius
-                    border.color: Theme.accent
+                    border.color: search.activeFocus ? Theme.accent : Theme.muted
                     border.width: Theme.borderWidth
                 }
                 onTextChanged: list.currentIndex = 0
@@ -309,7 +325,7 @@ FloatingWindow {
             background: Rectangle {
                 color: Theme.surfaceGlass
                 radius: Theme.controlRadius
-                border.color: Theme.accent
+                border.color: address.activeFocus ? Theme.accent : Theme.muted
                 border.width: Theme.borderWidth
             }
             onTextChanged: window.message = ""
@@ -344,6 +360,7 @@ FloatingWindow {
                 label: Theme.plainText(modelData.name, 80)
                 contextLabel: Theme.plainText(modelData.summary ?? "", 140)
                 detail: window.selectedRefs.includes(modelData.ref) ? "✓" : ""
+                accessibleDescription: window.selectedRefs.includes(modelData.ref) ? I18n.t("startmenu.selected") : ""
                 icon: Icons.glyph(window.catalogGlyph)
                 iconSource: applications.item?.appIcon([appId + ".desktop"],
                     [appId, modelData.icon || webIcon?.source || ""], "") ?? ""
