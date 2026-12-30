@@ -19,6 +19,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se usa Papirus sin colorear de forma provisional, anotado en `settings.ini` para no confundirlo con un
   tema elegido por ti. Límites: solo con Papirus (si elegiste otro tema de iconos se respeta y entonces no
   se borra ningún tema generado).
+
 ## v0.1.124
 
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había

@@ -33,7 +33,7 @@ PAPIRUS_TEMPLATE = "blue"  # the folder variant that is repainted with the chose
 PAPIRUS_STAMP = "X-SwayShell-Source"  # index.theme key: the Papirus files a theme was painted from
 # Names we have ever generated, with the Papirus theme they inherit and their color.
 GENERATED_NAME = re.compile(r"SwayShell-(Papirus(?:-Dark)?)-[a-z0-9]+(?:-[a-z0-9]+)*")
-GENERATED_ICON = re.compile(r"(folder|user)(?:-[a-z0-9-]+)?\.svg")
+GENERATED_ICON = re.compile(r"[A-Za-z0-9]+(?:[_.+-][A-Za-z0-9]+)*\.svg")  # any icon name: aliases vary
 PROVISIONAL_ICONS = b"# swayshell-provisional-icons"  # settings.ini comment
 SVG_PAINT = re.compile(r"""((?:fill|stroke|stop-color|color)\s*[=:]\s*["']?)(#[0-9a-fA-F]{6})\b""")
 THUNAR_SETTINGS = {
@@ -643,16 +643,22 @@ def papirus_icon_theme(data, color, dark):
 
 def folder_icons(source):
     """The icons to repaint, as (directory, generated file name, Papirus file)."""
-    found = []
+    blue = re.compile(rf"(folder|user)-{PAPIRUS_TEMPLATE}((?:-[a-z0-9-]+)?\.svg)")
+    found = {}
     for places in sorted(source.glob("*x*/places")):
         size = places.parent.name
         if not re.fullmatch(r"[0-9]+x[0-9]+", size):
             continue
-        for icon in sorted(places.glob(f"*-{PAPIRUS_TEMPLATE}*.svg")):
-            match = re.fullmatch(rf"(folder|user)-{PAPIRUS_TEMPLATE}((?:-[a-z0-9-]+)?\.svg)", icon.name)
-            if match and icon.is_file():
-                found.append((f"{size}/places", "".join(match.groups()), icon))
-    return found
+        for icon in sorted(places.glob("*.svg")):
+            if not icon.is_file():
+                continue
+            match = blue.fullmatch(icon.name)
+            if match:
+                found.setdefault((f"{size}/places", "".join(match.groups())), icon)
+            # An alias (a link ending in a blue icon) keeps its name and wins over the renamed file.
+            elif icon.is_symlink() and GENERATED_ICON.fullmatch(icon.name) and blue.fullmatch(icon.resolve().name):
+                found[f"{size}/places", icon.name] = icon
+    return [(*key, icon) for key, icon in found.items()]
 
 
 def source_stamp(sources):

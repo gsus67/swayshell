@@ -96,6 +96,33 @@ class GtkAppearanceTests(unittest.TestCase):
             self.gtk["configure_gtk"]({**PALETTE, "accent": "#2030CC"})
         self.assert_icon_theme("SwayShell-Papirus-Dark-2030cc")
 
+    def test_papirus_aliases_of_the_blue_folders_are_repainted_too(self):
+        icons = self.root / "data/icons"
+        places = icons / "Papirus-Dark/48x48/places"
+        places.mkdir(parents=True)
+        for variant in ("folder-blue", "folder-blue-publicshare", "folder-blue-open", "user-blue-home"):
+            (places / f"{variant}.svg").write_text('<svg><path fill="#2020cc"/></svg>')
+        (places / "folder-orange.svg").write_text('<svg><path fill="#cc8020"/></svg>')
+        for alias, target in (("folder", "folder-blue"), ("folder-publicshare", "folder-blue-publicshare"),
+                              ("folder_open", "folder-blue-open"), ("folder-home", "user-blue-home"),
+                              ("inode-directory", "folder"), ("folder-temp", "folder-orange"),
+                              ("folder-broken", "missing")):
+            (places / f"{alias}.svg").symlink_to(f"{target}.svg")
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        theme = icons / "SwayShell-Papirus-Dark-abcdef"
+        self.assert_icon_theme(theme.name)
+        self.assertEqual(sorted(path.name for path in (theme / "48x48/places").iterdir()),
+                         ["folder-home.svg", "folder-open.svg", "folder-publicshare.svg", "folder.svg",
+                          "folder_open.svg", "inode-directory.svg", "user-home.svg"])
+        for path in (theme / "48x48/places").iterdir():
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(path.read_text(), '<svg><path fill="#abcdef"/></svg>')
+        self.assertTrue(self.gtk["own_theme"](theme))
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"]({**PALETTE, "accent": "#123456"})
+        self.assertFalse(theme.exists())
+
     def test_folder_shades_follow_the_color_and_neutrals_stay(self):
         svg = ('<svg><path fill="#4877b1"/><path style="fill:#e4e4e4"/><stop stop-color="#a9c9f1"/>'
                '<path fill="#5294e2"/></svg>')
