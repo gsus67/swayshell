@@ -14,6 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   al pulsar «Continuar», instala los paquetes de Fedora y el permiso del dispositivo con una sola
   contraseña y activa su servicio con tu usuario. También `swayshellctl module setup ID`.
   Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio se detiene.
+## v0.1.125
+
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
