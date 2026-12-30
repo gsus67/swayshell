@@ -253,6 +253,13 @@ class TaskbarTests(unittest.TestCase):
                     "shuffled": [True, True]}
         self.assertEqual(data, {"widget": expected, "dock": expected})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_click_is_ignored_when_the_list_reorders_before_the_release(self):
+        data = self.probe(REORDER_CLICK_PROBE)
+        expected = {"left": [], "middle": [], "still_left": ["activate:1"],
+                    "still_middle": ["secondary:1"], "no_press": ["activate:2"]}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
                      "core/OutputCapture.qml"):
@@ -1525,8 +1532,93 @@ ShellRoot {
 """
 
 
-MIDDLE_PROBE = """
+REORDER_CLICK_PROBE = """
 import QtQuick
+import QtTest
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var actions: []
+    property var result: ({widget: {}, dock: {}})
+    readonly property var one: ({application: null, window: {id: 1, title: "One"}, pinned: false})
+    readonly property var two: ({application: null, window: {id: 2, title: "Two"}, pinned: false})
+    TestCase { id: mouse; when: false }
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        function icon(item) { return ""; }
+        function activate(item) { root.actions = root.actions.concat(["activate:" + item.window.id]); }
+        function secondaryActivate(item) { root.actions = root.actions.concat(["secondary:" + item.window.id]); }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    // Presses the first button, optionally reorders the list under the pointer and releases.
+    function click(button, which, reorder) {
+        mock.items = [one, two];
+        actions = [];
+        mouse.mousePress(button, button.width / 2, button.height / 2, which);
+        if (reorder) mock.items = [two, one];
+        mouse.mouseRelease(button, button.width / 2, button.height / 2, which);
+        return actions;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const docked = step >= 3;
+            const surface = docked ? dock : widget;
+            const result = root.result[docked ? "dock" : "widget"];
+            if (step === 6) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            if (step % 3 === 0) {
+                mock.items = [root.one, root.two];
+            } else {
+                const button = root.find(surface, docked ? "dockItem-0" : "taskbarItem-0");
+                if (step % 3 === 1) {
+                    result.still_left = root.click(button, Qt.LeftButton, false);
+                    result.still_middle = root.click(button, Qt.MiddleButton, false);
+                    result.left = root.click(button, Qt.LeftButton, true);
+                    result.middle = root.click(button, Qt.MiddleButton, true);
+                } else {
+                    // Activation with no press, as from the keyboard, after the release was handled.
+                    root.actions = [];
+                    button.clicked();
+                    result.no_press = root.actions;
+                }
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+MIDDLE_PROBE = """
+importQtQuick
 import Quickshell
 import qs.core
 ShellRoot {

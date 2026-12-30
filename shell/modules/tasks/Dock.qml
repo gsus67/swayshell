@@ -179,14 +179,27 @@ Rectangle {
                 // The open menu lists what the entry held when it was opened.
                 readonly property string menuKey: TaskbarModel.menuKey(modelData, dock.taskbar?.grouping)
                 onMenuKeyChanged: if (contextMenu.parent === button) contextMenu.close()
+                // A list reordered between press and release puts another entry under the pointer.
+                property string pressedKey: ""
+                readonly property bool moved: pressedKey !== "" && pressedKey !== menuKey
                 onClicked: {
+                    if (moved) return;
                     dock.dismissed = noticeKey;
                     dock.taskbar?.activate(modelData);
                 }
 
                 TapHandler {
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                    // Forgotten once the release is handled: the keyboard has no press to compare with.
+                    onPressedChanged: {
+                        if (pressed) button.pressedKey = button.menuKey;
+                        else Qt.callLater(() => button.pressedKey = "");
+                    }
+                }
+                TapHandler {
                     acceptedButtons: Qt.MiddleButton
                     onTapped: {
+                        if (button.moved) return;
                         dock.dismissed = button.noticeKey;
                         dock.taskbar?.secondaryActivate(button.modelData);
                     }

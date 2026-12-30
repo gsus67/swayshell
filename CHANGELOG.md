@@ -10,8 +10,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **El menú del clic derecho ya no se cierra solo.** En el dock y en la barra de tareas se cerraba en
-  cuanto cualquier ventana cambiaba de título. Al abrirse o cerrarse una entrada de la lista se sigue
-  cerrando.
+  cuanto cualquier ventana cambiaba de título. Se sigue cerrando al abrirse o cerrarse una entrada de
+  la lista, al abrirse o cerrarse una ventana de su grupo o al cambiar de sitio su icono.
 - **Miniaturas de grupos grandes.** Un grupo con más de cinco ventanas se quedaba sin miniaturas si las
   que estaban a la vista no eran de las cinco primeras. Ahora van delante.
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
