@@ -15,6 +15,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   núcleos no tocan nada si no se sabe. «Instalar» pide que escribas los valores (en la ventana, que
   confirmes el disco) y, si falla, el tamaño sigue constando como desconocido. El disco se anota
   antes de crearlo.
+
+## v0.1.127
+
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
