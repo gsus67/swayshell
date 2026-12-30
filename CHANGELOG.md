@@ -17,6 +17,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
   **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
   de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
+
+## v0.1.136
+
+- **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
+  **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con
   una cabecera (icono, título de hasta dos líneas y botón ✕) sobre su imagen en su proporción real,
   centrada en la tarjeta; la señalada se realza con el color de acento. El botón ✕ cierra esa ventana sin
