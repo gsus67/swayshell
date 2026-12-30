@@ -181,6 +181,14 @@ def packages_to_install(packages):
             for local in system_information.local_package_names(name)]
 
 
+def localize_missing(report):
+    """Name the missing packages in a report as this distribution does, for the window that shows them."""
+    for entry in report:
+        if entry.get("missing"):
+            entry["missing"] = [local for name in entry["missing"]
+                                for local in system_information.local_package_names(name)]
+
+
 def install_notice(packages):
     """The programs it lacks and who installs them, in the person's language; "" with nothing missing."""
     names = packages_to_install(packages)
@@ -618,6 +626,7 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
     runtime["themeName"] = active_theme
     if list_settings:
         runtime["barLayout"], _ = module_layout(validated, modules, errors, edit_groups=True)
+        localize_missing(report)
     return runtime, report, changed
 
 

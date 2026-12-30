@@ -1190,12 +1190,10 @@ FloatingWindow {
             }
 
             // The selected module lacks required programs: which ones, and installing them again.
-            StatusText {
+            ScrollingText {
                 id: missingText
-                Layout.fillWidth: true
                 visible: window.confirming === "" && window.listing && window.current?.status === "missing"
                     && !packager.running
-                wrapMode: Text.Wrap
                 color: Theme.warning
                 text: I18n.t("modules_manager.packages_missing",
                     {packages: window.programs(window.current).join(", ")})
@@ -1221,10 +1219,8 @@ FloatingWindow {
                 onClicked: window.finishSetup()
             }
 
-            StatusText {
-                Layout.fillWidth: true
+            ScrollingText {
                 visible: text !== ""
-                wrapMode: Text.Wrap
                 color: window.confirming !== "" || window.notice.endsWith("failed")
                     || window.notice === "modules_manager.source_invalid" ? Theme.warning : Theme.muted
                 text: {
@@ -1299,13 +1295,12 @@ FloatingWindow {
                     onClicked: {
                         if (window.reviewingInstalled) {
                             window.authorize();
-                        } else if (window.officialReview && window.programs(window.chosen).length > 0) {
-                            // Its Yes lists what gets installed with it.
-                            window.askModule("install", window.chosen);
                         } else {
-                            // No second question here: for a module that is not official swayshellctl opens one.
                             window.askModule("install", window.chosen);
-                            window.confirm();
+                            // An official one that lacks programs waits for the Yes, which lists them. Otherwise
+                            // no second question here: for one that is not official swayshellctl opens one.
+                            if (!(window.officialReview && window.programs(window.chosen).length > 0))
+                                window.confirm();
                         }
                     }
                 }
@@ -1372,6 +1367,39 @@ FloatingWindow {
         textFormat: Text.PlainText
         font.family: Theme.fontFamily
         font.pixelSize: Theme.bodyFontSize
+    }
+
+    // Text that may carry a long list of names: beyond a few rows it scrolls, so the buttons stay in view.
+    component ScrollingText: Flickable {
+        id: scroller
+        property alias text: content.text
+        property alias color: content.color
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(content.implicitHeight, Theme.menuRowHeight * 3)
+        contentWidth: width
+        contentHeight: content.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        activeFocusOnTab: contentHeight > height
+        Keys.onUpPressed: contentY = Math.max(0, contentY - Theme.menuRowHeight)
+        Keys.onDownPressed: contentY = Math.max(0, Math.min(contentHeight - height, contentY + Theme.menuRowHeight))
+        ScrollBar.vertical: ThemedScrollBar { id: scrollerBar }
+
+        StatusText {
+            id: content
+            width: scroller.width - scrollerBar.gutterWidth
+            wrapMode: Text.Wrap
+            onTextChanged: scroller.contentY = 0
+        }
+
+        // The focus ring, over the visible part and not the scrolled text.
+        Rectangle {
+            parent: scroller
+            anchors.fill: parent
+            color: "transparent"
+            border.width: scroller.activeFocus ? Theme.borderWidth : 0
+            border.color: Theme.accent
+        }
     }
 
     // A row of a list: the name on the left (cut at its end) and, under it, the line with the ID, the type and

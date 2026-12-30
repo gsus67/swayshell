@@ -5,6 +5,7 @@ import re
 import runpy
 import sys
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -15,6 +16,8 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 import maintenance
 import module_packages
+from swayshell.config import SECTIONS, ConfigError
+from swayshell.manifest import validate_manifest
 
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 WINDOW = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
@@ -34,7 +37,52 @@ class ModulePackagesEngineTests(unittest.TestCase):
         with patch.object(maintenance, "package_context", return_value=(maintenance.DNF5, ("fedora",))), \
                 patch.object(maintenance, "available", return_value=True), \
                 patch.object(maintenance, "package_names", return_value=set()):
-            self.assertIsNone(module_packages.install_command(["openrgb"]))
+            with self.assertRaisesRegex(module_packages.Refused, "openrgb"):
+                module_packages.install_command(["openrgb"])
+
+    def refusal(self, names, found):
+        with patch.object(maintenance, "package_context", return_value=(maintenance.DNF5, ("fedora",))), \
+                patch.object(maintenance, "available", return_value=True), \
+                patch.object(maintenance, "package_names", return_value=set(found)):
+            with self.assertRaises(module_packages.Refused) as refused:
+                module_packages.install_command(names)
+        return str(refused.exception)
+
+    def test_a_kernel_package_is_named_and_nothing_is_installed(self):
+        names = ["ffmpeg", "kernel-tools", "kernel-modules-extra"]
+        self.assertEqual(self.refusal(names, ["ffmpeg"]),
+                         module_packages.t("modules_manager.packages_blocked",
+                                           packages="kernel-tools, kernel-modules-extra"))
+
+    def test_only_the_unavailable_package_is_named(self):
+        self.assertEqual(self.refusal(["ffmpeg", "nothere"], ["ffmpeg"]),
+                         module_packages.t("modules_manager.packages_not_found", packages="nothere"))
+
+    def refused_install(self, value, **patches):
+        with patch.object(module_packages, "task_progress") as progress, \
+                patch.object(module_packages.subprocess, "run") as run, \
+                patch.multiple(module_packages, **patches) if patches else nullcontext(), \
+                patch("builtins.print"):
+            code = module_packages.install(value)
+        run.assert_not_called()
+        return code, progress.note.call_args.args[0]
+
+    def test_a_refusal_is_what_the_progress_window_ends_with(self):
+        refuse = Mock(side_effect=module_packages.Refused("the reason"))
+        self.assertEqual(self.refused_install("openrgb", install_command=refuse), (1, "the reason"))
+
+    def test_more_than_the_limit_is_explained(self):
+        value = " ".join(f"package{number}" for number in range(101))
+        self.assertEqual(self.refused_install(value), (1, module_packages.t(
+            "modules_manager.packages_too_many", count=101, limit=100)))
+
+    def test_the_manifest_does_not_take_more_required_packages_than_the_window_installs(self):
+        data = {"schema": 1, "id": "many", "name": "Many", "network": False, "defaultEnabled": False,
+                "defaultSection": next(iter(SECTIONS)),
+                "packages": {"required": [f"package{number}" for number in range(101)]}}
+        with self.assertRaises(ConfigError) as refused:
+            validate_manifest(data, Path("many"))
+        self.assertEqual(str(refused.exception), module_packages.t("manifest.package_limit", limit=100))
 
     def test_an_invalid_name_runs_nothing(self):
         for value in ("", "-y", "openrgb --repofrompath=x", "openrgb /tmp/x.rpm"):
@@ -71,6 +119,13 @@ class ModulePackagesListTests(unittest.TestCase):
             self.assertEqual(CLI["install_notice"]({"required": ["present"]}), "")
             self.assertIn("openrgb", CLI["install_notice"]({"required": ["openrgb"]}))
 
+    def test_settings_name_the_missing_packages_as_this_distribution_does(self):
+        report = [{"missing": ["python3", "openrgb"]}, {"missing": []}, {}]
+        localize = CLI["localize_missing"]
+        with patch.object(localize.__globals__["system_information"], "is_arch", return_value=True):
+            localize(report)
+        self.assertEqual(report, [{"missing": ["python", "openrgb"]}, {"missing": []}, {}])
+
 
 class ModulePackagesWindowTests(unittest.TestCase):
     def test_a_module_that_lacks_packages_is_never_said_to_be_activated(self):
@@ -78,6 +133,15 @@ class ModulePackagesWindowTests(unittest.TestCase):
                       '                window.notice = missing ? "" : window.packagesNotice;', WINDOW)
         self.assertIn('modelData.status === "missing" ? "modules_manager.state_missing"', WINDOW)
         self.assertIn('window.askModule("packages", window.current)', WINDOW)
+
+    def test_a_long_list_scrolls_instead_of_pushing_the_buttons_out(self):
+        component = re.search(r"\n    component ScrollingText: Flickable \{.*?\n    \}\n", WINDOW, re.DOTALL).group(0)
+        self.assertIn("Layout.preferredHeight: Math.min(content.implicitHeight, Theme.menuRowHeight * 3)", component)
+        self.assertIn("contentHeight: content.implicitHeight", component)
+        self.assertIn("clip: true", component)
+        # The notice of what is missing and the question that lists what gets installed.
+        self.assertRegex(WINDOW, r"ScrollingText \{\n\s*id: missingText\n")
+        self.assertRegex(WINDOW, r'ScrollingText \{\n\s*visible: text !== ""\n')
 
     def test_the_confirmations_name_the_programs_in_both_languages(self):
         for language in ("es", "en"):

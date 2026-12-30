@@ -47,6 +47,9 @@ controladores», en cambio, instala los `required` que faltan al instalar o acti
 el módulo, tras enumerarlos en su confirmación; el sistema puede pedir la
 contraseña, y si no se completa ofrece «Reintentar» (ver
 [Módulos externos](MODULOS-EXTERNOS.md#instalar-desde-la-ventana-gráfica)).
+`required` admite como máximo 100 nombres. La ventana no instala paquetes del
+kernel (`kernel`, `kernel-*`): si el módulo requiere alguno, o uno que no está en
+los repositorios oficiales, no instala ninguno y lo nombra.
 
 Los manifiestos usan siempre los nombres de Fedora. En Arch la CLI consulta
 `pacman` y traduce los que allí se llaman distinto: `python3` (`python`),
