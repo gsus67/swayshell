@@ -139,7 +139,7 @@ ShellRoot {
 
     FloatingWindow {
         // Equal minimum and maximum sizes make Sway float it.
-        title: "swayshell-task"
+        title: root.task.title || ""
         implicitWidth: Math.min(Theme.scaled(560), root.smallestWidth - 32)
         implicitHeight: Math.min(Theme.scaled(460), root.smallestHeight - 32)
         minimumSize: Qt.size(implicitWidth, implicitHeight)

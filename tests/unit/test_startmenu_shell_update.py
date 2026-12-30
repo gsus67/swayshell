@@ -1638,6 +1638,27 @@ class ShellUpdateTests(unittest.TestCase):
     def test_progress_window_says_it_was_already_up_to_date(self):
         self.assertEqual(self.window_summary(), "Ya estás al día · v0.0.1")
 
+    def test_progress_window_shows_each_step_and_ends_saying_it_restored(self):
+        self.newer_version()
+        directory = task_progress.create("Update", str(self.root))
+        real_cli, steps = shell_update.run_cli, []
+
+        def fail_apply(cli, command, error):
+            steps.append(task_progress.read(directory)["status"])
+            if len(steps) == 1:
+                raise shell_update.UpdateError(error)
+            return real_cli(cli, command, error)
+
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}), \
+                patch.object(shell_update, "run_cli", side_effect=fail_apply), \
+                patch("swayshell.task_progress.ask", return_value=True):
+            status, output, _ = self.run_update(language="es")
+        self.assertEqual(status, 1, output)
+        self.assertEqual(steps[0], "Aplicando la configuración…")
+        state = task_progress.read(directory)
+        self.assertEqual(state["status"], "Restaurando la versión anterior…")
+        self.assertEqual(state["summary"], "La actualización ha fallado y se ha restaurado la versión anterior.")
+
     def test_progress_window_says_it_is_ahead_of_the_stable_release(self):
         self.add_commit(self.clone, "local", "ahead")
         self.assertIn("por delante del último release estable", self.window_summary())

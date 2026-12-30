@@ -307,8 +307,11 @@ def print_lines(lines, file=None):
 
 
 def progress(key):
+    """Tell the next step, also as the sentence of the progress window when there is one."""
+    sentence = t(key)
+    task_progress.status(sentence)
     # Flushed: the commands that follow write to the same terminal on their own.
-    print(t(key), flush=True)
+    print(sentence, flush=True)
 
 
 def incoming_subjects(preview_args, current, latest):
@@ -746,6 +749,8 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         if repo != final or checkout_state(repo)[2] != current:
             raise UpdateError("startmenu.shell_update_changed")
     checkpoint = save_checkpoint(repo, current, directory)
+    # Translated before the merge: the restored catalogues may not have the message.
+    failed_restored = t("startmenu.shell_update_failed_restored")
     # The recovery stays inside: outside, termination would end the process before it restores.
     with update_signal_guard():
         try:
@@ -777,6 +782,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
                     second = (t(str(exc)), *second)
                 raise UpdateError("startmenu.shell_update_recovery_failed",
                                   (*error_detail(failure), *second)) from exc
+            task_progress.note(failed_restored)
             print(t("startmenu.shell_update_restored"))
             raise
     print(t("startmenu.shell_update_done"))

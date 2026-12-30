@@ -845,6 +845,10 @@ class TaskWiringTest(unittest.TestCase):
         qml = (ROOT / "shell/core/TaskView.qml").read_text(encoding="utf-8")
         self.assertIn("status.Accessible.announce(status.text)", qml)
 
+    def test_the_window_is_named_after_its_task(self):
+        qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
+        self.assertIn('title: root.task.title || ""', qml)
+
     def test_the_window_has_a_scroll_bar_and_follows_the_focus(self):
         qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
         self.assertIn("ScrollBar.vertical: ThemedScrollBar", qml)

@@ -83,6 +83,14 @@ def note(sentence):
             update(directory, summary=sentence[:TEXT_LENGTH])
 
 
+def status(sentence):
+    """The sentence the window shows while the task works, if it can be written."""
+    directory = active()
+    if directory is not None:
+        with contextlib.suppress(OSError, ConfigError):
+            update(directory, status=sentence[:TEXT_LENGTH])
+
+
 def _stopped(directory):
     return (directory / "cancel").exists() or (directory / "closed").exists()
 
