@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.130
+
 - **La configuración de un módulo con dispositivo USB se hace con un solo clic.** Para los módulos con
   receta incluida (por ahora, la pantalla LCD Thermalright), al instalarlo o activarlo desde el gestor de
   módulos la configuración se completa sola: instala los paquetes de Fedora y el permiso del dispositivo
