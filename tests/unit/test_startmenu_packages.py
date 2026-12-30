@@ -1749,6 +1749,27 @@ class PackageMenuTests(unittest.TestCase):
                         self.assertEqual(self.helper["main"](["run", language, "install-web-apps", ""]), 1)
                         self.assertIn(message, output.getvalue())
 
+    def test_web_app_retry_keeps_the_shortcut_when_its_icon_path_cannot_be_written(self):
+        url = "https://example.org/"
+        create = ["create", "--", "Editor", url, "/usr/bin/chromium"]
+        for folder in ("back\\slash", "control\x01char"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as directory:
+                applications = Path(directory, folder)
+                icon = Mock(side_effect=[("", b""), (".png", b"icon")])
+                with patch.dict(self.functions, {
+                    "web_app_directory": lambda: applications, "available": lambda _path: True,
+                    "launcher_icon": icon,
+                }):
+                    self.assertEqual(self.helper["web_app_mutation"](create), 0)
+                    entry = applications / self.helper["web_app_id"](url)
+                    before = entry.read_bytes()
+                    with patch("sys.stdout", new=io.StringIO()) as output:
+                        self.assertEqual(self.helper["web_app_mutation"](
+                            ["create", "--", "Renamed", url, "/usr/bin/chromium"]), 1)
+                    self.assertEqual(output.getvalue(), self.functions["t"]("startmenu.web_app_icon_missing") + "\n")
+                    self.assertEqual(entry.read_bytes(), before)
+                    self.assertEqual(list(applications.iterdir()), [entry])
+
     def test_web_app_operations_run_only_after_terminal_confirmation(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
             "web_app_directory": lambda: Path(directory), "available": lambda _path: True,

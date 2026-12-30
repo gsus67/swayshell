@@ -2014,23 +2014,25 @@ def web_app_mutation(arguments):
             # Keep temporary-file creation and cleanup in the directory we checked.
             extension, image = launcher_icon(url)
             app_id = web_app_id(url)
+            icon_name = f".{app_id}{extension}"
+            icon_path = str(directory / icon_name)
+            # A desktop entry cannot name an icon whose path has a backslash or unprintable characters.
+            usable_icon = bool(image) and icon_path.isprintable() and "\\" not in icon_path
             with open_app_directory(directory, create=True) as fd, tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=f"/proc/self/fd/{fd}",
             ) as entry:
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 exists = os.path.lexists(f"/proc/self/fd/{fd}/{app_id}")
-                # A shortcut left without icon is written again, and only once an icon has arrived.
+                # A shortcut left without icon is written again, and only once it can name an icon.
                 if exists:
                     if not web_app_lacks_icon(url, fd):
                         raise FileExistsError(app_id)
-                    if not image:
+                    if not usable_icon:
                         raise CatalogError("startmenu.web_app_icon_missing")
                 if web_app_class_taken(fd, app_id, window_class):
                     raise CatalogError("startmenu.web_app_window_taken")
-                icon_name = f".{app_id}{extension}"
-                icon_path = str(directory / icon_name)
                 icon = "web-browser"
-                if image and icon_path.isprintable() and "\\" not in icon_path:
+                if usable_icon:
                     with tempfile.NamedTemporaryFile(dir=f"/proc/self/fd/{fd}") as icon_file:
                         icon_file.write(image)
                         icon_file.flush()
