@@ -658,6 +658,11 @@ ShellRoot {
                 (root / name).symlink_to(path, target_is_directory=True)
                 for field, value in fields.items():
                     (path / field).write_text(value)
+            (root / "empty").mkdir()
+            # A battery that is there but whose level cannot be read.
+            (root / "broken/BAT0").mkdir(parents=True)
+            (root / "broken/BAT0/type").write_text("Battery\n")
+            (root / "broken/BAT0/present").write_text("1\n")
 
         output = self.run_qml('''
 import QtQuick
@@ -671,19 +676,27 @@ ShellRoot {
     Timer { interval: 600; running: true; onTriggered: baseline = updates }
     SysfsService { id: brightness; batteryMode: false; settings: ({interval: 1}); directory: FIXTURE }
     SysfsService { id: absent; settings: ({}); directory: FIXTURE + "/absent" }
+    SysfsService { id: empty; settings: ({}); directory: FIXTURE + "/empty" }
+    SysfsService { id: broken; settings: ({}); directory: FIXTURE + "/broken" }
+    property var unread: null
+    Component.onCompleted: unread = [battery.known, absent.known, empty.known]
     FileView { id: writer; path: FIXTURE + "/BAT0/capacity"; printErrors: false }
     Timer {
         interval: 1600; running: true
         onTriggered: {
             console.log("FIRST " + JSON.stringify({battery: battery.entries, brightness: brightness.entries, absent: absent.available}));
             console.log("STABLE " + (baseline === updates));
+            console.log("KNOWN " + JSON.stringify({unread: unread, read: [battery.known, absent.known, empty.known],
+                empty: empty.available}));
+            console.log("UNREADABLE " + JSON.stringify({known: broken.known, available: broken.available,
+                unreadable: [broken.unreadable, battery.unreadable, absent.unreadable, empty.unreadable]}));
             writer.setText("malformed");
             finish.start();
         }
     }
     Timer {
         id: finish; interval: 1500
-        onTriggered: { console.log("INVALID " + battery.available); Qt.quit(); }
+        onTriggered: { console.log("INVALID " + battery.available + " " + battery.unreadable); Qt.quit(); }
     }
 }
 ''', prepare)
@@ -693,8 +706,16 @@ ShellRoot {
         self.assertEqual(data["battery"][0]["percent"], 64)
         self.assertEqual(data["brightness"], [{"name": "intel_backlight", "percent": 50}])
         self.assertFalse(data["absent"])
-        self.assertIn("INVALID false", output)
+        # A battery that stops being readable is still there.
+        self.assertIn("INVALID false true", output)
         self.assertIn("STABLE true", output)
+        # Not read yet is told apart from no battery: an empty or missing directory ends up known.
+        known = json.loads(next(line.split("KNOWN ", 1)[1] for line in output.splitlines() if "KNOWN " in line))
+        self.assertEqual(known, {"unread": [False] * 3, "read": [True] * 3, "empty": False})
+        # A battery that cannot be read is not the same as no battery.
+        broken = json.loads(next(line.split("UNREADABLE ", 1)[1] for line in output.splitlines()
+                                 if "UNREADABLE " in line))
+        self.assertEqual(broken, {"known": True, "available": False, "unreadable": [True, False, False, False]})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_brightness_write_error_is_visible(self):
