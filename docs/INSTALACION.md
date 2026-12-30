@@ -468,13 +468,18 @@ cambios por versión, de la más reciente a la más antigua; los cambios aún si
 versión aparecen aparte. Sin etiquetas muestra la lista sin agrupar. Muestra
 hasta 60 cambios y resume el resto con «y N más». Si no hay
 cambios, avisa con «Ya estás al día» (con la versión actual, si la conoce) y termina.
-Si los hay, pregunta «¿Actualizar ahora? [S/n]» antes de tocar nada: solo
-«s», «sí», «y», «yes» o Intro aceptan; cualquier otra respuesta o el fin de
-entrada cancelan sin modificar la copia. Al aceptar, muestra los comandos,
-actualiza y se reinicia. Un fallo al listar los cambios no impide actualizar:
-se avisa y se pregunta igualmente. Si la actualización termina correctamente o
-swayshell ya está al día, la misma terminal ofrece instalar las herramientas
-de iconos que falten.
+Todo esto se sigue en una ventana con una barra de progreso («Ver detalles»
+muestra la salida técnica, con los comandos). Si hay cambios, pregunta antes de
+tocar nada y se responde con los botones «Sí» y «No»; «No» cancela sin modificar
+la copia. Al aceptar, actualiza y se reinicia. Un fallo al listar los cambios no
+impide actualizar: se avisa y se pregunta igualmente.
+
+Si la ventana no puede arrancar o, solo con las miniaturas de `.exe` activadas,
+faltan las herramientas de iconos, se usa un terminal flotante. Allí pregunta
+«¿Actualizar ahora? [S/n]»: solo «s», «sí», «y», «yes» o Intro aceptan;
+cualquier otra respuesta o el fin de entrada cancelan. Si la actualización
+termina correctamente o swayshell ya está al día, la misma terminal ofrece
+instalar las herramientas de iconos que falten.
 
 Para scripts o tareas programadas que no deban esperar confirmación, ejecuta
 desde la raíz de la copia `PYTHONPATH=lib python3 -m swayshell.shell_update --yes`.
