@@ -24,6 +24,8 @@ LABEL = "swayshell.component=windows-vm"
 DIGEST = ("docker.io/dockurr/windows@sha256:"
           "16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea")
 GIB = 1024 ** 3
+# (lo que tiene el equipo, mínimo, máximo, recomendado)
+LIMITS = {"ram": (16, 4, 14, 4), "cpu": (8, 2, 7, 2), "disk": (100, 64, 84, 64)}
 
 
 def every_argv():
@@ -32,11 +34,14 @@ def every_argv():
             windows_vm.volume_create_argv(), windows_vm.volume_rm_argv(),
             windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
             windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({}),
+            windows_vm.window_argv({}), windows_vm.running_argv(),
             windows_vm.rdp_argv("/usr/bin/xfreerdp3")]
 
 
 # Prefijo con el que run y start sobreviven al cierre del terminal flotante.
 SCOPE = ["/usr/bin/systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+# El cliente de FreeRDP se lanza a través del programa que vigila su ventana.
+WATCH = ["/usr/bin/python3", "-IB", str(windows_vm.VIEWER_SCRIPT), "rdp"]
 
 
 class ArgvTests(unittest.TestCase):
@@ -380,14 +385,22 @@ class FlowCase(unittest.TestCase):
                                                 "XDG_DATA_HOME": str(data)}),
                         patch.object(windows_vm, "reason", return_value=""),
                         patch.object(windows_vm, "preflight", return_value=([], [])),
+                        patch.object(windows_vm, "resource_limits", return_value=LIMITS),
+                        patch.object(windows_vm, "viewer_ready", return_value=True),
                         patch.object(windows_vm, "podman_installed", return_value=True),
                         patch("sys.stdin.isatty", return_value=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.podman = FakePodman()
 
-    def install(self, answer="s", ensure=lambda: 0, language="es"):
-        with patch("builtins.input", return_value=answer) as prompt, \
+    def install(self, answer="s", ensure=lambda: 0, language="es", resources=()):
+        """resources: respuestas a memoria, núcleos y disco; sin ellas, Enter."""
+        typed = iter(resources or ("", "", ""))
+
+        def reply(question):
+            return answer if "[S/n]" in question or "[Y/n]" in question else next(typed)
+
+        with patch("builtins.input", side_effect=reply) as prompt, \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             result = windows_vm.install(ensure=ensure, language=language, runner=self.podman)
         self.prompts = prompt.call_count
@@ -540,14 +553,22 @@ class OpenTests(FlowCase):
         self.assertEqual(result, 0)
         self.assertEqual(self.podman.changes, ["start"])
         self.assertIn(windows_vm.start_argv(), self.podman.argvs)
-        self.assertEqual(self.client.argv, [*SCOPE, self.CLIENT, "/args-from:stdin"])
+        self.assertEqual(self.client.argv, [*SCOPE, *WATCH, self.CLIENT])
         self.assertTrue(self.client.kwargs["start_new_session"])
         self.assertEqual(self.client.options.splitlines(), [
             "/v:127.0.0.1:13389", "/u:swayshell", f"/p:{self.podman.password}", "/cert:tofu",
-            "+clipboard", "/dynamic-resolution",
+            "+clipboard", "/dynamic-resolution", "/wm-class:swayshell-windows-vm",
         ])
         self.assertNotIn(self.podman.password, str([self.client.argv, self.podman.argvs]))
         self.assertNotIn(self.podman.password, output)
+
+    def test_opening_updates_an_older_launcher_and_installs_its_icon(self):
+        icon = windows_vm.icon_path()
+        icon.unlink()
+        self.desktop.write_bytes(windows_vm.DESKTOP_MARKER + b"Icon=computer\n")
+        self.assertEqual(self.open()[0], 0)
+        self.assertIn(b"Icon=swayshell-windows-vm\n", self.desktop.read_bytes())
+        self.assertEqual(icon.read_bytes(), windows_vm.ICON_SOURCE.read_bytes())
 
     def test_without_rdp_it_opens_the_viewer_and_notifies(self):
         result, output = self.open(ready=False)
@@ -562,7 +583,15 @@ class OpenTests(FlowCase):
     def test_a_client_that_fails_at_once_falls_back_to_the_viewer(self):
         self.client = FakeClient(code=131)
         self.assertEqual(self.open()[0], 0)
-        self.assertEqual(self.podman.argvs[-1][-1], windows_vm.VIEWER_URL)
+        self.assertEqual(self.podman.argvs[-1], windows_vm.window_argv(os.environ))
+
+    def test_closing_the_window_at_once_does_not_open_the_viewer(self):
+        for code in (0, 11, 145):
+            with self.subTest(code=code):
+                self.client = FakeClient(code=code)
+                self.podman.argvs.clear()
+                self.assertEqual(self.open()[0], 0)
+                self.assertNotIn(windows_vm.window_argv(os.environ), self.podman.argvs)
 
     def test_open_touches_nothing_without_an_own_container(self):
         for objects in ({}, {"container": {}}):
@@ -582,9 +611,23 @@ class OpenTests(FlowCase):
     def test_install_writes_the_launcher(self):
         content = self.desktop.read_bytes()
         self.assertTrue(content.startswith(b"[Desktop Entry]\nX-Swayshell-WindowsVm=true\n"))
-        self.assertIn(b"Icon=computer\n", content)
+        self.assertIn(b"Icon=swayshell-windows-vm\n", content)
+        self.assertIn(b"StartupWMClass=org.swayshell.WindowsVm\n", content)
         self.assertIn(b'windows_vm.py" open\n', content)
         self.assertNotIn(self.podman.password.encode(), content)
+
+    def test_install_puts_the_icon_in_the_user_theme(self):
+        icon = self.desktop.parents[1] / "icons/hicolor/scalable/apps/swayshell-windows-vm.svg"
+        content = icon.read_bytes()
+        self.assertTrue(content.startswith(windows_vm.ICON_MARKER))
+        self.assertEqual(content, windows_vm.ICON_SOURCE.read_bytes())
+
+    def test_a_foreign_icon_is_left_alone(self):
+        icon = windows_vm.icon_path()
+        icon.write_bytes(b"<svg/>\n")
+        self.assertEqual(self.install()[0], 0)
+        self.assertEqual(icon.read_bytes(), b"<svg/>\n")
+        self.assertTrue(self.desktop.exists())
 
     def test_a_foreign_launcher_is_left_alone(self):
         foreign = b"[Desktop Entry]\nName=Other\n"
@@ -620,6 +663,15 @@ class RemoveTests(FlowCase):
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             result = windows_vm.repair(ensure=lambda: 0, language="es", runner=self.podman)
         return result, output.getvalue()
+
+    def test_removing_the_vm_removes_only_its_own_icon(self):
+        icon = windows_vm.icon_path()
+        self.assertTrue(icon.exists())
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        self.assertFalse(icon.exists())
+        icon.write_bytes(b"<svg/>\n")
+        self.assertEqual(self.remove("n")[0], 0)
+        self.assertEqual(icon.read_bytes(), b"<svg/>\n")
 
     def test_the_launcher_entry_follows_the_shortcut_not_the_kept_state(self):
         entry = {"id": "swayshell-windows-vm.desktop", "path": str(self.desktop)}

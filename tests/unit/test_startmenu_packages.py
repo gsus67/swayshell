@@ -318,24 +318,35 @@ class PackageMenuTests(unittest.TestCase):
                   ({"/usr/bin/podman", clients[0]}, False), ({"/usr/bin/xdg-open", clients[0]}, False)]
         for present, expected in cases:
             with self.subTest(present=sorted(present)), \
+                    patch.object(self.functions["windows_vm"], "viewer_ready", return_value=True), \
                     patch.dict(self.functions, {"available": lambda path, *, present=present: path in present}):
                 self.assertIs(self.helper["component_available"]("windows-vm"), expected)
+        # Sin WebKitGTK falta la ventana propia: instalar o reparar lo añade.
+        with patch.object(self.functions["windows_vm"], "viewer_ready", return_value=False), \
+                patch.dict(self.functions, {"available": lambda _path: True}):
+            self.assertIs(self.helper["component_available"]("windows-vm"), False)
 
     def test_windows_vm_installs_only_official_packages_and_skips_sudo_when_present(self):
         packages = ["podman", "freerdp", "xdg-utils"]
-        for context, expected in (
-            (FEDORA, ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
-                      "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", *packages]),
-            (ARCH, ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", *packages]),
+        fedora, arch = [*packages, "webkitgtk6.0"], [*packages, "webkitgtk-6.0"]
+        for context, names, expected in (
+            (FEDORA, fedora, ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                              "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", *fedora]),
+            (ARCH, arch, ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", *arch]),
         ):
-            with self.subTest(backend=context[0]), patch.dict(self.functions, {
-                "available": lambda path: path == "/usr/bin/sudo",
-                "package_context": lambda _installing, *, context=context: context,
-                "probe": lambda *_args, **_kwargs: "\n".join(packages),
-            }):
+            with self.subTest(backend=context[0]), \
+                    patch.object(self.functions["windows_vm"], "viewer_ready", return_value=False), \
+                    patch.dict(self.functions, {
+                        "available": lambda path: path == "/usr/bin/sudo",
+                        "package_context": lambda _installing, *, context=context: context,
+                        "probe": lambda *_args, names=names, **_kwargs: "\n".join(names),
+                    }):
                 self.assertEqual(self.helper["component_command"]("windows-vm"), expected)
 
         present = {"/usr/bin/sudo", "/usr/bin/podman", "/usr/bin/xdg-open", "/usr/bin/xfreerdp"}
+        ready = patch.object(self.functions["windows_vm"], "viewer_ready", return_value=True)
+        ready.start()
+        self.addCleanup(ready.stop)
         with patch.dict(self.functions, {"available": lambda path: path in present}), \
                 patch("subprocess.run") as run:
             self.assertIsNone(self.helper["component_command"]("windows-vm"))

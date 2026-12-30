@@ -42,6 +42,7 @@ ShellRoot {
                                       power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
                                       firewall: securityWindow, lock: sessionLockScreen, packages: packageWindow,
                                       exeSaves: exeSavesWindow,
+                                      windowsSetup: windowsSetupWindow,
                                       moduleManager: moduleManagerWindow,
                                       openModule: (moduleId, output) => root.openModule(moduleId, output),
                                       standsInFor: (buttonId, output) => root.standsInFor(buttonId, output),
@@ -461,6 +462,8 @@ ShellRoot {
     }
 
     ExeSavesWindow { id: exeSavesWindow }
+
+    WindowsSetupWindow { id: windowsSetupWindow }
 
     ModuleManagerWindow { id: moduleManagerWindow }
 

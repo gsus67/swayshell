@@ -37,6 +37,30 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Panel de pantallas más compacto.** Cada ajuste es una fila con su título a la izquierda; el nombre del
   monitor comparte fila con su botón de encendido, el teclado queda en una sola fila e «Identificar» y
   «Escenas» van lado a lado. Las funciones y el orden del teclado no cambian.
+- **Al cerrar la ventana de Windows, la máquina virtual se detiene.** Cerrar la ventana, sea la de
+  escritorio remoto (FreeRDP) o la del visor, hace una parada normal del contenedor, con su margen de dos
+  minutos para que Windows se apague. No se detiene si falla la conexión o el arranque, si queda otra
+  ventana de Windows abierta, si hay otra operación en curso o si Windows todavía se instala: en ese caso
+  un aviso lo explica. Se considera instalado cuando su escritorio remoto ha respondido alguna vez.
+  Desconectarse o cerrar la sesión desde Windows, o cerrar la pestaña del navegador, no detiene la
+  máquina. Tampoco se detiene mientras quede una conexión al visor en el navegador o a otro
+  escritorio remoto.
+- **La clave de Windows se puede ver o copiar desde los ajustes de su ventana**, solo al pedirlo; la
+  acción de ajustes del menú abre ya en ellos. El visor deja de recargar tras varias contraseñas
+  rechazadas, y un cambio de memoria o núcleos que falla conserva los valores anteriores.
+- **Windows se instala desde una ventana, sin terminal.** La fila Windows abre una ventana con
+  deslizadores de memoria, núcleos y disco (con el valor recomendado), un botón «Instalar» y el progreso
+  por pasos; al terminar abre el visor. Solo se pide la contraseña de administrador (Polkit) si faltan
+  paquetes. Con la máquina creada, el botón ⚙ (o «Ajustes de la máquina virtual de Windows» en el menú)
+  cambia memoria y núcleos: avisa de que Windows se apaga y vuelve a arrancar, recrea solo el contenedor y
+  conserva el disco y los archivos.
+- **La máquina virtual de Windows se ve en su propia ventana y pregunta cuánto puede usar.** Antes de
+  crearla se preguntan la memoria, los núcleos y el tamaño del disco, con lo que tiene el equipo y un
+  valor recomendado que se acepta con Enter; no se permite bajar de los mínimos de Windows y los máximos
+  dejan recursos al anfitrión. Los valores se guardan y la reparación los respeta; con la máquina ya
+  creada no se pregunta nada. La pantalla se abre en una ventana GTK4 con WebKitGTK 6.0 (dependencia
+  nueva, `webkitgtk6.0`) en lugar del navegador, y entra sola sin teclear usuario ni contraseña. Sin
+  WebKitGTK instalado se sigue abriendo el navegador.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la

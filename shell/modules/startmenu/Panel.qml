@@ -334,6 +334,7 @@ FocusScope {
             rustdeskEntry("rustdesk"),
             ...(nativeInstaller || maintenanceData.windows_vm || removals.windows_vm ? [windowsVmRow()] : []),
             ...(removals.windows_vm ? [
+                item("windows-vm-settings", "startmenu.windows_vm_settings", "windows-vm", "Windows virtual machine VM Podman"),
                 item("stop-windows-vm", "startmenu.stop_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
                 item("repair-windows-vm", "startmenu.repair_windows_vm", "windows-vm", "Windows virtual machine VM Podman")
             ] : [])
@@ -864,12 +865,13 @@ FocusScope {
     }
 
     function windowsVmEntry(id: string): var {
-        // Always the Windows glyph: our launcher ships a generic theme icon.
+        // Our own themed icon, with the Windows glyph behind it.
         const entry = appItem(id, "startmenu.windows_vm_row", ["swayshell-windows-vm.desktop"],
             [], "Windows virtual machine VM RDP Podman", "windows-vm");
         // The row label is just "Windows": search must also find it by the full name.
         const aliases = entry.aliases.concat(I18n.t("startmenu.windows_vm"), I18n.fallback["startmenu.windows_vm"] ?? "");
-        return catalogEntry("tools", Object.assign(entry, {appIcon: false, aliases}), "windows_vm");
+        return catalogEntry("tools", Object.assign(entry, {appIcon: false, aliases,
+            iconName: "swayshell-windows-vm"}), "windows_vm");
     }
 
     // Installs (or resumes an install) until our launcher exists; then it opens the machine.
@@ -1251,7 +1253,7 @@ FocusScope {
     // A missing /dev/kvm explains the Windows machine by itself: it is said before an unknown application list,
     // and nothing installs the machine anyway.
     function windowsVmBlocked(entry: var): bool {
-        return (entry.id === "windows-vm" || entry.id === "repair-windows-vm")
+        return ["windows-vm", "repair-windows-vm", "windows-vm-settings"].includes(entry.id)
             && !maintenance.loading && !!maintenanceData.windows_vm_reason;
     }
 
@@ -1631,6 +1633,17 @@ FocusScope {
         } else if (entry.id === "step-files") {
             maintenance.openComputer();
         } else {
+            openWindowsSetup(false);
+        }
+    }
+
+    // La ventana propia instala y ajusta sin terminal; sin ella queda el instalador de siempre.
+    function openWindowsSetup(settings: bool): void {
+        const setup = services?.windowsSetup;
+        if (setup) {
+            setup.openOn(screen, settings);
+            close();
+        } else {
             maintenance.run("windows-vm", "");
         }
     }
@@ -1712,6 +1725,8 @@ FocusScope {
                 manager.openOn(screen);
                 close();
             }
+        } else if (entry.id === "windows-vm" || entry.id === "windows-vm-settings") {
+            openWindowsSetup(entry.id === "windows-vm-settings");
         } else if (entry.id === "exe-saves") {
             const controller = services?.exeSaves;
             if (controller) {

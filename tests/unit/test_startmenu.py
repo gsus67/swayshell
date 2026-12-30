@@ -3874,8 +3874,8 @@ ShellRoot {
                 panel.testMaintenance.data = Object.assign({}, toolsData,
                     {removals: Object.assign({}, panel.removals, {windows_vm: true})});
                 root.require(panel.pages.tools.map(entry => entry.id).join(",")
-                    === "localsend,bitwarden,rustdesk,windows-vm,stop-windows-vm,repair-windows-vm",
-                    "With something to remove, Tools must offer stopping and repairing");
+                    === "localsend,bitwarden,rustdesk,windows-vm,windows-vm-settings,stop-windows-vm,repair-windows-vm",
+                    "With something to remove, Tools must offer settings, stopping and repairing");
                 root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
                     && panel.pages["remove-tools"].some(entry => entry.id === "remove-windows-vm"
                         && entry.app === "tools:windows_vm"),
@@ -3884,7 +3884,7 @@ ShellRoot {
                 searchVm("remove", ["remove-windows-vm"]);
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {windows_vm_reason: "startmenu.windows_vm_kvm"});
-                for (const id of ["windows-vm", "stop-windows-vm", "repair-windows-vm"]) {
+                for (const id of ["windows-vm", "windows-vm-settings", "stop-windows-vm", "repair-windows-vm"]) {
                     const row = panel.pages.tools.find(entry => entry.id === id);
                     root.require(panel.interactive(row) === (id === "stop-windows-vm")
                         && panel.reasonText(row) === (id === "stop-windows-vm" ? "" : I18n.t("startmenu.windows_vm_kvm")),
