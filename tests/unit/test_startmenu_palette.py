@@ -91,7 +91,7 @@ class SearchPaletteTests(unittest.TestCase):
     def test_managed_shortcut_is_free_in_the_base_config(self):
         base = (ROOT / "config/sway-base.conf").read_text(encoding="utf-8")
         bound = [line for line in base.splitlines() if line.startswith("bindsym $mod+p ")]
-        self.assertEqual(bound, ["bindsym $mod+p exec --no-startup-id ~/.local/bin/swayshellctl search"])
+        self.assertEqual(bound, ["bindsym $mod+p exec --no-startup-id ~/.local/bin/swayshell-keys search"])
 
     def run_probe(self, source, marker):
         """Run a QML probe in a throwaway session tree and return its log."""

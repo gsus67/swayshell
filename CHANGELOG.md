@@ -38,6 +38,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Un disco desenchufado ya no impide activar o quitar otro.** `findmnt --verify` rechaza las líneas de
   discos ausentes aunque lleven `nofail`. Las que ya estaban en `/etc/fstab`, con `nofail` o `noauto` y
   el disco desenchufado, quedan fuera de esa comprobación; el resto de errores se sigue rechazando.
+- **Inicio se abre antes con la tecla Super.** Cada pulsación arrancaba `swayshellctl` en Python antes
+  de enviar la llamada IPC (unos 0,12 s frente a 0,03 s de la propia llamada). Super, la paleta de
+  búsqueda, Archivos y la vista de tareas pasan ahora por `~/.local/bin/swayshell-keys`, un script de
+  shell que envía la llamada a la misma instancia; si algo falla, `swayshellctl` sigue dando el mensaje de
+  error en el idioma configurado. Super y la búsqueda cambian al recargar Sway solo si la configuración
+  incluye `sway-base.conf`; los atajos de un bloque ya generado por el instalador (búsqueda, Archivos y
+  vista de tareas) siguen funcionando como antes hasta volver a ejecutar `scripts/install.sh`, y un atajo
+  escrito a mano no cambia. Una instalación anterior al enlace `swayshell-keys` lo recibe al arrancar el
+  servicio; si ese enlace no se puede usar, se avisa sin reemplazar lo que haya en su lugar. Límite: si
+  reasignas uno de estos atajos desde Ajustes y después vuelves a una versión anterior, hay que restaurar
+  ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
+  abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
+  ejecutar `scripts/install.sh` y recargar Sway.
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
