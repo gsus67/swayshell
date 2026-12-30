@@ -15,6 +15,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vista, de las que puede tapar una flotante ni de las de una pantalla girada: en su lugar aparecen el
   icono y «No está a la vista». Se captura un fotograma cada vez que se abre el aviso; se queda en
   memoria y no se escribe en disco.
+- **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
+  terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
+  la instalación de los paquetes elegidos.
+
 ## v0.1.125
 
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
@@ -75,6 +79,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
   abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
   ejecutar `scripts/install.sh` y recargar Sway.
+
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
