@@ -224,7 +224,7 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(runtime["layout"]["left"], [["startmenu"], ["workspaces"]])
             self.assertEqual(runtime["layout"]["center"], [["brightness"], ["nightlight"], ["clock"]])
             self.assertEqual(runtime["layout"]["right"],
-                             [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
+                             [["cpu"], ["memory"], ["display"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
             self.assertFalse((self.root / "config/swayshell/config.json").exists())
             first = path.read_bytes()
             self.assertEqual(CLI["main"](), 0)

@@ -24,7 +24,7 @@
   "layout": {
     "left": [["startmenu"], ["workspaces"]],
     "center": [["brightness"], ["nightlight"], ["clock"]],
-    "right": [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]]
+    "right": [["cpu"], ["memory"], ["display"], ["bluetooth"], ["network"], ["audio"], ["battery"]]
   },
   "modules": {
     "startmenu": {"enabled": true},
@@ -35,6 +35,6 @@
     "gpu": {"enabled": false}, "temperature": {"enabled": false},
     "vpn": {"enabled": false},
     "power": {"enabled": false},
-    "display": {"enabled": false}
+    "display": {"enabled": true}
   }
 }

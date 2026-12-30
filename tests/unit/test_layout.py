@@ -38,12 +38,12 @@ class LayoutTests(unittest.TestCase):
             "center-left": [],
             "center": [["brightness"], ["nightlight"], ["clock"]],
             "center-right": [],
-            "right": [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]],
+            "right": [["cpu"], ["memory"], ["display"], ["bluetooth"], ["network"], ["audio"], ["battery"]],
         })
         expected_order = [
             "startmenu", "workspaces",
             "brightness", "nightlight", "clock",
-            "cpu", "memory", "bluetooth", "network", "audio", "battery",
+            "cpu", "memory", "display", "bluetooth", "network", "audio", "battery",
         ]
         enabled = {row["id"] for row in report if row.get("enabled")}
         self.assertEqual(enabled, set(expected_order))
@@ -62,17 +62,31 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(editor_layout["center-left"], [])
         self.assertEqual(editor_layout["center"], [["brightness"], ["nightlight"], ["clock"]])
         self.assertEqual(editor_layout["center-right"], [])
-        self.assertEqual(editor_layout["right"][:6],
-                         [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
+        self.assertEqual(editor_layout["right"][:7],
+                         [["cpu"], ["memory"], ["display"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
         editor_order = [member for section in ("left", "center-left", "center", "center-right", "right")
                         for group in editor_layout[section] for member in group]
         self.assertEqual(editor_order, report_ids)
+
+    def test_display_is_on_by_default_in_every_design_and_a_saved_choice_wins(self):
+        for name in (None, *CLI["ARRANGEMENTS"]):
+            for saved, expected in ({}, True), ({"modules": {"display": {"enabled": False}}}, False):
+                with self.subTest(design=name, saved=saved):
+                    config = validate_config(saved, self.defaults) if saved else self.defaults
+                    if name is not None:
+                        layout, _ = module_layout(config, self.modules, self.errors, edit_groups=True)
+                        config = validate_config(
+                            CLI["arrange_bar"](CLI["ARRANGEMENTS"][name], config, layout), self.defaults)
+                    runtime, _ = resolve(config, self.modules, self.errors, {}, installed=lambda _: True)
+                    self.assertEqual("display" in runtime["modules"], expected)
+                    shown = {key for groups in runtime["layout"].values() for group in groups for key in group}
+                    self.assertEqual("display" in shown, expected)
 
     def test_settings_list_uses_default_bar_order_and_keeps_existing_config_intact(self):
         expected_order = [
             "startmenu", "workspaces",
             "brightness", "nightlight", "clock",
-            "cpu", "memory", "bluetooth", "network", "audio", "battery",
+            "cpu", "memory", "display", "bluetooth", "network", "audio", "battery",
         ]
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -90,8 +104,8 @@ class LayoutTests(unittest.TestCase):
             fresh = list_settings()
             self.assertEqual(fresh["barLayout"]["left"], [["startmenu"], ["workspaces"], ["systemmenu"], ["tasks"]])
             self.assertEqual(fresh["barLayout"]["center"], [["brightness"], ["nightlight"], ["clock"]])
-            self.assertEqual(fresh["barLayout"]["right"][:6],
-                             [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
+            self.assertEqual(fresh["barLayout"]["right"][:7],
+                             [["cpu"], ["memory"], ["display"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
             expected_report_order = expected_order[:2] + ["systemmenu", "tasks"] + expected_order[2:]
             self.assertEqual([row["id"] for row in fresh["modules"][:len(expected_report_order)]],
                              expected_report_order)

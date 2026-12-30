@@ -123,7 +123,10 @@ Item {
     // Queda un cambio sin deshacer: solo se ofrece reintentarlo.
     readonly property bool unsettled: !busy && (unreverted() || unplaced)
 
-    implicitWidth: Math.round(Theme.fieldWidth * 1.5) + 2 * Theme.spacing
+    // Ancho de la columna de títulos de las filas.
+    readonly property int labelWidth: Math.round(Theme.labelFontSize * 8)
+
+    implicitWidth: Math.round(Theme.fieldWidth * 1.9) + 2 * Theme.spacing
     // Con varias pantallas no cabe: a partir de aquí se desplaza.
     implicitHeight: Math.min(Theme.scaled(520), contents.implicitHeight + 2 * Theme.spacing)
 
@@ -987,9 +990,11 @@ Item {
         return withheld ? I18n.t("display.mode_keep_unsaved", args) : I18n.t("display.mode_keep", args);
     }
 
-    // El título de un grupo de ajustes del monitor.
+    // El título de una fila: va a la izquierda de su control.
     component Caption: Text {
-        width: parent.width
+        width: panel.labelWidth
+        height: Theme.rowHeight
+        verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
         elide: Text.ElideRight
         color: Theme.muted
@@ -1481,20 +1486,6 @@ Item {
 
         Text {
             width: parent.width
-            visible: panel.tab === 0
-            text: I18n.t("display.keyboard")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            color: Theme.muted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.labelFontSize
-            font.capitalization: Font.AllUppercase
-            Accessible.role: Accessible.Heading
-            Accessible.name: text
-        }
-
-        Text {
-            width: parent.width
             visible: panel.tab === 0 && panel.keyboard === null
             text: I18n.t("display.no_keyboard")
             textFormat: Text.PlainText
@@ -1506,40 +1497,38 @@ Item {
             Accessible.name: text
         }
 
-        IconButton {
+        Row {
             width: parent.width
             visible: panel.tab === 0 && panel.keyboard !== null
-            elideLabel: true
-            icon: Icons.glyph("keyboard")
-            label: I18n.t("display.next_layout_action")
-            interactive: !panel.busy
-            onClicked: panel.apply(["layout-next"])
-        }
+            spacing: Theme.spacing
 
-        Text {
-            width: parent.width
-            visible: panel.tab === 0 && panel.keyboard !== null
-            text: panel.keyboard?.active ?? ""
-            textFormat: Text.PlainText
-            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-            color: Theme.text
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.bodyFontSize
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text
-        }
+            Caption {
+                text: I18n.t("display.keyboard")
+                Accessible.role: Accessible.Heading
+            }
 
-        Text {
-            width: parent.width
-            text: I18n.t("display.outputs")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            color: Theme.muted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.labelFontSize
-            font.capitalization: Font.AllUppercase
-            Accessible.role: Accessible.Heading
-            Accessible.name: text
+            Text {
+                width: parent.width - panel.labelWidth - nextLayout.width - 2 * parent.spacing
+                height: Math.max(implicitHeight, Theme.rowHeight)
+                verticalAlignment: Text.AlignVCenter
+                text: panel.keyboard?.active ?? ""
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+            }
+
+            IconButton {
+                id: nextLayout
+                icon: Icons.glyph("keyboard")
+                label: I18n.t("display.next_layout_short")
+                description: I18n.t("display.next_layout_action")
+                interactive: !panel.busy
+                onClicked: panel.apply(["layout-next"])
+            }
         }
 
         Text {
@@ -1555,31 +1544,41 @@ Item {
             Accessible.name: text
         }
 
-        Grid {
-            id: choices
+        Row {
             width: parent.width
             visible: panel.outputs.length > 1
-            columns: 2
-            spacing: Math.round(Theme.spacing / 4)
+            spacing: Theme.spacing
 
-            Repeater {
-                model: panel.outputs
+            Caption {
+                text: I18n.t("display.outputs")
+                Accessible.role: Accessible.Heading
+            }
 
-                IconButton {
-                    required property var modelData
-                    required property int index
-                    objectName: "displayChoose"
-                    ignoreAutoRepeat: true
-                    width: (choices.width - choices.spacing) / 2
-                    elideLabel: true
-                    label: I18n.t("display.monitor_label", {number: index + 1, name: modelData.name})
-                    description: I18n.t("display.choose_monitor", {name: modelData.name})
-                    highlighted: modelData.name === panel.chosen
-                    checkable: true
-                    checked: highlighted
-                    groupChoice: true
-                    interactive: panel.pending === null
-                    onClicked: panel.selectedName = modelData.name
+            Grid {
+                id: choices
+                width: parent.width - panel.labelWidth - parent.spacing
+                columns: 2
+                spacing: Math.round(Theme.spacing / 4)
+
+                Repeater {
+                    model: panel.outputs
+
+                    IconButton {
+                        required property var modelData
+                        required property int index
+                        objectName: "displayChoose"
+                        ignoreAutoRepeat: true
+                        width: (choices.width - choices.spacing) / 2
+                        elideLabel: true
+                        label: I18n.t("display.monitor_label", {number: index + 1, name: modelData.name})
+                        description: I18n.t("display.choose_monitor", {name: modelData.name})
+                        highlighted: modelData.name === panel.chosen
+                        checkable: true
+                        checked: highlighted
+                        groupChoice: true
+                        interactive: panel.pending === null
+                        onClicked: panel.selectedName = modelData.name
+                    }
                 }
             }
         }
@@ -1778,28 +1777,34 @@ Item {
             }
         }
 
-        IconButton {
-            objectName: "displayIdentify"
-            width: parent.width
-            visible: panel.tab === 0 && panel.outputs.length > 1
-            elideLabel: true
-            ignoreAutoRepeat: true
-            label: I18n.t("display.identify")
-            description: I18n.t("display.identify_description")
-            onClicked: panel.identifying = true
-        }
-
-        IconButton {
-            objectName: "displayScenes"
+        Row {
             width: parent.width
             visible: panel.tab === 0
-            elideLabel: true
-            ignoreAutoRepeat: true
-            checkable: true
-            checked: panel.scenesOpen
-            label: I18n.t("display.scenes")
-            description: I18n.t("display.scenes")
-            onClicked: panel.toggleScenes()
+            spacing: Math.round(Theme.spacing / 4)
+
+            IconButton {
+                id: identifyButton
+                objectName: "displayIdentify"
+                width: (parent.width - parent.spacing) / 2
+                visible: panel.outputs.length > 1
+                elideLabel: true
+                ignoreAutoRepeat: true
+                label: I18n.t("display.identify")
+                description: I18n.t("display.identify_description")
+                onClicked: panel.identifying = true
+            }
+
+            IconButton {
+                objectName: "displayScenes"
+                width: identifyButton.visible ? identifyButton.width : parent.width
+                elideLabel: true
+                ignoreAutoRepeat: true
+                checkable: true
+                checked: panel.scenesOpen
+                label: I18n.t("display.scenes")
+                description: I18n.t("display.scenes")
+                onClicked: panel.toggleScenes()
+            }
         }
 
         Text {
@@ -2031,17 +2036,15 @@ Item {
                 // Y los que solo tiene un monitor encendido.
                 readonly property bool settings: listed && modelData.active
                 width: contents.width
-                spacing: Math.round(Theme.spacing / 4)
+                spacing: Math.round(Theme.spacing / 2)
 
                 // Las filas se recrean al releer: hay que volver a mostrar la pregunta.
                 onAskingChanged: if (asking) revealConfirmationLater.start()
                 Component.onCompleted: if (asking) revealConfirmationLater.start()
 
                 function showQuestion(): void {
-                    // Las columnas se recolocan al pintar: se fuerza para medir ya.
-                    buttons.forceLayout();
-                    entry.forceLayout();
-                    contents.forceLayout();
+                    // Filas y columnas se recolocan al pintar: se fuerza para medir ya.
+                    rows.layOut(contents);
                     panel.reveal(prompt, buttons);
                 }
 
@@ -2060,24 +2063,42 @@ Item {
                     }
                 }
 
-                Text {
-                    objectName: "displayOutputName"
+                Row {
                     width: parent.width
                     visible: entry.listed
-                    readonly property string device: panel.deviceName(entry.modelData)
-                    text: device
-                        ? I18n.t("display.output_name", {
-                            name: entry.modelData.name,
-                            device: device
-                        })
-                        : entry.modelData.name
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
+                    spacing: Theme.spacing
+
+                    Text {
+                        objectName: "displayOutputName"
+                        width: parent.width - powerButton.width - parent.spacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        readonly property string device: panel.deviceName(entry.modelData)
+                        text: device
+                            ? I18n.t("display.output_name", {
+                                name: entry.modelData.name,
+                                device: device
+                            })
+                            : entry.modelData.name
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+
+                    IconButton {
+                        id: powerButton
+                        objectName: "displayPower"
+                        ignoreAutoRepeat: true
+                        icon: Icons.glyph("power")
+                        label: I18n.t(entry.modelData.active ? "display.power_off" : "display.power_on")
+                        description: I18n.t(entry.modelData.active ? "display.power_off_description"
+                            : "display.power_on_description", {name: entry.modelData.name})
+                        interactive: !panel.busy && !panel.unsettled && panel.switchable(entry.modelData)
+                        onClicked: panel.switchOutput(entry.modelData)
+                    }
                 }
 
                 Text {
@@ -2091,20 +2112,6 @@ Item {
                     font.pixelSize: Theme.bodyFontSize
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
-                }
-
-                IconButton {
-                    objectName: "displayPower"
-                    width: parent.width
-                    visible: entry.listed
-                    elideLabel: true
-                    ignoreAutoRepeat: true
-                    icon: Icons.glyph("power")
-                    label: I18n.t(entry.modelData.active ? "display.power_off" : "display.power_on")
-                    description: I18n.t(entry.modelData.active ? "display.power_off_description" : "display.power_on_description",
-                        {name: entry.modelData.name})
-                    interactive: !panel.busy && !panel.unsettled && panel.switchable(entry.modelData)
-                    onClicked: panel.switchOutput(entry.modelData)
                 }
 
                 Text {
@@ -2121,41 +2128,47 @@ Item {
                     Accessible.name: text
                 }
 
-                Caption { visible: entry.settings; text: I18n.t("display.brightness") }
-
-                // Portátil: brightnessctl. Externos: DDC/CI con ddcutil. Sin acceso o sin herramienta,
-                // el control queda desactivado y la nota dice por qué.
-                ThemedSlider {
-                    id: brightnessSlider
-                    objectName: "displayBrightness"
-                    readonly property var reading: panel.brightnessOf(entry.modelData)
+                Row {
                     width: parent.width
-                    height: implicitHeight
                     visible: entry.settings
-                    from: 1
-                    to: 100
-                    stepSize: 1
-                    live: false
-                    enabled: reading?.state === "ok"
-                    value: reading?.percent ?? from
-                    Accessible.name: I18n.t("display.brightness_change", {name: entry.modelData.name})
+                    spacing: Theme.spacing
 
-                    // Tras escribir, o si se rechaza, vuelve a mostrar lo leído.
-                    function syncReading(): void {
-                        value = Qt.binding(() => reading?.percent ?? from);
-                    }
+                    Caption { text: I18n.t("display.brightness") }
 
-                    function commit(): void {
-                        if (enabled)
-                            panel.setBrightness(reading, Math.round(value));
-                    }
+                    // Portátil: brightnessctl. Externos: DDC/CI con ddcutil. Sin acceso o sin herramienta,
+                    // el control queda desactivado y la nota dice por qué.
+                    ThemedSlider {
+                        id: brightnessSlider
+                        objectName: "displayBrightness"
+                        readonly property var reading: panel.brightnessOf(entry.modelData)
+                        width: parent.width - panel.labelWidth - parent.spacing
+                        height: implicitHeight
+                        anchors.verticalCenter: parent.verticalCenter
+                        from: 1
+                        to: 100
+                        stepSize: 1
+                        live: false
+                        enabled: reading?.state === "ok"
+                        value: reading?.percent ?? from
+                        Accessible.name: I18n.t("display.brightness_change", {name: entry.modelData.name})
 
-                    onMoved: if (!pressed) commit()
-                    onPressedChanged: if (!pressed) commit()
+                        // Tras escribir, o si se rechaza, vuelve a mostrar lo leído.
+                        function syncReading(): void {
+                            value = Qt.binding(() => reading?.percent ?? from);
+                        }
 
-                    Connections {
-                        target: brightnessWriter
-                        function onExited() { brightnessSlider.syncReading(); }
+                        function commit(): void {
+                            if (enabled)
+                                panel.setBrightness(reading, Math.round(value));
+                        }
+
+                        onMoved: if (!pressed) commit()
+                        onPressedChanged: if (!pressed) commit()
+
+                        Connections {
+                            target: brightnessWriter
+                            function onExited() { brightnessSlider.syncReading(); }
+                        }
                     }
                 }
 
@@ -2190,134 +2203,152 @@ Item {
                     Accessible.name: text
                 }
 
-                Caption { visible: entry.settings; text: I18n.t("display.rotation") }
-
-                Grid {
-                    id: angles
+                Row {
                     width: parent.width
                     visible: entry.settings
-                    columns: 4
-                    spacing: Math.round(Theme.spacing / 4)
+                    spacing: Theme.spacing
 
-                    Repeater {
-                        model: ["0", "90", "180", "270"]
+                    Caption { text: I18n.t("display.rotation") }
 
-                        IconButton {
-                            required property string modelData
-                            objectName: "displayAngle" + modelData
-                            ignoreAutoRepeat: true
-                            width: (angles.width - 3 * angles.spacing) / 4
-                            elideLabel: true
-                            icon: Icons.glyph("orientation-" + modelData)
-                            label: modelData + "°"
-                            description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
-                            highlighted: panel.angle(entry.modelData.transform) === modelData
-                            checkable: true
-                            checked: highlighted
-                            groupChoice: true
-                            interactive: !panel.busy && !panel.unsettled
-                            onClicked: panel.rotate(entry.modelData, modelData)
+                    Grid {
+                        id: angles
+                        width: parent.width - panel.labelWidth - parent.spacing
+                        columns: 4
+                        spacing: Math.round(Theme.spacing / 4)
+
+                        Repeater {
+                            model: ["0", "90", "180", "270"]
+
+                            IconButton {
+                                required property string modelData
+                                objectName: "displayAngle" + modelData
+                                ignoreAutoRepeat: true
+                                width: (angles.width - 3 * angles.spacing) / 4
+                                elideLabel: true
+                                icon: Icons.glyph("orientation-" + modelData)
+                                label: modelData + "°"
+                                description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
+                                highlighted: panel.angle(entry.modelData.transform) === modelData
+                                checkable: true
+                                checked: highlighted
+                                groupChoice: true
+                                interactive: !panel.busy && !panel.unsettled
+                                onClicked: panel.rotate(entry.modelData, modelData)
+                            }
                         }
                     }
                 }
 
                 // Solo las resoluciones y frecuencias que la pantalla anuncia.
-                Caption { visible: entry.settings && resolutions.count > 0; text: I18n.t("display.resolution") }
-
-                Grid {
-                    id: resolutions
-                    readonly property int count: panel.sizes(entry.modelData).length
+                Row {
                     width: parent.width
-                    visible: entry.settings && count > 0
-                    columns: 3
-                    spacing: Math.round(Theme.spacing / 4)
+                    visible: entry.settings && resolutions.count > 0
+                    spacing: Theme.spacing
 
-                    Repeater {
-                        model: panel.sizes(entry.modelData)
+                    Caption { text: I18n.t("display.resolution") }
 
-                        IconButton {
-                            required property string modelData
-                            objectName: "displayResolution" + modelData
-                            ignoreAutoRepeat: true
-                            width: (resolutions.width - 2 * resolutions.spacing) / 3
-                            elideLabel: true
-                            label: modelData
-                            description: I18n.t("display.mode_change", {mode: modelData})
-                            highlighted: panel.sizeOf(entry.modelData.mode) === modelData
-                            checkable: true
-                            checked: highlighted
-                            groupChoice: true
-                            interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
-                                && panel.revertible(entry.modelData)
-                            onClicked: panel.setSize(entry.modelData, modelData)
+                    Grid {
+                        id: resolutions
+                        readonly property int count: panel.sizes(entry.modelData).length
+                        width: parent.width - panel.labelWidth - parent.spacing
+                        columns: 3
+                        spacing: Math.round(Theme.spacing / 4)
+
+                        Repeater {
+                            model: panel.sizes(entry.modelData)
+
+                            IconButton {
+                                required property string modelData
+                                objectName: "displayResolution" + modelData
+                                ignoreAutoRepeat: true
+                                width: (resolutions.width - 2 * resolutions.spacing) / 3
+                                elideLabel: true
+                                label: modelData
+                                description: I18n.t("display.mode_change", {mode: modelData})
+                                highlighted: panel.sizeOf(entry.modelData.mode) === modelData
+                                checkable: true
+                                checked: highlighted
+                                groupChoice: true
+                                interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
+                                    && panel.revertible(entry.modelData)
+                                onClicked: panel.setSize(entry.modelData, modelData)
+                            }
                         }
                     }
                 }
 
-                Caption { visible: entry.settings && pace.count > 1; text: I18n.t("display.refresh_rate") }
-
-                Grid {
-                    id: pace
-                    readonly property int count: panel.rates(entry.modelData).length
+                Row {
                     width: parent.width
-                    visible: entry.settings && count > 1
-                    columns: 3
-                    spacing: Math.round(Theme.spacing / 4)
+                    visible: entry.settings && pace.count > 1
+                    spacing: Theme.spacing
 
-                    Repeater {
-                        model: panel.rates(entry.modelData)
+                    Caption { text: I18n.t("display.refresh_rate") }
 
-                        IconButton {
-                            required property string modelData
-                            objectName: "displayMode" + modelData
-                            ignoreAutoRepeat: true
-                            width: (pace.width - 2 * pace.spacing) / 3
-                            elideLabel: true
-                            label: panel.rateOf(modelData) === "" ? modelData
-                                : I18n.t("display.rate_value", {rate: panel.rateOf(modelData)})
-                            description: I18n.t("display.mode_change", {mode: modelData})
-                            highlighted: entry.modelData.mode === modelData
-                            checkable: true
-                            checked: highlighted
-                            groupChoice: true
-                            interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
-                                && panel.revertible(entry.modelData)
-                            onClicked: panel.setMode(entry.modelData, modelData, objectName)
+                    Grid {
+                        id: pace
+                        readonly property int count: panel.rates(entry.modelData).length
+                        width: parent.width - panel.labelWidth - parent.spacing
+                        columns: 3
+                        spacing: Math.round(Theme.spacing / 4)
+
+                        Repeater {
+                            model: panel.rates(entry.modelData)
+
+                            IconButton {
+                                required property string modelData
+                                objectName: "displayMode" + modelData
+                                ignoreAutoRepeat: true
+                                width: (pace.width - 2 * pace.spacing) / 3
+                                elideLabel: true
+                                label: panel.rateOf(modelData) === "" ? modelData
+                                    : I18n.t("display.rate_value", {rate: panel.rateOf(modelData)})
+                                description: I18n.t("display.mode_change", {mode: modelData})
+                                highlighted: entry.modelData.mode === modelData
+                                checkable: true
+                                checked: highlighted
+                                groupChoice: true
+                                interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
+                                    && panel.revertible(entry.modelData)
+                                onClicked: panel.setMode(entry.modelData, modelData, objectName)
+                            }
                         }
                     }
                 }
 
-                Caption { visible: entry.settings; text: I18n.t("display.scale") }
-
-                Grid {
-                    id: zoom
+                Row {
                     width: parent.width
                     visible: entry.settings
-                    columns: 4
-                    spacing: Math.round(Theme.spacing / 4)
+                    spacing: Theme.spacing
 
-                    Repeater {
-                        model: panel.scales
+                    Caption { text: I18n.t("display.scale") }
 
-                        IconButton {
-                            required property real modelData
-                            objectName: "displayScale" + modelData
-                            ignoreAutoRepeat: true
-                            width: (zoom.width - 3 * zoom.spacing) / 4
-                            elideLabel: true
-                            label: I18n.t("display.scale_value", {scale: modelData})
-                            description: I18n.t("display.scale_change", {scale: modelData})
-                            highlighted: Math.abs(entry.modelData.exact_scale - modelData) < 0.01
-                            checkable: true
-                            checked: highlighted
-                            groupChoice: true
-                            interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
-                            onClicked: panel.setScale(entry.modelData, modelData)
+                    Grid {
+                        id: zoom
+                        width: parent.width - panel.labelWidth - parent.spacing
+                        columns: 4
+                        spacing: Math.round(Theme.spacing / 4)
+
+                        Repeater {
+                            model: panel.scales
+
+                            IconButton {
+                                required property real modelData
+                                objectName: "displayScale" + modelData
+                                ignoreAutoRepeat: true
+                                width: (zoom.width - 3 * zoom.spacing) / 4
+                                elideLabel: true
+                                label: I18n.t("display.scale_value", {scale: modelData})
+                                description: I18n.t("display.scale_change", {scale: modelData})
+                                highlighted: Math.abs(entry.modelData.exact_scale - modelData) < 0.01
+                                checkable: true
+                                checked: highlighted
+                                groupChoice: true
+                                interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
+                                onClicked: panel.setScale(entry.modelData, modelData)
+                            }
                         }
                     }
                 }
-
-                Caption { visible: entry.settings; text: I18n.t("display.adaptive_sync") }
 
                 IconButton {
                     objectName: "displayVrr"

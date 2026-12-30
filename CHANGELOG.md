@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas y teclado viene activado.** En una configuración nueva aparece en la barra desde el primer
+  arranque, también con los diseños que la recolocan. Quien ya tiene `config.json` conserva su elección.
+- **Panel de pantallas más compacto.** Cada ajuste es una fila con su título a la izquierda; el nombre del
+  monitor comparte fila con su botón de encendido, el teclado queda en una sola fila e «Identificar» y
+  «Escenas» van lado a lado. Las funciones y el orden del teclado no cambian.
+
 ## v0.1.124
 
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había
