@@ -694,16 +694,16 @@ ShellRoot {
             width: implicitWidth; height: implicitHeight
         }
         Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
-    }
-    // Buttons that the icon fills, or all but: [side of the button, side of the icon].
-    Repeater {
-        id: tight
-        model: [[32, 32], [34, 32], [35, 32], [32, 40]]
-        Item {
-            required property var modelData
-            width: modelData[0]
-            height: modelData[0]
-            Taskbar.WindowStack { objectName: "tightStack"; count: 3; iconSize: parent.modelData[1] }
+        // Buttons that the icon fills, or all but: [side of the button, side of the icon].
+        Repeater {
+            id: tight
+            model: [[32, 32], [34, 32], [35, 32], [32, 40]]
+            Item {
+                required property var modelData
+                width: modelData[0]
+                height: modelData[0]
+                Taskbar.WindowStack { objectName: "tightStack"; count: 3; iconSize: parent.modelData[1] }
+            }
         }
     }
     function filled() {
