@@ -36,8 +36,6 @@ Singleton {
     property var panelTransparency: undefined
     property string panelMode: "dark"
     property string accentChoice: "auto"
-    property string folderColorChoice: "auto"
-    readonly property color folderColor: Resolved.rgbColor(folderColorChoice) ? folderColorChoice : accent
     readonly property bool light: (panelMode === "auto" ? palette.panelMode || selectedTheme.panelMode : panelMode) === "light"
     readonly property var bundled: bundledPalette(bundledFile.text())
     readonly property bool hasResolvedTheme: Resolved.object(palette) && Resolved.own(palette, "base")
@@ -269,6 +267,8 @@ Singleton {
     readonly property color muted: tone("muted", text)
     readonly property color accent: accentColor()
     readonly property color accentText: contrastingInk(accent)
+    property string folderColorChoice: "auto"
+    readonly property color folderColor: Resolved.rgbColor(folderColorChoice) ? folderColorChoice : accent
     readonly property color warning: tone("warning", text)
     readonly property color critical: tone("critical", text)
     // Only fixed colors allowed (the exception to "no fixed colors"): status traffic light, never themed.
