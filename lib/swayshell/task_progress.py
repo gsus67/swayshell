@@ -8,6 +8,7 @@ import contextlib
 import fcntl
 import os
 import re
+import shutil
 import stat
 import tempfile
 import time
@@ -31,10 +32,14 @@ def create(title, runtime=None):
     if not os.path.isabs(runtime):
         raise OSError("XDG_RUNTIME_DIR is not an absolute path")
     directory = Path(tempfile.mkdtemp(prefix="swayshell-task.", dir=runtime))
-    atomic_json(directory / "state.json", {
-        "title": title, "phase": "running", "status": t("task.running"), "percent": -1, "question": None, "asked": 0,
-        "log": "", "cancellable": True, "declined": False, "summary": "",
-    })
+    try:
+        atomic_json(directory / "state.json", {
+            "title": title, "phase": "running", "status": t("task.running"), "percent": -1, "question": None,
+            "asked": 0, "log": "", "cancellable": True, "declined": False, "summary": "",
+        })
+    except OSError:
+        shutil.rmtree(directory, ignore_errors=True)  # the caller never learns of it, so cannot remove it
+        raise
     return directory
 
 

@@ -179,6 +179,13 @@ class TaskStateTest(unittest.TestCase):
                 patch.object(task_progress, "update", side_effect=OSError(errno.ENOSPC, "full")):
             task_progress.note("Freed 1 MiB")
 
+    def test_a_folder_whose_state_cannot_be_written_is_not_left_behind(self):
+        before = os.listdir(self.runtime)
+        with patch.object(task_progress, "atomic_json", side_effect=OSError(errno.ENOSPC, "full")), \
+                self.assertRaises(OSError):
+            task_progress.create("Title", self.runtime)
+        self.assertEqual(os.listdir(self.runtime), before)
+
     def test_a_long_line_reads_the_same_however_it_arrives(self):
         length = task_progress.LINE_LENGTH
         for line in (b"A" * length + b"B" * 250, b"\x1b[31m" * 100 + b"A" * length + b"B" * 250,
@@ -601,6 +608,19 @@ class TaskWiringTest(unittest.TestCase):
         with patch.object(maintenance, "component_available", lambda _name: True):
             self.assertEqual(maintenance.window_actions(),
                              ["add-flathub", "shell-rollback", "shell-update", "shell-update-main"])
+
+    def test_the_menu_documentation_describes_the_progress_window(self):
+        import maintenance
+
+        document = (ROOT / "docs/STARTMENU.md").read_text(encoding="utf-8")
+        section = " ".join(document.split("\n## Actualizar\n", 1)[1].split("\n## ", 1)[0].split())
+        self.assertIn("**Actualizar swayshell** abre la ventana de progreso", section)
+        with using_language("es"):
+            labels = [t(title) for _component, title in maintenance.WINDOW_ACTIONS.values()]
+            labels.append(t("startmenu.cleanup"))
+        closing = section[section.index("Elige la acción en el menú."):]
+        for label in [*labels, "ventana de progreso", "Detalles", "terminal flotante foot"]:
+            self.assertIn(label, closing)
 
 
 if __name__ == "__main__":

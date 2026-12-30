@@ -15,7 +15,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   final, la tarea no se da por fallida; si no se puede escribir el resultado, se reintenta y, si sigue
   fallando, la ventana se cierra en vez de quedarse como trabajando. Mientras la tarea sigue en marcha,
   una frase lo dice. Interrumpir `swayshellctl update` o cerrar su terminal mientras se busca una
-  actualización ya no deja carpetas temporales.
+  actualización ya no deja carpetas temporales, y tampoco queda una si no se puede preparar la ventana.
 
 ## v0.1.125
 
