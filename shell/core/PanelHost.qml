@@ -217,6 +217,19 @@ Scope {
                 }
             }
 
+            // A panel opened from the quick settings (its button stands in for the module) goes back
+            // to them with the mouse Back button. Above the content, so it also works over its
+            // controls; other buttons reach them. Qt Wayland maps BTN_SIDE to BackButton and
+            // BTN_BACK to ExtraButton4.
+            MouseArea {
+                objectName: "standInBack"
+                anchors.fill: parent
+                enabled: !host.closing && (host.services.standsInFor?.("quicksettings",
+                    host.targetScreen?.name ?? "") ?? []).includes(host.shownId)
+                acceptedButtons: Qt.BackButton | Qt.ExtraButton4
+                onClicked: host.services.openModule("quicksettings", host.targetScreen.name)
+            }
+
             Rectangle {
                 objectName: "panelOutline"
                 anchors.fill: parent

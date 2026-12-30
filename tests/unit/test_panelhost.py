@@ -155,13 +155,133 @@ def probe_host():
     host = host.replace(
         "    function close():",
         "    function press(key) { keys.keyClick(key, 0, 0); }\n"
-        "    function click(item, x, y) { keys.mouseClick(item, x, y, Qt.LeftButton, 0, 0); }\n\n"
+        "    function click(item, x, y, button) { keys.mouseClick(item, x, y, button ?? Qt.LeftButton, 0, 0); }\n\n"
         "    function close():",
     )
     return host.replace("        MouseArea {", "        TestEvent { id: keys }\n\n        MouseArea {", 1)
 
 
 class PanelHostTests(unittest.TestCase):
+    @unittest.skipUnless(QS, "quickshell requerido para probar PanelHost")
+    def test_quickshell_mouse_back_returns_to_quick_settings_over_any_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            # A control that takes every button: only something above it can still see Back.
+            (shell / "TestPanel.qml").write_text("""
+import QtQuick
+
+Item {
+    required property var settings
+    required property var screen
+    required property var services
+    property var received: []
+    implicitWidth: 240
+    implicitHeight: 120
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        onClicked: mouse => parent.received = parent.received.concat([mouse.button])
+    }
+}
+""", encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var stoodIn: ["display"]
+    property var opened: []
+    QtObject { id: appearance; property bool running: false }
+
+    ProbeHost {
+        id: host
+        services: ({
+            appearance,
+            standsInFor: (button, output) => button === "quicksettings" ? root.stoodIn : [],
+            openModule: (id, output) => { root.opened.push(id); return true; }
+        })
+    }
+
+    function report() {
+        const panel = host.panelItem;
+        const click = button => host.click(panel, panel.width / 2, panel.height / 2, button);
+        click(Qt.BackButton);
+        click(Qt.ExtraButton4);
+        click(Qt.LeftButton);
+        const stoodIn = {opened: root.opened.slice(), received: panel.received.slice()};
+        // With its own button on the bar there is nothing to go back to.
+        root.stoodIn = [];
+        click(Qt.BackButton);
+        return {stoodIn, own: {opened: root.opened, received: panel.received},
+                expected: [Qt.LeftButton, Qt.BackButton]};
+    }
+
+    // Every path ends the process: a failure is reported, never left running.
+    Timer {
+        interval: 200
+        running: true
+        onTriggered: host.toggle({id: "display", settings: {}, panel: Qt.resolvedUrl("TestPanel.qml")},
+                                 Quickshell.screens[0], 100, 30, "top")
+    }
+
+    Timer {
+        interval: 1000
+        running: true
+        onTriggered: {
+            try {
+                console.log("BACK " + JSON.stringify(root.report()));
+            } catch (error) {
+                console.log("BACK_ERROR " + error);
+            }
+            Qt.quit();
+        }
+    }
+
+    Timer {
+        interval: 8000
+        running: true
+        onTriggered: {
+            console.log("BACK_ERROR watchdog");
+            Qt.exit(1);
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            try:
+                result = run_in_group(
+                    [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                    env=env, timeout=20,
+                )
+            except subprocess.TimeoutExpired as error:
+                self.fail(f"Panel probe timed out\n{error.stdout!r}\n{error.stderr!r}")
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("BACK_ERROR", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("BACK ", 1)[1]
+                                     for line in output.splitlines() if "BACK " in line))
+            left, back = report["expected"]
+            self.assertEqual(report["stoodIn"],
+                             {"opened": ["quicksettings", "quicksettings"], "received": [left]})
+            self.assertEqual(report["own"],
+                             {"opened": ["quicksettings", "quicksettings"], "received": [left, back]})
+
     @unittest.skipUnless(QS, "quickshell requerido para probar los paneles flotantes")
     def test_quickshell_only_eleven_and_crystal_float_panels(self):
         with tempfile.TemporaryDirectory() as directory:
