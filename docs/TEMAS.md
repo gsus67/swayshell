@@ -752,9 +752,11 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   [Sin iconos repetidos](#sin-iconos-repetidos)).
 - El panel de Ajustes rápidos muestra los mismos seis
   [mosaicos que Eleven](#ajustes-rápidos) en dos columnas, con el icono en un
-  círculo que toma el color de acento cuando está activo. Volumen y brillo van
-  en sendas tarjetas. Las flechas, **Tab**, **Espacio**, **Intro** y **Escape**
-  funcionan igual, y un mosaico sin su hardware o servicio no deja hueco.
+  círculo que toma el color de acento cuando está activo. Volumen, micrófono,
+  brillo y las listas de redes Wi-Fi y dispositivos Bluetooth, cuando aparecen,
+  van en sendas tarjetas. Las flechas, **Tab**, **Espacio**, **Intro** y
+  **Escape** funcionan igual, y un mosaico sin su hardware o servicio no deja
+  hueco.
 - El panel del reloj muestra el [calendario](#calendario) y, debajo, el
   [centro de notificaciones](#centro-de-notificaciones) de Eleven, cada uno en
   su tarjeta. **No molestar** silencia los avisos no críticos, desde ese panel o
