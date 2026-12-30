@@ -45,6 +45,8 @@ NOTIFY = "/usr/bin/notify-send"
 MAINTENANCE = Path(__file__).resolve().with_name("maintenance.py")
 DESKTOP_ID = "swayshell-windows-vm.desktop"
 DESKTOP_MARKER = b"[Desktop Entry]\nX-Swayshell-WindowsVm=true\n"
+ICON_SOURCE = Path(__file__).resolve().parents[2] / "icons/system/swayshell-windows-vm.svg"
+ICON_MARKER = b"<!-- X-Swayshell-WindowsVm -->\n"
 # Cuánto se espera al RDP antes de pasar al visor, y cada cuánto se pregunta.
 RDP_WAIT_SECONDS = 120
 RDP_POLL_SECONDS = 2
@@ -241,7 +243,9 @@ def rdp_argv(client):
 
 def rdp_input(password):
     options = (f"/v:127.0.0.1:{RDP_PORT}", f"/u:{USERNAME}", f"/p:{password}", "/cert:tofu",
-               "+clipboard", "/dynamic-resolution")
+               "+clipboard", "/dynamic-resolution",
+               # El mismo nombre que el .desktop: así la barra y el dock usan su icono.
+               f"/wm-class:{DESKTOP_ID.removesuffix('.desktop')}")
     return "".join(f"{option}\n" for option in options)
 
 
@@ -262,8 +266,39 @@ def desktop_entry():
     return DESKTOP_MARKER + (
         f"Type=Application\nName={names['es']}\nName[en]={names['en']}\n"
         f"Exec=/usr/bin/python3 -IB {script} open\n"
-        "Terminal=false\nIcon=computer\nCategories=System;\n"
+        "Terminal=false\nIcon=swayshell-windows-vm\nStartupWMClass=org.swayshell.WindowsVm\n"
+        "Categories=System;\n"
     ).encode()
+
+
+def icon_path():
+    from exe_thumbnail import user_path
+
+    return user_path("XDG_DATA_HOME", ".local/share") / "icons/hicolor/scalable/apps" / ICON_SOURCE.name
+
+
+def _write_icon():
+    """Instala el icono propio en el tema del usuario; uno ajeno se conserva."""
+    from exe_handler import managed_file, write_file
+
+    path = icon_path()
+    try:
+        replace = managed_file(path, ICON_MARKER)
+    except FileExistsError:
+        return
+    write_file(path, ICON_SOURCE.read_bytes(), 0o644, replace=replace)
+
+
+def _remove_icon():
+    from exe_handler import managed_file
+
+    path = icon_path()
+    try:
+        ours = managed_file(path, ICON_MARKER)
+    except (OSError, ValueError):
+        return
+    if ours:
+        path.unlink(missing_ok=True)
 
 
 def write_launcher():
@@ -278,6 +313,7 @@ def write_launcher():
             print(t("startmenu.windows_vm_launcher_foreign", path=path))
             return
         write_file(path, desktop_entry(), 0o644, replace=replace)
+        _write_icon()
     except (OSError, ValueError):
         print(t("startmenu.windows_vm_launcher_failed"))
 
@@ -891,6 +927,9 @@ def open_vm(*, runner=None, popen=None):
         if (client := rdp_client()) is None:
             print(t("startmenu.windows_vm_missing"))
             return 1
+        # Una máquina ya instalada estrena así el icono.
+        if _own_launcher():
+            write_launcher()
         if code := _step(runner, start_argv()):
             return code
         if _wait_for_rdp():
@@ -1100,6 +1139,7 @@ def _remove_without_podman():
     if _own_launcher() and not confirm("startmenu.windows_vm_remove_confirm"):
         return None
     _remove_launcher()
+    _remove_icon()
     certificate_path().unlink(missing_ok=True)
     state_path().unlink(missing_ok=True)
     # El disco sigue en el almacén de Podman, que ya no se puede consultar.
@@ -1135,6 +1175,7 @@ def _remove(runner):
             if runner(image_rm_argv(image), check=False).returncode:
                 print(t("startmenu.windows_vm_image_kept"))
         _remove_launcher()
+    _remove_icon()
     # Sin él, una máquina nueva no choca con el certificado de la anterior.
     certificate_path().unlink(missing_ok=True)
     print(t("startmenu.windows_vm_packages_kept"))

@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.test_windows_vm import GIB, LIMITS, FakePodman, FlowCase, windows_vm
 
 import windows_viewer

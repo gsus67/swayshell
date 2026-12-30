@@ -862,12 +862,13 @@ FocusScope {
     }
 
     function windowsVmEntry(id: string): var {
-        // Always the Windows glyph: our launcher ships a generic theme icon.
+        // Our own themed icon, with the Windows glyph behind it.
         const entry = appItem(id, "startmenu.windows_vm_row", ["swayshell-windows-vm.desktop"],
             [], "Windows virtual machine VM RDP Podman", "windows-vm");
         // The row label is just "Windows": search must also find it by the full name.
         const aliases = entry.aliases.concat(I18n.t("startmenu.windows_vm"), I18n.fallback["startmenu.windows_vm"] ?? "");
-        return catalogEntry("tools", Object.assign(entry, {appIcon: false, aliases}), "windows_vm");
+        return catalogEntry("tools", Object.assign(entry, {appIcon: false, aliases,
+            iconName: "swayshell-windows-vm"}), "windows_vm");
     }
 
     // Installs (or resumes an install) until our launcher exists; then it opens the machine.

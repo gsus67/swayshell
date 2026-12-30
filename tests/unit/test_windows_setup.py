@@ -4,9 +4,13 @@ import io
 import json
 import re
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.test_windows_vm import LIMITS, ROOT, FlowCase, windows_vm
 
 import maintenance
