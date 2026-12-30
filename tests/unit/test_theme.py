@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import runpy
@@ -7,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from itertools import pairwise
+from itertools import combinations, pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -357,7 +358,7 @@ ShellRoot {
             clear_alpha, clear_limit = json.loads(outputs["CLEAR"])
             self.assertTrue(0 <= clear_limit <= 100)
             self.assertAlmostEqual(clear_alpha, 1 - min(70, clear_limit) / 100, places=3)
-            self.assertEqual((outputs["FALLBACK"], outputs["LOCAL"]), ("#a6e3a1", "#765432"))
+            self.assertEqual((outputs["FALLBACK"], outputs["LOCAL"]), ("#a7e3a0", "#765432"))
             self.assertEqual(outputs["INVALID"], outputs["BUILTIN"])
 
     def test_named_accents_keep_colors_in_theme(self):
@@ -1258,13 +1259,13 @@ ShellRoot {
         })
         self.assertEqual(eleven["namedAccents"], {
             "blue": ["#0067c0", "#0067c0"],
-            "brown": ["#775338", "#775338"],
-            "cyan": ["#006b76", "#006b76"],
-            "green": ["#14733b", "#14733b"],
-            "magenta": ["#8344a5", "#8344a5"],
-            "orange": ["#a9460b", "#a9460b"],
-            "red": ["#b42318", "#b42318"],
-            "yellow": ["#805b00", "#805b00"],
+            "brown": ["#532f28", "#532f28"],
+            "cyan": ["#0e6a7c", "#0e6a7c"],
+            "green": ["#00753f", "#00753f"],
+            "magenta": ["#842a92", "#842a92"],
+            "orange": ["#b34700", "#b34700"],
+            "red": ["#b8144b", "#b8144b"],
+            "yellow": ["#726403", "#726403"],
         })
 
     def test_eleven_bar_defaults_yield_to_the_user_choice(self):
@@ -1560,6 +1561,33 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
 
+    # Smallest CIELAB distance (dE76) between two named accents of a theme: folders are painted with them too,
+    # so every pair has to look like two colors, not two shades of one.
+    ACCENT_DISTANCE = 45
+
+    @classmethod
+    def cielab(cls, color):
+        red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                            for value in cls.channels(color))
+        ratios = ((0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / 0.95047,
+                  0.2126729 * red + 0.7151522 * green + 0.0721750 * blue,
+                  (0.0193339 * red + 0.1191920 * green + 0.9503041 * blue) / 1.08883)
+        x, y, z = (value ** (1 / 3) if value > 216 / 24389 else (24389 / 27 * value + 16) / 116
+                   for value in ratios)
+        return 116 * y - 16, 500 * (x - y), 200 * (y - z)
+
+    def test_named_accents_are_told_apart_in_every_theme_and_mode(self):
+        # The accent is painted as the theme writes it, in glass and solid alike, so the table of each
+        # theme is what has to be told apart. Contrast is checked by the test above and the glass limits.
+        for name in self.bundled_theme_names():
+            for mode, _palette, accents in self.theme_palettes(name):
+                named = sorted(accent for accent in accents if accent != "auto")
+                for first, second in combinations(named, 2):
+                    with self.subTest(case=f"{name} {mode}", accents=f"{first}-{second}"):
+                        self.assertGreaterEqual(
+                            math.dist(self.cielab(accents[first]), self.cielab(accents[second])),
+                            self.ACCENT_DISTANCE)
+
     def test_bar_layout_chips_ink_keeps_4_5_to_1_on_the_opaque_card_and_on_the_accent_fill(self):
         # BarLayoutEditor chips: idle they write text (active module) or muted (not active) over the panel,
         # inside a card; under the pointer or the focus they take the solid accent and accentText. Neither
@@ -1631,14 +1659,14 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
             "switch": "pill", "controlRadius": 10, "panelRadius": 16, "borderWidth": 1, "rowStyle": "card",
         })
         self.assertEqual(crystal["namedAccents"], {
-            "blue": ["#8fb4ff", "#304c9e"],
-            "brown": ["#d8b08c", "#68442c"],
-            "cyan": ["#7fd3e0", "#005563"],
-            "green": ["#8fd6a3", "#175a31"],
-            "magenta": ["#d9a5f0", "#6c3489"],
-            "orange": ["#ffb07a", "#853a0c"],
-            "red": ["#ff9d96", "#9a1f19"],
-            "yellow": ["#f0c36a", "#654700"],
+            "blue": ["#8ab1ff", "#005dc7"],
+            "brown": ["#edcd9b", "#40251c"],
+            "cyan": ["#4dd6e6", "#0a607f"],
+            "green": ["#85e09a", "#036d46"],
+            "magenta": ["#f894ff", "#6c0070"],
+            "orange": ["#ff9d2e", "#a33c00"],
+            "red": ["#ff94a9", "#b52656"],
+            "yellow": ["#f6eb55", "#6b6000"],
         })
 
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el alfa de los fondos")
