@@ -11,7 +11,8 @@ Scope {
     readonly property var values: I3.workspaces.values.map(workspace => ({
         number: workspace.number,
         name: workspace.name,
-        monitor: workspace.monitor ? {name: workspace.monitor.name} : null,
+        // Never workspace.monitor: Quickshell can keep it dangling after its output is removed.
+        monitor: workspace.lastIpcObject?.output ? {name: workspace.lastIpcObject.output} : null,
         focused: workspace.focused,
         active: workspace.active,
         urgent: workspace.urgent,
@@ -44,6 +45,9 @@ Scope {
             } catch (error) {
                 return;
             }
+            // Quickshell drops the "move" of a workspace it does not know, as when an output returns.
+            if (event.type === "workspace" && change === "move")
+                refresh.relist = true;
             if (["new", "close", "move", "floating", "init", "empty", "rename", "reload"].includes(change))
                 refresh.start();
         }
@@ -52,8 +56,15 @@ Scope {
     Timer {
         id: refresh
 
+        property bool relist: false
+
         interval: 75
         onTriggered: {
+            if (relist) {
+                relist = false;
+                I3.refreshWorkspaces();
+                I3.refreshMonitors();
+            }
             if (treeReader.busy)
                 restart();
             else if (I3.socketPath)
@@ -85,7 +96,7 @@ Scope {
     function activate(entry: var, output: var): void {
         if (entry.workspace !== null) {
             I3.workspaces.values.find(workspace => workspace.name === entry.workspace.name
-                && workspace.monitor?.name === output)?.activate();
+                && workspace.lastIpcObject?.output === output)?.activate();
         } else if (typeof output === "string" && /^[A-Za-z0-9._-]+$/.test(output)
                    && Number.isInteger(entry.number) && entry.number > 0) {
             I3.dispatch("focus output " + output);
