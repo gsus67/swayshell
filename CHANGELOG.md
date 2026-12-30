@@ -25,11 +25,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   máximo es lo que cabe en el sistema de archivos entero y no el espacio libre de ahora, que el
   propio disco ya ocupa, así que siempre puedes escribir el que tenía. Con un disco ya usado, tener
   menos de 40 GiB libres avisa, pero ya no impide instalar.
-  Un estado de v0.1.127 sin los recursos, pero con el disco usado o Windows instalado, también es de
-  tamaño desconocido si el contenedor no lo dice; alcanza a las máquinas anteriores que v0.1.127
-  llegó a abrir. Límite conocido: un estado sin recursos ni esas marcas, como `{"version": 1}`, no
-  se distingue del de una versión anterior y se toma por los valores originales (disco de 64 GB),
-  aunque v0.1.127 también podía dejarlo tras elegir otros.
+  Un estado de v0.1.127 o v0.1.128 sin los recursos, pero con el disco usado o Windows instalado,
+  también es de tamaño desconocido si el contenedor no lo dice; alcanza a las máquinas anteriores
+  que esas versiones llegaron a abrir. Límite conocido: un estado sin recursos ni esas marcas, como
+  `{"version": 1}`, no se distingue del de una versión anterior a ellas y se toma por los valores
+  originales (disco de 64 GB), aunque v0.1.127 y v0.1.128 también podían dejarlo tras elegir
+  otros.
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.

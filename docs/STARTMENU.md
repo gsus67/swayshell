@@ -942,10 +942,10 @@ ventana **Windows** (`windows_setup.py`):
   quita la máquina conservando los datos y usa «Instalar»; sin contenedor, usa
   «Instalar» y elige un disco no menor que el que tenía. Un estado anterior a
   v0.1.127 se toma por los valores originales (4 GB de memoria, 2 núcleos y
-  disco de 64 GB). Límite conocido: v0.1.127 también podía dejar un estado así,
-  como `{"version": 1}`, aunque hubieras elegido otros valores. Si elegiste un
-  disco mayor y el contenedor no existe o no se puede leer, no uses «Reparar»:
-  usa «Instalar» y elige ese tamaño. Si el contenedor existe pero no se puede
+  disco de 64 GB). Límite conocido: v0.1.127 y v0.1.128 también podían dejar un
+  estado así, como `{"version": 1}`, aunque hubieras elegido otros valores. Si
+  elegiste un disco mayor y el contenedor no existe o no se puede leer, no uses
+  «Reparar»: usa «Instalar» y elige ese tamaño. Si el contenedor existe pero no se puede
   leer, antes tienes que quitar la máquina conservando los datos («Quitar», sin
   aceptar la segunda confirmación): con el contenedor, «Instalar» solo lo
   arranca.
