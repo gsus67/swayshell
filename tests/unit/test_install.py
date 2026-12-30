@@ -2413,6 +2413,54 @@ class InstallTests(unittest.TestCase):
         self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
         self.assertEqual(keybindings.read_bytes(), b"# generated\n# swayshell-overrides: []\n")
 
+    @staticmethod
+    def effective_bindings(config):
+        """What Sway keeps bound: --release, --locked… tell two bindings of one combination apart."""
+        state = {}
+        for line in config.splitlines():
+            words = line.split()
+            if words[:1] not in ([b"bindsym"], [b"unbindsym"]):
+                continue
+            index = next(i for i in range(1, len(words)) if not words[i].startswith(b"--"))
+            key = (words[index].lower(), frozenset(words[1:index]) - {b"--no-warn"})
+            if words[0] == b"bindsym":
+                state[key] = b" ".join(words[index + 1:])
+            else:
+                del state[key]  # Sway rejects an unbindsym of what nothing binds.
+        return state
+
+    def test_autostart_frees_a_new_default_that_a_settings_choice_cannot_replace(self):
+        opens = b"exec --no-startup-id ~/.local/bin/swayshell-keys startmenu"
+        supers = [b"bindsym --release Super_L " + opens, b"bindsym --release Super_R " + opens]
+        unbind_supers = [b"unbindsym --release Super_L", b"unbindsym --release Super_R"]
+        toggle = self.override("Mod4+space", "Mod4+t", "focus mode_toggle")
+        moved_toggle = [b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle"]
+        for combo, items, extra, flag, command in (
+            ("Mod1+F4", [], [], b"--release", opens),
+            ("Mod4+Control+space", [], [], b"--release", opens),
+            ("Mod4+space", [toggle], moved_toggle, b"--release", opens),
+            ("Mod1+F4", [], [], b"--locked", b"exec mine"),
+        ):
+            with self.subTest(combo=combo, flag=flag):
+                start = flag == b"--release"
+                own = supers if start else [b"bindsym --locked XF86AudioPlay exec mine"]
+                unbind = unbind_supers if start else [b"unbindsym --locked XF86AudioPlay"]
+                item = {**self.override("Super_L" if start else "XF86AudioPlay", combo, command.decode()),
+                        "flags": [flag.decode()]}
+                chosen = b"bindsym " + flag + b" " + combo.encode() + b" " + command
+                keybindings = self.overrides_file(items + [item], *extra, *unbind, chosen)
+                old_config = b"\n".join((b"bindsym Mod4+space focus mode_toggle", *own)) + b"\n"
+                self.installed_lines(old_config)
+                migrated = keybindings.read_bytes()
+                bound = self.effective_bindings(self.sway_config.read_bytes() + b"\n" + migrated)
+                key = combo.lower().encode()
+                self.assertEqual({name: value for name, value in bound.items() if name[0] == key},
+                                 {(key, frozenset((flag,))): command})
+                # Rolling back leaves the previous base: every unbindsym still finds its binding.
+                self.effective_bindings(old_config + migrated)
+                self.installed_lines(old_config)
+                self.assertEqual(keybindings.read_bytes(), migrated)
+
     def test_apply_at_start_reloads_sway_after_migrating_the_shortcuts(self):
         keybindings = self.overrides_file(
             [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],

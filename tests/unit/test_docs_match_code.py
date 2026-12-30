@@ -229,6 +229,14 @@ class AccentDocTest(unittest.TestCase):
                 self.assertIn(f"`{theme}`", paragraph)
 
 
+class ChangelogTest(unittest.TestCase):
+    def test_every_version_heading_follows_a_blank_line(self):
+        lines = read("CHANGELOG.md").splitlines()
+        glued = [line for previous, line in zip(lines, lines[1:], strict=False)
+                 if line.startswith("## ") and previous.strip()]
+        self.assertEqual(glued, [])
+
+
 class KeysDocTest(unittest.TestCase):
     NAMES: ClassVar[dict[str, str]] = {"mod4": "Super", "mod1": "Alt", "control": "Ctrl", "shift": "Shift",
                                        "escape": "Esc", "tab": "Tab", "e": "E", "p": "P",

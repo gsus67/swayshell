@@ -223,6 +223,9 @@ CLOSE_WINDOW = b"bindsym Mod1+F4 kill"
 KEPT_ORIGIN = "Mod4+Control+Mod3+F34"
 # The first line of a keybindings.conf written from Settings (shell/core/SwayKeys.js).
 OVERRIDES_TAG = b"# swayshell-overrides: "
+# The options by which Sway tells two bindings of one combination apart (SWAY_BINDING_FLAGS there).
+IDENTITY_OPTIONS = frozenset((b"--release", b"--locked", b"--inhibited", b"--whole-window", b"--border",
+                              b"--exclude-titlebar"))
 
 
 def client_colors(palette):
@@ -486,6 +489,17 @@ def binds(line, combo):
             and next((combo_key(word) for word in words[1:] if not word.startswith(b"--")), None) == combo)
 
 
+def binding_options(words):
+    """The leading options of a binding that keep it apart from another one of its combination."""
+    options = []
+    for word in words:
+        if not word.startswith(b"--"):
+            break
+        if word in IDENTITY_OPTIONS or word.startswith(b"--input-device="):
+            options.append(word)
+    return tuple(sorted(options))
+
+
 def migrated_overrides(content, commands):
     """keybindings.conf adapted to the new defaults, keeping every choice made in Settings.
 
@@ -555,20 +569,29 @@ def migrated_overrides(content, commands):
                  for kept in ((TOGGLE_GUARD, line) if line == UNBIND_TOGGLE else (line,))]
 
     # A combination chosen in Settings while it was free is a default now: the choice still
-    # wins, without Sway warning that it overwrites a binding.
-    unbound = set()
-    for index, line in enumerate(lines):
+    # wins, without Sway warning that it overwrites a binding. A binding with other options
+    # does not overwrite the default, which would stay active too: it is removed first.
+    held = {key: {binding_options(command.split()) for command in commands.get(key, ()) if command}
+            for key in (START_COMBO, TOGGLE_COMBO, CLOSE_COMBO)}
+    result = []
+    for line in lines:
         words = line.split()
-        if len(words) < 2 or line != line.lstrip():
-            continue
-        flags = [word for word in words[1:] if word.startswith(b"--")]
-        key = next((combo_key(word) for word in words[1:] if not word.startswith(b"--")), None)
-        if words[0] == b"unbindsym":
-            unbound.add(key)
-        elif (words[0] == b"bindsym" and b"--no-warn" not in flags and key not in unbound
-                and key in (START_COMBO, TOGGLE_COMBO, CLOSE_COMBO) and key in commands):
-            lines[index] = line.replace(b"bindsym ", b"bindsym --no-warn ", 1)
-    return b"\n".join(lines)
+        index = next((i for i in range(1, len(words)) if not words[i].startswith(b"--")), None)
+        key = None if index is None or line != line.lstrip() else combo_key(words[index])
+        if key in held:
+            options = binding_options(words[1:])
+            if words[0] == b"unbindsym":
+                held[key].discard(options)
+            # A guard (`--no-warn … nop`) is not a choice: the unbindsym after it does the work.
+            elif words[0] == b"bindsym" and not (b"--no-warn" in words[1:index] and words[index + 1:] == [b"nop"]):
+                for other in sorted(held[key] - {options}):
+                    target = b" ".join((*other, words[index]))
+                    result += [b"bindsym --no-warn " + target + b" nop", b"unbindsym " + target]
+                if options in held[key] and b"--no-warn" not in words[1:index]:
+                    line = line.replace(b"bindsym ", b"bindsym --no-warn ", 1)
+                held[key] = set()
+        result.append(line)
+    return b"\n".join(result)
 
 
 def direct_program(arguments):
