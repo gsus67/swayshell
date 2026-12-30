@@ -195,7 +195,16 @@ BROWSER_TOOLS = {
     "vivaldi": (("/usr/bin/vivaldi-stable",), (), ("vivaldi",)),
     "edge": (("/usr/bin/microsoft-edge-stable",), (), ()),
 }
-CATALOG_TOOLS = DEVELOPMENT_TOOLS | CREATION_TOOLS | BROWSER_TOOLS
+# Network and password auditing tools, meant only for one's own or authorized networks and computers.
+CYBERSECURITY_TOOLS = {
+    "nmap": (("/usr/bin/nmap",), ("nmap",), ("nmap",)),
+    "wireshark": (("/usr/bin/wireshark",), ("wireshark",), ("wireshark-qt",)),
+    "hydra": (("/usr/bin/hydra",), ("hydra",), ("hydra",)),
+    "medusa": (("/usr/bin/medusa",), ("medusa",), ("medusa",)),
+    "john": (("/usr/bin/john",), ("john",), ("john",)),
+    "arp-scan": (("/usr/bin/arp-scan",), ("arp-scan",), ("arp-scan",)),
+}
+CATALOG_TOOLS = DEVELOPMENT_TOOLS | CREATION_TOOLS | BROWSER_TOOLS | CYBERSECURITY_TOOLS
 TOOL_FALLBACK_FLATPAKS = {
     "handbrake": "app/fr.handbrake.ghb//stable",
     "brave": "app/com.brave.Browser//stable",
@@ -1719,7 +1728,8 @@ def execute_catalog_tool_install(name):
         return package_command(context, True, missing, set(missing), assume_yes=True)
 
     args = package_command(context, True, missing, set(missing), assume_yes=True)
-    result = confirm_command(args, label, package_source(context), install_args, install=True)
+    warning = "startmenu.cybersecurity_warning" if name in CYBERSECURITY_TOOLS else ""
+    result = confirm_command(args, label, package_source(context), install_args, warning=warning, install=True)
     if result != 0:
         return result
     after = installed_package_set()
@@ -3196,6 +3206,7 @@ def removal_inventory():
         "development": [name for name in DEVELOPMENT_TOOLS if name in tools],
         "creation": [name for name in CREATION_TOOLS if name in tools],
         "browsers": [name for name in BROWSER_TOOLS if name in tools],
+        "cybersecurity": [name for name in CYBERSECURITY_TOOLS if name in tools],
         "packages": bool(installed),
         "user_packages": bool(explicit),
         "aur": bool(context and context[0] == PACMAN and foreign_package_names()),

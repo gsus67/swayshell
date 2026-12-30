@@ -24,6 +24,7 @@ centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 | Primeros pasos | Guía corta en Inicio para quien empieza a usar el escritorio ([Primeros pasos](STARTMENU.md#primeros-pasos)). |
 | Desarrollo y creación | **Instalar → Desarrollo** (entre otras, Git, Python, Node.js y Neovim) e **Instalar → Creación y streaming** (entre otras, OBS Studio, Kdenlive y GIMP). |
 | Navegadores | **Instalar → Navegadores** (entre otros, Firefox, Chromium y Brave) y **Eliminar → Navegadores** para quitar los que instaló swayshell. |
+| Ciberseguridad | **Instalar → Ciberseguridad** (Nmap, Wireshark, Hydra, Medusa, John the Ripper y arp-scan, solo para redes y equipos propios o autorizados) y **Eliminar → Ciberseguridad** para quitar las que instaló swayshell. |
 | Máquina virtual de Windows | **Instalar → Herramientas**, para programas que no funcionan con Wine. Requiere x86_64 y `/dev/kvm`; la licencia de Windows corre por tu cuenta ([detalles](STARTMENU.md#máquina-virtual-de-windows)). |
 
 El test del panel de red, con sus tamaños, el recuento, el P90 y los datos del

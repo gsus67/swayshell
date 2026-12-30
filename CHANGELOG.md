@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ciberseguridad en el menú de inicio.** **Instalar → Ciberseguridad** ofrece Nmap, Wireshark, Hydra,
+  Medusa, John the Ripper y arp-scan, solo desde los repositorios oficiales. No instala nada por sí mismo:
+  cada herramienta se instala al elegirla y confirmarlo, con el aviso de usarla solo en redes y equipos
+  propios o autorizados. **Eliminar → Ciberseguridad** quita las que instaló swayshell.
 - **Navegadores en el menú de inicio.** **Instalar → Navegadores** ofrece Firefox y Chromium (repositorios
   oficiales), LibreWolf y Vivaldi (repositorios oficiales en Arch, Flathub en Fedora) y Brave, Zen, Chrome
   y Edge (Flathub). Chrome, Edge y, en Fedora, Vivaldi no están verificados en Flathub y se avisa antes de

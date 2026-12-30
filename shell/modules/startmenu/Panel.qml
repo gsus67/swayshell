@@ -179,7 +179,7 @@ FocusScope {
         "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
         "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
         "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove",
-        "remove-creation": "remove", "remove-browsers": "remove"
+        "remove-creation": "remove", "remove-browsers": "remove", "remove-cybersecurity": "remove"
     })
     // [tool, glyph] and [tool, glyph, desktop ids]; the icon of an installed app comes from its own launcher.
     readonly property var developmentTools: [
@@ -206,6 +206,14 @@ FocusScope {
         ["chrome", "tool-chrome", ["com.google.Chrome.desktop", "google-chrome.desktop"]],
         ["vivaldi", "tool-vivaldi", ["com.vivaldi.Vivaldi.desktop", "vivaldi-stable.desktop"]],
         ["edge", "tool-edge", ["com.microsoft.Edge.desktop", "microsoft-edge.desktop"]]
+    ]
+    readonly property var cybersecurityTools: [
+        ["nmap", "tool-nmap", []],
+        ["wireshark", "tool-wireshark", ["org.wireshark.Wireshark.desktop"]],
+        ["hydra", "tool-hydra", []],
+        ["medusa", "tool-medusa", []],
+        ["john", "tool-john", []],
+        ["arp-scan", "tool-arp-scan", []]
     ]
     property var defaultEntries: []
     readonly property bool showingShortcuts: page === "shortcuts" && !filtering && !search.preeditText
@@ -332,7 +340,8 @@ FocusScope {
             item("tools", "startmenu.tools", "tools", "Tools Herramientas", true),
             item("development", "startmenu.development", "setup", "Development", true),
             item("creation", "startmenu.creation", "video", "Creation Streaming", true),
-            item("browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true)
+            item("browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true),
+            item("cybersecurity", "startmenu.cybersecurity", "shield", "Cybersecurity Ciberseguridad", true)
         ],
         development: [
             appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
@@ -341,6 +350,8 @@ FocusScope {
         creation: creationTools.map(tool => toolAppEntry("creation", tool, false)),
         browsers: browserTools.filter(tool => tool[0] !== "edge" || maintenanceData.edge_supported)
             .map(tool => toolAppEntry("browsers", tool, false)),
+        cybersecurity: cybersecurityTools.map(tool => Object.assign(toolAppEntry("cybersecurity", tool, false),
+            {description: I18n.t("startmenu.cybersecurity_note")})),
         tools: [
             Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
             bitwardenEntry("bitwarden"),
@@ -381,6 +392,9 @@ FocusScope {
                 ? [item("remove-creation", "startmenu.creation", "video", "Creation Streaming", true)] : []),
             ...(removals.browsers?.length
                 ? [item("remove-browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true)] : []),
+            ...(removals.cybersecurity?.length
+                ? [item("remove-cybersecurity", "startmenu.cybersecurity", "shield",
+                    "Cybersecurity Ciberseguridad", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
         "install-messaging": messagingApps,
@@ -426,6 +440,9 @@ FocusScope {
             .map(tool => toolAppEntry("creation", tool, true))),
         "remove-browsers": removalEntries(browserTools.filter(tool => removals.browsers?.includes(tool[0]))
             .map(tool => toolAppEntry("browsers", tool, true))),
+        "remove-cybersecurity": removalEntries(cybersecurityTools
+            .filter(tool => removals.cybersecurity?.includes(tool[0]))
+            .map(tool => toolAppEntry("cybersecurity", tool, true))),
         "remove-tools": removalEntries([
             ...(removals.localsend ? [
                 Object.assign(localsendEntry("remove-localsend"), {removalAction: "remove-localsend"})
@@ -1269,6 +1286,7 @@ FocusScope {
                 "install-messaging": "install", "install-gaming": "install",
                 compatibility: "install", ai: "install",
                 development: "install", tools: "install", creation: "install", browsers: "install",
+                cybersecurity: "install",
                 shortcuts: "system", settings: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
                 security: "system", firewall: "security", disks: "security",
                 autologin: "security",
