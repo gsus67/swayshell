@@ -3552,7 +3552,7 @@ ShellRoot {
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
+                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers",
                     "wrong Install subentries");
                 for (const [index, label] of [[1, "Web apps"], [2, "Flatpak"], [3, "Messaging"]]) {
                     const row = root.findButton(panel, label);
@@ -3590,18 +3590,18 @@ ShellRoot {
                     {distribution: "arch", manager: "arch", native_installer: true, aur_supported: true,
                         flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers",
                     "Arch with an AUR helper must keep Flatpak");
                 root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation"
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers"
                     && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {native_installer: false, aur_supported: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
+                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers",
                     "systems without a native installer must hide native package and AUR entries");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {native_installer: true});
                 host.press(Qt.Key_Escape);
