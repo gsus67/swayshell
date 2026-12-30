@@ -256,7 +256,7 @@ jobs:
           chrome_id="com\.${g}\.Chrome"
           chrome_ref="\"app/${chrome_id}//stable\""
           chrome_desktop="\[\"${chrome_id}\.desktop\",|\"${g}-chrome\.desktop\"\]\],"
-          chrome_doc="^\| Goo[g]le Chrome \| Flathub ${bt}com\.goo[g]le\.Chrome${bt} \(sin verificar\) \| Flathub \|\$"
+          chrome_doc="^\| Goo[g]le Chrome \| Flathub ${bt}com\.goo[g]le\.Chrome${bt} \(sin verificar\) \| Flathub \(sin verificar\) \|\$"
           agy_doc="^(  tu usuario: )?${bt}${agy_cli}${bt},\$"
           declare -A allowed=(
             ['./.github/workflows/osv.yml']="${g}/osv-scanner-action/\.github/workflows/osv-scanner-reusable\.yml@[0-9a-f]{40}"

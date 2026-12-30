@@ -1081,9 +1081,9 @@ Con la aplicación ya instalada, la fila la abre.
 | Brave | Flathub `com.brave.Browser` | Flathub |
 | LibreWolf | Flathub `io.gitlab.librewolf-community` | `librewolf` |
 | Zen Browser | Flathub `app.zen_browser.zen` | Flathub |
-| Google Chrome | Flathub `com.google.Chrome` (sin verificar) | Flathub |
+| Google Chrome | Flathub `com.google.Chrome` (sin verificar) | Flathub (sin verificar) |
 | Vivaldi | Flathub `com.vivaldi.Vivaldi` (sin verificar) | `vivaldi` |
-| Microsoft Edge | Flathub `com.microsoft.Edge` (sin verificar, solo x86_64) | Flathub |
+| Microsoft Edge | Flathub `com.microsoft.Edge` (sin verificar, solo x86_64) | Flathub (sin verificar, solo x86_64) |
 
 «Sin verificar» significa que Flathub no confirma que el paquete lo publique el
 fabricante del navegador: el terminal lo avisa antes de pedir confirmación.
