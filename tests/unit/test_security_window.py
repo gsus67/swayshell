@@ -9804,6 +9804,16 @@ class SecurityWindowSourceTests(unittest.TestCase):
         different = "## Sin publicar\n\n- **A (parte 1, refs #1).**\n- **A (parte 2, refs #1).**\n"
         self.assertEqual(self.repeated_unreleased_titles(different), [])
 
+    def test_new_entries_do_not_land_under_a_published_release(self):
+        changelog = self.read("CHANGELOG.md")
+        section = re.search(r"^## v0\.1\.125\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(section)
+        self.assertEqual(re.findall(r"^- \*\*(.+?)\*\*", section[1], re.MULTILINE | re.DOTALL),
+                         ["El aviso y el menú de la barra de tareas caben en la pantalla.",
+                          "La ventana de «Actualizar swayshell» se lee de un vistazo."])
+        for heading in ("## v0.1.126", "## v0.1.125"):
+            self.assertIn(f"\n\n{heading}\n\n", changelog)
+
     def test_an_empty_unreleased_section_is_accepted_after_a_release(self):
         released = "- **A.** x\n- **A.** y\n"
         for gap in ("\n", ""):

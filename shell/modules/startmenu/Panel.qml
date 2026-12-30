@@ -38,7 +38,7 @@ FocusScope {
     // Installed applications, shared by the Applications page, "All applications" and the home views.
     readonly property var applicationRows: apps.entries.map(entry => ({
         page: "apps", id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
-        icon: "application", iconName: entry.icon, appIcon: true, themeFirst: true
+        icon: "application", iconName: entry.icon, iconNames: [entry.iconFile], appIcon: true, themeFirst: true
     }))
     readonly property var elevenPinned: apps.pinnedIds.map(id => applicationRows.find(entry => entry.id === id)).filter(Boolean)
     readonly property var elevenRecommended: apps.recentIds.map(id => applicationRows.find(entry => entry.id === id))
@@ -250,7 +250,7 @@ FocusScope {
         "appearance-fonts": "appearance", "appearance-layout": "appearance",
         "taskbar-grouping": "appearance-bar", style: "appearance-bar", bgmode: "appearance-bar",
         "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
-        themes: "appearance-theme", accents: "appearance-theme",
+        themes: "appearance-theme", accents: "appearance-theme", "folder-colors": "appearance-theme",
         "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar", "dock-position": "appearance-bar"
     })
     // The arrangement that belongs to the theme in use: "eleven", "crystal" or none.
@@ -278,6 +278,7 @@ FocusScope {
     readonly property var choices: ({
         themes: {key: "theme", icon: "appearance", options: themeOptions},
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
+        "folder-colors": {key: "folderColor", icon: "palette", options: Theme.accentOptions},
         style: {key: "style", icon: "bar-style", options: ["auto", "plano", "gotas"]},
         bgmode: {key: "background.mode", icon: "background-mode", options: backgroundModes},
         "panel-bgmode": {key: "panels.background.mode", icon: "background-mode", options: backgroundModes},
@@ -291,12 +292,13 @@ FocusScope {
     readonly property var optionPages: Object.keys(choices).reduce((all, id) => {
         all[id] = choices[id].options.map(value => ({
             id: value, label: optionLabel(value), icon: choices[id].icon, aliases: [I18n.fallback[optionKey(value)] ?? ""],
-            description: id === "panel-bgmode" ? I18n.t("startmenu.panel_background_" + value) : ""
+            description: id === "panel-bgmode" ? I18n.t("startmenu.panel_background_" + value)
+                : id === "folder-colors" && value === "auto" ? I18n.t("startmenu.folder_color_auto") : ""
         }));
         return all;
     }, {})
     readonly property string typed: search.text.trim()
-    readonly property var customEntries: page === "accents" && /^#[0-9a-fA-F]{6}$/.test(typed)
+    readonly property var customEntries: (page === "accents" || page === "folder-colors") && /^#[0-9a-fA-F]{6}$/.test(typed)
         ? [{id: "custom", page, label: I18n.t("startmenu.use_value", {value: typed}),
             icon: choices[page].icon, aliases: []}]
         : []
@@ -332,6 +334,7 @@ FocusScope {
             rustdeskEntry("rustdesk"),
             ...(nativeInstaller || maintenanceData.windows_vm || removals.windows_vm ? [windowsVmRow()] : []),
             ...(removals.windows_vm ? [
+                item("windows-vm-settings", "startmenu.windows_vm_settings", "windows-vm", "Windows virtual machine VM Podman"),
                 item("stop-windows-vm", "startmenu.stop_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
                 item("repair-windows-vm", "startmenu.repair_windows_vm", "windows-vm", "Windows virtual machine VM Podman")
             ] : [])
@@ -526,7 +529,8 @@ FocusScope {
         ],
         "appearance-theme": [
             item("themes", "startmenu.theme_palette", "appearance", "Theme Palette Preset Tema Paleta", true),
-            item("accents", "startmenu.accent", "palette", "Accent", true)
+            item("accents", "startmenu.accent", "palette", "Accent", true),
+            item("folder-colors", "startmenu.folder_color", "palette", "Folder color Thunar Carpetas", true)
         ],
         "appearance-fonts": [
             item("shell-font", "startmenu.shell_font", "font", "Interface font", true)
@@ -861,12 +865,13 @@ FocusScope {
     }
 
     function windowsVmEntry(id: string): var {
-        // Always the Windows glyph: our launcher ships a generic theme icon.
+        // Our own themed icon, with the Windows glyph behind it.
         const entry = appItem(id, "startmenu.windows_vm_row", ["swayshell-windows-vm.desktop"],
             [], "Windows virtual machine VM RDP Podman", "windows-vm");
         // The row label is just "Windows": search must also find it by the full name.
         const aliases = entry.aliases.concat(I18n.t("startmenu.windows_vm"), I18n.fallback["startmenu.windows_vm"] ?? "");
-        return catalogEntry("tools", Object.assign(entry, {appIcon: false, aliases}), "windows_vm");
+        return catalogEntry("tools", Object.assign(entry, {appIcon: false, aliases,
+            iconName: "swayshell-windows-vm"}), "windows_vm");
     }
 
     // Installs (or resumes an install) until our launcher exists; then it opens the machine.
@@ -1057,6 +1062,12 @@ FocusScope {
     function currentChoice(level: string): string {
         if (level === "accents")
             return Theme.accentChoice;
+        if (level === "folder-colors") {
+            // A named color is stored as the hex of the mode it was picked in: match either tone.
+            const color = Theme.folderColorChoice;
+            return Object.keys(Theme.namedAccents).find(name => Theme.namedAccents[name]
+                .some(tone => tone.toLowerCase() === color.toLowerCase())) ?? color;
+        }
         if (level === "themes")
             return configuration.data?.themeName || Theme.selectedThemeName;
         const bar = configuration.data?.bar;
@@ -1081,7 +1092,10 @@ FocusScope {
     function saveChoice(level: string, entry: var): void {
         const custom = entry.id === "custom";
         const emptyValue = entry.id === "auto" && level === "shell-font";
-        appearance.save(choices[level].key, custom ? typed : emptyValue ? "" : entry.id);
+        // The folder color is fixed: a named choice saves its current hex, not the name.
+        const tones = level === "folder-colors" ? Theme.namedAccents[entry.id] : undefined;
+        appearance.save(choices[level].key,
+            custom ? typed : emptyValue ? "" : tones ? tones[Theme.light ? 1 : 0] : entry.id);
         if (custom)
             search.clear();
     }
@@ -1247,7 +1261,7 @@ FocusScope {
     // A missing /dev/kvm explains the Windows machine by itself: it is said before an unknown application list,
     // and nothing installs the machine anyway.
     function windowsVmBlocked(entry: var): bool {
-        return (entry.id === "windows-vm" || entry.id === "repair-windows-vm")
+        return ["windows-vm", "repair-windows-vm", "windows-vm-settings"].includes(entry.id)
             && !maintenance.loading && !!maintenanceData.windows_vm_reason;
     }
 
@@ -1627,6 +1641,17 @@ FocusScope {
         } else if (entry.id === "step-files") {
             maintenance.openComputer();
         } else {
+            openWindowsSetup(false);
+        }
+    }
+
+    // La ventana propia instala y ajusta sin terminal; sin ella queda el instalador de siempre.
+    function openWindowsSetup(settings: bool): void {
+        const setup = services?.windowsSetup;
+        if (setup) {
+            setup.openOn(screen, settings);
+            close();
+        } else {
             maintenance.run("windows-vm", "");
         }
     }
@@ -1708,6 +1733,8 @@ FocusScope {
                 manager.openOn(screen);
                 close();
             }
+        } else if (entry.id === "windows-vm" || entry.id === "windows-vm-settings") {
+            openWindowsSetup(entry.id === "windows-vm-settings");
         } else if (entry.id === "exe-saves") {
             const controller = services?.exeSaves;
             if (controller) {

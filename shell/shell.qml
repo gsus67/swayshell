@@ -42,12 +42,14 @@ ShellRoot {
                                       power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
                                       firewall: securityWindow, lock: sessionLockScreen, packages: packageWindow,
                                       exeSaves: exeSavesWindow,
+                                      windowsSetup: windowsSetupWindow,
                                       moduleManager: moduleManagerWindow,
                                       openModule: (moduleId, output) => root.openModule(moduleId, output),
                                       standsInFor: (buttonId, output) => root.standsInFor(buttonId, output),
                                       openTaskManager: () => root.openTaskManager(),
                                       launcher: taskbarLoader.item?.applications ?? menuApplications,
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
+                                      displayEnabled: root.runtime.modules.display !== undefined,
                                       overflow: root.overflowEntries,
                                       layoutOff: elevenCopy.turnedOff.concat(crystalCopy.turnedOff),
                                       openStartPage: (page, output) => root.openStartPage(page, output)})
@@ -215,7 +217,8 @@ ShellRoot {
             surface: "#" + String(Theme.surface).slice(-6),
             text: "#" + String(Theme.text).slice(-6),
             accent: "#" + String(Theme.accent).slice(-6),
-            accent_text: "#" + String(Theme.accentText).slice(-6)
+            accent_text: "#" + String(Theme.accentText).slice(-6),
+            folder: "#" + String(Theme.folderColor).slice(-6)
         }) : ""
         // GTK's text-scaling-factor follows the interface text size, but only once config.json declares it
         // (or the user changes it): a value the user already had in gsettings is not overwritten.
@@ -319,6 +322,7 @@ ShellRoot {
                     root.dock = candidate.dock;
                 Theme.panelMode = candidate.bar.panelMode;
                 Theme.accentChoice = candidate.bar.accent;
+                Theme.folderColorChoice = candidate.bar.folderColor;
                 const nextLayout = Resolved.layoutState(candidate);
                 if (JSON.stringify(nextLayout) !== JSON.stringify(root.runtime)) {
                     const openEntry = panelHost.entry;
@@ -471,6 +475,8 @@ ShellRoot {
     }
 
     ExeSavesWindow { id: exeSavesWindow }
+
+    WindowsSetupWindow { id: windowsSetupWindow }
 
     ModuleManagerWindow { id: moduleManagerWindow }
 

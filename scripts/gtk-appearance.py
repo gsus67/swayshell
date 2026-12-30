@@ -1,5 +1,6 @@
 """Apply the shell palette to GTK and configure Thunar before opening a path."""
 
+import colorsys
 import json
 import math
 import os
@@ -26,6 +27,12 @@ THUNAR_OPACITY_STATE = "thunar-opacity"
 MIN_OPACITY = 0.1
 PAPIRUS_THEMES = {True: "Papirus-Dark", False: "Papirus"}  # keyed by dark mode
 PAPIRUS_GENERATED = "SwayShell-Papirus-"
+PAPIRUS_TEMPLATE = "blue"  # the folder variant that is repainted with the chosen color
+# Names we have ever generated, with the Papirus theme they inherit and their color.
+GENERATED_NAME = re.compile(r"SwayShell-(Papirus(?:-Dark)?)-[a-z0-9]+(?:-[a-z0-9]+)*")
+GENERATED_ICON = re.compile(r"[A-Za-z0-9]+(?:[_.+-][A-Za-z0-9]+)*\.svg")  # any icon name: aliases vary
+PROVISIONAL_ICONS = b"# swayshell-provisional-icons"  # settings.ini comment
+SVG_PAINT = re.compile(r"""((?:fill|stroke|stop-color|color)\s*[=:]\s*["']?)(#[0-9a-fA-F]{6})\b""")
 THUNAR_SETTINGS = {
     "/default-view": ("string", "ThunarIconView"),
     "/last-side-pane": ("string", "ThunarShortcutsPane"),
@@ -345,7 +352,7 @@ progressbar progress, scale highlight {
 
 
 def validate_palette(palette):
-    if (not isinstance(palette, dict) or set(palette) != set(COLORS)
+    if (not isinstance(palette, dict) or set(palette) - {"folder"} != set(COLORS)
             or any(not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)
                    for color in palette.values())):
         raise ValueError("Invalid GTK palette")
@@ -524,18 +531,25 @@ def ini_settings(current, dark, icon_theme):
                 if section.partition(b"\n")[0].strip() == b"[Settings]"]
     icons = re.compile(rb"^[ \t]*gtk-icon-theme-name[ \t]*=([^\r\n]*)", re.MULTILINE)
     generated = PAPIRUS_GENERATED.encode("ascii")
-    # A plain name is ours only when no colored variant exists to tell it apart from a user's pick.
+    # A plain name is ours only when no colored variant exists to tell it apart from a user's pick,
+    # or when we wrote it as a stopgap and left the note that says so.
     plain = {name.encode("ascii") for name in PAPIRUS_THEMES.values()}
     owned = plain if icon_theme in plain else {icon_theme}
-    sync_icons = icon_theme is not None and all(
-        name.strip() in owned or name.strip().startswith(generated)
-        for index in settings for name in icons.findall(sections[index])
-    )
+    notes = re.compile(rb"^[ \t]*" + re.escape(PROVISIONAL_ICONS) + rb"=([^\r\n]*)", re.MULTILINE)
+    noted = {name.strip() for index in settings for name in notes.findall(sections[index])}
+    names = [name.strip() for index in settings for name in icons.findall(sections[index])]
+    written = [name for name in names if name in noted or name.startswith(generated)]
+    sync_icons = icon_theme is not None and all(name in owned or name in written for name in names)
     items = [(b"gtk-application-prefer-dark-theme", b"1" if dark else b"0")]
     if sync_icons:
+        # A plain name is the fallback of a theme that could not be generated. Without a note
+        # it would later pass for the user's pick; a plain name the user wrote gets none.
+        if icon_theme in plain and len(written) == len(names):
+            items.append((PROVISIONAL_ICONS, icon_theme))
         items.append((b"gtk-icon-theme-name", icon_theme))
     setting = b"".join(key + b"=" + value + newline for key, value in items)
-    keys = b"|".join(re.escape(key) for key, _ in items)
+    removed = [key for key, _ in items] + ([PROVISIONAL_ICONS] if icon_theme else [])
+    keys = b"|".join(re.escape(key) for key in removed)
     managed = re.compile(rb"^[ \t]*(?:" + keys + rb")[ \t]*=[^\r\n]*(?:\r?\n|$)", re.MULTILINE)
     if settings:
         for index in settings:
@@ -580,21 +594,37 @@ def rgb(color):
     return tuple(int(color[index:index + 2], 16) for index in (1, 3, 5))
 
 
-def closest_folder_color(theme, accent):
-    target = rgb(accent)
-    distances = {}
-    for icon in (theme / "48x48/places").glob("folder-*.svg"):
-        color = icon.stem.removeprefix("folder-")
-        if not re.fullmatch(r"[a-z0-9-]+", color) or not icon.with_name(f"{icon.stem}-documents.svg").is_file():
-            continue
-        fills = re.findall(r'''fill\s*(?:=\s*["']|:\s*)(#[0-9a-fA-F]{6})\b''', icon.read_text())
-        shades = [fill for fill in fills if fill.lower() not in {"#000000", "#ffffff"}]
-        if shades:
-            distances[color] = sum((a - b) ** 2 for a, b in zip(target, rgb(shades[-1])))
-    return min(distances, key=lambda color: (distances[color], color), default=None)
+def hls(color):
+    return colorsys.rgb_to_hls(*(channel / 255 for channel in rgb(color)))
 
 
-def papirus_icon_theme(data, accent, dark):
+def folder_shade(svg):
+    """The main color of a folder icon: its last paint that is not a neutral."""
+    shades = [color for _, color in SVG_PAINT.findall(svg) if hls(color)[2] >= 0.2]
+    return shades[-1] if shades else None
+
+
+def recolor_folder(svg, main, color):
+    """Repaint every shade of the hue of `main` with the matching shade of `color`."""
+    main_hue, main_light, _ = hls(main)
+
+    def repaint(match):
+        hue, light, saturation = hls(match[2])
+        distance = abs(hue - main_hue)
+        # Paper, shadows and highlights keep their own color.
+        if saturation < 0.2 or min(distance, 1 - distance) > 0.08:
+            return match[0]
+        if light <= main_light:
+            channels = [channel * light / main_light for channel in rgb(color)]
+        else:
+            mix = (light - main_light) / (1 - main_light)
+            channels = [channel + (255 - channel) * mix for channel in rgb(color)]
+        return match[1] + "#" + "".join(f"{round(channel):02x}" for channel in channels)
+
+    return SVG_PAINT.sub(repaint, svg)
+
+
+def papirus_icon_theme(data, color, dark):
     base = PAPIRUS_THEMES[dark]
     roots = (data, *(Path(root) for root in (os.environ.get("XDG_DATA_DIRS") or
                                             "/usr/local/share:/usr/share").split(":") if root.startswith("/")))
@@ -603,46 +633,135 @@ def papirus_icon_theme(data, accent, dark):
     if source is None:
         return None
     try:
-        return papirus_folder_theme(data, source, accent) or base
+        return papirus_folder_theme(data, source, color) or base
     except (OSError, UnicodeError):
         return base
 
 
-def papirus_folder_theme(data, source, accent):
-    color = closest_folder_color(source, accent)
-    if color is None:
+def folder_icons(source):
+    """The icons to repaint, as (directory, generated file name, Papirus file)."""
+    blue = re.compile(rf"(folder|user)-{PAPIRUS_TEMPLATE}((?:-[a-z0-9-]+)?\.svg)")
+    found = {}
+    for places in sorted(source.glob("*x*/places")):
+        size = places.parent.name
+        if not re.fullmatch(r"[0-9]+x[0-9]+", size):
+            continue
+        for icon in sorted(places.glob("*.svg")):
+            if not icon.is_file():
+                continue
+            match = blue.fullmatch(icon.name)
+            if match:
+                found.setdefault((f"{size}/places", "".join(match.groups())), icon)
+            # An alias (a link ending in a blue icon) keeps its name and wins over the renamed file.
+            elif icon.is_symlink() and GENERATED_ICON.fullmatch(icon.name) and blue.fullmatch(icon.resolve().name):
+                found[f"{size}/places", icon.name] = icon
+    return [(*key, icon) for key, icon in found.items()]
+
+
+def theme_matches(theme, files):
+    """Whether `theme` holds exactly `files` ({path: content}) and their folders, without links."""
+    folders = {str(parent) for name in files for parent in Path(name).parents} - {"."}
+    pending = [theme]
+    found = 0
+    try:
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    name = os.path.relpath(entry.path, theme)
+                    if name in folders and entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                    elif (name in files and entry.is_file(follow_symlinks=False)
+                          and Path(entry.path).read_bytes() == files[name]):
+                        found += 1
+                    else:
+                        return False
+    except OSError:
+        return False  # what cannot be read is not known to be identical
+    return found == len(files)
+
+
+def back_up_theme(data, theme):
+    """Move `theme` to a new name among the backups. False, with `theme` left as it was, if it cannot."""
+    backups = data / "swayshell/icon-themes-backup"
+    try:
+        if backups.parent.is_symlink() or backups.is_symlink():
+            return False
+        backups.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target = tempfile.mkdtemp(prefix=f"{theme.name}.", dir=backups)
+        try:
+            os.rename(theme, target)  # replaces only the empty directory just made
+        except OSError:
+            os.rmdir(target)
+            raise
+    except OSError:
+        return False
+    return True
+
+
+def generated_theme(theme):
+    """Whether `theme` is a directory with the name and the index.theme header swayshell writes."""
+    name = GENERATED_NAME.fullmatch(theme.name)
+    index = theme / "index.theme"
+    if not name or theme.is_symlink() or index.is_symlink() or not index.is_file():
+        return False
+    header = f"[Icon Theme]\nName={theme.name}\nInherits={name[1]}\nDirectories="
+    return index.read_bytes().startswith(header.encode("ascii"))
+
+
+def retire_old_themes(data, current):
+    """Move the themes generated for earlier colors to the backups; anything else in `icons` stays."""
+    icons = data / "icons"
+    if icons.is_symlink() or not icons.is_dir():
+        return
+    for theme in icons.glob(f"{PAPIRUS_GENERATED}*"):
+        try:
+            if theme.name != current and generated_theme(theme):
+                back_up_theme(data, theme)
+        except OSError:
+            pass  # a leftover theme must not stop the appearance from being applied
+
+
+def papirus_folder_theme(data, source, color):
+    template = source / f"48x48/places/folder-{PAPIRUS_TEMPLATE}.svg"
+    if not template.is_file():
         return None
-    # A user theme inherits the full icon set and overrides only the colored folders.
-    name = f"SwayShell-{source.name}-{color}"
+    main = folder_shade(template.read_text(encoding="utf-8"))
+    if main is None:
+        return None
+    color = color.lower()
+    # A user theme inherits the full icon set and overrides only the repainted folders.
+    name = f"SwayShell-{source.name}-{color[1:]}"
     icons = data / "icons"
     destination = icons / name
-    if (destination / "index.theme").is_file():
+    # Never write or select through a link: it belongs to whoever made it.
+    if icons.is_symlink() or destination.is_symlink():
+        return None
+    sources = folder_icons(source)
+    if not sources:
+        return None
+    files = {f"{relative}/{target}": recolor_folder(icon.read_text(encoding="utf-8"), main, color).encode("utf-8")
+             for relative, target, icon in sources}
+    directories = list(dict.fromkeys(relative for relative, _, _ in sources))
+    index = f"[Icon Theme]\nName={name}\nInherits={source.name}\nDirectories={','.join(directories)}\n"
+    for directory in directories:
+        size = directory.split("x", 1)[0]
+        index += f"\n[{directory}]\nSize={size}\nContext=Places\nType=Fixed\n"
+    files["index.theme"] = index.encode("ascii")
+    if theme_matches(destination, files):
         return name
 
     icons.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".swayshell-icons-", dir=icons) as staging:
         theme = Path(staging) / name
-        directories = []
-        for places in sorted(source.glob("*x*/places")):
-            size = places.parent.name
-            if not re.fullmatch(r"[0-9]+x[0-9]+", size):
-                continue
-            relative = f"{size}/places"
-            for icon in sorted(places.glob(f"*-{color}*.svg")):
-                match = re.fullmatch(rf"(folder|user)-{color}((?:-[a-z0-9-]+)?\.svg)", icon.name)
-                if match and icon.is_file():
-                    (theme / relative).mkdir(mode=0o700, parents=True, exist_ok=True)
-                    (theme / relative / "".join(match.groups())).symlink_to(icon)
-            if (theme / relative).is_dir():
-                directories.append(relative)
-        if not directories:
-            return None
-        index = (f"[Icon Theme]\nName={name}\nInherits={source.name}\n"
-                 f"Directories={','.join(directories)}\n")
-        for directory in directories:
-            size = directory.split("x", 1)[0]
-            index += f"\n[{directory}]\nSize={size}\nContext=Places\nType=Fixed\n"
-        atomic_bytes(theme / "index.theme", index.encode("ascii"))
+        for relative, target, _ in sources:
+            (theme / relative).mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Exclusive creation inside the private staging directory: no link is followed.
+            with open(theme / relative / target, "xb") as output:
+                output.write(files[f"{relative}/{target}"])
+        atomic_bytes(theme / "index.theme", files["index.theme"])
+        # Whatever is there and differs is kept: it is moved aside, never deleted or written over.
+        if os.path.lexists(destination) and not back_up_theme(data, destination):
+            return name if (destination / "index.theme").is_file() else None
         try:
             theme.rename(destination)
         except OSError:
@@ -675,7 +794,7 @@ def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
     if text_scale is not None:
         set_gsettings("text-scaling-factor", text_scale)
     try:
-        icon_theme = papirus_icon_theme(data, palette["accent"], dark)
+        icon_theme = papirus_icon_theme(data, palette.get("folder", palette["accent"]), dark)
     except (OSError, UnicodeError):
         icon_theme = None
     icon_setting = icon_theme.encode("ascii") if icon_theme else None
@@ -702,6 +821,9 @@ def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
             errors.append(error)
     if sync_icons:
         set_gsettings("icon-theme", icon_theme)
+        # Only now that both settings files and gsettings name the new theme.
+        if icon_theme.startswith(PAPIRUS_GENERATED):
+            retire_old_themes(data, icon_theme)
     if errors:
         raise errors[0]
 

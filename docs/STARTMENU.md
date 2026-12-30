@@ -679,8 +679,8 @@ valores.
   comandos, la comprobación de salud de la copia actualizada y `exe_handler.py
   install`. Este último registra el manejador de Proton solo en los tipos `.exe`
   y `.msi` que no tengan otra aplicación predeterminada (en ninguno si lo habías
-  quitado) y registra además su generador de miniaturas; si falla, avisa y la
-  actualización continúa. Si ya está al día, hay cambios locales, el historial
+  quitado); no activa las miniaturas de `.exe`, que solo se activan cuando las
+  pides. Si falla, avisa y la actualización continúa. Si ya está al día, hay cambios locales, el historial
   se ha desviado, Git falla al comparar el historial en una copia completa con
   el canal estable (el terminal muestra «No se pudo inspeccionar la copia Git» y
   después el error de Git) o el origen no coincide, el terminal explica el
@@ -903,14 +903,18 @@ pueda traer y ofrecen crearla.
 
 Las acciones `windows-vm`, `open-windows-vm`, `stop-windows-vm`,
 `repair-windows-vm` y `remove-windows-vm` de
-`shell/modules/startmenu/windows_vm.py` solo se ejecutan en un terminal
-flotante:
+`shell/modules/startmenu/windows_vm.py` se ejecutan en un terminal flotante.
+Crear la máquina y cambiar su memoria y sus núcleos se hace, sin terminal, en la
+ventana **Windows** (`windows_setup.py`):
 
-- **Crear** (`windows-vm`): comprueba KVM, instala los paquetes que falten,
-  revisa memoria, disco y puertos, muestra el origen y el tamaño de la descarga
-  (unos 7,9 GB) y pide confirmación. Después crea el secreto y el volumen,
-  descarga la imagen, arranca el contenedor, muestra una vez el usuario y la
-  contraseña y abre el visor web. Si se corta, repetirla continúa donde quedó.
+- **Crear**: la ventana ofrece la memoria, los núcleos y el tamaño del disco,
+  muestra el origen y el tamaño de la descarga (unos 7,9 GB) y empieza con
+  **Instalar**. Instala con Polkit los paquetes que falten, comprueba KVM,
+  memoria, disco y puertos, crea el secreto y el volumen, descarga la imagen,
+  arranca el contenedor y abre el visor, que entra solo. La contraseña se puede
+  ver o copiar desde los ajustes de la ventana. Sin esa ventana queda la acción
+  `windows-vm` en terminal, que pregunta lo mismo, pide confirmación y muestra
+  una vez el usuario y la contraseña. Si se corta, repetirlo continúa donde quedó.
   La licencia de Windows corre por tu cuenta. El contenedor se crea y se vuelve
   a arrancar dentro de un «scope» propio (`systemd-run --user --scope`): cerrar
   el terminal flotante no lo apaga.
@@ -938,10 +942,12 @@ Límites:
 
 - **Requisitos**: equipo x86_64 con lectura y escritura en `/dev/kvm`, al menos
   6 GiB de memoria y 40 GiB libres (avisa por debajo de 72 GiB).
-- **Paquetes**: `podman`, `freerdp` y `xdg-utils` desde los repositorios
-  oficiales, con el comando visible y confirmación; `sudo` solo se usa en esa
-  transacción. Se consideran instalados si existen Podman, `xdg-open` y uno de
-  `sdl-freerdp3`, `xfreerdp3`, `sdl-freerdp` o `xfreerdp` en `/usr/bin`.
+- **Paquetes**: `podman`, `freerdp`, `xdg-utils` y `webkitgtk6.0` desde los
+  repositorios oficiales. Desde el terminal, con el comando visible y
+  confirmación, y `sudo` solo se usa en esa transacción; desde la ventana, con
+  `pkexec` y la autorización de Polkit. Se consideran instalados si existen
+  Podman, `xdg-open`, uno de `sdl-freerdp3`, `xfreerdp3`, `sdl-freerdp` o
+  `xfreerdp` en `/usr/bin` y WebKitGTK 6.0.
 - **Paquetes al quitar**: Podman, FreeRDP y `xdg-utils` no se desinstalan porque
   pueden usarlos otras aplicaciones.
 - **Al desinstalar swayshell**: `scripts/install.sh --uninstall` no ejecuta
@@ -1273,9 +1279,10 @@ Thunar](https://github.com/xfce-mirror/thunar/blob/thunar-4.20.0/thunar/thunar-p
 La paleta se actualiza al cambiar el tema. swayshell gestiona un bloque en
 `gtk-3.0/gtk.css` y `gtk-4.0/gtk.css` bajo `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Los iconos siguen el modo: si están instalados, los `settings.ini` de GTK
-seleccionan Papirus-Dark en oscuro y Papirus en claro. Si el tema incluye
-variantes de carpeta, swayshell selecciona un tema de usuario que hereda de él y
-usa el color más cercano al acento. Cuando `gsettings` está disponible,
+seleccionan Papirus-Dark en oscuro y Papirus en claro. Las carpetas usan el
+color de acento o el fijado en **Color de carpetas** (`bar.folderColor`):
+swayshell repinta las carpetas azules de Papirus en un tema de usuario que
+hereda del original. Cuando `gsettings` está disponible,
 swayshell aplica también el tema de iconos y la preferencia clara u oscura de la
 sesión. Si `gtk-3.0` es un enlace simbólico, los ajustes se aplican mediante GTK
 4 y `gsettings`. [Papirus

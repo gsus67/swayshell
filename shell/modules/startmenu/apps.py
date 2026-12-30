@@ -17,9 +17,11 @@ THEME_ICON = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 MAX_STARTUP_CLASS = 4096
 HIDDEN = object()
 FILTERED = object()
+ICON_SIZES = ("scalable", "256x256", "128x128", "96x96", "72x72", "64x64", "48x48", "512x512", "32x32", "24x24",
+              "22x22", "16x16")
 
 
-def application_directories(environment):
+def data_directories(environment):
     home = Path(environment.get("HOME") or Path.home())
     data_home = Path(environment.get("XDG_DATA_HOME", ""))
     if not data_home.is_absolute():
@@ -29,8 +31,30 @@ def application_directories(environment):
         data_dirs = "/usr/local/share:/usr/share:/var/lib/flatpak/exports/share"
     roots = (data_home, *(Path(directory) for directory in data_dirs.split(":")),
              data_home / "flatpak/exports/share")
-    return tuple(dict.fromkeys(root / "applications" for root in roots
-                               if root.is_absolute() and ".." not in root.parts))
+    return tuple(dict.fromkeys(root for root in roots if root.is_absolute() and ".." not in root.parts))
+
+
+def application_directories(environment):
+    return tuple(root / "applications" for root in data_directories(environment))
+
+
+def theme_icon_file(name, roots):
+    """The file a package installed for a theme icon name, as a URI, or None.
+
+    The shell keeps the theme cache it read when it started, so it misses icons installed later.
+    """
+    if not THEME_ICON.fullmatch(name):
+        return None
+    candidates = [root / "icons/hicolor" / size / "apps" / f"{name}.{suffix}"
+                  for size in ICON_SIZES for root in roots
+                  for suffix in (("svg",) if size == "scalable" else ("png", "svg"))]
+    candidates += [root / "pixmaps" / f"{name}.{suffix}" for root in roots for suffix in ("png", "svg", "xpm")]
+    for path in candidates:
+        if os.path.isfile(path):
+            uri = desktop_icon(str(path))
+            if uri:
+                return uri
+    return None
 
 
 def read_key_file(name, directory_fd):
@@ -144,6 +168,7 @@ def discover(environment, language=None, *, associations=False):
     desktops = (environment.get("XDG_CURRENT_DESKTOP") or "sway").split(":")
     seen = set()
     entries = []
+    icon_roots = data_directories(environment)
     for root in application_directories(environment):
         try:
             # XDG roots may be symlinked, but fwalk must skip links to nested directories.
@@ -165,6 +190,9 @@ def discover(environment, language=None, *, associations=False):
                         continue
                     seen.add(desktop_id)
                     if entry is not HIDDEN and entry is not FILTERED:
+                        icon_file = theme_icon_file(entry.get("icon", ""), icon_roots)
+                        if icon_file:
+                            entry["iconFile"] = icon_file
                         entries.append({**entry, "id": plain_text(desktop_id)})
         except OSError:
             continue

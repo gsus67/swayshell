@@ -31,8 +31,8 @@ Para otras opciones (`--dry-run`, desinstalar, recuperar) consulta la
 
 La barra predeterminada incluye el menú de inicio y los espacios de trabajo a la
 izquierda, el brillo, la luz nocturna y el reloj en el centro, y CPU, memoria,
-Bluetooth, red, audio y batería a la derecha. Añade los ajustes rápidos y revisa
-el resto:
+pantallas, Bluetooth, red, audio y batería a la derecha. Añade los ajustes rápidos
+y revisa el resto:
 
 ```sh
 swayshellctl enable quicksettings

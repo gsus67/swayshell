@@ -395,13 +395,13 @@ def removable(env):
 
 
 def install():
-    """Seed unclaimed types only; explicit registration may replace defaults."""
-    from exe_thumbnail import setup
+    """Seed unclaimed types only; explicit registration may replace defaults.
 
+    Thumbnails are not touched: they are only activated when the user asks for them.
+    """
     env = xdg_environment()
     if not os.path.lexists(opt_out_path(env)):
         configure(True, env, expected=current_defaults(env), preserve_other=True)
-    setup(True)
 
 
 def executable(value):

@@ -39,8 +39,8 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   whatsapp.svg -> https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
     Adaptado: la hoja de estilo y sus clases se sustituyen por el atributo fill.
   xbox-cloud-gaming.png -> https://assets.play.xbox.com/playxbox/static/media/manifest-icon-512.8ee22594.png
-system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso (la excepción es
-          computer.svg, dibujado para este proyecto):
+system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso (las excepciones son
+          computer.svg y swayshell-windows-vm.svg, dibujados para este proyecto):
   thunar.svg, mousepad.svg   Proyecto Xfce, GPL-2.0-or-later (licenses/GPL-2.0.txt)
   mpv.svg                    Proyecto mpv, GPL-2.0-or-later (licenses/GPL-2.0.txt)
   foot.svg                   Proyecto foot, MIT (licenses/MIT-foot.txt)
@@ -52,5 +52,7 @@ system/   Copias de iconos de apps preinstaladas y de iconos genéricos de últi
                              Tema Breeze, LGPL-3.0-or-later (licenses/breeze-COPYING-ICONS.txt)
   computer.svg               Icono propio de swayshell, dibujado para este proyecto (un monitor; no copia
                              ninguna marca), MIT como el resto del proyecto (../../LICENSE)
+  swayshell-windows-vm.svg   Icono propio de swayshell para su máquina virtual de Windows (una ventana con cuatro
+                             cuadros azules; no usa archivos de Microsoft), MIT (../../LICENSE)
 vpn/      Icono propio de swayshell, dibujado para este proyecto (un escudo con una W; no copia ninguna marca):
   wireguard.svg              Sin dependencias ni descargas; se tiñe con el color del indicador.

@@ -127,7 +127,9 @@ Scope {
     // Packaged icons come first for known entries; user applications pass themeFirst so their theme icon wins.
     function appIcon(ids: var, candidates: var, generic: string, themeFirst = false): string {
         const installed = entries.find(entry => ids.includes(entry.id) && entry.icon);
-        return PackagedIcons.resolve([installed?.icon, ...candidates], {themeFirst: themeFirst, generic: generic});
+        // The file covers a package installed after the shell started, which the theme cache does not list yet.
+        return PackagedIcons.resolve([installed?.icon, installed?.iconFile, ...candidates],
+            {themeFirst: themeFirst, generic: generic});
     }
 
     // True when this request started a launch, whose end launchFinished tells.
