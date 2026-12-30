@@ -16,6 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   fallando, la ventana se cierra en vez de quedarse como trabajando. Mientras la tarea sigue en marcha,
   una frase lo dice. Interrumpir `swayshellctl update` o cerrar su terminal mientras se busca una
   actualización ya no deja carpetas temporales, y tampoco queda una si no se puede preparar la ventana.
+
+## v0.1.129
+
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.
