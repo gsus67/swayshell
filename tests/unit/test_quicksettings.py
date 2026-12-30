@@ -168,7 +168,7 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                 if exempt:
                     deferred[path.name] = exempt
         # A handler can also arm a Timer through a function: a new deferred call is reviewed here.
-        self.assertEqual(deferred, {"Backlight.qml": 1, "Panel.qml": 2})
+        self.assertEqual(deferred, {"Backlight.qml": 1, "Panel.qml": 3})
 
     def test_a_zero_timer_that_arms_a_timer_is_not_taken_for_a_deferred_call(self):
         for handler in ("later.start()", "restart()", "{ controls.checkGamma(); later.restart(); }",
@@ -984,9 +984,17 @@ ShellRoot {
         const click = name => {
             const area = find(bar.item, name + "Click");
             require(area !== null, "icono sin clic propio: " + name);
+            const from = area.mapToItem(bar.item, 0, 0);
+            const start = bar.item.vertical ? from.x : from.y;
+            const length = bar.item.vertical ? area.width : area.height;
+            require(start <= 0 && start + length >= (bar.item.vertical ? bar.item.width : bar.item.height),
+                "el clic no llega al borde del botón: " + name);
             keys.mouseClick(area, area.width / 2, area.height / 2, Qt.LeftButton);
         };
         bar.item.togglePanel.connect(count);
+        // As on the real bar: the button's own tap handler is active under the icons.
+        const hadPanel = bar.item.hasPanel;
+        bar.item.hasPanel = true;
         opened = [];
         names.forEach(click);
         require(JSON.stringify(opened) === JSON.stringify(ids) && toggled === 0,
@@ -1005,6 +1013,7 @@ ShellRoot {
         require(controls.section === "" && toggled === ids.length, "un arrastre abre el panel");
         bar.item.suppressClick = false;
         bar.item.togglePanel.disconnect(count);
+        bar.item.hasPanel = hadPanel;
         bar.item.services = root.services;
         opened = [];
     }

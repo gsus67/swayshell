@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Teclado, en su propio módulo.** La distribución de teclado y el botón para cambiarla salen del panel de
+  pantallas a un módulo nuevo, **Teclado** (`keyboard`), con su icono y su panel. Viene desactivado: quien
+  lo quiera lo activa con `swayshellctl enable keyboard` o desde la lista de módulos. El módulo `display`
+  pasa a llamarse **Pantallas**; lo demás de su panel no cambia.
 - **Botón combinado de la barra: un solo clic.** Cada icono (red, Bluetooth, volumen, pantalla y
   batería) abre directamente lo suyo; si su módulo está apagado, el panel de ajustes rápidos se abre
   en esa parte.

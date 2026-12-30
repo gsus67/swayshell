@@ -1060,21 +1060,29 @@ Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
 configuración y pruebas QML con sysfs sintético corren con unittest.
 
-### Pantallas y teclado (opcional, `display`)
+### Teclado (opcional, `keyboard`)
 
-`display` («Pantallas y teclado») viene activado en la configuración inicial
+`keyboard` («Teclado») viene desactivado (sección derecha, sin red); se activa
+con `swayshellctl enable keyboard`. El widget no consulta nada: se suscribe a los
+eventos de Sway y muestra la distribución de teclado en el tooltip a partir del
+primer cambio de distribución (`xkb_layout`) o de mapa de teclado (`xkb_keymap`,
+por ejemplo al recargar la configuración) que Sway anuncia (antes, el tooltip no
+la indica). El clic izquierdo abre el panel, que lee la distribución activa al
+abrirse y cuando Sway emite un evento `output` o `input`, y el botón «Cambiar»
+pasa a la siguiente. Usa `status` y `layout-next` del `display_cli.py` del módulo
+de pantallas, aunque `display` esté desactivado.
+
+### Pantallas (opcional, `display`)
+
+`display` («Pantallas») viene activado en la configuración inicial
 (`config/config.default.json`), aunque su manifiesto declare
-`defaultEnabled: false` (sección derecha, sin red). El widget no consulta
-nada: se suscribe a los eventos de Sway y muestra la distribución de teclado en
-el tooltip a partir del primer cambio de distribución (`xkb_layout`) o de mapa
-de teclado (`xkb_keymap`, por ejemplo al recargar la configuración) que Sway
-anuncia (antes, el tooltip no la indica). El clic izquierdo abre el panel; el
-derecho y la rueda no hacen nada.
+`defaultEnabled: false` (sección derecha, sin red). El clic izquierdo abre el
+panel; el derecho y la rueda no hacen nada.
 
 El panel lee el estado al abrirse y vuelve a leerlo cuando Sway emite un evento
 `output` o `input`; no hay lecturas periódicas. Tiene dos pestañas, que se
-cambian con el ratón o con el teclado (Tab y Intro): «Uso diario» (la
-distribución de teclado, el lienzo de la disposición y «Identificar») y
+cambian con el ratón o con el teclado (Tab y Intro): «Uso diario» (el lienzo de
+la disposición y «Identificar») y
 «Ajustes» (lo del monitor elegido). El monitor elegido es el que se agarra en el
 lienzo o el que se pulsa en la fila de botones numerados («1: eDP-1»), que está
 en las dos pestañas y también alcanza las pantallas apagadas. «Ajustes» enseña su

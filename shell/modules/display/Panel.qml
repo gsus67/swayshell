@@ -16,7 +16,6 @@ Item {
     property var outputs: []
     // Ya salió bien una lectura de las pantallas: antes, la lista vacía es «aún no se sabe», no «no hay».
     property bool outputsRead: false
-    property var keyboard: null
     property string readError: ""
     property string writeError: ""
     readonly property string error: writeError || readError
@@ -1106,7 +1105,6 @@ Item {
                         revealFocusLater.start();
                 }
                 panel.checkAsked();
-                panel.keyboard = result.keyboard;
                 panel.outputsRead = true;
                 panel.readError = "";
                 // Qué escenas se pueden recuperar depende de qué monitores hay.
@@ -1482,53 +1480,6 @@ Item {
 
             TabButton { index: 0; objectName: "displayTabDaily"; label: I18n.t("display.tab_daily") }
             TabButton { index: 1; objectName: "displayTabSettings"; label: I18n.t("display.tab_settings") }
-        }
-
-        Text {
-            width: parent.width
-            visible: panel.tab === 0 && panel.keyboard === null
-            text: I18n.t("display.no_keyboard")
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            color: Theme.text
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.bodyFontSize
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text
-        }
-
-        Row {
-            width: parent.width
-            visible: panel.tab === 0 && panel.keyboard !== null
-            spacing: Theme.spacing
-
-            Caption {
-                text: I18n.t("display.keyboard")
-                Accessible.role: Accessible.Heading
-            }
-
-            Text {
-                width: parent.width - panel.labelWidth - nextLayout.width - 2 * parent.spacing
-                height: Math.max(implicitHeight, Theme.rowHeight)
-                verticalAlignment: Text.AlignVCenter
-                text: panel.keyboard?.active ?? ""
-                textFormat: Text.PlainText
-                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-            }
-
-            IconButton {
-                id: nextLayout
-                icon: Icons.glyph("keyboard")
-                label: I18n.t("display.next_layout_short")
-                description: I18n.t("display.next_layout_action")
-                interactive: !panel.busy
-                onClicked: panel.apply(["layout-next"])
-            }
         }
 
         Text {

@@ -66,6 +66,7 @@ BarModule {
         only: widget.tiles ? null : widget.declared
         vertical: widget.vertical
         showPercent: widget.showsPercent
+        reach: widget.vertical ? widget.width : widget.height
         onRequested: moduleId => widget.openIcon(moduleId)
     }
 

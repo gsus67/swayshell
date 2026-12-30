@@ -74,11 +74,20 @@ Grid {
     // A click on one icon: the id of its module.
     signal requested(string moduleId)
 
+    // Height of the button (width on a vertical bar): each icon's click reaches its edges.
+    property real reach: 0
+
     // Each icon takes its own click, gap around it included; the rest of the button keeps the button's.
     component IconClick: MouseArea {
         required property string moduleId
+        readonly property real gap: Math.floor(strip.spacing / 2)
+        readonly property real edge: Math.max(gap,
+            Math.ceil((strip.reach - (strip.vertical ? parent.width : parent.height)) / 2))
         anchors.fill: parent
-        anchors.margins: -Math.floor(strip.spacing / 2)
+        anchors.leftMargin: -(strip.vertical ? edge : gap)
+        anchors.rightMargin: -(strip.vertical ? edge : gap)
+        anchors.topMargin: -(strip.vertical ? gap : edge)
+        anchors.bottomMargin: -(strip.vertical ? gap : edge)
         cursorShape: Qt.PointingHandCursor
         onClicked: strip.requested(moduleId)
     }

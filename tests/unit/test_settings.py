@@ -151,7 +151,7 @@ class SettingsTests(unittest.TestCase):
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
             left="cpu memory gpu temperature workspaces systemmenu", center="startmenu tasks",
-            right="vpn bluetooth nightlight display brightness audio network battery tray quicksettings clock power"))
+            right="vpn bluetooth nightlight display keyboard brightness audio network battery tray quicksettings clock power"))
 
         def members(layout):
             return sorted(key for islands in layout.values() for island in islands for key in island)
@@ -1214,7 +1214,7 @@ class SettingsTests(unittest.TestCase):
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
             left="startmenu systemmenu power workspaces tasks",
-            right="cpu memory gpu temperature nightlight vpn bluetooth display brightness "
+            right="cpu memory gpu temperature nightlight vpn bluetooth display keyboard brightness"
                   "audio battery network tray quicksettings clock"))
 
         def members(layout):
