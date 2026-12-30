@@ -2002,6 +2002,7 @@
   "polkit.authenticating": "Autenticando…",
   "polkit.agent_already_registered": "No se pudo registrar el agente de polkit. Si la sesión ya tiene otro agente, se conserva el existente.",
   "taskbar.more_windows": "y {count} más",
+  "taskbar.window_count": "{name}, {count} ventanas",
   "tray.show_hidden": "Mostrar iconos ocultos",
   "tray.empty": "No hay iconos en la bandeja",
   "tray.back": "Volver",

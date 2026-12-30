@@ -243,6 +243,22 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(MIDDLE_PROBE, fake_launcher=True)
         self.assertEqual(data, {"single": "", "unknown": "", "group": "editor.desktop"})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_an_icon_with_several_windows_shows_them_stacked_behind_it(self):
+        data = self.probe(STACK_PROBE)
+        for theme in ("retro-terminal", "eleven", "crystalshell"):
+            for surface in ("taskbar", "bottom", "top", "left", "right"):
+                with self.subTest(theme=theme, surface=surface):
+                    seen = data[theme][surface]
+                    # One window: nothing; two: one card; three or more: two.
+                    self.assertEqual(seen["layers"], [0, 1, 2])
+                    self.assertTrue(seen["inside"], seen)
+                    self.assertTrue(seen["clear"], seen)
+                    self.assertTrue(seen["still"], seen)
+                    self.assertTrue(seen["ink"], seen)
+                    self.assertTrue(seen["names"], seen)
+        self.assertEqual(data["magnified"], {"inside": True, "clear": True, "grown": True})
+
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
             with self.subTest(name=name):
@@ -556,6 +572,117 @@ class TaskbarTests(unittest.TestCase):
         payload = next((line.split("TASKBAR ", 1)[1] for line in output.splitlines() if "TASKBAR " in line), None)
         self.assertIsNotNone(payload, output)
         return json.loads(payload)
+
+
+STACK_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property int phase: 0
+    readonly property var themes: ["retro-terminal", "eleven", "crystalshell"]
+    readonly property var positions: ["bottom", "top", "left", "right"]
+    function entry(first, count) {
+        const windows = [];
+        for (let i = 0; i < count; ++i) windows.push({id: first + i, title: "Notes"});
+        return {window: windows[0], windows: windows};
+    }
+    QtObject {
+        id: mock
+        property var items: [root.entry(10, 1), root.entry(20, 2), root.entry(30, 4)]
+        property var workspaces: []
+        function icon(item) { return Qt.resolvedUrl("../probe.svg"); }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            y: 200; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function layers(stack) {
+        return Array.from(stack.children).filter(child => child.objectName === "stackLayer");
+    }
+    // What each card paints stays in its button and clear of the mark of an open or focused window.
+    function cards(button, stackName, markName) {
+        const stack = find(button, stackName);
+        const mark = find(button, markName);
+        const shown = stack.visible ? layers(stack) : [];
+        const boxes = [];
+        for (const card of shown)
+            for (const strip of Array.from(card.children).filter(child => child.clip))
+                boxes.push(strip.mapToItem(button, 0, 0, strip.width, strip.height));
+        return {
+            count: shown.length,
+            inside: boxes.every(box => box.x >= 0 && box.y >= 0
+                && box.x + box.width <= button.width && box.y + box.height <= button.height),
+            clear: boxes.every(box => box.x + box.width <= mark.x || box.x >= mark.x + mark.width
+                || box.y + box.height <= mark.y || box.y >= mark.y + mark.height)
+        };
+    }
+    function look(view, prefix, ink) {
+        const buttons = [0, 1, 2].map(index => find(view, prefix + "Item-" + index));
+        const seen = buttons.map(button => cards(button, prefix + "Stack", prefix + "Indicator"));
+        const rows = buttons.map(button => find(button, "captionRow"));
+        const border = layers(find(buttons[1], prefix + "Stack"))[0].children[0].children[0];
+        return {
+            layers: seen.map(item => item.count),
+            inside: seen.every(item => item.inside),
+            clear: seen.every(item => item.clear),
+            still: rows.every(row => row.x === rows[0].x && row.y === rows[0].y && row.width === rows[0].width
+                && row.scale === rows[0].scale) && buttons.every(button => button.width === buttons[0].width),
+            ink: Qt.colorEqual(border.border.color, ink) && border.radius <= Theme.controlRadius,
+            names: buttons[0].Accessible.name === "Notes"
+                && [[1, 2], [2, 4]].every(pair => buttons[pair[0]].Accessible.name
+                    === I18n.t("taskbar.window_count", {name: "Notes", count: pair[1]}))
+                && buttons[2].Accessible.name.indexOf("4") >= 0
+        };
+    }
+    function step() {
+        const theme = themes[Math.floor(phase / 5)];
+        const at = phase % 5;
+        if (theme !== undefined) {
+            if (at === 0) {
+                Theme.themeName = theme;
+                result[theme] = {};
+                dock.position = positions[0];
+                return;
+            }
+            const position = positions[at - 1];
+            if (at === 1) result[theme].taskbar = look(widget, "taskbar", Theme.barForeground);
+            result[theme][position] = look(dock, "dock", Theme.text);
+            if (at < 4) dock.position = positions[at];
+        } else if (phase === 15) {
+            dock.position = "bottom";
+            dock.pointing = true;
+            dock.pointerAt = 2.5 * dock.slotSize;
+        } else {
+            const button = find(dock, "dockItem-2");
+            const seen = cards(button, "dockStack", "dockIndicator");
+            result.magnified = {inside: seen.inside, clear: seen.clear, grown: button.iconScale > 1.3};
+            console.log("TASKBAR " + JSON.stringify(result));
+            Qt.quit();
+        }
+    }
+    Timer {
+        interval: 200; running: true; repeat: true
+        onTriggered: { root.step(); root.phase++; }
+    }
+}
+"""
 
 
 PROBE = """
