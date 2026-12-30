@@ -36,16 +36,16 @@ class ModulePackagesEngineTests(unittest.TestCase):
     def test_a_name_that_is_not_in_the_repositories_installs_nothing(self):
         with patch.object(maintenance, "package_context", return_value=(maintenance.DNF5, ("fedora",))), \
                 patch.object(maintenance, "available", return_value=True), \
-                patch.object(maintenance, "package_names", return_value=set()):
-            with self.assertRaisesRegex(module_packages.Refused, "openrgb"):
-                module_packages.install_command(["openrgb"])
+                patch.object(maintenance, "package_names", return_value=set()), \
+                self.assertRaisesRegex(module_packages.Refused, "openrgb"):
+            module_packages.install_command(["openrgb"])
 
     def refusal(self, names, found):
         with patch.object(maintenance, "package_context", return_value=(maintenance.DNF5, ("fedora",))), \
                 patch.object(maintenance, "available", return_value=True), \
-                patch.object(maintenance, "package_names", return_value=set(found)):
-            with self.assertRaises(module_packages.Refused) as refused:
-                module_packages.install_command(names)
+                patch.object(maintenance, "package_names", return_value=set(found)), \
+                self.assertRaises(module_packages.Refused) as refused:
+            module_packages.install_command(names)
         return str(refused.exception)
 
     def test_a_kernel_package_is_named_and_nothing_is_installed(self):
