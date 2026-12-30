@@ -487,6 +487,12 @@ class TaskbarTests(unittest.TestCase):
         self.assertIn("locked: sessionLockScreen.locked || sessionLockScreen.lockPending", shell)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_titles_that_never_stop_changing_do_not_hold_the_pictures(self):
+        data = self.probe(THUMBNAIL_BUSY_TITLE_PROBE)
+        # A move holds the captures until a tree read holds it; a title pending another read does not.
+        self.assertEqual(data, {"moved": True, "titles": False, "during": True, "next": False})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
         data = self.probe(NOTICE_PROBE)
         expected = dict.fromkeys(("window", "shown", "text", "plain", "bounded", "clear",
@@ -1828,6 +1834,46 @@ ShellRoot {
                 Qt.quit();
             }
             step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_BUSY_TITLE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var result: ({})
+    TaskbarService { id: taskbar }
+    // There is no Sway here: the start and the end of each read are given by hand, in one turn, so
+    // the read that the last event asked for is still pending.
+    Timer {
+        interval: 200; running: true
+        onTriggered: {
+            const cache = taskbar.thumbnailCache;
+            const tree = JSON.stringify({id: 1, type: "root", nodes: []});
+            taskbar.swayEvent("move");
+            root.result.moved = cache.outdated;
+            // The read of the move starts; a title changes before it ends.
+            taskbar.moved = false;
+            taskbar.swayEvent("title");
+            taskbar.treeReader.finished(0, tree);
+            root.result.titles = cache.outdated;
+            // A move during a read is not in its tree.
+            taskbar.moved = false;
+            taskbar.swayEvent("move");
+            taskbar.treeReader.finished(0, tree);
+            root.result.during = cache.outdated;
+            // The next read holds it, though titles keep changing.
+            taskbar.moved = false;
+            taskbar.swayEvent("title");
+            taskbar.treeReader.finished(0, tree);
+            root.result.next = cache.outdated;
+            console.log("TASKBAR " + JSON.stringify(root.result));
+            Qt.quit();
         }
     }
 }

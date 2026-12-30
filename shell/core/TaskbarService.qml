@@ -23,6 +23,20 @@ Scope {
     property int retries: 0
     readonly property alias reading: refresh.running
     readonly property alias treeReader: reader
+    readonly property alias thumbnailCache: cache
+    // An event that may move windows arrived after the last read was started.
+    property bool moved: false
+
+    // A Sway event: its tree is read soon.
+    function swayEvent(change: var): void {
+        // These move nothing: cancelling for a busy title would put off every capture.
+        if (!["title", "mark", "urgent"].includes(change)) {
+            moved = true;
+            cache.outdated = true;
+        }
+        retries = 0;
+        refresh.start();
+    }
 
     // A failed read would hold every capture until the next event: read again, but only twice.
     function retry(): void {
@@ -143,10 +157,7 @@ Scope {
             } catch (error) {
                 change = undefined;
             }
-            // These move nothing: cancelling for a busy title would put off every capture.
-            if (!["title", "mark", "urgent"].includes(change)) cache.outdated = true;
-            service.retries = 0;
-            refresh.start();
+            service.swayEvent(change);
         }
     }
 
@@ -155,7 +166,10 @@ Scope {
         interval: 75
         onTriggered: {
             if (reader.busy) restart();
-            else if (I3.socketPath) reader.run(["--raw", "--type", "get_tree"]);
+            else if (I3.socketPath) {
+                service.moved = false;
+                reader.run(["--raw", "--type", "get_tree"]);
+            }
         }
     }
 
@@ -185,8 +199,9 @@ Scope {
                             applications.refresh();
                         service.update(next);
                     }
-                    // Another read pending means an event this tree may not hold.
-                    if (!refresh.running) cache.outdated = false;
+                    // Only a move during the read is missing from this tree: titles that never stop
+                    // changing keep another read pending and must not hold the captures.
+                    if (!service.moved) cache.outdated = false;
                 }
             } catch (error) {
                 // Retain the last complete snapshot, and say why this one was dropped.
