@@ -1,4 +1,5 @@
 """Unit tests for swayshellctl module commands and the taskbar example."""
+import inspect
 import json
 import os
 import re
@@ -1801,6 +1802,14 @@ class ModuleCliTests(unittest.TestCase):
         with patch("sys.stderr", StringIO()), self.assertRaises(SystemExit):
             self.run_cli("module", "install", "--window", "--", str(source))
         self.assert_not_installed()
+
+    def test_the_manager_leaves_time_to_install_after_a_slow_clone_and_a_late_yes(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        limit = re.search(r'args\.includes\("--window"\) \? "RuntimeMaxSec=(\d+)s"', window)
+        self.assertIsNotNone(limit)
+        clone = inspect.getsource(manifest_module.clone_module)
+        waited = sum(map(int, re.findall(r"\btimeout=(\d+)", clone))) + GLOBALS["TRUST_WINDOW_SECONDS"]
+        self.assertGreaterEqual(int(limit.group(1)) - waited, 30)
 
     def test_the_window_installs_an_official_module_with_one_click_and_only_from_that_address(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")

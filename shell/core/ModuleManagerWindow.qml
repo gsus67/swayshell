@@ -169,7 +169,8 @@ FloatingWindow {
             .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--expand-environment=no", ...(confined ? ["-p", "NoNewPrivileges=yes"] : []), "-p", "UMask=0077",
-            "-p", "RuntimeMaxSec=180s", ...environment, "--",
+            // With --window there is also a person to wait for, after a clone that may be slow.
+            "-p", args.includes("--window") ? "RuntimeMaxSec=240s" : "RuntimeMaxSec=180s", ...environment, "--",
             controller, ...args];
     }
 

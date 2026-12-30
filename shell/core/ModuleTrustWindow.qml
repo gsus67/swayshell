@@ -31,9 +31,9 @@ PanelWindow {
     }
     property Timer focusLater: Timer {
         interval: 0
-        running: window.backingWindowVisible
         onTriggered: buttons.cancelItem.forceActiveFocus()
     }
+    onBackingWindowVisibleChanged: if (backingWindowVisible) focusLater.start()
 
     function answer(accepted: bool): void {
         if (!accepted || armed)

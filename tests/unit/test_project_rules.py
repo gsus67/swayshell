@@ -2389,6 +2389,11 @@ class ProjectRulesTests(unittest.TestCase):
         self.assertEqual(set(), {name for name in code if not is_code(name)}, "AGENTS.md: code not read as code")
         self.assertLessEqual(code, texts)
 
+    def test_every_changelog_section_is_separated_by_a_blank_line(self):
+        lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+        glued = [line for before, line in zip(lines, lines[1:]) if line.startswith("## ") and before.strip()]
+        self.assertEqual([], glued)
+
     def test_binary_files_are_not_scanned(self):
         names = set(scanned_names())
         self.assertNotIn("shell/icons/web/geforce-now.png", names)
