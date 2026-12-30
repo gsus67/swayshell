@@ -476,6 +476,44 @@ class FlowTests(FlowCase):
                 self.assertTrue(windows_vm.resource_limits.call_args.kwargs["keep_disk"])
                 self.assertTrue(windows_vm.read_state().get("complete"))
 
+    def test_a_failed_retry_keeps_the_previous_resources(self):
+        self.assertEqual(self.install()[0], 0)
+        saved = windows_vm.read_state()["resources"]
+        for step in ("pull", "run"):
+            with self.subTest(step=step):
+                self.podman.objects.pop("container", None)
+                self.podman.image = False
+                self.podman.fail = step
+                self.assertEqual(self.install(resources=("", "", "80"))[0], 125)
+                self.assertEqual(windows_vm.read_state()["resources"], saved)
+        self.podman.fail = ""
+        self.assertEqual(self.install(resources=("", "", "80"))[0], 0)
+        self.assertEqual(windows_vm.read_state()["resources"], {**saved, "disk": 80})
+
+    def test_a_failed_retry_removes_the_container_with_the_new_resources(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"]
+        podman = self.podman
+
+        def run_creates_and_fails(argv, **kwargs):
+            result = podman(argv, **kwargs)
+            if "run" in argv:
+                podman.objects["container"] = podman.labels
+                result.returncode = 125
+            return result
+
+        self.podman = run_creates_and_fails
+        self.assertEqual(self.install(resources=("", "", "80"))[0], 125)
+        self.assertNotIn("container", podman.objects)
+
+    def test_a_new_secret_for_an_existing_disk_is_shown_even_if_a_later_step_fails(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"], self.podman.objects["secret"]
+        self.podman.fail = "run"
+        result, output = self.install()
+        self.assertEqual(result, 125)
+        self.assertEqual(output.count(self.podman.password), 1)
+
     def test_nothing_is_created_when_a_check_fails(self):
         for kind in ("container", "volume", "secret"):
             with self.subTest(foreign=kind):

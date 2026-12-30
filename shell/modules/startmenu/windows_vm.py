@@ -780,10 +780,15 @@ def _install(ensure, language, runner, setup):
             return 1
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
         # «complete» sigue valiendo mientras el disco exista: con él no se puede pedir uno menor.
-        write_state(complete=keep_disk, resources=chosen, new_disk=found["volume"] == ABSENT)
+        # Con ese disco, los valores nuevos no se anotan hasta que funcionan.
+        write_state(complete=keep_disk, resources=None if keep_disk else chosen,
+                    new_disk=found["volume"] == ABSENT)
         if found["secret"] == ABSENT:
             report("password")
             if code := _step(runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True):
+                return code
+            # Con «complete» ya no se enseña al final: se enseña al crearla.
+            if keep_disk and setup is None and (code := _show_password(runner)):
                 return code
         if found["volume"] == ABSENT:
             report("disk")
@@ -795,7 +800,12 @@ def _install(ensure, language, runner, setup):
                 return code
         report("create")
         if code := _step(runner, run_argv(language, chosen)):
+            # «run» puede dejarlo creado con los valores nuevos, que no quedan anotados.
+            if keep_disk and owned(runner=runner) is True:
+                runner(rm_argv(), check=False)
             return code
+        if keep_disk:
+            write_state(complete=True, resources=chosen)
     else:
         if read_state() is None:
             write_state()

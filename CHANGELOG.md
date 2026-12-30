@@ -9,8 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Reintentar la instalación de la máquina de Windows ya no olvida el disco existente.** Tras dos
-  intentos fallidos se podía aceptar un tamaño menor que el del disco guardado.
+- **Reintentar la instalación de la máquina de Windows ya no olvida el disco existente.** Tras un
+  intento fallido se podía aceptar un tamaño menor que el del disco guardado. Además, un reintento
+  fallido no cambia los valores anotados, y la contraseña que se cree para un disco existente se
+  muestra al instalar desde la terminal.
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
