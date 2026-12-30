@@ -60,6 +60,13 @@ class PackagedIconsTests(unittest.TestCase):
         name = re.search(r"Icon=([\w.-]+)", source).group(1)
         self.assertIn(name, packaged_map(), "the shortcut would show the generic icon")
 
+    def test_installed_applications_fall_back_to_their_icon_file(self):
+        service = (SHELL / "core/ApplicationService.qml").read_text(encoding="utf-8")
+        self.assertIn("[installed?.icon, installed?.iconFile, ...candidates]", service)
+        # The Start menu rows carry no desktopIds, so they hand over the file themselves.
+        panel = (SHELL / "modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("iconNames: [entry.iconFile]", panel)
+
     def test_only_the_singleton_asks_the_theme_for_icons(self):
         offenders = []
         for path in sorted(SHELL.rglob("*.qml")) + sorted(SHELL.rglob("*.js")):

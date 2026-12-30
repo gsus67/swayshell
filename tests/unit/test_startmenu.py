@@ -1183,6 +1183,26 @@ class DesktopEntryTests(unittest.TestCase):
         entries = self.apps["discover"](self.environment)
         self.assertEqual([entry.get("icon") for entry in entries], ["org.example.Editor", None, None])
 
+    def test_catalog_points_at_the_icon_file_installed_by_the_package(self):
+        self.desktop(self.user, "vncviewer.desktop", "Name=TigerVNC\nExec=/usr/bin/true\nIcon=tigervnc\n")
+
+        def icon_file():
+            return self.apps["discover"](self.environment)[0].get("iconFile")
+
+        def install(relative):
+            path = self.system.parent / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"icon")
+            return path.resolve().as_uri()
+
+        self.assertIsNone(icon_file())
+        pixmap = install("pixmaps/tigervnc.png")
+        self.assertEqual(icon_file(), pixmap)
+        raster = install("icons/hicolor/48x48/apps/tigervnc.png")
+        self.assertEqual(icon_file(), raster)
+        scalable = install("icons/hicolor/scalable/apps/tigervnc.svg")
+        self.assertEqual(icon_file(), scalable)
+
     def test_discovery_resolves_xdg_root_links_without_traversing_nested_links(self):
         data = self.root / "dotfiles/share"
         catalog = self.root / "dotfiles/catalog"

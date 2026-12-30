@@ -38,7 +38,7 @@ FocusScope {
     // Installed applications, shared by the Applications page, "All applications" and the home views.
     readonly property var applicationRows: apps.entries.map(entry => ({
         page: "apps", id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
-        icon: "application", iconName: entry.icon, appIcon: true, themeFirst: true
+        icon: "application", iconName: entry.icon, iconNames: [entry.iconFile], appIcon: true, themeFirst: true
     }))
     readonly property var elevenPinned: apps.pinnedIds.map(id => applicationRows.find(entry => entry.id === id)).filter(Boolean)
     readonly property var elevenRecommended: apps.recentIds.map(id => applicationRows.find(entry => entry.id === id))
