@@ -1,7 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-// Qualified: Controls has its own ContextMenu type, which would hide ours.
-import QtQuick.Controls.Basic as Controls
 import qs.core
 import qs.ui
 import "../../core/BarGeometry.js" as BarGeometry
@@ -53,6 +51,10 @@ Rectangle {
         viewport.contentY = 0;
     }
 
+    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt with the task list.
+    property string dismissed: ""
+    HoverHandler { onHoveredChanged: if (!hovered) dock.dismissed = "" }
+
     QtObject {
         id: menuState
         property var offset: null
@@ -62,6 +64,10 @@ Rectangle {
         id: contextMenu
         objectName: "dockContextMenu"
         taskbar: dock.taskbar
+        maximumHeight: dock.Screen.height - dock.thickness - 2 * Theme.panelGap
+        // The list is laid out, or changes, after the menu was placed.
+        onHeightChanged: dock.placeMenu()
+        onWidthChanged: dock.placeMenu()
     }
 
     // Menus and tooltips open away from the screen edge.
@@ -80,9 +86,21 @@ Rectangle {
         contextMenu.entry = button.modelData;
         // The menu has no height until its list is laid out.
         contextMenu.contentItem.forceLayout();
+        contextMenu.contentItem.positionViewAtBeginning();
         const at = popupOffset(button, contextMenu.implicitWidth, contextMenu.implicitHeight, false);
         menuState.offset = at;
         contextMenu.popup(button, at.x, at.y);
+        placeMenu();
+    }
+
+    // Moves the open menu to where its current size fits.
+    function placeMenu(): void {
+        const button = contextMenu.parent;
+        if (!contextMenu.visible || !button) return;
+        const at = popupOffset(button, contextMenu.width, contextMenu.height, false);
+        menuState.offset = at;
+        contextMenu.x = at.x;
+        contextMenu.y = at.y;
     }
 
     function closeMenu(): void {
@@ -156,15 +174,25 @@ Rectangle {
                 highlighted: modelData.active ?? modelData.window?.active === true
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
-                onClicked: dock.taskbar?.activate(modelData)
+                readonly property string noticeKey: TaskbarModel.noticeKey(modelData, dock.taskbar?.grouping)
+                onClicked: {
+                    dock.dismissed = noticeKey;
+                    dock.taskbar?.activate(modelData);
+                }
 
                 TapHandler {
                     acceptedButtons: Qt.MiddleButton
-                    onTapped: dock.taskbar?.secondaryActivate(button.modelData)
+                    onTapped: {
+                        dock.dismissed = button.noticeKey;
+                        dock.taskbar?.secondaryActivate(button.modelData);
+                    }
                 }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
-                    onTapped: dock.showMenu(button)
+                    onTapped: {
+                        dock.dismissed = button.noticeKey;
+                        dock.showMenu(button);
+                    }
                 }
                 Rectangle {
                     anchors.fill: parent
@@ -187,17 +215,18 @@ Rectangle {
                     visible: !!button.modelData.window
                     color: button.urgent ? Theme.warning : button.highlighted ? Theme.accent : Theme.muted
                 }
-                HoverHandler { id: titleHover }
-                PlainToolTip {
+                HoverHandler {
+                    id: titleHover
+                    onHoveredChanged: if (hovered && dock.dismissed !== button.noticeKey) dock.dismissed = ""
+                }
+                TaskToolTip {
                     id: titleTip
                     readonly property var at: dock.popupOffset(button, implicitWidth, implicitHeight, true)
-                    // A window of its own: the dock surface is too small to hold it.
-                    popupType: Controls.Popup.Window
                     x: at.x
                     y: at.y
-                    visible: titleHover.hovered && !contextMenu.visible
-                    description: button.description + "\n" + I18n.t(
-                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")
+                    entry: button.modelData
+                    pointed: titleHover.hovered
+                    suppressed: contextMenu.visible || dock.dismissed === button.noticeKey
                 }
             }
         }
