@@ -518,7 +518,7 @@ ShellRoot {
 
 def environment(directory):
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-           "QT_QUICK_BACKEND": "software", "QT_LOGGING_RULES": "*.debug=true",
+           "QT_QUICK_BACKEND": "software", "QT_LOGGING_RULES": "qml.debug=true",
            "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
            "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
     env.pop("WAYLAND_DISPLAY", None)
@@ -576,6 +576,10 @@ class TaskWindowTest(unittest.TestCase):
 
 
 class TaskWiringTest(unittest.TestCase):
+    def test_the_window_tests_only_enable_qml_debug_logging(self):
+        # "*.debug=true" floods the output and the RESULT line is sometimes lost.
+        self.assertEqual(environment("/nonexistent")["QT_LOGGING_RULES"], "qml.debug=true")
+
     def test_the_window_is_a_separate_process_without_hot_reload(self):
         qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
         self.assertIn("settings.watchFiles: false", qml)
