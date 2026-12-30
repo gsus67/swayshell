@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,7 +90,7 @@ class QuickInstallTest(unittest.TestCase):
 
     def test_every_changelog_section_follows_a_blank_line(self):
         lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
-        self.assertEqual([line for before, line in zip(lines, lines[1:])
+        self.assertEqual([line for before, line in pairwise(lines)
                           if line.startswith("## ") and before.strip()], [])
 
 

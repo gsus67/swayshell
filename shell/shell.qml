@@ -46,11 +46,20 @@ ShellRoot {
                                       openModule: (moduleId, output) => root.openModule(moduleId, output),
                                       standsInFor: (buttonId, output) => root.standsInFor(buttonId, output),
                                       openTaskManager: () => root.openTaskManager(),
+                                      launcher: taskbarLoader.item?.applications ?? menuApplications,
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
                                       overflow: root.overflowEntries,
                                       layoutOff: elevenCopy.turnedOff.concat(crystalCopy.turnedOff),
                                       openStartPage: (page, output) => root.openStartPage(page, output)})
     signal panelRequested(string moduleId, string output)
+
+    // The Start menu closes as soon as it asks for an application, so what launches it, and writes the recent
+    // entry, lives in the shell. With the task bar, its service does both.
+    ApplicationService {
+        id: menuApplications
+        autoScan: false
+        preferencesEnabled: !taskbarLoader.item && (Theme.eleven || Theme.crystal)
+    }
 
     // Both run later: they close or replace the panel that is asking.
     function openTaskManager() {
@@ -363,9 +372,7 @@ ShellRoot {
                 sessionMaintenance.openTaskManager();
                 return;
             }
-            // A concealed panel is loaded but not shown: asking for it again brings it back.
-            if (!panelHost.isOpen || panelHost.concealed || panelHost.entry.id !== moduleId
-                    || panelHost.targetScreen !== screen)
+            if (!panelHost.isOpen || panelHost.entry.id !== moduleId || panelHost.targetScreen !== screen)
                 root.panelRequested(moduleId, screen.name);
         }
 
@@ -376,7 +383,7 @@ ShellRoot {
         function toggleStartMenu(): void {
             if (sessionLockScreen.locked)
                 return;
-            if (panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu")
+            if (panelHost.isOpen && panelHost.entry?.id === "startmenu")
                 panelHost.close();
             else
                 open("startmenu");
@@ -402,12 +409,11 @@ ShellRoot {
         function toggleSearch(): void {
             if (sessionLockScreen.locked || !Theme.crystal)
                 return;
-            if (panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"
-                    && panelHost.panelItem.searchPalette) {
+            if (panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem.searchPalette) {
                 panelHost.close();
                 return;
             }
-            if (!(panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"))
+            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu"))
                 open("startmenu");
             if (panelHost.isOpen && panelHost.entry?.id === "startmenu")
                 panelHost.panelItem.openPalette();
@@ -417,10 +423,9 @@ ShellRoot {
         function firstSteps(): bool {
             if (sessionLockScreen.locked || Quickshell.screens.length === 0)
                 return false;
-            if (!(panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"))
+            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu"))
                 open("startmenu");
-            if (!(panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"
-                    && panelHost.panelItem))
+            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem))
                 return false;
             panelHost.panelItem.setPage("first-steps");
             return true;

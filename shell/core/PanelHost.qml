@@ -25,23 +25,11 @@ Scope {
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
         || panelItem?.fileDialogOpen === true
-    // Out of sight but loaded: the panel is still waiting for an application it launched.
-    readonly property bool concealed: panelItem?.launchHidden === true
 
     function toggle(module: var, screen: var, along: real, edge: real, position: string): void {
         // External QML has the full authority of this process after authorization.
         if (module.external === true && module.trusted !== true)
             return;
-        // A concealed panel asked for again comes back, on the asking screen, with its launch still under way.
-        if (concealed && entry?.id === module.id) {
-            targetScreen = screen;
-            host.along = along;
-            host.edge = edge;
-            host.position = position;
-            panelItem.screen = screen;
-            panelItem.reveal();
-            return;
-        }
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;
         if (wasOpen) {
             close();
@@ -77,11 +65,6 @@ Scope {
     function close(): void {
         if (closing)
             return;
-        // Unloading a panel with a launch under way would drop it: it only goes out of sight.
-        if (panelItem?.awaitingLaunch === true) {
-            panelItem.launchHidden = true;
-            return;
-        }
         if (!isOpen || !Theme.entryAnimation || !backdrop.visible) {
             unload();
             return;
@@ -141,7 +124,7 @@ Scope {
         screen: host.targetScreen
         readonly property Region passThrough: Region {}
 
-        visible: host.isOpen && !host.externalDialogOpen && !host.concealed || host.closing
+        visible: host.isOpen && !host.externalDialogOpen || host.closing
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay

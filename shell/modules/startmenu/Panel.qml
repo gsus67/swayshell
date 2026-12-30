@@ -701,11 +701,6 @@ FocusScope {
     property string page: "root"
     property string localMessage: ""
     property bool closing: false
-    // Read by PanelHost: an application asked for here is still starting, and the menu is not shown meanwhile
-    // unless it is asked for again.
-    property bool awaitingLaunch: false
-    property bool launchHidden: false
-    signal closeRequested()
     // Set by PanelHost while the closed panel animates out; Settings, embedded below, is told so that it stops
     // listening for the answer of a Sway reload.
     property bool leaving: false
@@ -1127,32 +1122,14 @@ FocusScope {
 
     function close(): void {
         armedLayout = "";
-        if (awaitingLaunch) {
-            launchHidden = true;
-            return;
-        }
         closing = true;
-        // A hidden window reports no close of its own.
-        if (launchHidden)
-            closeRequested();
-        else
-            panel.Window.window?.close();
+        panel.Window.window?.close();
     }
 
-    // Hidden at once, and loaded until the launch and the recents write are done.
-    // In this order: hiding the window closes the host, which must already see the launch under way.
+    // Closed at once: the launcher must outlive the menu, so it is the shell's when there is one.
     function launchApp(entry: var): void {
-        if (apps.launch(entry, panel)) {
-            awaitingLaunch = true;
-            launchHidden = true;
-        }
-    }
-
-    // A menu hidden by a launch and asked for again comes back as a new opening would show it.
-    function reveal(): void {
-        searchPalette = false;
-        setPage("root");
-        launchHidden = false;
+        if ((services?.launcher ?? apps).launch(entry, "startmenu"))
+            close();
     }
 
     function cleanupSize(value: real): string {
@@ -1957,20 +1934,6 @@ FocusScope {
         function onLoadingChanged(): void {
             if (!panel.apps.loading && panel.pendingStep && !maintenance.loading)
                 panel.resumeStep();
-        }
-        function onLaunchFinished(success: bool, origin: var): void {
-            if (origin !== panel)
-                return;
-            panel.awaitingLaunch = false;
-            if (success) {
-                // Asked for again while the application was starting: it stays open.
-                if (panel.launchHidden)
-                    panel.close();
-            } else {
-                panel.launchHidden = false;
-                panel.localMessage = "startmenu.launch_failed";
-                console.warn(I18n.t("startmenu.launch_failed"));
-            }
         }
     }
 

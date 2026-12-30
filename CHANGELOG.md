@@ -9,13 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **El menú Inicio se oculta en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
-  terminaba el lanzamiento. Ahora desaparece al momento y sigue cargado por detrás hasta que acaban el
-  lanzamiento y el guardado de recientes, sin que un cierre del panel en ese intervalo los interrumpa.
-  Si la aplicación no se puede abrir, el menú vuelve a mostrarse con el aviso del fallo.
-  Si en ese intervalo se vuelve a pedir Inicio (botón, atajo, búsqueda o primeros pasos), el menú
-  reaparece en su inicio, no en la búsqueda ni en la página anterior, y se queda abierto sin perder el
-  lanzamiento (el atajo de búsqueda sí abre la búsqueda y los primeros pasos, su guía).
+- **El menú Inicio se cierra en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
+  terminaba el lanzamiento. El lanzamiento y el guardado de recientes ya no dependen del menú: siguen
+  aunque se abra otro panel o se vuelva a pedir Inicio, que se abre como siempre. Si la aplicación no se
+  puede abrir, lo dice una notificación del escritorio.
 
 ## v0.1.125
 

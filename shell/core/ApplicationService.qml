@@ -115,6 +115,14 @@ Scope {
     }
     readonly property bool launchPending: launchDeadline.running || launchResultPending
     signal launchFinished(bool success, var origin)
+    // The Start menu is gone by the time its launch fails: the desktop is told instead.
+    onLaunchFinished: (success, origin) => {
+        if (success || origin !== "startmenu")
+            return;
+        console.warn(I18n.t("startmenu.launch_failed"));
+        Quickshell.execDetached(["/usr/bin/notify-send", "--",
+            I18n.t("startmenu.apps"), I18n.t("startmenu.launch_failed")]);
+    }
 
     // Packaged icons come first for known entries; user applications pass themeFirst so their theme icon wins.
     function appIcon(ids: var, candidates: var, generic: string, themeFirst = false): string {
