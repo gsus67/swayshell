@@ -87,6 +87,8 @@ DEFERRED_TIMERS = {
         "searchFocusLater": ["search.forceActiveFocus()"],
         "catalogueTimer": ["panel.requestCatalogue()"],
         "defaultsLater": ['if (panel.page in panel.defaultPages) panel.loadDefaults(panel.page, "")']},
+    "modules/tasks/Dock.qml": {"pressForgetLater": ['button.pressedKey = ""']},
+    "modules/tasks/Widget.qml": {"pressForgetLater": ['button.pressedKey = ""']},
     "modules/tray/Panel.qml": {"restoreFocusLater": ["panel.restoreFocus()"],
                                "focusLater": ["panel.focusFirstModule()"]},
     "shell.qml": {"shownLater": ["bar.updateShown()"], "replacedLater": ["bar.applyReplaced()"]},
