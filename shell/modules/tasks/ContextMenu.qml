@@ -2,10 +2,23 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import qs.core
+import "../../core/TaskbarModel.js" as TaskbarModel
 
 Menu {
     id: menu
     popupType: Popup.Window
+    // The style gives every menu one width, which cut long entries: fit them, then wrap.
+    implicitWidth: TaskbarModel.menuWidth(menu, Theme.scaled(420))
+    // Height of the screen left for the menu; set by the surface that opens it.
+    property real maximumHeight: 0
+    implicitHeight: TaskbarModel.menuHeight(menu, maximumHeight)
+    component FittedMenu: Menu {
+        id: fitted
+        property real maximumHeight: 0
+        implicitWidth: TaskbarModel.menuWidth(fitted, Theme.scaled(420))
+        implicitHeight: TaskbarModel.menuHeight(fitted, maximumHeight)
+        delegate: PlainMenuItem {}
+    }
     component PlainMenuItem: MenuItem {
         id: control
         contentItem: Text {
@@ -14,6 +27,8 @@ Menu {
             rightPadding: control.subMenu && control.arrow ? control.arrow.width + control.spacing : 0
             font: control.font
             color: control.palette.windowText
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            maximumLineCount: 2
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
         }
@@ -35,9 +50,9 @@ Menu {
         enabled: !!menu.entry?.application
         onTriggered: menu.taskbar?.togglePinned(menu.entry)
     }
-    Menu {
-        delegate: PlainMenuItem {}
+    FittedMenu {
         id: moveMenu
+        maximumHeight: menu.maximumHeight
         title: I18n.t("taskbar.move")
         enabled: menu.windows.length > 0 && (menu.taskbar?.workspaces?.length ?? 0) > 0
         Instantiator {
@@ -59,19 +74,19 @@ Menu {
     }
     Instantiator {
         model: menu.windows.length > 1 ? menu.windows : []
-        delegate: Menu {
-            delegate: PlainMenuItem {}
+        delegate: FittedMenu {
             id: windowMenu
+            maximumHeight: menu.maximumHeight
             required property var modelData
             readonly property var windowEntry: ({window: modelData, windows: [modelData]})
-            title: Theme.plainText(modelData.title, 128)
+            title: Theme.plainText(modelData.title, 512)
             PlainMenuItem {
                 text: I18n.t("taskbar.activate")
                 onTriggered: menu.taskbar?.activate(windowMenu.windowEntry)
             }
-            Menu {
-                delegate: PlainMenuItem {}
+            FittedMenu {
                 id: windowMove
+                maximumHeight: menu.maximumHeight
                 title: I18n.t("taskbar.move")
                 enabled: (menu.taskbar?.workspaces?.length ?? 0) > 0
                 Instantiator {
