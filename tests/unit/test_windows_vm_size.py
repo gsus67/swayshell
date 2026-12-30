@@ -243,7 +243,11 @@ class SizeTableTests(FlowCase):
                     self.assertEqual(warned, want[0] == UNKNOWN)
                     saved = windows_vm.saved_resources(windows_vm.read_state())
                     keeps = step and (want[0] == UNKNOWN or kept)
-                    self.assertEqual(saved, want[1] if keeps else typed)
+                    # De un estado antiguo no se anota lo deducido, pero se sigue deduciendo.
+                    deduced = keeps and state.startswith("legacy")
+                    self.assertEqual(saved, {} if deduced else want[1] if keeps else typed)
+                    if deduced:
+                        self.assertEqual(self.size(), want)
                     if step and want[0] == UNKNOWN:
                         # El caso del informe: «Instalar» falla y «Reparar» sigue negándose.
                         self.podman.changes.clear()
@@ -346,6 +350,33 @@ class SizeTableTests(FlowCase):
                                   setup=windows_vm.Unattended())
             self.assertEqual(result, 0)
             self.assertEqual(self.size(), want)
+
+    def test_a_size_nobody_read_is_never_recorded(self):
+        def install():
+            return self.call(windows_vm.install, ensure=lambda: 0, language="es",
+                             setup=windows_vm.Unattended(CHOSEN))
+
+        # (acción, contenedor, estado, orden de Podman que falla)
+        cases = {
+            "start": (install, "unreadable", "legacy", ""),
+            "ready": (lambda: windows_vm.mark_ready(self.podman), "unreadable", "legacy", ""),
+            "new_resources": (lambda: self.call(windows_vm.reconfigure, 12, 6, language="es"),
+                              "unreadable", "legacy", "rm"),
+            "repair": (self.repair, "unreadable", "legacy", "rm"),
+            "remove": (lambda: self.call(windows_vm.remove, answers=("n",)), "unreadable", "legacy", "rm"),
+            "install": (install, "absent", "legacy_complete", "run"),
+        }
+        for name, (action, container, state, fail) in cases.items():
+            with self.subTest(action=name):
+                self.facts(True, container, state)
+                self.podman.fail = fail
+                action()
+                self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()), {})
+                # Sigue siendo un estado antiguo, y lo que diga el contenedor manda sobre él.
+                self.assertEqual(windows_vm.disk_size(True, {}, windows_vm.read_state()),
+                                 (windows_vm.KNOWN_SIZE, ORIGINAL))
+                self.assertEqual(windows_vm.disk_size(True, CONTAINER, windows_vm.read_state()),
+                                 (windows_vm.KNOWN_SIZE, CONTAINER))
 
     def test_the_window_cannot_install_over_a_disk_it_could_not_see(self):
         warning = windows_vm.t("startmenu.windows_vm_size_unknown_install")
