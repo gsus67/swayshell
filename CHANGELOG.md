@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
+  pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
+  instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
+  cambia nada; `--yes` las acepta, como los demás opcionales. Actualizar no vuelve a preguntar ni
+  reactiva las que hayas retirado, y sin ellas no se piden icoutils ni bubblewrap al actualizar.
 ## v0.1.125
 - **Las carpetas de Thunar (GTK) siguen el color de acento o un color fijo.** En Apariencia > Tema hay
   «Color de carpetas»: automático (el acento, por defecto), uno de los colores del tema o un `#RRGGBB`

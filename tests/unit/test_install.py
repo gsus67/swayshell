@@ -357,7 +357,8 @@ class InstallTests(unittest.TestCase):
                                    (self.home / ".local/share", "applications/swayshell-run-exe.desktop"),
                                    (self.config_home, "mimeapps.list"),
                                    (self.config_home, "sway-mimeapps.list"),
-                                   (self.config_home, "swayshell/exe-handler-opt-out")):
+                                   (self.config_home, "swayshell/exe-handler-opt-out"),
+                                   (self.config_home, "swayshell/exe-thumbnails-opt-out")):
                 with self.subTest(file=relative, base=base):
                     link = base / relative
                     link.parent.mkdir(parents=True, exist_ok=True)
@@ -1710,6 +1711,122 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(self.said("install.uninstalled", result.stdout), result.stdout)
         self.assertFalse(launcher.exists())
         self.assertFalse(thumbnailer.exists())
+
+    def thumbnail_choice(self):
+        """The registration of the .exe thumbnails and the record of their refusal."""
+        return (self.home / ".local/share/thumbnailers/swayshell-exe.thumbnailer",
+                self.config_dir / "exe-thumbnails-opt-out")
+
+    def install_answering(self, answer):
+        """Run the installer in a terminal: `answer` to the thumbnails question, no to every other one.
+
+        Returns the exit status, what was printed on stderr and how often thumbnails were asked about.
+        """
+        master, terminal = pty.openpty()
+        try:
+            with tempfile.TemporaryFile() as err:
+                with popen_in_group([str(ROOT / "scripts/install.sh")], stdin=terminal, stdout=subprocess.DEVNULL,
+                                    stderr=err, env=self.env) as process:
+                    answered = asked = 0
+                    deadline = time.monotonic() + 30
+                    while process.poll() is None and time.monotonic() < deadline:
+                        questions = os.pread(err.fileno(), 1 << 20, 0).split(b"[S/n]")[:-1]
+                        if len(questions) > answered:
+                            thumbnails = b".exe" in questions[answered].rsplit(b"\n", 1)[-1]
+                            asked += thumbnails
+                            os.write(master, answer if thumbnails else b"n\n")
+                            answered += 1
+                        time.sleep(0.02)
+                    process.wait(timeout=max(0.1, deadline - time.monotonic()))
+                err.seek(0)
+                return process.returncode, err.read().decode(), asked
+        finally:
+            os.close(terminal)
+            os.close(master)
+
+    def test_accepted_exe_thumbnails_are_activated_and_not_asked_again(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, refusal = self.thumbnail_choice()
+        status, output, asked = self.install_answering(b"\n")
+        self.assertEqual((status, asked), (0, 1), output)
+        self.assertIn("exe_thumbnail.py", thumbnailer.read_text())
+        self.assertFalse(refusal.exists())
+        status, output, asked = self.install_answering(b"n\n")
+        self.assertEqual((status, asked), (0, 0), output)
+        self.assertTrue(thumbnailer.exists())
+
+    def test_refused_exe_thumbnails_change_nothing_and_are_not_asked_again(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, refusal = self.thumbnail_choice()
+        status, output, asked = self.install_answering(b"n\n")
+        self.assertEqual((status, asked), (0, 1), output)
+        self.assertFalse(thumbnailer.exists())
+        self.assertTrue(refusal.exists())
+        status, output, asked = self.install_answering(b"\n")
+        self.assertEqual((status, asked), (0, 0), output)
+        self.assertEqual(self.install("--yes").returncode, 0)
+        self.assertFalse(thumbnailer.exists())
+
+    def test_exe_thumbnails_need_consent_without_a_terminal(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, refusal = self.thumbnail_choice()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(thumbnailer.exists())
+        self.assertFalse(refusal.exists())
+
+    def test_yes_activates_exe_thumbnails_on_a_first_install(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, refusal = self.thumbnail_choice()
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(thumbnailer.exists())
+        self.assertFalse(refusal.exists())
+
+    def test_dry_run_only_announces_the_exe_thumbnails_question(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, refusal = self.thumbnail_choice()
+        for options in (("--dry-run",), ("--dry-run", "--yes")):
+            with self.subTest(options=options):
+                result = self.install(*options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.said("install.exe_thumbnails_offer", result.stderr), result.stderr)
+                self.assertFalse(thumbnailer.exists())
+                self.assertFalse(refusal.exists())
+
+    def test_an_update_never_brings_back_removed_exe_thumbnails(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, refusal = self.thumbnail_choice()
+        # An installation without the registration and without a record: an earlier version's removal.
+        self.assertEqual(self.install().returncode, 0)
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(thumbnailer.exists())
+        self.assertFalse(refusal.exists())
+
+    def test_exe_thumbnails_removed_from_the_menu_stay_removed_after_reinstalling(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, refusal = self.thumbnail_choice()
+        self.assertEqual(self.install("--yes").returncode, 0)
+        removal = self.run_command(sys.executable, "-IB", str(ROOT / "shell/modules/startmenu/exe_thumbnail.py"),
+                                   "remove")
+        self.assertEqual(removal.returncode, 0, removal.stderr)
+        for arguments in (("--yes",), ("--uninstall",), ("--yes",)):
+            with self.subTest(arguments=arguments):
+                result = self.install(*arguments)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(thumbnailer.exists())
+                self.assertTrue(refusal.exists())
+
+    def test_uninstall_removes_accepted_exe_thumbnails_and_the_next_install_asks_again(self):
+        self.write_sway_config(b"# Sway config\n")
+        thumbnailer, _ = self.thumbnail_choice()
+        self.assertEqual(self.install("--yes").returncode, 0)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertFalse(thumbnailer.exists())
+        status, output, asked = self.install_answering(b"\n")
+        self.assertEqual((status, asked), (0, 1), output)
+        self.assertTrue(thumbnailer.exists())
 
     def test_uninstall_dry_run_announces_the_copy_of_a_linked_unit(self):
         self.write_sway_config(b"# Sway config\n")

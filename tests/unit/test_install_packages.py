@@ -107,6 +107,11 @@ class InstallerPackagesTests(unittest.TestCase):
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "ntfs-3g.probe",
                      "podman"):
             self.stub(name)
+        # The .exe thumbnails already switched on: their question is not one of these prompts.
+        self.env["XDG_DATA_HOME"] = str(self.home / "data")
+        self.thumbnailer = self.home / "data/thumbnailers/swayshell-exe.thumbnailer"
+        self.thumbnailer.parent.mkdir(parents=True)
+        self.thumbnailer.touch()
 
         self.release_assets = self.home / "release-assets"
         self.release_assets.mkdir()
@@ -1548,6 +1553,37 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertTrue((self.bin / "git").exists())
         self.assertTrue((self.bin / "bwrap").exists())
         self.assertTrue((self.home / ".local/bin/swayshellctl").exists())
+
+    def test_icon_tools_are_installed_only_if_the_exe_thumbnails_are_accepted(self):
+        self.floating_terminal()
+        self.leave_only_required_foot_missing()
+        self.fake_git("git.next")
+        self.thumbnailer.unlink()
+        for name in ("git", "bwrap", "icotool", "wrestool"):
+            (self.bin / name).unlink()
+        status, output = self.run_in_terminal(self.install_script, [b"\n", b"\n"])
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 2, output)
+        self.assertIn("¿Activar las miniaturas de programas .exe?", output)
+        log = self.log.read_text()
+        self.assertIn("dnf <install>\ndnf <git>\n", log)
+        self.assertIn("dnf <install>\ndnf <bubblewrap>\ndnf <icoutils>\n", log)
+        self.assertIn("exe_thumbnail.py", self.thumbnailer.read_text())
+
+    def test_refused_exe_thumbnails_install_no_icon_tools(self):
+        self.floating_terminal()
+        self.leave_only_required_foot_missing()
+        self.fake_git("git.next")
+        self.thumbnailer.unlink()
+        for name in ("git", "bwrap", "icotool", "wrestool"):
+            (self.bin / name).unlink()
+        status, output = self.run_in_terminal(self.install_script, [b"\n", b"n\n"])
+        self.assertEqual(status, 0, output)
+        log = self.log.read_text()
+        self.assertNotIn("bubblewrap", log)
+        self.assertNotIn("icoutils", log)
+        self.assertFalse(self.thumbnailer.exists())
+        self.assertTrue((self.home / ".config/swayshell/exe-thumbnails-opt-out").exists())
 
     def test_missing_base_icons_and_thumbnails_do_not_stop_installation(self):
         self.floating_terminal()
