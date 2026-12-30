@@ -72,7 +72,8 @@ FloatingWindow {
     // Counts the times the window was closed: the answer of a scan or a review that was asked before is dropped.
     property int generation: 0
     readonly property bool listing: chosen === null && permission === null
-    readonly property bool busy: runner.running || lister.running || authorizer.running || elevator.running
+    readonly property bool busy: runner.running || stopper.running || lister.running || authorizer.running
+        || elevator.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
 
     // No confirmation outlives its answer, and one for a module is dropped when another one is selected or reviewed.
@@ -248,7 +249,8 @@ FloatingWindow {
             lines.push(I18n.t("modules_manager.setup_password"));
         }
         lines.push(I18n.t("modules_manager.setup_service"));
-        if (setup.connected !== true)
+        // Only the permission needs the device: with it in place the setup goes on without it.
+        if (setup.permission === true && setup.connected !== true)
             lines.push(I18n.t("modules_manager.setup_disconnected"));
         return lines.join("\n");
     }
@@ -256,7 +258,19 @@ FloatingWindow {
     // What the setup started is stopped first; the module is disabled even if that failed, and it is said.
     function disableModule(moduleId: string): void {
         runner.target = moduleId;
-        run("setup_stop", ["module", "setup", "--remove", "--", moduleId]);
+        runStop("setup_stop", "--remove");
+    }
+
+    // The stop orders have their own Process: the disable between them and they start each other on exit, so no
+    // Process is ever started again from its own exit.
+    function runStop(operation: string, flag: string): void {
+        if (stopper.running)
+            return;
+        notice = "";
+        detail = "";
+        stopper.operation = operation;
+        stopper.command = command(["module", "setup", flag, "--", runner.target]);
+        stopper.running = true;
     }
 
     // The last JSON object or array printed: swayshellctl prints one per call (`list --json` prints an array).
@@ -270,6 +284,9 @@ FloatingWindow {
     }
 
     function look(): void {
+        // Enter in the field is not disabled while busy, and the disable that follows a stop needs `runner` free.
+        if (stopper.running)
+            return;
         const source = cleanSource(sourceField.text);
         if (source === "") {
             notice = "modules_manager.source_invalid";
@@ -470,8 +487,7 @@ FloatingWindow {
         if (operation === "setup_stop") {
             runner.stopFailed = !ok;
             runner.stopDetail = ok ? "" : plain(parse(output)?.message ?? "", 240) || lastLine(errors);
-            // Later: the same Process runs it, and this exit is still being handled.
-            Qt.callLater(() => window.run("disable", ["apply", "--disable=" + runner.target]));
+            run("disable", ["apply", "--disable=" + runner.target]);
             return;
         }
         if (operation === "stop_check") {
@@ -514,7 +530,7 @@ FloatingWindow {
         }
         confirming = "";
         if (operation === "disable" && runner.stopFailed) {
-            Qt.callLater(() => window.run("stop_check", ["module", "setup", "--check", "--", runner.target]));
+            runStop("stop_check", "--check");
             return;
         }
         notice = {
@@ -587,6 +603,17 @@ FloatingWindow {
         stderr: StdioCollector { id: errors }
         onExited: (code, exitStatus) => window.finish(runner.operation, code === 0 && exitStatus === 0,
             output.text, errors.text)
+    }
+
+    // Stops what the setup started, and asks again after a failed stop.
+    Process {
+        id: stopper
+        property string operation: ""
+        stdinEnabled: false
+        stdout: StdioCollector { id: stopped }
+        stderr: StdioCollector { id: stopErrors }
+        onExited: (code, exitStatus) => window.finish(stopper.operation, code === 0 && exitStatus === 0,
+            stopped.text, stopErrors.text)
     }
 
     // The one call that elevates: `swayshellctl module udev-apply` asks pkexec for the helper. It starts only

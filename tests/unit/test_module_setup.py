@@ -485,7 +485,7 @@ class CliStopTests(TemporaryCase):
 class WindowDisableTests(TemporaryCase):
     """The real module window under an offscreen quickshell, with a controller that only records its calls."""
 
-    def disable(self, stop_status, pending=True):
+    def disable(self, stop_status, pending=True, then=""):
         shell = self.root / "shell"
         shell.mkdir()
         for name in ("core", "ui", "modules"):
@@ -493,8 +493,10 @@ class WindowDisableTests(TemporaryCase):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
         for old, new in (('import "ThemedTerminal.js"', 'import qs.core\nimport "core/ThemedTerminal.js"'),
                          ('return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe"',
-                          'return [controller, ...args];\n        return ["/usr/bin/systemd-run", "--user", '
-                          '"--wait", "--pipe"')):
+                          ('return [controller, ...args];\n        return ["/usr/bin/systemd-run", "--user", '
+                           '"--wait", "--pipe"')),
+                         ("const source = cleanSource(sourceField.text);",
+                          'const source = "https://example.test/modules";')):
             self.assertIn(old, window)
             window = window.replace(old, new)
         (shell / "Probe.qml").write_text(window, encoding="utf-8")
@@ -516,7 +518,11 @@ esac
 import Quickshell
 ShellRoot {
     Probe { id: manager }
-    Component.onCompleted: manager.disableModule("demo")
+    // Once the window has loaded, so that a process it starts is running from the next statement on.
+    Timer {
+        interval: 100; running: true
+        onTriggered: { manager.disableModule("demo"); ''' + then + ''' }
+    }
     Timer {
         interval: 100; running: true; repeat: true
         onTriggered: if (manager.notice !== "" && !manager.busy) {
@@ -560,6 +566,11 @@ ShellRoot {
         self.assertEqual(calls[:3], ["module setup --remove -- demo", "apply --disable=demo",
                                      "module setup --check -- demo"])
         self.assertEqual((notice, detail), ("modules_manager.disabled_ok", ""))
+
+    def test_a_search_during_the_stop_does_not_swallow_the_disable(self):
+        calls, notice, _detail = self.disable(0, then="manager.look();")
+        self.assertEqual(calls[:2], ["module setup --remove -- demo", "apply --disable=demo"])
+        self.assertEqual(notice, "modules_manager.disabled_ok")
 
 
 class DocumentationTests(unittest.TestCase):
@@ -641,6 +652,17 @@ class CommandAndTextTests(TemporaryCase):
             with self.subTest("window", language=language):
                 self.assertIn(permanent, catalog.get("modules_manager.setup_helper", ""))
                 self.assertIn("Polkit", catalog.get("modules_manager.setup_helper", ""))
+
+    def test_the_window_asks_to_connect_the_device_only_when_its_permission_is_missing(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        self.assertRegex(window, r'if \(setup\.permission === true && setup\.connected !== true\)\s*'
+                                 r'lines\.push\(I18n\.t\("modules_manager\.setup_disconnected"')
+
+    def test_no_process_of_a_disable_is_started_again_from_its_own_exit(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        self.assertCountEqual(re.findall(r'runStop\("(\w+)"', window), ["setup_stop", "stop_check"])
+        self.assertNotRegex(window, r'\brun\("(?:setup_stop|stop_check)"')
+        self.assertRegex(window, r"readonly property bool busy: [^\n]*\bstopper\.running\b")
 
     def test_the_changelog_separates_the_unreleased_section_from_the_last_release(self):
         self.assertIn("\n\n## v0.1.125\n", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))

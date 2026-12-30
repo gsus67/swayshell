@@ -19,6 +19,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la contraseña ni se instala nada; solo se instalan los paquetes que falten si el permiso ya está puesto.
 - **Desactivar un módulo configurado avisa si su servicio no se detuvo.** El aviso sale en color de
   advertencia y la desactivación se lanza cuando ha terminado la orden de parada.
+- El gestor de módulos solo pide conectar el dispositivo cuando falta su permiso; si ya está puesto,
+  «Continuar» funciona sin él.
 - Si tu usuario no puede leer la regla del dispositivo, una configuración ya terminada no queda pendiente
   para siempre.
 - La documentación de módulos externos e instalación describe `module setup`, el botón «Continuar» y que
