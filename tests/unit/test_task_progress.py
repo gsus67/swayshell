@@ -836,10 +836,70 @@ LOOK_PROBE = """
     }
 """
 
+# A question and its details, both long and open: what the window has to scroll.
+FIT_PROBE = """
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            root.task = {title: "Title", phase: "running", status: "Working", percent: -1,
+                question: {id: 1, prompt: "Continue?", text: "line\\n".repeat(80)},
+                log: "line\\n".repeat(80), cancellable: true};
+            view.details = true;
+            report.start();
+        }
+    }
+    Timer {
+        id: report
+        interval: 300
+        onTriggered: {
+            console.info("RESULT " + JSON.stringify({content: scroll.contentHeight, room: scroll.height}));
+            Qt.quit();
+        }
+    }
+"""
+
+# The shell resolves another theme while the window is open: its runtime file is replaced.
+CHANGE_PROBE = """
+    FileView {
+        id: nextLook
+        path: Quickshell.env("XDG_STATE_HOME") + "/swayshell/resolved.json"
+        preload: false
+        atomicWrites: true
+        blockWrites: true
+    }
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            nextLook.setText(Quickshell.env("SWAYSHELL_TEST_NEXT"));
+            report.start();
+        }
+    }
+    Timer {
+        id: report
+        interval: 1000
+        onTriggered: {
+            console.info("RESULT " + JSON.stringify({
+                framed: root.framed, radius: frame.radius, glass: frame.color.a < 1}));
+            Qt.quit();
+        }
+    }
+"""
+
 
 @unittest.skipUnless(QS, "quickshell is not installed")
 class TaskWindowLookTest(unittest.TestCase):
-    def look(self, theme, *, mode="dark"):
+    def runtime(self, theme, mode="dark"):
+        palette = json.loads((ROOT / "themes" / f"{theme}.json").read_text(encoding="utf-8"))
+        return json.dumps({
+            "version": 1, "revision": "test", "theme": palette, "themeSource": "builtin",
+            "themeName": theme, "lang": "en", "layout": {}, "modules": {},
+            "bar": {"position": "top", "height": 26, "margin": 0, "panelMode": mode,
+                    "background": {"mode": "auto", "color": "auto", "transparency": "auto"}},
+        })
+
+    def look(self, theme, *, mode="dark", probe=LOOK_PROBE, then=None):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             shell = base / "shell"
@@ -849,19 +909,16 @@ class TaskWindowLookTest(unittest.TestCase):
             for name in ("core", "ui"):
                 (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
-            (shell / "task.qml").write_text(qml.rstrip().removesuffix("}") + LOOK_PROBE + "}\n",
+            (shell / "task.qml").write_text(qml.rstrip().removesuffix("}") + probe + "}\n",
                                             encoding="utf-8")
             (base / "swayshell").mkdir()
-            palette = json.loads((ROOT / "themes" / f"{theme}.json").read_text(encoding="utf-8"))
-            (base / "swayshell/resolved.json").write_text(json.dumps({
-                "version": 1, "revision": "test", "theme": palette, "themeSource": "builtin",
-                "themeName": theme, "lang": "en", "layout": {}, "modules": {},
-                "bar": {"position": "top", "height": 26, "margin": 0, "panelMode": mode},
-            }), encoding="utf-8")
+            (base / "swayshell/resolved.json").write_text(self.runtime(theme, mode), encoding="utf-8")
             env = {**environment(directory),
                    task_progress.TASK_ENV: str(task_progress.create("Title", directory))}
             env.pop("SWAYSOCK", None)
             env.pop("I3SOCK", None)
+            if then:
+                env["SWAYSHELL_TEST_NEXT"] = self.runtime(then)
             result = run_in_group([QS, "-p", str(shell / "task.qml"), "--no-color"], env=env, timeout=30)
         output = result.stdout + result.stderr
         for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
@@ -889,6 +946,20 @@ class TaskWindowLookTest(unittest.TestCase):
         self.assertTrue(self.look("cielo", mode="light")["light"])
         self.assertTrue(self.look("crystalshell")["glass"])
         self.assertFalse(self.look("cielo")["glass"])
+
+    def test_only_the_boxes_scroll_with_a_question_and_its_details_open(self):
+        for theme in ("retro-terminal", "cielo", "eleven", "crystalshell"):
+            with self.subTest(theme=theme):
+                seen = self.look(theme, probe=FIT_PROBE)
+                self.assertLessEqual(seen["content"], seen["room"])
+                # Both boxes are open: without them the content is far shorter.
+                self.assertGreater(seen["content"], 300)
+
+    def test_an_open_window_follows_a_change_of_theme(self):
+        self.assertEqual(self.look("retro-terminal", probe=CHANGE_PROBE, then="crystalshell"),
+                         {"framed": True, "radius": 16, "glass": True})
+        self.assertEqual(self.look("crystalshell", probe=CHANGE_PROBE, then="retro-terminal"),
+                         {"framed": False, "radius": 0, "glass": False})
 
 
 class TaskWiringTest(unittest.TestCase):

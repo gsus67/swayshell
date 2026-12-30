@@ -57,23 +57,28 @@ ShellRoot {
     // Sway has put the window on screen: only then can a command reach it.
     readonly property bool mapped: scroll.Window.active
 
-    // The border and title bar of Sway are square: a framed window goes without them.
-    function undecorate(): void {
-        if (framed && mapped)
-            I3.dispatch("[pid=" + Quickshell.processId + "] border none");
+    property bool undecorated: false
+
+    // The border and title bar of Sway are square: a framed window goes without them, and gets them back if
+    // the theme changes to a square one.
+    function decorate(): void {
+        if (!mapped || (!framed && !undecorated))
+            return;
+        undecorated = framed;
+        I3.dispatch("[pid=" + Quickshell.processId + "] border " + (framed ? "none" : "normal"));
     }
 
-    onFramedChanged: undecorate()
-    onMappedChanged: undecorate()
+    onFramedChanged: decorate()
+    onMappedChanged: decorate()
 
     Connections {
         target: I3
         function onConnected(): void {
-            root.undecorate();
+            root.decorate();
         }
     }
 
-    ResolvedLook {}
+    ResolvedLook { live: true }
 
     FileView {
         id: stateFile
@@ -191,6 +196,7 @@ ShellRoot {
             TaskView {
                 id: view
                 width: scroll.contentWidth
+                availableHeight: scroll.height
                 task: root.task
                 onAnswered: (id, value) => root.answer(id, value)
                 onCancelRequested: cancelFile.setText("1")
