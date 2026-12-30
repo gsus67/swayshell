@@ -18,6 +18,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación. El disco se anota antes de crearlo.
   Salvo sobre un disco de tamaño desconocido, «Instalar» anota también la memoria y los núcleos
   elegidos antes de crear el contenedor.
+  Al cambiar memoria o núcleos, los valores nuevos se anotan antes de crear el contenedor y los
+  anteriores solo vuelven si no queda contenedor.
   Sobre un disco ya usado hay una sola regla de tamaño, igual en la ventana y en la terminal: si se
   conoce, no se puede elegir uno menor y siempre se puede dejar como está; si no se conoce, el
   máximo es lo que cabe en el sistema de archivos entero y no el espacio libre de ahora, que el
