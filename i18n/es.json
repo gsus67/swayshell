@@ -121,6 +121,7 @@
   "autostart.regular_profile": "el perfil de inicio de sesión debe ser un archivo regular",
   "autostart.regular_user_file": "{path} debe ser un archivo regular",
   "autostart.system_config": "la ruta apunta a /etc. Prepara una configuración personal como se indica en docs/INSTALACION.md",
+  "autostart.zdotdir_unknown": "zsh define ZDOTDIR en un zshenv y no está en este entorno: el perfil de ese directorio no se revisó. Desde una terminal zsh ejecuta «export ZDOTDIR && swayshellctl apply».",
   "bar.move_failed": "swayshell: move terminó con código {code}",
   "bar.order_failed": "No se pudo guardar el orden",
   "battery.charging": "Cargando",

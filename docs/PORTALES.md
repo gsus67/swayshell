@@ -67,9 +67,10 @@ con `;`, `|`, `&`, `<`, `>`, comillas invertidas o paréntesis, no declara nada.
 arranca el objetivo y la barra no arrancaría nunca con `try-restart`. **Tras instalar o quitar
 `sway-systemd` hay que volver a ejecutar `scripts/install.sh`.** Si se quita el paquete sin hacerlo, la
 línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no arranca; si se instala sin
-hacerlo, la línea sigue siendo `restart` y el portal puede fallar con «Dependency failed». swayshell no
-arranca `sway-session.target` por su cuenta: el script de sesión de `sway-systemd` termina si el objetivo
-ya está activo.
+hacerlo, la línea sigue siendo `restart` y el portal puede fallar con «Dependency failed». El bloque no
+arranca `sway-session.target`: lo arranca el script de sesión de `sway-systemd`, que termina si el objetivo
+ya está activo. Cuando el instalador lanza ese script y el objetivo aún no está activo, detiene antes la
+barra y el agente polkit y deja que el objetivo los arranque en orden.
 
 El desbloqueo automático del llavero por PAM depende de la configuración
 del gestor de inicio de sesión. Este proyecto **no modifica `/etc/pam.d`**.

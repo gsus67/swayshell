@@ -603,12 +603,14 @@ no arrancaría nunca con `try-restart`. **Después de instalar o quitar `sway-sy
 ejecutar `scripts/install.sh`** para que el bloque pase a la línea que corresponde. Si se quita el
 paquete sin hacerlo, la línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no
 arranca; si se instala sin hacerlo, la línea sigue siendo `restart` y los portales pueden mostrar
-«Dependency failed». swayshell no arranca `sway-session.target` por su cuenta (el script de sesión de
-`sway-systemd` termina si el objetivo ya está activo). La desinstalación retira el bloque completo,
+«Dependency failed». El bloque no arranca `sway-session.target`: lo arranca el script de sesión de
+`sway-systemd`, que termina si el objetivo ya está activo. La desinstalación retira el bloque completo,
 con cualquiera de las dos líneas y las variantes de versiones anteriores. Si ambas variables
 están definidas y `SWAYSOCK` apunta a un socket Unix, el instalador importa el
-entorno, limpia el estado de fallo del servicio y lo inicia o lo reinicia si
-ya está activo.
+entorno, limpia el estado de fallo del servicio y, salvo con `--no-reload`, lanza ese script con
+`swaymsg exec` si está instalado. Cuando el objetivo aún no está activo, el instalador detiene antes
+la barra y el agente polkit y deja que el objetivo los arranque en orden; en los demás casos reinicia
+el agente y la barra (o la inicia).
 Después ejecuta `swaymsg reload`. Usa `--no-reload` para aplazar la recarga.
 Con `--driver-permissions` instala además, al final y pidiendo `sudo`, el ayudante
 `/usr/libexec/swayshell/udev-uaccess` y su acción de Polkit
@@ -705,7 +707,10 @@ cuando `sway` no dio ninguno: un 127 del propio lanzador no oculta cómo termin�
 ponen solo para `sway`, delante de su orden, de modo que esa shell de reemplazo no
 las hereda. La opción usa la consola del sistema y prescinde de un gestor gráfico.
 `swayshellctl apply` (también al actualizar) pone al día el bloque de una
-instalación anterior, sin añadirlo a los perfiles que no lo tienen.
+instalación anterior, sin añadirlo a los perfiles que no lo tienen. Si no puede
+escribir alguno, lo dice. Solo conoce `ZDOTDIR` si está en su entorno: si la shell de
+entrada es zsh y `~/.zshenv` o `/etc/zshenv` lo asignan sin que esté, avisa de que ese
+perfil no se revisó.
 
 Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
 gestor gráfico activo, con una shell de entrada no soportada, con la ventana

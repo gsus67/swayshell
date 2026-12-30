@@ -152,8 +152,9 @@ def autostart_line(start):
 # nothing starts the target and `restart` is written, or the bar would not start.
 # Installing or removing sway-systemd afterwards changes none of that: run the installer again. If the
 # package is removed without doing it, `try-restart` does nothing (the target is no longer started) and
-# the bar does not start. swayshell never starts the target: session.sh of sway-systemd ends if it is
-# already active.
+# the bar does not start. The block never starts the target and swayshell never does it with systemctl:
+# session.sh of sway-systemd ends if it is already active. Only install.sh, inside Sway and without
+# --no-reload, runs that script, so that a session where it never ran gets the target.
 RESTART_BAR = b"systemctl --user restart swayshell.service"
 TRY_RESTART_BAR = b"systemctl --user try-restart swayshell.service"
 SESSION_TARGET_FILE = "/etc/sway/config.d/10-systemd-session.conf"
@@ -693,19 +694,37 @@ def update_login_profile(path, *, uninstall, preview):
 def refresh_login_blocks():
     """Bring the login block of an earlier install up to date: an update does not run the installer.
 
-    Only a profile that already holds the block is written; one that cannot be is reported and the
-    others go on. The candidates are those of scripts/install.sh.
+    Only a profile that already holds the block is written; one that cannot be is reported, the
+    others go on and the result is False. The candidates are those of scripts/install.sh.
     """
     home = Path.home()
     paths = [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
     if os.environ.get("ZDOTDIR"):
         paths.append(home / os.environ["ZDOTDIR"] / ".zprofile")
+    elif "ZDOTDIR" not in os.environ and zsh_sets_zdotdir(home):
+        print(t("autostart.zdotdir_unknown"), file=sys.stderr)
+    succeeded = True
     for path in {path.resolve(): path for path in paths}.values():
         try:
             if path.is_file() and split_block(path.read_bytes(), PROFILE_BEGIN, PROFILE_END) is not None:
                 update_login_profile(path, uninstall=False, preview=False)
         except (OSError, RuntimeError, ValueError) as error:
             print(f"{path}: {failure_reason(error)}", file=sys.stderr)
+            succeeded = False
+    return succeeded
+
+
+def zsh_sets_zdotdir(home):
+    """Whether the login shell is zsh and a zshenv assigns ZDOTDIR: read as text, never run."""
+    if Path(os.environ.get("SHELL", "")).name != "zsh":
+        return False
+    for path in (home / ".zshenv", Path("/etc/zshenv")):
+        try:
+            if path.is_file() and re.search(rb"(?m)^[^#\n]*\bZDOTDIR:?=", path.read_bytes()):
+                return True
+        except OSError as error:
+            print(f"{path}: {failure_reason(error)}", file=sys.stderr)
+    return False
 
 
 def check_writable_directory(path):
@@ -1130,8 +1149,8 @@ def main():
                             if foot_status == "kept" and foot_changed:
                                 print(t("cli.foot_user_config"), file=sys.stderr)
                 elif args.refresh_login:
-                    if not preview:
-                        refresh_login_blocks()
+                    if not preview and not refresh_login_blocks():
+                        return 1
                 elif args.new_shortcuts:
                     if not preview:
                         add_new_shortcuts(args.keybindings
