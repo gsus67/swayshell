@@ -1163,6 +1163,7 @@
   "startmenu.shell_update_no_checkpoint": "No valid last working version exists for this checkout.",
   "startmenu.shell_update_ahead_stable": "You are already ahead of the latest stable release; use --channel main to follow development.",
   "startmenu.shell_update_backup": "Your later commits are kept in the local branch {branch}.",
+  "startmenu.shell_update_backup_unknown": "The version you had before restoring is saved in the local branch {branch}.",
   "startmenu.shell_update_state_unsafe": "The update state directory must be owned by the current user and have permissions 0700.",
   "startmenu.shell_update_recovery_failed": "Automatic rollback failed; the previous working state could not be restored. Run swayshellctl update --rollback to retry, or recover manually using last-working.json in the state directory.",
   "startmenu.shell_update_health_failed": "The swayshellctl health check failed.",

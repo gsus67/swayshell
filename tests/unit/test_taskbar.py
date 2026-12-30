@@ -276,6 +276,61 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(THUMBNAIL_CROP_PROBE)
         self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_of_a_large_group_keeps_the_windows_with_a_preview(self):
+        data = self.probe(LARGE_GROUP_PROBE)
+        names = ["w6", "w7", "w1", "w2", "w3"]
+        self.assertEqual(data["titles"], names)
+        self.assertEqual(data["lines"], ["Editor", *(f"\u2022 {name}" for name in names)])
+        self.assertEqual(data["hidden"], 2)
+        # A tree read with the same windows on screen keeps the thumbnails.
+        self.assertTrue(data["kept"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_menu_stays_open_when_a_window_title_changes(self):
+        data = self.probe(MENU_TITLE_PROBE)
+        expected = {"opened": True, "open": True, "kept": True, "updated": True}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_menu_closes_when_its_entry_or_windows_change(self):
+        data = self.probe(MENU_CHANGE_PROBE)
+        # [open before the change, open after it]
+        expected = {"reordered": [True, False], "gained": [True, False], "lost": [True, False],
+                    "shuffled": [True, True], "grown": [True, False], "shrunk": [True, False],
+                    "emptied": [True, False]}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_click_is_ignored_when_the_list_reorders_before_the_release(self):
+        data = self.probe(REORDER_CLICK_PROBE)
+        # again_*: a second press before the first one is forgotten is not forgotten with it.
+        expected = {"left": [], "middle": [], "right": [], "still_left": ["activate:1"],
+                    "still_middle": ["secondary:1"], "still_right": ["menu:1"],
+                    "again_left": [], "again_middle": [],
+                    "no_press": ["activate:2"], "resized": []}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_pressed_notice_returns_when_another_entry_lands_under_the_pointer(self):
+        data = self.probe(NOTICE_REORDER_PROBE)
+        # Hidden by the press, also when only a title changes; shown again once the entry changes.
+        # A list of another length rebuilds the buttons: the pressed icon stays hidden until the pointer leaves.
+        expected = {"before": True, "pressed": False, "retitled": False, "other": True, "back": True,
+                    "rebuilt": False, "left": True}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_keeps_the_thumbnails_when_a_title_changes(self):
+        data = self.probe(THUMBNAIL_TITLE_PROBE)
+        self.assertTrue(data["open"])
+        # The notice stays open with the frame it had: only the text changes.
+        self.assertEqual(data["retitled"], {"shown": True, "kept": True, "same": True,
+                                            "titles": ["Renamed", "Other"]})
+        # The thumbnail of a window that stays follows it by id, whatever its place.
+        self.assertEqual(data["regrouped"], {"kept": True, "titles": ["Other", "Renamed", "New"]})
+        self.assertEqual(data["alone"], {"kept": True, "titles": [""]})
+
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
                      "core/OutputCapture.qml"):
@@ -1269,6 +1324,8 @@ ShellRoot {
         if (extra === 0) {
             widget.barPosition = "bottom";
             widget.vertical = false;
+            // A list of another length rebuilds the button: its notice gets `visible` bound again.
+            mock.items = [];
             mock.items = [mock.entry(2)];
         } else if (extra === 1) {
             widget.showMenu(button());
@@ -1287,6 +1344,7 @@ ShellRoot {
             result.pressed = {before: popup.visible};
             button().clicked();
             result.pressed.after = popup.visible;
+            mock.items = [];
             mock.items = [mock.entry(30)];
         } else if (extra === 5) {
             const popup = tip();
@@ -1457,6 +1515,505 @@ ShellRoot {
                 tip.pointed = true;
             } else {
                 root.result.reopened = root.find(tip.contentItem).item !== null;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+LARGE_GROUP_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var first: null
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, found) {
+        if (parent.objectName === "thumbnailTitle") found.push(parent);
+        for (const child of parent.children ?? []) collect(child, found);
+        return found;
+    }
+    // Only the last two windows of the group are on screen.
+    function place() {
+        const part = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 100, height: 100};
+        mock.previews = {6: part, 7: part};
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                const windows = [1, 2, 3, 4, 5, 6, 7].map(id => ({id: id, title: "w" + id}));
+                root.place();
+                tip.entry = {application: {id: "editor.desktop", name: "Editor"},
+                    window: windows[0], windows: windows};
+                tip.pointed = true;
+            } else if (step === 1) {
+                const titles = root.collect(tip.contentItem, []);
+                root.first = titles[0];
+                root.result.titles = titles.map(text => text.text);
+                root.result.lines = tip.notice.lines;
+                root.result.hidden = tip.notice.hidden;
+                root.place();
+            } else {
+                root.result.kept = root.collect(tip.contentItem, [])[0] === root.first;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+MENU_TITLE_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({widget: {}, dock: {}})
+    property var first: null
+    // A new list with new objects, as after every tree read.
+    function list(title) {
+        const window = {id: 2, title: title};
+        return [{application: null, window: window, windows: [window], pinned: false}];
+    }
+    QtObject {
+        id: mock
+        property var items: root.list("One")
+        property var workspaces: []
+        function icon(item) { return ""; }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function open(surface, name, key) {
+        first = find(surface, name);
+        surface.showMenu(first);
+        result[key].opened = surface.contextMenu.visible;
+    }
+    function check(surface, name, key, title) {
+        const button = find(surface, name);
+        result[key].open = surface.contextMenu.visible;
+        result[key].kept = button === first;
+        result[key].updated = button.description === title;
+        surface.contextMenu.close();
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.open(widget, "taskbarItem-0", "widget");
+            } else if (step === 1) {
+                mock.items = root.list("Two");
+            } else if (step === 2) {
+                root.check(widget, "taskbarItem-0", "widget", "Two");
+            } else if (step === 3) {
+                root.open(dock, "dockItem-0", "dock");
+            } else if (step === 4) {
+                mock.items = root.list("Three");
+            } else if (step === 5) {
+                root.check(dock, "dockItem-0", "dock", "Three");
+            } else {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+MENU_CHANGE_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({widget: {}, dock: {}})
+    function entry(name, ids) {
+        const windows = ids.map(id => ({id: id, title: "Window " + id}));
+        return {application: {id: name + ".desktop", name: name}, window: windows[0],
+            windows: windows, pinned: false};
+    }
+    // [name, list the menu opens on, list that replaces it]
+    readonly property var cases: [
+        ["reordered", [entry("a", [1]), entry("b", [2])], [entry("b", [2]), entry("a", [1])]],
+        ["gained", [entry("a", [1, 2])], [entry("a", [1, 2, 3])]],
+        ["lost", [entry("a", [1, 2])], [entry("a", [1])]],
+        ["shuffled", [entry("a", [1, 2])], [entry("a", [2, 1])]],
+        ["grown", [entry("a", [1])], [entry("a", [1]), entry("b", [2])]],
+        ["shrunk", [entry("a", [1]), entry("b", [2])], [entry("a", [1])]],
+        ["emptied", [entry("a", [1])], []]
+    ]
+    QtObject {
+        id: mock
+        property string grouping: "combined"
+        property var items: []
+        property var workspaces: []
+        function icon(item) { return ""; }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const index = Math.floor(step / 3);
+            if (index >= 2 * root.cases.length) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            const docked = index >= root.cases.length;
+            const surface = docked ? dock : widget;
+            const key = docked ? "dock" : "widget";
+            const [name, before, after] = root.cases[index % root.cases.length];
+            if (step % 3 === 0) {
+                mock.items = before;
+            } else if (step % 3 === 1) {
+                surface.showMenu(root.find(surface, docked ? "dockItem-0" : "taskbarItem-0"));
+                root.result[key][name] = [surface.contextMenu.visible];
+                mock.items = after;
+            } else {
+                root.result[key][name].push(surface.contextMenu.visible);
+                surface.contextMenu.close();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+REORDER_CLICK_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var actions: []
+    property var result: ({widget: {}, dock: {}})
+    readonly property var one: ({application: null, window: {id: 1, title: "One"}, pinned: false})
+    readonly property var two: ({application: null, window: {id: 2, title: "Two"}, pinned: false})
+    TestCase { id: mouse; when: false }
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        function icon(item) { return ""; }
+        function activate(item) { root.actions = root.actions.concat(["activate:" + item.window.id]); }
+        function secondaryActivate(item) { root.actions = root.actions.concat(["secondary:" + item.window.id]); }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    // Presses the first button, optionally reorders the list under the pointer and releases.
+    function click(button, which, reorder) {
+        mock.items = [one, two];
+        actions = [];
+        mouse.mousePress(button, button.width / 2, button.height / 2, which);
+        if (reorder) mock.items = [two, one];
+        mouse.mouseRelease(button, button.width / 2, button.height / 2, which);
+        return actions;
+    }
+    // Clicks and presses again before the first press is forgotten; then reorders the list and releases.
+    function again(button, which) {
+        click(button, which, false);
+        actions = [];
+        mouse.mousePress(button, button.width / 2, button.height / 2, which);
+        // The forgetting left pending by the first release would run here, with the button held.
+        mouse.wait(20);
+        mock.items = [two, one];
+        mouse.mouseRelease(button, button.width / 2, button.height / 2, which);
+        return actions;
+    }
+    // The window the open context menu is for, if it is open.
+    function menu(surface) {
+        const menu = surface.contextMenu;
+        return menu.visible ? ["menu:" + menu.entry?.window?.id] : [];
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const docked = step >= 6;
+            const surface = docked ? dock : widget;
+            const result = root.result[docked ? "dock" : "widget"];
+            if (step === 12) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            const phase = step % 6;
+            // The second time, after the shorter list: two buttons again.
+            if (phase === 0 || phase === 3) {
+                mock.items = [root.one, root.two];
+            } else if (phase === 5) {
+                result.still_right = root.menu(surface);
+                surface.contextMenu.close();
+            } else {
+                const button = root.find(surface, docked ? "dockItem-0" : "taskbarItem-0");
+                if (phase === 1) {
+                    result.still_left = root.click(button, Qt.LeftButton, false);
+                    result.still_middle = root.click(button, Qt.MiddleButton, false);
+                    result.left = root.click(button, Qt.LeftButton, true);
+                    result.middle = root.click(button, Qt.MiddleButton, true);
+                    result.again_left = root.again(button, Qt.LeftButton);
+                    result.again_middle = root.again(button, Qt.MiddleButton);
+                } else if (phase === 4) {
+                    root.click(button, Qt.RightButton, true);
+                    result.right = root.menu(surface);
+                    surface.contextMenu.close();
+                    // Left open: read on the next step.
+                    root.click(button, Qt.RightButton, false);
+                } else {
+                    // Activation with no press, as from the keyboard, after the release was handled.
+                    root.actions = [];
+                    button.clicked();
+                    result.no_press = root.actions;
+                    // A shorter list rebuilds the buttons while the icon is still held.
+                    const at = button.mapToItem(surface, button.width / 2, button.height / 2);
+                    root.actions = [];
+                    mouse.mousePress(surface, at.x, at.y, Qt.LeftButton);
+                    mock.items = [root.one];
+                    mouse.mouseRelease(surface, at.x, at.y, Qt.LeftButton);
+                    result.resized = root.actions;
+                }
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+NOTICE_REORDER_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({widget: {}, dock: {}})
+    function entry(id, title) {
+        return {application: null, window: {id: id, title: title}, pinned: false};
+    }
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        function icon(item) { return ""; }
+        function activate(item) {}
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    // The notice of the first button: the pointer stays over that button all along.
+    function tip(docked) {
+        const data = find(docked ? dock : widget, docked ? "dockItem-0" : "taskbarItem-0").data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === (docked ? "dockToolTip" : "taskbarToolTip")) return data[i];
+        return null;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const docked = step >= 8;
+            const result = root.result[docked ? "dock" : "widget"];
+            if (step === 16) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            const phase = step % 8;
+            if (phase === 0) {
+                // A list of another length: new buttons, with nothing pointed or pressed.
+                mock.items = [];
+                mock.items = [root.entry(1, "One"), root.entry(2, "Two")];
+            } else if (phase === 1) {
+                root.tip(docked).delay = 0;
+                root.tip(docked).pointed = true;
+            } else if (phase === 2) {
+                result.before = root.tip(docked).visible;
+                root.find(docked ? dock : widget, docked ? "dockItem-0" : "taskbarItem-0").clicked();
+            } else if (phase === 3) {
+                result.pressed = root.tip(docked).visible;
+                mock.items = [root.entry(1, "Uno"), root.entry(2, "Two")];
+            } else if (phase === 4) {
+                result.retitled = root.tip(docked).visible;
+                mock.items = [root.entry(2, "Two"), root.entry(1, "Uno")];
+            } else if (phase === 5) {
+                result.other = root.tip(docked).visible;
+                mock.items = [root.entry(1, "Uno"), root.entry(2, "Two")];
+            } else if (phase === 6) {
+                result.back = root.tip(docked).visible;
+                // Pressed again, and the list is rebuilt with the same entry under the pointer.
+                root.find(docked ? dock : widget, docked ? "dockItem-0" : "taskbarItem-0").clicked();
+                mock.items = [];
+                mock.items = [root.entry(1, "Uno"), root.entry(2, "Two")];
+            } else {
+                const popup = root.tip(docked);
+                popup.delay = 0;
+                popup.pointed = true;
+                result.rebuilt = popup.visible;
+                popup.pointed = false;
+                (docked ? dock : widget).dismissed = "";
+                popup.pointed = true;
+                result.left = popup.visible;
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# A tree read gives new objects for the same windows, with a new title or in another order.
+THUMBNAIL_TITLE_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var frame: null
+    property var label: null
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    function titles() { return collect(tip.contentItem, "thumbnailTitle", []); }
+    // The frame captured for window 2 is still in use: it was not captured again.
+    function kept() {
+        return frame !== null
+            && collect(tip.contentItem, "thumbnailCapture", []).some(capture => capture.item === frame);
+    }
+    function read(windows) {
+        mock.previews = {2: {output: Quickshell.screens[0].name, x: 0, y: 0, width: 100, height: 100}};
+        tip.entry = {application: {id: "editor.desktop", name: "Editor"}, window: windows[0], windows: windows};
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.read([{id: 2, title: "Notes"}, {id: 3, title: "Other"}]);
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.frame = root.collect(tip.contentItem, "thumbnailCapture", [])[0].item;
+                root.label = root.titles()[0];
+                root.result.open = tip.visible && root.frame !== null;
+                root.read([{id: 2, title: "Renamed"}, {id: 3, title: "Other"}]);
+            } else if (step === 2) {
+                root.result.retitled = {shown: tip.visible, kept: root.kept(),
+                    same: root.titles()[0] === root.label, titles: root.titles().map(text => text.text)};
+                root.read([{id: 3, title: "Other"}, {id: 2, title: "Renamed"}, {id: 4, title: "New"}]);
+            } else if (step === 3) {
+                root.result.regrouped = {kept: root.kept(), titles: root.titles().map(text => text.text)};
+                root.read([{id: 2, title: "Renamed"}]);
+            } else {
+                root.result.alone = {kept: root.kept(), titles: root.titles().map(text => text.text)};
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

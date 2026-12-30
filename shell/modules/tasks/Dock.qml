@@ -52,7 +52,20 @@ Rectangle {
         viewport.contentY = 0;
     }
 
-    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt with the task list.
+    // Buttons built. Set by hand, to close the menu before a list of another length rebuilds them.
+    property int shown: 0
+    // Counts the rebuilds: a button reads it once built, so one about to be destroyed is told apart
+    // after `shown` already holds the new length.
+    property int generation: 0
+    Component.onCompleted: shown = entries.length
+    onEntriesChanged: {
+        if (entries.length === shown) return;
+        contextMenu.close();
+        generation++;
+        shown = entries.length;
+    }
+
+    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt when the list changes length.
     property string dismissed: ""
     HoverHandler { onHoveredChanged: if (!hovered) dock.dismissed = "" }
 
@@ -179,11 +192,12 @@ Rectangle {
         }
 
         Repeater {
-            model: dock.entries
+            // By number: a new list of the same length, as after a title change, keeps the buttons and their open menu.
+            model: dock.shown
             IconButton {
                 id: button
-                required property var modelData
                 required property int index
+                readonly property var modelData: dock.entries[index] ?? ({})
                 objectName: "dockItem-" + index
                 x: dock.vertical ? 0 : reorder.place(index)
                 y: dock.vertical ? reorder.place(index) : 0
@@ -201,14 +215,50 @@ Rectangle {
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, dock.taskbar?.grouping)
+                // Rebuild this button belongs to; -1 until it is built.
+                property int built: -1
+                Component.onCompleted: built = dock.generation
+                // Another entry lands under the pointer: the pressed one no longer hides its notice.
+                // Not when the list changes length: those buttons are about to be rebuilt.
+                onNoticeKeyChanged: {
+                    if (titleTip.pointed && built === dock.generation && dock.entries.length === dock.shown
+                            && dock.dismissed !== noticeKey)
+                        dock.dismissed = "";
+                }
+                // The open menu lists what the entry held when it was opened.
+                readonly property string menuKey: TaskbarModel.menuKey(modelData, dock.taskbar?.grouping)
+                onMenuKeyChanged: if (contextMenu.parent === button) contextMenu.close()
+                // A list reordered between press and release puts another entry under the pointer.
+                property string pressedKey: ""
+                readonly property bool moved: pressedKey !== "" && pressedKey !== menuKey
                 onClicked: {
+                    if (moved) return;
                     dock.dismissed = noticeKey;
                     dock.taskbar?.activate(modelData);
                 }
 
                 TapHandler {
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                    // Forgotten once the release is handled: the keyboard has no press to compare with.
+                    onPressedChanged: {
+                        if (pressed) {
+                            // A pending forget from the previous release must not clear this press.
+                            pressForgetLater.stop();
+                            button.pressedKey = button.menuKey;
+                        } else {
+                            pressForgetLater.restart();
+                        }
+                    }
+                }
+                Timer {
+                    id: pressForgetLater
+                    interval: 0
+                    onTriggered: button.pressedKey = ""
+                }
+                TapHandler {
                     acceptedButtons: Qt.MiddleButton
                     onTapped: {
+                        if (button.moved) return;
                         dock.dismissed = button.noticeKey;
                         dock.taskbar?.secondaryActivate(button.modelData);
                     }
@@ -216,6 +266,7 @@ Rectangle {
                 TapHandler {
                     acceptedButtons: Qt.RightButton
                     onTapped: {
+                        if (button.moved) return;
                         dock.dismissed = button.noticeKey;
                         dock.showMenu(button);
                     }
@@ -247,6 +298,7 @@ Rectangle {
                 }
                 TaskToolTip {
                     id: titleTip
+                    objectName: "dockToolTip"
                     readonly property var at: dock.popupOffset(button, implicitWidth, implicitHeight, true)
                     x: at.x
                     y: at.y

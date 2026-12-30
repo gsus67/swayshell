@@ -451,9 +451,9 @@ def update_lock():
         os.close(descriptor)
 
 
-def save_checkpoint(repo, current, directory):
+def save_checkpoint(repo, current, directory, installed):
     runtime = directory / "resolved.json"
-    data = {"worktree": str(repo.worktree), "commit": current,
+    data = {"worktree": str(repo.worktree), "commit": current, "installed": installed,
             "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
     target = directory / "last-working.json"
     if target.is_symlink():
@@ -482,6 +482,19 @@ def update_signal_guard():
             signal.signal(signum, handler)
 
 
+def has_own_commits(repo, current, target, installed):
+    """Whether the version being left holds the person's commits; None when that cannot be told."""
+    if not isinstance(installed, str) or not OID.fullmatch(installed):
+        return None
+    # What the update brought and what origin publishes is not theirs.
+    command = git_args(*repo.args, "rev-list", "--count", "--ignore-missing", current,
+                       "--not", target, installed, "--remotes=origin")
+    try:
+        return run_git(command).stdout.strip() != "0"
+    except UpdateError:
+        return None
+
+
 def restore_checkpoint(repo, data, directory):
     with recovery_guard():
         _restore_checkpoint(repo, data, directory)
@@ -506,7 +519,11 @@ def _restore_checkpoint(repo, data, directory):
         backup = "swayshell-backup-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run_git(git_args(*repo.args, "branch", "--", backup, current),
                 error="startmenu.shell_update_recovery_failed")
-        keep_in_sight(t("startmenu.shell_update_backup", branch=backup))
+        own = has_own_commits(repo, current, target, data.get("installed"))
+        if own:
+            keep_in_sight(t("startmenu.shell_update_backup", branch=backup))
+        elif own is None:
+            keep_in_sight(t("startmenu.shell_update_backup_unknown", branch=backup))
     # --keep refuses to overwrite concurrent tracked edits; never clean user files.
     run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed")
     runtime_path = directory / "resolved.json"
@@ -754,7 +771,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         repo = locate(path)
         if repo != final or checkout_state(repo)[2] != current:
             raise UpdateError("startmenu.shell_update_changed")
-    checkpoint = save_checkpoint(repo, current, directory)
+    checkpoint = save_checkpoint(repo, current, directory, latest)
     # Translated before the merge: the restored catalogues may not have the message.
     failed_restored = t("startmenu.shell_update_failed_restored")
     # The recovery stays inside: outside, termination would end the process before it restores.

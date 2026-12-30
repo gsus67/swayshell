@@ -763,6 +763,34 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
         self.assertEqual(self.git(self.clone, "show", backups[0] + ":personal"), "local work after update")
 
+    def rollback_notices(self, *, forget_installed=False):
+        """Roll back an update with no commits of the person's: its output and window notices."""
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        if forget_installed:
+            # A checkpoint saved by an earlier version does not say what that update installed.
+            checkpoint = self.root / "state/swayshell/last-working.json"
+            data = json.loads(checkpoint.read_text())
+            del data["installed"]
+            checkpoint.write_text(json.dumps(data))
+        directory = task_progress.create("Update", str(self.root))
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}):
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0)
+        return output.getvalue(), task_progress.read(directory)["notices"]
+
+    def test_rollback_without_own_commits_does_not_mention_them(self):
+        output, notices = self.rollback_notices()
+        self.assertEqual(notices, [])
+        self.assertNotIn("local branch", output)
+
+    def test_rollback_that_cannot_tell_whose_commits_uses_a_neutral_notice(self):
+        output, notices = self.rollback_notices(forget_installed=True)
+        notice, = notices
+        self.assertIn("before restoring is saved in the local branch swayshell-backup-", notice)
+        self.assertNotIn("commits", notice)
+        self.assertIn(notice, output)
+
     def test_checkpoint_rejects_commit_absent_from_installed_repository(self):
         foreign = self.newer_version()
         directory = self.root / "state/swayshell"
@@ -1662,6 +1690,9 @@ class ShellUpdateTests(unittest.TestCase):
         state = task_progress.read(directory)
         self.assertEqual(state["status"], "Restaurando la versión anterior…")
         self.assertEqual(state["summary"], "La actualización ha fallado y se ha restaurado la versión anterior.")
+        # The person made no commits: nothing to say about them.
+        self.assertEqual(state["notices"], [])
+        self.assertNotIn("rama local", output)
 
     def test_progress_window_warns_about_the_keys_after_restoring(self):
         helper = self.upstream / "scripts/sway-keys.sh"
