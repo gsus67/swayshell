@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
+  «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
+  confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se
+  instalan desde los repositorios oficiales con la ventana de progreso y la petición de contraseña del
+  sistema, y el módulo aparece solo. Si se cancela o falla, queda como «Faltan paquetes», dice cuáles y
+  ofrece «Reintentar»; Ajustes también los nombra. `swayshellctl module update` en terminal no los
+  instala: se hace después desde la ventana de módulos.
+
 ## v0.1.134
 
 - **Las miniaturas se pueden pinchar.** En la barra de tareas y en el dock, el aviso de un icono ya no

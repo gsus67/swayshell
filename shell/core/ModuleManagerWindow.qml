@@ -53,6 +53,11 @@ FloatingWindow {
     // The SHA-256 of the content that was under review when an install was asked: the same content, not only the
     // same ID, is what gets installed.
     property string confirmingSha: ""
+    // The missing programs of that module, as the CLI gave them: the only ones this window installs.
+    property var confirmingPackages: []
+    // What the operation under way installs once it succeeds ({id, names}), and what to say after installing.
+    property var pendingPackages: null
+    property string packagesNotice: ""
     // Only set while reviewing an installed module: enable it once it has been authorized.
     property bool enableAfter: false
     property string notice: ""
@@ -72,7 +77,8 @@ FloatingWindow {
     // Counts the times the window was closed: the answer of a scan or a review that was asked before is dropped.
     property int generation: 0
     readonly property bool listing: chosen === null && permission === null
-    readonly property bool busy: runner.running || stopper.running || lister.running || elevator.running
+    readonly property bool busy: runner.running || packager.running || stopper.running || lister.running
+        || elevator.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
 
     // No confirmation outlives its answer, and one for a module is dropped when another one is selected or reviewed.
@@ -81,10 +87,13 @@ FloatingWindow {
             confirmingId = "";
             confirmingLabel = "";
             confirmingSha = "";
+            confirmingPackages = [];
         }
     }
     onSelectedIdChanged: {
         if (confirming === "remove" && selectedId !== confirmingId)
+            confirming = "";
+        if ((confirming === "enable" || confirming === "packages") && selectedId !== confirmingId)
             confirming = "";
         if (selectedId !== chainId)
             chainId = "";
@@ -125,6 +134,8 @@ FloatingWindow {
         found = null;
         setup = null;
         chainId = "";
+        pendingPackages = null;
+        packagesNotice = "";
         notice = "";
         detail = "";
     }
@@ -177,11 +188,24 @@ FloatingWindow {
         return unitCommand(args, false);
     }
 
-    function unitCommand(args: var, confined: bool): var {
-        const environment = ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK"]
+    function sessionEnvironment(): var {
+        return ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK"]
             .map(name => [name, Quickshell.env(name)])
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
+    }
+
+    // The progress window and its installer, in a unit of their own that a shell reload does not stop. Not
+    // confined (pkexec is setuid) and without a time limit: it must never be cut during a transaction. After
+    // "--" goes the terminal used if that window does not start: none, so then nothing is installed.
+    function packagesCommand(names: var): var {
+        return ["/usr/bin/systemd-run", "--user", "--wait", "--quiet", "--collect", "--expand-environment=no",
+            ...sessionEnvironment(), "--", "/usr/bin/python3", "-B", Quickshell.shellPath("core/task_runner.py"),
+            "module_packages", I18n.selectedLanguage, "install", names.join(" "), "--", "/usr/bin/false"];
+    }
+
+    function unitCommand(args: var, confined: bool): var {
+        const environment = sessionEnvironment();
         // A setup may wait for the password and install packages: it gets longer than the other calls.
         const limit = !confined && args[1] === "setup" ? "3600s" : "180s";
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
@@ -221,7 +245,8 @@ FloatingWindow {
     // another view or the device whose permission is missing is not connected. While busy it waits: the list is
     // read again and the check repeated.
     function chainSetup(): void {
-        if (chainId === "" || chainId !== current?.id || busy)
+        // Without its required programs nothing else is asked for: it waits for them, a retry included.
+        if (chainId === "" || chainId !== current?.id || busy || current.status === "missing")
             return;
         chainId = "";
         if (listing && confirming === "" && setup && !(setup.permission === true && setup.connected !== true))
@@ -264,6 +289,7 @@ FloatingWindow {
 
     // What the setup started is stopped first; the module is disabled even if that failed, and it is said.
     function disableModule(moduleId: string): void {
+        chainId = "";
         runner.target = moduleId;
         runStop("setup_stop", "--remove");
     }
@@ -404,7 +430,43 @@ FloatingWindow {
         confirmingId = entry.id;
         confirmingSha = operation === "install" ? String(entry.sha256 ?? "") : "";
         confirmingLabel = plain(entry.name ?? entry.id, 80) + " (" + plain(entry.id, 64) + ")";
+        confirmingPackages = programs(entry);
         confirming = operation;
+    }
+
+    // The required programs an entry lacks. Only plain package names, which are shown whole.
+    function programs(entry: var): var {
+        return (entry?.toInstall ?? []).filter(name => /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,254}$/.test(name));
+    }
+
+    // The Yes to enabling or retrying: what the confirmation listed, for the module it named.
+    function confirmPrograms(): void {
+        const operation = confirming;
+        const target = confirmingId;
+        const names = confirmingPackages;
+        confirming = "";
+        if (busy || target === "" || target !== selectedId || !isInstalled(target))
+            return;
+        pendingPackages = {"id": target, "names": names};
+        if (operation === "enable") {
+            enableModule(target);
+        } else {
+            packager.success = current?.enabled === true ? "modules_manager.enabled_ok"
+                : "modules_manager.installed_ok";
+            installPackages();
+        }
+    }
+
+    // The progress window shows how it goes and asks nothing; the system asks for the password if needed.
+    function installPackages(): void {
+        const wanted = pendingPackages;
+        pendingPackages = null;
+        if (!wanted || wanted.names.length === 0 || packager.running)
+            return;
+        notice = "";
+        detail = "";
+        packager.command = packagesCommand(wanted.names);
+        packager.running = true;
     }
 
     // Removes the module the confirmation was asked for, or nothing if it is no longer the selected one.
@@ -422,6 +484,7 @@ FloatingWindow {
         const operation = confirming;
         const target = confirmingId;
         const reviewed = confirmingSha;
+        const names = confirmingPackages;
         confirming = "";
         // Both the ID and the content have to be the ones that were asked: a review that changed meanwhile is not.
         if (operation !== "install" || !chosen || chosen.id !== target || !/^[0-9a-f]{64}$/.test(reviewed)
@@ -443,6 +506,7 @@ FloatingWindow {
         if (!officialReview)
             args.push("--window");
         justInstalled = chosen.id;
+        pendingPackages = {"id": chosen.id, "names": names};
         run("install", [...args, "--", foundSource]);
     }
 
@@ -453,6 +517,8 @@ FloatingWindow {
             return;
         runner.moduleId = chosen.id;
         runner.enableOnSuccess = enableAfter;
+        // The Yes/No window lists them; only a module that gets enabled installs them.
+        pendingPackages = enableAfter ? {"id": chosen.id, "names": programs(chosen)} : null;
         run("authorize", ["module", "trust", "--window", "--sha256=" + chosen.sha256, "--", chosen.id]);
     }
 
@@ -501,6 +567,7 @@ FloatingWindow {
                     return;
                 }
             } else {
+                pendingPackages = null;
                 detail = lastLine(errors) || lastLine(output);
             }
             reload();
@@ -522,6 +589,7 @@ FloatingWindow {
         }
         if (!ok) {
             confirming = "";
+            pendingPackages = null;
             notice = operation === "scan" ? "modules_manager.scan_failed"
                 : operation === "inspect" ? "modules_manager.review_failed" : "modules_manager.failed";
             detail = lastLine(errors) || lastLine(output);
@@ -570,8 +638,15 @@ FloatingWindow {
             selectedId = "";
         }
         // After the selection. A window closed meanwhile does not ask for the password when it is opened again.
-        if ((operation === "install" || operation === "enable") && visible && runner.generation === generation)
+        if ((operation === "install" || operation === "enable") && visible && runner.generation === generation) {
             chainId = operation === "install" ? justInstalled : runner.target;
+            if (pendingPackages && pendingPackages.id === chainId && pendingPackages.names.length > 0) {
+                // Not said to be activated until its programs are there.
+                packager.success = notice;
+                installPackages();
+            }
+        }
+        pendingPackages = null;
         reload();
     }
 
@@ -591,7 +666,30 @@ FloatingWindow {
                 .sort((first, second) => first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
             if (!window.installed.some(entry => entry.id === window.selectedId))
                 window.selectedId = "";
+            // A module that lacks programs is not shown: it is never said to be installed or activated.
+            const missing = window.installed.find(entry => entry.id === window.selectedId)?.status === "missing";
+            if (window.packagesNotice !== "")
+                window.notice = missing ? "" : window.packagesNotice;
+            else if (missing && (window.notice === "modules_manager.installed_ok"
+                    || window.notice === "modules_manager.enabled_ok"))
+                window.notice = "";
+            window.packagesNotice = "";
             window.checkSetup();
+        }
+    }
+
+    // The exit code says whether the progress window could be run, not how the installation went: the list,
+    // read again, says whether the programs are there.
+    Process {
+        id: packager
+        property string success: ""
+        stdinEnabled: false
+        onExited: (code, exitStatus) => {
+            if (code !== 0 || exitStatus !== 0)
+                window.notice = "modules_manager.failed";
+            else
+                window.packagesNotice = packager.success;
+            window.reload();
         }
     }
 
@@ -797,6 +895,7 @@ FloatingWindow {
                     label: window.plain(modelData.name ?? modelData.id, 80)
                     contextLabel: window.plain(modelData.id, 64) + " · " + window.kindLabel(modelData.kind) + " · "
                         + I18n.t(modelData.trusted !== true ? "modules_manager.state_untrusted"
+                            : modelData.status === "missing" ? "modules_manager.state_missing"
                             : modelData.enabled === true ? "modules_manager.state_enabled"
                             : "modules_manager.state_disabled")
                     onActivated: {
@@ -1090,6 +1189,27 @@ FloatingWindow {
                 text: window.setupSummary(window.setup, window.current?.enabled !== true)
             }
 
+            // The selected module lacks required programs: which ones, and installing them again.
+            StatusText {
+                id: missingText
+                Layout.fillWidth: true
+                visible: window.confirming === "" && window.listing && window.current?.status === "missing"
+                    && !packager.running
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                text: I18n.t("modules_manager.packages_missing",
+                    {packages: window.programs(window.current).join(", ")})
+            }
+
+            IconButton {
+                Layout.alignment: Qt.AlignRight
+                visible: missingText.visible && window.current?.trusted === true
+                    && window.programs(window.current).length > 0
+                label: I18n.t("modules_manager.packages_retry")
+                enabled: !window.busy
+                onClicked: window.askModule("packages", window.current)
+            }
+
             // Only for a setup that did not start or did not finish by itself.
             IconButton {
                 Layout.alignment: Qt.AlignRight
@@ -1111,15 +1231,20 @@ FloatingWindow {
                     if (window.confirming !== "")
                         return I18n.t({
                             remove: "modules_manager.confirm_remove",
+                            install: "modules_manager.confirm_install", enable: "modules_manager.confirm_enable",
+                            packages: "modules_manager.confirm_packages",
                             permit: "modules_manager.confirm_permit", unpermit: "modules_manager.confirm_unpermit"
                         }[window.confirming] ?? "modules_manager.confirm_remove", {
                             module: window.confirmingLabel,
+                            packages: window.confirmingPackages.join(", "),
                             device: window.plain(window.permissionTarget?.subsystem, 16) + " "
                                 + window.plain(window.permissionTarget?.vendor, 4) + ":"
                                 + window.plain(window.permissionTarget?.product, 4)
                         });
                     if (elevator.running)
                         return I18n.t("modules_manager.waiting_authorization");
+                    if (packager.running)
+                        return I18n.t("modules_manager.packages_working");
                     if (runner.running && runner.operation === "setup")
                         return I18n.t("modules_manager.setup_working");
                     const message = window.notice ? I18n.t(window.notice)
@@ -1141,6 +1266,8 @@ FloatingWindow {
                         window.elevate(window.confirming === "unpermit");
                     } else if (window.confirming === "remove") {
                         window.confirmRemove();
+                    } else if (window.confirming === "enable" || window.confirming === "packages") {
+                        window.confirmPrograms();
                     } else {
                         window.confirm();
                     }
@@ -1172,6 +1299,9 @@ FloatingWindow {
                     onClicked: {
                         if (window.reviewingInstalled) {
                             window.authorize();
+                        } else if (window.officialReview && window.programs(window.chosen).length > 0) {
+                            // Its Yes lists what gets installed with it.
+                            window.askModule("install", window.chosen);
                         } else {
                             // No second question here: for a module that is not official swayshellctl opens one.
                             window.askModule("install", window.chosen);
@@ -1219,7 +1349,9 @@ FloatingWindow {
                     enabled: !window.busy
                     onClicked: {
                         const enabling = window.current.enabled !== true;
-                        if (enabling)
+                        if (enabling && window.programs(window.current).length > 0)
+                            window.askModule("enable", window.current);
+                        else if (enabling)
                             window.enableModule(window.current.id);
                         else
                             window.disableModule(window.current.id);

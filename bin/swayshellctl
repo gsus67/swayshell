@@ -175,6 +175,18 @@ def package_list(names):
     return ", ".join(local for name in names for local in system_information.local_package_names(name))
 
 
+def packages_to_install(packages):
+    """The required packages a module lacks, by the names to install on this distribution."""
+    return [local for name in packages.get("required", []) if not package_installed(name)
+            for local in system_information.local_package_names(name)]
+
+
+def install_notice(packages):
+    """What enabling the module installs, in the person's language; "" with nothing missing."""
+    names = packages_to_install(packages)
+    return t("modules_manager.packages_preview", packages=", ".join(names)) if names else ""
+
+
 def status_output(report, *, all_modules=False, pending_trust=True):
     for entry in report:
         if (all_modules or entry["status"] in {"missing", "error"}
@@ -463,7 +475,7 @@ def parse_setting_cli_value(label, rule, raw_value):
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
                   layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None,
-                  overflow=None, optional_toggles=()):
+                  overflow=None, optional_toggles=(), list_packages=False):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -597,6 +609,11 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             validated = validate_config(effective_raw, effective_defaults,
                                         named_accents=theme_data.get("namedAccents"))
     runtime, report = resolve(validated, modules, errors, theme_data, package_installed)
+    if list_packages:
+        # Disabled ones too: what enabling installs is shown before the question.
+        for entry in report:
+            if entry.get("external") and entry["id"] in modules:
+                entry["toInstall"] = packages_to_install(modules[entry["id"]]["packages"])
     runtime["themeSource"] = source
     runtime["themeName"] = active_theme
     if list_settings:
@@ -1185,7 +1202,8 @@ def ask_trust_window(module, *, origin, commit, sha256):
         "capabilities": plain_text(", ".join(module["permissions"]), 1024),
         "required": shortened_list(package_list(packages.get("required", []))),
         "optional": shortened_list(package_list(packages.get("optional", []))),
-        "setup": setup_notice(module["id"]),
+        # Never shortened nor behind the details: the module window installs these after the Yes.
+        "setup": "\n".join(filter(None, (install_notice(packages), setup_notice(module["id"])))),
     })
 
 
@@ -1281,6 +1299,8 @@ def module_scan(source, config_dir, state_dir):
         result.update(source=plain_text(shown, 240), commit=origin["commit"] if origin else "")
     # What activating a module would also install, so that the window shows it before the person asks.
     for entry in result["modules"]:
+        if not entry.get("error"):
+            entry["toInstall"] = packages_to_install(entry.get("packages", {}))
         if not entry.get("error") and module_setup.recipe(entry.get("id")) is not None:
             entry["setup"] = module_setup.status(entry["id"], config_dir, state_dir)
     print(json.dumps(result, ensure_ascii=True))
@@ -2176,7 +2196,8 @@ def execute(args, config_dir):
         return 0
     if args.action == "list":
         raw = read_optional(config_path, fresh)
-        runtime, report, _ = configuration(raw, defaults, config_dir, "list", list_settings=args.settings)
+        runtime, report, _ = configuration(raw, defaults, config_dir, "list", list_settings=args.settings,
+                                           list_packages=args.json)
         if args.settings:
             print(json.dumps({"bar": runtime["bar"], "barStyleChoice": raw.get("bar", {}).get("style", "auto"),
                               "barLayout": runtime["barLayout"],

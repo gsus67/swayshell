@@ -30,6 +30,7 @@ END_ATTEMPTS = 10
 ENGINES = {
     "maintenance": lambda language, action, value: [str(STARTMENU / "maintenance.py"), "run", language, action, value],
     "cleanup": lambda language, action, _value: [str(STARTMENU / "cleanup.py"), "terminal", language, action],
+    "module_packages": lambda language, _action, value: [str(STARTMENU / "module_packages.py"), language, value],
 }
 
 
