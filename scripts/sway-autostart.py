@@ -496,6 +496,8 @@ def migrated_overrides(content, commands):
         return content
 
     start, toggle = commands.get(START_COMBO), commands.get(TOGGLE_COMBO)
+    # An earlier migration may have added --no-warn to a binding that Settings wrote.
+    plain = [line.replace(b"bindsym --no-warn ", b"bindsym ", 1) for line in lines]
     moved = bool(start) and start[-1].endswith(b" startmenu") and bool(toggle) and toggle[-1] == FOCUS_TOGGLE
     old = {"mode": "default", "from": "Mod4+space", "command": FOCUS_TOGGLE.decode(), "flags": []}
     item = next((item for item in items if old.items() <= item.items()), None)
@@ -506,14 +508,14 @@ def migrated_overrides(content, commands):
         # Settings may have bound something else to the new combination before moving the toggle.
         taken = next((i for i, line in enumerate(lines) if binds(line, TOGGLE_COMBO)), None)
         first = next((i for i, other in enumerate(items[:position]) if other.get("to") == new), None)
-        if b"bindsym " + str(item.get("to")).encode() + b" " + FOCUS_TOGGLE not in lines:
+        if b"bindsym " + str(item.get("to")).encode() + b" " + FOCUS_TOGGLE not in plain:
             # Another shortcut took Super+Space before this entry applied, so it never got a
             # bindsym: drop it, and the toggle stays on its new default.
             del items[position]
         elif first is None and item.get("to") == new:
             # The user's choice is the default now: nothing is left to override.
             del items[position]
-            if TOGGLE_FOCUS in lines and lines.index(TOGGLE_FOCUS) == taken:
+            if taken is not None and plain[taken] == TOGGLE_FOCUS:
                 del lines[taken]
             lines.remove(b"unbindsym Mod4+space")
         else:

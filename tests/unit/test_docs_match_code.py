@@ -238,6 +238,9 @@ class KeysDocTest(unittest.TestCase):
         source = read("scripts/sway-autostart.py")
         combos = re.findall(r'(?m)^[A-Z_]+ = b"bindsym ([\w+]+) ', source)
         self.assertGreaterEqual(len(combos), 6)
+        # Start's binding is written without the `bindsym ` prefix.
+        combos += re.findall(r'(?m)^OPEN_START = b"([\w+]+) ', source)
+        self.assertTrue({"Mod4+space", "Mod4+Control+space", "Mod1+F4"} <= set(combos), combos)
         doc = read("docs/TECLAS.md")
         for combo in combos:
             pieces = [self.NAMES[part.lower()] for part in combo.split("+")]

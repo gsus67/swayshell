@@ -2406,6 +2406,13 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(moved[2:], body)
         self.assertEqual(json.loads(moved[1].partition(b": ")[2]), [mine])
 
+    def test_autostart_drops_the_default_move_after_it_got_no_warn(self):
+        keybindings = self.overrides_file(
+            [self.override("Mod4+space", "Mod4+Control+space", "focus mode_toggle")],
+            b"unbindsym Mod4+space", b"bindsym --no-warn Mod4+Control+space focus mode_toggle")
+        self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
+        self.assertEqual(keybindings.read_bytes(), b"# generated\n# swayshell-overrides: []\n")
+
     def test_apply_at_start_reloads_sway_after_migrating_the_shortcuts(self):
         keybindings = self.overrides_file(
             [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
@@ -4982,7 +4989,10 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(commands[2], "~/.local/bin/swayshellctl first-steps")
         script = self.home / "autostart"
         # Only the service commands: First steps would wait here for a shell that never answers.
-        script.write_text("#!/bin/sh\n" + "\n".join(commands[:2]) + "\n", encoding="utf-8")
+        # The installer writes try-restart where the host has the session file of sway-systemd (that
+        # choice has its own test): run the restart variant everywhere.
+        start = commands[0].replace(" try-restart ", " restart ")
+        script.write_text(f"#!/bin/sh\n{start}\n{commands[1]}\n", encoding="utf-8")
         script.chmod(0o700)
         (self.home / "reset-fails").touch()
         self.env.update(WAYLAND_DISPLAY="wayland-test", SWAYSOCK="/fake/sway.sock")
