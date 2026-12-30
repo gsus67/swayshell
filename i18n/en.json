@@ -1759,6 +1759,7 @@
   "startmenu.game_run_exe_description": "Open an .exe or .msi with GE-Proton.",
   "startmenu.default_current": "Current",
   "startmenu.default_install": "Install {name} and set as default",
+  "startmenu.default_complete": "Install {name} add-ons and set as default",
   "startmenu.default_use_confirm": "Set {name} as the default? [Y/n]",
   "startmenu.defaults_failed": "Could not change the default application.",
   "startmenu.defaults_broken_link": "The link to the default applications file is broken or circular.",

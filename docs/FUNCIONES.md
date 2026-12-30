@@ -67,7 +67,9 @@ El explorador es Thunar salvo que elijas otro. En Fedora, **Inicio →
 Predeterminadas → Archivos** ofrece además Nautilus, con un botón para
 instalarlo; los dos quedan instalados y puedes cambiar cuando quieras. Si
 instalaste Nautilus por otra vía, elígelo ahí: hasta entonces otras aplicaciones
-pueden seguir el predeterminado del sistema al abrir una carpeta. Nautilus añade
+pueden seguir el predeterminado del sistema al abrir una carpeta. Mientras no
+elijas, **Predeterminadas** marca como actual el del sistema, pero **Este equipo**
+abre Thunar (o Nautilus si falta Thunar). Nautilus añade
 **Abrir terminal aquí** (Foot) al menú del clic derecho; si ya estaba abierto,
 ciérralo con `nautilus -q` para que cargue esa entrada. **Mostrar en carpeta**,
 desde un navegador u otra aplicación, lo atiende el servicio

@@ -207,7 +207,9 @@ FocusScope {
         all[target] = page !== target ? [] : defaultEntries.concat(recommended && !defaultsRunner.running
             && (recommended.incomplete
                 || !defaultEntries.some(entry => recommended.ids.includes(entry.desktopId))) ? [{
-                id: "install-default", role, label: I18n.t("startmenu.default_install", {name: recommended.name}),
+                id: "install-default", role,
+                label: I18n.t(recommended.incomplete ? "startmenu.default_complete" : "startmenu.default_install",
+                    {name: recommended.name}),
                 icon: "download"
             }] : []);
         return all;

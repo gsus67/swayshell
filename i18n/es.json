@@ -1759,6 +1759,7 @@
   "startmenu.game_run_exe_description": "Abre un .exe o .msi con GE-Proton.",
   "startmenu.default_current": "Actual",
   "startmenu.default_install": "Instalar {name} y usar como predeterminada",
+  "startmenu.default_complete": "Instalar complementos de {name} y usar como predeterminada",
   "startmenu.default_use_confirm": "¿Usar {name} como aplicación predeterminada? [S/n]",
   "startmenu.defaults_failed": "No se pudo cambiar la aplicación predeterminada.",
   "startmenu.defaults_broken_link": "El enlace al archivo de aplicaciones predeterminadas está roto o es circular.",

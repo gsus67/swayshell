@@ -777,7 +777,13 @@ class MaintenanceTests(unittest.TestCase):
     def test_terminal_launches_foot_in_a_user_unit_with_explicit_arguments(self):
         qml = (MODULE.parents[1] / "core/MaintenanceService.qml").read_text(encoding="utf-8")
         self.assertRegex(qml, r'terminal\.command = \["/usr/bin/systemd-run", "--user", "--collect", '
-                              r'"--expand-environment=no",\s*"-p", "Type=exec", \.\.\.session, "--", \.\.\.args\]')
+                              r'"--expand-environment=no",\s*"-p", "Type=exec", '
+                              r'\.\.\.\(files \? \["-p", "ExitType=cgroup"\] : \[\]\), \.\.\.session, "--", \.\.\.args\]')
+        # Closing the file manager must not kill the terminal it opened.
+        self.assertRegex(qml, r'gtk-appearance\.py"\), "files", "computer:///"\], true\);')
+        panel = (MODULE.parent / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('I18n.t(recommended.incomplete ? "startmenu.default_complete" : "startmenu.default_install",',
+                      panel)
         self.assertIn('const command = ThemedTerminal.maintenance(action, Theme, I18n);', qml)
         self.assertRegex(qml, r'launch\(\[\.\.\.command, "--",\s*'
                               r'"/usr/bin/python3", "-B", helper, entrypoint, I18n\.selectedLanguage, action, value\]')
