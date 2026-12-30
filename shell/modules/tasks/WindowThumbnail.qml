@@ -133,13 +133,14 @@ Rectangle {
         }
     }
 
-    // As wide as the card: a narrow window leaves its sides to the backing.
+    // As wide as the card and as tall in every card, so a row stays level: the backing fills what a
+    // narrow or a very wide window leaves.
     Item {
         id: picture
         x: thumbnail.padding
         y: header.y + header.height + thumbnail.padding
         width: header.width
-        height: thumbnail.imageHeight
+        height: thumbnail.pictureHeight
 
         Rectangle {
             anchors.fill: parent

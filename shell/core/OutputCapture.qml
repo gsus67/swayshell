@@ -11,7 +11,8 @@ Item {
     property var crop: null
     // The owner is on screen.
     property bool showing: false
-    // The owner is about to move the windows itself: the frame already taken stays, cut as it was.
+    // The owner is about to move the windows itself: the frame already taken stays, cut as it was,
+    // and no capture starts, as it would include the owner.
     property bool keeping: false
     property var kept: null
     onKeepingChanged: kept = keeping && capture.item ? crop : null
@@ -40,6 +41,7 @@ Item {
             id: capture
             objectName: "thumbnailCapture"
             active: view.showing && view.screen !== null && !view.stale
+                && (!view.keeping || capture.item !== null)
             sourceComponent: ScreencopyView {
                 captureSource: view.screen
                 // One frame for each time the owner is shown.

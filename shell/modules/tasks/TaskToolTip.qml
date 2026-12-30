@@ -65,9 +65,13 @@ PlainToolTip {
         border.color: Theme.panelOutline
     }
     // A short fade, unless panel animations are off.
+    // By its duration: a popup runs its transition even when it is not enabled.
     enter: Transition {
-        enabled: Theme.panelAnimation
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            property: "opacity"; from: 0; to: 1
+            duration: Theme.panelAnimation ? 120 : 0
+            easing.type: Easing.OutCubic
+        }
     }
     onPointedChanged: {
         chosen = false;
