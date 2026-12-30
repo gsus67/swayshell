@@ -1738,6 +1738,10 @@ class PackageMenuTests(unittest.TestCase):
             message = self.functions["t"]("startmenu.web_app_icon_missing")
             self.assertNotEqual(message, "startmenu.web_app_icon_missing")
             self.assertEqual(output.getvalue(), message + "\n")
+            # The same message covers local and network failures, so it must not blame the site.
+            for language, blamed in (("es", "sitio"), ("en", "site")):
+                catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                self.assertNotIn(blamed, catalog["startmenu.web_app_icon_missing"].lower())
             for inputs, spanish, english in (
                 (["Editor /"], "nombre del acceso no es válido", "shortcut name is invalid"),
                 (["Editor", "http://example.org/"], "URL HTTPS no es válida", "HTTPS URL is invalid"),
