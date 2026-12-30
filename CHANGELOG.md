@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Super+Espacio abre Inicio y Alt+F4 cierra la ventana activa.** La tecla Super sola y Super+Shift+Q
+  siguen igual. «Alternar foco flotante», que usaba Super+Espacio, pasa a **Super+Ctrl+Espacio**.
+- Los reciben las instalaciones nuevas y quien no haya cambiado ni añadido ningún atajo, al ejecutar
+  el instalador o al actualizar. Si cambiaste o añadiste alguno, en Ajustes o en tu configuración de
+  Sway, tus teclas quedan exactamente como antes y puedes poner los nuevos desde Ajustes.
+- Al actualizar, si tu configuración de Sway está en solo lectura no se modifica: se avisa y el shell
+  arranca igual.
+
 ## v0.1.126
 
 - **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la

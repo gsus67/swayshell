@@ -1510,6 +1510,7 @@ def parse_args():
         "--if-missing", action="store_true",
         help=t("cli.prepare_help"),
     )
+    apply.add_argument("--from-installer", action="store_true", help=argparse.SUPPRESS)
     apply.add_argument("--appearance", action="append", nargs=2,
                        metavar=(t("cli.setting_metavar"), value_metavar),
                        default=[], help=t("cli.apply_appearance_help", keys=", ".join(APPEARANCE_KEYS)))
@@ -1665,6 +1666,24 @@ def link_keys_helper(config_dir):
     # realpath, unlike samefile, does not raise for a broken link or a loop.
     if os.path.realpath(config_dir / "app") == str(ROOT) and os.path.realpath(keys) != str(helper):
         print(t("cli.keys_link_unusable", path=keys), file=sys.stderr)
+
+
+def add_new_shortcuts(config_dir):
+    """Give the new shortcuts to whoever touched none: an update does not run the installer."""
+    configs = (Path.home() / ".sway/config", config_dir.with_name("sway") / "config")
+    config = next((path for path in configs if path.is_file()), None)
+    if config is None:
+        return
+    try:
+        content = config.read_bytes()
+        # Only the swayshell base without them yet: every other start spends no second interpreter.
+        if b"# swayshell generated base" in content and b"# swayshell new shortcuts" not in content:
+            subprocess.run(  # noqa: S603 - fixed local Sway integration helper
+                [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--new-shortcuts"],
+                check=True, timeout=30,  # it may reload Sway; below the unit's start timeout
+            )
+    except (OSError, subprocess.SubprocessError):
+        print(t("cli.keybindings_migration_failed", path=config), file=sys.stderr)
 
 
 def execute(args, config_dir):
@@ -1863,6 +1882,9 @@ def execute(args, config_dir):
     prepare = args.action == "apply" and args.if_missing
     if prepare:
         link_keys_helper(config_dir)
+        # The installer gives them itself, with its checks and --no-reload.
+        if not args.from_installer:
+            add_new_shortcuts(config_dir)
     if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
         try:
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper
