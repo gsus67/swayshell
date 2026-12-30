@@ -84,6 +84,35 @@ class DefaultModulesTest(unittest.TestCase):
                     position = found.end()
 
 
+class ModuleRecordsDocTest(unittest.TestCase):
+    def test_the_records_section_names_every_module_state_folder(self):
+        folders = set(re.findall(r'state_dir / "(module-[a-z]+)"', read("bin/swayshellctl")))
+        self.assertIn("module-origin", folders)
+        section = read("docs/MODULOS-EXTERNOS.md").split("## Registro y cambios")[1].split("\n## ")[0]
+        for folder in folders:
+            self.assertIn(f"{folder}/", section)
+
+    def test_the_architecture_table_names_every_module_state_folder(self):
+        folders = set(re.findall(r'state_dir / "(module-[a-z]+)"', read("bin/swayshellctl")))
+        section = read("docs/ARQUITECTURA.md").split("## Datos y estado")[1].split("\n## ")[0]
+        for folder in folders:
+            self.assertIn(f"swayshell/{folder}/", section)
+
+
+class ModuleAuthorizationDocTest(unittest.TestCase):
+    def test_the_features_page_says_the_window_authorizes_without_a_terminal(self):
+        text = flat("docs/FUNCIONES.md")
+        self.assertNotIn("autorizar el código se hace después en una terminal", text)
+        self.assertIn("«Instalar» instala, autoriza y activa", text)
+        self.assertIn("pregunta Sí o No en una ventana", text)
+
+    def test_the_audit_names_the_window_way_of_module_trust(self):
+        [finding] = [line for line in read("docs/AUDITORIA.md").splitlines()
+                     if line.startswith("- Estado actual:") and "`module trust`" in line]
+        self.assertIn("`--window`", finding)
+        self.assertIn("Sí o No sin terminal", finding)
+
+
 class FontTest(unittest.TestCase):
     def test_default_font_is_not_offered_by_the_installer_and_the_docs_say_so(self):
         installer = read("scripts/install.sh")
