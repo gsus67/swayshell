@@ -269,7 +269,12 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_shows_a_thumbnail_or_the_icon_of_each_window(self):
-        data = self.probe(THUMBNAIL_PROBE)
+        # Quickshell only opens images inside the folder of the shell.
+        data = self.probe(THUMBNAIL_PROBE, files={"probe.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
+        # Only the remembered picture is marked as an earlier one, also for assistive technology.
+        self.assertEqual(data["old"], 1)
+        self.assertEqual(data["descriptions"], ["Earlier picture of the window", ""])
         self.assertEqual(data["group"]["titles"], ["<b>Notes</b>", "Other"])
         # The window seen before shows its last picture; the one never seen, its icon.
         self.assertEqual((data["group"]["remembered"], data["group"]["fallback"]), (1, 1))
@@ -411,9 +416,11 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual((data["hidden"]["shots"], data["hidden"]["frames"]), (1, ["2"]))
         self.assertEqual(data["paused"]["shots"], 1)
         self.assertEqual((data["resumed"]["shots"], data["resumed"]["frames"]), (2, ["2", "3"]))
+        self.assertEqual(data["outdated"]["shots"], 2)
+        self.assertEqual(data["reread"]["shots"], 3)
         self.assertEqual(data["closed"]["frames"], ["3"])
         # Thumbnails off: nothing kept and nothing taken.
-        self.assertEqual((data["off"]["shots"], data["off"]["frames"]), (2, []))
+        self.assertEqual((data["off"]["shots"], data["off"]["frames"]), (3, []))
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
@@ -1625,7 +1632,7 @@ ShellRoot {
     QtObject {
         id: mock
         property var previews: ({})
-        property var frames: ({2: {source: String(Qt.resolvedUrl("../probe.svg")), width: 48, height: 48}})
+        property var frames: ({2: {source: String(Qt.resolvedUrl("probe.svg")), width: 48, height: 48}})
         property int notices: 0
         function refreshTree() { root.refreshed++; }
     }
@@ -1658,6 +1665,10 @@ ShellRoot {
                 tip.pointed = true;
             } else if (step === 1) {
                 root.result.group = root.read();
+                root.result.old = root.collect(tip.contentItem, "thumbnailOld", [])
+                    .filter(item => item.visible).length;
+                root.result.descriptions = root.collect(tip.contentItem, "thumbnail", [])
+                    .map(item => item.Accessible.description);
                 root.result.lines = {group: root.lines()};
                 root.result.refreshed = root.refreshed;
                 root.result.notices = mock.notices;
@@ -1741,6 +1752,16 @@ ShellRoot {
                 cache.paused = false;
             } else if (step === 5) {
                 root.result.resumed = root.read();
+                cache.outdated = true;
+                cache.paused = true;
+                cache.paused = false;
+            } else if (step === 6) {
+                // The tree of an event is still to be read: nothing is taken, not even after a pause.
+                root.result.outdated = root.read();
+                cache.outdated = false;
+            } else if (step === 7) {
+                // Once read, the same scene is taken again.
+                root.result.reread = root.read();
                 cache.ids = [3];
                 root.result.closed = root.read();
                 cache.enabled = false;

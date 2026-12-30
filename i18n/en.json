@@ -2016,6 +2016,7 @@
   "taskbar.move_before": "Move earlier",
   "taskbar.move_after": "Move later",
   "taskbar.activate": "Activate window",
+  "taskbar.last_picture": "Earlier picture of the window",
   "taskbar.grouping": "Group taskbar windows",
   "startmenu.opt_combined": "Combined",
   "startmenu.opt_independent": "Independent",

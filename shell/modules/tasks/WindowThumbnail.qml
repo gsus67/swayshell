@@ -34,6 +34,8 @@ Rectangle {
     readonly property int imageWidth: Math.min(maximumWidth, Math.round(pictureHeight * ratio))
     readonly property int imageHeight: Math.round(imageWidth / ratio)
     readonly property int iconSize: Theme.scaled(16)
+    // The picture shown is of an earlier moment and no current one is coming.
+    readonly property bool old: remembered.visible && !preview.pending
 
     implicitWidth: Math.max(minimumWidth, imageWidth) + 2 * padding
     implicitHeight: header.height + picture.height + 3 * padding
@@ -44,6 +46,7 @@ Rectangle {
     border.color: hover.hovered ? Theme.accent : Theme.panelOutline
     Accessible.role: Accessible.Button
     Accessible.name: title || I18n.t("taskbar.activate")
+    Accessible.description: old ? I18n.t("taskbar.last_picture") : ""
     Accessible.onPressAction: thumbnail.picked()
 
     HoverHandler {
@@ -184,6 +187,25 @@ Rectangle {
             crop: thumbnail.crop
             showing: thumbnail.showing
             keeping: thumbnail.keeping
+        }
+        // A small clock in the corner: nothing else tells an earlier picture from a current one.
+        Rectangle {
+            objectName: "thumbnailOld"
+            anchors.right: preview.right
+            anchors.bottom: preview.bottom
+            anchors.margins: Theme.borderWidth
+            width: thumbnail.iconSize
+            height: width
+            radius: width / 2
+            color: Theme.base
+            visible: thumbnail.old
+            IconGlyph {
+                anchors.centerIn: parent
+                slotSize: thumbnail.iconSize
+                inkSize: Math.round(thumbnail.iconSize * 0.75)
+                text: Icons.glyph("timezone")
+                color: Theme.text
+            }
         }
     }
 }

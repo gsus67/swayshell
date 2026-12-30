@@ -122,7 +122,17 @@ Scope {
 
     I3IpcListener {
         subscriptions: ["window", "workspace", "output"]
-        onIpcEvent: refresh.start()
+        onIpcEvent: event => {
+            let change;
+            try {
+                change = JSON.parse(event.data).change;
+            } catch (error) {
+                change = undefined;
+            }
+            // These move nothing: cancelling for a busy title would put off every capture.
+            if (!["title", "mark", "urgent"].includes(change)) cache.outdated = true;
+            refresh.start();
+        }
     }
 
     Timer {
@@ -149,10 +159,13 @@ Scope {
                 if (next !== null) {
                     service.previews = service.thumbnails ? Model.previews(tree) : {};
                     // A new list may rebuild the buttons under the pointer, which would ask again.
-                    if (JSON.stringify(next) === JSON.stringify(service.values)) return;
-                    if (next.some(window => !service.values.some(previous => previous.id === window.id)))
-                        applications.refresh();
-                    service.update(next);
+                    if (JSON.stringify(next) !== JSON.stringify(service.values)) {
+                        if (next.some(window => !service.values.some(previous => previous.id === window.id)))
+                            applications.refresh();
+                        service.update(next);
+                    }
+                    // Another read pending means an event this tree may not hold.
+                    if (!refresh.running) cache.outdated = false;
                 }
             } catch (error) {
                 // Retain the last complete snapshot, and say why this one was dropped.

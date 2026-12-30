@@ -18,8 +18,11 @@ Scope {
     property bool paused: false
     // Window id → {source, width, height, at, grab}; `grab` keeps the picture alive.
     property var frames: ({})
-    // Takes the pictures of one output.
-    property Component grabber: Component { ThumbnailGrabber {} }
+    // Takes the pictures of one output. Loaded by URL at the first capture: its PanelWindow has no
+    // backend without Wayland, and the service must load anyway.
+    property Component grabber: null
+    // A Sway event arrived and its tree is not read yet: the crops may no longer be what is on screen.
+    property bool outdated: false
     // Time for the windows to draw themselves after a change.
     property int settleTime: 400
     property int timeLimit: 2000
@@ -28,6 +31,7 @@ Scope {
     readonly property string scene: focused + " " + JSON.stringify(crops)
     onSceneChanged: schedule()
     onPausedChanged: schedule()
+    onOutdatedChanged: schedule()
     onEnabledChanged: {
         if (!enabled) frames = {};
         schedule();
@@ -45,7 +49,7 @@ Scope {
 
     function schedule(): void {
         stop();
-        if (enabled && !paused) settle.restart();
+        if (enabled && !paused && !outdated) settle.restart();
     }
     function stop(): void {
         settle.stop();
@@ -67,8 +71,12 @@ Scope {
             next();
             return;
         }
+        if (!grabber) grabber = Qt.createComponent(Qt.resolvedUrl("ThumbnailGrabber.qml"));
         current = grabber.createObject(cache, {screen: screen, cuts: job.windows});
-        if (!current) return;
+        if (!current) {
+            console.warn("swayshell: thumbnails: " + grabber.errorString());
+            return;
+        }
         const started = run;
         current.grabbed.connect((id, result, width, height) => {
             if (started === cache.run) cache.remember(id, result, width, height);
