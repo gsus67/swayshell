@@ -204,6 +204,25 @@ class ModuleTrustWindowTests(unittest.TestCase):
         for wired in ("Qt.Key_PageDown", "Qt.Key_PageUp", "window.scrollPage(step)"):
             self.assertIn(wired, source)
 
+    def test_a_long_list_of_programs_to_install_never_covers_the_buttons(self):
+        size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
+        # The answer is the exit code: 7 only if every check holds, with the details closed.
+        script = ("const bar = scroll.ScrollBar.vertical;"
+                  " const fits = !window.detailsOpen && setupNotice.visible && !details.visible"
+                  " && scroll.mapToItem(card, 0, scroll.height).y <= buttons.mapToItem(card, 0, 0).y"
+                  " && buttons.mapToItem(card, 0, buttons.height).y <= card.height && card.height <= window.height;"
+                  " const long = bar.visible && scroll.contentHeight > scroll.height;"
+                  " for (let i = 0; i < 100; i++) window.scrollPage(1);"
+                  " const last = setupNotice.mapToItem(scroll, 0, setupNotice.height).y <= scroll.height + 1;"
+                  " Qt.exit(fits && long && last ? 7 : 8)")
+        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, size, self.probe(700, script)]}
+        for count, length in ((200, 11), (12, 128)):
+            with self.subTest(count=count, length=length):
+                names = ", ".join(f"{number:03d}".ljust(length, "x") for number in range(count))
+                code, output, _ = self.run_shell("trust.qml", patches=patches,
+                                                 request=json.dumps({**REQUEST, "setup": names}))
+                self.assertEqual(code, 7, output)
+
     def test_a_wrapped_name_or_path_never_starts_where_the_labels_are(self):
         size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
         script = ("for (const row of Array.from(details.children).filter(item => item.key && item.visible)) {"
