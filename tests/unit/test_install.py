@@ -497,6 +497,8 @@ class InstallTests(unittest.TestCase):
             'for_window [app_id="^swayshell-maintenance(-[a-z-]+)?$"] floating enable',
             'for_window [app_id="^swayshell-(task-manager|system-information)$"] floating enable',
             'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-manager|system-information)$"] border csd',
+            'for_window [app_id="^swayshell-windows-vm$"] floating disable',
+            'for_window [class="^swayshell-windows-vm$"] floating disable',
         ]
         versions = []
         for _ in range(2):
