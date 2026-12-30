@@ -306,7 +306,8 @@ const saved = model.items(open, apps, [tool.id, pinned.id], 'combined');
 assert.deepEqual(keys(model.arrange(saved, order)),
     ['id:other', 'app:tool.desktop', 'app:' + pinned.id, 'app:editor.desktop']);
 // A new pin joins the pins; a new window goes to the end.
-const more = model.items([...open, {id: 10, appId: 'new'}], [...apps, legacy], [pinned.id, tool.id, legacy.id]);
+const more = model.items([...open, {id: 10, appId: 'new'}], [...apps, legacy], [pinned.id, tool.id, legacy.id],
+    'combined');
 assert.deepEqual(keys(model.arrange(more, order)),
     ['id:other', 'app:' + pinned.id, 'app:tool.desktop', 'app:old-editor.desktop', 'app:editor.desktop', 'id:new']);
 // An order taken before the catalog loaded still applies, through the window ids.

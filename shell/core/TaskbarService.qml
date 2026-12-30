@@ -66,9 +66,12 @@ Scope {
     function togglePinned(item: var): void {
         if (!item.application) return;
         // Once the icons have been ordered, a new pin stays where it is: save its place among the pins.
+        // The pinned entry takes the application's first window, so that window's place is the one that counts.
+        const first = values.find(window =>
+            Model.application(window, applications.entries)?.id === item.application.id);
         const pins = !item.pinned && order.length
-            ? [...new Set(items.filter(entry => entry.slot || entry.application?.id === item.application.id)
-                .map(entry => entry.application.id))] : null;
+            ? items.filter(entry => entry.slot || entry.windows.some(window => window.id === first?.id))
+                .map(entry => entry.application.id) : null;
         applications.togglePinned(item.application);
         if (pins) applications.reorderPinned(pins);
     }
@@ -132,7 +135,8 @@ Scope {
                     service.update(next);
                 }
             } catch (error) {
-                // Retain the last complete snapshot on a failed IPC response.
+                // Retain the last complete snapshot, and say why this one was dropped.
+                console.warn("swayshell: taskbar: " + error);
             }
         }
     }

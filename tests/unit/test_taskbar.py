@@ -164,6 +164,14 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["reopened"], moved)
         self.assertEqual(data["disabled"], moved)
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_pinning_an_app_with_several_windows_moves_no_other_pin(self):
+        data = self.probe(PIN_GROUP_PROBE)
+        self.assertEqual(data["moved"], ["window:9", "app:viewer.desktop", "window:7"])
+        # The new pin holds the first window, so it stays where that window was.
+        self.assertEqual(data["pinned"], ["window:9", "app:viewer.desktop", "app:editor.desktop"])
+        self.assertEqual(data["saved"], ["viewer.desktop", "editor.desktop"])
+
     def test_optional_module_preserves_default_layout(self):
         modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
@@ -870,6 +878,48 @@ ShellRoot {
                 taskbar.dragReorder = false;
                 taskbar.reorder("id:other", 0);
                 root.report.disabled = root.keys();
+                console.log("TASKBAR " + JSON.stringify(root.report));
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+
+PIN_GROUP_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var report: ({})
+    property int step: 0
+    TaskbarService { id: taskbar; grouping: "independent" }
+    function keys() { return taskbar.items.map(item => item.key); }
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            const apps = taskbar.applications;
+            if (root.step === 0) {
+                if (apps.loading) return;
+                apps.entries = [{id: "editor.desktop"}, {id: "viewer.desktop"}];
+                apps.togglePinned({id: "viewer.desktop"});
+                root.step++;
+            } else if (root.step === 1) {
+                if (apps.pinnedIds.length !== 1) return;
+                taskbar.update([7, 9].map(id => ({id: id, appId: "editor", title: "editor"})));
+                taskbar.reorder("window:9", 0);
+                root.report.moved = root.keys();
+                taskbar.togglePinned(taskbar.items[0]);
+                // Read the file again, after the writes queued above.
+                apps.preferences = {pinned: [], recent: []};
+                apps.preference("list", "");
+                root.step++;
+            } else if (root.step === 2) {
+                if (apps.pinnedIds.length !== 2) return;
+                root.report.pinned = root.keys();
+                root.report.saved = apps.pinnedIds;
                 console.log("TASKBAR " + JSON.stringify(root.report));
                 Qt.quit();
             }

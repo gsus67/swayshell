@@ -137,7 +137,8 @@ function reorder(items, key, index) {
 
 // The order to remember: each entry and its windows, which keep their ids if the entry's key changes.
 function orderKeys(items) {
-    return items.flatMap(item => [item.key, ...item.windows.map(window => "window:" + window.id)]);
+    // QML's engine has no Array.prototype.flatMap (node does).
+    return [].concat(...items.map(item => [item.key, ...item.windows.map(window => "window:" + window.id)]));
 }
 
 function pinnedOrder(items) {
