@@ -101,6 +101,11 @@ class QuickInstallTest(unittest.TestCase):
         guide = " ".join((ROOT / "docs/STARTMENU.md").read_text(encoding="utf-8").split())
         self.assertIn("error de lanzamiento llega como notificación del escritorio, no en el menú", guide)
 
+    def test_the_failed_launch_notice_is_not_promised_without_notify_send(self):
+        for name in ("docs/STARTMENU.md", "CHANGELOG.md"):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            self.assertIn("si no está `notify-send` (`libnotify`), solo queda en el diario", text, name)
+
 
 class ReadmeTest(unittest.TestCase):
     def test_readme_is_short(self):

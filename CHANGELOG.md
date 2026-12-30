@@ -12,7 +12,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **El menú Inicio se cierra en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
   terminaba el lanzamiento. El lanzamiento y el guardado de recientes ya no dependen del menú: siguen
   aunque se abra otro panel o se vuelva a pedir Inicio, que se abre como siempre. Si la aplicación no se
-  puede abrir, lo dice una notificación del escritorio. Si se pide una aplicación mientras otra
+  puede abrir, lo dice una notificación del escritorio; si no está `notify-send` (`libnotify`), solo
+  queda en el diario. Si se pide una aplicación mientras otra
   todavía se está abriendo, el menú ya no lo ignora en silencio: lo dice.
 - **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
   terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
