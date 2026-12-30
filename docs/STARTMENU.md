@@ -749,7 +749,10 @@ que se quitará con ellos.
 Van en la ventana, además de las anteriores:
 
 - **Instalar** (paquetes y aplicaciones elegidos en el catálogo, componentes y
-  herramientas), **Eliminar** (herramientas y aplicaciones de mensajería),
+  herramientas), **Eliminar** (herramientas, aplicaciones de mensajería y lo
+  elegido en la ventana de paquetes: paquetes, AUR, Flatpak y aplicaciones web),
+  crear una aplicación web (el nombre y la URL se escriben en la ventana de
+  paquetes), **Abrir .exe o .msi** (el archivo se elige en un selector),
   **Predeterminadas**, **AI**, **mise**, **Servidor SSH** e **Instalar o
   actualizar controladores Mesa** (en Fedora).
 - **Steam**, **Lutris**, **Battle.net (Lutris)**, **Proton-GE (Steam)**,
@@ -762,9 +765,12 @@ Van en la ventana, además de las anteriores:
   .msi con Proton** y **Quitar la máquina virtual de Windows** (que pregunta
   aparte antes de borrar el disco con los datos).
 
+Antes del «Sí» de una instalación Flatpak la ventana muestra los permisos que
+declara la aplicación; si no puede leerlos, no instala nada.
+
 Siguen en un terminal flotante foot las que eligen en una lista o piden escribir:
-los selectores de paquetes, Flatpak, aplicaciones web y AUR, quitar juegos o
-mensajería sin haber elegido cuál, `yay` y abrir un `.exe`. La máquina virtual de
+AUR (su receta se revisa a mano y `makepkg` pide la
+clave), quitar juegos o mensajería sin haber elegido cuál y `yay`. La máquina virtual de
 Windows se instala con su propio asistente, y los módulos con su propia ventana
 de Sí y No. Las demás acciones también abren el terminal, igual que las
 anteriores si la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o,

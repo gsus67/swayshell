@@ -1737,12 +1737,12 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertTrue(record.is_file(), output)
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), [literal])
         self.assertFalse(marker.exists())
-        for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging"):
+        for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging",
+                       "remove-user-packages"):
             self.assertFalse((self.root / f"{action}.args.json").exists(), action)
         for action, value, title, entrypoint in (
             ("timezone", "America/Mexico_City", "Time zone", "run"),
             ("install-package", "example", "Install · Packages", "run"),
-            ("remove-user-packages", "", "Remove · Installed by you", "run"),
             ("steam", "", "Steam", "run"),
             ("shell-update", "", "Update swayshell", "run"),
             ("add-flathub", "", "Add Flathub", "run"),
@@ -3695,6 +3695,9 @@ ShellRoot {
                 host.press(Qt.Key_Return);
                 phase = 17;
             } else if (phase === 17 && !host.isOpen) {
+                root.require(catalog.visible && catalog.catalog === "remove-user-packages",
+                    "the packages to remove are not picked in the package window");
+                catalog.visible = false;
                 widget.widget.togglePanel();
                 phase = 917;
             } else if (phase === 917 && host.isOpen && panel.maintenanceData.terminal) {

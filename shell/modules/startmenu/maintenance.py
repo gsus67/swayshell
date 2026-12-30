@@ -385,8 +385,13 @@ ACTIONS = {
 }
 # Instalar y desinstalar también van en la ventana. No piden componente: el que falte se instala en ella.
 # Quedan en la terminal los que eligen en una lista o piden texto, y la máquina virtual de Windows,
-# que se instala con su propio asistente.
+# que se instala con su propio asistente. Estas listas de desinstalación se eligen en la ventana de
+# paquetes y llegan con lo elegido.
+REMOVAL_LISTS = ("remove-user-packages", "remove-all-packages", "remove-aur", "remove-flatpak", "remove-web-apps")
+# Without a value these still pick from a list or ask for text in a terminal.
+PICKED_ACTIONS = ("install-messaging", "remove-messaging", "install-web-apps", "run-exe", *REMOVAL_LISTS)
 WINDOW_ACTIONS.update({action: (None, ACTIONS[action]) for action in (
+    *REMOVAL_LISTS, "install-web-apps", "run-exe",
     "install-component", "install-default", "install-package", "install-flatpak-app", "install-tool",
     "remove-tool", "install-messaging", "remove-messaging", "ssh-server", "mesa", "install-mise", "remove-mise",
     "install-ai", "remove-ai", "steam", "lutris", "battlenet", "proton-ge", "corsair-hub", *CLOUD_GAMES,
@@ -398,8 +403,8 @@ WINDOW_ACTIONS.update({action: (None, ACTIONS[action]) for action in (
 
 def needs_terminal(action, value):
     """The routes of a window action that still ask to pick or to type something."""
-    if action in {"install-messaging", "remove-messaging"}:
-        return not value  # without an app, a list to pick from
+    if action in PICKED_ACTIONS:
+        return not value
     if action == "install-component":
         return value == "yay"  # built from the AUR, which asks to review what it builds
     return action == "mesa" and is_arch()
@@ -1055,8 +1060,16 @@ def foreign_package_names():
             if valid_package(name, PACMAN, False)}
 
 
-class ArchRemovalPreviewError(Exception):
+class RemovalPreviewError(Exception):
+    """The package manager could not simulate a removal, so there is nothing to approve."""
+
+    message = "startmenu.removal_preview_failed"
+
+
+class ArchRemovalPreviewError(RemovalPreviewError):
     """Pacman could not produce a removal transaction to validate."""
+
+    message = "startmenu.arch_removal_preview_failed"
 
 
 def package_command(context, installing, targets, names, *, assume_yes=False, keep_dependencies=False, only=None):
@@ -1080,13 +1093,15 @@ def package_command(context, installing, targets, names, *, assume_yes=False, ke
             output = probe(*base, "--color=never", "remove", "--assumeno", "--", *targets,
                            timeout=15, accepted_exit_codes=(0, 1))
             table, summary, _ = output.partition("\nTransaction Summary:\n")
+            if not summary:
+                raise RemovalPreviewError
             rows = (line.split(None, 1) for line in table.splitlines())
             transaction = {fields[0] for fields in rows if fields and PACKAGE_NAME.fullmatch(fields[0])}
             if only is not None:
                 # Package rows are indented; the table and section headers are not.
                 transaction = {fields[0] for line in table.splitlines()
                                if line.startswith(" ") and (fields := line.split())}
-            if (not summary or not transaction.issuperset(targets)
+            if (not transaction.issuperset(targets)
                     or (only is not None and not transaction <= only)
                     or any(not valid(name) for name in transaction)):
                 return None
@@ -1269,7 +1284,7 @@ def execute_packages(action, targets=()):
     installing = action in {"install", "install-packages"}
     if installing and not targets and (result := ensure_component("fzf")) != 0:
         return result
-    if not installing and not available(FZF):
+    if not installing and not targets and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
     query_options = {"user_only": True} if action in {"remove", "remove-user-packages"} else {}
@@ -2145,6 +2160,46 @@ def web_app_removals():
             for app_id, name in web_app_entries().items()}
 
 
+def removable_entries(action):
+    """Flatpak or web app removals by a stable reference: (label, (command, source))."""
+    if action == "remove-flatpak":
+        return {f"{scope}:{ref}": (f"{ref} · {flatpak_scope_label(scope)}", entry)
+                for (scope, ref), entry in flatpak_catalog(False).items()}
+    return {app_id: (name, (web_app_args("remove", app_id), "startmenu.source_web_apps"))
+            for app_id, name in web_app_entries().items()}
+
+
+def removal_rows(action):
+    """The rows of a removal list in the package window; None if it cannot be read."""
+    if action not in PACKAGE_ACTIONS:
+        return [{"ref": ref, "name": label} for ref, (label, _) in removable_entries(action).items()]
+    context = package_context(False)
+    if not context or (action == "remove-aur" and context[0] != PACMAN):
+        return None
+    names = (foreign_package_names() if action == "remove-aur" else
+             package_names(context, False, user_only=action == "remove-user-packages", report_omitted=False))
+    return [{"ref": name, "name": name} for name in sorted(names, key=lambda name: (name.casefold(), name))]
+
+
+def execute_selected_removal(action, value):
+    """Remove what was picked in the package window."""
+    if action in PACKAGE_ACTIONS:
+        targets = value.split()
+        if not 0 < len(targets) <= 100 or not all(PACKAGE_NAME.fullmatch(name) for name in targets):
+            return 2
+        return execute_packages(action, targets)
+    selected = removable_entries(action).get(value)
+    if selected is None:
+        print(t("startmenu.no_results"))
+        return 1
+    label, (args, source) = selected
+
+    def recheck():
+        return args if removable_entries(action).get(value) == selected else None
+
+    return confirm_command(args, f"{t(ACTIONS[action])} — {label}", source, recheck)
+
+
 def install_web_app(action, name, url, *, warning="", chromium_only=False):
     browser_options = {"chromium_only": True} if chromium_only else {}
     if not web_browser(**browser_options):
@@ -2172,12 +2227,14 @@ def execute_catalog(action, app=""):
     if action == "install-web-apps":
         if (result := ensure_component("chromium")) != 0:
             return result
-        name = input(t("startmenu.web_name_prompt") + " ").strip()
-        if not name:
+        # The window sends "address name"; only a terminal asks for them here.
+        url, _, name = app.partition(" ")
+        name = name if app else input(t("startmenu.web_name_prompt") + " ").strip()
+        if not name and not app:
             return None
         if not valid_web_name(name):
             raise CatalogError("startmenu.web_app_name_invalid")
-        url = input(t("startmenu.web_url_prompt") + " ").strip()
+        url = url or input(t("startmenu.web_url_prompt") + " ").strip()
         if not url:
             return None
         return install_web_app(action, name, url)
@@ -2420,7 +2477,7 @@ def install_corsair_hub():
     return 0
 
 
-def execute_game(action):
+def execute_game(action, chosen=""):
     if action == "corsair-hub":
         return install_corsair_hub()
     if action in CLOUD_GAMES:
@@ -2436,14 +2493,19 @@ def execute_game(action):
                 return result
         if not exe_thumbnail.registered() and (result := configure_exe_thumbnail(True)) != 0:
             return result
-        if (result := ensure_component("fzf")) != 0:
+        if not chosen and (result := ensure_component("fzf")) != 0:
             return result
-        value = select_executable()
+        value = chosen or select_executable()
         if not value:
             return None
         path = Path(value).expanduser().resolve(strict=True)
     if action == "steam" and not gaming_catalog(action)[action] and (result := ensure_component("flatpak")) != 0:
         return result
+    # The window shows what Steam asks for before the Yes, and only a configured remote can say.
+    if action == "steam" and task_progress.active() and not flathub_scope():
+        result = execute("add-flathub", "--user")
+        if result != 0:
+            return result
     if action == "proton-ge" and not gaming_catalog(action)[action]:
         scopes = steam_scopes()
         if not scopes or scopes == ("--system",):
@@ -2716,12 +2778,42 @@ def removal_preview(commands):
             options = [option for option in command[:verb] if option not in {"-y", "--assumeyes"}]
             output = probe(*options, "--color=never", "remove", "--assumeno", *command[verb + 1:],
                            timeout=15, accepted_exit_codes=(0, 1))
-            shown.append(output.partition("\nTransaction Summary:\n")[0].strip())
+            table, summary, _ = output.partition("\nTransaction Summary:\n")
+            if not summary or not table.strip():
+                raise RemovalPreviewError
+            shown.append(table.strip())
         elif command[:1] == [PACMAN] and command[1].startswith("-R"):
             targets = command[command.index("--"):]
             output = probe(PACMAN, command[1].replace("n", ""), "--print", "--print-format", "%n", *targets,
                            timeout=15)
+            if not output.strip():
+                raise ArchRemovalPreviewError
             shown.append(output.strip())
+    return "\n".join(shown)
+
+
+def flatpak_permissions(commands):
+    """What each Flatpak about to be installed may reach, as Flathub declares it. Unreadable: no install."""
+    shown = []
+    for args in commands:
+        if args[:2] != [FLATPAK, "install"]:
+            continue
+        ref = STEAM if "--from" in args else args[-1]
+        if ref == GAMING_FLATPAKS["proton-ge"]:  # An add-on: it runs inside the sandbox of Steam.
+            continue
+        scope = flathub_scope()
+        metadata = probe(FLATPAK, "remote-info", scope, "--show-metadata", "--", "flathub", ref,
+                         timeout=30) if scope else ""
+        if not metadata.strip():
+            raise CatalogError("startmenu.flatpak_permissions_failed")
+        permissions, wanted = [], False
+        for line in metadata.splitlines():
+            if line.startswith("["):
+                wanted = line.strip() in {"[Context]", "[Session Bus Policy]", "[System Bus Policy]"}
+            if wanted and line.strip():
+                permissions.append(line)
+        shown.append(t("startmenu.flatpak_permissions", name=ref))
+        shown.extend(permissions or [t("startmenu.flatpak_no_permissions")])
     return "\n".join(shown)
 
 
@@ -2733,7 +2825,16 @@ def confirm_commands(commands, label, source, recheck, *, warning="", warning_ar
     host = "".join(char for char in socket.gethostname() if char.isprintable())
     window = task_progress.active() is not None
     runnable = [window_command(args) for args in commands]
-    preview = removal_preview(commands) if window else ""
+    try:
+        # The window answers the manager's own question: without the preview there is no removal.
+        preview = removal_preview(commands) if window else ""
+        permissions = flatpak_permissions(commands) if window else ""
+    except RemovalPreviewError as error:
+        say(error.message)
+        return 1
+    except CatalogError as error:
+        say(str(error))
+        return 1
     with task_progress.copied_output() as shown:
         print(t("startmenu.terminal_action", action=label))
         print(t("startmenu.terminal_source", host=host, source=t(source, **(source_args or {}))))
@@ -2745,6 +2846,8 @@ def confirm_commands(commands, label, source, recheck, *, warning="", warning_ar
             print(t(warning, **(warning_args or {})))
         if preview:
             print(preview)
+        if permissions:
+            print(permissions)
     try:
         # One question in the window: the warning is already part of it.
         if extra_confirm and not window and not confirm("startmenu.proton_confirm"):
@@ -2765,6 +2868,9 @@ def confirm_commands(commands, label, source, recheck, *, warning="", warning_ar
                 result = subprocess.run(command, check=False)  # noqa: S603 - allowlisted commands and validated arguments
             if result.returncode:
                 return result.returncode
+    except RemovalPreviewError as error:
+        say(error.message)
+        return 1
     except (EOFError, KeyboardInterrupt):
         print(t("startmenu.maintenance_interrupted"))
         return 1
@@ -3381,6 +3487,12 @@ def execute(action, value):
                 return execute_packages("install-packages", targets)
             if action == "task-manager":
                 return execute_task_manager(value)
+            if value and action in REMOVAL_LISTS:
+                return execute_selected_removal(action, value)
+            if value and action == "install-web-apps":
+                return execute_catalog(action, value)
+            if value and action == "run-exe":
+                return execute_game(action, value) if os.path.isabs(value) else 2
             if value and (action not in {"install-messaging", "remove-messaging"}
                           or value not in {name.lower() for name, _ in MESSAGING}):
                 return 2
@@ -3410,8 +3522,8 @@ def execute(action, value):
             print(t("startmenu.maintenance_interrupted"))
         except (OSError, subprocess.SubprocessError):
             print(t("startmenu.maintenance_exec_failed"))
-        except ArchRemovalPreviewError:
-            print(t("startmenu.arch_removal_preview_failed"))
+        except RemovalPreviewError as error:
+            say(error.message)
         except CatalogError as error:
             print(t(str(error)))
         except (RuntimeError, ValueError):
@@ -3503,6 +3615,15 @@ def dispatch(arguments):
         names = sorted(package_names(context, True), key=lambda name: (name.casefold(), name))
         print(json.dumps([{"ref": name, "name": name} for name in names]))
         return 0
+    if len(arguments) == 2 and arguments[0] == "removable" and arguments[1] in REMOVAL_LISTS:
+        try:
+            rows = removal_rows(arguments[1])
+        except CatalogError:
+            return 1
+        if rows is None:
+            return 1
+        print(json.dumps(rows))
+        return 0
     if arguments[:1] == ["web-app"]:
         return web_app_mutation(arguments[1:])
     if len(arguments) == 4 and arguments[0] in {"run", "run-floating"} and arguments[2] in ACTIONS:
@@ -3545,7 +3666,8 @@ def dispatch(arguments):
                     result = execute(action, value)
                 elif action in {"install-mise", "update-mise", *FLOATING_GAMES,
                                 *FLOATING_TOOLS, *EXE_HANDLER_ACTIONS}:
-                    if value or not floating():
+                    # Only run-exe takes a value: the file picked in the package window.
+                    if (value and action != "run-exe") or not floating():
                         return 2
                     if action == "update-mise":
                         result = execute_tools_update()

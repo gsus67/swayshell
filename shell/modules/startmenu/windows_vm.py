@@ -32,7 +32,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell import task_progress
 from swayshell.config import atomic_json, configured_language, xdg_dir
-from swayshell.i18n import confirm, discard_typed_input, t, using_language, window_prompt
+from swayshell.i18n import (
+    confirm,
+    discard_typed_input,
+    t,
+    using_language,
+    window_prompt,
+)
 
 PODMAN = "/usr/bin/podman"
 INSTALL_ACTION = "windows-vm"

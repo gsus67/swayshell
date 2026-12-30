@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Quickshell
 import qs.ui
@@ -26,6 +27,12 @@ FloatingWindow {
     readonly property bool heroic: catalog === "heroic"
     readonly property bool localsend: catalog === "localsend"
     readonly property bool flatpak: singleApp || catalog === "flatpak-apps"
+    readonly property bool removal: catalog.startsWith("remove-")
+    readonly property bool webForm: catalog === "install-web-apps"
+    readonly property bool exePicker: catalog === "run-exe"
+    readonly property bool singleChoice: flatpak || ["remove-flatpak", "remove-web-apps"].includes(catalog)
+    readonly property string catalogGlyph: flatpak || catalog === "remove-flatpak" ? "flatpak"
+        : catalog === "remove-web-apps" ? "web" : "package"
     readonly property bool needsFlathub: flatpak && !maintenance.data.flathub
     readonly property bool loading: maintenance.loading || (reader.running && readerCatalog === catalog && visible)
     readonly property var filtered: {
@@ -34,26 +41,39 @@ FloatingWindow {
             || entry.ref.toLowerCase().includes(query) || entry.summary?.toLowerCase().includes(query)) : entries;
     }
 
-    title: I18n.t(flatpak ? "startmenu.flatpak" : "startmenu.packages")
+    title: I18n.t(removal ? "startmenu.remove" : webForm ? "startmenu.web_apps"
+        : exePicker ? "startmenu.game_run_exe" : flatpak ? "startmenu.flatpak" : "startmenu.packages")
     visible: false
     implicitWidth: Math.min(screen?.width * 0.85 || 640, Theme.menuWidth * 1.6)
     implicitHeight: Math.min(screen?.height * 0.8 || 480, Theme.menuRowHeight * 14)
     color: Theme.panelBackground
 
     function openCatalog(flatpak: bool, target: var, capabilities: var, featured = false): void {
-        visible = false;
-        screen = target;
         const appKey = featured === true ? "heroic"
             : typeof featured === "string" && Object.prototype.hasOwnProperty.call(singleFlatpakApps, featured)
                 ? featured : "";
-        catalog = appKey || (flatpak ? "flatpak-apps" : "native-packages");
+        openList(appKey || (flatpak ? "flatpak-apps" : "native-packages"), target, capabilities);
+    }
+
+    // What to uninstall: a removal list of maintenance.py, picked here.
+    function openRemoval(action: string, target: var, capabilities: var): void {
+        openList(action, target, capabilities);
+    }
+
+    function openList(name: string, target: var, capabilities: var): void {
+        visible = false;
+        screen = target;
+        catalog = name;
         maintenance.loading = false;
         maintenance.data = capabilities;
         search.clear();
+        address.clear();
         selectedRefs = [];
         reload();
         visible = true;
         search.forceActiveFocus();
+        if (exePicker)
+            executableDialog.open();
     }
 
     // Detiene la lectura propia y la da por obsoleta: ya no cuenta como carga.
@@ -86,15 +106,15 @@ FloatingWindow {
                             webIcon: maintenance.data.web_icons?.[catalog]}];
                 selectedRefs = [app.id];
             }
-        } else if (!reader.running && !needsFlathub) {
+        } else if (!reader.running && !needsFlathub && !webForm && !exePicker) {
             readerCatalog = catalog;
-            reader.arguments = [catalog];
+            reader.arguments = removal ? ["removable", catalog] : [catalog];
             reader.running = true;
         }
     }
 
     function toggle(ref: string): void {
-        if (flatpak)
+        if (singleChoice)
             selectedRefs = [ref];
         else if (selectedRefs.includes(ref))
             selectedRefs = selectedRefs.filter(item => item !== ref);
@@ -103,7 +123,16 @@ FloatingWindow {
     }
 
     function install(): void {
-        if (needsFlathub)
+        if (exePicker) {
+            executableDialog.open();
+        } else if (webForm) {
+            // The address goes first: it has no spaces and the name may have them.
+            if (address.text.trim() && search.text.trim())
+                maintenance.run(catalog, address.text.trim() + " " + search.text.trim());
+        } else if (removal) {
+            if (selectedRefs.length)
+                maintenance.run(catalog, selectedRefs.join(" "));
+        } else if (needsFlathub)
             maintenance.run("add-flathub", "");
         else if (singleApp && selectedRefs.length)
             maintenance.run(catalog, "");
@@ -117,6 +146,24 @@ FloatingWindow {
         onLoadingChanged: if (!loading && window.visible) window.reload()
         onLaunchFinished: (success, files) => {
             if (!success) window.message = "startmenu.terminal_failed";
+        }
+    }
+
+    FileDialog {
+        id: executableDialog
+        fileMode: FileDialog.OpenFile
+        nameFilters: [".exe .msi (*.exe *.msi *.EXE *.MSI)"]
+        onAccepted: {
+            let path = "";
+            try {
+                const url = String(selectedFile);
+                if (url.startsWith("file:///"))
+                    path = decodeURIComponent(url.slice("file://".length));
+            } catch (error) {
+                // A path with invalid URL encoding cannot be used as a local file.
+            }
+            if (path)
+                maintenance.run("run-exe", path);
         }
     }
 
@@ -164,7 +211,8 @@ FloatingWindow {
             TextField {
                 id: search
                 Layout.fillWidth: true
-                placeholderText: I18n.t("startmenu.search")
+                visible: !window.exePicker
+                placeholderText: I18n.t(window.webForm ? "startmenu.web_name_field" : "startmenu.search")
                 color: Theme.text
                 placeholderTextColor: Theme.muted
                 font.family: Theme.fontFamily
@@ -184,11 +232,34 @@ FloatingWindow {
                 }
             }
 
+            Item {
+                Layout.fillWidth: true
+                visible: window.exePicker
+            }
+
             IconButton {
                 label: "×"
                 description: I18n.t("common.close_window")
                 onClicked: window.visible = false
             }
+        }
+
+        TextField {
+            id: address
+            Layout.fillWidth: true
+            visible: window.webForm
+            placeholderText: I18n.t("startmenu.web_url_field")
+            color: Theme.text
+            placeholderTextColor: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            background: Rectangle {
+                color: Theme.surfaceGlass
+                radius: Theme.controlRadius
+                border.color: Theme.accent
+                border.width: Theme.borderWidth
+            }
+            onAccepted: window.install()
         }
 
         ListView {
@@ -210,7 +281,7 @@ FloatingWindow {
                 id: row
                 required property int index
                 required property var modelData
-                readonly property string appId: (window.flatpak && !window.singleApp
+                readonly property string appId: (window.catalogGlyph === "flatpak" && !window.singleApp
                     ? modelData.ref.split("/")[1] : modelData.ref) ?? ""
                 readonly property var webIcon: WebIcon.select(modelData.webIcon)
                 width: list.width
@@ -219,7 +290,7 @@ FloatingWindow {
                 label: Theme.plainText(modelData.name, 80)
                 contextLabel: Theme.plainText(modelData.summary ?? "", 140)
                 detail: window.selectedRefs.includes(modelData.ref) ? "✓" : ""
-                icon: Icons.glyph(window.flatpak ? "flatpak" : "package")
+                icon: Icons.glyph(window.catalogGlyph)
                 iconSource: applications.item?.appIcon([appId + ".desktop"],
                     [appId, modelData.icon || webIcon?.source || ""], "") ?? ""
                 iconTone: String(iconSource) === webIcon?.source ? webIcon.tone : ""
@@ -236,7 +307,8 @@ FloatingWindow {
         Text {
             Layout.fillWidth: true
             text: I18n.t(window.message || (window.loading ? "startmenu.loading" : window.needsFlathub
-                ? "startmenu.flathub_missing" : !window.filtered.length ? "startmenu.no_results" : ""))
+                ? "startmenu.flathub_missing" : !window.filtered.length && !window.webForm && !window.exePicker
+                    ? "startmenu.no_results" : ""))
             textFormat: Text.PlainText
             color: window.message ? Theme.warning : Theme.muted
             font.family: Theme.fontFamily
@@ -279,9 +351,11 @@ FloatingWindow {
                 onClicked: maintenance.refresh()
             }
             IconButton {
-                label: I18n.t(window.needsFlathub ? "startmenu.add_flathub" : "startmenu.install")
+                label: I18n.t(window.removal ? "startmenu.remove" : window.exePicker ? "startmenu.choose_file"
+                    : window.needsFlathub ? "startmenu.add_flathub" : "startmenu.install")
                 enabled: !window.loading && !maintenance.launching && !!maintenance.data.foot
-                    && (window.needsFlathub || window.selectedRefs.length > 0)
+                    && (window.exePicker || window.needsFlathub || window.selectedRefs.length > 0
+                        || window.webForm && search.text.trim() !== "" && address.text.trim() !== "")
                 onClicked: window.install()
             }
         }

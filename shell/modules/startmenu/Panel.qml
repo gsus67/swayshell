@@ -901,6 +901,18 @@ FocusScope {
             [officialIcon], "Choose what to remove", icon), {removalAction: action})] : []);
     }
 
+    // What has to be picked from a list is picked in the package window, not in a terminal.
+    function runRemoval(action: string): void {
+        const packages = services?.packages;
+        if (packages && ["remove-user-packages", "remove-all-packages", "remove-aur",
+                "remove-flatpak", "remove-web-apps"].includes(action)) {
+            packages.openRemoval(action, screen, maintenanceData);
+            close();
+        } else {
+            maintenance.run(action, "");
+        }
+    }
+
     function removeModule(id: string): void {
         if (removalRunner.running)
             return;
@@ -1754,7 +1766,7 @@ FocusScope {
             else if (level === "remove-gaming")
                 maintenance.run("remove-game", entry.id);
             else
-                maintenance.run(entry.removalAction ?? entry.id, "");
+                runRemoval(entry.removalAction ?? entry.id);
         } else if (entry.id === "module-manager") {
             const manager = services?.moduleManager;
             if (manager) {
@@ -1769,6 +1781,10 @@ FocusScope {
                 controller.openOn(screen);
                 close();
             }
+        } else if ((entry.id === "install-web-apps" || entry.id === "run-exe") && services?.packages) {
+            // The name, the address or the file is given in the package window, not in a terminal.
+            services.packages.openList(entry.id, screen, maintenanceData);
+            close();
         } else if (entry.id === "install-flatpak" || entry.id === "install-packages"
                 || ["heroic", "localsend", "bitwarden", "rustdesk"].includes(entry.id)) {
             const catalog = services?.packages;

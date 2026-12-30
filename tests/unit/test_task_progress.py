@@ -449,6 +449,140 @@ class EngineTest(unittest.TestCase):
             del os.environ[task_progress.TASK_ENV]
             self.assertEqual(maintenance.window_command(args), args)
 
+    def test_flatpak_permissions_are_listed_and_without_them_nothing_is_installed(self):
+        import maintenance
+
+        install = [maintenance.FLATPAK, "install", "--user", "--", "flathub", "org.example.App"]
+        metadata = "[Application]\nname=org.example.App\n\n[Context]\nshared=network;\nfilesystems=home;\n"
+        with patch.object(maintenance, "flathub_scope", return_value="--user"), \
+                patch.object(maintenance, "probe", return_value=metadata):
+            shown = maintenance.flatpak_permissions([install])
+        self.assertIn("org.example.App", shown)
+        self.assertIn("filesystems=home;", shown)
+        self.assertNotIn("name=org.example.App", shown)
+
+        with patch.object(maintenance, "flathub_scope", return_value="--user"), \
+                patch.object(maintenance, "probe", return_value=""), \
+                self.assertRaises(maintenance.CatalogError):
+            maintenance.flatpak_permissions([install])
+
+    def test_a_removal_picked_in_the_window_needs_no_terminal(self):
+        import maintenance
+
+        for action in maintenance.REMOVAL_LISTS:
+            with self.subTest(action=action):
+                self.assertIn(action, maintenance.WINDOW_ACTIONS)
+                self.assertFalse(maintenance.needs_terminal(action, "picked"))
+                self.assertTrue(maintenance.needs_terminal(action, ""))
+
+        with patch.object(maintenance, "web_app_entries", return_value={"app-id": "Example"}), \
+                patch.object(maintenance, "confirm_command", return_value=0) as confirm:
+            self.assertEqual(maintenance.removal_rows("remove-web-apps"), [{"ref": "app-id", "name": "Example"}])
+            self.assertEqual(maintenance.execute("remove-web-apps", "app-id"), 0)
+            self.assertEqual(maintenance.execute("remove-web-apps", "not-installed"), 1)
+        confirm.assert_called_once()
+        self.assertEqual(maintenance.execute("remove-user-packages", "bad;name"), 2)
+
+    def test_a_web_app_and_a_program_given_in_the_window_need_no_terminal(self):
+        import maintenance
+
+        for action in ("install-web-apps", "run-exe"):
+            with self.subTest(action=action):
+                self.assertIn(action, maintenance.WINDOW_ACTIONS)
+                self.assertFalse(maintenance.needs_terminal(action, "given"))
+                self.assertTrue(maintenance.needs_terminal(action, ""))
+
+        with patch.object(maintenance, "ensure_component", return_value=0), \
+                patch.object(maintenance, "install_web_app", return_value=0) as create, \
+                patch("builtins.input") as asked:
+            self.assertEqual(maintenance.execute("install-web-apps", "https://example.org/ My app"), 0)
+        create.assert_called_once_with("install-web-apps", "My app", "https://example.org/")
+        asked.assert_not_called()
+        self.assertEqual(maintenance.execute("run-exe", "relative.exe"), 2)
+
+        with patch.object(maintenance.task_progress, "active", return_value="/state"), \
+                patch.object(maintenance, "execute", return_value=0) as run:
+            maintenance.main(["run", "en", "run-exe", "/home/u/app.exe"])
+        run.assert_called_once_with("run-exe", "/home/u/app.exe")
+
+        with tempfile.NamedTemporaryFile(suffix=".exe") as program, \
+                patch.object(maintenance, "ensure_component", return_value=0), \
+                patch.object(maintenance.exe_thumbnail, "registered", return_value=True), \
+                patch.object(maintenance, "gaming_catalog",
+                             return_value={"run-exe": (["/usr/bin/python3"], "startmenu.source_umu")}), \
+                patch.object(maintenance, "select_executable") as picker, \
+                patch.object(maintenance, "confirm_command", return_value=0) as opened:
+            chosen = str(Path(program.name).resolve())
+            self.assertEqual(maintenance.execute("run-exe", chosen), 0)
+        picker.assert_not_called()
+        self.assertEqual(opened.call_args.args[0], ["/usr/bin/python3", chosen])
+
+    def test_removal_preview_lists_what_each_package_removal_takes(self):
+        import maintenance
+
+        table = "Package\nRemoving:\n foo x86_64\n\nTransaction Summary:\n Removing: 1 package\n"
+        dnf = [maintenance.SUDO, "--", maintenance.DNF5, "remove", "--", "foo"]
+        pacman = [maintenance.SUDO, "--", maintenance.PACMAN, "-Rns", "--", "foo"]
+        calls = []
+
+        def probe(*args, **_options):
+            calls.append(args)
+            return table if args[0] == maintenance.DNF5 else "foo\nbar\n"
+
+        with patch.object(maintenance, "probe", probe):
+            self.assertEqual(maintenance.removal_preview([dnf, pacman]), "Package\nRemoving:\n foo x86_64\nfoo\nbar")
+            self.assertEqual(maintenance.removal_preview([["flatpak", "uninstall"]]), "")
+        self.assertEqual(calls, [
+            (maintenance.DNF5, "--color=never", "remove", "--assumeno", "--", "foo"),
+            (maintenance.PACMAN, "-Rs", "--print", "--print-format", "%n", "--", "foo"),
+        ])
+
+    def test_a_removal_with_an_empty_or_failed_preview_never_runs(self):
+        import maintenance
+
+        for manager, operation, message in (
+                (maintenance.DNF5, "remove", "startmenu.removal_preview_failed"),
+                (maintenance.PACMAN, "-Rns", "startmenu.arch_removal_preview_failed")):
+            args = [maintenance.SUDO, "--", manager, operation, "--", "foo"]
+            for failure in (subprocess.TimeoutExpired(manager, 15), subprocess.CompletedProcess([], 0, ""),
+                            subprocess.CompletedProcess([], 2, "error")):
+                # One result only: the preview. A second call would be the removal itself.
+                with self.subTest(manager=manager, failure=failure), \
+                        patch("subprocess.run", side_effect=[failure]) as run, \
+                        patch.object(task_progress, "ask", side_effect=AssertionError("asked")), \
+                        patch("sys.stdout", io.StringIO()) as out:
+                    self.assertEqual(maintenance.confirm_commands(
+                        [args], "Packages", "startmenu.source_installed", lambda args=args: [args]), 1)
+                    run.assert_called_once()
+                    self.assertIn(t(message), out.getvalue())
+
+    def test_a_preview_that_fails_after_the_yes_stops_the_removal(self):
+        import maintenance
+
+        args = [maintenance.SUDO, "--", maintenance.DNF5, "remove", "--", "foo"]
+        table = "Removing:\n foo\n\nTransaction Summary:\n"
+        with patch.object(maintenance, "probe", side_effect=[table, ""]), \
+                patch.object(task_progress, "ask", return_value=True), \
+                patch("subprocess.run", side_effect=AssertionError("removed")), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(maintenance.confirm_commands(
+                [args], "Packages", "startmenu.source_installed", lambda: [args]), 1)
+        self.assertIn(t("startmenu.removal_preview_failed"), out.getvalue())
+
+    def test_only_the_yes_button_deletes_the_vm_disk_in_the_window(self):
+        import windows_vm
+
+        for answer in (True, False, None):
+            def ask(*_args, answer=answer):
+                task_progress.update(self.directory, declined=answer is False)
+                return answer
+
+            with self.subTest(answer=answer), patch.object(task_progress, "ask", ask), \
+                    patch("builtins.input", side_effect=AssertionError("no terminal")):
+                self.assertIs(windows_vm._delete_data_accepted(), answer is True)
+                # Keeping the disk is not a cancellation: the removal goes on.
+                self.assertFalse(task_progress.read(self.directory)["declined"])
+
     def test_cleanup_shows_what_it_will_delete_before_asking(self):
         import cleanup
 
