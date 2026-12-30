@@ -17,7 +17,9 @@ PlainToolTip {
         : entry?.window ? [entry.window] : []).slice(0, 5)
     readonly property int thumbnailWidth: windows.length === 1 ? 200 : windows.length === 2 ? 158 : 104
     readonly property int columns: Math.min(windows.length, 3)
-    minimumTextWidth: columns ? columns * thumbnailWidth + (columns - 1) * 4 : 0
+    // The thumbnails can need more room than the text.
+    contentWidth: Math.max(columns ? columns * thumbnailWidth + (columns - 1) * 4 : 0,
+                           Math.min(naturalTextWidth, maximumTextWidth))
     onPointedChanged: if (pointed && typeof taskbar?.refreshTree === "function") taskbar.refreshTree()
     // The pointer is over the icon.
     property bool pointed: false

@@ -230,9 +230,10 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True})
 
     def test_thumbnails_never_reach_the_disk(self):
-        for name in ("WindowThumbnail.qml", "TaskToolTip.qml"):
+        for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
+                     "core/OutputCapture.qml"):
             with self.subTest(name=name):
-                source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
+                source = (ROOT / "shell" / name).read_text(encoding="utf-8")
                 for forbidden in ("grabToImage", "saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
                     self.assertNotIn(forbidden, source)
 
