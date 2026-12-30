@@ -96,13 +96,15 @@ bin/swayshellctl module remove taskbar
   `module update` vuelve a usar la misma subcarpeta.
 - `module install --sha256 HASH` aborta, antes de publicar, si el contenido
   preparado no coincide con el SHA-256 revisado; `module trust <id> --sha256 HASH`
-  aborta igual si el contenido cambió, pero nunca autoriza sin terminal: el ID se
-  teclea siempre en una terminal interactiva. `module install --no-overwrite` se
-  niega a reemplazar un módulo ya instalado. Es lo que usa la ventana gráfica
-  («Instalar módulos y controladores» en el menú de inicio): instala sin autorizar
-  y, para autorizar, abre una terminal con `module trust`. No usa `pkexec` ni
-  `sudo`: si un módulo necesita un paso de sistema, solo avisa de consultar su
-  README.
+  aborta igual si el contenido cambió, pero nunca sustituye la respuesta de la
+  persona. `module install --no-overwrite` se niega a reemplazar un módulo ya
+  instalado. La ventana gráfica («Instalar módulos y controladores» en el menú de
+  inicio) usa ambas opciones: «Instalar» instala, autoriza y activa. Si el origen
+  no es el repositorio oficial, antes sale una ventana de Sí o No y sin «Sí» no
+  se instala nada; no hace falta terminal ni teclear el ID. «Autorizar», para un
+  módulo ya instalado, abre la misma ventana. Para instalar y autorizar no usa
+  `pkexec` ni `sudo`; el paso aparte «Permisos del dispositivo» de un controlador
+  sí usa `pkexec`.
 - `module update [id] [--yes]` consulta el repositorio de cada módulo
   instalado desde Git, o solo el del ID indicado. Muestra el commit anterior
   y el nuevo antes de reemplazar el módulo de forma atómica. Conserva su
@@ -110,10 +112,14 @@ bin/swayshellctl module remove taskbar
   reiniciar la barra. Si cambia el contenido, se revoca la confianza y queda
   desactivado hasta repetir `module trust <id>` y activarlo.
 - La instalación y la actualización piden confirmación `[S/n]`. Intro
-  acepta. Sin terminal, usa `--yes` para aceptar de forma explícita.
-- `module trust <id>` muestra las declaraciones y el SHA-256, advierte del riesgo
-  real y exige escribir el ID. Intro, `--yes` o una entrada sin terminal no
-  autorizan la ejecución. Lee la [política completa](MODULOS-EXTERNOS.md).
+  acepta. Sin terminal, usa `--yes` para aceptar de forma explícita. Al instalar
+  con `--enable --window` desde un origen no oficial, la ventana de Sí o No es la
+  única pregunta, salvo que se reemplace un módulo.
+- `module trust <id> [--window]` muestra las declaraciones y el SHA-256, advierte
+  del riesgo real y exige escribir el ID en una terminal; Intro o una entrada sin
+  terminal no autorizan. Con `--window` pregunta Sí o No en una ventana, sin
+  terminal ni teclear el ID, y solo «Sí» autoriza. No activa el módulo. Lee la
+  [política completa](MODULOS-EXTERNOS.md).
 - `module remove <id>` solo elimina módulos locales instalados por el usuario
   (rechaza módulos incluidos en `shell/modules/`), pide confirmación `[S/n]`,
   lo desactiva y limpia sus referencias en la configuración si estaba activo, y
@@ -1519,9 +1525,10 @@ Los controles aparecen según las herramientas y el hardware disponibles. El
 icono se oculta si faltan todos los controles. La luz nocturna requiere una
 salida con control gamma Wayland. El panel funciona aunque los módulos
 individuales estén desactivados. Debajo de los interruptores lista las redes Wi-Fi
-y los dispositivos Bluetooth emparejados (tres filas con desplazamiento; Intro o un
-clic conecta un perfil guardado, abre el formulario de una red nueva compatible o
-(des)conecta el dispositivo, y la fila enfocada se resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
+(hasta ocho) y los dispositivos Bluetooth emparejados (cada lista se ve entera y
+solo se desplaza el panel; Intro o un clic conecta un perfil guardado, abre el
+formulario de una red nueva compatible o (des)conecta el dispositivo, y la fila
+enfocada se resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
 está apagado, con cualquier tema incluido el clásico, y no se muestra con ese
 módulo visible en la barra para no duplicarlo. Con Eleven y CrystalShell, la barra
 oculta los botones sueltos de red, Bluetooth, audio y batería que este ya muestra. Con

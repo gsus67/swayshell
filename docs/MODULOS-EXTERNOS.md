@@ -22,9 +22,27 @@ swayshellctl enable mi-modulo
 
 `module trust` muestra ID, origen, paquetes, red, otras capacidades declaradas,
 el SHA-256 y el aviso de riesgo. Hay que escribir exactamente el ID para aceptar;
-Intro cancela. No acepta entrada sin terminal. `install --enable` solicita esta
-misma autorización después de copiar. `--yes` acepta instalar o actualizar,
-pero nunca autoriza ejecutar QML. La activación desde CLI o ajustes se rechaza
+Intro cancela. Así no acepta entrada sin terminal. `install --enable` solicita
+esta misma autorización después de copiar.
+
+Con `--window` (`module trust ID --window` o
+`module install ORIGEN --enable --window`) la pregunta sale en una ventana de Sí
+o No, sin terminal ni teclear el ID. En la instalación sale antes de copiar: con
+«Sí» el módulo se instala, se autoriza y se activa; con «No» no se instala nada.
+Reemplazar un módulo ya instalado pide además su confirmación `[S/n]`, salvo con
+`--yes`. `module trust` solo autoriza, no activa. La ventana empieza con el foco
+en «No», «Sí» se activa al cabo de un segundo y Esc responde «No». Si no hay
+sesión Wayland, la ventana no se puede abrir o pasan 120 segundos sin respuesta,
+cuenta como «No». `install --window` exige `--enable`; sin él es un error de uso.
+La ventana muestra el nombre del módulo y el aviso de riesgo; el ID, el origen, el
+commit, el SHA-256, la red, las capacidades y los paquetes están tras el botón
+«Detalles». Lo que ahí no cabe se ve con la barra de desplazamiento o con Re Pág y
+Av Pág; un origen de más de 1024 caracteres sale cortado y dice antes cuántos faltan.
+
+`--yes` acepta instalar o actualizar, pero no autoriza ejecutar QML. La excepción
+son los módulos clonados exactamente del repositorio oficial
+(`https://github.com/gsus67/swayshell-modulos`): `install --enable` los autoriza y
+activa sin pregunta de autorización. La activación desde CLI o ajustes se rechaza
 si falta la autorización. No se ejecuta QML al validar, instalar ni autorizar.
 
 El esquema 1 rechaza claves y tipos desconocidos. Además de `network` y
@@ -55,14 +73,16 @@ publicar. Para listar, `module scan` copia cada candidato una sola vez a una
 carpeta privada (modo 0700) y toma de esa copia los datos mostrados y el SHA-256,
 de modo que no pueden diferir; una ruta que no se puede mostrar tal cual (demasiado
 larga o con caracteres de control) se rechaza con un error en vez de recortarla.
-Instalar **nunca autoriza** el código. Para autorizarlo la ventana abre una
-terminal (el mismo `foot` temático y `systemd-run --user` que usan otras páginas,
-con los argumentos en lista y sin shell) que ejecuta
-`swayshellctl module trust ID --sha256=HASH`: ahí hay que teclear el ID, como
-siempre. `--sha256` solo sirve para abortar si el contenido cambió desde la
-revisión; nunca sustituye esa confirmación en terminal. Si se marcó «Activar
-tras autorizar», la ventana activa el módulo solo cuando la terminal termina
-con éxito.
+«Instalar» instala, autoriza y activa. Si el origen no es el repositorio oficial,
+antes sale la ventana de Sí o No (`--enable --window`): sin «Sí» no se instala
+nada, y no hace falta terminal ni teclear el ID. Los módulos del repositorio
+oficial se autorizan y activan al pulsar «Instalar», sin esa ventana.
+
+Un módulo ya instalado se autoriza revisándolo y pulsando «Autorizar», que
+ejecuta `swayshellctl module trust --window --sha256=HASH -- ID` y abre la misma
+ventana de Sí o No. Solo se activa después si se marcó «Activar tras autorizar».
+`--sha256` solo sirve para abortar si el contenido cambió desde la revisión;
+nunca sustituye la respuesta de la persona.
 Todo texto de un tercero (nombres, rutas, errores) se muestra como texto plano.
 La ventana nunca ejecuta un script de sistema de un módulo ni eleva privilegios por su
 cuenta. No se consulta nada al arrancar.
@@ -267,8 +287,9 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
 
 El ayudante no viene instalado: se instala con `scripts/install.sh --driver-permissions`
 (`scripts/udev_helper_setup.py`, que pide `sudo` y envía a root los bytes ya leídos y
-comprobados por SHA-256) o, si falta o está desactualizado, al pulsar «Continuar» o con
-`swayshellctl module setup ID` (ver abajo; en ese caso con `pkexec`). Queda instalado de forma
+comprobados por SHA-256) o, si falta o está desactualizado, al instalar o activar desde el gestor
+un módulo con receta, con el botón «Configurar» o con
+`swayshellctl module setup ID` (ver abajo; en esos casos con `pkexec`). Queda instalado de forma
 permanente y la desinstalación lo quita junto con las reglas que generó.
 Un proceso que ya se ejecute como el mismo usuario podría invocar `pkexec` con el ayudante,
 pero Polkit sigue pidiendo la contraseña y el ayudante solo hace lo que lleva fijado: escribir o
@@ -278,8 +299,11 @@ receta. SELinux, firewalld y Polkit se mantienen activos.
 ### Configuración en un paso (`module setup`)
 
 Algunos módulos tienen una receta incluida en swayshell (por ahora, `thermalright-lcd`): el módulo
-no la declara ni la puede cambiar. Con el módulo autorizado y activado, el gestor muestra lo que
-falta y el botón «Continuar» («Reintentar» si falló). Desde una terminal:
+no la declara ni la puede cambiar. El gestor muestra lo que se instalará antes de instalarlo o
+activarlo (también en la ventana Sí/No) y, al hacerlo, la configuración se completa sola: no hay un
+segundo botón, solo se pide la contraseña si hay que instalar algo. Si no arrancó o no terminó
+(dispositivo sin conectar, contraseña cancelada, activado desde una terminal), quedan el botón
+«Configurar» («Reintentar» si falló). Desde una terminal:
 
 - `swayshellctl module setup ID`: en Fedora, instala los paquetes de Fedora que falten y el permiso
   del dispositivo con una sola contraseña (y el ayudante, si falta o está desactualizado); después
@@ -306,6 +330,14 @@ los hosts QML. Una edición del original no se carga automáticamente como códi
 nuevo. Al resolver la configuración se validan tanto la instalación como la
 copia y la autorización. El arranque no reutiliza el estado sin comprobar los
 externos, aunque se use `apply --if-missing`.
+
+Al instalar o actualizar desde una URL, la dirección, el commit, la subcarpeta si
+la hay y el SHA-256 se anotan, con modo 0600, en `module-origin/<id>.json`, junto
+a `module-trust/` y fuera de la carpeta del módulo. La ventana de autorización
+solo muestra ese origen si el SHA-256 coincide con el contenido que revisas.
+Instalar desde una carpeta local o quitar el módulo borra el registro. Una
+actualización que encuentra el módulo al día lo anota si el contenido instalado es
+idéntico al descargado.
 
 Un cambio de contenido o declaraciones revoca la autorización; restaurar los
 bytes anteriores después de detectar el cambio no restaura la confianza.

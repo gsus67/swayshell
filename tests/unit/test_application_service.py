@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -21,12 +22,16 @@ STUBS = {
               "singleton I18n 1.0 I18n.qml\n"
               "singleton PackagedIcons 1.0 PackagedIcons.qml\n"
               "singleton Probe 1.0 Probe.qml\n"
+              "singleton Theme 1.0 Theme.qml\n"
               "ScriptProcess 1.0 ScriptProcess.qml\n"
               "ApplicationService 1.0 ApplicationService.qml\n",
     "I18n.qml": 'pragma Singleton\nimport QtQuick\nQtObject {\n'
                 '    property string selectedLanguage: "en"\n'
                 '    function t(key) { return key; }\n}\n',
     "PackagedIcons.qml": "pragma Singleton\nimport QtQuick\nQtObject {}\n",
+    "Theme.qml": "pragma Singleton\nimport QtQuick\nQtObject {\n"
+                 "    property bool eleven: false\n"
+                 "    property bool crystal: false\n}\n",
     "Probe.qml": "pragma Singleton\nimport QtQuick\nQtObject {\n"
                  "    property var runner: null\n"
                  "    property var events: []\n}\n",
@@ -97,10 +102,47 @@ ShellRoot {
 }
 """
 
+# What shell.qml does when resolved.json is first read, in its order: the theme, the runtime that loads the
+# task bar, and the revision. SERVICE is the real menuApplications of shell.qml.
+STARTUP_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property string loadedRevision: ""
+    QtObject {
+        id: taskbarLoader
+        property var item: null
+    }
+SERVICE
+    Timer {
+        interval: 20; running: true
+        onTriggered: {
+            BEFORE
+            Theme.eleven = true;
+            SCENARIO
+            root.loadedRevision = "1";
+            report.start();
+        }
+    }
+    // Later: the service takes its setting once the whole apply is over.
+    Timer {
+        id: report
+        interval: 100
+        onTriggered: {
+            console.log("QUEUE " + JSON.stringify({events: Probe.events,
+                pending: menuApplications.preferenceQueue.length}));
+            Qt.quit();
+        }
+    }
+}
+"""
+
 
 @unittest.skipUnless(QS, "quickshell required")
 class PreferenceQueueTests(unittest.TestCase):
-    def probe(self, scenario):
+    def probe(self, scenario, template=PROBE):
         with tempfile.TemporaryDirectory() as directory:
             shell = Path(directory)
             core = shell / "core"
@@ -111,7 +153,7 @@ class PreferenceQueueTests(unittest.TestCase):
             for name, content in STUBS.items():
                 (core / name).write_text(content, encoding="utf-8")
             (startmenu / "apps.py").write_text('print("[]")\n', encoding="utf-8")
-            (shell / "shell.qml").write_text(PROBE.replace("SCENARIO", scenario), encoding="utf-8")
+            (shell / "shell.qml").write_text(template.replace("SCENARIO", scenario), encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
@@ -127,6 +169,27 @@ class PreferenceQueueTests(unittest.TestCase):
         state = json.loads(payload)
         self.assertEqual(state["pending"], 0, state)
         return state
+
+    def startup_template(self):
+        source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        service = re.search(r"(?ms)^    ApplicationService \{\n        id: menuApplications$.*?^    \}$", source)
+        self.assertIsNotNone(service)
+        # The order the probe reproduces.
+        order = [source.index(text) for text in (
+            "Theme.themeName = candidate", "root.runtime = nextLayout;", "root.loadedRevision = candidate")]
+        self.assertEqual(order, sorted(order))
+        return STARTUP_PROBE.replace("SERVICE", service[0])
+
+    def test_startup_lists_preferences_only_without_a_task_bar(self):
+        template = self.startup_template().replace("BEFORE", "")
+        # With a task bar, its own service lists them: the shell's one must not run a second list.
+        self.assertEqual(self.probe("taskbarLoader.item = root;", template)["events"], [])
+        self.assertEqual(self.probe("", template)["events"], ["list"])
+
+    def test_a_hot_change_of_theme_and_task_bar_does_not_list_preferences_twice(self):
+        template = self.startup_template().replace("BEFORE", 'root.loadedRevision = "0";')
+        self.assertEqual(self.probe("taskbarLoader.item = root;", template)["events"], [])
+        self.assertEqual(self.probe("", template)["events"], ["list"])
 
     def test_request_made_before_the_next_one_starts_waits_behind_it(self):
         # The menu is opened and closed again while the first listing is still running.

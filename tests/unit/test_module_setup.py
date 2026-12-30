@@ -685,7 +685,7 @@ class DocumentationTests(unittest.TestCase):
         text = self.read("MODULOS-EXTERNOS.md")
         self.assertIn("El ayudante no viene instalado", text)
         paragraph = text[text.index("El ayudante no viene instalado"):][:600]
-        for way in ("scripts/install.sh --driver-permissions", "«Continuar»", "swayshellctl module setup ID"):
+        for way in ("scripts/install.sh --driver-permissions", "«Configurar»", "swayshellctl module setup ID"):
             self.assertIn(way, paragraph)
 
     def test_the_installation_guide_says_the_helper_also_installs_packages(self):
@@ -696,7 +696,7 @@ class DocumentationTests(unittest.TestCase):
 
     def test_the_documentation_describes_the_module_setup(self):
         text = self.read("MODULOS-EXTERNOS.md")
-        for part in ("swayshellctl module setup ID --check", "swayshellctl module setup ID --remove", "«Continuar»"):
+        for part in ("swayshellctl module setup ID --check", "swayshellctl module setup ID --remove", "«Configurar»"):
             self.assertIn(part, text)
 
 
@@ -779,10 +779,14 @@ class CommandAndTextTests(TemporaryCase):
             self.assertEqual(module_setup.stop(MODULE, self.root, self.root, runner=runner), "")
         self.assertEqual(runner.calls[0][1]["timeout"], module_setup.STOP_TIMEOUT_SECONDS)
 
-    def test_the_window_sets_up_only_from_the_button_and_only_that_call_may_elevate(self):
+    def test_the_window_sets_up_after_the_click_or_from_the_retry_and_only_that_call_may_elevate(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
         code = re.sub(r"(?m)^\s*//[^\n]*", "", window)
+        # The button, and the chain that only installing or enabling arms.
         self.assertEqual(len(re.findall(r"window\.finishSetup\(\)", code)), 1)
+        self.assertEqual(len(re.findall(r"(?m)^ +finishSetup\(\);$", code)), 1)
+        self.assertEqual(re.findall(r'chainId = (?!"")([^;\n]+);', code),
+                         ['operation === "install" ? justInstalled : runner.target'])
         self.assertEqual(len(re.findall(r'run\("setup", ', code)), 1)
         self.assertIn('operation === "setup" ? unitCommand(args, false) : command(args)', code)
         self.assertIn('command(["module", "setup", "--check", "--", entry.id])', code)

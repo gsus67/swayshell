@@ -5,7 +5,6 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.ui
-import "ThemedTerminal.js" as ThemedTerminal
 
 // Install, authorize, enable, disable and remove external modules and drivers.
 //
@@ -15,17 +14,18 @@ import "ThemedTerminal.js" as ThemedTerminal
 // pkexec for a helper that writes a udev uaccess rule generated from a fixed template, after the user has
 // seen that rule, the identity of the connected device (read from sysfs) and its SHA-256 and confirmed (the
 // helper's real limit is its closed list of devices, its fixed template and its strict arguments, not the
-// hash). A module with a setup recipe (lib/swayshell/module_setup.py) also shows what is missing once it is
-// installed or enabled, and `swayshellctl module setup` does it, with one password request, only after the
-// person presses the button. The source is only read (never executed) until the user confirms the SHA-256 shown: the confirmation
+// hash). A module with a setup recipe (lib/swayshell/module_setup.py) shows what will be installed before the
+// person installs or enables it, and then `swayshellctl module setup` does it by itself, with one password
+// request; a button remains only to run it after a failure or an interruption. The source is only read (never
+// executed) until the user confirms the SHA-256 shown: the confirmation
 // is passed back to swayshellctl, which aborts if the content is no longer exactly that one. Nothing is read
 // when the shell starts; the window looks at the installed modules only when it is opened, and at a source
 // only when the user asks.
 //
 // The modules of the official repository (exactly officialSource) are installed, authorized and enabled by
-// the Install button. For any other source installing never authorizes the code to run: authorizing needs a
-// person, the window opens a terminal that runs `swayshellctl module trust ID --sha256=HASH`, where the ID
-// has to be typed (the hash only makes it abort if the content changed since the review).
+// the Install button. For any other source swayshellctl (`--window`) first opens a Yes/No window: only Yes
+// installs, authorizes and enables (`module trust --window` asks the same for an installed module), and the
+// hash makes it abort if the content changed since the review.
 FloatingWindow {
     id: window
 
@@ -41,8 +41,6 @@ FloatingWindow {
     property string foundSource: ""
     // The review is of a module that comes from exactly the official repository: no other spelling counts.
     readonly property bool officialReview: !reviewingInstalled && foundSource === officialSource
-    // The install that is running is an official one, which also authorizes and enables.
-    property bool officialInstall: false
     property string selectedId: ""
     // The installed module whose review was asked for: what comes back has to be exactly that one.
     property string inspectingId: ""
@@ -55,7 +53,7 @@ FloatingWindow {
     // The SHA-256 of the content that was under review when an install was asked: the same content, not only the
     // same ID, is what gets installed.
     property string confirmingSha: ""
-    // Only set while reviewing an installed module: enable it once the terminal has authorized it.
+    // Only set while reviewing an installed module: enable it once it has been authorized.
     property bool enableAfter: false
     property string notice: ""
     property string detail: ""
@@ -69,11 +67,12 @@ FloatingWindow {
     // failed last (its button says to retry).
     property var setup: null
     property string setupFailedId: ""
+    // The module just installed or enabled: its setup starts by itself once the check says what is missing.
+    property string chainId: ""
     // Counts the times the window was closed: the answer of a scan or a review that was asked before is dropped.
     property int generation: 0
     readonly property bool listing: chosen === null && permission === null
-    readonly property bool busy: runner.running || stopper.running || lister.running || authorizer.running
-        || elevator.running
+    readonly property bool busy: runner.running || stopper.running || lister.running || elevator.running
     readonly property var current: installed.find(entry => entry.id === selectedId) ?? null
 
     // No confirmation outlives its answer, and one for a module is dropped when another one is selected or reviewed.
@@ -87,6 +86,8 @@ FloatingWindow {
     onSelectedIdChanged: {
         if (confirming === "remove" && selectedId !== confirmingId)
             confirming = "";
+        if (selectedId !== chainId)
+            chainId = "";
         setup = null;
         checkSetup();
     }
@@ -123,6 +124,7 @@ FloatingWindow {
         enableAfter = false;
         found = null;
         setup = null;
+        chainId = "";
         notice = "";
         detail = "";
     }
@@ -184,21 +186,9 @@ FloatingWindow {
         const limit = !confined && args[1] === "setup" ? "3600s" : "180s";
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--expand-environment=no", ...(confined ? ["-p", "NoNewPrivileges=yes"] : []), "-p", "UMask=0077",
-            "-p", "RuntimeMaxSec=" + limit, ...environment, "--",
+            // With --window there is also a person to wait for, after a clone that may be slow.
+            "-p", args.includes("--window") ? "RuntimeMaxSec=240s" : "RuntimeMaxSec=" + limit, ...environment, "--",
             controller, ...args];
-    }
-
-    // The terminal where a person authorizes the code: the arguments are a list, nothing goes through a shell.
-    function terminalCommand(args: var): var {
-        const session = ["WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP",
-            "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"]
-            .map(name => [name, Quickshell.env(name)])
-            .filter(pair => pair[1])
-            .map(pair => "--setenv=" + pair.join("="));
-        return ["/usr/bin/systemd-run", "--user", "--wait", "--collect", "--expand-environment=no",
-            "-p", "Type=exec", "-p", "NoNewPrivileges=yes", "-p", "UMask=0077", ...session, "--",
-            ...ThemedTerminal.command("swayshell-maintenance-module-trust", I18n.t("modules_manager.authorize"), Theme),
-            "--hold", "--", controller, ...args];
     }
 
     function run(operation: string, args: var): void {
@@ -218,7 +208,8 @@ FloatingWindow {
     function checkSetup(): void {
         // Looked up here: the binding of the selected entry may still be the old one in onSelectedIdChanged.
         const entry = installed.find(item => item.id === selectedId) ?? null;
-        if (!visible || checker.running || !entry || entry.enabled !== true || entry.trusted !== true
+        // A disabled module is asked too: what enabling it installs is shown before the click.
+        if (!visible || checker.running || !entry || entry.trusted !== true
                 || !/^[a-z][a-z0-9-]{0,63}$/.test(entry.id ?? ""))
             return;
         checker.moduleId = entry.id;
@@ -226,7 +217,23 @@ FloatingWindow {
         checker.running = true;
     }
 
-    // Does what is missing, after the person saw it and pressed the button.
+    // Starts what installing or enabling asked for. It is dropped, leaving the button, if the person moved to
+    // another view or the device whose permission is missing is not connected. While busy it waits: the list is
+    // read again and the check repeated.
+    function chainSetup(): void {
+        if (chainId === "" || chainId !== current?.id || busy)
+            return;
+        chainId = "";
+        if (listing && confirming === "" && setup && !(setup.permission === true && setup.connected !== true))
+            finishSetup();
+    }
+
+    function enableModule(moduleId: string): void {
+        runner.target = moduleId;
+        run("enable", ["apply", "--enable=" + moduleId]);
+    }
+
+    // Does what is missing: by itself after installing or enabling, or from the button after a failure.
     function finishSetup(): void {
         if (busy || !setup || setup.id !== current?.id || !/^[a-z][a-z0-9-]{0,63}$/.test(setup.id ?? ""))
             return;
@@ -235,11 +242,11 @@ FloatingWindow {
         run("setup", ["module", "setup", "--", setup.id]);
     }
 
-    // The text of what is missing, one line for each thing.
-    function setupSummary(): string {
+    // The text of what is missing, one line for each thing; with `preview`, before the module is enabled.
+    function setupSummary(setup: var, preview: bool): string {
         if (!setup)
             return "";
-        const lines = [I18n.t("modules_manager.setup_pending")];
+        const lines = [I18n.t(preview ? "modules_manager.setup_preview" : "modules_manager.setup_pending")];
         if ((setup.packages ?? []).length > 0)
             lines.push(I18n.t("modules_manager.setup_packages", {packages: joined(setup.packages)}));
         if (setup.permission === true)
@@ -409,8 +416,8 @@ FloatingWindow {
         run("remove", ["module", "remove", "--yes", "--", target]);
     }
 
-    // Installs the reviewed content. An official module is also authorized and enabled; any other one does not
-    // run until it is authorized in a terminal. --no-overwrite makes swayshellctl refuse to replace a module.
+    // Installs the reviewed content, authorized and enabled. For a module that is not official swayshellctl asks
+    // first in a Yes/No window and installs nothing without a Yes. --no-overwrite refuses to replace a module.
     function confirm(): void {
         const operation = confirming;
         const target = confirmingId;
@@ -432,24 +439,21 @@ FloatingWindow {
         }
         if ((chosen.path ?? ".") !== ".")
             args.push("--path=" + chosen.path);
-        if (officialReview)
-            args.push("--enable");
-        officialInstall = officialReview;
+        args.push("--enable");
+        if (!officialReview)
+            args.push("--window");
         justInstalled = chosen.id;
         run("install", [...args, "--", foundSource]);
     }
 
-    // Opens the terminal where the ID is typed to authorize the installed module the user reviewed.
+    // Asks in the Yes/No window to authorize the installed module the user reviewed.
     function authorize(): void {
         if (busy || !chosen || !reviewingInstalled || !/^[0-9a-f]{64}$/.test(chosen.sha256 ?? "")
                 || !/^[a-z][a-z0-9-]{0,63}$/.test(chosen.id ?? ""))
             return;
-        notice = "";
-        detail = "";
-        authorizer.moduleId = chosen.id;
-        authorizer.enableOnSuccess = enableAfter;
-        authorizer.command = terminalCommand(["module", "trust", "--sha256=" + chosen.sha256, "--", chosen.id]);
-        authorizer.running = true;
+        runner.moduleId = chosen.id;
+        runner.enableOnSuccess = enableAfter;
+        run("authorize", ["module", "trust", "--window", "--sha256=" + chosen.sha256, "--", chosen.id]);
     }
 
     function finish(operation: string, ok: bool, output: string, errors: string): void {
@@ -480,6 +484,24 @@ FloatingWindow {
                 setupFailedId = runner.target;
                 notice = "modules_manager.setup_failed";
                 detail = answer && typeof answer.message === "string" ? plain(answer.message, 240) : lastLine(errors);
+            }
+            reload();
+            return;
+        }
+        if (operation === "authorize") {
+            notice = ok ? "modules_manager.authorized_ok" : "modules_manager.authorize_failed";
+            if (ok) {
+                chosen = null;
+                confirming = "";
+                enableAfter = false;
+                if (runner.enableOnSuccess) {
+                    // The person answered Yes: only now it can be enabled. The runner has already exited.
+                    enableModule(runner.moduleId);
+                    notice = "modules_manager.authorized_ok";
+                    return;
+                }
+            } else {
+                detail = lastLine(errors) || lastLine(output);
             }
             reload();
             return;
@@ -534,7 +556,7 @@ FloatingWindow {
             return;
         }
         notice = {
-            install: officialInstall ? "modules_manager.official_installed_ok" : "modules_manager.installed_ok",
+            install: "modules_manager.installed_ok",
             enable: "modules_manager.enabled_ok",
             disable: "modules_manager.disabled_ok",
             remove: "modules_manager.removed_ok"
@@ -547,6 +569,9 @@ FloatingWindow {
         } else if (operation === "remove") {
             selectedId = "";
         }
+        // After the selection. A window closed meanwhile does not ask for the password when it is opened again.
+        if ((operation === "install" || operation === "enable") && visible && runner.generation === generation)
+            chainId = operation === "install" ? justInstalled : runner.target;
         reload();
     }
 
@@ -584,6 +609,7 @@ FloatingWindow {
             const data = code === 0 && exitStatus === 0 ? window.parse(checked.text) : null;
             window.setup = data && data.id === checker.moduleId && data.supported === true && data.done !== true
                 ? data : null;
+            window.chainSetup();
         }
     }
 
@@ -593,11 +619,14 @@ FloatingWindow {
         // The window generation and the driver whose permissions were read when the call started.
         property int generation: 0
         property string permissionFor: ""
-        // The module being set up or stopped.
+        // The module being enabled, set up or stopped.
         property string target: ""
         // Whether the stop that preceded the last disable failed.
         property bool stopFailed: false
         property string stopDetail: ""
+        // The module being authorized and whether to enable it afterwards.
+        property string moduleId: ""
+        property bool enableOnSuccess: false
         stdinEnabled: false
         stdout: StdioCollector { id: output }
         stderr: StdioCollector { id: errors }
@@ -624,30 +653,6 @@ FloatingWindow {
         stdinEnabled: false
         stdout: StdioCollector { id: elevated }
         onExited: (code, exitStatus) => window.permissionDone(code, exitStatus, elevated.text, elevator.removing)
-    }
-
-    // The terminal where the person types the module's ID. It starts only when asked.
-    Process {
-        id: authorizer
-        property string moduleId: ""
-        property bool enableOnSuccess: false
-        stdinEnabled: false
-        onExited: (code, exitStatus) => {
-            const authorized = code === 0 && exitStatus === 0;
-            window.notice = authorized ? "modules_manager.authorized_ok" : "modules_manager.authorize_failed";
-            if (authorized) {
-                window.chosen = null;
-                window.confirming = "";
-                window.enableAfter = false;
-                if (enableOnSuccess) {
-                    // The authorization was typed and accepted in the terminal: only now it can be enabled.
-                    window.run("enable", ["apply", "--enable=" + moduleId]);
-                    window.notice = "modules_manager.authorized_ok";
-                    return;
-                }
-            }
-            window.reload();
-        }
     }
 
     Item {
@@ -884,7 +889,18 @@ FloatingWindow {
 
                     StatusText {
                         Layout.fillWidth: true
+                        visible: window.chosen?.setup?.supported !== true
                         text: I18n.t("modules_manager.system_step")
+                        wrapMode: Text.Wrap
+                    }
+
+                    // A module with a setup recipe: what the same click also installs.
+                    StatusText {
+                        Layout.fillWidth: true
+                        visible: window.chosen?.setup?.supported === true
+                        text: window.setupSummary(window.chosen?.setup?.supported === true ? window.chosen.setup : null,
+                                                  true)
+                        color: Theme.text
                         wrapMode: Text.Wrap
                     }
 
@@ -1063,22 +1079,24 @@ FloatingWindow {
                 }
             }
 
-            // What the selected module still needs, shown before anything is asked for.
+            // What the selected module still needs, or what enabling it will install.
             StatusText {
                 id: setupText
                 Layout.fillWidth: true
                 visible: window.confirming === "" && window.listing && window.setup !== null
-                    && window.setup.id === window.current?.id && window.current?.enabled === true
+                    && window.setup.id === window.current?.id && window.current?.trusted === true
                 wrapMode: Text.Wrap
-                color: Theme.warning
-                text: window.setupSummary()
+                color: window.current?.enabled === true ? Theme.warning : Theme.muted
+                text: window.setupSummary(window.setup, window.current?.enabled !== true)
             }
 
+            // Only for a setup that did not start or did not finish by itself.
             IconButton {
                 Layout.alignment: Qt.AlignRight
-                visible: setupText.visible
+                visible: setupText.visible && window.current?.enabled === true
+                    && !(runner.running && runner.operation === "setup")
                 label: I18n.t(window.setupFailedId === window.setup?.id ? "modules_manager.setup_retry"
-                    : "modules_manager.setup_continue")
+                    : "modules_manager.setup_run")
                 enabled: !window.busy
                 onClicked: window.finishSetup()
             }
@@ -1092,7 +1110,7 @@ FloatingWindow {
                 text: {
                     if (window.confirming !== "")
                         return I18n.t({
-                            install: "modules_manager.confirm_install", remove: "modules_manager.confirm_remove",
+                            remove: "modules_manager.confirm_remove",
                             permit: "modules_manager.confirm_permit", unpermit: "modules_manager.confirm_unpermit"
                         }[window.confirming] ?? "modules_manager.confirm_remove", {
                             module: window.confirmingLabel,
@@ -1100,8 +1118,6 @@ FloatingWindow {
                                 + window.plain(window.permissionTarget?.vendor, 4) + ":"
                                 + window.plain(window.permissionTarget?.product, 4)
                         });
-                    if (authorizer.running)
-                        return I18n.t("modules_manager.waiting_terminal");
                     if (elevator.running)
                         return I18n.t("modules_manager.waiting_authorization");
                     if (runner.running && runner.operation === "setup")
@@ -1157,9 +1173,9 @@ FloatingWindow {
                         if (window.reviewingInstalled) {
                             window.authorize();
                         } else {
+                            // No second question here: for a module that is not official swayshellctl opens one.
                             window.askModule("install", window.chosen);
-                            if (window.officialReview)
-                                window.confirm();
+                            window.confirm();
                         }
                     }
                 }
@@ -1204,7 +1220,7 @@ FloatingWindow {
                     onClicked: {
                         const enabling = window.current.enabled !== true;
                         if (enabling)
-                            window.run("enable", ["apply", "--enable=" + window.current.id]);
+                            window.enableModule(window.current.id);
                         else
                             window.disableModule(window.current.id);
                     }

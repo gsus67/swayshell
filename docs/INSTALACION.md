@@ -609,8 +609,8 @@ Con `--driver-permissions` instala además, al final y pidiendo `sudo`, el ayuda
 `/usr/libexec/swayshell/udev-uaccess` y su acción de Polkit
 `org.swayshell.udev-uaccess` (solo para el paso de permisos de dispositivo de los
 controladores, ver `docs/MODULOS-EXTERNOS.md`); sin esa opción el instalador no instala
-nada de esto. También lo instala, si falta o está desactualizado, el botón «Continuar» del
-gestor de módulos (o `swayshellctl module setup ID`) al configurar un módulo con receta.
+nada de esto. También lo instala, si falta o está desactualizado, el gestor de módulos al
+instalar o activar un módulo con receta (o `swayshellctl module setup ID`).
 El ayudante solo instala reglas de una lista cerrada de dispositivos y, en esa configuración,
 paquetes de Fedora de una lista cerrada, ambas fijadas en él
 (quitar una regla no depende de la lista): para añadir un dispositivo hay que cambiar swayshell y
