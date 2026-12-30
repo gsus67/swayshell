@@ -2450,7 +2450,7 @@ class PackageMenuTests(unittest.TestCase):
             "localsend_removal": lambda _scope: None,
             "tool_removal": lambda *_args: None,
             "removable_tools": lambda: {"gimp", "jq"},
-            "removable_modules": lambda _directory: {},
+            "removable_modules": lambda _directory: [],
         }), patch.object(self.functions["exe_thumbnail"], "registered", return_value=False), \
                 patch.object(self.functions["windows_vm"], "read_state", return_value=None):
             inventory = self.helper["removal_inventory"]()
@@ -2535,7 +2535,7 @@ class PackageMenuTests(unittest.TestCase):
             "ai_removal_command": lambda _name: None,
             "localsend_removal": lambda _scope: None,
             "tool_removal": lambda *_args: None,
-            "removable_modules": lambda _directory: {},
+            "removable_modules": lambda _directory: [],
             "has_foot_parent": lambda: True,
             "available": lambda _path: True,
         }), patch("builtins.input", return_value="yes"), patch("os.geteuid", return_value=1000), \
@@ -2613,41 +2613,24 @@ class PackageMenuTests(unittest.TestCase):
                     run.reset_mock()
             self.assertEqual(output.getvalue().count("Comando · "), 4)
 
-    def test_remove_local_module_shows_archive_command_before_confirming(self):
-        with patch.dict(self.functions, {
-            "removable_modules": lambda _directory: {"Example": ("example", False)},
-            "pick_removal": lambda _entries: "Example",
-        }), patch("builtins.input", side_effect=["n", ""]), patch("sys.stdout", new=io.StringIO()) as output, \
-                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
-            args = ["/usr/bin/python3", "-B", str(HELPER), "module-archive", "--", "example"]
-            self.assertIsNone(self.helper["execute_module_removal"]())
-            self.assertIn(" ".join(args), output.getvalue())
-            run.assert_not_called()
-            self.assertEqual(self.helper["execute_module_removal"](), 0)
-            run.assert_called_once_with(args, check=False)
-
-    def test_module_removal_archives_user_modules_and_rolls_back_on_failed_apply(self):
+    def test_removal_rows_list_every_installed_module_also_broken_ones(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         directory = root / "modules"
         directory.mkdir(mode=0o700)
-        module = directory / "optional-example"
+        module = directory / "thermalright-lcd"
         module.mkdir(mode=0o700)
-        (module / "keep.txt").write_text("module files")
+        (module / "Widget.qml").write_text("import QtQuick\n")
+        (module / "module.json").write_text(json.dumps({
+            "schema": 1, "id": module.name, "name": "Thermalright LCD", "widget": "Widget.qml",
+            "network": False, "defaultEnabled": False, "defaultSection": "right"}))
+        (directory / "broken").mkdir(mode=0o700)
+        (directory / ".removed-old").mkdir(mode=0o700)
         (directory / "symlinked").symlink_to(module, target_is_directory=True)
-        archive = self.helper["archive_module"]
-        with patch("subprocess.run", side_effect=[SimpleNamespace(returncode=1), SimpleNamespace(returncode=0)]) as run, \
-                patch("sys.stdout", new=io.StringIO()):
-            self.assertRaises(self.helper["CatalogError"], archive, directory, "startmenu")
-            self.assertRaises(self.helper["CatalogError"], archive, directory, "symlinked")
-            run.assert_not_called()
-            self.assertEqual(archive(directory, module.name), 1)
-            self.assertTrue(module.is_dir())
-            self.assertEqual(list(directory.glob(".removed-*")), [])
-            self.assertEqual(archive(directory, module.name), 0)
-            self.assertFalse(module.exists())
-            backup, = directory.glob(".removed-*")
-            self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
-            self.assertEqual((backup / module.name / "keep.txt").read_text(), "module files")
+        rows = {row["id"]: row["name"] for row in self.helper["removable_modules"](directory)}
+        self.assertEqual(rows.get("thermalright-lcd"), "Thermalright LCD")
+        self.assertEqual(rows.get("broken"), "broken")
+        self.assertNotIn("symlinked", rows)
+        self.assertNotIn(".removed-old", rows)
 
     def test_core_modules_are_protected_from_removal(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -2655,14 +2638,10 @@ class PackageMenuTests(unittest.TestCase):
         directory.mkdir(mode=0o700)
         core = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
         self.assertTrue(core <= self.helper["CORE_MODULES"])
-        removable = {name for name, _ in self.helper["removable_modules"](directory).values()}
+        for name in core:
+            (directory / name).mkdir(mode=0o700)
+        removable = {row["id"] for row in self.helper["removable_modules"](directory)}
         self.assertTrue(removable.isdisjoint(core))
-        archive = self.helper["archive_module"]
-        with patch("subprocess.run") as run:
-            for name in sorted(core):
-                with self.subTest(module=name):
-                    self.assertRaises(self.helper["CatalogError"], archive, directory, name)
-            run.assert_not_called()
 
     def test_pi_ai_install_uses_fixed_npm_argv_in_floating_terminal_after_confirmation(self):
         self.assertEqual(self.helper["AI_TOOLS"]["pi"], ("pi", "npm", "@earendil-works/pi-coding-agent"))

@@ -508,6 +508,7 @@ ShellRoot {
         property bool wanted: true
         property var replaces: []
         property bool replaced: false
+        property bool menuOpen: false
         signal panelRequested()
         function openPanel() {}
         implicitWidth: 50

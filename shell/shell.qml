@@ -267,7 +267,10 @@ ShellRoot {
     Loader {
         id: taskbarLoader
         active: root.runtime.modules.tasks !== undefined || root.dock.enabled
-        sourceComponent: TaskbarService { grouping: root.runtime.bar.taskbarGrouping ?? "combined" }
+        sourceComponent: TaskbarService {
+            grouping: root.runtime.bar.taskbarGrouping ?? "combined"
+            dragReorder: root.runtime.bar.dragReorder !== false
+        }
     }
 
     // Loaded by URL so that nothing registers on D-Bus unless the module is enabled.
@@ -641,8 +644,11 @@ ShellRoot {
             // Keep an alpha-capable Wayland surface across live style and opacity changes.
             surfaceFormat.opaque: false
             color: Theme.clear
-            // Keyboard focus only while a drag is in progress, so Escape can cancel it.
-            WlrLayershell.keyboardFocus: barDrag.dragging ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            // Last module of this bar that opened its own menu.
+            property Item menuHost: null
+            // Keyboard focus only while a drag is in progress, so Escape can cancel it, or a module menu is open.
+            WlrLayershell.keyboardFocus: barDrag.dragging || bar.menuHost?.menuOpen
+                ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
             Rectangle {
                 id: flatBackground
@@ -941,6 +947,7 @@ ShellRoot {
                         screen: section.output
                         services: root.services
                         suppressClick: section.dragController !== null && section.dragController.suppressClick
+                        onMenuOpenChanged: if (menuOpen) section.barWindow.menuHost = module
 
                         DragSource {
                             controller: section.dragController

@@ -33,6 +33,8 @@ MANIFEST_FIELDS = {
     "defaultEnabled", "defaultSection", "settings", "permissions", "kind",
 }
 MODULE_KINDS = ("module", "driver")
+# Bundled modules the desktop cannot do without: they are never offered or accepted for removal.
+CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 MODULE_MAX_FILES = 500
 MODULE_MAX_DIRECTORIES = 500
 MODULE_MAX_MIB = 5
