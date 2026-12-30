@@ -9,10 +9,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.124
+
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había
   forma de llegar a los perfiles de rendimiento. Con batería no cambia; sin ella lleva el icono de
   rendimiento, abre los mismos perfiles (con un aviso si el servicio no está disponible) y no ofrece
   mostrar el porcentaje.
+- **La ventana de módulos lee los instalados y trae el repositorio oficial.** Siempre decía «No se
+  pudieron leer los módulos instalados»: `swayshellctl module list --json` imprime una lista y la ventana
+  solo aceptaba objetos. El repositorio oficial de módulos de swayshell (`gsus67/swayshell-modulos`, una
+  carpeta por módulo) aparece ya escrito; no se descarga nada hasta pulsar «Buscar módulos». Sus módulos
+  se tratan como oficiales: «Instalar» los instala, autoriza y activa, y al actualizarlos se vuelven a
+  autorizar. Solo vale para exactamente esa dirección `https`; cualquier otro origen se sigue autorizando
+  en una terminal, escribiendo el ID. Si no se puede descargar un repositorio, el aviso pide comprobar la
+  conexión y la dirección.
+
 - **«Montar al iniciar» admite discos NTFS.** `lsblk` los llama `ntfs` y la lista de sistemas
   admitidos solo tenía `ntfs3`, así que todos salían como «no compatible». La línea de fstab es de tipo
   `ntfs` (ntfs-3g) con `nofail`, `uid`/`gid` del usuario, `umask=022`, `nosuid`, `nodev` y `norecover`.
@@ -29,6 +40,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Un disco desenchufado ya no impide activar o quitar otro.** `findmnt --verify` rechaza las líneas de
   discos ausentes aunque lleven `nofail`. Las que ya estaban en `/etc/fstab`, con `nofail` o `noauto` y
   el disco desenchufado, quedan fuera de esa comprobación; el resto de errores se sigue rechazando.
+- **Inicio se abre antes con la tecla Super.** Cada pulsación arrancaba `swayshellctl` en Python antes
+  de enviar la llamada IPC (unos 0,12 s frente a 0,03 s de la propia llamada). Super, la paleta de
+  búsqueda, Archivos y la vista de tareas pasan ahora por `~/.local/bin/swayshell-keys`, un script de
+  shell que envía la llamada a la misma instancia; si algo falla, `swayshellctl` sigue dando el mensaje de
+  error en el idioma configurado. Super y la búsqueda cambian al recargar Sway solo si la configuración
+  incluye `sway-base.conf`; los atajos de un bloque ya generado por el instalador (búsqueda, Archivos y
+  vista de tareas) siguen funcionando como antes hasta volver a ejecutar `scripts/install.sh`, y un atajo
+  escrito a mano no cambia. Una instalación anterior al enlace `swayshell-keys` lo recibe al arrancar el
+  servicio; si ese enlace no se puede usar, se avisa sin reemplazar lo que haya en su lugar. Límite: si
+  reasignas uno de estos atajos desde Ajustes y después vuelves a una versión anterior, hay que restaurar
+  ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
+  abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
+  ejecutar `scripts/install.sh` y recargar Sway.
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la

@@ -67,6 +67,11 @@ assert.deepEqual(combos('set $mod Mod4\nbindsym $mod+x exec y\nbindsym'), ['Mod4
 const ACTIONS = {
     'exec --no-startup-id ~/.local/bin/swayshellctl files': 'files',
     'exec --no-startup-id ~/.local/bin/swayshellctl startmenu': 'startmenu',
+    'exec --no-startup-id ~/.local/bin/swayshell-keys startmenu': 'startmenu',
+    'exec --no-startup-id ~/.local/bin/swayshell-keys files': 'files',
+    'exec --no-startup-id ~/.local/bin/swayshell-keys search': 'search',
+    'exec --no-startup-id ~/.local/bin/swayshell-keys task-view': 'task_view',
+    'exec ~/.local/bin/swayshell-keys play': '',
     'exec --no-startup-id "/opt/local bin/swayshellctl" restart': 'restart',
     "exec '/usr/bin/swayshellctl' appearance theme cielo": 'appearance',
     'exec swayshellctl module validate /tmp/local': 'module',
@@ -193,6 +198,10 @@ for (const [command, action] of Object.entries(ACTIONS)) {
     const updated = keys.upsertOverride(legacy, plan, pair);
     assert.equal(updated.length, 1);
     assert.match(keys.renderOverrides(bindings, updated, pair), /^bindsym --release F7 exec swayshellctl startmenu$/m);
+
+    // The base config opens Start through swayshell-keys: it is the same Super pair.
+    const shipped = keys.parseConfig(config.replace(/swayshellctl/g, 'swayshell-keys'));
+    assert.equal(keys.startMenuPair(shipped.bindings, shipped.variables).length, 2);
 
     const customized = keys.parseConfig(config.replace('Super_R exec --no-startup-id', 'Super_R exec custom'));
     assert.equal(keys.startMenuPair(customized.bindings, customized.variables).length, 0);

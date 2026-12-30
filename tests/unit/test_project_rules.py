@@ -831,9 +831,10 @@ explícita del usuario con aviso; (b) umu-launcher, solo por instalación fácil
 iniciada por el usuario, con SHA256 fijado, nunca automática; (c) el test de
 velocidad, solo al pulsarlo el usuario; (d) código futuro de Arch, solo
 protegido por la detección de distribución (regla 8); (e) los orígenes de
-módulos externos, solo cuando la persona escribe la URL y pide buscar, listar,
-instalar o actualizar (`module scan URL` y el botón «Buscar módulos» también
-clonan; al actualizar, la URL es la que la persona escribió al instalar,
+módulos externos, solo cuando la persona escribe la URL, o usa la del repositorio
+oficial ya escrita en la ventana (`https://github.com/gsus67/swayshell-modulos`),
+y pide buscar, listar, instalar o actualizar (`module scan URL` y el botón
+«Buscar módulos» también clonan; al actualizar, la URL es la usada al instalar,
 guardada en `.source.json`): `git clone --depth 1` únicamente por `https`
 (`GIT_ALLOW_PROTOCOL`),
 sin redirecciones (`http.followRedirects=false`), sin plantillas
@@ -841,7 +842,10 @@ sin redirecciones (`http.followRedirects=false`), sin plantillas
 (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), en un directorio
 temporal privado, mostrando el commit y el SHA-256 del contenido antes de
 instalar; nada automático ni al arrancar, y nunca se autoriza su código sin
-una persona; (f) las instalaciones que el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
+que una persona escriba su ID en una terminal, salvo los módulos clonados
+exactamente de esa dirección (`OFFICIAL_MODULES_URL`, comparada carácter a
+carácter), que se autorizan cuando la persona pulsa Instalar o usa
+`module install --enable`, y de nuevo al aceptar una actualización; (f) las instalaciones que el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
 (`.flatpakref` construido con la constante `FLATHUB`), Proton-GE, la imagen de
 la máquina virtual de Windows (`podman pull …@sha256:…`, fijada por digest en
 `shell/modules/startmenu/windows_vm.py`) y las herramientas de IA de la lista
