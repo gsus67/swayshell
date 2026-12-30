@@ -119,6 +119,28 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 code, output, _ = self.run_shell("trust.qml", patches=patches, request=request)
                 self.assertEqual(code, 1, output)
 
+    def test_a_removal_asks_without_technical_details_and_answers_with_the_same_exit_code(self):
+        script = ("console.log('ASKS', heading.text, warning.text, detailsButton.visible);"
+                  " buttons.confirmItem.clicked()")
+        texts = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+        for action in ("remove", "disable"):
+            with self.subTest(action=action):
+                request = {"action": action, "id": "demo", "name": "Demo"}
+                code, output, _ = self.answer(2500, script, request)
+                self.assertEqual(code, 42, output)
+                title = texts[f"modules_manager.{action}_title"]
+                warning = texts[f"modules_manager.{action}_window_warning"]
+                self.assertIn(f"ASKS {title} {warning} false", output)
+
+    def test_two_modules_with_the_same_name_are_told_apart_by_their_id(self):
+        script = "console.log('NAMED', nameText.text); window.answer(false)"
+        for module_id in ("alpha", "beta"):
+            with self.subTest(module_id=module_id):
+                request = {"action": "remove", "id": module_id, "name": "Reloj"}
+                code, output, _ = self.answer(500, script, request)
+                self.assertEqual(code, 0, output)
+                self.assertIn(f"NAMED Reloj · {module_id}", output)
+
     def test_the_details_are_closed_on_each_new_request(self):
         state = "window.detailsOpen, scroll.visible, detailsButton.label"
         first = (f"console.log('CLOSED', {state}, heading.visible, namePlate.visible, warning.visible,"
@@ -131,7 +153,7 @@ class ModuleTrustWindowTests(unittest.TestCase):
                                                   self.probe(900, then, "second")]}
         code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(REQUEST))
         self.assertEqual(code, 0, output)
-        self.assertIn("CLOSED false false Detalles true true true true <b>Demo</b> true", output)
+        self.assertIn("CLOSED false false Detalles true true true true <b>Demo</b> · demo true", output)
         self.assertIn("OPEN true true Ocultar detalles", output)
         self.assertIn("NEXT false false Detalles", output)
 

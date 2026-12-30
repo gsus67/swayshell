@@ -43,7 +43,7 @@ from swayshell.config import (
     xdg_dir,
 )
 from swayshell.i18n import confirm, current_language, t, using_language
-from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
+from swayshell.manifest import CORE_MODULES, MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
 from webicons import IMAGE_EXTENSIONS, bundled_icon_file, bundled_icons, favicon
@@ -256,7 +256,6 @@ GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLA
                     | GAMING_WEB_APPS.keys()) - {"proton-ge"}
 NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine"}
 FLOATING_REMOVALS = {*NATIVE_REMOVALS, "remove-game", "remove-proton-ge", "remove-run-exe"}
-CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
     "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme",
@@ -337,7 +336,6 @@ ACTIONS = {
     "update-mise": "startmenu.update_mise",
     "remove-gaming": "startmenu.gaming",
     "remove-localsend": "startmenu.localsend",
-    "remove-modules": "settings.modules",
     "install-tool": "startmenu.install",
     "remove-tool": "startmenu.remove",
     "localsend": "startmenu.localsend",
@@ -2532,15 +2530,31 @@ def pick_removal(entries):
 
 
 def removable_modules(directory):
-    bundled, _ = discover(ROOT / "shell/modules")
-    modules, _ = discover(ROOT / "shell/modules", directory)
+    """The rows of Remove → Modules: the enabled bundled modules and every installed one, broken ones too."""
+    official = (ROOT / "shell/modules",)
+    bundled, _ = discover(*official, official_roots=official)
+    modules, errors = discover(*official, directory, official_roots=official)
     try:
         overrides = load_json(directory.parent / "config.json").get("modules", {})
     except (AttributeError, OSError, ValueError):
         overrides = {}
-    return {f"{t(module.get('nameKey', ''), default=module['name'])} · {name}": (name, name in bundled)
-            for name, module in modules.items() if name not in CORE_MODULES
-            and (name not in bundled or bundled_module_enabled(name, module, overrides))}
+    with using_language(configured_language()):
+        rows = [{"id": name, "name": t(module.get("nameKey", ""), default=module["name"])}
+                for name, module in modules.items() if name not in CORE_MODULES
+                and (name not in bundled or bundled_module_enabled(name, module, overrides))]
+    # A broken manifest hides the module from the bar, not from here. Symlinked modules are never removed.
+    rows += [{"id": name, "name": name} for name in errors
+             if name not in bundled and name not in CORE_MODULES and valid_identifier(name)
+             and not (directory / name).is_symlink() and (directory / name).is_dir()]
+    return rows
+
+
+def valid_identifier(value):
+    try:
+        identifier(value)
+    except ValueError:
+        return False
+    return True
 
 
 def bundled_module_enabled(name, module, overrides):
@@ -2550,55 +2564,6 @@ def bundled_module_enabled(name, module, overrides):
 
 def module_command(*args):
     return [sys.executable, "-B", str(ROOT / "bin/swayshellctl"), *args]
-
-
-def archive_module(directory, name):
-    if identifier(name) in CORE_MODULES:
-        raise CatalogError("startmenu.module_unavailable")
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        root = os.fstat(fd)
-        if root.st_uid != os.geteuid() or root.st_mode & 0o022:
-            raise CatalogError("startmenu.module_unavailable")
-        source = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        if not stat.S_ISDIR(source.st_mode) or source.st_uid != os.geteuid() or source.st_mode & 0o022:
-            raise CatalogError("startmenu.module_unavailable")
-        # A private hidden directory in the same filesystem keeps removal reversible.
-        backup = Path(tempfile.mkdtemp(prefix=".removed-", dir=directory))
-        backup_fd = os.open(backup.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-        try:
-            os.rename(name, name, src_dir_fd=fd, dst_dir_fd=backup_fd)
-            try:
-                result = subprocess.run(  # noqa: S603 - current interpreter and bundled CLI, no shell
-                    module_command("apply"), check=False).returncode
-            except BaseException:  # reraises - put the backup back, then let the failure or stop go on.
-                os.rename(name, name, src_dir_fd=backup_fd, dst_dir_fd=fd)
-                raise
-            if result != 0:
-                os.rename(name, name, src_dir_fd=backup_fd, dst_dir_fd=fd)
-            else:
-                print(t("startmenu.module_archived", path=backup / name))
-            return result
-        finally:
-            os.close(backup_fd)
-            if not any(backup.iterdir()):
-                backup.rmdir()
-    finally:
-        os.close(fd)
-
-
-def execute_module_removal():
-    directory = xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"
-    entries = removable_modules(directory)
-    label = pick_removal(entries)
-    if label is None:
-        return None
-    name, bundled = entries[label]
-    args = (module_command("disable", "--", name) if bundled else
-            ["/usr/bin/python3", "-B", str(Path(__file__).resolve()), "module-archive", "--", name])
-    return confirm_command(args, label, "startmenu.source_local",
-                           lambda: args if removable_modules(directory).get(label) == entries[label] else None,
-                           warning="startmenu.module_disable_detail" if bundled else "startmenu.module_archive_detail")
 
 
 def refresh_timezone(zone):
@@ -3193,7 +3158,7 @@ def removal_inventory():
         "localsend": any(localsend_removal(scope) for scope in FLATPAK_SCOPES),
         "bitwarden": any(tool_removal("bitwarden", scope) for scope in FLATPAK_SCOPES),
         "rustdesk": any(tool_removal("rustdesk", scope) for scope in FLATPAK_SCOPES),
-        "modules": bool(removable_modules(xdg_dir("XDG_CONFIG_HOME", ".config") / "modules")),
+        "modules": removable_modules(xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"),
     }
 
 
@@ -3220,7 +3185,7 @@ def execute(action, value):
         if value:
             return 2
         return windows_vm.run(action, ensure=lambda: ensure_component("windows-vm"), language=current_language())
-    if action in {"install-component", "install-default", "install-package", "remove-modules", "remove-gaming",
+    if action in {"install-component", "install-default", "install-package", "remove-gaming",
                   "add-flathub", "task-manager", *FLOATING_TOOLS, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS, *TOOL_ACTIONS}:
         try:
@@ -3299,8 +3264,6 @@ def execute(action, value):
                 package = NATIVE_REMOVALS[action]
                 return confirm_command(native_removal(package), t(ACTIONS[action]), "startmenu.source_installed",
                                        lambda: native_removal(package))
-            if action == "remove-modules":
-                return execute_module_removal()
             if action in PACKAGE_ACTIONS:
                 return execute_packages(action)
             return execute_catalog(action, value) if action in CATALOG_ACTIONS else execute_game(action)
@@ -3396,17 +3359,6 @@ def dispatch(arguments):
         return 0
     if arguments[:1] == ["web-app"]:
         return web_app_mutation(arguments[1:])
-    if len(arguments) == 3 and arguments[:2] == ["module-archive", "--"] and os.geteuid() != 0:
-        directory = xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"
-        name = arguments[2]
-        if (name, False) in removable_modules(directory).values():
-            with using_language(configured_language()):
-                try:
-                    return archive_module(directory, name)
-                except (OSError, CatalogError, subprocess.SubprocessError, ValueError):
-                    print(t("startmenu.module_unavailable"))
-                    return 1
-        return 2
     if len(arguments) == 4 and arguments[0] in {"run", "run-floating"} and arguments[2] in ACTIONS:
         if os.geteuid() == 0:
             return 1
