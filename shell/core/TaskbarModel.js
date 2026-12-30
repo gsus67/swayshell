@@ -97,6 +97,15 @@ function opensWindow(item) {
     return !!item.application && (item.windows?.length ?? 0) > 1;
 }
 
+// Identity of an entry, to keep its hover notice hidden: its window when every window has its own
+// entry; otherwise the application, which stays while a group changes its active window.
+function noticeKey(item, grouping) {
+    if (item.window && grouping !== "combined") return "window:" + item.window.id;
+    if (item.application) return "app:" + item.application.id;
+    const appId = item.window?.appId;
+    return appId ? "id:" + appId.toLowerCase() : "window:" + item.window?.id;
+}
+
 // Lines of the hover notice: the application and the titles of the first `limit` windows of the
 // entry, plus how many windows are left out.
 // `clean` is applied to each line on its own: names and titles are third-party text.

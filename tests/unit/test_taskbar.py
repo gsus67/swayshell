@@ -302,6 +302,7 @@ class TaskbarTests(unittest.TestCase):
     def test_shell_passes_the_bar_position_to_modules(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         self.assertIn("barPosition: section.barWindow.position", shell)
+        self.assertIn("barMargin: section.barWindow.outerMargin", shell)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_start_menu_and_taskbar_share_pin_changes(self):

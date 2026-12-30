@@ -173,6 +173,19 @@ assert.deepEqual(details({window: {title: '', appId: 'legacy'}}), {lines: ['lega
 assert.deepEqual(details({application: editor, window: draft}, value => '[' + value + ']').lines,
     ['[Editor]', '[Report draft]']);
 
+// Hidden hover notice: one key per window when independent, one per application when combined.
+const keys = (values, grouping) => clean(model.items(values, catalog, [pinned.id], grouping)
+    .map(item => model.noticeKey(item, grouping)));
+const twins = [{id: 2, appId: 'editor'}, {id: 3, appId: 'editor'}, {id: 6, appId: 'Tool'},
+    {id: 8, appId: 'Tool'}, {id: 7}];
+const viewerKey = 'app:' + pinned.id;
+assert.deepEqual(keys(twins, 'independent'),
+    [viewerKey, 'window:2', 'window:3', 'window:6', 'window:8', 'window:7']);
+assert.deepEqual(keys(twins, 'combined'), [viewerKey, 'app:editor.desktop', 'id:tool', 'window:7']);
+// Another window of the group becoming active keeps its key.
+assert.deepEqual(keys(twins.map(window => ({...window, active: window.id === 3 || window.id === 8})), 'combined'),
+    keys(twins, 'combined'));
+
 // A menu is as tall as its entries, up to the maximum; without a known screen it has no cap.
 const column = height => ({contentHeight: height, implicitBackgroundHeight: 40, topInset: 0, bottomInset: 0,
     topPadding: 2, bottomPadding: 2});

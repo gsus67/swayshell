@@ -3,6 +3,7 @@ import QtQuick
 import qs.core
 import qs.ui
 import "../../core/BarGeometry.js" as BarGeometry
+import "../../core/TaskbarModel.js" as TaskbarModel
 
 Rectangle {
     id: dock
@@ -173,7 +174,7 @@ Rectangle {
                 highlighted: modelData.active ?? modelData.window?.active === true
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
-                readonly property string noticeKey: String(modelData.application?.id ?? modelData.window?.id ?? "")
+                readonly property string noticeKey: TaskbarModel.noticeKey(modelData, dock.taskbar?.grouping)
                 onClicked: {
                     dock.dismissed = noticeKey;
                     dock.taskbar?.activate(modelData);

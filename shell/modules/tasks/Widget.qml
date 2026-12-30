@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 import qs.ui
+import "../../core/TaskbarModel.js" as TaskbarModel
 
 BarModule {
     id: widget
@@ -36,7 +37,7 @@ BarModule {
         id: contextMenu
         objectName: "taskbarContextMenu"
         taskbar: widget.taskbar
-        maximumHeight: widget.Screen.height - Theme.barHeight - 2 * Theme.panelGap
+        maximumHeight: widget.Screen.height - Theme.barHeight - widget.barMargin - 2 * Theme.panelGap
         // The list is laid out, or changes, after the menu was placed.
         onHeightChanged: widget.placeMenu()
         onWidthChanged: widget.placeMenu()
@@ -122,7 +123,7 @@ BarModule {
                 highlighted: modelData.active ?? modelData.window?.active === true
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
-                readonly property string noticeKey: String(modelData.application?.id ?? modelData.window?.id ?? "")
+                readonly property string noticeKey: TaskbarModel.noticeKey(modelData, widget.taskbar?.grouping)
                 onClicked: {
                     widget.dismissed = noticeKey;
                     if (!widget.suppressClick) widget.taskbar?.activate(modelData);
