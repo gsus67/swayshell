@@ -1519,9 +1519,10 @@ Los controles aparecen según las herramientas y el hardware disponibles. El
 icono se oculta si faltan todos los controles. La luz nocturna requiere una
 salida con control gamma Wayland. El panel funciona aunque los módulos
 individuales estén desactivados. Debajo de los interruptores lista las redes Wi-Fi
-y los dispositivos Bluetooth emparejados (tres filas con desplazamiento; Intro o un
-clic conecta un perfil guardado, abre el formulario de una red nueva compatible o
-(des)conecta el dispositivo, y la fila enfocada se resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
+(hasta ocho) y los dispositivos Bluetooth emparejados (cada lista se ve entera y
+solo se desplaza el panel; Intro o un clic conecta un perfil guardado, abre el
+formulario de una red nueva compatible o (des)conecta el dispositivo, y la fila
+enfocada se resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
 está apagado, con cualquier tema incluido el clásico, y no se muestra con ese
 módulo visible en la barra para no duplicarlo. Con Eleven y CrystalShell, la barra
 oculta los botones sueltos de red, Bluetooth, audio y batería que este ya muestra. Con

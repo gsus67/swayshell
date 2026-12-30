@@ -6,6 +6,8 @@ Controls.ToolTip {
     id: tooltip
     property string description: ""
     readonly property int maximumTextWidth: 320
+    // For a subclass whose content can be wider than the description.
+    readonly property alias naturalTextWidth: probe.implicitWidth
     delay: 500
     leftPadding: Theme.spacing
     rightPadding: Theme.spacing

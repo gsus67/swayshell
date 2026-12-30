@@ -182,6 +182,8 @@ BarModule {
                     x: at.x
                     y: at.y
                     entry: button.modelData
+                    taskbar: widget.taskbar
+                    iconSource: button.iconSource
                     pointed: titleHover.hovered
                     suppressed: contextMenu.visible || widget.dismissed === button.noticeKey
                 }

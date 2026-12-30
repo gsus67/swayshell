@@ -225,6 +225,8 @@ Rectangle {
                     x: at.x
                     y: at.y
                     entry: button.modelData
+                    taskbar: dock.taskbar
+                    iconSource: button.iconSource
                     pointed: titleHover.hovered
                     suppressed: contextMenu.visible || dock.dismissed === button.noticeKey
                 }
