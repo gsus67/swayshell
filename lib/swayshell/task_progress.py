@@ -38,6 +38,7 @@ def create(title, runtime=None):
         atomic_json(directory / "state.json", {
             "title": title, "phase": "running", "status": t("task.running"), "percent": -1, "question": None,
             "asked": 0, "log": "", "cancellable": True, "declined": False, "summary": "",
+            "notices": [],
         })
     except OSError:
         shutil.rmtree(directory, ignore_errors=True)  # the caller never learns of it, so cannot remove it
@@ -74,13 +75,18 @@ def update(directory, **fields):
         atomic_json(directory / "state.json", {**read(directory), **fields})
 
 
-def note(sentence):
-    """The sentence the window ends with, instead of the generic one, if it can be written."""
+def note(sentence, *, keep=False):
+    """The sentence the window ends with, instead of the generic one, if it can be written.
+
+    A kept one is added after the final sentence instead, whatever that one turns out to be.
+    """
     directory = active()
     if directory is not None:
         # What the task did stands: its last sentence is no reason to report a failure.
         with contextlib.suppress(OSError, ConfigError):
-            update(directory, summary=sentence[:TEXT_LENGTH])
+            text = sentence[:TEXT_LENGTH]
+            # Only the task writes these two, so reading before the update loses nothing.
+            update(directory, **({"notices": [*read(directory)["notices"], text]} if keep else {"summary": text}))
 
 
 def status(sentence):

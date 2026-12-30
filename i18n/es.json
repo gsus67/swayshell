@@ -1162,7 +1162,7 @@
   "startmenu.shell_update_locked": "Ya hay otra actualización o restauración en curso.",
   "startmenu.shell_update_no_checkpoint": "No existe una última versión funcional válida para este checkout.",
   "startmenu.shell_update_ahead_stable": "Ya estás por delante del último release estable; usa --channel main para seguir el desarrollo.",
-  "startmenu.shell_update_backup": "Los commits posteriores al checkpoint se conservarán en la rama local {branch} antes de restaurar.",
+  "startmenu.shell_update_backup": "Tus commits posteriores están guardados en la rama local {branch}.",
   "startmenu.shell_update_state_unsafe": "El directorio de estado debe pertenecer al usuario actual y tener permisos 0700.",
   "startmenu.shell_update_recovery_failed": "Falló la reversión automática; no se pudo restaurar el estado funcional anterior. Ejecuta swayshellctl update --rollback para reintentarlo, o recupera manualmente usando last-working.json en el directorio de estado.",
   "startmenu.shell_update_health_failed": "La comprobación de salud de swayshellctl falló.",

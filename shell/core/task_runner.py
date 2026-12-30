@@ -119,6 +119,7 @@ def follow(directory, command, environment, window):
                 phase, status, percent = "done", state["summary"] or t("task.done"), 100
             else:
                 phase, status = "error", state["summary"] or t("task.failed")
+            status = " ".join([status, *state["notices"]])
             task_progress.update(directory, phase=phase, status=status, percent=percent, question=None,
                                  cancellable=False, log=output.text())
             return True

@@ -76,7 +76,11 @@ if mode == "noisy":  # more than a pipe holds: it breaks or blocks here if nobod
 marker.write_text("done")
 if mode == "summary":
     task_progress.note("Freed 1 MiB")
-sys.exit({"ok": 0, "noisy": 0, "summary": 0, "fail": 1, "auth": 126}[mode])
+if mode in ("kept", "kept-fail"):
+    task_progress.note("Old folder kept.", keep=True)
+    task_progress.note("Freed 1 MiB.")
+    task_progress.note("Keys may not respond.", keep=True)
+sys.exit({"ok": 0, "noisy": 0, "summary": 0, "kept": 0, "kept-fail": 1, "fail": 1, "auth": 126}[mode])
 '''
 
 
@@ -287,6 +291,14 @@ class TaskRunnerTest(unittest.TestCase):
     def test_the_engine_can_give_its_own_final_sentence(self):
         self.assertTrue(self.run_task("summary"))
         self.assertEqual(self.states()[-1]["status"], "Freed 1 MiB")
+
+    def test_kept_notices_follow_the_final_sentence(self):
+        for mode, phase in (("kept", "done"), ("kept-fail", "error")):
+            with self.subTest(mode=mode):
+                self.assertTrue(self.run_task(mode))
+                last = self.states()[-1]
+                self.assertEqual((last["phase"], last["status"]),
+                                 (phase, "Freed 1 MiB. Old folder kept. Keys may not respond."))
 
     def test_declining_or_dismissing_the_password_is_not_an_error(self):
         for mode, answer in (("ok", False), ("auth", True)):

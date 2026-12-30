@@ -749,12 +749,16 @@ class ShellUpdateTests(unittest.TestCase):
         self.newer_version()
         self.assertEqual(self.run_update("y")[0], 0)
         local = self.add_commit(self.clone, "personal", "local work after update")
-        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+        directory = task_progress.create("Update", str(self.root))
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}):
             self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0)
         backups = self.git(self.clone, "for-each-ref", "--format=%(refname:short)",
                            "refs/heads/swayshell-backup-*").splitlines()
         self.assertEqual(len(backups), 1)
         self.assertIn(backups[0], output.getvalue())
+        notice, = task_progress.read(directory)["notices"]
+        self.assertIn(backups[0], notice)
         self.assertEqual(self.git(self.clone, "rev-parse", backups[0]), local)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
         self.assertEqual(self.git(self.clone, "show", backups[0] + ":personal"), "local work after update")
@@ -1659,6 +1663,36 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(state["status"], "Restaurando la versión anterior…")
         self.assertEqual(state["summary"], "La actualización ha fallado y se ha restaurado la versión anterior.")
 
+    def test_progress_window_warns_about_the_keys_after_restoring(self):
+        helper = self.upstream / "scripts/sway-keys.sh"
+        helper.parent.mkdir()
+        helper.write_text("#!/bin/sh\nexit 2\n")
+        self.git(self.upstream, "add", "--", "scripts")
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        helper.write_text((ROOT / "scripts/sway-keys.sh").read_text())
+        self.git(self.upstream, "add", "--", "scripts")
+        self.add_commit(self.upstream, "changed", "panel shortcuts")
+        directory = task_progress.create("Update", str(self.root))
+        real_cli, calls = shell_update.run_cli, []
+
+        def fail_apply(cli, command, error):
+            calls.append(command)
+            if len(calls) == 1:
+                raise shell_update.UpdateError(error)
+            return real_cli(cli, command, error)
+
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}), \
+                patch.object(shell_update, "run_cli", side_effect=fail_apply), \
+                patch("swayshell.task_progress.ask", return_value=True):
+            status, output, _ = self.run_update(language="es")
+        self.assertEqual(status, 1, output)
+        state = task_progress.read(directory)
+        self.assertEqual(state["summary"], "La actualización ha fallado y se ha restaurado la versión anterior.")
+        notice, = state["notices"]
+        self.assertIn("Super+Tab pueden no responder", notice)
+        self.assertIn("recarga Sway", notice)
+
     def test_progress_window_says_it_is_ahead_of_the_stable_release(self):
         self.add_commit(self.clone, "local", "ahead")
         self.assertIn("por delante del último release estable", self.window_summary())
@@ -2308,11 +2342,16 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertIn("is kept next to", output)
         self.assertNotIn("\x1b", output)
         self.assertEqual(self.snapshot(), before)
-        status, output, _ = self.run_update("y")
+        directory = task_progress.create("Update", str(self.root))
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}), \
+                patch("swayshell.task_progress.ask", return_value=True):
+            status, output, _ = self.run_update("y")
         self.assertEqual(status, 0, output)
         backup, = (item for item in self.clone.parent.iterdir() if item != self.clone)
         self.assertTrue(backup.name.startswith("swayshell-src.previous."), backup.name)
         self.assertIn(str(backup), output)
+        notice, = task_progress.read(directory)["notices"]
+        self.assertIn(str(backup), notice)
         self.assertEqual((backup / "first").read_text(), "personal edit")
         self.assertEqual(os.readlink(backup / "published"), str(outside))
         self.assertEqual((backup / "notes\x1b[31m.txt").read_text(), "mine")

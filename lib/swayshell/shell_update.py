@@ -506,7 +506,7 @@ def _restore_checkpoint(repo, data, directory):
         backup = "swayshell-backup-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run_git(git_args(*repo.args, "branch", "--", backup, current),
                 error="startmenu.shell_update_recovery_failed")
-        print(t("startmenu.shell_update_backup", branch=backup))
+        keep_in_sight(t("startmenu.shell_update_backup", branch=backup))
     # --keep refuses to overwrite concurrent tracked edits; never clean user files.
     run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed")
     runtime_path = directory / "resolved.json"
@@ -578,7 +578,7 @@ def apply_adoption(adoption, directory):
         except BaseException:
             os.rename(previous, worktree)
             raise
-    print(t("startmenu.shell_update_adopt_backup", path=previous))
+    keep_in_sight(t("startmenu.shell_update_adopt_backup", path=previous))
 
 
 def print_adoption(adoption):
@@ -642,6 +642,12 @@ def print_header(channel):
     print(t("startmenu.terminal_action", action=t("startmenu.update_shell")))
     print(t("startmenu.shell_update_channel", channel=channel))
     progress("startmenu.shell_update_checking")
+
+
+def keep_in_sight(sentence):
+    """Print it and add it to the progress window's final sentence: Details stays folded."""
+    task_progress.note(sentence, keep=True)
+    print(sentence)
 
 
 def nothing_to_apply(message):
@@ -819,7 +825,7 @@ def restore_version(repo, checkpoint, directory, command):
     finally:
         # Also after a partial restore: the checkout may already be the old one.
         if had_panels and not opens_panels(repo):
-            print(warning)
+            keep_in_sight(warning)
     cli = repo.worktree / "bin/swayshellctl"
     health_check(repo)
     run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
