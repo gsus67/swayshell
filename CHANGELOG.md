@@ -15,8 +15,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Retro Terminal, en oscuro y en claro, para que cualquier pareja quede al menos a 45 de distancia CIELAB
   (dE76), con los mismos mínimos de contraste. El marrón de CrystalShell oscuro pasa a ser un tostado
   claro y, en CrystalShell claro, la barra admite como mucho un 8 % de transparencia (antes, 18 %) para
-  seguir siendo legible. Un color fijo de carpetas elegido antes conserva su tono anterior: vuelve a
-  elegirlo para usar el nuevo.
+  seguir siendo legible. Por eso, en CrystalShell claro la barra con cristal automático se ve más opaca:
+  pasa del 16 al 8 % de transparencia, el máximo legible. Un color fijo de carpetas elegido antes
+  conserva su tono anterior: vuelve a elegirlo para usar el nuevo.
 - **La ventana de la máquina de Windows entra en mosaico.** Dos reglas nuevas en el bloque gestionado de
   sway (`floating disable`, para el cliente de FreeRDP de Wayland y para el de XWayland) la sacan de
   flotante al abrirse, para que ocupe su hueco como las demás. Las escriben las instalaciones nuevas y
