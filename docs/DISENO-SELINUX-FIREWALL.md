@@ -1163,7 +1163,7 @@ grave, siempre. Un rojo que por estética del tema saliera rosa, naranja o azul
 confundiría, así que estos tres colores quedan fuera de la paleta temática.
 Solo cambian de luminosidad para mantener el contraste (relación de
 contraste mínima de 4.5 frente a la superficie, como el umbral de
-`shell/core/Theme.qml:71`): cada token tiene dos tintas literales, una oscura
+`shell/core/Theme.qml:72`): cada token tiene dos tintas literales, una oscura
 y otra clara, y `Theme.qml` elige la que mejor contrasta con la superficie
 realmente pintada (`Theme.surface`), no según el modo oscuro o claro, porque un
 tema, la paleta o la paleta del usuario pueden pintar una superficie clara en
@@ -1222,7 +1222,7 @@ textual `\uFE0E`.
 | `folder` | Contextos de archivos y comprobador de ruta. |
 | `module-toggle` | Sección Booleanos. |
 | `notifications` | Sección Avisos de denegación. |
-| `terminal` / glifo de terminal ya definido en `shell/core/Icons.qml:52,92` | Botón **Abrir terminal** y **Autenticar en terminal**. |
+| `terminal` / glifo de terminal ya definido en `shell/core/Icons.qml:54,96` | Botón **Abrir terminal** y **Autenticar en terminal**. |
 | `about` | Sección Resumen y detalles técnicos desplegables. |
 
 **Glifos nuevos recomendados en `Icons.qml` (solo 3 incorporaciones mínimas):**
@@ -1393,7 +1393,7 @@ independiente comprobando las reglas 1, 2, 3 y 9 de `AGENTS.md`:
 
 | Orden | PR | Alcance concreto | Pruebas y criterios de aceptación |
 | --- | --- | --- | --- |
-| **PR 0** | **Tokens de estado fijos** | Añadir a `shell/core/Theme.qml` `statusGood`, `statusWarn` y `statusBad` como constantes (verde, amarillo y rojo clásicos, con valor oscuro y claro) que no leen `themes/*.json` ni `livePalette`. | Prueba de que los tres tokens son idénticos en los cuatro temas, de que ninguna paleta de usuario los sobrescribe y de que la relación de contraste frente a la superficie es de al menos 4.5 (como el umbral de `shell/core/Theme.qml:71`) en oscuro y claro; sin otros colores fijos en los QML de Seguridad. |
+| **PR 0** | **Tokens de estado fijos** | Añadir a `shell/core/Theme.qml` `statusGood`, `statusWarn` y `statusBad` como constantes (verde, amarillo y rojo clásicos, con valor oscuro y claro) que no leen `themes/*.json` ni `livePalette`. | Prueba de que los tres tokens son idénticos en los cuatro temas, de que ninguna paleta de usuario los sobrescribe y de que la relación de contraste frente a la superficie es de al menos 4.5 (como el umbral de `shell/core/Theme.qml:72`) en oscuro y claro; sin otros colores fijos en los QML de Seguridad. |
 | **PR 1** | **Componentes compartidos y endurecimiento de Cortafuegos** | Crear `SecurityCard.qml`, `CommandConfirmationCard.qml` y `MissingPackageCard.qml`. Adaptar `FirewallView.qml` y `lib/swayshell/firewall.py` para mostrar antes de confirmar la vista previa exacta de 3.1 (el `argv` con `pkexec` o, en `firewalld`, la llamada D-Bus real con método y parámetros) y `lib/swayshell/firewalld_dbus.py` para `preview_call`, y **mantener retirada la opción de desactivar `firewalld` y `ufw`**. Añadir `shield`, `port` y `copy` en `Icons.qml`. | Pruebas unitarias de `preview_command` y `preview_call` (la vista previa coincide carácter a carácter con el `argv` o con los argumentos de la llamada D-Bus que recibe el ejecutor de prueba); prueba de que no existe `argv` de apagado (`disable`/`stop`) ni acción `set-enabled off` en ninguno de los dos motores, de que `StopUnit` no figura en `METHODS` ni en `WRITE_METHODS` y de que la activación de `firewalld` muestra la llamada D-Bus `StartUnit` sin caja de comando ni **Copiar**; prueba de que las cadenas de apagado siguen ausentes, con paridad es/en; pruebas QML de `CommandConfirmationCard` y `FirewallView`; `test_project_rules.py` en verde. |
 | **PR 2** | **Backend Python SELinux (solo lectura: resumen y booleanos)** | Crear `lib/swayshell/selinux.py` (lecturas `sestatus`, `getenforce`, `getsebool -a` y catálogo curado) y `shell/core/selinux_cli.py`. Registrar las rutas absolutas oficiales de SELinux en `tests/unit/test_project_rules.py`. | `tests/unit/test_selinux.py` con fixtures de `Enforcing`, `Permissive`, `Disabled`, `getsebool -a`, `UID 0`, caracteres de control y binarios ausentes; sin sondeos al importar. |
 | **PR 3** | **Ventana unificada `SecurityWindow.qml` y Resumen SELinux** | Crear `SelinuxService.qml`, `SecurityWindow.qml` y `SelinuxSummaryView.qml`. Integrar en `shell/shell.qml` (IPC `selinux`, `firewall`, `security` y cierre al bloquear pantalla) y añadir `SELinux` en `Inicio -> Sistema -> Seguridad`. | Pruebas de navegación lateral/adaptable, compatibilidad hacia atrás de `swayshell open firewall`, ausencia de sondeos al arrancar y modo solo lectura (con `setenforce 1` solo desde `Permissive`: constante `1` en el validador y comprobación previa de `getenforce`, sin reversión ofrecida). |

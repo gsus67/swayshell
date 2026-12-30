@@ -1100,9 +1100,10 @@ tabla de **Instalar → Navegadores**.
 
 swayshell anota lo que instala en `installed-tools.json`, en su directorio de
 estado. **Eliminar → Desarrollo**, **Eliminar → Creación y streaming** y
-**Eliminar → Navegadores** ofrecen solo eso: lo que ya estaba instalado no aparece y, si el registro falta o está
-dañado, no se quita nada. Las dependencias sin uso se retiran solo si llegaron
-con esa instalación. Si otro paquete depende de la herramienta, no se quita.
+**Eliminar → Navegadores** ofrecen solo eso: lo que ya estaba instalado no
+aparece y, si el registro falta o está dañado, no se quita nada. Las
+dependencias sin uso se retiran solo si llegaron con esa instalación. Si otro
+paquete depende de la herramienta, no se quita.
 
 ### Instalar → AI
 

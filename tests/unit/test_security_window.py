@@ -9644,9 +9644,9 @@ class SecurityWindowSourceTests(unittest.TestCase):
             (pu, "36-45"): ("def stop_argv", "return []", ('"stop"',)),
             (view, "1416-1423"): ("IconButton {", "}", ('objectName: "firewallActivate"',)),
             (service, "215-219"): ("// Only activation exists", "}", ("function activate()", '"set-enabled", "on"')),
-            ("shell/core/Theme.qml", "71"): ("readonly property color barForeground", None, ("< 4.5",)),
-            ("shell/core/Icons.qml", "52"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
-            ("shell/core/Icons.qml", "92"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
+            ("shell/core/Theme.qml", "72"): ("readonly property color barForeground", None, ("< 4.5",)),
+            ("shell/core/Icons.qml", "54"): ('"windows-vm": "', None, ('"terminal": ">_"',)),
+            ("shell/core/Icons.qml", "96"): ('"windows-vm": "', None, ('"terminal": "\\uDB80\\uDD8D"',)),
         }
         cited = self.design_line_citations(design, {Path(path).name: path for path, _ in expected})
         self.assertTrue(cited)
