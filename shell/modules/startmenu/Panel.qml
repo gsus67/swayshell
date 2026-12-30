@@ -3,6 +3,7 @@ import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
+import Quickshell
 import qs.core
 import qs.ui
 import "../../core/Resolved.js" as Resolved
@@ -423,7 +424,10 @@ FocusScope {
                 item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
                 "windows_vm")] : [])
         ]),
-        "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
+        "remove-modules": removalEntries((removals.modules ?? []).map(entry => ({
+            id: "remove-module-" + entry.id, label: Theme.plainText(entry.name, Theme.menuTextLimit),
+            glyph: Icons.moduleGlyph(entry.id), removeModule: entry.id
+        }))),
         apps: [
             item("all-apps", "startmenu.all_apps", "apps", "All applications", true),
             appItem("thispc", "startmenu.this_pc", ["thunar.desktop", "org.xfce.thunar.desktop"],
@@ -894,6 +898,18 @@ FocusScope {
     function removalPicker(action, installed, icon, officialIcon = "") {
         return removalEntries(installed ? [Object.assign(appItem("select-" + action, "startmenu.remove_select", [],
             [officialIcon], "Choose what to remove", icon), {removalAction: action})] : []);
+    }
+
+    // swayshellctl asks Yes or No in its own window and removes the module: no terminal. It runs in a unit of
+    // the user so that the reload of the bar never cuts it short.
+    function removeModule(id: string): void {
+        const environment = ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK"]
+            .map(name => [name, Quickshell.env(name)])
+            .filter(pair => pair[1])
+            .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
+        Quickshell.execDetached(["/usr/bin/systemd-run", "--user", "--quiet", "--collect",
+            "--expand-environment=no", "-p", "NoNewPrivileges=yes", "-p", "UMask=0077", ...environment, "--",
+            Quickshell.shellPath("../bin/swayshellctl"), "module", "remove", "--window", "--", id]);
     }
 
     function aiEntry(id: string): var {
@@ -1459,6 +1475,8 @@ FocusScope {
             if (entry.displayOnly)
                 return "";
             if (maintenance.loading) return "startmenu.maintenance_loading";
+            // A module is removed without a terminal.
+            if (entry.removeModule) return "";
             if (maintenance.launching) return "settings.working";
             if (!maintenanceData.foot) return "startmenu.foot_missing";
             if (level === "remove-packages" || level === "remove-aur") {
@@ -1720,6 +1738,10 @@ FocusScope {
             appearance.save(entry.dockKey, String(!entry.switchOn));
         } else if (entry.tool) {
             maintenance.run(entry.toolAction, entry.tool);
+        } else if (entry.removeModule) {
+            // Also from the global search, where the level is not the one of the row.
+            removeModule(entry.removeModule);
+            close();
         } else if (level in removalParents) {
             if (level === "remove-ai" || level === "remove-messaging")
                 maintenance.run(level, entry.id);

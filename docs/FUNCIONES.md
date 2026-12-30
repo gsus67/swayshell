@@ -45,7 +45,7 @@ aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
 **Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.
 **Eliminar → Gaming** quita juegos y lanzadores, como Steam o Lutris, y
 **Eliminar → Compatibilidad** quita Proton-GE. **Eliminar → Módulos**
-permite desactivar módulos integrados y archivar módulos de usuario.
+permite desactivar módulos integrados y borrar módulos de usuario, con una ventana **Sí**/**No**.
 **Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
 El instalador también los ofrece como paquetes opcionales.
 **Sistema → Servidor SSH** activa `sshd.service` o desactiva el servidor,

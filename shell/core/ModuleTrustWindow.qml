@@ -6,15 +6,18 @@ import Quickshell.Wayland
 import qs.core
 import qs.ui
 
-// The Yes/No question to authorize an external module (shell/trust.qml). It sits in the overlay layer and owns
-// the keyboard. No has the focus and Yes is only enabled one second after the window is on screen, so a click
-// or a key meant for something else never accepts. It shows the name and the warning; the rest is behind a
-// details button.
+// The Yes/No question to authorize an external module or to remove a module (shell/trust.qml). It sits in the
+// overlay layer and owns the keyboard. No has the focus and Yes is only enabled one second after the window is
+// on screen, so a click or a key meant for something else never accepts. It shows the name and the warning;
+// to authorize, the rest is behind a details button.
 PanelWindow {
     id: window
 
-    // {id, name, origin, commit, sha256, network, capabilities, required, optional} from swayshellctl.
+    // {id, name, origin, commit, sha256, network, capabilities, required, optional} from swayshellctl, or
+    // {action: "remove" | "disable", id, name} to remove a module.
     property var request: null
+    readonly property string title: I18n.t(request?.action === "remove" ? "modules_manager.remove_title"
+        : request?.action === "disable" ? "modules_manager.disable_title" : "modules_manager.trust_title")
     property bool armed: false
     // Closed again for every request.
     property bool detailsOpen: false
@@ -110,7 +113,7 @@ PanelWindow {
 
                 Line {
                     id: heading
-                    text: I18n.t("modules_manager.trust_title")
+                    text: window.title
                     color: Theme.text
                     font.pixelSize: Math.round(Theme.bodyFontSize * 1.3)
                     font.bold: true
@@ -139,7 +142,9 @@ PanelWindow {
                 }
                 Line {
                     id: warning
-                    text: I18n.t("modules_manager.trust_window_warning")
+                    text: I18n.t(window.request?.action === "remove" ? "modules_manager.remove_window_warning"
+                        : window.request?.action === "disable" ? "modules_manager.disable_window_warning"
+                        : "modules_manager.trust_window_warning")
                     color: Theme.warning
                 }
             }
@@ -200,6 +205,8 @@ PanelWindow {
                 // Joins the keyboard cycle of the buttons: No, Yes, details.
                 IconButton {
                     id: detailsButton
+                    // A removal has nothing technical to show.
+                    visible: !window.request?.action
                     anchors {
                         left: parent.left
                         verticalCenter: parent.verticalCenter
@@ -225,7 +232,7 @@ PanelWindow {
                     extraStop: detailsButton
                     cancelLabel: I18n.t("modules_manager.trust_no")
                     confirmLabel: I18n.t("modules_manager.trust_yes")
-                    question: I18n.t("modules_manager.trust_title")
+                    question: window.title
                     onCanceled: window.answer(false)
                     onConfirmed: window.answer(true)
                 }

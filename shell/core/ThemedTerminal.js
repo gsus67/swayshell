@@ -26,7 +26,6 @@ const maintenanceTitles = {
     "remove-localsend": ["startmenu.remove", "startmenu.localsend"],
     "remove-messaging": ["startmenu.remove", "startmenu.messaging"],
     "remove-mise": ["startmenu.remove", "startmenu.mise"],
-    "remove-modules": ["startmenu.remove", "settings.modules"],
     "remove-proton-ge": ["startmenu.remove", "startmenu.game_proton_ge"],
     "remove-run-exe": ["startmenu.remove", "startmenu.remove_run_exe"],
     "remove-umu-launcher": ["startmenu.remove", "startmenu.game_umu_launcher"],

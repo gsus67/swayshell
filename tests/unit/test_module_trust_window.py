@@ -119,6 +119,17 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 code, output, _ = self.run_shell("trust.qml", patches=patches, request=request)
                 self.assertEqual(code, 1, output)
 
+    def test_a_removal_asks_without_technical_details_and_answers_with_the_same_exit_code(self):
+        script = ("console.log('ASKS', heading.text === I18n.t('modules_manager.{}_title'),"
+                  " warning.text === I18n.t('modules_manager.{}_window_warning'), detailsButton.visible);"
+                  " buttons.confirmItem.clicked()")
+        for action in ("remove", "disable"):
+            with self.subTest(action=action):
+                request = {"action": action, "id": "demo", "name": "Demo"}
+                code, output, _ = self.answer(2500, script.replace("{}", action), request)
+                self.assertEqual(code, 42, output)
+                self.assertIn("ASKS true true false", output)
+
     def test_the_details_are_closed_on_each_new_request(self):
         state = "window.detailsOpen, scroll.visible, detailsButton.label"
         first = (f"console.log('CLOSED', {state}, heading.visible, namePlate.visible, warning.visible,"

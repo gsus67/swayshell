@@ -1161,14 +1161,9 @@ def applied_look():
 
 
 def ask_trust_window(module, *, origin, commit, sha256):
-    """Ask Yes or No in a window of its own process. True only for the exit code of the Yes button.
-
-    No socket, answer file or IPC: a failure, a signal, a timeout, no Quickshell or no Wayland mean No.
-    """
-    if not os.environ.get("WAYLAND_DISPLAY"):
-        return False
+    """Ask in the Yes/No window to authorize `module`."""
     packages = module["packages"]
-    request = json.dumps({
+    return ask_window({
         "id": module["id"],
         "name": one_line(module["name"], 80),
         "origin": shortened_origin(origin),
@@ -1178,9 +1173,17 @@ def ask_trust_window(module, *, origin, commit, sha256):
         "capabilities": plain_text(", ".join(module["permissions"]), 1024),
         "required": shortened_list(package_list(packages.get("required", []))),
         "optional": shortened_list(package_list(packages.get("optional", []))),
-        "lang": current_language(),
-        "look": applied_look(),
     })
+
+
+def ask_window(question):
+    """Ask Yes or No in a window of its own process. True only for the exit code of the Yes button.
+
+    No socket, answer file or IPC: a failure, a signal, a timeout, no Quickshell or no Wayland mean No.
+    """
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return False
+    request = json.dumps({**question, "lang": current_language(), "look": applied_look()})
     try:
         answer = subprocess.run(  # noqa: S603 - absolute Quickshell and bundled QML, without a shell
             [TRUST_QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/trust.qml")],
@@ -1491,7 +1494,47 @@ def module_new(raw_id):
     return 0
 
 
-def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
+def remove_module_from_menu(raw_id, config_dir, state_dir, executable):
+    """`module remove --window`: the removal of the start menu, asked in a Yes/No window and without a terminal.
+
+    A bundled module cannot be deleted: it is disabled. There is nowhere to print, so a failure is notified.
+    """
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    module_id = identifier(raw_id)
+    bundled_root = ROOT / "shell/modules"
+    bundled = (bundled_root / module_id).is_dir()
+    found, _ = discover(bundled_root if bundled else config_dir / "modules", official_roots=(bundled_root,))
+    module = found.get(module_id, {})
+    # A module whose manifest is broken has no name: it can be removed all the same.
+    name = one_line(t(module.get("nameKey", ""), default=module.get("name", module_id)), 80)
+
+    def ask():
+        return ask_window({"action": "disable" if bundled else "remove", "id": module_id, "name": name})
+
+    try:
+        if not bundled:
+            return module_remove(module_id, config_dir, state_dir, executable, ask=ask)
+        if not ask():
+            print(t("cli.module_cancelled"))
+            return 1
+        subprocess.run(  # noqa: S603 - current interpreter and this CLI, validated id, no shell
+            [sys.executable, "-B", str(Path(__file__).resolve()), "disable", "--", module_id], check=True)
+    except (ConfigError, OSError, subprocess.SubprocessError):
+        notify(t("modules_manager.remove_failed_notice", name=name))
+        raise
+    return 0
+
+
+def notify(message):
+    try:
+        subprocess.run(  # noqa: S603 - fixed program, the message is one argument
+            ["/usr/bin/notify-send", "--", "swayshell", message], check=False, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        print(message, file=sys.stderr)
+
+
+def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False, ask=None):
     if os.geteuid() == 0:
         raise ConfigError(t("cli.module_as_root"))
     module_id = identifier(raw_id)
@@ -1508,7 +1551,8 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
         raise ConfigError(t("cli.module_not_installed", id=module_id))
     if target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
         raise ConfigError(t("cli.module_not_installed", id=module_id))
-    if not yes and not confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240)):
+    if not yes and not (ask() if ask is not None else
+                        confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240))):
         print(t("cli.module_cancelled"))
         return 1
     with state_lock(state_dir):
@@ -1718,7 +1762,9 @@ def parse_args():
             named.add_argument("--window", action="store_true", help=t("cli.module_window_help"))
     remove_cmd = module_commands.add_parser("remove", help=t("cli.module_remove_help"))
     remove_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
-    remove_cmd.add_argument("--yes", action="store_true", help=t("cli.module_remove_yes_help"))
+    remove_how = remove_cmd.add_mutually_exclusive_group()
+    remove_how.add_argument("--yes", action="store_true", help=t("cli.module_remove_yes_help"))
+    remove_how.add_argument("--window", action="store_true", help=t("cli.module_remove_window_help"))
     udev_plan_cmd = module_commands.add_parser("udev-plan", help=t("cli.module_udev_plan_help"))
     udev_plan_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
     udev_apply_cmd = module_commands.add_parser("udev-apply", help=t("cli.module_udev_apply_help"))
@@ -1976,6 +2022,8 @@ def execute(args, config_dir):
                                       commit=args.commit, window=args.window)
             if args.module_action == "update":
                 return module_update(args.id, config_dir, state_dir, yes=args.yes)
+        if args.window:
+            return remove_module_from_menu(args.id, config_dir, state_dir, executable)
         return module_remove(args.id, config_dir, state_dir, executable, yes=args.yes)
 
     state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")

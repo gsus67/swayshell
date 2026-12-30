@@ -784,6 +784,47 @@ class ModuleCliTests(unittest.TestCase):
                 self.run_cli("module", "remove", bundled_id, answer="s")
             self.assertTrue((ROOT / "shell/modules" / bundled_id).is_dir())
 
+    def test_remove_window_asks_and_removes_an_enabled_external_module(self):
+        source = make_module(self.root / "source",
+                             self.base_manifest(id="thermalright-lcd", name="Thermalright LCD"))
+        self.assertEqual(self.run_cli("module", "install", str(source), answer="")[0], 0)
+        self.assertEqual(self.run_cli("module", "trust", "thermalright-lcd", answer="thermalright-lcd")[0], 0)
+        self.assertEqual(self.run_cli("enable", "thermalright-lcd")[0], 0)
+        target = self.modules_dir / "thermalright-lcd"
+        asked = []
+        for accepted, expected in ((False, 1), (True, 0)):
+            def answer(question, accepted=accepted):
+                asked.append(question)
+                return accepted
+
+            with self.subTest(accepted=accepted), patch.dict(GLOBALS, ask_window=answer):
+                code, _ = self.run_cli("module", "remove", "--window", "--", "thermalright-lcd",
+                                       input_side_effect=AssertionError("asked in the terminal"))
+                self.assertEqual(code, expected)
+                self.assertEqual(target.is_dir(), not accepted)
+        self.assertEqual(asked, [{"action": "remove", "id": "thermalright-lcd", "name": "Thermalright LCD"}] * 2)
+        self.assertNotIn("thermalright-lcd", load_json(self.config_dir / "config.json").get("modules", {}))
+        self.assertNotIn("thermalright-lcd", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_remove_window_disables_a_bundled_module(self):
+        with patch.dict(GLOBALS, ask_window=lambda _question: True), patch("subprocess.run") as run:
+            self.assertEqual(self.run_cli("module", "remove", "--window", "--", "audio")[0], 0)
+        self.assertEqual(run.call_args.args[0][2:], [str(ROOT / "bin/swayshellctl"), "disable", "--", "audio"])
+        self.assertTrue((ROOT / "shell/modules/audio").is_dir())
+
+    def test_remove_window_removes_a_module_with_a_broken_manifest(self):
+        target = make_module(self.modules_dir / "broken", "{")
+        with patch.dict(GLOBALS, ask_window=lambda _question: True):
+            self.assertEqual(self.run_cli("module", "remove", "--window", "--", "broken")[0], 0)
+        self.assertFalse(target.exists())
+
+    def test_remove_window_notifies_a_failure(self):
+        notices = []
+        with patch.dict(GLOBALS, notify=notices.append), self.assertRaises(ConfigError):
+            self.run_cli("module", "remove", "--window", "--", "missing")
+        self.assertEqual(len(notices), 1)
+        self.assertIn("missing", notices[0])
+
     def test_remove_local_module_disables_and_deletes_only_that_folder(self):
         alpha = make_module(self.root / "alpha", self.base_manifest(id="alpha", name="Alpha"))
         beta = make_module(self.root / "beta", self.base_manifest(id="beta", name="Beta"))

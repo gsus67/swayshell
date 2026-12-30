@@ -124,6 +124,9 @@ bin/swayshellctl module remove taskbar
   (rechaza módulos incluidos en `shell/modules/`), pide confirmación `[S/n]`,
   lo desactiva y limpia sus referencias en la configuración si estaba activo, y
   borra únicamente su carpeta.
+- `module remove --window <id>` es lo que usa el menú Inicio: pregunta en una
+  ventana **Sí**/**No** y, si el módulo es uno incluido, lo desactiva en vez de
+  borrarlo.
 
 ### Ejemplo de barra de tareas (`examples/modules/taskbar/`)
 
