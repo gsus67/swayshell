@@ -19,7 +19,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   escrito a mano no cambia. Una instalación anterior al enlace `swayshell-keys` lo recibe al arrancar el
   servicio; si ese enlace no se puede usar, se avisa sin reemplazar lo que haya en su lugar. Límite: si
   reasignas uno de estos atajos desde Ajustes y después vuelves a una versión anterior, hay que restaurar
-  ese atajo.
+  ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
+  abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
+  ejecutar `scripts/install.sh` y recargar Sway.
 
 - **El recuadro de selección por arrastre ya no tapa los archivos.** El fondo opaco que el CSS de
   `scripts/gtk-appearance.py` pone a las vistas alcanzaba también al recuadro (en Thunar, con el tema

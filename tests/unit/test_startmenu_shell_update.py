@@ -1792,6 +1792,32 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertIn("no user bus", output)
         self.assertEqual(self.actions.read_text().splitlines()[-1], "restart")
 
+    def test_rollback_warns_when_the_restored_key_helper_cannot_open_the_panels(self):
+        helper = self.upstream / "scripts/sway-keys.sh"
+        current = (ROOT / "scripts/sway-keys.sh").read_text()
+        self.newer_version()
+
+        def publish(code, subject):
+            helper.parent.mkdir(exist_ok=True)
+            helper.write_text(code)
+            self.git(self.upstream, "add", "--", "scripts")
+            self.add_commit(self.upstream, "changed", subject)
+            status, output, _ = self.run_update("y")
+            self.assertEqual(status, 0, output)
+
+        publish("#!/bin/sh\nexit 2\n", "old key helper")
+        publish(current, "panel shortcuts")
+        status, output = self.rollback()
+        self.assertEqual(status, 0, output)
+        self.assertIn(f"Run {self.clone / 'scripts/install.sh'} again and reload Sway", output)
+
+        # No warning when the restored version opens the panels too.
+        publish(current, "panel shortcuts again")
+        publish(current + "# newer\n", "newer helper")
+        status, output = self.rollback()
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("reload Sway", output)
+
     def test_rollback_without_checkpoint_is_reported(self):
         with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
             self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 1)

@@ -1139,6 +1139,7 @@
   "startmenu.shell_update_health_failed": "The swayshellctl health check failed.",
   "startmenu.shell_update_restored": "The last working version and its generated state have been restored.",
   "startmenu.shell_update_rollback_confirm": "Restore the last working version? [Y/n]",
+  "startmenu.shell_update_rollback_keys": "Warning: Super, Super+P, Super+E and Super+Tab may not respond with the restored version. Run {path} again and reload Sway (swaymsg reload). If you reassigned one of these shortcuts in Settings, restore it there.",
   "startmenu.shell_update_rollback": "Restore last working version",
   "startmenu.shell_update_main": "Update development (main)",
   "startmenu.shell_update_no_git": "The installed app has no usable Git checkout. Install swayshell from a checkout of the official repository.",

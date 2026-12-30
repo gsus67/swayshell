@@ -1139,6 +1139,7 @@
   "startmenu.shell_update_health_failed": "La comprobación de salud de swayshellctl falló.",
   "startmenu.shell_update_restored": "Se ha restaurado la última versión funcional y su estado generado.",
   "startmenu.shell_update_rollback_confirm": "¿Restaurar la última versión funcional? [S/n]",
+  "startmenu.shell_update_rollback_keys": "Aviso: Super, Super+P, Super+E y Super+Tab pueden no responder con la versión restaurada. Vuelve a ejecutar {path} y recarga Sway (swaymsg reload). Si reasignaste uno de estos atajos en Ajustes, restáuralo allí.",
   "startmenu.shell_update_rollback": "Restaurar última versión funcional",
   "startmenu.shell_update_main": "Actualizar desarrollo (main)",
   "startmenu.shell_update_no_git": "La aplicación instalada no tiene una copia Git utilizable. Instala swayshell desde una copia del repositorio oficial.",
