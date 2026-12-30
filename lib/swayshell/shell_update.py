@@ -620,7 +620,10 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
         repo = locate(path)
         state = checkout_state(repo)
         print_header(channel)
-        return preview_update(path, repo, state, None, directory=directory, assume_yes=assume_yes, channel=channel)
+        # Cancel in the progress window sends SIGTERM: the preview folder must not outlive it.
+        with update_signal_guard():
+            return preview_update(path, repo, state, None, directory=directory, assume_yes=assume_yes,
+                                  channel=channel)
     worktree = path.resolve(strict=True)
     print_header(channel)
     # A closed window or SIGTERM must remove the staging folder too.

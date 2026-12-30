@@ -922,6 +922,32 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(entered, [True])
         install.assert_not_called()
 
+    def test_cancelling_during_the_preview_leaves_no_temporary_folder(self):
+        self.newer_version()
+        temporary = self.root / "tmp"
+        temporary.mkdir()
+        transport = shell_update.subprocess.run.side_effect
+        created = []
+
+        def cancel_during_fetch(args, **options):
+            result = transport(args, **options)
+            if "fetch" in args:
+                created.extend(temporary.glob("swayshell-update-*"))
+                os.kill(os.getpid(), signal.SIGTERM)  # What the Cancel button sends.
+            return result
+
+        shell_update.subprocess.run.side_effect = cancel_during_fetch
+        # Stands for the default action, which would end this test process without any cleanup.
+        unguarded = Mock()
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, unguarded))
+        with patch.object(tempfile, "tempdir", str(temporary)):
+            status, output, prompt = self.run_update("y")
+        unguarded.assert_not_called()
+        self.assertEqual(status, 1, output)
+        prompt.assert_not_called()
+        self.assertEqual(len(created), 1)
+        self.assertEqual(list(temporary.iterdir()), [])
+
     def test_failed_automatic_recovery_explains_manual_recovery_in_both_languages(self):
         self.newer_version()
         for language, warning in (("en", "Automatic rollback failed"), ("es", "Falló la reversión automática")):
