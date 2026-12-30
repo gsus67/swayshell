@@ -128,7 +128,7 @@ Scope {
                 const next = Model.windows(tree);
                 if (next !== null) {
                     service.previews = Model.previews(tree);
-                    // A new list rebuilds the buttons under the pointer, which would ask again.
+                    // A new list may rebuild the buttons under the pointer, which would ask again.
                     if (JSON.stringify(next) === JSON.stringify(service.values)) return;
                     if (next.some(window => !service.values.some(previous => previous.id === window.id)))
                         applications.refresh();

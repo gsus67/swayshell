@@ -200,6 +200,12 @@ function noticeKey(item, grouping) {
     return appId ? "id:" + appId.toLowerCase() : "window:" + item.window?.id;
 }
 
+// An entry and the windows it holds, in any order: an open menu closes when this changes.
+function menuKey(item, grouping) {
+    const windows = item.windows ?? (item.window ? [item.window] : []);
+    return [noticeKey(item, grouping), ...windows.map(window => window.id).sort((a, b) => a - b)].join(" ");
+}
+
 // Lines of the hover notice: the application and the titles of the first `limit` windows of the
 // entry, plus how many windows are left out.
 // `clean` is applied to each line on its own: names and titles are third-party text.
