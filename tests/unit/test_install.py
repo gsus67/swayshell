@@ -2447,6 +2447,25 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(keybindings.read_bytes().splitlines()[2:], [
                 *self.GUARDED_UNBIND, b"bindsym Mod4+t focus mode_toggle"])
 
+    def test_apply_at_start_keeps_a_moved_focus_toggle_when_its_new_default_is_taken(self):
+        for unmine, own in ((b"bindsym Mod4+Control+space exec mine", "an own binding"),
+                            (b"unbindsym Mod4+Control+space", "an own unbindsym")):
+            with self.subTest(own):
+                keybindings = self.overrides_file(
+                    [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
+                    b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
+                self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+                self.sway_config.write_text(
+                    f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n{unmine.decode()}\n"
+                    f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
+                result = self.cli("apply", "--if-missing")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                moved = keybindings.read_bytes().splitlines()
+                # Super+Space stays with the Start menu, and Settings keeps the toggle on its own.
+                self.assertEqual(moved[2:], [b"bindsym Mod4+t focus mode_toggle"])
+                self.assertEqual(json.loads(moved[1].partition(b": ")[2]), [
+                    {**self.override("Mod4+Control+Mod3+F34", "Mod4+t", "focus mode_toggle"), "added": True}])
+
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
         shortcut_file = self.sway_config.parent / "shortcuts"

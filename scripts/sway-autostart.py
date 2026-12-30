@@ -219,6 +219,8 @@ UNBIND_TOGGLE = b"unbindsym Mod4+Control+space"
 # A rolled back base does not bind Mod4+Control+space, and Sway rejects removing a missing binding.
 TOGGLE_GUARD = b"bindsym --no-warn Mod4+Control+space nop"
 CLOSE_WINDOW = b"bindsym Mod1+F4 kill"
+# Stands for the origin of a choice that no base binding holds; a rolled back shell ignores it.
+KEPT_ORIGIN = "Mod4+Control+Mod3+F34"
 # The first line of a keybindings.conf written from Settings (shell/core/SwayKeys.js).
 OVERRIDES_TAG = b"# swayshell-overrides: "
 
@@ -448,6 +450,11 @@ def scan_bindings(content, source):
             if None not in blocks:
                 # The options stay with the command: a binding with --locked or --to-code is not the stock one.
                 commands.setdefault(key, []).append(expand(b" ".join(words[1:index] + words[index + 1:])))
+        elif directive == b"unbindsym" and len(words) == 2 and None not in blocks:
+            # Only the focus toggle's new default: the empty command says nothing runs there now.
+            key = combo_key(expand(words[1]))
+            if key == TOGGLE_COMBO and key in commands:
+                commands[key].append(b"")
     return existing, commands
 
 
@@ -498,7 +505,7 @@ def migrated_overrides(content, commands):
     start, toggle = commands.get(START_COMBO), commands.get(TOGGLE_COMBO)
     # An earlier migration may have added --no-warn to a binding that Settings wrote.
     plain = [line.replace(b"bindsym --no-warn ", b"bindsym ", 1) for line in lines]
-    moved = bool(start) and start[-1].endswith(b" startmenu") and bool(toggle) and toggle[-1] == FOCUS_TOGGLE
+    moved = bool(start) and start[-1].endswith(b" startmenu")
     old = {"mode": "default", "from": "Mod4+space", "command": FOCUS_TOGGLE.decode(), "flags": []}
     item = next((item for item in items if old.items() <= item.items()), None)
     if moved and item is not None and b"unbindsym Mod4+space" in lines:
@@ -512,6 +519,10 @@ def migrated_overrides(content, commands):
             # Another shortcut took Super+Space before this entry applied, so it never got a
             # bindsym: drop it, and the toggle stays on its new default.
             del items[position]
+        elif not toggle or toggle[-1] != FOCUS_TOGGLE:
+            # The new default holds something of the user's: the toggle's choice stays on its own.
+            del lines[index]
+            item.update({"from": KEPT_ORIGIN, "added": True})
         elif first is None and item.get("to") == new:
             # The user's choice is the default now: nothing is left to override.
             del items[position]

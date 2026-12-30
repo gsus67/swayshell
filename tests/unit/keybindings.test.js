@@ -397,3 +397,26 @@ swapText.split('\n').forEach(line => {
     if (action === 'bindsym') bound.add(combo);
     if (action === 'unbindsym') assert.ok(bound.delete(combo), line);
 });
+
+// A moved toggle whose new default is taken: no base binding holds it, only its override does.
+const takenBase = keys.parseConfig(
+    'bindsym Mod4+space exec swayshell-keys startmenu\nbindsym Mod4+Control+space exec mine').bindings;
+const kept = {...move('Mod4+Control+Mod3+F34', 'Mod4+t', 'focus mode_toggle'), added: true};
+const keptText = keys.renderOverrides(takenBase, [kept]);
+assert.deepEqual(plain(keys.parseOverrides(keptText)), [kept]);
+assert.equal(keptText.split('\n').slice(2).join('\n'), 'bindsym Mod4+t focus mode_toggle\n');
+const comboCommands = list => plain(list).map(binding => [binding.combo, binding.command]).sort();
+const shown = keys.applyOverrides(takenBase, [kept]);
+assert.deepEqual(comboCommands(shown), [['Mod4+Control+space', 'exec mine'],
+    ['Mod4+space', 'exec swayshell-keys startmenu'], ['Mod4+t', 'focus mode_toggle']]);
+const toggleRow = shown.find(binding => binding.combo === 'Mod4+t');
+assert.equal(keys.restoreOverride([kept], toggleRow), null, 'there is no default to go back to');
+const again = keys.upsertOverride([kept], keys.planReassign(shown, toggleRow, 'Mod4+y'));
+assert.deepEqual(plain(again), [{...kept, to: 'Mod4+y'}]);
+assert.match(keys.renderOverrides(takenBase, again), /^bindsym Mod4\+y focus mode_toggle$/m);
+// Reassigning Start neither claims the toggle nor drops it.
+const startRow = shown.find(binding => binding.combo === 'Mod4+space');
+const startMoved = keys.upsertOverride([kept], keys.planReassign(shown, startRow, 'Mod4+u'));
+assert.deepEqual(comboCommands(keys.applyOverrides(takenBase, startMoved)), [
+    ['Mod4+Control+space', 'exec mine'], ['Mod4+t', 'focus mode_toggle'],
+    ['Mod4+u', 'exec swayshell-keys startmenu']]);

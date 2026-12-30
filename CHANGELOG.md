@@ -16,6 +16,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - El instalador también respeta los atajos propios escritos en un bloque `bindsym { … }`. Al migrar
   `keybindings.conf`, lo que lee Ajustes coincide con lo que carga Sway, y el archivo sigue siendo
   válido si se vuelve a la versión anterior.
+- Si Super+Ctrl+Espacio ya tiene algo propio (o se ha quitado en la configuración de Sway), «Alternar
+  foco flotante» movido desde Ajustes sigue en su tecla, y Super+Espacio abre Inicio.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
