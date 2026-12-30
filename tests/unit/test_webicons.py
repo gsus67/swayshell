@@ -1,3 +1,4 @@
+import ast
 import base64
 import contextlib
 import io
@@ -599,6 +600,35 @@ class WebIconsTests(unittest.TestCase):
         argv = self.curl_calls()[0]
         self.assertNotIn("--resolve", argv)
         self.assertNotIn("--noproxy", argv)
+        self.assertNotIn("--insecure", argv)
+
+    def test_the_unverified_certificate_serves_only_the_icon_of_a_web_launcher(self):
+        # AGENTS.md rule 1(g): --insecure and the local network connection are for that icon and nothing else.
+        insecure, uses = set(), {"LocalSite": set(), "local_addresses": set(), "launcher_icon": set()}
+        for folder in ("bin", "lib", "shell", "scripts"):
+            for path in (ROOT / folder).rglob("*"):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                source = path.read_text(encoding="utf-8", errors="replace")
+                name = path.relative_to(ROOT).as_posix()
+                if "--insecure" in source:
+                    insecure.add(name)
+                if path.suffix != ".py":
+                    continue
+                for top in ast.parse(source).body:
+                    for node in ast.walk(top):
+                        used = getattr(node, "id", None) or getattr(node, "attr", None) or (
+                            node.name if isinstance(node, ast.alias) else None)
+                        if used in uses:
+                            uses[used].add((name, getattr(top, "name", "<module>")))
+        icons, maintenance = "shell/modules/startmenu/webicons.py", "shell/modules/startmenu/maintenance.py"
+        self.assertEqual(insecure, {icons})
+        self.assertEqual(uses, {
+            "LocalSite": {(icons, "_pinned"), (icons, "_request"), (icons, "_fetch_page"),
+                          (maintenance, "<module>"), (maintenance, "launcher_icon")},
+            "local_addresses": {(maintenance, "launcher_icon")},
+            "launcher_icon": {(maintenance, "web_app_mutation")},
+        })
 
     def test_real_curl_connects_to_the_checked_address_whatever_the_form_of_the_name(self):
         curl, openssl = self.webicons["CURL"], shutil.which("openssl")
