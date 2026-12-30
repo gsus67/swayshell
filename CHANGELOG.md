@@ -77,6 +77,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
   abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
   ejecutar `scripts/install.sh` y recargar Sway.
+
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
