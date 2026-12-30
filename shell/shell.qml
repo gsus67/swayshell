@@ -555,7 +555,7 @@ ShellRoot {
                 for (const host of hosts) {
                     if (!shown.includes(host.entry.id))
                         continue;
-                    for (const id of host.replaces)
+                    for (const id of host.replaces.concat(host.standsBy))
                         if (!shown.includes(id))
                             standIns[id] = host.entry.id;
                 }

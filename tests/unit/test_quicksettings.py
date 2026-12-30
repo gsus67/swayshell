@@ -2200,6 +2200,17 @@ ShellRoot {
             requireStrip(3, true);
             requireIcons(["statusNetwork", "statusBluetooth", "statusVolume"],
                 ["network", "bluetooth", "audio"], "sin batería");
+            // Without a battery, a button that stands in for the power one still leads to the profiles.
+            stoodIn = ["battery"];
+            const powerLink = find(panel.item, "battery");
+            require(powerLink.visible && powerLink.actionable
+                && powerLink.icon === Icons.glyph("profile-performance")
+                && powerLink.label === I18n.t("battery.power_profile"), "sin batería no hay acceso a los perfiles");
+            opened = [];
+            powerLink.Accessible.pressAction();
+            require(JSON.stringify(opened) === '["battery"]', "no abre los perfiles: " + opened);
+            stoodIn = null;
+            require(!powerLink.visible, "fila de energía con su botón en la barra");
             bar.item.vertical = false;
             phase++;
         } else if (phase === 6) {

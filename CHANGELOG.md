@@ -19,6 +19,50 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se usa Papirus sin colorear de forma provisional, anotado en `settings.ini` para no confundirlo con un
   tema elegido por ti. Límites: solo con Papirus (si elegiste otro tema de iconos se respeta y entonces no
   se borra ningún tema generado).
+## v0.1.124
+
+- **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había
+  forma de llegar a los perfiles de rendimiento. Con batería no cambia; sin ella lleva el icono de
+  rendimiento, abre los mismos perfiles (con un aviso si el servicio no está disponible) y no ofrece
+  mostrar el porcentaje.
+- **La ventana de módulos lee los instalados y trae el repositorio oficial.** Siempre decía «No se
+  pudieron leer los módulos instalados»: `swayshellctl module list --json` imprime una lista y la ventana
+  solo aceptaba objetos. El repositorio oficial de módulos de swayshell (`gsus67/swayshell-modulos`, una
+  carpeta por módulo) aparece ya escrito; no se descarga nada hasta pulsar «Buscar módulos». Sus módulos
+  se tratan como oficiales: «Instalar» los instala, autoriza y activa, y al actualizarlos se vuelven a
+  autorizar. Solo vale para exactamente esa dirección `https`; cualquier otro origen se sigue autorizando
+  en una terminal, escribiendo el ID. Si no se puede descargar un repositorio, el aviso pide comprobar la
+  conexión y la dirección.
+
+- **«Montar al iniciar» admite discos NTFS.** `lsblk` los llama `ntfs` y la lista de sistemas
+  admitidos solo tenía `ntfs3`, así que todos salían como «no compatible». La línea de fstab es de tipo
+  `ntfs` (ntfs-3g) con `nofail`, `uid`/`gid` del usuario, `umask=022`, `nosuid`, `nodev` y `norecover`.
+  Antes de cambiar nada, `ntfs-3g.probe` comprueba el disco sin montarlo: si Windows lo dejó hibernado
+  o sin cerrar, si está montado o si no se puede comprobar, no se toca y se dice qué hacer. Se usa
+  ntfs-3g y no el driver `ntfs3` porque este no detecta la hibernación en los arranques posteriores.
+  El instalador ofrece `ntfs-3g` en las opciones de discos.
+  La línea lleva además `windows_names`. La partición de recuperación de Windows no se ofrece. Antes de
+  confirmar un NTFS se avisa de que, si es la de Windows (C:), se podría borrar Windows, y de que
+  hibernar este equipo con el disco montado y arrancar Windows puede estropearlo. La confirmación exige
+  escribir «s» (Enter no acepta). El primer montaje lo hace systemd (`daemon-reload` y `start` de la
+  unidad `.mount`), para que ntfs-3g no dependa de la terminal.
+
+- **Un disco desenchufado ya no impide activar o quitar otro.** `findmnt --verify` rechaza las líneas de
+  discos ausentes aunque lleven `nofail`. Las que ya estaban en `/etc/fstab`, con `nofail` o `noauto` y
+  el disco desenchufado, quedan fuera de esa comprobación; el resto de errores se sigue rechazando.
+- **Inicio se abre antes con la tecla Super.** Cada pulsación arrancaba `swayshellctl` en Python antes
+  de enviar la llamada IPC (unos 0,12 s frente a 0,03 s de la propia llamada). Super, la paleta de
+  búsqueda, Archivos y la vista de tareas pasan ahora por `~/.local/bin/swayshell-keys`, un script de
+  shell que envía la llamada a la misma instancia; si algo falla, `swayshellctl` sigue dando el mensaje de
+  error en el idioma configurado. Super y la búsqueda cambian al recargar Sway solo si la configuración
+  incluye `sway-base.conf`; los atajos de un bloque ya generado por el instalador (búsqueda, Archivos y
+  vista de tareas) siguen funcionando como antes hasta volver a ejecutar `scripts/install.sh`, y un atajo
+  escrito a mano no cambia. Una instalación anterior al enlace `swayshell-keys` lo recibe al arrancar el
+  servicio; si ese enlace no se puede usar, se avisa sin reemplazar lo que haya en su lugar. Límite: si
+  reasignas uno de estos atajos desde Ajustes y después vuelves a una versión anterior, hay que restaurar
+  ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
+  abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
+  ejecutar `scripts/install.sh` y recargar Sway.
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la

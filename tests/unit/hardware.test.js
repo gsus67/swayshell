@@ -31,6 +31,17 @@ test('sysfs accepts system batteries by type and excludes absent and peripheral 
     assert.equal(model.battery({...battery, type: 'Mains'}, 'BAT0'), null);
     assert.equal(model.battery(f.battery, 'AC'), null);
 });
+test('a present but unreadable system battery is still a system battery', () => {
+    const broken = {type: 'Battery\n', present: '1\n', capacity: '', status: ''};
+    assert.equal(model.battery(broken, 'BAT0'), null);
+    assert.equal(model.systemBattery(broken, 'BAT0'), true);
+    assert.equal(model.systemBattery(broken, 'CMB1'), true);
+    assert.equal(model.systemBattery({capacity: ''}, 'BAT1'), true);
+    assert.equal(model.systemBattery({...broken, present: '0'}, 'BAT0'), false);
+    assert.equal(model.systemBattery({...broken, scope: 'Device'}, 'BAT0'), false);
+    assert.equal(model.systemBattery({...broken, type: 'Mains'}, 'BAT0'), false);
+    assert.equal(model.systemBattery({}, 'AC'), false);
+});
 test('Bluetooth data stays data and operations only accept paired MACs', () => {
     const state = model.bluetooth(f.show, f.devices, f.paired, f.connected);
     assert.equal(state.powered, true);

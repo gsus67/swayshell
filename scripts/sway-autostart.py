@@ -195,11 +195,11 @@ FLOAT_UTILITIES = b'for_window [app_id="^swayshell-(task-manager|system-informat
 LEGACY_UTILITY_BORDER = b'for_window [app_id="^swayshell-(task-manager|system-information)$"] border pixel'
 TERMINAL_BORDER = b'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-manager|system-information)$"] border csd'
 WINDOW_RULES = (FLOAT_ABOUT, FLOAT_MAINTENANCE, FLOAT_UTILITIES, TERMINAL_BORDER)
-OPEN_FILES = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
+OPEN_FILES = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshell-keys files"
 OPEN_TASK_MANAGER = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
-OPEN_TASK_VIEW = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshellctl task-view"
+OPEN_TASK_VIEW = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshell-keys task-view"
 # The search palette of crystalshell; the command does nothing with other themes.
-OPEN_SEARCH = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshellctl search"
+OPEN_SEARCH = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"
 NEXT_WINDOW = b"bindsym Mod1+Tab focus next"
 PREVIOUS_WINDOW = b"bindsym Mod1+Shift+Tab focus prev"
 DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MANAGER,
