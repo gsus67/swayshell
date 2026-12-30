@@ -25,6 +25,8 @@ from swayshell.i18n import t, using_language  # noqa: E402 - lib goes on sys.pat
 PYTHON = "/usr/bin/python3"
 QUICKSHELL = "/usr/bin/quickshell"
 STARTMENU = ROOT / "shell/modules/startmenu"
+# Writes of how a task ended, a moment apart, before its window is given up.
+END_ATTEMPTS = 10
 ENGINES = {
     "maintenance": lambda language, action, value: [str(STARTMENU / "maintenance.py"), "run", language, action, value],
     "cleanup": lambda language, action, _value: [str(STARTMENU / "cleanup.py"), "terminal", language, action],
@@ -58,7 +60,7 @@ def stop(directory, engine):
 
 
 def follow(directory, command, environment, window):
-    """Run the engine, keep its output in the state and record how it ended.
+    """Run the engine, keep its output in the state and record how it ended; False if that cannot be written.
 
     Once the engine runs, a state that cannot be written is no reason to leave it: closing its pipe would
     cut the action half way, and raising would send the same action to a terminal again.
@@ -69,7 +71,7 @@ def follow(directory, command, environment, window):
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError:
         task_progress.update(directory, phase="error", status=t("task.failed"), cancellable=False)
-        return
+        return True
     stopped = dirty = False
     published = 0.0
     with engine:
@@ -103,18 +105,24 @@ def follow(directory, command, environment, window):
                 break
     code = engine.returncode
     percent = -1
-    try:
-        state = task_progress.read(directory)
-        if stopped or state["declined"] or code == 126:  # 126: the password dialog was dismissed
-            phase, status = "cancelled", t("startmenu.terminal_cancelled")
-        elif code == 0:
-            phase, status, percent = "done", state["summary"] or t("task.done"), 100
-        else:
-            phase, status = "error", state["summary"] or t("task.failed")
-        task_progress.update(directory, phase=phase, status=status, percent=percent, question=None,
-                             cancellable=False, log=output.text())
-    except (OSError, ConfigError) as error:
-        print(error, file=sys.stderr)
+    for attempt in range(END_ATTEMPTS):
+        if attempt:
+            time.sleep(0.3)
+        try:
+            state = task_progress.read(directory)
+            if stopped or state["declined"] or code == 126:  # 126: the password dialog was dismissed
+                phase, status = "cancelled", t("startmenu.terminal_cancelled")
+            elif code == 0:
+                phase, status, percent = "done", state["summary"] or t("task.done"), 100
+            else:
+                phase, status = "error", state["summary"] or t("task.failed")
+            task_progress.update(directory, phase=phase, status=status, percent=percent, question=None,
+                                 cancellable=False, log=output.text())
+            return True
+        except (OSError, ConfigError) as error:
+            failure = error
+    print(failure, file=sys.stderr)
+    return False
 
 
 def run_task(title, engine, window, *, ready_timeout=15):
@@ -132,8 +140,9 @@ def run_task(title, engine, window, *, ready_timeout=15):
             return False
         if not wait_ready(directory, shown, ready_timeout):
             return False
-        follow(directory, engine, environment, shown)
-        shown.wait()  # the result stays until the person closes it
+        if follow(directory, engine, environment, shown):
+            shown.wait()  # the result stays until the person closes it
+        # Else the window would look busy for ever, without a Close button: it is closed below.
         return True
     finally:
         if shown is not None and shown.poll() is None:

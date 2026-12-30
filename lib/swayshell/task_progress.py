@@ -19,7 +19,8 @@ from swayshell.i18n import t
 
 TASK_ENV = "SWAYSHELL_TASK_DIR"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
-LINES, LINE_LENGTH, TEXT_LENGTH = 200, 200, 20000
+# A line holds a whole path or command: what is accepted must be readable to its end.
+LINES, LINE_LENGTH, TEXT_LENGTH = 200, 4096, 20000
 # Bytes kept of a line still arriving: enough for its first LINE_LENGTH characters despite colour codes.
 PARTIAL_BYTES = 65536
 
@@ -67,10 +68,12 @@ def update(directory, **fields):
 
 
 def note(sentence):
-    """The sentence the window ends with, instead of the generic one."""
+    """The sentence the window ends with, instead of the generic one, if it can be written."""
     directory = active()
     if directory is not None:
-        update(directory, summary=sentence[:TEXT_LENGTH])
+        # What the task did stands: its last sentence is no reason to report a failure.
+        with contextlib.suppress(OSError, ConfigError):
+            update(directory, summary=sentence[:TEXT_LENGTH])
 
 
 def _stopped(directory):
@@ -101,7 +104,8 @@ def _review(text):
         return t("task.truncated", count=count) + "\n"
 
     room = TEXT_LENGTH - len(warning(len(text)))
-    return warning(text[room:].rstrip("\n").count("\n") + 1) + text[:room]
+    # A newline right at the cut ends the last line shown, not one that is missing.
+    return warning(text[room:].removeprefix("\n").rstrip("\n").count("\n") + 1) + text[:room]
 
 
 def ask(kind, prompt, *, options=(), text="", directory=None, timeout=None):
@@ -156,7 +160,8 @@ class Output:
 
     @staticmethod
     def clean(line):
-        return ANSI.sub("", line.decode("utf-8", "replace")).rstrip()[:LINE_LENGTH]
+        text = ANSI.sub("", line.decode("utf-8", "replace")).rstrip()
+        return text if len(text) <= LINE_LENGTH else text[:LINE_LENGTH - 1] + "…"
 
     def text(self):
         return "\n".join(filter(None, [*self.lines, self.clean(self.partial)]))

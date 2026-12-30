@@ -158,17 +158,41 @@ class TaskStateTest(unittest.TestCase):
             self.assertEqual(warning, t("task.truncated", count=text[len(kept):].rstrip("\n").count("\n") + 1))
         self.assertLessEqual(len(shown), task_progress.TEXT_LENGTH)
 
+    def test_a_line_that_ends_at_the_cut_is_not_counted_as_missing(self):
+        written = []
+        real = task_progress.atomic_json
+        (self.directory / "closed").write_text("1")
+        with using_language("en"), patch.object(
+                task_progress, "atomic_json", lambda path, data: written.append(data) or real(path, data)):
+            room = task_progress.TEXT_LENGTH - len(t("task.truncated", count=10000) + "\n")
+            self.ask("yesno", "Continue?", text="x" * room + "\n" + "a\n" * 100)
+            warning, kept = written[0]["question"]["text"].split("\n", 1)
+            self.assertEqual(kept, "x" * room)
+            self.assertEqual(warning, t("task.truncated", count=100))
+
+    def test_a_final_sentence_that_cannot_be_written_is_not_an_error(self):
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(self.directory)}), \
+                patch.object(task_progress, "update", side_effect=OSError(errno.ENOSPC, "full")):
+            task_progress.note("Freed 1 MiB")
+
     def test_a_long_line_reads_the_same_however_it_arrives(self):
-        for line in (b"A" * 250 + b"B" * 250, b"\x1b[31m" * 100 + b"A" * 250 + b"B" * 250,
-                     "ñ".encode() * 300 + b"end"):
-            for size in (1, 7, 64, 201, len(line) + 1):
+        length = task_progress.LINE_LENGTH
+        for line in (b"A" * length + b"B" * 250, b"\x1b[31m" * 100 + b"A" * length + b"B" * 250,
+                     "ñ".encode() * length + b"end"):
+            for size in (7, 201, 65536, len(line) + 1):
                 with self.subTest(line=line[:12], size=size):
                     output = task_progress.Output()
                     data = line + b"\n"
                     for start in range(0, len(data), size):
                         output.feed(data[start:start + size])
                     self.assertEqual(output.text(), task_progress.Output.clean(line))
-                    self.assertEqual(len(output.text()), task_progress.LINE_LENGTH)
+                    self.assertEqual(len(output.text()), length)
+                    self.assertTrue(output.text().endswith("…"))
+
+    def test_a_long_path_or_command_is_shown_whole(self):
+        for line in ("  • " + "d/" * 110 + "file-name.py", "git " + "-c option=value " * 35 + "origin"):
+            with self.subTest(length=len(line)):
+                self.assertEqual(task_progress.Output.clean(line.encode()), line)
 
     def test_only_an_own_absolute_folder_counts_as_a_task(self):
         for value in (None, "", "relative", self.runtime + "/missing"):
@@ -269,6 +293,29 @@ class TaskRunnerTest(unittest.TestCase):
                     self.assertTrue(self.run_task("noisy", action="close-after-answer"))
                 self.assertTrue(self.marker.exists())
                 self.assertEqual(self.leftovers(), [])
+
+    def test_the_window_never_stays_working_when_the_end_cannot_be_written(self):
+        real = task_progress.update
+        for failures in (1, 1000):
+            with self.subTest(failures=failures):
+                left = [failures]
+
+                def update(directory, left=left, **fields):
+                    if "phase" in fields and left[0]:
+                        left[0] -= 1
+                        raise OSError(errno.ENOSPC, "full")
+                    real(directory, **fields)
+
+                self.marker.unlink(missing_ok=True)
+                started = time.monotonic()
+                with patch.object(task_progress, "update", update), patch("sys.stderr", new=io.StringIO()):
+                    self.assertTrue(self.run_task("ok"))
+                # The fake window stays 20 s while the state says it is running.
+                self.assertLess(time.monotonic() - started, 15)
+                self.assertTrue(self.marker.exists())
+                self.assertEqual(self.leftovers(), [])
+                if failures == 1:
+                    self.assertEqual(self.states()[-1]["phase"], "done")
 
     def test_a_window_that_does_not_start_runs_nothing(self):
         for window in ([str(self.root / "missing")], [sys.executable, "-I", "-c", "raise SystemExit(1)"]):

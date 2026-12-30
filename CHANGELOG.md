@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las tareas largas del menú se siguen en una ventana de progreso,** con los detalles técnicos ocultos
+  hasta pedirlos. Las rutas y órdenes largas se muestran enteras, y lo que aun así se corte lleva «…»;
+  el aviso de lista incompleta cuenta bien las líneas que faltan. Si no se puede escribir la frase
+  final, la tarea no se da por fallida; si no se puede escribir el resultado, se reintenta y, si sigue
+  fallando, la ventana se cierra en vez de quedarse como trabajando.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
