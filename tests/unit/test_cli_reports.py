@@ -437,7 +437,7 @@ class CliReportTests(unittest.TestCase):
         for arguments, choices, internal in (
             (("overflow",), "{add,remove,list}", "operation"),
             (("set",), "{lang,screen-off,first-steps}", "key"),
-            (("module",), "{install,scan,update,validate,trust,new,remove,udev-plan,udev-apply}", "module_action"),
+            (("module",), "{install,scan,update,validate,trust,new,remove,udev-plan,udev-apply,setup}", "module_action"),
             ((), "{" + top, "action"),
         ):
             with self.subTest(arguments=arguments):

@@ -15,7 +15,9 @@ import "ThemedTerminal.js" as ThemedTerminal
 // pkexec for a helper that writes a udev uaccess rule generated from a fixed template, after the user has
 // seen that rule, the identity of the connected device (read from sysfs) and its SHA-256 and confirmed (the
 // helper's real limit is its closed list of devices, its fixed template and its strict arguments, not the
-// hash). The source is only read (never executed) until the user confirms the SHA-256 shown: the confirmation
+// hash). A module with a setup recipe (lib/swayshell/module_setup.py) also shows what is missing once it is
+// installed or enabled, and `swayshellctl module setup` does it, with one password request, only after the
+// person presses the button. The source is only read (never executed) until the user confirms the SHA-256 shown: the confirmation
 // is passed back to swayshellctl, which aborts if the content is no longer exactly that one. Nothing is read
 // when the shell starts; the window looks at the installed modules only when it is opened, and at a source
 // only when the user asks.
@@ -63,6 +65,10 @@ FloatingWindow {
     property var permission: null
     property string permissionId: ""
     property var permissionTarget: null
+    // What `module setup --check` says is missing for the selected module, or null, and the module whose setup
+    // failed last (its button says to retry).
+    property var setup: null
+    property string setupFailedId: ""
     // Counts the times the window was closed: the answer of a scan or a review that was asked before is dropped.
     property int generation: 0
     readonly property bool listing: chosen === null && permission === null
@@ -80,6 +86,8 @@ FloatingWindow {
     onSelectedIdChanged: {
         if (confirming === "remove" && selectedId !== confirmingId)
             confirming = "";
+        setup = null;
+        checkSetup();
     }
     onChosenChanged: {
         if (confirming === "install" && (chosen?.id !== confirmingId || chosen?.sha256 !== confirmingSha))
@@ -113,6 +121,7 @@ FloatingWindow {
         permissionTarget = null;
         enableAfter = false;
         found = null;
+        setup = null;
         notice = "";
         detail = "";
     }
@@ -170,9 +179,11 @@ FloatingWindow {
             .map(name => [name, Quickshell.env(name)])
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
+        // A setup may wait for the password and install packages: it gets longer than the other calls.
+        const limit = !confined && args[1] === "setup" ? "2700s" : "180s";
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--expand-environment=no", ...(confined ? ["-p", "NoNewPrivileges=yes"] : []), "-p", "UMask=0077",
-            "-p", "RuntimeMaxSec=180s", ...environment, "--",
+            "-p", "RuntimeMaxSec=" + limit, ...environment, "--",
             controller, ...args];
     }
 
@@ -197,8 +208,52 @@ FloatingWindow {
         runner.operation = operation;
         runner.generation = generation;
         runner.permissionFor = operation === "udev_plan" ? permissionId : "";
-        runner.command = command(args);
+        // The setup asks pkexec for the helper, so its unit must not set NoNewPrivileges either.
+        runner.command = operation === "setup" ? unitCommand(args, false) : command(args);
         runner.running = true;
+    }
+
+    // Asks what the selected module still needs; it only reads files and elevates nothing.
+    function checkSetup(): void {
+        const entry = current;
+        if (!visible || checker.running || !entry || entry.enabled !== true || entry.trusted !== true
+                || !/^[a-z][a-z0-9-]{0,63}$/.test(entry.id ?? ""))
+            return;
+        checker.moduleId = entry.id;
+        checker.command = command(["module", "setup", "--check", "--", entry.id]);
+        checker.running = true;
+    }
+
+    // Does what is missing, after the person saw it and pressed the button.
+    function finishSetup(): void {
+        if (busy || !setup || setup.id !== current?.id || !/^[a-z][a-z0-9-]{0,63}$/.test(setup.id ?? ""))
+            return;
+        setupFailedId = "";
+        runner.target = setup.id;
+        run("setup", ["module", "setup", "--", setup.id]);
+    }
+
+    // The text of what is missing, one line for each thing.
+    function setupSummary(): string {
+        if (!setup)
+            return "";
+        const lines = [I18n.t("modules_manager.setup_pending")];
+        if ((setup.packages ?? []).length > 0)
+            lines.push(I18n.t("modules_manager.setup_packages", {packages: joined(setup.packages)}));
+        if (setup.permission === true)
+            lines.push(I18n.t("modules_manager.setup_permission"));
+        if (setup.root === true)
+            lines.push(I18n.t("modules_manager.setup_password"));
+        lines.push(I18n.t("modules_manager.setup_service"));
+        if (setup.connected !== true)
+            lines.push(I18n.t("modules_manager.setup_disconnected"));
+        return lines.join("\n");
+    }
+
+    // What the setup started is stopped first; the module is disabled even if that failed, and it is said.
+    function disableModule(moduleId: string): void {
+        runner.target = moduleId;
+        run("setup_stop", ["module", "setup", "--remove", "--", moduleId]);
     }
 
     // The last JSON object or array printed: swayshellctl prints one per call (`list --json` prints an array).
@@ -397,6 +452,24 @@ FloatingWindow {
             permission = plan;
             return;
         }
+        if (operation === "setup") {
+            const answer = parse(output);
+            if (ok && answer !== null && answer.error === "") {
+                notice = "modules_manager.setup_ready";
+            } else {
+                setupFailedId = runner.target;
+                notice = "modules_manager.setup_failed";
+                detail = answer && typeof answer.message === "string" ? plain(answer.message, 240) : lastLine(errors);
+            }
+            reload();
+            return;
+        }
+        if (operation === "setup_stop") {
+            const failure = ok ? "" : plain(parse(output)?.message ?? "", 240) || lastLine(errors);
+            run("disable", ["apply", "--disable=" + runner.target]);
+            detail = failure;
+            return;
+        }
         if (!ok) {
             confirming = "";
             notice = operation === "scan" ? "modules_manager.scan_failed"
@@ -460,6 +533,24 @@ FloatingWindow {
                 .sort((first, second) => first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
             if (!window.installed.some(entry => entry.id === window.selectedId))
                 window.selectedId = "";
+            window.checkSetup();
+        }
+    }
+
+    Process {
+        id: checker
+        property string moduleId: ""
+        stdinEnabled: false
+        stdout: StdioCollector { id: checked }
+        onExited: (code, exitStatus) => {
+            // The selection moved on while it ran: that module is asked for instead.
+            if (window.current?.id !== checker.moduleId) {
+                window.checkSetup();
+                return;
+            }
+            const data = code === 0 && exitStatus === 0 ? window.parse(checked.text) : null;
+            window.setup = data && data.id === checker.moduleId && data.supported === true && data.done !== true
+                ? data : null;
         }
     }
 
@@ -469,6 +560,8 @@ FloatingWindow {
         // The window generation and the driver whose permissions were read when the call started.
         property int generation: 0
         property string permissionFor: ""
+        // The module being set up or stopped.
+        property string target: ""
         stdinEnabled: false
         stdout: StdioCollector { id: output }
         stderr: StdioCollector { id: errors }
@@ -923,6 +1016,26 @@ FloatingWindow {
                 }
             }
 
+            // What the selected module still needs, shown before anything is asked for.
+            StatusText {
+                id: setupText
+                Layout.fillWidth: true
+                visible: window.confirming === "" && window.listing && window.setup !== null
+                    && window.setup.id === window.current?.id && window.current?.enabled === true
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                text: window.setupSummary()
+            }
+
+            IconButton {
+                Layout.alignment: Qt.AlignRight
+                visible: setupText.visible
+                label: I18n.t(window.setupFailedId === window.setup?.id ? "modules_manager.setup_retry"
+                    : "modules_manager.setup_continue")
+                enabled: !window.busy
+                onClicked: window.finishSetup()
+            }
+
             StatusText {
                 Layout.fillWidth: true
                 visible: text !== ""
@@ -944,6 +1057,8 @@ FloatingWindow {
                         return I18n.t("modules_manager.waiting_terminal");
                     if (elevator.running)
                         return I18n.t("modules_manager.waiting_authorization");
+                    if (runner.running && runner.operation === "setup")
+                        return I18n.t("modules_manager.setup_working");
                     const message = window.notice ? I18n.t(window.notice)
                         : window.busy ? I18n.t("settings.working") : "";
                     return window.detail ? message + " " + window.detail : message;
@@ -1041,8 +1156,10 @@ FloatingWindow {
                     enabled: !window.busy
                     onClicked: {
                         const enabling = window.current.enabled !== true;
-                        window.run(enabling ? "enable" : "disable",
-                            ["apply", (enabling ? "--enable=" : "--disable=") + window.current.id]);
+                        if (enabling)
+                            window.run("enable", ["apply", "--enable=" + window.current.id]);
+                        else
+                            window.disableModule(window.current.id);
                     }
                 }
 

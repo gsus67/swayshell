@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import shell_update, system_information, udev_uaccess, units
+from swayshell import module_setup, shell_update, system_information, udev_uaccess, units
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
@@ -1173,6 +1173,20 @@ def module_udev_apply(args):
     return 0 if not key else 1
 
 
+def module_setup_command(args, config_dir, state_dir):
+    """Check, finish or stop the one-step setup of a module (see lib/swayshell/module_setup.py)."""
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    module_id = identifier(args.id)
+    if args.check:
+        print(json.dumps(module_setup.status(module_id, config_dir, state_dir), ensure_ascii=True))
+        return 0
+    action = module_setup.stop if args.remove else module_setup.apply
+    key = action(module_id, config_dir, state_dir)
+    print(json.dumps({"error": key, "message": module_setup.message(key)}, ensure_ascii=True))
+    return 0 if not key else 1
+
+
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
                    no_overwrite=False, commit=None):
     if os.geteuid() == 0:
@@ -1296,7 +1310,13 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
     print(t("cli.module_updated", id=module_id))
     if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
         action = "enable" if keep_enabled else "disable"
-        return execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
+        status = execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
+        if status == 0 and keep_enabled and module_setup.marked(module_id, state_dir):
+            # The new code repeats the user step; a failure leaves it pending, the update is done.
+            key = module_setup.finish(module_id, modules_dir.parent, state_dir)
+            if key:
+                print(module_setup.message(key), file=sys.stderr)
+        return status
     return 0
 
 
@@ -1373,6 +1393,10 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
     if not yes and not confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240)):
         print(t("cli.module_cancelled"))
         return 1
+    # What its setup started is stopped while its authorized code is still there; a failure does not keep it.
+    key = module_setup.stop(module_id, config_dir, state_dir)
+    if key:
+        print(module_setup.message(key), file=sys.stderr)
     with state_lock(state_dir):
         if modules_dir.is_symlink():
             raise ConfigError(t("manifest.root_symlink"))
@@ -1589,6 +1613,11 @@ def parse_args():
                                 help=t("cli.module_udev_product_help"))
     udev_apply_cmd.add_argument("--sha256", type=sha256_text, metavar="SHA256",
                                 help=t("cli.module_udev_sha256_help"))
+    setup_cmd = module_commands.add_parser("setup", help=t("cli.module_setup_help"))
+    setup_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
+    setup_mode = setup_cmd.add_mutually_exclusive_group()
+    setup_mode.add_argument("--check", action="store_true", help=t("cli.module_setup_check_help"))
+    setup_mode.add_argument("--remove", action="store_true", help=t("cli.module_setup_remove_help"))
     choices_of(module_commands)
     choices_of(commands)
     args = parser.parse_args()
@@ -1804,6 +1833,8 @@ def execute(args, config_dir):
         return 0
     if args.action == "module":
         state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
+        if args.module_action == "setup":
+            return module_setup_command(args, config_dir, state_dir)
         with termination_guard():
             if args.module_action == "trust":
                 return module_trust(args.id, config_dir, state_dir, expected_sha256=args.sha256)

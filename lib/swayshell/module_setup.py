@@ -1,0 +1,170 @@
+"""One-step setup of a module that needs Fedora packages and access to a USB device.
+
+The recipes are written here and, for the part that needs root, again in scripts/udev_uaccess_helper.py (a test
+compares them): a module cannot declare or change what is installed. Root only receives the ID of the recipe;
+the module's own code runs as the user, from the authorized snapshot. Nothing here runs when the shell
+starts: it is called after the person installs or enables the module, or asks to retry.
+"""
+
+import os
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+from swayshell import udev_uaccess
+from swayshell.config import ConfigError, atomic_bytes
+from swayshell.i18n import t
+from swayshell.manifest import module_fingerprint, read_trust
+
+ROOT = Path(__file__).resolve().parents[2]
+SETUP_PROGRAM = ROOT / "scripts" / "udev_helper_setup.py"
+# `packages` maps each Fedora package to the file that shows it is installed, `device` is one of
+# `udev_uaccess.ALLOWED_DEVICES`, and `apply` and `remove` are actions of the module's `script`.
+RECIPES = {
+    "thermalright-lcd": {
+        "packages": {"gcc": "/usr/bin/gcc"},
+        "device": ("usb", "0416", "5302"),
+        "script": "bin/thermalright_lcd.py",
+        "apply": "setup",
+        "remove": "disable",
+    },
+}
+# Longer than what the root side allows itself (the package installation and the rule).
+ROOT_TIMEOUT_SECONDS = 2100
+USER_TIMEOUT_SECONDS = 600
+# Exit statuses of `udev_helper_setup.py setup`, those of pkexec and of the helper.
+ROOT_ERRORS = {**udev_uaccess.HELPER_REFUSALS,
+               udev_uaccess.HELPER_REJECTED: "module_setup.rejected",
+               udev_uaccess.HELPER_INCOMPLETE: "udev.incomplete",
+               11: "module_setup.not_fedora",
+               12: "module_setup.packages_failed",
+               126: "udev.cancelled",
+               udev_uaccess.PKEXEC_NOT_AUTHORIZED: "udev.not_authorized"}
+
+
+def recipe(module_id):
+    return RECIPES.get(module_id)
+
+
+def fedora():
+    try:
+        return platform.freedesktop_os_release().get("ID") == "fedora"
+    except OSError:
+        return False
+
+
+def missing_packages(entry):
+    return [name for name, path in entry["packages"].items() if not os.path.exists(path)]
+
+
+def trusted_code(module_id, config_dir, state_dir):
+    """(snapshot, sha256) of the authorized code of the installed module, or None. Never the installed tree."""
+    trust_dir = state_dir / "module-trust"
+    try:
+        record = module_fingerprint(config_dir / "modules" / module_id)
+        if read_trust(trust_dir, module_id) != record:
+            return None
+        snapshot = trust_dir / "code" / module_id / record["sha256"]
+        if ((trust_dir / "code").is_symlink() or snapshot.parent.is_symlink()
+                or module_fingerprint(snapshot) != record):
+            return None
+    except (ConfigError, OSError):
+        return None
+    return snapshot, record["sha256"]
+
+
+def marker(module_id, state_dir):
+    """The file that records which code finished its setup."""
+    return state_dir / "module-setup" / module_id
+
+
+def marked(module_id, state_dir):
+    try:
+        return marker(module_id, state_dir).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def status(module_id, config_dir, state_dir):
+    """What is missing, read from files only (no process is started)."""
+    entry = recipe(module_id)
+    if entry is None or not fedora():
+        return {"id": module_id, "supported": False}
+    packages = missing_packages(entry)
+    permission = udev_uaccess.installed_rule(*entry["device"]) is not True
+    try:
+        connected = bool(udev_uaccess.connected_devices(*entry["device"][1:]))
+    except OSError:
+        connected = False
+    code = trusted_code(module_id, config_dir, state_dir)
+    root = bool(packages) or permission
+    return {"id": module_id, "supported": True, "packages": packages, "permission": permission,
+            "connected": connected, "root": root,
+            "done": not root and code is not None and marked(module_id, state_dir) == code[1]}
+
+
+def run_module_action(code, entry, action, runner):
+    """Run one action of the authorized script as the user; True when it succeeded.
+
+    Without bytecode files: one written inside the snapshot would change its fingerprint.
+    """
+    try:
+        # What it prints goes to stderr: the standard output of the command is its JSON answer.
+        result = runner([sys.executable, "-B", str(code / entry["script"]), action], stdin=subprocess.DEVNULL,
+                        stdout=2, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, check=False,
+                        timeout=USER_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def finish(module_id, config_dir, state_dir, *, runner=subprocess.run):
+    """The user step (compile if needed and enable the service); returns "" or the i18n key of the failure."""
+    entry = recipe(module_id)
+    if entry is None:
+        return "module_setup.unsupported"
+    code = trusted_code(module_id, config_dir, state_dir)
+    if code is None:
+        return "module_setup.untrusted"
+    # Written before the action: a setup that fails halfway may have started something, so it is stopped too.
+    atomic_bytes(marker(module_id, state_dir), b"unfinished")
+    if not run_module_action(code[0], entry, entry["apply"], runner):
+        return "module_setup.unfinished"
+    atomic_bytes(marker(module_id, state_dir), code[1].encode("ascii"))
+    return ""
+
+
+def apply(module_id, config_dir, state_dir, *, runner=subprocess.run):
+    """Do what is missing: the root part in one elevation, then the user step. Returns "" or an i18n key."""
+    entry = recipe(module_id)
+    if entry is None or not fedora():
+        return "module_setup.unsupported"
+    # Before asking for the password: without authorized code the setup could not be finished.
+    if trusted_code(module_id, config_dir, state_dir) is None:
+        return "module_setup.untrusted"
+    if status(module_id, config_dir, state_dir)["root"]:
+        try:
+            result = runner([sys.executable, "-B", str(SETUP_PROGRAM), "setup", module_id], stdout=2,
+                            check=False, timeout=ROOT_TIMEOUT_SECONDS)
+        except (OSError, subprocess.SubprocessError):
+            return "module_setup.root_failed"
+        if result.returncode != 0:
+            return ROOT_ERRORS.get(result.returncode, "module_setup.root_failed")
+    return finish(module_id, config_dir, state_dir, runner=runner)
+
+
+def stop(module_id, config_dir, state_dir, *, runner=subprocess.run):
+    """Stop what the setup started, before the module is disabled or removed; "" when there was nothing."""
+    entry = recipe(module_id)
+    if entry is None or not marked(module_id, state_dir):
+        return ""
+    code = trusted_code(module_id, config_dir, state_dir)
+    if code is None or not run_module_action(code[0], entry, entry["remove"], runner):
+        return "module_setup.stop_failed"
+    marker(module_id, state_dir).unlink(missing_ok=True)
+    return ""
+
+
+def message(key):
+    return t(key) if key else ""

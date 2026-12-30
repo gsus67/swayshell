@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La configuración de un módulo con dispositivo USB se termina con un clic.** Para los módulos con
+  receta incluida (por ahora, la pantalla LCD Thermalright), el gestor de módulos muestra lo que falta y,
+  al pulsar «Continuar», instala los paquetes de Fedora y el permiso del dispositivo con una sola
+  contraseña y activa su servicio con tu usuario. También `swayshellctl module setup ID`.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
