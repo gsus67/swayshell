@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
+  pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
+  misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.
 - **El menú Inicio se cierra en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
   terminaba el lanzamiento. El lanzamiento y el guardado de recientes ya no dependen del menú: siguen
   aunque se abra otro panel o se vuelva a pedir Inicio, que se abre como siempre. Si la aplicación no se
