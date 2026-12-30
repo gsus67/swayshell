@@ -164,8 +164,13 @@ BarModule {
                     acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                     // Forgotten once the release is handled: the keyboard has no press to compare with.
                     onPressedChanged: {
-                        if (pressed) button.pressedKey = button.menuKey;
-                        else pressForgetLater.restart();
+                        if (pressed) {
+                            // A pending forget from the previous release must not clear this press.
+                            pressForgetLater.stop();
+                            button.pressedKey = button.menuKey;
+                        } else {
+                            pressForgetLater.restart();
+                        }
                     }
                 }
                 Timer {

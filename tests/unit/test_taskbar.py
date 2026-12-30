@@ -257,8 +257,10 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_click_is_ignored_when_the_list_reorders_before_the_release(self):
         data = self.probe(REORDER_CLICK_PROBE)
+        # again_*: a second press before the first one is forgotten is not forgotten with it.
         expected = {"left": [], "middle": [], "right": [], "still_left": ["activate:1"],
                     "still_middle": ["secondary:1"], "still_right": ["menu:1"],
+                    "again_left": [], "again_middle": [],
                     "no_press": ["activate:2"], "resized": []}
         self.assertEqual(data, {"widget": expected, "dock": expected})
 
@@ -1607,6 +1609,17 @@ ShellRoot {
         mouse.mouseRelease(button, button.width / 2, button.height / 2, which);
         return actions;
     }
+    // Clicks and presses again before the first press is forgotten; then reorders the list and releases.
+    function again(button, which) {
+        click(button, which, false);
+        actions = [];
+        mouse.mousePress(button, button.width / 2, button.height / 2, which);
+        // The forgetting left pending by the first release would run here, with the button held.
+        mouse.wait(20);
+        mock.items = [two, one];
+        mouse.mouseRelease(button, button.width / 2, button.height / 2, which);
+        return actions;
+    }
     // The window the open context menu is for, if it is open.
     function menu(surface) {
         const menu = surface.contextMenu;
@@ -1638,6 +1651,8 @@ ShellRoot {
                     result.still_middle = root.click(button, Qt.MiddleButton, false);
                     result.left = root.click(button, Qt.LeftButton, true);
                     result.middle = root.click(button, Qt.MiddleButton, true);
+                    result.again_left = root.again(button, Qt.LeftButton);
+                    result.again_middle = root.again(button, Qt.MiddleButton);
                 } else if (phase === 4) {
                     root.click(button, Qt.RightButton, true);
                     result.right = root.menu(surface);
