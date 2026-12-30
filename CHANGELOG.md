@@ -14,6 +14,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - Los reciben las instalaciones nuevas y quien no haya cambiado ni añadido ningún atajo, al ejecutar
   el instalador o al actualizar. Si cambiaste o añadiste alguno, en Ajustes o en tu configuración de
   Sway, tus teclas quedan exactamente como antes y puedes poner los nuevos desde Ajustes.
+- **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
+  terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
+  la instalación de los paquetes elegidos.
 
 ## v0.1.125
 
