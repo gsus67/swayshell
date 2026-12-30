@@ -338,6 +338,8 @@ class TaskbarTests(unittest.TestCase):
     def test_notice_close_button_closes_its_window_without_focusing_it(self):
         data = self.probe(NOTICE_CLOSE_PROBE)
         self.assertEqual(data["names"], ["Close window"] * 2)
+        # A press and a release on different sides of the button's edge do nothing.
+        self.assertEqual(data["across"], [[], True])
         # One card of two: the notice stays and follows the new list.
         self.assertEqual(data["one"], [[[3, "kill"]], True])
         self.assertEqual(data["updated"], ["Notes"])
@@ -2173,6 +2175,11 @@ ShellRoot {
     function click(item, y) {
         events.mouseClick(item, item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
     }
+    // Press and release at two points of the item, too close to each other to be a drag.
+    function slip(item, from, to) {
+        events.mousePress(item, from, item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+        events.mouseRelease(item, to, item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+    }
     Timer {
         interval: 150; running: true; repeat: true
         property int step: 0
@@ -2186,6 +2193,9 @@ ShellRoot {
                 tip.pointed = true;
             } else if (step === 1) {
                 root.result.names = closers.map(button => button.Accessible.name);
+                root.slip(closers[1], 2, -2);
+                root.slip(closers[1], -2, 2);
+                root.result.across = [root.dispatched.slice(), tip.visible];
                 root.click(closers[1]);
                 root.result.one = [root.dispatched.slice(), tip.visible];
                 // As the next tree read would.

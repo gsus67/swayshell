@@ -46,9 +46,10 @@ Rectangle {
     }
     // With the default gesture policy it takes no exclusive grab, so the close button keeps its tap.
     TapHandler {
-        // A tap on the close button is only for that button.
+        // A tap that starts or ends on the close button is only for that button.
         onTapped: eventPoint => {
-            if (!closer.contains(closer.mapFromItem(thumbnail, eventPoint.position)))
+            const onCloser = point => closer.contains(closer.mapFromItem(thumbnail, point));
+            if (!onCloser(eventPoint.pressPosition) && !onCloser(eventPoint.position))
                 thumbnail.picked();
         }
     }
