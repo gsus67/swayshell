@@ -233,7 +233,7 @@ Item {
             }
 
             // Tiles are declared one by one so that a state change never recreates the focused one.
-            // A Flow and not a Grid: the last tile of a short row is wider, so that no hole shows.
+            // Every tile is one column wide, also when it is alone on its row.
             Flow {
                 id: tiles
                 objectName: "elevenTiles"
@@ -252,8 +252,7 @@ Item {
 
                 function widthFor(slot: int): real {
                     const column = offered.slice(0, slot).filter(Boolean).length % columns;
-                    const end = slot === offered.lastIndexOf(true) ? width : columnStart(column + 1) - spacing;
-                    return end - columnStart(column);
+                    return columnStart(column + 1) - spacing - columnStart(column);
                 }
 
                 width: parent.width
