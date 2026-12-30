@@ -440,10 +440,8 @@ FocusScope {
             }))],
         autologin: [],
         security: [
-            item("selinux", "startmenu.selinux", "shield",
-                "SELinux Enforcing Permissive Política de seguridad policy mode modo booleanos booleans contextos contexts puertos ports avisos alerts setroubleshoot Security Seguridad"),
             item("firewall", "startmenu.firewall", "firewall",
-                "Firewall Cortafuegos ufw firewalld puertos ports Security Seguridad"),
+                "SELinux Enforcing Permissive Política de seguridad policy mode modo booleanos booleans contextos contexts avisos alerts setroubleshoot Firewall Cortafuegos ufw firewalld puertos ports Security Seguridad"),
             item("disks", "startmenu.disks", "drive",
                 "Disks Particiones Discos Montar particiones unidades Automatic disk mounting mount automount boot startup Montaje automático discos montar al arrancar Security Seguridad", true),
             item("autologin", "startmenu.autologin", "locked",
@@ -1222,7 +1220,7 @@ FocusScope {
                 compatibility: "install", ai: "install",
                 development: "install", tools: "install", creation: "install",
                 shortcuts: "system", settings: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
-                security: "system", firewall: "security", selinux: "security", disks: "security",
+                security: "system", firewall: "security", disks: "security",
                 autologin: "security",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
         // A disk unplugged while its actions were open has no row left: select the first one.
@@ -1763,12 +1761,12 @@ FocusScope {
                 diskRunner.arguments = [entry.diskAction, entry.disk.name];
                 diskRunner.running = true;
             }
-        } else if (entry.id === "firewall" || entry.id === "selinux") {
+        } else if (entry.id === "firewall") {
             const controller = services?.firewall;
             const targetScreen = panel.screen;
             if (controller) {
                 panel.close();
-                controller.openOn(targetScreen, entry.id);
+                controller.openModule(targetScreen, "security");
             }
         } else if (entry.id === "system-information") {
             maintenance.run(entry.id, JSON.stringify({

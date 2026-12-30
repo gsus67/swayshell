@@ -263,7 +263,7 @@ class ProportionTests(unittest.TestCase):
         security = panel_source[panel_source.index("        security: ["):
                                 panel_source.index("        system: [")]
         self.assertIn('item("security", "security.title", "locked"', system)
-        for entry in ('item("selinux"', 'item("firewall"', 'item("disks"', 'item("autologin"'):
+        for entry in ('item("firewall"', 'item("disks"', 'item("autologin"'):
             with self.subTest(entry=entry):
                 self.assertNotIn(entry, system)
                 self.assertIn(entry, security)
@@ -275,7 +275,7 @@ class ProportionTests(unittest.TestCase):
                          "the automatic mounting shortcut must not be a separate entry")
         self.assertIn("Montaje automático discos", security,
                       "Disks must inherit the automatic mounting search words")
-        for parent in ('security: "system"', 'firewall: "security"', 'selinux: "security"', 'disks: "security"',
+        for parent in ('security: "system"', 'firewall: "security"', 'disks: "security"',
                        'autologin: "security"'):
             with self.subTest(parent=parent):
                 self.assertIn(parent, panel_source)
@@ -2216,6 +2216,11 @@ ShellRoot {
             opened++;
             lastScreen = targetScreen;
         }
+        property string lastModule: ""
+        function openModule(targetScreen, moduleId) {
+            lastModule = moduleId;
+            openOn(targetScreen);
+        }
     }
     QtObject {
         id: exeSaves
@@ -2316,9 +2321,9 @@ ShellRoot {
                     "apps,install,remove,update,appearance,modules,system,first-steps,energy", "wrong Spanish root order");
                 root.require(!panel.categories.some(entry => entry.id === "security"),
                     "Security must not be a first-level category");
-                const securityIds = ["selinux", "firewall", "disks", "autologin"];
+                const securityIds = ["firewall", "disks", "autologin"];
                 root.require(panel.pages.security.map(entry => entry.id).join(",") === securityIds.join(","),
-                    "Security must contain SELinux, Firewall, Disks and automatic login in order");
+                    "Security must contain SELinux and firewall, Disks and automatic login in order");
                 for (const id of securityIds) {
                     const owners = Object.keys(panel.pages).filter(page => panel.pages[page].some(entry => entry.id === id));
                     root.require(owners.join(",") === "security", "Security entry duplicated or moved: " + id);
@@ -2352,6 +2357,7 @@ ShellRoot {
                         ["mounting", "disks"],
                         ["cortafuegos", "firewall"],
                         ["firewall", "firewall"],
+                        ["selinux", "firewall"],
                         ["discos", "disks"],
                         ["disks", "disks"]
                     ]) {
@@ -2372,16 +2378,7 @@ ShellRoot {
                             root.require(panel.page === "system", "Search result lost the System parent");
                         }
                     }
-                    for (const query of ["puertos", "ports"]) {
-                        panel.setPage("root");
-                        panel.searchField.text = query;
-                        for (const id of ["selinux", "firewall"]) {
-                            const results = panel.matches.filter(entry => entry.id === id);
-                            root.require(results.length === 1 && results[0].page === "security",
-                                "Global search must find " + id + " once by ports: " + language + " " + query);
-                        }
-                    }
-                    for (const query of ["puerto", "port"]) {
+                    for (const query of ["puertos", "ports", "puerto", "port"]) {
                         panel.setPage("root");
                         panel.searchField.text = query;
                         const results = panel.matches.filter(entry => entry.id === "firewall");
@@ -2392,7 +2389,7 @@ ShellRoot {
                                          "avisos", "alerts", "setroubleshoot"]) {
                         panel.setPage("root");
                         panel.searchField.text = query;
-                        const results = panel.matches.filter(entry => entry.id === "selinux");
+                        const results = panel.matches.filter(entry => entry.id === "firewall");
                         root.require(results.length === 1 && results[0].page === "security",
                             "Global search must find SELinux by what its window shows: " + language + " " + query);
                     }
@@ -2643,8 +2640,8 @@ ShellRoot {
                     && panel.matches.filter(match => match.parentLabel === "Aplicaciones").length === 2
                     && panel.matches.some(match => match.parentLabel === "Sistema › Predeterminadas")
                     && panel.matches.filter(match => match.id === "settings").length === 1
-                    && panel.matches.filter(match => match.id === "selinux").length === 1
-                    && panel.matches[4].id === "selinux"
+                    && panel.matches.filter(match => match.id === "firewall").length === 1
+                    && panel.matches[4].id === "firewall"
                     && panel.implicitHeight === normalHeight, "root search missed apps or changed the menu height");
                 host.press(Qt.Key_Escape);
                 root.require(host.isOpen && !panel.filtering && panel.implicitHeight === normalHeight,
@@ -3769,13 +3766,14 @@ ShellRoot {
                 panel.setPage("system");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "security"));
                 const fw = panel.menuEntries.find(entry => entry.id === "firewall");
-                root.require(fw?.label === "Firewall" && panel.interactive(fw),
-                    "System > Security must offer Firewall");
+                root.require(fw?.label === I18n.t("startmenu.firewall") && panel.interactive(fw),
+                    "System > Security must offer SELinux and firewall");
                 panel.activate(fw);
                 phase = 64;
             } else if (phase === 64 && !host.isOpen) {
-                root.require(firewall.opened === 1 && firewall.lastScreen !== null,
-                    "Firewall must open its own window on the active screen");
+                root.require(firewall.opened === 1 && firewall.lastScreen !== null
+                    && firewall.lastModule === "security",
+                    "The Security window must open on the active screen, on its last section");
                 widget.widget.togglePanel();
                 phase = 93;
             } else if (phase === 93 && host.isOpen) {
