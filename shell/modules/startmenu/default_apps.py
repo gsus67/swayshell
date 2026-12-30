@@ -113,10 +113,10 @@ def current_default(role, env, apps):
         with tempfile.TemporaryDirectory(prefix="swayshell-terminal-") as cache:
             return xdg([XDG_TERMINAL, "--print-id"], {**env, "XDG_CACHE_HOME": cache}).split(":")[0]
     ids = {app["id"] for app in apps}
-    if role == "files" and not chosen_folder_id(env):
-        # Thunar stays the default file manager until the person chooses another one.
-        if thunar := next((desktop_id for desktop_id in THUNAR_IDS if desktop_id in ids), ""):
-            return thunar
+    # Thunar stays the default file manager until the person chooses another one.
+    if (role == "files" and not chosen_folder_id(env)
+            and (thunar := next((desktop_id for desktop_id in THUNAR_IDS if desktop_id in ids), ""))):
+        return thunar
     for mime in ROLES[role]:
         desktop_id = xdg([XDG_MIME, "query", "default", mime], env)
         if desktop_id in ids:
@@ -151,9 +151,9 @@ def chosen_folder_id(env):
                 section = line
                 continue
             key, _, value = line.partition("=")
-            if section == "[Default Applications]" and key.strip() == "inode/directory":
-                if desktop_id := value.split(";")[0].strip():
-                    return desktop_id
+            if (section == "[Default Applications]" and key.strip() == "inode/directory"
+                    and (desktop_id := value.split(";")[0].strip())):
+                return desktop_id
     return ""
 
 

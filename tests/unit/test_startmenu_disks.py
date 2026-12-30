@@ -1023,15 +1023,6 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
     assert.deepEqual(Array.from(messages[0]), ['/usr/bin/notify-send', '--',
         'startmenu.this_pc', 'startmenu.files_failed']);
 }
-// Without any file manager nothing is launched and the failure is reported (Super+E skips the menu's check).
-const terminal = {running: false};
-const failures = [];
-const context = vm.createContext({data: {thunar: false, nautilus: false}, terminal, launching: false,
-    launchFinished: (success, files) => failures.push([success, files])});
-vm.runInContext(method(service, 'openComputer'), context);
-context.openComputer();
-assert.equal(terminal.running, false);
-assert.deepEqual(failures, [[false, true]]);
 """
         subprocess.run([node, "-e", script], cwd=ROOT, check=True, timeout=10)  # noqa: S603 - resolved node, script built by this test
 

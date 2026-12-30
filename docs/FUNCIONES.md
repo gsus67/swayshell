@@ -83,9 +83,9 @@ la interfaz (radios de controles y paneles, grosor de borde, estilo de filas e
 interruptores cuadrados o en píldora mediante la clave `shape`; consulta la
 [guía de temas](TEMAS.md) y [Diseño y arquitectura](DISENO.md)). La paleta de swayshell
 se aplica a GTK 3 y GTK 4 (también a los colores de libadwaita, los de Nautilus)
-y cambia con el tema de Apariencia. Al abrirlo desde **Este equipo**, Thunar abre en
-vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
-una selección redondeada en el panel lateral. Los iconos siguen el modo:
+y cambia con el tema de Apariencia. La primera vez que se abre desde **Este equipo**, Thunar queda en
+vista de iconos, con la barra de menú oculta y la ruta y el buscador compactos; lo que
+cambies después se conserva. El panel lateral lleva una selección redondeada. Los iconos siguen el modo:
 swayshell usa Papirus-Dark en oscuro y Papirus en claro (el instalador incluye
 Papirus y las miniaturas de `tumbler`), y los aplica también mediante `gsettings` cuando está disponible.
 Las carpetas usan el color de acento o el fijado en **Color de carpetas**

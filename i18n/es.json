@@ -1441,7 +1441,7 @@
   "startmenu.hibernate_unavailable": "Logind no ofrece hibernación. Comprueba la memoria de intercambio, la configuración de reanudación y los permisos.",
   "startmenu.apps": "Aplicaciones",
   "startmenu.this_pc": "Este equipo",
-  "startmenu.thunar_missing": "Thunar no está instalado.",
+  "startmenu.thunar_missing": "No hay ningún explorador de archivos instalado.",
   "startmenu.files_failed": "No se pudo abrir Este equipo en el explorador de archivos.",
   "shell.gtk_theme_failed": "No se pudo actualizar el tema GTK.",
   "startmenu.confirm_action": "¿Confirmar «{action}»?",

@@ -164,6 +164,30 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(execute("install-component", "yay"), 7)
         confirm.assert_called_once()
 
+    def test_nautilus_installs_only_on_fedora(self):
+        execute = self.helper["execute"]
+        forbidden = {name: Mock(side_effect=AssertionError(name)) for name in (
+            "component_available", "ensure_component", "package_context", "package_source",
+            "component_command", "confirm_command", "set_recommended", "confirm")}
+        for system in ("arch", "debian", "ubuntu", ""):
+            for action, value in (("install-component", "nautilus"), ("install-default", "files")):
+                with (
+                    self.subTest(system=system, action=action),
+                    patch.dict(execute.__globals__, {"distribution": lambda system=system: system, **forbidden}),
+                    patch("subprocess.run", side_effect=AssertionError("subprocess.run")) as run,
+                    patch("subprocess.Popen", side_effect=AssertionError("subprocess.Popen")) as popen,
+                ):
+                    self.assertEqual(execute(action, value), 2)
+                    for mock in (*forbidden.values(), run, popen):
+                        mock.assert_not_called()
+        confirm = Mock(return_value=7)
+        with patch.dict(execute.__globals__, {
+            "distribution": lambda: "fedora", "package_context": Mock(return_value=None),
+            "component_command": Mock(return_value=["command"]), "confirm_command": confirm,
+        }):
+            self.assertEqual(execute("install-component", "nautilus"), 7)
+        confirm.assert_called_once()
+
     def test_zone_must_be_safe_and_present_in_current_listing(self):
         zones = self.helper["parse_zones"](
             "UTC\nAmerica/Mexico_City\nEtc/GMT+3\nUTC\n--help\n../UTC\nA//B\nUTC;id\n"

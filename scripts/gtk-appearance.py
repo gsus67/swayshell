@@ -14,8 +14,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shell/modules/startmenu"))
-from default_apps import NAUTILUS, THUNAR, file_manager, xdg_environment
-from swayshell.config import atomic_bytes, xdg_dir
+from default_apps import NAUTILUS, file_manager, xdg_environment
+from swayshell.config import atomic_bytes, configured_language, xdg_dir
+from swayshell.i18n import t, using_language
 
 BEGIN = b"/* BEGIN swayshell */"
 END = b"/* END swayshell */"
@@ -23,8 +24,10 @@ COLORS = ("base", "surface", "text", "accent", "accent_text")
 XFCONF = "/usr/bin/xfconf-query"
 GSETTINGS = "/usr/bin/gsettings"
 SWAYMSG = "/usr/bin/swaymsg"
+NOTIFY = "/usr/bin/notify-send"
 THUNAR_SWAY_CRITERIA = '[app_id="^[Tt]hunar$"]'
 THUNAR_OPACITY_STATE = "thunar-opacity"
+THUNAR_SETTINGS_STATE = "thunar-settings"  # present once THUNAR_SETTINGS have been applied
 MIN_OPACITY = 0.1
 PAPIRUS_THEMES = {True: "Papirus-Dark", False: "Papirus"}  # keyed by dark mode
 PAPIRUS_GENERATED = "SwayShell-Papirus-"
@@ -871,21 +874,41 @@ def link_nautilus_extension(data):
         pass
 
 
+def apply_thunar_settings_once():
+    """Our Thunar defaults, a single time: what the person changes afterwards is theirs."""
+    applied = xdg_dir("XDG_STATE_HOME", ".local/state") / THUNAR_SETTINGS_STATE
+    if os.path.lexists(applied) or not os.access(XFCONF, os.X_OK):
+        return
+    try:
+        for key, (kind, value) in THUNAR_SETTINGS.items():
+            subprocess.run(  # noqa: S603 - fixed executable and settings
+                [XFCONF, "--channel", "thunar", "--property", key, "--create", "--type", kind, "--set", value],
+                check=True, timeout=3,
+            )
+        atomic_bytes(applied, b"1\n")
+    except (OSError, subprocess.SubprocessError):
+        pass  # not marked: tried again the next time
+
+
+def report_no_file_manager():
+    """Super+E skips the menu's check and nobody reads our status: say here that nothing opened."""
+    with using_language(configured_language()):
+        title, body = t("startmenu.this_pc"), t("startmenu.files_failed")
+    try:
+        subprocess.run([NOTIFY, "--", title, body], check=False, timeout=3)  # noqa: S603 - fixed notifier
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def open_files(directory=None):
     program = file_manager(xdg_environment())
     if not program:
+        report_no_file_manager()
         return 1
     if program == NAUTILUS:
         link_nautilus_extension(xdg_dir("XDG_DATA_HOME", ".local/share").parent)
-    elif os.access(XFCONF, os.X_OK):
-        try:
-            for key, (kind, value) in THUNAR_SETTINGS.items():
-                subprocess.run(  # noqa: S603 - fixed executable and settings
-                    [XFCONF, "--channel", "thunar", "--property", key, "--create", "--type", kind, "--set", value],
-                    check=False, timeout=3,
-                )
-        except (OSError, subprocess.SubprocessError):
-            pass
+    else:
+        apply_thunar_settings_once()
     target = str(Path.home()) if directory is None else directory
     os.execv(program, [program, "--", target])  # noqa: S606 - fixed launcher with a delimited path
 

@@ -641,6 +641,20 @@ class InstallTests(unittest.TestCase):
             for text in (again.stdout, again.stderr):
                 self.assertFalse(self.said(key, text, path=path), text)
 
+    def test_uninstall_removes_the_nautilus_terminal_link_only_when_it_is_ours(self):
+        self.env["XDG_DATA_HOME"] = str(self.home / "data")
+        link = self.home / "data/nautilus-python/extensions/swayshell_terminal.py"
+        for name, target, kept in (("ours", ROOT / "scripts/nautilus-terminal.py", False),
+                                   ("of the user", self.home / "mine.py", True)):
+            with self.subTest(name):
+                self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.unlink(missing_ok=True)  # the installer links it itself where Nautilus exists
+                link.symlink_to(target)
+                result = self.install("--uninstall")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(link.is_symlink(), kept)
+
     def test_uninstall_keeps_a_portal_configuration_that_is_not_ours_and_says_so(self):
         path = self.config_home / "xdg-desktop-portal/sway-portals.conf"
         shipped = (ROOT / "config/sway-portals.conf").read_bytes()

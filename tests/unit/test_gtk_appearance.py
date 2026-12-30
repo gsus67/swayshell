@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -704,13 +705,70 @@ class GtkAppearanceTests(unittest.TestCase):
                                     ("/usr/bin/thunar", "/usr/bin/thunar"), (None, None)):
             with self.subTest(installed=installed), \
                     patch("os.access", side_effect=lambda path, *_, installed=installed: path == installed), \
-                    patch("subprocess.run"), patch("os.execv") as launch:
+                    patch("subprocess.run") as run, patch("os.execv") as launch:
                 result = self.gtk["open_files"]("/")
                 if expected:
                     launch.assert_called_once_with(expected, [expected, "--", "/"])
+                    run.assert_not_called()
                 else:
                     self.assertEqual(result, 1)
                     launch.assert_not_called()
+                    # Super+E skips the menu's check: the script itself says that nothing opened.
+                    run.assert_called_once()
+                    self.assertEqual(run.call_args.args[0][:2], ["/usr/bin/notify-send", "--"])
+
+    def test_the_thunar_settings_are_applied_only_once(self):
+        failure = subprocess.CalledProcessError(1, "xfconf-query")
+        with patch("os.access", return_value=True), patch("os.execv") as launch:
+            with patch("subprocess.run", side_effect=failure):
+                self.gtk["open_files"]("/")
+            with patch("subprocess.run") as run:  # it failed: tried again
+                self.gtk["open_files"]("/")
+            self.assertEqual(run.call_count, len(self.gtk["THUNAR_SETTINGS"]))
+            with patch("subprocess.run") as run:  # applied: what the person changed since is kept
+                self.gtk["open_files"]("computer:///")
+            run.assert_not_called()
+        self.assertEqual(launch.call_count, 3)
+
+    def test_nautilus_terminal_entry_opens_foot_in_the_folder(self):
+        class Object:
+            pass
+
+        class MenuProvider:
+            pass
+
+        class MenuItem:
+            def __init__(self, *, name, label):
+                self.name, self.label = name, label
+
+            def connect(self, signal, callback, *args):
+                self.activate = lambda: callback(self, *args)
+
+        def folder(path, *, directory=True):
+            location = SimpleNamespace(get_path=lambda: path)
+            return SimpleNamespace(is_directory=lambda: directory, get_location=lambda: location)
+
+        repository = SimpleNamespace(GObject=SimpleNamespace(GObject=Object),
+                                     Nautilus=SimpleNamespace(MenuProvider=MenuProvider, MenuItem=MenuItem))
+        with patch.dict(sys.modules, {"gi": SimpleNamespace(repository=repository), "gi.repository": repository}), \
+                patch.object(sys, "path", list(sys.path)):
+            extension = runpy.run_path(str(SCRIPT.with_name("nautilus-terminal.py")))["SwayShellTerminal"]()
+        path = "/home/user/My folder ; $literal"
+        with patch.dict(extension._items.__globals__, {"system_language": lambda: "en"}):
+            selected = extension.get_file_items([folder(path)])
+            background = extension.get_background_items(folder(path))
+            self.assertEqual([(item.name, item.label) for item in (*selected, *background)],
+                             [("SwayShell::terminal_folder", "Open terminal here"),
+                              ("SwayShell::terminal_background", "Open terminal here")])
+            # Not a single local folder: a file, several items, or a location without a path.
+            for files in ([folder(path, directory=False)], [folder(path), folder(path)], [folder(None)]):
+                self.assertEqual(extension.get_file_items(files), [])
+            self.assertEqual(extension.get_background_items(folder(None)), [])
+        with patch("subprocess.Popen") as popen:
+            selected[0].activate()
+        popen.assert_called_once_with(["/usr/bin/foot", "-D", path], start_new_session=True)
+        with patch("subprocess.Popen", side_effect=OSError):
+            background[0].activate()  # without foot nothing is raised into Nautilus
 
     def test_libadwaita_colors_come_from_the_palette_in_gtk_4_only(self):
         css = self.gtk["render_css"](PALETTE).decode()

@@ -1441,7 +1441,7 @@
   "startmenu.hibernate_unavailable": "Logind does not offer hibernation. Check swap, resume configuration and hibernation permissions.",
   "startmenu.apps": "Apps",
   "startmenu.this_pc": "This PC",
-  "startmenu.thunar_missing": "Thunar is missing.",
+  "startmenu.thunar_missing": "No file manager is installed.",
   "startmenu.files_failed": "Could not open This PC in the file manager.",
   "shell.gtk_theme_failed": "Could not update the GTK theme.",
   "startmenu.confirm_action": "Confirm “{action}”?",
