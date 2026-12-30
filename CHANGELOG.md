@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El menú del clic derecho ya no se cierra solo.** En el dock y en la barra de tareas se cerraba en
+  cuanto cualquier ventana cambiaba de título. Se sigue cerrando al abrirse o cerrarse una entrada de
+  la lista, al abrirse o cerrarse una ventana de su grupo o al cambiar de sitio su icono.
+- **Miniaturas de grupos grandes.** Un grupo con más de cinco ventanas se quedaba sin miniaturas si las
+  que estaban a la vista no eran de las cinco primeras. Ahora van delante.
+- **Clic mientras cambia la lista.** En el dock y en la barra de tareas, si la entrada bajo el puntero
+  cambia entre pulsar y soltar, el clic (izquierdo, central o derecho) se ignora.
+- **El aviso de un icono pulsado no reaparece.** En el dock y en la barra de tareas volvía a salir si,
+  con el puntero aún encima, se abría o cerraba otra entrada de la lista.
+- **Las miniaturas no se rehacen al cambiar un título.** Con el aviso abierto, un título nuevo volvía a
+  capturar todas las ventanas, y el propio aviso podía salir dentro. Ahora cada miniatura sigue a su
+  ventana y solo cambia el texto.
 - **Las pruebas del instalador aguantan un runner cargado.** Tienen más margen de tiempo.
 
 ## v0.1.131

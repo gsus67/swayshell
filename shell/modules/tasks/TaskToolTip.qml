@@ -12,9 +12,38 @@ PlainToolTip {
     property var entry: null
     property var taskbar: null
     property string iconSource: ""
+    readonly property var allWindows: entry?.windows?.length ? entry.windows
+        : entry?.window ? [entry.window] : []
+    // Ids with a preview, as text: a tree read that changes none does not rebuild the thumbnails.
+    readonly property string previewed: allWindows.filter(window => taskbar?.previews?.[window.id])
+        .map(window => window.id).join(" ")
+    // With more than five windows, those with a preview go first, so they are not left out.
+    readonly property var ordered: {
+        if (allWindows.length <= 5) return allWindows;
+        const ids = previewed.split(" ");
+        const shown = window => ids.includes(String(window.id));
+        return allWindows.filter(shown).concat(allWindows.filter(window => !shown(window)));
+    }
     // The same windows the notice names.
-    readonly property var windows: (entry?.windows?.length ? entry.windows
-        : entry?.window ? [entry.window] : []).slice(0, 5)
+    readonly property var windows: ordered.slice(0, 5)
+    // Their ids, as text: a tree read or a new title gives new objects for the same windows.
+    readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
+    // One row for each id. Kept in step by hand: a thumbnail built while the notice is shown would
+    // capture the notice itself, so those of the windows that stay are never rebuilt.
+    readonly property ListModel thumbnails: ListModel {}
+    onWindowIdsChanged: syncThumbnails()
+    Component.onCompleted: syncThumbnails()
+    function syncThumbnails(): void {
+        const ids = windowIds ? windowIds.split(" ") : [];
+        for (let row = thumbnails.count - 1; row >= 0; --row)
+            if (!ids.includes(thumbnails.get(row).windowId)) thumbnails.remove(row);
+        ids.forEach((id, index) => {
+            let row = index;
+            while (row < thumbnails.count && thumbnails.get(row).windowId !== id) ++row;
+            if (row === thumbnails.count) thumbnails.insert(index, {windowId: id});
+            else if (row !== index) thumbnails.move(row, index, 1);
+        });
+    }
     readonly property int thumbnailWidth: windows.length === 1 ? 200 : windows.length === 2 ? 158 : 104
     readonly property int columns: Math.min(windows.length, 3)
     // The thumbnails can need more room than the text.
@@ -25,7 +54,8 @@ PlainToolTip {
     property bool pointed: false
     // The menu is open, or the icon was pressed.
     property bool suppressed: false
-    readonly property var notice: TaskbarModel.details(entry ?? ({}), text => Theme.plainText(text, 512), 5)
+    readonly property var notice: TaskbarModel.details(Object.assign({}, entry, {windows: ordered}),
+        text => Theme.plainText(text, 512), 5)
     // Application and titles come first; our own lines follow and are never cut.
     readonly property var lines: notice.lines.concat([
         notice.hidden > 0 ? I18n.t("taskbar.more_windows", {count: notice.hidden}) : "",
@@ -42,13 +72,15 @@ PlainToolTip {
             spacing: 4
             visible: tooltip.windows.length > 0
             Repeater {
-                model: tooltip.windows
+                model: tooltip.thumbnails
                 WindowThumbnail {
-                    required property var modelData
+                    required property string windowId
                     width: tooltip.thumbnailWidth
-                    crop: tooltip.taskbar?.previews?.[modelData.id] ?? null
+                    crop: tooltip.taskbar?.previews?.[windowId] ?? null
                     iconSource: tooltip.iconSource
-                    title: tooltip.windows.length > 1 ? Theme.plainText(modelData.title ?? "", 512) : ""
+                    // Read from the current list: a new title changes the text and nothing else.
+                    title: tooltip.windows.length > 1 ? Theme.plainText(
+                        tooltip.windows.find(window => String(window.id) === windowId)?.title ?? "", 512) : ""
                     showing: tooltip.visible
                 }
             }
