@@ -129,8 +129,8 @@ def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), a
         output = (*text_lines(getattr(exc, "stderr", None)), *error_detail(exc))
         raise UpdateError(error, command_lines(args, output)) from exc
     # Decode explicitly: text mode translates embedded CR into record separators.
-    result.stdout = result.stdout.decode("utf-8", errors="replace")
-    result.stderr = result.stderr.decode("utf-8", errors="replace")
+    result.stdout = decoded(result.stdout)
+    result.stderr = decoded(result.stderr)
     if result.returncode not in accepted:
         output = git_output_lines(result) if show_stdout else text_lines(result.stderr)
         raise UpdateError(error, command_lines(args, (*output, exit_line(result.returncode))))
@@ -267,11 +267,16 @@ def subjects(stdout):
     return lines
 
 
-def text_lines(data):
-    """Printable lines of captured output, which may be bytes or absent."""
+def decoded(data):
+    """Captured output as text: it may be bytes, already text or absent."""
     if isinstance(data, bytes):
-        data = data.decode("utf-8", errors="replace")
-    return tuple(text for line in (data or "").splitlines() if (text := printable(line)))
+        return data.decode("utf-8", errors="replace")
+    return data or ""
+
+
+def text_lines(data):
+    """Printable lines of captured output."""
+    return tuple(text for line in decoded(data).splitlines() if (text := printable(line)))
 
 
 def git_output_lines(result):
