@@ -779,7 +779,8 @@ def _install(ensure, language, runner, setup):
             print(t("startmenu.maintenance_unavailable"))
             return 1
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
-        write_state(resources=chosen, new_disk=found["volume"] == ABSENT)
+        # «complete» sigue valiendo mientras el disco exista: con él no se puede pedir uno menor.
+        write_state(complete=keep_disk, resources=chosen, new_disk=found["volume"] == ABSENT)
         if found["secret"] == ABSENT:
             report("password")
             if code := _step(runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True):

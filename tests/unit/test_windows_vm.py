@@ -466,6 +466,16 @@ class FlowTests(FlowCase):
                 self.assertEqual(self.podman.changes, self.CREATE[index:])
                 self.assertEqual(output.count(self.podman.password), 1)
 
+    def test_failed_retries_keep_the_existing_disk(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"]
+        self.podman.fail = "run"
+        for attempt in (1, 2, 3):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.install()[0], 125)
+                self.assertTrue(windows_vm.resource_limits.call_args.kwargs["keep_disk"])
+                self.assertTrue(windows_vm.read_state().get("complete"))
+
     def test_nothing_is_created_when_a_check_fails(self):
         for kind in ("container", "volume", "secret"):
             with self.subTest(foreign=kind):

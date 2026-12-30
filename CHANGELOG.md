@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Reintentar la instalación de la máquina de Windows ya no olvida el disco existente.** Tras dos
+  intentos fallidos se podía aceptar un tamaño menor que el del disco guardado.
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
@@ -139,6 +141,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ejecutar `scripts/install.sh` y recargar Sway.
 
 ## v0.1.123
+
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
   opción quedaba desactivada. Ahora, al pedir la actualización, se descarga del repositorio oficial la
