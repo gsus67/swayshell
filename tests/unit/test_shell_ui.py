@@ -517,9 +517,11 @@ class ShellSourceTests(unittest.TestCase):
                     self.assertNotRegex(source, r"\b(?:Text|Label)\s*\{|\blabel\s*:")
                     bindings = re.findall(r"^\s*text\s*:\s*(.+)$", source, re.MULTILINE)
                     self.assertEqual(len(bindings), 1)
+                    # The battery button stays without a battery, so there `available` is not its condition.
+                    shown = "hasBattery" if widget.parent.name == "battery" else "available"
                     self.assertRegex(
                         bindings[0],
-                        r'^available \? (?:Math\.round\()?monitor(?:\.snapshot)?\.percent\)? \+ "%" : ""$',
+                        rf'^{shown} \? (?:Math\.round\()?monitor(?:\.snapshot)?\.percent\)? \+ "%" : ""$',
                     )
                 else:
                     self.assertNotRegex(source, r"\b(?:Text|Label)\s*\{|\b(?:text|label)\s*:")

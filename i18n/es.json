@@ -128,6 +128,7 @@
   "battery.full": "Completa",
   "battery.not_charging": "Sin cargar",
   "battery.open": "Batería · clic para abrir",
+  "battery.open_profiles": "Energía · clic para abrir",
   "battery.power_profile": "Modo de rendimiento",
   "battery.profile_balanced": "Equilibrado",
   "battery.profile_failed": "No se pudo cambiar el modo de rendimiento",
