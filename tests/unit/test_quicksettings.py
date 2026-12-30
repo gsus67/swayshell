@@ -946,6 +946,7 @@ ShellRoot {
     property string placed: ""
     property int placedTicks: 0
     property var listBackup: []
+    property real grownFrom: 0
     property bool hasPorts: false
     property var focusedPort: null
     property var opened: []
@@ -1440,13 +1441,20 @@ ShellRoot {
     function scrollsInside(item) {
         return Array.from(item.children).some(child => child.contentY !== undefined || scrollsInside(child));
     }
+    // A card is a Rectangle: the Columns inside it are the ones that place the rows, inner ones first.
+    function layOutColumns(item) {
+        for (const child of item.children)
+            layOutColumns(child);
+        if (typeof item.forceLayout === "function")
+            item.forceLayout();
+    }
     // The lists are cards like the sound ones: they show whole, the panel has the only scroll, and the
     // title of a list is not a box of its own.
     function checkListsWhole() {
         for (const [name, rowName, header] of [["wifiList", "wifiNetwork", "wifiHeader"],
                 ["bluetoothList", "bluetoothDevice", "bluetoothHeader"]]) {
             const list = find(panel.item, name);
-            list.forceLayout();
+            layOutColumns(list);
             require(!scrollsInside(list), "desplazamiento dentro del panel: " + name);
             require(list.border.width === (Theme.crystal ? 1 : 0), "tarjeta de la lista: " + name);
             require(find(find(list, header), "rowBackground").border.width === 0
@@ -1475,6 +1483,11 @@ ShellRoot {
         require(deviceRow.label === "Mando" && deviceRow.activeFocusOnTab, "fila Bluetooth enfocable " + where);
         const outer = panelScroll();
         require(outer.contentY === 0, "el panel no parte arriba " + where + ": " + outer.contentY);
+        // How many rows fit depends on the theme: the panel is cut through the Wi-Fi row, so that both
+        // rows start out of view.
+        const height = panel.height;
+        panel.height = Math.min(height, Math.floor(wifiRow.mapToItem(outer, 0, 0).y + wifiRow.height / 2
+            + height - outer.height));
         for (const row of [wifiRow, deviceRow]) {
             require(row.mapToItem(outer, 0, 0).y + row.height > outer.height,
                 "la fila ya se veía " + where + ": " + row.label);
@@ -1487,6 +1500,7 @@ ShellRoot {
             outer.contentY = 0;
             panel.item.forceActiveFocus();
         }
+        panel.height = height;
     }
     // The Flickable of the panel itself: the first one above the lists.
     function panelScroll() {
@@ -1554,6 +1568,28 @@ ShellRoot {
             requireRowInView(kind, rows[kind.index], "tras asignar la lista otra vez");
             kind.model[kind.key] = listBackup;
         }
+    }
+    // A scan that finds more networks pushes down the Bluetooth row that has the focus: it stays in view.
+    function startListGrowth() {
+        const kind = listKinds().bluetooth;
+        const row = listRows(kind)[3];
+        // From the top the reveal leaves the row on the bottom edge: any growth above pushes it out.
+        panelScroll().contentY = 0;
+        row.forceActiveFocus();
+        require(row.activeFocus, "la fila Bluetooth no toma el foco antes de crecer la lista Wi-Fi");
+        requireRowInView(kind, row, "antes de crecer la lista Wi-Fi");
+        listBackup = network.networks;
+        grownFrom = row.mapToItem(panelScroll().contentItem, 0, 0).y;
+        network.networks = [...listBackup, ...[1, 2, 3].map(index =>
+            Object.assign({}, listBackup[0], {ssid: "Nueva " + index, active: false}))];
+    }
+    function checkListGrowth() {
+        const kind = listKinds().bluetooth;
+        const row = listRows(kind)[3];
+        require(listRows(listKinds().wifi).length === 8 && row.activeFocus, "la lista Wi-Fi no crece con el foco fuera");
+        require(row.mapToItem(panelScroll().contentItem, 0, 0).y > grownFrom, "la fila Bluetooth no baja");
+        requireRowInView(kind, row, "al crecer la lista Wi-Fi");
+        network.networks = listBackup;
     }
     // Every port refresh assigns the list again and the port rows are rebuilt, like the lists above.
     function startPortRefocus(name, index, gone) {
@@ -1645,7 +1681,9 @@ ShellRoot {
             () => { checkListRefocus(kinds.wifi, false); startListRefocus(kinds.wifi, true); },
             () => { checkListRefocus(kinds.wifi, true); startListRefocus(kinds.bluetooth, false); },
             () => { checkListRefocus(kinds.bluetooth, false); startListRefocus(kinds.bluetooth, true); },
-            () => { checkListRefocus(kinds.bluetooth, true); hasPorts = true; },
+            () => checkListRefocus(kinds.bluetooth, true),
+            () => startListGrowth(),
+            () => { checkListGrowth(); hasPorts = true; },
             () => startPortRefocus("outputPort", 1, []),
             () => { requirePortFocus("outputPort", 1, 2, "al reconstruir"); startPortRefocus("outputPort", 1, ["speaker"]); },
             () => { requirePortFocus("outputPort", 0, 1, "al perder su puerto"); startPortRefocus("outputOther", 0, []); },
@@ -2433,12 +2471,13 @@ ShellRoot {
         height: 300
         Column {
             Repeater {
-                model: 4
+                // The last one is for checkBareRow.
+                model: 5
                 ListRow {
                     required property int index
                     objectName: "row" + index
                     width: 320
-                    height: 60
+                    height: index === 4 ? 40 : 60
                     label: "Fila " + index
                     // 0 acts on a click, 1 keeps the focus highlight without acting, 2 is a switch, 3 is plain.
                     actionable: index === 0
@@ -2498,7 +2537,24 @@ ShellRoot {
         rows[3].forceActiveFocus();
         require(rows[3].activeFocus && !rows[3].highlighted && !rows[1].highlighted, "resalte de foco en una fila simple");
         pointer.mouseMove(win.contentItem, 5, 290);
+        checkBareRow();
         return true;
+    }
+
+    // On a card theme a bare row has the fill of its card: only a border shows its highlight.
+    function checkBareRow() {
+        Theme.themeName = "crystalshell";
+        const item = row(4);
+        item.bare = true;
+        item.actionable = true;
+        const background = find(item, "rowBackground");
+        require(Theme.rowStyle === "card" && !item.highlighted && background.border.width === 0,
+            "fila sin caja con borde en reposo");
+        over(4);
+        require(item.highlighted && background.border.width === Theme.borderWidth
+            && Qt.colorEqual(background.border.color, Theme.accent), "fila sin caja sin resalte visible al pasar el puntero");
+        pointer.mouseMove(win.contentItem, 5, 290);
+        require(background.border.width === 0, "fila sin caja con borde tras salir el puntero");
     }
 
     Timer {

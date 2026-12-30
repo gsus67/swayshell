@@ -151,8 +151,13 @@ Item {
             else
                 panel.forceActiveFocus();
         }
-        if (focused)
-            reveal(focused);
+        // With the focus somewhere else (another list, or below this one), a list that grows pushes that
+        // control down: every Column up to the panel's is laid out, and it is brought into view too.
+        for (let item = rows.parent; item && item !== contents.parent; item = item.parent) {
+            if (typeof item.forceLayout === "function")
+                item.forceLayout();
+        }
+        reveal(focused ?? panel.Window.activeFocusItem);
     }
 
     Flickable {
@@ -219,11 +224,16 @@ Item {
                     !!panel.controls.nightlightReady, !!(panel.controls.volumeReady && panel.audio?.toggleMute),
                     !!(panel.controls.inputReady && panel.audio?.toggleMute), panel.stoodIn.includes("display")]
 
+                // Where each column starts: the pixels that do not divide evenly are shared among the
+                // columns, so that every row ends at the same edge.
+                function columnStart(column: int): real {
+                    return Math.floor(column * (width + spacing) / columns);
+                }
+
                 function widthFor(slot: int): real {
-                    if (slot !== offered.lastIndexOf(true))
-                        return tileWidth;
-                    const before = (offered.filter(Boolean).length - 1) % columns;
-                    return width - before * (tileWidth + spacing);
+                    const column = offered.slice(0, slot).filter(Boolean).length % columns;
+                    const end = slot === offered.lastIndexOf(true) ? width : columnStart(column + 1) - spacing;
+                    return end - columnStart(column);
                 }
 
                 width: parent.width
@@ -575,11 +585,12 @@ Item {
                         model: wifiList.visibleNetworks
                         onItemRemoved: (index, item) => {
                             if (item.activeFocus) {
-                                focusedSsid = item.modelData.ssid;
                                 // Still set once the new rows exist: that network is not in the list any more.
-                                settleLater.start();
+                                focusedSsid = item.modelData.ssid;
                             }
                         }
+                        // Also with the focus elsewhere: the new rows may have moved it out of view.
+                        onModelChanged: settleLater.start()
                         onItemAdded: (index, item) => {
                             if (focusedSsid !== "" && item.modelData.ssid === focusedSsid) {
                                 focusedSsid = "";
@@ -701,11 +712,11 @@ Item {
                         model: bluetoothList.shown ? (panel.bluetooth?.devices ?? []) : []
                         onItemRemoved: (index, item) => {
                             if (item.activeFocus) {
-                                focusedAddress = item.modelData.address;
                                 // Still set once the new rows exist: that device is not in the list any more.
-                                settleLater.start();
+                                focusedAddress = item.modelData.address;
                             }
                         }
+                        onModelChanged: settleLater.start()
                         onItemAdded: (index, item) => {
                             if (focusedAddress !== "" && item.modelData.address === focusedAddress) {
                                 focusedAddress = "";
