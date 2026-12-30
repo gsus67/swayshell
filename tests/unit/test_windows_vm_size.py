@@ -338,7 +338,7 @@ class SizeTableTests(FlowCase):
                 self.assertEqual(kind, windows_vm.KNOWN_SIZE)
                 self.assertTrue(windows_vm.disk_kept(kind, current))
                 limits = windows_vm.resource_limits(saved=resources, keep_disk=True)
-                self.assertEqual(limits["disk"]["min"], resources["disk"])
+                self.assertEqual(limits["disk"][1], resources["disk"])
 
     def test_starting_the_machine_changes_no_size(self):
         for *_, want in self.combinations(volumes=(True,), containers=("readable", "unreadable")):
