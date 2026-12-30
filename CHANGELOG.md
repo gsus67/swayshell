@@ -14,11 +14,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   escrito en el buscador (`bar.folderColor`; también `swayshellctl appearance folderColor`). Antes se usaba
   la variante de Papirus más parecida al acento; ahora se repintan las carpetas azules de Papirus con el
   color exacto en un tema propio de `~/.local/share/icons` que hereda del original, sin descargas y sin
-  escribir a través de enlaces. El tema se vuelve a generar si Papirus cambió. Al aplicar uno nuevo se
-  borran los generados antes, solo los propios (sin enlaces ni archivos añadidos). Si no se puede generar,
-  se usa Papirus sin colorear de forma provisional, anotado en `settings.ini` para no confundirlo con un
-  tema elegido por ti. Límites: solo con Papirus (si elegiste otro tema de iconos se respeta y entonces no
-  se borra ningún tema generado).
+  escribir a través de enlaces. El tema se vuelve a generar si ya no es idéntico al que saldría ahora.
+  No se borra ningún tema: antes de regenerar uno, o de retirar los generados antes al aplicar uno
+  nuevo, se mueve entero a `~/.local/share/swayshell/icon-themes-backup/` (si no se puede mover, no se
+  toca). Si no se puede generar, se usa Papirus sin colorear de forma provisional, anotado en
+  `settings.ini` para no confundirlo con un tema elegido por ti. Límites: solo con Papirus (si elegiste
+  otro tema de iconos se respeta y entonces no se retira ningún tema generado).
 
 ## v0.1.124
 

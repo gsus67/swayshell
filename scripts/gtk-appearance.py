@@ -1,13 +1,11 @@
 """Apply the shell palette to GTK and configure Thunar before opening a path."""
 
 import colorsys
-import hashlib
 import json
 import math
 import os
 import re
 import shlex
-import shutil
 import stat
 import subprocess
 import sys
@@ -30,12 +28,9 @@ MIN_OPACITY = 0.1
 PAPIRUS_THEMES = {True: "Papirus-Dark", False: "Papirus"}  # keyed by dark mode
 PAPIRUS_GENERATED = "SwayShell-Papirus-"
 PAPIRUS_TEMPLATE = "blue"  # the folder variant that is repainted with the chosen color
-PAPIRUS_STAMP = "X-SwayShell-Source"  # index.theme key: the Papirus files a theme was painted from
-PAPIRUS_ICONS = "X-SwayShell-Icons"  # index.theme key: fingerprint of the icons written in a theme
 # Names we have ever generated, with the Papirus theme they inherit and their color.
 GENERATED_NAME = re.compile(r"SwayShell-(Papirus(?:-Dark)?)-[a-z0-9]+(?:-[a-z0-9]+)*")
 GENERATED_ICON = re.compile(r"[A-Za-z0-9]+(?:[_.+-][A-Za-z0-9]+)*\.svg")  # any icon name: aliases vary
-LEGACY_ICON = re.compile(r"(folder|user)(?:-[a-z0-9-]+)?\.svg")  # themes without PAPIRUS_ICONS
 PROVISIONAL_ICONS = b"# swayshell-provisional-icons"  # settings.ini comment
 SVG_PAINT = re.compile(r"""((?:fill|stroke|stop-color|color)\s*[=:]\s*["']?)(#[0-9a-fA-F]{6})\b""")
 THUNAR_SETTINGS = {
@@ -663,75 +658,65 @@ def folder_icons(source):
     return [(*key, icon) for key, icon in found.items()]
 
 
-def source_stamp(sources):
-    """A fingerprint that changes when Papirus adds, removes or replaces one of the icons."""
-    digest = hashlib.sha256()
-    for relative, target, icon in sources:
-        status = icon.stat()
-        digest.update(f"{relative}/{target}:{status.st_size}:{status.st_mtime_ns}\n".encode())
-    return digest.hexdigest()
+def theme_matches(theme, files):
+    """Whether `theme` holds exactly `files` ({path: content}) and their folders, without links."""
+    folders = {str(parent) for name in files for parent in Path(name).parents} - {"."}
+    pending = [theme]
+    found = 0
+    try:
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    name = os.path.relpath(entry.path, theme)
+                    if name in folders and entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                    elif (name in files and entry.is_file(follow_symlinks=False)
+                          and Path(entry.path).read_bytes() == files[name]):
+                        found += 1
+                    else:
+                        return False
+    except OSError:
+        return False  # what cannot be read is not known to be identical
+    return found == len(files)
 
 
-def icons_stamp(theme, names):
-    """A fingerprint of the exact icons of a generated theme: their paths inside it and content."""
-    digest = hashlib.sha256()
-    for name in sorted(names):
-        # A path has no NUL and a digest has a fixed length: the entries cannot run together.
-        digest.update(os.fsencode(name) + b"\0" + hashlib.sha256((theme / name).read_bytes()).digest())
-    return digest.hexdigest()
+def back_up_theme(data, theme):
+    """Move `theme` to a new name among the backups. False, with `theme` left as it was, if it cannot."""
+    backups = data / "swayshell/icon-themes-backup"
+    try:
+        if backups.parent.is_symlink() or backups.is_symlink():
+            return False
+        backups.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target = tempfile.mkdtemp(prefix=f"{theme.name}.", dir=backups)
+        try:
+            os.rename(theme, target)  # replaces only the empty directory just made
+        except OSError:
+            os.rmdir(target)
+            raise
+    except OSError:
+        return False
+    return True
 
 
-def own_theme(theme):
-    """Whether `theme` is a directory written by swayshell with nothing else added to it."""
+def generated_theme(theme):
+    """Whether `theme` is a directory with the name and the index.theme header swayshell writes."""
     name = GENERATED_NAME.fullmatch(theme.name)
     index = theme / "index.theme"
     if not name or theme.is_symlink() or index.is_symlink() or not index.is_file():
         return False
     header = f"[Icon Theme]\nName={theme.name}\nInherits={name[1]}\nDirectories="
-    content = index.read_bytes()
-    if not content.startswith(header.encode("ascii")):
-        return False
-    listed = re.search(rf"(?m)^{PAPIRUS_ICONS}=(.*)$".encode("ascii"), content)
-    icons = []
-    for entry in theme.rglob("*"):
-        parts = entry.relative_to(theme).parts
-        if parts == ("index.theme",):
-            continue
-        if not re.fullmatch(r"[0-9]+x[0-9]+", parts[0]) or parts[1:2] not in ((), ("places",)):
-            return False
-        if len(parts) < 3:
-            if entry.is_symlink() or not entry.is_dir():
-                return False
-        elif (
-            len(parts) > 3
-            # Listed icons are plain files. A link or a special file there is not ours.
-            or (listed and (entry.is_symlink() or not entry.is_file()))
-            # Earlier versions only linked the icons; a link is removed, not followed.
-            or (
-                not listed
-                and not (entry.is_symlink() and LEGACY_ICON.fullmatch(parts[2]))
-            )
-        ):
-            return False
-        else:
-            icons.append("/".join(parts))
-    if not listed:
-        return True
-    try:
-        return listed[1] == icons_stamp(theme, icons).encode("ascii")
-    except OSError:
-        return False  # an icon that cannot be checked may be the user's
+    return index.read_bytes().startswith(header.encode("ascii"))
 
 
-def remove_old_themes(data, current):
-    """Delete the themes generated for earlier colors; anything else in `icons` stays."""
+def retire_old_themes(data, current):
+    """Move the themes generated for earlier colors to the backups; anything else in `icons` stays."""
     icons = data / "icons"
     if icons.is_symlink() or not icons.is_dir():
         return
     for theme in icons.glob(f"{PAPIRUS_GENERATED}*"):
         try:
-            if theme.name != current and own_theme(theme):
-                shutil.rmtree(theme)
+            if theme.name != current and generated_theme(theme):
+                back_up_theme(data, theme)
         except OSError:
             pass  # a leftover theme must not stop the appearance from being applied
 
@@ -754,33 +739,29 @@ def papirus_folder_theme(data, source, color):
     sources = folder_icons(source)
     if not sources:
         return None
-    stamp = f"{PAPIRUS_STAMP}={source_stamp(sources)}\n"
-    existing = destination / "index.theme"
-    # Repaint only our own theme, and only when Papirus changed since it was painted.
-    if existing.is_file() and (
-        f"\n{stamp}".encode("ascii") in existing.read_bytes() or not own_theme(destination)
-    ):
+    files = {f"{relative}/{target}": recolor_folder(icon.read_text(encoding="utf-8"), main, color).encode("utf-8")
+             for relative, target, icon in sources}
+    directories = list(dict.fromkeys(relative for relative, _, _ in sources))
+    index = f"[Icon Theme]\nName={name}\nInherits={source.name}\nDirectories={','.join(directories)}\n"
+    for directory in directories:
+        size = directory.split("x", 1)[0]
+        index += f"\n[{directory}]\nSize={size}\nContext=Places\nType=Fixed\n"
+    files["index.theme"] = index.encode("ascii")
+    if theme_matches(destination, files):
         return name
 
     icons.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".swayshell-icons-", dir=icons) as staging:
         theme = Path(staging) / name
-        for relative, target, icon in sources:
+        for relative, target, _ in sources:
             (theme / relative).mkdir(mode=0o700, parents=True, exist_ok=True)
             # Exclusive creation inside the private staging directory: no link is followed.
-            with open(theme / relative / target, "x", encoding="utf-8") as output:
-                output.write(recolor_folder(icon.read_text(encoding="utf-8"), main, color))
-        directories = list(dict.fromkeys(relative for relative, _, _ in sources))
-        icons_key = icons_stamp(theme, (f"{relative}/{target}" for relative, target, _ in sources))
-        index = (f"[Icon Theme]\nName={name}\nInherits={source.name}\n"
-                 f"Directories={','.join(directories)}\n{stamp}{PAPIRUS_ICONS}={icons_key}\n")
-        for directory in directories:
-            size = directory.split("x", 1)[0]
-            index += f"\n[{directory}]\nSize={size}\nContext=Places\nType=Fixed\n"
-        atomic_bytes(theme / "index.theme", index.encode("ascii"))
-        if own_theme(destination):
-            # The outdated copy is removed together with the staging directory.
-            destination.rename(Path(staging) / "outdated")
+            with open(theme / relative / target, "xb") as output:
+                output.write(files[f"{relative}/{target}"])
+        atomic_bytes(theme / "index.theme", files["index.theme"])
+        # Whatever is there and differs is kept: it is moved aside, never deleted or written over.
+        if os.path.lexists(destination) and not back_up_theme(data, destination):
+            return name if (destination / "index.theme").is_file() else None
         try:
             theme.rename(destination)
         except OSError:
@@ -842,7 +823,7 @@ def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
         set_gsettings("icon-theme", icon_theme)
         # Only now that both settings files and gsettings name the new theme.
         if icon_theme.startswith(PAPIRUS_GENERATED):
-            remove_old_themes(data, icon_theme)
+            retire_old_themes(data, icon_theme)
     if errors:
         raise errors[0]
 
