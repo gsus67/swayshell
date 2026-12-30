@@ -74,6 +74,7 @@ DockWindow 1.0 DockWindow.qml
 EntryMotion 1.0 EntryMotion.qml
 TaskViewPanel 1.0 TaskViewPanel.qml
 IdentifyWindows 1.0 IdentifyWindows.qml
+OutputCapture 1.0 OutputCapture.qml
 
 PolkitAgentController 1.0 PolkitAgentController.qml
 ProgressTrack 1.0 ProgressTrack.qml
