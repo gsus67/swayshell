@@ -43,6 +43,54 @@ assert.deepEqual(items.map(item => item.pinned), [true, true, true, false]);
 assert.equal(JSON.stringify([windows, catalog]), before);
 assert.equal(clean(model.items([{id: 99, appId: 'unknown'}], [], []))[0].window.id, 99);
 assert.equal(model.command(2, 'focus'), '[con_id=2] focus');
+
+// Thumbnails are cut from a capture of the output: only windows the screen really shows.
+const view = (id, x, y, width, height, extra = {}) => ({type: 'con', id, visible: true,
+    rect: {x, y, width, height}, ...extra});
+const floater = (id, x, y, width, height, extra = {}) =>
+    view(id, x, y, width, height, {type: 'floating_con', ...extra});
+const screen = (nodes, floating = [], extra = {}) => ({type: 'root', nodes: [{type: 'output', name: 'DP-1',
+    rect: {x: 1000, y: 0, width: 800, height: 600}, ...extra,
+    nodes: [{type: 'workspace', nodes, floating_nodes: floating}]}]});
+const crops = value => clean(model.previews(value));
+assert.deepEqual(crops(screen([view(2, 1000, 20, 400, 580), view(3, 1400, 20, 400, 580, {visible: false})])),
+    {2: {output: 'DP-1', x: 0, y: 20, width: 400, height: 580}});
+// A floating window covers what is under it, and is shown itself.
+assert.deepEqual(Object.keys(crops(screen([view(2, 1000, 0, 400, 600), view(3, 1400, 0, 400, 600)],
+    [floater(4, 1100, 100, 200, 200)]))), ['3', '4']);
+// Focus does not raise a window (focus_follows_mouse): floating_nodes is the stacking order, bottom first.
+assert.deepEqual(Object.keys(crops(screen([], [floater(4, 1100, 100, 200, 200, {focused: true}),
+    floater(5, 1200, 200, 200, 200)]))), ['5']);
+// Rects are global: a floating window of another output covers what it reaches into.
+const outputs = (left, leftFloating, right, rightFloating) => {
+    const root = screen(left, leftFloating);
+    root.nodes.push({type: 'output', name: 'DP-2', rect: {x: 1800, y: 0, width: 800, height: 600},
+        nodes: [{type: 'workspace', nodes: right, floating_nodes: rightFloating}]});
+    return root;
+};
+assert.deepEqual(Object.keys(crops(outputs([view(2, 1000, 0, 800, 600)], [],
+    [], [floater(6, 1700, 100, 400, 200)]))), ['6']);
+// Only the captured part counts, and floating_nodes does not order windows of two outputs.
+assert.deepEqual(Object.keys(crops(outputs([], [floater(4, 1700, 100, 400, 200)],
+    [], [floater(8, 2000, 150, 50, 50)]))), ['4']);
+assert.deepEqual(Object.keys(crops(outputs([], [floater(4, 1600, 100, 300, 200)],
+    [], [floater(8, 1750, 150, 200, 50)]))), []);
+// A rect leaves out the title bar, which is drawn above it and covers too.
+const titled = {deco_rect: {x: 0, y: 0, width: 200, height: 27}};
+assert.deepEqual(Object.keys(crops(screen([], [floater(4, 1100, 127, 200, 400),
+    floater(5, 1100, 527, 200, 50, titled)]))), ['5']);
+// A floating stacked container draws one bar per window above the shown one.
+const stacked = {type: 'floating_con', id: 6, layout: 'stacked', rect: {x: 1100, y: 300, width: 200, height: 200},
+    nodes: [view(7, 1100, 354, 200, 146, titled), view(8, 1100, 354, 200, 146, {...titled, visible: false})]};
+assert.deepEqual(Object.keys(crops(screen([], [floater(4, 1100, 100, 200, 220), stacked]))), ['7']);
+// Only the part inside the output is cut; nothing inside it means no thumbnail.
+assert.deepEqual(crops(screen([], [floater(4, 900, 500, 200, 200), floater(5, 5000, 0, 10, 10)])),
+    {4: {output: 'DP-1', x: 0, y: 500, width: 100, height: 100}});
+// The capture of a rotated output is not turned back.
+assert.deepEqual(crops(screen([view(2, 1000, 0, 400, 600)], [], {transform: '90'})), {});
+assert.deepEqual(Object.keys(crops(screen([view(2, 1000, 0, 400, 600)], [], {transform: 'normal'}))), ['2']);
+assert.deepEqual(crops(null), {});
+assert.deepEqual(crops(tree), {});
 assert.equal(model.command(5, 'kill'), '[con_id=5] kill');
 for (const bad of [0, -1, '2', '2] kill; exec bad', NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])
     assert.equal(model.command(bad, 'focus'), '');

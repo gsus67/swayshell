@@ -61,7 +61,9 @@ Item {
         z: -1
         radius: Theme.controlRadius
         color: row.cardRow || row.highlighted ? Theme.controlFill(row) : Theme.clear
-        border.width: row.cardRow || ((row.actionable || row.focusHighlight) && row.activeFocus) ? Theme.borderWidth : 0
+        // A bare row of a card theme sits on a card of its own fill: its highlight shows as a border.
+        border.width: row.cardRow || (row.bare && Theme.rowStyle === "card" && row.highlighted)
+            || ((row.actionable || row.focusHighlight) && row.activeFocus) ? Theme.borderWidth : 0
         border.color: row.highlighted ? Theme.accent : Theme.muted
     }
     // Always on, so the hover state is current when the row becomes actionable under a resting pointer

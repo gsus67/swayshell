@@ -58,11 +58,6 @@ Item {
     property bool bluetoothManaging: false
     // Turning the adapter off closes it: turning it on again does not reopen it by itself.
     onBluetoothManageableChanged: if (!bluetoothManageable) bluetoothManaging = false
-    // The Wi-Fi and Bluetooth lists scroll past this height: three plain rows, plus what the taller row of
-    // a connected network or device (its «Connected» line) takes over a plain one, plus the two gaps the
-    // list leaves between its three rows.
-    readonly property int listMaxHeight: 3 * Theme.rowHeight + Math.max(0, Theme.menuDetailHeight - Theme.rowHeight)
-        + 2 * Math.round(Theme.spacing / 2)
 
     // The paired devices are only read on demand, and only while the list that shows them can appear
     // (the loose Bluetooth module is off, or this button stands in for it because the bar hides the
@@ -96,7 +91,16 @@ Item {
     // The panel keeps the keyboard-focused control in view with any theme: the Wi-Fi and Bluetooth
     // lists follow the loose modules, so they can show up with the classic theme too.
     readonly property Item focusedItem: panel.Window.activeFocusItem
-    onFocusedItemChanged: reveal(focusedItem)
+    // Set while a rebuilt row takes the focus back: its Column has not placed it yet.
+    property bool holdReveal: false
+    onFocusedItemChanged: if (!holdReveal) reveal(focusedItem)
+
+    // Gives the focus back to a rebuilt row without moving the panel: settleListFocus reveals it once placed.
+    function refocus(item: Item, reason: int): void {
+        holdReveal = true;
+        item.forceActiveFocus(reason);
+        holdReveal = false;
+    }
 
     // Scrolls view just enough to show item, which lives in view.contentItem.
     function scrollInto(view: var, item: var): void {
@@ -104,21 +108,14 @@ Item {
         view.contentY = Math.max(0, Math.min(top, Math.max(view.contentY, top + item.height - view.height)));
     }
 
-    // A row of the Wi-Fi or Bluetooth list sits in that list's own Flickable, inside the panel's:
-    // the list scrolls first, then the panel brings the visible row into view.
     // Only a control inside this panel's contents moves anything: the focus can sit on another part of the
-    // window, and a Flickable out there is not this panel's to scroll.
+    // window, and that is nothing to scroll this panel to.
     function reveal(item) {
-        const lists = [];
         for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
             if (ancestor === contents) {
-                for (const list of lists)
-                    scrollInto(list, item);
                 scrollInto(scroll, item);
                 return;
             }
-            if (ancestor.contentItem && ancestor.contentY !== undefined)
-                lists.push(ancestor);
         }
     }
 
@@ -131,16 +128,26 @@ Item {
         return false;
     }
 
+    // The control with the keyboard focus if it shows whole in the panel, or null. A list notes it before
+    // its new rows are placed, so that a refresh only brings back what it pushed out of view itself.
+    function focusInView(): var {
+        const item = panel.Window.activeFocusItem;
+        if (!item)
+            return null;
+        const top = item.mapToItem(scroll, 0, 0).y;
+        return top >= -1 && top + item.height <= scroll.height + 1 ? item : null;
+    }
+
     function nodeName(node: var): string {
         return Theme.plainText(panel.audio?.nodeLabel ? panel.audio.nodeLabel(node) : Levels.deviceLabel(node), 80);
     }
 
     // A refresh that changes a list rebuilds its rows, and a Column only places them when it polishes,
-    // after the rows took the focus back: the reveal made then still saw every row at the top. Once the
-    // new rows exist (the next turn of the event loop) the Column is laid out on the spot and the row
-    // that has the focus is brought into view. When that network or device is gone (`lost`), the first
-    // row takes the focus, or the panel itself when the list is empty, so the keyboard never ends up
-    // on nothing.
+    // after the rows took the focus back, so they take it without moving the panel. Once the new rows
+    // exist (the next turn of the event loop) the Column is laid out on the spot and the row that has the
+    // focus is brought into view, if the one it replaces showed whole (`focusedShown`). When that network
+    // or device is gone (`lost`), the first row takes the focus, or the panel itself when the list is
+    // empty, so the keyboard never ends up on nothing.
     function settleListFocus(repeater: var, rows: var, lost: bool, reason: int): void {
         // The audio lists (RefocusRepeater) have rows with several controls; the others are one each.
         if (repeater.layOut)
@@ -159,12 +166,19 @@ Item {
         if (!focused && lost && (!focusInside(panel) || panel.Window.activeFocusItem === scroll)) {
             focused = first;
             if (focused)
-                focused.forceActiveFocus(reason);
+                refocus(focused, reason);
             else
                 panel.forceActiveFocus();
         }
-        if (focused)
-            reveal(focused);
+        // With the focus somewhere else (another list, or below this one), a list that grows pushes that
+        // control down: every Column up to the panel's is laid out, and it is brought into view too, but
+        // only if it showed before (`seen`): one the person scrolled away from stays where it is.
+        for (let item = rows.parent; item && item !== contents.parent; item = item.parent) {
+            if (typeof item.forceLayout === "function")
+                item.forceLayout();
+        }
+        const active = panel.Window.activeFocusItem;
+        reveal(focused ? (repeater.focusedShown ? focused : null) : repeater.seen === active ? active : null);
     }
 
     Flickable {
@@ -219,18 +233,32 @@ Item {
             }
 
             // Tiles are declared one by one so that a state change never recreates the focused one.
-            Grid {
+            // A Flow and not a Grid: the last tile of a short row is wider, so that no hole shows.
+            Flow {
                 id: tiles
                 objectName: "elevenTiles"
-                readonly property real tileWidth: Math.floor((width - (columns - 1) * spacing) / columns)
+                readonly property int columns: Theme.crystal ? 2 : 3
+                // Which tiles there are, in their order below. Service state, not child visibility: that
+                // one is effective and would never turn back on.
+                readonly property var offered: [!!panel.controls.wifiReady, !!panel.bluetooth?.available,
+                    !!panel.controls.nightlightReady, !!(panel.controls.volumeReady && panel.audio?.toggleMute),
+                    !!(panel.controls.inputReady && panel.audio?.toggleMute), panel.stoodIn.includes("display")]
+
+                // Where each column starts: the pixels that do not divide evenly are shared among the
+                // columns, so that every row ends at the same edge.
+                function columnStart(column: int): real {
+                    return Math.floor(column * (width + spacing) / columns);
+                }
+
+                function widthFor(slot: int): real {
+                    const column = offered.slice(0, slot).filter(Boolean).length % columns;
+                    const end = slot === offered.lastIndexOf(true) ? width : columnStart(column + 1) - spacing;
+                    return end - columnStart(column);
+                }
 
                 width: parent.width
-                columns: Theme.crystal ? 2 : 3
                 spacing: Theme.spacing
-                // Service state, not child visibility: that one is effective and would never turn back on.
-                visible: panel.tileLayout && !!(panel.controls.wifiReady || panel.bluetooth?.available
-                    || panel.controls.nightlightReady || panel.stoodIn.includes("display")
-                    || (panel.audio?.toggleMute && (panel.controls.volumeReady || panel.controls.inputReady)))
+                visible: panel.tileLayout && offered.includes(true)
 
                 Keys.onPressed: event => {
                     const shown = Array.from(tiles.children).filter(child => child.visible);
@@ -256,8 +284,8 @@ Item {
 
                 ElevenQuickTile {
                     objectName: "eleven-wifi"
-                    width: tiles.tileWidth
-                    visible: panel.controls.wifiReady
+                    width: tiles.widthFor(0)
+                    visible: tiles.offered[0]
                     interactive: !panel.network?.busy
                     active: panel.network?.wifiEnabled === true
                     text: I18n.t("network.wifi")
@@ -269,8 +297,8 @@ Item {
                 }
                 ElevenQuickTile {
                     objectName: "eleven-bluetooth"
-                    width: tiles.tileWidth
-                    visible: !!panel.bluetooth?.available
+                    width: tiles.widthFor(1)
+                    visible: tiles.offered[1]
                     interactive: !panel.bluetooth?.busy && !panel.bluetooth?.stale
                     active: panel.bluetooth?.powered === true
                     text: I18n.t("module.bluetooth.name")
@@ -280,8 +308,8 @@ Item {
                 }
                 ElevenQuickTile {
                     objectName: "eleven-nightlight"
-                    width: tiles.tileWidth
-                    visible: panel.controls.nightlightReady
+                    width: tiles.widthFor(2)
+                    visible: tiles.offered[2]
                     interactive: !panel.controls.probingGamma
                     active: panel.nightlight?.active === true
                     text: I18n.t("module.nightlight.name")
@@ -291,8 +319,8 @@ Item {
                 }
                 ElevenQuickTile {
                     objectName: "eleven-sound"
-                    width: tiles.tileWidth
-                    visible: panel.controls.volumeReady && !!panel.audio?.toggleMute
+                    width: tiles.widthFor(3)
+                    visible: tiles.offered[3]
                     active: !panel.audio?.sink?.audio?.muted
                     text: I18n.t("quicksettings.sound")
                     status: active ? (panel.audio?.percentage ?? 0) + "%" : I18n.t("quicksettings.muted")
@@ -301,8 +329,8 @@ Item {
                 }
                 ElevenQuickTile {
                     objectName: "eleven-microphone"
-                    width: tiles.tileWidth
-                    visible: panel.controls.inputReady && !!panel.audio?.toggleMute
+                    width: tiles.widthFor(4)
+                    visible: tiles.offered[4]
                     active: !panel.audio?.source?.audio?.muted
                     text: I18n.t("quicksettings.microphone")
                     status: I18n.t(active ? "common.on" : "quicksettings.muted")
@@ -312,8 +340,8 @@ Item {
                 // Its bar button is hidden behind this one, so its panel opens from here.
                 ElevenQuickTile {
                     objectName: "eleven-display"
-                    width: tiles.tileWidth
-                    visible: panel.stoodIn.includes("display")
+                    width: tiles.widthFor(5)
+                    visible: tiles.offered[5]
                     opens: true
                     text: I18n.t("quicksettings.displays")
                     status: I18n.t("quicksettings.display_open")
@@ -378,6 +406,7 @@ Item {
 
                     RefocusRepeater {
                         id: outputRows
+                        view: panel
                         model: panel.controls.outputs
                         onRebuilt: (lost, reason) => panel.settleListFocus(outputRows, outputSection, lost, reason)
                         DeviceGroup {
@@ -448,6 +477,7 @@ Item {
 
                     RefocusRepeater {
                         id: inputRows
+                        view: panel
                         model: panel.controls.inputs
                         onRebuilt: (lost, reason) => panel.settleListFocus(inputRows, inputSection, lost, reason)
                         DeviceGroup {
@@ -518,14 +548,15 @@ Item {
             // while the matching loose module is off, or while this button stands in for it (the bar
             // hides the loose button behind this one), whatever the theme. Otherwise they would
             // duplicate it.
-            Column {
+            // Both lists are a card like the volume one and show all their rows: the panel's own Flickable
+            // is the only thing that scrolls, so no row is cut inside a box and no second bar shows.
+            Card {
                 id: wifiList
                 objectName: "wifiList"
                 readonly property bool shown: panel.looseNetworkOff && panel.controls.wifiReady
                     && panel.network?.wifiEnabled === true
                 readonly property var visibleNetworks: shown ? (panel.network?.networks ?? []).slice(0, 8) : []
 
-                width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
                 visible: shown
 
@@ -533,10 +564,13 @@ Item {
                     width: parent.width
                     spacing: Theme.spacing
 
+                    // A section title, not a row: it draws no box of its own.
                     ListRow {
+                        objectName: "wifiHeader"
                         Layout.fillWidth: true
                         label: I18n.t("network.wifi")
                         caption: true
+                        bare: true
                     }
                     IconButton {
                         objectName: "wifiRefresh"
@@ -547,114 +581,106 @@ Item {
                         onClicked: panel.network?.refresh(true)
                     }
                 }
-                // A few rows at a time, so what follows the list stays in reach.
-                Flickable {
-                    objectName: "wifiScroll"
+                Column {
+                    id: wifiRows
+
                     width: parent.width
-                    // A network that cannot be joined is taller too (its reason line), and more than one can be
-                    // among the first three: the list grows to show those three whole.
-                    height: Math.min(wifiRows.implicitHeight, Math.max(panel.listMaxHeight, wifiRows.threeRowsHeight))
-                    contentHeight: wifiRows.implicitHeight
-                    boundsBehavior: Flickable.StopAtBounds
-                    clip: true
+                    spacing: Math.round(Theme.spacing / 2)
 
-                    ScrollBar.vertical: ThemedScrollBar { id: wifiBar }
+                    Repeater {
+                        id: wifiRepeater
 
-                    Column {
-                        id: wifiRows
-
-                        property real threeRowsHeight: 0
-
-                        width: parent.width - wifiBar.gutterWidth
-                        spacing: Math.round(Theme.spacing / 2)
-                        onPositioningComplete: {
-                            const third = wifiRepeater.itemAt(Math.min(3, wifiRepeater.count) - 1);
-                            threeRowsHeight = third ? third.y + third.height : 0;
+                        // A scan that changes some signal assigns the whole list again and the rows are
+                        // rebuilt: the row with the focus is put back on the same network.
+                        property string focusedSsid: ""
+                        property bool focusedShown: false
+                        // Deferred until the new rows exist. The Repeater owns the Timer, so
+                        // closing the panel drops the call.
+                        property Timer settleLater: Timer {
+                            interval: 0
+                            onTriggered: {
+                                const lost = wifiRepeater.focusedSsid !== "";
+                                wifiRepeater.focusedSsid = "";
+                                panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason);
+                            }
                         }
 
-                        Repeater {
-                            id: wifiRepeater
+                        model: wifiList.visibleNetworks
+                        onItemRemoved: (index, item) => {
+                            if (item.activeFocus) {
+                                // Still set once the new rows exist: that network is not in the list any more.
+                                focusedSsid = item.modelData.ssid;
+                                // Of several changes in one turn only the first one still saw its row placed.
+                                if (!settleLater.running)
+                                    focusedShown = panel.focusInView() === item;
+                            }
+                        }
+                        // Also with the focus elsewhere: the new rows may move it out of view. They are not
+                        // placed yet, and of several changes in one turn the first one still saw the old ones.
+                        property var seen: null
+                        onModelChanged: {
+                            if (!settleLater.running)
+                                seen = panel.focusInView();
+                            settleLater.start();
+                        }
+                        onItemAdded: (index, item) => {
+                            if (focusedSsid !== "" && item.modelData.ssid === focusedSsid) {
+                                focusedSsid = "";
+                                panel.refocus(item, Qt.OtherFocusReason);
+                            }
+                        }
 
-                            // A scan that changes some signal assigns the whole list again and the rows are
-                            // rebuilt: the row with the focus is put back on the same network.
-                            property string focusedSsid: ""
-                            // Deferred until the new rows exist. The Repeater owns the Timer, so
-                            // closing the panel drops the call.
-                            property Timer settleLater: Timer {
-                                interval: 0
-                                onTriggered: {
-                                    const lost = wifiRepeater.focusedSsid !== "";
-                                    wifiRepeater.focusedSsid = "";
-                                    panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason);
-                                }
+                        ListRow {
+                            id: accessPoint
+
+                            required property var modelData
+                            // A saved profile connects at once; a new open or WPA personal network opens the form.
+                            readonly property var profile: (panel.network?.wifiProfiles ?? []).find(item => item.ssid === modelData.ssid) ?? null
+                            readonly property bool supported: profile !== null
+                                || panel.network?.joinSupported(modelData.ssid, modelData.security) === true
+                            readonly property bool joinable: !modelData.active && supported && !panel.network?.busy
+
+                            objectName: "wifiNetwork"
+                            width: wifiRows.width
+                            bare: Theme.crystal
+                            // The «Connected» line needs the taller row, as in the network panel.
+                            height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
+                            label: Theme.plainText(modelData.ssid, 80)
+                            contextLabel: modelData.active ? I18n.t("common.connected")
+                                : panel.network?.joiningSsid === modelData.ssid ? I18n.t("network.join_connecting")
+                                : supported ? "" : I18n.t("network.join_unsupported")
+                            icon: panel.network?.wifiSignalIcon(modelData.signal) ?? ""
+                            detailIcon: modelData.secured ? Icons.glyph("locked") : ""
+                            caption: false
+                            // The row that has the focus keeps its highlight and its place in the Tab order
+                            // while the service is busy: only acting on it waits (connect()).
+                            activeFocusOnTab: joinable || activeFocus
+                            // Hover and the hand cursor only for a row that can act now (joinable); the
+                            // keyboard focus highlight stays on the focused row even when it cannot.
+                            actionable: joinable
+                            focusHighlight: true
+                            // A network that cannot be joined is plain text, not a button that does nothing.
+                            Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
+                            Accessible.name: label
+                            Accessible.description: [contextLabel,
+                                I18n.t("quicksettings.wifi_signal", {value: modelData.signal})]
+                                .filter(part => part !== "").join(", ")
+                            Accessible.onPressAction: connect()
+                            // Holding the key down does not join again and again.
+                            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) connect(); }
+                            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) connect(); }
+                            Keys.onSpacePressed: event => { if (!event.isAutoRepeat) connect(); }
+
+                            function connect(): void {
+                                if (!joinable)
+                                    return;
+                                if (profile !== null)
+                                    panel.network?.connectProfile(profile.uuid);
+                                else
+                                    joinForm.open(modelData.ssid, modelData.security);
                             }
 
-                            model: wifiList.visibleNetworks
-                            onItemRemoved: (index, item) => {
-                                if (item.activeFocus) {
-                                    focusedSsid = item.modelData.ssid;
-                                    // Still set once the new rows exist: that network is not in the list any more.
-                                    settleLater.start();
-                                }
-                            }
-                            onItemAdded: (index, item) => {
-                                if (focusedSsid !== "" && item.modelData.ssid === focusedSsid) {
-                                    focusedSsid = "";
-                                    item.forceActiveFocus();
-                                }
-                            }
-
-                            ListRow {
-                                id: accessPoint
-
-                                required property var modelData
-                                // A saved profile connects at once; a new open or WPA personal network opens the form.
-                                readonly property var profile: (panel.network?.wifiProfiles ?? []).find(item => item.ssid === modelData.ssid) ?? null
-                                readonly property bool supported: profile !== null
-                                    || panel.network?.joinSupported(modelData.ssid, modelData.security) === true
-                                readonly property bool joinable: !modelData.active && supported && !panel.network?.busy
-
-                                objectName: "wifiNetwork"
-                                width: wifiRows.width
-                                // The «Connected» line needs the taller row, as in the network panel.
-                                height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
-                                label: Theme.plainText(modelData.ssid, 80)
-                                contextLabel: modelData.active ? I18n.t("common.connected")
-                                    : panel.network?.joiningSsid === modelData.ssid ? I18n.t("network.join_connecting")
-                                    : supported ? "" : I18n.t("network.join_unsupported")
-                                icon: panel.network?.wifiSignalIcon(modelData.signal) ?? ""
-                                detailIcon: modelData.secured ? Icons.glyph("locked") : ""
-                                caption: false
-                                // The row that has the focus keeps its highlight and its place in the Tab order
-                                // while the service is busy: only acting on it waits (connect()).
-                                activeFocusOnTab: joinable || activeFocus
-                                // Hover and the hand cursor only for a row that can act now (joinable); the
-                                // keyboard focus highlight stays on the focused row even when it cannot.
-                                actionable: joinable
-                                focusHighlight: true
-                                // A network that cannot be joined is plain text, not a button that does nothing.
-                                Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
-                                Accessible.name: label
-                                Accessible.description: [contextLabel,
-                                    I18n.t("quicksettings.wifi_signal", {value: modelData.signal})]
-                                    .filter(part => part !== "").join(", ")
-                                Accessible.onPressAction: connect()
-                                // Holding the key down does not join again and again.
-                                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) connect(); }
-                                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) connect(); }
-                                Keys.onSpacePressed: event => { if (!event.isAutoRepeat) connect(); }
-
-                                function connect(): void {
-                                    if (!joinable)
-                                        return;
-                                    if (profile !== null)
-                                        panel.network?.connectProfile(profile.uuid);
-                                    else
-                                        joinForm.open(modelData.ssid, modelData.security);
-                                }
-
-                                TapHandler { onTapped: accessPoint.connect() }
-                            }
+                            TapHandler { onTapped: accessPoint.connect() }
                         }
                     }
                 }
@@ -678,104 +704,103 @@ Item {
                 }
             }
 
-            Column {
+            Card {
                 id: bluetoothList
                 objectName: "bluetoothList"
                 readonly property bool shown: panel.looseBluetoothOff && !!panel.bluetooth?.available
                     && panel.bluetooth.powered && (panel.bluetooth.devices?.length ?? 0) > 0
                     && !bluetoothManager.active
 
-                width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
                 visible: shown
 
                 ListRow {
+                    objectName: "bluetoothHeader"
                     width: parent.width
                     label: I18n.t("bluetooth.paired")
                     caption: true
+                    bare: true
                 }
-                Flickable {
-                    objectName: "bluetoothScroll"
+                Column {
+                    id: bluetoothRows
+
                     width: parent.width
-                    height: Math.min(bluetoothRows.implicitHeight, panel.listMaxHeight)
-                    contentHeight: bluetoothRows.implicitHeight
-                    boundsBehavior: Flickable.StopAtBounds
-                    clip: true
+                    spacing: Math.round(Theme.spacing / 2)
 
-                    ScrollBar.vertical: ThemedScrollBar { id: bluetoothBar }
+                    Repeater {
+                        id: bluetoothRepeater
 
-                    Column {
-                        id: bluetoothRows
+                        // Same as the Wi-Fi rows: a refresh that changes a device rebuilds them.
+                        property string focusedAddress: ""
+                        property bool focusedShown: false
+                        property Timer settleLater: Timer {
+                            interval: 0
+                            onTriggered: {
+                                const lost = bluetoothRepeater.focusedAddress !== "";
+                                bluetoothRepeater.focusedAddress = "";
+                                panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason);
+                            }
+                        }
 
-                        width: parent.width - bluetoothBar.gutterWidth
-                        spacing: Math.round(Theme.spacing / 2)
+                        model: bluetoothList.shown ? (panel.bluetooth?.devices ?? []) : []
+                        onItemRemoved: (index, item) => {
+                            if (item.activeFocus) {
+                                // Still set once the new rows exist: that device is not in the list any more.
+                                focusedAddress = item.modelData.address;
+                                if (!settleLater.running)
+                                    focusedShown = panel.focusInView() === item;
+                            }
+                        }
+                        property var seen: null
+                        onModelChanged: {
+                            if (!settleLater.running)
+                                seen = panel.focusInView();
+                            settleLater.start();
+                        }
+                        onItemAdded: (index, item) => {
+                            if (focusedAddress !== "" && item.modelData.address === focusedAddress) {
+                                focusedAddress = "";
+                                panel.refocus(item, Qt.OtherFocusReason);
+                            }
+                        }
 
-                        Repeater {
-                            id: bluetoothRepeater
+                        ListRow {
+                            id: device
 
-                            // Same as the Wi-Fi rows: a refresh that changes a device rebuilds them.
-                            property string focusedAddress: ""
-                            property Timer settleLater: Timer {
-                                interval: 0
-                                onTriggered: {
-                                    const lost = bluetoothRepeater.focusedAddress !== "";
-                                    bluetoothRepeater.focusedAddress = "";
-                                    panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason);
-                                }
+                            required property var modelData
+                            readonly property bool joinable: !panel.bluetooth?.busy && !panel.bluetooth?.stale
+
+                            objectName: "bluetoothDevice"
+                            width: bluetoothRows.width
+                            bare: Theme.crystal
+                            // The «Connected» line needs the taller row, as in the network panel.
+                            height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
+                            label: Theme.plainText(modelData.name, 80)
+                            contextLabel: modelData.connected ? I18n.t("common.connected") : ""
+                            icon: Icons.glyph("bluetooth")
+                            caption: false
+                            // The row that has the focus keeps its highlight and its place in the Tab order
+                            // while the service is busy: only acting on it waits (toggle()).
+                            activeFocusOnTab: joinable || activeFocus
+                            // Hover and the hand cursor only for a row that can act now (joinable); the
+                            // keyboard focus highlight stays on the focused row even when it cannot.
+                            actionable: joinable
+                            focusHighlight: true
+                            // A device that cannot act now is plain text, not a button that does nothing.
+                            Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
+                            Accessible.name: label
+                            Accessible.onPressAction: toggle()
+                            // Holding the key down does not toggle again and again.
+                            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) toggle(); }
+                            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) toggle(); }
+                            Keys.onSpacePressed: event => { if (!event.isAutoRepeat) toggle(); }
+
+                            function toggle(): void {
+                                if (joinable)
+                                    panel.bluetooth?.toggleDevice(modelData.address);
                             }
 
-                            model: bluetoothList.shown ? (panel.bluetooth?.devices ?? []) : []
-                            onItemRemoved: (index, item) => {
-                                if (item.activeFocus) {
-                                    focusedAddress = item.modelData.address;
-                                    // Still set once the new rows exist: that device is not in the list any more.
-                                    settleLater.start();
-                                }
-                            }
-                            onItemAdded: (index, item) => {
-                                if (focusedAddress !== "" && item.modelData.address === focusedAddress) {
-                                    focusedAddress = "";
-                                    item.forceActiveFocus();
-                                }
-                            }
-
-                            ListRow {
-                                id: device
-
-                                required property var modelData
-                                readonly property bool joinable: !panel.bluetooth?.busy && !panel.bluetooth?.stale
-
-                                objectName: "bluetoothDevice"
-                                width: bluetoothRows.width
-                                // The «Connected» line needs the taller row, as in the network panel.
-                                height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
-                                label: Theme.plainText(modelData.name, 80)
-                                contextLabel: modelData.connected ? I18n.t("common.connected") : ""
-                                icon: Icons.glyph("bluetooth")
-                                caption: false
-                                // The row that has the focus keeps its highlight and its place in the Tab order
-                                // while the service is busy: only acting on it waits (toggle()).
-                                activeFocusOnTab: joinable || activeFocus
-                                // Hover and the hand cursor only for a row that can act now (joinable); the
-                                // keyboard focus highlight stays on the focused row even when it cannot.
-                                actionable: joinable
-                                focusHighlight: true
-                                // A device that cannot act now is plain text, not a button that does nothing.
-                                Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
-                                Accessible.name: label
-                                Accessible.onPressAction: toggle()
-                                // Holding the key down does not toggle again and again.
-                                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) toggle(); }
-                                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) toggle(); }
-                                Keys.onSpacePressed: event => { if (!event.isAutoRepeat) toggle(); }
-
-                                function toggle(): void {
-                                    if (joinable)
-                                        panel.bluetooth?.toggleDevice(modelData.address);
-                                }
-
-                                TapHandler { onTapped: device.toggle() }
-                            }
+                            TapHandler { onTapped: device.toggle() }
                         }
                     }
                 }
@@ -808,9 +833,11 @@ Item {
                     width: parent.width
                     label: I18n.t("audio.streams")
                     caption: true
+                    bare: true
                 }
                 RefocusRepeater {
                     id: streamRows
+                    view: panel
                     model: panel.controls.streams.slice(0, 32)
                     onRebuilt: (lost, reason) => panel.settleListFocus(streamRows, streamSection, lost, reason)
                     StreamDelegate {
@@ -950,11 +977,13 @@ Item {
         TapHandler { onTapped: toggle.flip() }
     }
 
-    // Crystal sets volume, microphone and brightness on their own cards; elsewhere this is a bare column.
+    // Crystal sets volume, microphone, brightness and the two lists on their own cards; elsewhere this is
+    // a bare column.
     component Card: Rectangle {
         id: card
 
         default property alias content: body.data
+        property alias spacing: body.spacing
         readonly property int inset: Theme.crystal ? Math.round(Theme.spacing / 2) : 0
 
         width: parent.width
@@ -996,6 +1025,7 @@ Item {
         }
         RefocusRepeater {
             id: portRows
+            view: panel
             model: panel.portsFor(group.node, group.input)
             onRebuilt: (lost, reason) => panel.settleListFocus(portRows, group, lost, reason)
             DeviceDelegate {
@@ -1022,9 +1052,11 @@ Item {
             width: others.width
             label: I18n.t(others.input ? "audio.other_inputs" : "audio.other_outputs")
             caption: true
+            bare: true
         }
         RefocusRepeater {
             id: otherRows
+            view: panel
             model: others.entries.slice(0, 32)
             onRebuilt: (lost, reason) => panel.settleListFocus(otherRows, others, lost, reason)
             DeviceDelegate {
