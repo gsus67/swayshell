@@ -74,6 +74,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `bluetooth.service`; si ya estaba instalado y lo tienes desactivado, no lo toca. Cuando trae firmware
   nuevo, el servicio está activado y aún no hay controlador, recarga `btusb` o, si no basta, pide
   reiniciar. Antes de usar `sudo` para esto dice para qué puede pedir la contraseña.
+- **Super+Espacio abre Inicio y Alt+F4 cierra la ventana activa.** La tecla Super sola y Super+Shift+Q
+  siguen igual. «Alternar foco flotante», que usaba Super+Espacio, pasa a **Super+Ctrl+Espacio**.
+- Los reciben las instalaciones nuevas y quien no haya cambiado ni añadido ningún atajo, al ejecutar
+  el instalador o al actualizar. Si cambiaste o añadiste alguno, en Ajustes o en tu configuración de
+  Sway, tus teclas quedan exactamente como antes y puedes poner los nuevos desde Ajustes.
+- Al actualizar, si tu configuración de Sway está en solo lectura no se modifica: se avisa y el shell
+  arranca igual.
 
 ## v0.1.126
 

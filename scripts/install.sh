@@ -1883,7 +1883,7 @@ else
     # A new one links them later, so that a failed migration leaves none behind.
     if exists "$app"; then link_commands; fi
     # Migrate before creating the destination. On restart, ExecStartPre prepares it.
-    "$root/bin/swayshellctl" apply --if-missing
+    "$root/bin/swayshellctl" apply --if-missing --from-installer
 fi
 
 ensure_directory "$config_dir"

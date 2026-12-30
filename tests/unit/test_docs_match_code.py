@@ -1,5 +1,6 @@
 """Documentation claims that must keep matching the code (issue #412)."""
 
+import itertools
 import json
 import re
 import shlex
@@ -230,14 +231,36 @@ class AccentDocTest(unittest.TestCase):
                 self.assertIn(f"`{theme}`", paragraph)
 
 
+class ChangelogTest(unittest.TestCase):
+    def test_every_version_heading_follows_a_blank_line(self):
+        lines = read("CHANGELOG.md").splitlines()
+        glued = [line for previous, line in itertools.pairwise(lines)
+                 if line.startswith("## ") and previous.strip()]
+        self.assertEqual(glued, [])
+
+
+class StartupDocTest(unittest.TestCase):
+    def test_modules_doc_states_that_startup_may_add_the_new_shortcuts(self):
+        self.assertIn('"--new-shortcuts"', read("bin/swayshellctl"))
+        section = flat("docs/MODULOS.md").partition("## Estado, aplicación")[2].partition("Ante un fallo")[0]
+        self.assertNotIn("No modifica la configuración del usuario", section)
+        self.assertIn("atajos nuevos", section)
+        self.assertIn("solo lectura", section)
+
+
 class KeysDocTest(unittest.TestCase):
     NAMES: ClassVar[dict[str, str]] = {"mod4": "Super", "mod1": "Alt", "control": "Ctrl", "shift": "Shift",
-                                       "escape": "Esc", "tab": "Tab", "e": "E", "p": "P"}
+                                       "escape": "Esc", "tab": "Tab", "e": "E", "p": "P",
+                                       "space": "Espacio", "f4": "F4"}
 
     def test_every_binding_the_installer_adds_is_in_teclas(self):
         source = read("scripts/sway-autostart.py")
         combos = re.findall(r'(?m)^[A-Z_]+ = b"bindsym ([\w+]+) ', source)
         self.assertGreaterEqual(len(combos), 6)
+        # The new shortcuts are listed in one tuple.
+        new = re.search(r"(?ms)^NEW_SHORTCUTS = \(\n(.*?)^\)", source).group(1)
+        combos += re.findall(r'b"bindsym (?:--no-warn )?([\w+]+) ', new)
+        self.assertTrue({"Mod4+space", "Mod4+Control+space", "Mod1+F4"} <= set(combos), combos)
         doc = read("docs/TECLAS.md")
         for combo in combos:
             pieces = [self.NAMES[part.lower()] for part in combo.split("+")]
