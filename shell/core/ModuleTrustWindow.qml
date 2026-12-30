@@ -8,14 +8,20 @@ import qs.ui
 
 // The Yes/No question to authorize an external module (shell/trust.qml). It sits in the overlay layer and owns
 // the keyboard. No has the focus and Yes is only enabled one second after the window is on screen, so a click
-// or a key meant for something else never accepts.
+// or a key meant for something else never accepts. It shows the name and the warning; the rest is behind a
+// details button.
 PanelWindow {
     id: window
 
     // {id, name, origin, commit, sha256, network, capabilities, required, optional} from swayshellctl.
     property var request: null
     property bool armed: false
+    // Closed again for every request.
+    property bool detailsOpen: false
     signal answered(bool accepted)
+
+    onRequestChanged: detailsOpen = false
+    onDetailsOpenChanged: scroll.contentY = 0
 
     visible: request !== null
     anchors { top: true; bottom: true; left: true; right: true }
@@ -43,6 +49,8 @@ PanelWindow {
 
     // What does not fit is also reached with the keyboard: the buttons leave Page Up and Page Down alone.
     function scrollPage(step: int): void {
+        if (!detailsOpen)
+            return;
         const bottom = Math.max(0, scroll.contentHeight - scroll.height);
         scroll.contentY = Math.max(0, Math.min(bottom, scroll.contentY + step * scroll.height * 0.8));
     }
@@ -77,26 +85,78 @@ PanelWindow {
         }
 
         Rectangle {
+            id: card
             anchors.centerIn: parent
-            width: Math.min(parent.width - 2 * Theme.spacing, Theme.menuWidth * 1.8)
+            width: Math.min(parent.width - 2 * Theme.spacing, Theme.menuWidth * 1.5)
             height: Math.min(parent.height - 2 * Theme.spacing,
-                details.implicitHeight + warning.implicitHeight + buttons.height
-                    + 2 * Theme.menuPadding + 2 * Theme.spacing)
+                header.height + footer.height + 3 * Theme.menuPadding
+                    + (window.detailsOpen ? details.implicitHeight + Theme.menuPadding : 0))
             radius: Theme.panelRadius
             color: Theme.panelBackground
             border.width: Theme.borderWidth
             border.color: Theme.warning
 
-            Flickable {
-                id: scroll
+            // Outside the scrolled area: what the module declares never pushes the question, the name or the
+            // warning out of sight.
+            Column {
+                id: header
                 anchors {
                     top: parent.top
                     left: parent.left
                     right: parent.right
-                    bottom: warning.top
                     margins: Theme.menuPadding
-                    bottomMargin: Theme.spacing
                 }
+                spacing: Theme.spacing
+
+                Line {
+                    id: heading
+                    text: I18n.t("modules_manager.trust_title")
+                    color: Theme.text
+                    font.pixelSize: Math.round(Theme.bodyFontSize * 1.3)
+                    font.bold: true
+                }
+                // The name is text of the module and has no label: its frame holds every line it wraps to, so it
+                // never passes for text of this window.
+                Rectangle {
+                    id: namePlate
+                    width: parent.width
+                    height: nameText.height + 2 * Theme.spacing
+                    radius: Theme.controlRadius
+                    color: Theme.surface
+                    border.width: Theme.borderWidth
+                    border.color: Qt.rgba(Theme.muted.r, Theme.muted.g, Theme.muted.b, 0.4)
+
+                    Line {
+                        id: nameText
+                        x: Theme.spacing
+                        y: Theme.spacing
+                        width: parent.width - 2 * Theme.spacing
+                        text: Theme.plainText(String(window.request?.name ?? ""), 1024)
+                            || I18n.t("modules_manager.none")
+                        color: Theme.text
+                        font.bold: true
+                    }
+                }
+                Line {
+                    id: warning
+                    text: I18n.t("modules_manager.trust_window_warning")
+                    color: Theme.warning
+                }
+            }
+
+            Flickable {
+                id: scroll
+                anchors {
+                    top: header.bottom
+                    left: parent.left
+                    right: parent.right
+                    bottom: footer.top
+                    leftMargin: Theme.menuPadding
+                    rightMargin: Theme.menuPadding
+                    topMargin: window.detailsOpen ? Theme.menuPadding : 0
+                    bottomMargin: Theme.menuPadding
+                }
+                visible: window.detailsOpen
                 clip: true
                 // The room of the bar is always kept: the wrapped height never depends on whether it shows.
                 contentWidth: width - scrollBar.implicitWidth - Theme.menuRowSpacing
@@ -108,11 +168,6 @@ PanelWindow {
                     width: parent.width
                     spacing: Theme.spacing
 
-                    Line {
-                        text: I18n.t("modules_manager.trust_title")
-                        color: Theme.text
-                    }
-                    Field { key: "modules_manager.field_name"; value: window.request?.name }
                     Field { key: "modules_manager.field_id"; value: window.request?.id }
                     Field { key: "modules_manager.field_origin"; value: window.request?.origin }
                     Field {
@@ -132,34 +187,48 @@ PanelWindow {
                 }
             }
 
-            // Outside the scrolled area: what the module declares never pushes the warning out of sight.
-            Line {
-                id: warning
+            Item {
+                id: footer
                 anchors {
                     left: parent.left
-                    right: parent.right
-                    bottom: buttons.top
-                    margins: Theme.menuPadding
-                    bottomMargin: Theme.spacing
-                }
-                text: I18n.t("modules_manager.trust_window_warning")
-                color: Theme.warning
-            }
-
-            ConfirmationButtons {
-                id: buttons
-                anchors {
                     right: parent.right
                     bottom: parent.bottom
                     margins: Theme.menuPadding
                 }
-                active: true
-                canConfirm: window.armed
-                cancelLabel: I18n.t("modules_manager.trust_no")
-                confirmLabel: I18n.t("modules_manager.trust_yes")
-                question: I18n.t("modules_manager.trust_title")
-                onCanceled: window.answer(false)
-                onConfirmed: window.answer(true)
+                height: buttons.height
+
+                // Joins the keyboard cycle of the buttons: No, Yes, details.
+                IconButton {
+                    id: detailsButton
+                    anchors {
+                        left: parent.left
+                        verticalCenter: parent.verticalCenter
+                    }
+                    height: Theme.rowHeight
+                    label: I18n.t(window.detailsOpen
+                        ? "modules_manager.trust_details_hide" : "modules_manager.trust_details")
+                    contentColor: Theme.muted
+                    highlighted: activeFocus
+                    ignoreAutoRepeat: true
+                    KeyNavigation.tab: buttons.cancelItem
+                    KeyNavigation.backtab: buttons.confirmItem
+                    KeyNavigation.right: buttons.cancelItem
+                    KeyNavigation.down: buttons.cancelItem
+                    onClicked: window.detailsOpen = !window.detailsOpen
+                }
+
+                ConfirmationButtons {
+                    id: buttons
+                    anchors.right: parent.right
+                    active: true
+                    canConfirm: window.armed
+                    extraStop: detailsButton
+                    cancelLabel: I18n.t("modules_manager.trust_no")
+                    confirmLabel: I18n.t("modules_manager.trust_yes")
+                    question: I18n.t("modules_manager.trust_title")
+                    onCanceled: window.answer(false)
+                    onConfirmed: window.answer(true)
+                }
             }
         }
     }
@@ -184,7 +253,7 @@ PanelWindow {
 
         Line {
             id: label
-            width: Math.round(row.width * 0.3)
+            width: Math.round(row.width * 0.36)
             text: I18n.t(row.key) + ":"
         }
         Line {

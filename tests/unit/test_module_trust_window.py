@@ -71,11 +71,21 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 self.assertNotIn(error, output)
             return result.returncode, output, calls
 
-    def probe(self, delay, script):
+    def probe(self, delay, script, name="probe"):
         """A timer added to the copy of the window that runs `script` `delay` ms after start."""
         return ("    property Timer arming: Timer {",
-                (f"    property Timer probe: Timer {{ interval: {delay}; running: true; onTriggered: {{ {script} }} }}\n"
+                (f"    property Timer {name}: Timer {{ interval: {delay}; running: true;"
+                 f" onTriggered: {{ {script} }} }}\n"
                  "    property Timer arming: Timer {"))
+
+    def long_lists(self, *probes):
+        """Runs the window at 1366x768 with long package lists and one timer per (delay, script)."""
+        packages = ", ".join(f"package-{number:03d}" for number in range(80))
+        request = {**REQUEST, "required": packages, "optional": packages}
+        size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
+        patches = [*FLOATING, size, *(self.probe(delay, script, f"probe{delay}") for delay, script in probes)]
+        return self.run_shell("trust.qml", patches={"core/ModuleTrustWindow.qml": patches},
+                              request=json.dumps(request))
 
     def answer(self, delay, script, request=None):
         patches = {"core/ModuleTrustWindow.qml": [*FLOATING, self.probe(delay, script)]}
@@ -109,22 +119,55 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 code, output, _ = self.run_shell("trust.qml", patches=patches, request=request)
                 self.assertEqual(code, 1, output)
 
+    def test_the_details_are_closed_on_each_new_request(self):
+        state = "window.detailsOpen, scroll.visible, detailsButton.label"
+        first = (f"console.log('CLOSED', {state}, heading.visible, namePlate.visible, warning.visible,"
+                 " buttons.visible, nameText.text, heading.text === I18n.t('modules_manager.trust_title'));"
+                 " detailsButton.clicked()")
+        then = (f"console.log('OPEN', {state});"
+                " window.request = Object.assign({}, window.request, {id: 'other'});"
+                f" console.log('NEXT', {state}); window.answer(false)")
+        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, self.probe(500, first),
+                                                  self.probe(900, then, "second")]}
+        code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(REQUEST))
+        self.assertEqual(code, 0, output)
+        self.assertIn("CLOSED false false Detalles true true true true <b>Demo</b> true", output)
+        self.assertIn("OPEN true true Ocultar detalles", output)
+        self.assertIn("NEXT false false Detalles", output)
+
+    def test_the_details_button_is_reached_and_pressed_with_the_keyboard(self):
+        script = ("const no = buttons.cancelItem, yes = buttons.confirmItem, more = detailsButton;"
+                  " console.log('CHAIN', yes.KeyNavigation.tab === more, more.KeyNavigation.tab === no,"
+                  " no.KeyNavigation.backtab === more, more.KeyNavigation.backtab === yes, more.activeFocusOnTab);"
+                  " more.forceActiveFocus(); more.pressKey({isAutoRepeat: true}); const held = window.detailsOpen;"
+                  " more.pressKey({isAutoRepeat: false});"
+                  " console.log('PRESSED', more.activeFocus, held, window.detailsOpen); window.answer(false)")
+        code, output, _ = self.answer(500, script)
+        self.assertEqual(code, 0, output)
+        self.assertIn("CHAIN true true true true true", output)
+        self.assertIn("PRESSED true false true", output)
+
+    def test_the_closed_card_is_compact_whatever_the_module_declares(self):
+        script = ("console.log('CARD', card.height < window.height / 2, card.width < window.width / 2,"
+                  " Math.abs(card.x + card.width / 2 - window.width / 2) <= 1,"
+                  " Math.abs(card.y + card.height / 2 - window.height / 2) <= 1,"
+                  " header.mapToItem(card, 0, header.height).y <= buttons.mapToItem(card, 0, 0).y,"
+                  " buttons.mapToItem(card, 0, buttons.height).y <= card.height);"
+                  " window.scrollPage(1); console.log('STILL', scroll.contentY); window.answer(false)")
+        code, output, _ = self.long_lists((500, script))
+        self.assertEqual(code, 0, output)
+        self.assertIn("CARD true true true true true true", output)
+        self.assertIn("STILL 0", output)
+
     def test_the_warning_stays_on_screen_with_long_package_lists(self):
-        packages = ", ".join(f"package-{number:03d}" for number in range(80))
-        request = {**REQUEST, "required": packages, "optional": packages}
-        size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
         script = ("const top = warning.mapToItem(null, 0, 0).y; console.log('BOX', window.height, top >= 0,"
                   " warning.height > 0, top + warning.height <= buttons.mapToItem(null, 0, 0).y,"
                   " scroll.contentHeight > scroll.height); window.answer(false)")
-        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, size, self.probe(500, script)]}
-        code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(request))
+        code, output, _ = self.long_lists((300, "detailsButton.clicked()"), (700, script))
         self.assertEqual(code, 0, output)
         self.assertIn("BOX 768 true true true true", output)
 
     def test_what_does_not_fit_has_a_scroll_bar_and_page_keys(self):
-        packages = ", ".join(f"package-{number:03d}" for number in range(80))
-        request = {**REQUEST, "required": packages, "optional": packages}
-        size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
         # The answer is the exit code: 7 only if every check holds.
         script = ("const bar = scroll.ScrollBar.vertical; const max = scroll.contentHeight - scroll.height;"
                   " const shown = bar !== null && bar.visible && details.width <= scroll.width - bar.width;"
@@ -133,8 +176,7 @@ class ModuleTrustWindowTests(unittest.TestCase):
                   " const end = Math.abs(scroll.contentY - max) < 1;"
                   " for (let i = 0; i < 50; i++) window.scrollPage(-1);"
                   " Qt.exit(shown && moved && end && scroll.contentY === 0 ? 7 : 8)")
-        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, size, self.probe(500, script)]}
-        code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(request))
+        code, output, _ = self.long_lists((300, "detailsButton.clicked()"), (700, script))
         self.assertEqual(code, 7, output)
         source = (CORE / "ModuleTrustWindow.qml").read_text(encoding="utf-8")
         for wired in ("Qt.Key_PageDown", "Qt.Key_PageUp", "window.scrollPage(step)"):
@@ -147,8 +189,13 @@ class ModuleTrustWindowTests(unittest.TestCase):
                   " console.log('ROW', row.key, label.mapToItem(details, 0, 0).x,"
                   " label.mapToItem(details, label.width, 0).x <= value.mapToItem(details, 0, 0).x,"
                   " value.contentWidth <= value.width, value.lineCount, label.text === I18n.t(row.key) + ':',"
-                  " !Qt.colorEqual(label.color, value.color)) } window.answer(false)")
-        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, size, self.probe(500, script)]}
+                  " !Qt.colorEqual(label.color, value.color)) }"
+                  " const top = nameText.mapToItem(namePlate, 0, 0).y;"
+                  " console.log('NAME', top >= 0, top + nameText.height <= namePlate.height,"
+                  " nameText.contentWidth <= nameText.width, !Qt.colorEqual(nameText.color, warning.color),"
+                  " nameText.lineCount); window.answer(false)")
+        patches = {"core/ModuleTrustWindow.qml": [
+            *FLOATING, size, self.probe(300, "detailsButton.clicked()", "opening"), self.probe(700, script)]}
         # Visible padding, which no cleaning of blanks removes, pushes the fake label to a continuation line.
         for filler in ("\u754c" * 200, "x" * 200, "ab " * 70):
             with self.subTest(filler=ascii(filler[:3])):
@@ -158,13 +205,16 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 self.assertEqual(code, 0, output)
                 found = re.findall(r"ROW modules_manager\.field_(\w+) (\S+) (\w+) (\w+) (\d+) (\w+) (\w+)", output)
                 rows = {key: values for key, *values in found}
-                self.assertEqual(set(rows), {"name", "id", "origin", "commit", "sha256", "network",
+                self.assertEqual(set(rows), {"id", "origin", "commit", "sha256", "network",
                                              "capabilities", "required", "optional"}, output)
                 for key, (x, apart, inside, _, own_label, colored) in rows.items():
                     self.assertEqual((x, apart, inside, own_label, colored), ("0", "true", "true", "true", "true"),
                                      key)
-                for key in ("name", "origin"):
-                    self.assertGreater(int(rows[key][3]), 1, key)
+                self.assertGreater(int(rows["origin"][3]), 1)
+                # The name has no label: its own frame keeps every wrapped line of it apart from the dialog's text.
+                name = re.search(r"NAME true true true true (\d+)", output)
+                self.assertIsNotNone(name, output)
+                self.assertGreater(int(name[1]), 1)
 
     def test_the_window_is_an_overlay_that_owns_the_keyboard(self):
         source = (CORE / "ModuleTrustWindow.qml").read_text(encoding="utf-8")
@@ -182,10 +232,11 @@ class ModuleTrustWindowTests(unittest.TestCase):
                 "theme": {"base": "#123456", "panelMode": "dark"},
                 "bar": {"position": "top", "height": 26, "margin": 4}}
         script = ("console.log('LOOK', buttons.confirmItem.label, String(Theme.base), Theme.textScale);"
-                  " window.answer(false)")
+                  " console.log('MORE', detailsButton.label); window.answer(false)")
         code, output, _ = self.answer(2500, script, {**REQUEST, "lang": "en", "look": look})
         self.assertEqual(code, 0, output)
         self.assertIn("LOOK Yes #123456 150", output)
+        self.assertIn("MORE Details", output)
         # An unusable look keeps the default theme and still asks.
         code, output, _ = self.answer(2500, script, {**REQUEST, "lang": "es", "look": {"version": 2}})
         self.assertEqual(code, 0, output)

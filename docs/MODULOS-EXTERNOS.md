@@ -34,8 +34,10 @@ Reemplazar un módulo ya instalado pide además su confirmación `[S/n]`, salvo 
 en «No», «Sí» se activa al cabo de un segundo y Esc responde «No». Si no hay
 sesión Wayland, la ventana no se puede abrir o pasan 120 segundos sin respuesta,
 cuenta como «No». `install --window` exige `--enable`; sin él es un error de uso.
-Lo que no cabe se ve con la barra de desplazamiento o con Re Pág y Av Pág; un
-origen de más de 1024 caracteres sale cortado y dice antes cuántos faltan.
+La ventana muestra el nombre del módulo y el aviso de riesgo; el ID, el origen, el
+commit, el SHA-256, la red, las capacidades y los paquetes están tras el botón
+«Detalles». Lo que ahí no cabe se ve con la barra de desplazamiento o con Re Pág y
+Av Pág; un origen de más de 1024 caracteres sale cortado y dice antes cuántos faltan.
 
 `--yes` acepta instalar o actualizar, pero no autoriza ejecutar QML. La excepción
 son los módulos clonados exactamente del repositorio oficial
