@@ -35,8 +35,10 @@ def status(runner=subprocess.run):
             if found[kind] is False:
                 return {"state": "blocked", "message": t("startmenu.windows_vm_foreign", name=name)}
     state = windows_vm.read_state() or {}
-    saved = windows_vm.saved_resources(state)
     installed = found["container"] is True
+    # Sin archivo de estado, lo que usa la máquina se lee de su contenedor.
+    saved = (windows_vm.current_resources(state, runner) if installed
+             else windows_vm.saved_resources(state))
     keep_disk = found["volume"] is True and (installed or windows_vm.disk_in_use(state))
     usual = windows_vm.resource_limits()
     limits = windows_vm.resource_limits(saved=saved, keep_disk=keep_disk)

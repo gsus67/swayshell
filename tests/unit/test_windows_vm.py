@@ -890,6 +890,22 @@ class RemoveTests(FlowCase):
         self.assertNotIn(self.podman.password, output)
         self.assertTrue(windows_vm.read_state()["complete"])
 
+    def test_repair_without_a_state_keeps_the_resources_of_the_container(self):
+        self.remove("s", "s")
+        self.assertEqual(self.install(resources=("8", "4", "80"))[0], 0)
+        chosen = {"ram": 8, "cpu": 4, "disk": 80}
+        # Con «run» correcto y fallido: en los dos casos queda anotado el disco.
+        for step, code in (("", 0), ("run", 125)):
+            with self.subTest(step=step):
+                windows_vm.state_path().unlink()
+                self.podman.argvs.clear()
+                self.podman.fail = step
+                self.assertEqual(self.repair()[0], code)
+                self.assertIn(windows_vm.run_argv("es", chosen), self.podman.argvs)
+                state = windows_vm.read_state()
+                self.assertTrue(windows_vm.disk_in_use(state))
+                self.assertEqual(windows_vm.saved_resources(state), chosen)
+
     def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
         self.assertIsNone(self.repair("n")[0])
         self.podman.image = False

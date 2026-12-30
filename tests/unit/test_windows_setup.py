@@ -88,6 +88,23 @@ class UnattendedTests(SetupCase):
         self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()), chosen)
         self.assertLessEqual({"container", "volume", "secret"}, self.podman.objects.keys())
 
+    def test_a_change_without_a_state_keeps_the_disk_of_the_container(self):
+        previous = {"ram": 8, "cpu": 4, "disk": 80}
+        chosen = {"ram": 6, "cpu": 3, "disk": 80}
+        self.assertEqual(self.unattended(previous)[0], 0)
+        # Con «run» fallido quedan anotados los anteriores; correcto, los nuevos.
+        for step, code, saved in (("run", 125, previous), ("", 0, chosen)):
+            with self.subTest(step=step):
+                self.podman.objects["container"] = self.podman.labels
+                windows_vm.state_path().unlink()
+                self.podman.argvs.clear()
+                self.podman.fail = step
+                self.assertEqual(self.reconfigure(6, 3), code)
+                self.assertIn(windows_vm.run_argv("es", chosen), self.podman.argvs)
+                state = windows_vm.read_state()
+                self.assertTrue(windows_vm.disk_in_use(state))
+                self.assertEqual(windows_vm.saved_resources(state), saved)
+
     def test_nothing_is_shut_down_when_the_change_cannot_be_made(self):
         self.assertEqual(self.reconfigure(6, 3), 1)
         self.installed()
@@ -143,6 +160,15 @@ class StatusTests(SetupCase):
         self.assertEqual(current["state"], "installed")
         self.assertEqual({name: data["value"] for name, data in current["resources"].items()}, CHOSEN)
         self.assertEqual(self.podman.changes, [])
+
+    def test_without_a_state_the_current_values_come_from_the_container(self):
+        chosen = {"ram": 8, "cpu": 4, "disk": 80}
+        self.assertEqual(self.unattended(chosen)[0], 0)
+        windows_vm.state_path().unlink()
+        current = windows_setup.status(self.podman)
+        self.assertEqual({name: data["value"] for name, data in current["resources"].items()}, chosen)
+        self.assertEqual(windows_vm.resource_limits.call_args.kwargs["saved"], chosen)
+        self.assertIsNone(windows_vm.read_state())
 
     def test_somebody_elses_objects_or_missing_kvm_block(self):
         self.podman.objects["volume"] = {}

@@ -861,7 +861,7 @@ def _reconfigure(values, language, runner, report):
         print(t("startmenu.windows_vm_not_created"))
         return 1
     state = read_state() or {}
-    saved = saved_resources(state)
+    saved = current_resources(state, runner)
     if checked_resources(values, resource_limits(saved=saved, keep_disk=True)) is None:
         return 1
     chosen = {**RESOURCES, **saved, **values}
@@ -874,7 +874,7 @@ def _reconfigure(values, language, runner, report):
     complete = bool(state.get("complete"))
     # Antes de borrar el contenedor: si algo falla después, «Instalar» lo recrea con los mismos datos.
     # Los valores nuevos no se anotan hasta que funcionan.
-    write_state(complete=complete)
+    write_state(complete=complete, resources=saved, disk_used=True)
     report("stop")
     # El resultado lo decide «rm», que no borra un contenedor en marcha.
     runner(stop_argv(), check=False)
@@ -1099,13 +1099,17 @@ def _repair(ensure, language, runner):
     if _objects(runner) != found:
         print(t("startmenu.maintenance_unavailable"))
         return 1
-    complete = bool((read_state() or {}).get("complete"))
+    state = read_state() or {}
+    complete = bool(state.get("complete"))
     previous = _previous_image()
     # La imagen se descarga antes de tocar nada: si falla, todo sigue como estaba.
     if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):
         return code
-    write_state(complete=complete)
-    if found["container"] != ABSENT:
+    if found["container"] == ABSENT:
+        write_state(complete=complete)
+    else:
+        # Antes de borrarlo: sin sus recursos se podría crear con un disco menor.
+        write_state(complete=complete, resources=current_resources(state, runner), disk_used=True)
         # El resultado lo decide «rm», que no borra un contenedor en marcha.
         runner(stop_argv(), check=False)
         if code := _step(runner, rm_argv()):
@@ -1194,6 +1198,11 @@ def _container_resources(runner):
             AttributeError, RecursionError):
         return {}
     return saved_resources({"resources": found})
+
+
+def current_resources(state, runner):
+    """Los recursos del estado o, si no los tiene, los del contenedor, que debe existir."""
+    return saved_resources(state) or _container_resources(runner)
 
 
 def _remove(runner):
