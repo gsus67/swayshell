@@ -1761,7 +1761,7 @@ class PackageMenuTests(unittest.TestCase):
                 applications = Path(directory, folder)
                 icon = Mock(side_effect=[("", b""), (".png", b"icon")])
                 with patch.dict(self.functions, {
-                    "web_app_directory": lambda: applications, "available": lambda _path: True,
+                    "web_app_directory": Mock(return_value=applications), "available": lambda _path: True,
                     "launcher_icon": icon,
                 }):
                     self.assertEqual(self.helper["web_app_mutation"](create), 0)
