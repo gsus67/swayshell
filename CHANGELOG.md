@@ -16,6 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   todavía se está abriendo, el menú ya no lo ignora en silencio: lo dice.
 - **Con Eleven o Crystal y barra de tareas, las preferencias de Inicio ya no se leen dos veces al
   arrancar.**
+- **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
+  terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
+  la instalación de los paquetes elegidos.
 
 ## v0.1.125
 
