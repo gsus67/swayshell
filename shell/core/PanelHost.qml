@@ -217,10 +217,10 @@ Scope {
                 }
             }
 
-            // A panel opened from the quick settings (its button stands in for the module) goes back
-            // to them with the mouse Back button. Above the content, so it also works over its
-            // controls; other buttons reach them. Qt Wayland maps BTN_SIDE to BackButton and
-            // BTN_BACK to ExtraButton4.
+            // Panels without their own button in the bar (the quick settings button stands in for
+            // them), such as Display, Network or Battery, go back to the quick settings with the mouse
+            // Back button. Above the content, so it also works over its controls; other buttons reach
+            // them. Qt Wayland maps BTN_SIDE to BackButton and BTN_BACK to ExtraButton4.
             MouseArea {
                 objectName: "standInBack"
                 anchors.fill: parent
