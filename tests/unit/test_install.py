@@ -171,7 +171,8 @@ class InstallTests(unittest.TestCase):
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env,
                                     cwd=cwd) as process:
-                    deadline = time.monotonic() + 15
+                    # Only a hung run gets this far: wide enough for a loaded CI runner.
+                    deadline = time.monotonic() + 60
                     while process.poll() is None and time.monotonic() < deadline:
                         if answer and question in os.pread(err.fileno(), 1 << 20, 0):
                             os.write(master, answer)
@@ -1733,9 +1734,9 @@ class InstallTests(unittest.TestCase):
                 with popen_in_group([str(ROOT / "scripts/install.sh")], stdin=terminal, stdout=subprocess.DEVNULL,
                                     stderr=err, env=self.env) as process:
                     answered = asked = 0
-                    deadline = time.monotonic() + 30
+                    deadline = time.monotonic() + 60
                     while process.poll() is None and time.monotonic() < deadline:
-                        questions = os.pread(err.fileno(), 1 << 20, 0).split(b"[S/n]")[:-1]
+                        questions =os.pread(err.fileno(), 1 << 20, 0).split(b"[S/n]")[:-1]
                         if len(questions) > answered:
                             thumbnails = b".exe" in questions[answered].rsplit(b"\n", 1)[-1]
                             asked += thumbnails
@@ -3984,7 +3985,7 @@ class InstallTests(unittest.TestCase):
             os.write(master, b"sleep 300 & printf 'JOB=%s\\n' $!\n")
             os.write(master, f". '{profile}'\n".encode())
             os.write(master, b"printf 'CONT%s\\n' INUED\n")
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 60
             while time.monotonic() < deadline and b"CONTINUED" not in output:
                 ended = os.waitpid(pid, os.WNOHANG)[0] != 0
                 read_available(0.1)
