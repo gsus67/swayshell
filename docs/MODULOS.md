@@ -2009,7 +2009,8 @@ estado y no hay marca, tampoco bajo el puntero o el foco. Sin `stateKind` ni
 `visualState` `warning` no hay marca: la tinta se sustituye por la normal de la
 barra donde no se lee, sin distinguir el estado.
 También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
-abrir menús alejándose de la barra, y `detailText`, una segunda línea que
+abrir menús alejándose de la barra, `barMargin`, el margen en píxeles entre la
+barra y el borde de la pantalla, y `detailText`, una segunda línea que
 acompaña a `text` en barras horizontales cuando el widget muestra texto.
 Los módulos nuevos muestran solo su icono en la barra, también si dibujan
 su propio botón. La barra muestra texto en el reloj, los espacios de trabajo,

@@ -504,6 +504,7 @@ ShellRoot {
         property bool suppressClick
         property bool vertical
         property string barPosition: "top"
+        property int barMargin: 0
         property bool wanted: true
         property var replaces: []
         property bool replaced: false
@@ -528,6 +529,7 @@ ShellRoot {
             id: bar
             property bool vertical: false
             property string position: "top"
+            readonly property int outerMargin: 0
             readonly property real length: vertical ? height : width
             width: vertical ? 26 : %WIDTH%
             height: vertical ? %WIDTH% : 26
