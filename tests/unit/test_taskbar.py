@@ -420,7 +420,9 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["reread"]["shots"], 3)
         # A notice that closes with nothing changed takes nothing.
         self.assertEqual(data["unchanged"]["shots"], 3)
-        # With swaylock running nothing is taken; what was due is taken once it is gone.
+        # Only the swaylock of this user holds the pictures.
+        self.assertEqual(data["asked"], ["-u", str(os.geteuid()), "-x", "swaylock"])
+        # With swaylock running nothing is taken; what was due is taken once it ends, with no other event.
         self.assertEqual(data["swaylock"]["shots"], 3)
         self.assertEqual(data["unlocked"]["shots"], 4)
         self.assertEqual(data["closed"]["frames"], ["3"])
@@ -434,7 +436,8 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_lock_screen_holds_the_pictures_and_a_failed_read_is_retried_twice(self):
-        data = self.probe(THUMBNAIL_SERVICE_PROBE)
+        # The unreadable tree of the probe is reported by the service: that warning is expected.
+        data = self.probe(THUMBNAIL_SERVICE_PROBE, expected=("swayshell: taskbar: SyntaxError: JSON.parse",))
         # Unlocked, locked, a notice without the lock, neither.
         self.assertEqual(data["paused"], [False, True, True, False])
         # A failed command, an unreadable tree, a third failure: no third retry.
@@ -555,7 +558,7 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(LAUNCH_ORIGIN_PROBE, fake_launcher=True)
         self.assertEqual(data["checks"], [True] * 9)
 
-    def probe(self, source, fake_launcher=False, files=None):
+    def probe(self, source, fake_launcher=False, files=None, expected=()):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             shell = base / "shell"
@@ -595,8 +598,10 @@ class TaskbarTests(unittest.TestCase):
                 self.fail(f"Probe timed out: {error.stdout!r} {error.stderr!r}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
+        unexpected = "\n".join(line for line in output.splitlines()
+                               if not any(warning in line for warning in expected))
         for error in ("ReferenceError", "TypeError", "Binding loop", "Error:"):
-            self.assertNotIn(error, output)
+            self.assertNotIn(error, unexpected)
         payload = next((line.split("TASKBAR ", 1)[1] for line in output.splitlines() if "TASKBAR " in line), None)
         self.assertIsNotNone(payload, output)
         return json.loads(payload)
@@ -1867,14 +1872,15 @@ ShellRoot {
             } else if (step === 8) {
                 root.result.unchanged = root.read();
                 cache.locker.executable = "/usr/bin/true";
+                // Stands in for pidwait: it ends some time after the swaylock it waits for was found.
+                cache.waiter.command = ["/usr/bin/sleep", "0.25"];
                 root.show(2);
             } else if (step === 9) {
                 root.result.swaylock = root.read();
                 cache.locker.executable = "/usr/bin/false";
-                cache.paused = true;
-                cache.paused = false;
             } else if (step === 10) {
                 root.result.unlocked = root.read();
+                root.result.asked = cache.lockerArguments();
                 cache.ids = [3];
                 root.result.closed = root.read();
                 cache.enabled = false;

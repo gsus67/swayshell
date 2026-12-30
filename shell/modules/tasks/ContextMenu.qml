@@ -40,13 +40,13 @@ Menu {
 
     // While it is open no picture is taken for later: it would be in it.
     property bool counted: false
-    function count(shown: bool): void {
+    function countNotice(shown: bool): void {
         if (shown === counted || typeof taskbar?.notices !== "number") return;
         counted = shown;
         taskbar.notices += shown ? 1 : -1;
     }
-    onVisibleChanged: count(visible)
-    Component.onDestruction: count(false)
+    onVisibleChanged: countNotice(visible)
+    Component.onDestruction: countNotice(false)
 
     PlainMenuItem {
         objectName: "taskbarOpen"

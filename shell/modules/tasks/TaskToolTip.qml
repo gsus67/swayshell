@@ -128,16 +128,16 @@ PlainToolTip {
     property bool holding: false
     onVisibleChanged: {
         if (!visible) holding = false;
-        count(visible);
+        countNotice(visible);
     }
     // While it is on screen no picture is taken for later: it would be in it.
     property bool counted: false
-    function count(shown: bool): void {
+    function countNotice(shown: bool): void {
         if (shown === counted || typeof taskbar?.notices !== "number") return;
         counted = shown;
         taskbar.notices += shown ? 1 : -1;
     }
-    Component.onDestruction: count(false)
+    Component.onDestruction: countNotice(false)
     // Meanwhile the notice does not shrink: placed again, it could slip from under the pointer.
     property real heldWidth: 0
     property real heldHeight: 0

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import "TaskbarModel.js" as Model
 
 // The last picture of each window that was on screen, for when it no longer is: a capture of an
@@ -59,7 +60,11 @@ Scope {
     property int run: 0
     // The round that asked for a locker.
     property int asked: -1
+    // Pictures of this round, kept aside until a second ask: swaylock may have started meanwhile.
+    property var staged: []
+    property bool confirming: false
     readonly property alias locker: lockerCheck
+    readonly property alias waiter: lockerWait
 
     function schedule(): void {
         stop();
@@ -69,6 +74,7 @@ Scope {
         settle.stop();
         run++;
         queue = [];
+        staged = [];
         drop();
     }
     function drop(): void {
@@ -78,6 +84,7 @@ Scope {
     }
     function capture(): void {
         missed = false;
+        staged = [];
         queue = Model.captureJobs(crops);
         next();
     }
@@ -85,7 +92,8 @@ Scope {
         drop();
         const job = queue.shift();
         if (!job) {
-            due = missed;
+            if (staged.length === 0) due = missed;
+            else if (!askLocker(true)) schedule();
             return;
         }
         const screen = Array.from(Quickshell.screens).find(candidate => candidate.name === job.output);
@@ -101,17 +109,39 @@ Scope {
         }
         const started = run;
         current.grabbed.connect((id, result, width, height) => {
-            if (started === cache.run) cache.remember(id, result, width, height);
+            if (started === cache.run) cache.staged.push({id: id, result: result, width: width, height: height});
         });
         current.finished.connect(() => {
             if (started === cache.run) cache.next();
         });
         limit.restart();
     }
-    function remember(id: int, result: var, width: int, height: int): void {
+    function keep(): void {
         const added = Object.assign({}, frames);
-        added[id] = {source: String(result.url), width: width, height: height, at: ++order, grab: result};
+        for (const shot of staged)
+            added[shot.id] = {source: String(shot.result.url), width: shot.width, height: shot.height,
+                at: ++order, grab: shot.result};
+        staged = [];
         frames = Model.keepFrames(added, ids);
+        due = missed;
+    }
+    // Only the swaylock of this user holds the pictures.
+    function lockerArguments(): var {
+        const uid = /^Uid:\s+\d+\s+(\d+)/m.exec(identity.text());
+        return (uid ? ["-u", uid[1]] : []).concat(["-x", "swaylock"]);
+    }
+    function askLocker(confirm: bool): bool {
+        if (!lockerCheck.run(lockerArguments())) return false;
+        asked = run;
+        confirming = confirm;
+        return true;
+    }
+
+    FileView {
+        id: identity
+        path: "/proc/self/status"
+        blockLoading: true
+        printErrors: false
     }
 
     Timer {
@@ -120,12 +150,11 @@ Scope {
         onTriggered: {
             // With nothing to capture there is nothing to ask either.
             if (Object.keys(cache.crops).length === 0) cache.capture();
-            else if (lockerCheck.run(["-x", "swaylock"])) cache.asked = cache.run;
-            else settle.restart();
+            else if (!cache.askLocker(false)) settle.restart();
         }
     }
     // swaylock, which `swayshellctl lock` and the idle lock may run, never reaches `paused`: each round
-    // asks for it first, and nothing is asked in between.
+    // asks for it before and after its pictures, and nothing is asked in between.
     LocalRunner {
         id: lockerCheck
         executable: "/usr/bin/pgrep"
@@ -133,7 +162,22 @@ Scope {
         timeoutMs: 2000
         // Only a swaylock that was found holds the round: without pgrep the shell does not start it.
         onFinished: code => {
-            if (cache.asked === cache.run && code !== 0) cache.capture();
+            if (cache.asked !== cache.run) return;
+            if (code === 0) {
+                cache.staged = [];
+                lockerWait.running = true;
+            } else if (cache.confirming) cache.keep();
+            else cache.capture();
+        }
+    }
+    // Ends with the swaylock that held the round, which is then taken: nothing is asked while it runs.
+    Process {
+        id: lockerWait
+        command: ["/usr/bin/pidwait"].concat(cache.lockerArguments())
+        stdinEnabled: false
+        // 0: it ended; 1: it was already gone. Anything else says nothing: the next event tries again.
+        onExited: (code, status) => {
+            if (status === 0 && (code === 0 || code === 1)) cache.schedule();
         }
     }
     // A frame that never arrives must not leave its window on screen.
