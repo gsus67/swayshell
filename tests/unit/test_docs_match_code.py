@@ -238,6 +238,15 @@ class ChangelogTest(unittest.TestCase):
         self.assertEqual(glued, [])
 
 
+class StartupDocTest(unittest.TestCase):
+    def test_modules_doc_states_that_startup_may_add_the_new_shortcuts(self):
+        self.assertIn('"--new-shortcuts"', read("bin/swayshellctl"))
+        section = flat("docs/MODULOS.md").partition("## Estado, aplicación")[2].partition("Ante un fallo")[0]
+        self.assertNotIn("No modifica la configuración del usuario", section)
+        self.assertIn("atajos nuevos", section)
+        self.assertIn("solo lectura", section)
+
+
 class KeysDocTest(unittest.TestCase):
     NAMES: ClassVar[dict[str, str]] = {"mod4": "Super", "mod1": "Alt", "control": "Ctrl", "shift": "Shift",
                                        "escape": "Esc", "tab": "Tab", "e": "E", "p": "P",

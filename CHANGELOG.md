@@ -16,6 +16,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Sway, tus teclas quedan exactamente como antes y puedes poner los nuevos desde Ajustes.
 - Al actualizar, si tu configuración de Sway está en solo lectura no se modifica: se avisa y el shell
   arranca igual.
+
 ## v0.1.126
 
 - **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
