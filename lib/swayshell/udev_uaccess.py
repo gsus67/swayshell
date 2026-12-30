@@ -148,8 +148,9 @@ HELPER_REJECTED = 2
 # Exit statuses of the helper when it refuses: mass storage, no device, a hub, a HID keyboard, a wireless
 # controller, a HID node that is not a plain USB one (all after reading sysfs as root), and a device that is
 # not on its list (when installing, before reading anything; a removal is never refused for that).
-HELPER_REFUSALS = {3: "udev.storage", 4: "udev.not_connected", 5: "udev.hub", 6: "udev.keyboard",
-                   7: "udev.wireless", 8: "udev.foreign_hid", 9: "udev.not_allowed"}
+HELPER_NOT_CONNECTED = 4
+HELPER_REFUSALS = {3: "udev.storage", HELPER_NOT_CONNECTED: "udev.not_connected", 5: "udev.hub",
+                   6: "udev.keyboard", 7: "udev.wireless", 8: "udev.foreign_hid", 9: "udev.not_allowed"}
 # Exit status of the helper for any failure from the rename of the rule on (udevd may read it from then on and a
 # device may have been tagged, whether or not the previous file could be put back), and for a removal that failed
 # after the file was deleted: not a refusal and not a plain failure.

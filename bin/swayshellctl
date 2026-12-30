@@ -1206,6 +1206,17 @@ def finish_module_setup(module_id, config_dir, state_dir):
         print(module_setup.message(key), file=sys.stderr)
 
 
+@contextmanager
+def restarted_on_failure(stopped, module_id, config_dir, state_dir):
+    """Start again what was stopped for a change that failed and left the module in place."""
+    try:
+        yield
+    except Exception:
+        if stopped and (config_dir / "modules" / module_id).is_dir():
+            finish_module_setup(module_id, config_dir, state_dir)
+        raise
+
+
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
                    no_overwrite=False, commit=None):
     if os.geteuid() == 0:
@@ -1429,8 +1440,9 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
         print(t("cli.module_cancelled"))
         return 1
     # What its setup started is stopped while its authorized code is still there; a failure does not keep it.
-    stop_module_setup(module_id, config_dir, state_dir)
-    with state_lock(state_dir):
+    stopped = stop_module_setup(module_id, config_dir, state_dir)
+    # The restart is listed first so that it runs after the lock is released.
+    with restarted_on_failure(stopped, module_id, config_dir, state_dir), state_lock(state_dir):
         if modules_dir.is_symlink():
             raise ConfigError(t("manifest.root_symlink"))
         if target.is_symlink():

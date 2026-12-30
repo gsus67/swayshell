@@ -215,7 +215,8 @@ FloatingWindow {
 
     // Asks what the selected module still needs; it only reads files and elevates nothing.
     function checkSetup(): void {
-        const entry = current;
+        // Looked up here: the binding of the selected entry may still be the old one in onSelectedIdChanged.
+        const entry = installed.find(item => item.id === selectedId) ?? null;
         if (!visible || checker.running || !entry || entry.enabled !== true || entry.trusted !== true
                 || !/^[a-z][a-z0-9-]{0,63}$/.test(entry.id ?? ""))
             return;

@@ -14,8 +14,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   al pulsar «Continuar», instala los paquetes de Fedora y el permiso del dispositivo con una sola
   contraseña y activa su servicio con tu usuario. También `swayshellctl module setup ID`.
   Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio se detiene, aunque sus archivos se
-  hayan modificado; si la reinstalación o la actualización falla, se vuelve a activar. Con el dispositivo
-  desconectado no se pide la contraseña ni se instala nada.
+  hayan modificado; si la eliminación, la reinstalación o la actualización falla, se vuelve a activar,
+  salvo que sus archivos se hayan modificado. Con el dispositivo desconectado y sin su permiso no se pide
+  la contraseña ni se instala nada; solo se instalan los paquetes que falten si el permiso ya está puesto.
 
 ## v0.1.125
 
@@ -77,6 +78,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
   abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
   ejecutar `scripts/install.sh` y recargar Sway.
+
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la

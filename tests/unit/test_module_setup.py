@@ -297,6 +297,16 @@ class UserStepTests(TemporaryCase):
                              udev_uaccess.HELPER_REFUSALS[udev_uaccess.HELPER_NOT_CONNECTED])
         self.assertEqual(runner.calls, [])
 
+    def test_without_the_device_the_missing_packages_are_still_installed_when_the_rule_is_in_place(self):
+        self.packages.return_value = ["gcc-c++"]
+        runner = Runner()
+        with patch.object(udev_uaccess, "connected_devices", return_value=[]):
+            self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=runner), "")
+        self.assertEqual(runner.calls[0][0],
+                         [sys.executable, "-B", str(module_setup.SETUP_PROGRAM), "setup", MODULE])
+        changelog = " ".join((ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split())
+        self.assertIn("solo se instalan los paquetes que falten si el permiso ya está puesto", changelog)
+
     def test_stopping_runs_only_after_a_setup_and_forgets_it(self):
         runner = Runner()
         self.assertEqual(module_setup.stop(MODULE, self.config, self.state, runner=runner), "")
@@ -404,8 +414,36 @@ class CliStopTests(TemporaryCase):
             self.update(self.url)
         self.assert_started_again()
 
+    def test_a_modified_module_is_not_started_again_after_a_failed_update(self):
+        def refuse(*args, **kwargs):
+            raise harness.ConfigError("boom")
+
+        (self.installed / "bin/thermalright_lcd.py").write_text("# changed\n")
+        with patch.dict(harness.GLOBALS, install_module_tree=refuse), self.assertRaises(harness.ConfigError):
+            self.update(self.url)
+        self.assertEqual(self.actions, [("service-disable", self.old)])
+        self.assertEqual(module_setup.marked(MODULE, self.state), "")
+        changelog = " ".join((ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split())
+        self.assertIn("salvo que sus archivos se hayan modificado", changelog)
+
+    def test_a_failed_removal_starts_the_service_again(self):
+        def refuse(*args, **kwargs):
+            raise harness.ConfigError("boom")
+
+        with patch.dict(harness.GLOBALS, publish=refuse), self.assertRaises(harness.ConfigError):
+            self.run_cli("module", "remove", MODULE, "--yes", isatty=False)
+        self.assertTrue(self.installed.is_dir())
+        self.assert_started_again()
+
 
 class CommandAndTextTests(TemporaryCase):
+    def test_the_window_looks_up_the_new_selection_when_it_checks_the_setup(self):
+        # `current` may not be updated yet when onSelectedIdChanged runs.
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        body = re.search(r"\n    function checkSetup\(\).*?\n    \}\n", window, re.DOTALL).group(0)
+        self.assertIn("installed.find(item => item.id === selectedId)", body)
+        self.assertNotIn("current", body)
+
     def run_ctl(self, *arguments):
         environment = {**os.environ, "XDG_CONFIG_HOME": str(self.root), "XDG_STATE_HOME": str(self.root),
                        "HOME": str(self.root)}
