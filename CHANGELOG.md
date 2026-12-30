@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin
+  cambiar el tamaño de la ficha, y el botón Atrás del ratón vuelve a Ajustes rápidos desde los paneles sin
+  botón propio en la barra, como Pantallas, Red o Batería, también sobre sus controles.
+
 ## v0.1.134
 
 - **Las miniaturas se pueden pinchar.** En la barra de tareas y en el dock, el aviso de un icono ya no
