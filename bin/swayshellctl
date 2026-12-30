@@ -36,8 +36,8 @@ from swayshell.config import (
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
     GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
-    install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_source, read_trust,
-    review_copy, revoke_trust, scan_modules, setting_value, validate_module_source,
+    install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_origin, read_module_source,
+    read_trust, record_module_origin, review_copy, revoke_trust, scan_modules, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve, unlisted_order
 from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
@@ -1145,7 +1145,7 @@ def ask_trust_window(module, *, origin, commit, sha256):
         "optional": shortened_list(package_list(packages.get("optional", []))),
     })
     try:
-        answer = subprocess.run(
+        answer = subprocess.run(  # noqa: S603 - absolute Quickshell and bundled QML, without a shell
             [TRUST_QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/trust.qml")],
             env={**os.environ, "SWAYSHELL_TRUST_REQUEST": request}, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TRUST_WINDOW_SECONDS, check=False,
@@ -1181,7 +1181,8 @@ def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_s
     # Installation's --yes, --sha256 and an empty answer never authorize executable code: a person presses Yes
     # in the window or types the ID.
     if window:
-        source = read_module_source(target)
+        # Never from the module folder: whoever copies it there writes its .source.json too.
+        source = read_module_origin(state_dir / "module-origin", module_id, reviewed["sha256"])
         origin = str(target)
         if source is not None:
             origin = f"{source['url']} ({source['path']})" if source.get("path") else source["url"]
@@ -1304,11 +1305,13 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
             installed_path = install_module_tree(source_root, modules_dir, module_id,
                                                  overwrite=overwrite, origin=origin, expected_sha256=expected)
             revoke_trust(state_dir / "module-trust", module_id)
-            if reviewed is not None:
-                try:
+            try:
+                record_module_origin(state_dir / "module-origin", module_id, origin,
+                                     module_fingerprint(reviewed_root)["sha256"] if origin else "")
+                if reviewed is not None:
                     authorize_module(installed_path, state_dir / "module-trust", reviewed)
-                except (ConfigError, OSError) as error:
-                    failure = error
+            except (ConfigError, OSError) as error:
+                failure = error
     if failure is not None:
         # The authorization is already revoked: config and runtime must not keep offering the module.
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
@@ -1377,6 +1380,11 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
                     choices = settings.get("modules") if isinstance(settings, dict) else None
                     choice = choices.get(module_id) if isinstance(choices, dict) else None
                     keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
+            try:
+                record_module_origin(state_dir / "module-origin", module_id, origin, reviewed["sha256"])
+            except (ConfigError, OSError) as error:
+                revoke_trust(state_dir / "module-trust", module_id)
+                failure = error
     if failure is not None:
         # The authorization is already revoked: config and runtime must not keep offering the module.
         execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
@@ -1505,6 +1513,7 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
         shutil.rmtree(backup)
         sync_directory(modules_dir)
         revoke_trust(trust_dir, module_id)
+        revoke_trust(state_dir / "module-origin", module_id)
         snapshots = code / module_id
         if snapshots.is_symlink():
             snapshots.unlink()

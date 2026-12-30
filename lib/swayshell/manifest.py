@@ -346,6 +346,30 @@ def revoke_trust(trust_dir, module_id):
         (trust_dir / (module_id + ".json")).unlink(missing_ok=True)
 
 
+def record_module_origin(record_dir, module_id, origin, sha256):
+    """Keep, outside the module folder, where the installer downloaded this exact content from.
+
+    Without an origin (a local folder) the previous record is removed.
+    """
+    revoke_trust(record_dir, module_id)
+    if origin is None:
+        return
+    if record_dir.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(record_dir, 0o700)
+    atomic_json(record_dir / (identifier(module_id) + ".json"), {**origin, "sha256": sha256})
+
+
+def read_module_origin(record_dir, module_id, sha256):
+    """The installer's record for this content, or None. It never reads the module folder."""
+    # Same file checks as a trust record: a private regular file, not a link.
+    record = read_trust(record_dir, module_id)
+    if not isinstance(record, dict) or record.get("sha256") != sha256:
+        return None
+    return record
+
+
 def authorize_module(directory, trust_dir, expected):
     """Publish only the exact content the user reviewed, in a separate code tree."""
     module_id = identifier(load_json(directory / "module.json")["id"])

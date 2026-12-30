@@ -1687,6 +1687,52 @@ class ModuleCliTests(unittest.TestCase):
             self.run_cli(*trust, "--sha256=" + "0" * 64, "--", "demo", isatty=False)
         self.assertEqual(asked, [])
 
+    def window_origin(self):
+        """The origin and commit that the Yes/No window shows for the installed module."""
+        window, asked = self.yes_no_window(0)
+        with window:
+            self.run_cli("module", "trust", "--window", "--", "demo", isatty=False)
+        request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+        return request["origin"], request["commit"]
+
+    def test_a_source_file_brought_by_the_module_never_sets_the_origin_shown(self):
+        forged = json.dumps({"url": self.OFFICIAL, "commit": "b" * 40})
+        installed = make_module(self.modules_dir / "demo", self.base_manifest(), extra={".source.json": forged})
+        self.assertEqual(self.window_origin(), (str(installed), ""))
+
+    def test_the_window_shows_a_remote_origin_only_from_the_installer_record(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        url = "https://example.invalid/demo"
+        installed = self.modules_dir / "demo"
+        with self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+        (installed / ".source.json").write_text(json.dumps({"url": self.OFFICIAL, "commit": "b" * 40}),
+                                                encoding="utf-8")
+        self.assertEqual(self.window_origin(), (url, "a" * 40))
+        (installed / "Widget.qml").write_text("// changed\n", encoding="utf-8")
+        self.assertEqual(self.window_origin(), (str(installed), ""))
+
+    def test_an_update_records_the_new_content_and_a_local_install_or_removal_forgets_it(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        url = "https://example.invalid/demo"
+        installed = self.modules_dir / "demo"
+        record = self.state_dir / "module-origin/demo.json"
+        revision = ["a" * 40]
+        with self.fake_clone(repo, revision):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+            (repo / "Widget.qml").write_text("// second\n", encoding="utf-8")
+            revision[0] = "c" * 40
+            self.assertEqual(self.run_cli("module", "update", "--yes", "--", "demo")[0], 0)
+        self.assertEqual(self.window_origin(), (url, "c" * 40))
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(repo))[0], 0)
+        self.assertEqual(self.window_origin(), (str(installed), ""))
+        self.assertFalse(record.exists())
+        with self.fake_clone(repo, revision):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+        self.assertTrue(record.exists())
+        self.assertEqual(self.run_cli("module", "remove", "--yes", "--", "demo")[0], 0)
+        self.assertFalse(record.exists())
+
     def test_blanks_in_module_text_cannot_fake_another_line_of_the_window(self):
         fake = "Origen: oficial"
         for blank in ("\u00a0", "\u2003", "\u3000", "\u2800", "\u3164"):
