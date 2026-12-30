@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit import test_module_cli as harness
 
 from swayshell import module_setup, udev_uaccess
 from swayshell.manifest import authorize_module, module_fingerprint
@@ -74,6 +75,10 @@ class RootRecipeTests(TemporaryCase):
             self.assertEqual(dict(packages), entry["packages"])
             self.assertEqual(device, entry["device"])
             self.assertIn(device, helper.ALLOWED_DEVICES)
+
+    def test_the_recipe_installs_everything_the_module_needs_to_compile(self):
+        self.assertEqual({name for name, _path in helper.SETUPS[MODULE][0]},
+                         {"gcc-c++", "pkgconf-pkg-config", "qt6-qtbase-devel", "libusb1-devel"})
 
     def test_an_id_outside_the_recipes_is_rejected_before_anything_runs(self):
         runner = Runner()
@@ -217,11 +222,29 @@ class UserStepTests(TemporaryCase):
         runner = Runner()
         self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=runner), "")
         argv, kwargs = runner.calls[0]
-        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual([call[3] for call, _kwargs in runner.calls], ["build", "service-enable"])
         self.assertTrue(Path(argv[2]).is_relative_to(self.state / "module-trust" / "code"))
-        self.assertEqual((argv[:2], argv[3]), ([sys.executable, "-B"], "setup"))
+        self.assertEqual(argv[:2], [sys.executable, "-B"])
         self.assertEqual(kwargs["stdout"], 2)
         self.assertTrue(self.status()["done"])
+
+    def test_the_recipe_only_asks_for_actions_the_module_script_has(self):
+        # The published bin/thermalright_lcd.py refuses any other word.
+        entry = module_setup.RECIPES[MODULE]
+        self.assertEqual((entry["apply"], entry["remove"]), (("build", "service-enable"), ("service-disable",)))
+
+    def test_a_failed_action_runs_no_further_one(self):
+        runner = Runner(1)
+        self.assertEqual(module_setup.finish(MODULE, self.config, self.state, runner=runner),
+                         "module_setup.unfinished")
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_a_failed_stop_does_not_leave_the_setup_as_done(self):
+        self.assertEqual(module_setup.finish(MODULE, self.config, self.state, runner=Runner()), "")
+        self.assertEqual(module_setup.stop(MODULE, self.config, self.state, runner=Runner(1)),
+                         "module_setup.stop_failed")
+        # What a removal leaves behind: the same code installed again has to repeat the setup.
+        self.assertFalse(self.status()["done"])
 
     def test_a_failed_user_step_stays_pending_and_a_retry_completes_it(self):
         self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=Runner(1)),
@@ -255,8 +278,83 @@ class UserStepTests(TemporaryCase):
                          "module_setup.stop_failed")
         self.assertTrue(module_setup.marked(MODULE, self.state))
         self.assertEqual(module_setup.stop(MODULE, self.config, self.state, runner=runner), "")
-        self.assertEqual(runner.calls[-1][0][3], "disable")
+        self.assertEqual(runner.calls[-1][0][3], "service-disable")
         self.assertFalse(module_setup.marked(MODULE, self.state))
+
+
+class CliStopTests(TemporaryCase):
+    """Every way the command turns the module off or replaces it stops what its setup started."""
+
+    run_cli = harness.ModuleCliTests.run_cli
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.env = {"HOME": str(self.home)}
+        config, self.state = self.home / ".config/swayshell", self.home / ".local/state/swayshell"
+        self.installed = config / "modules" / MODULE
+        self.url = "https://example.invalid/repo.git"
+        self.make(self.installed, "old")
+        self.write_source(self.url)
+        authorize_module(self.installed, self.state / "module-trust", module_fingerprint(self.installed))
+        self.assertEqual(self.run_cli("enable", MODULE)[0], 0)
+        self.old = module_fingerprint(self.installed)["sha256"]
+        module_setup.atomic_bytes(module_setup.marker(MODULE, self.state), self.old.encode())
+        self.actions = []
+        self.enterContext(patch.object(module_setup, "run_module_action", self.record))
+
+    def record(self, code, entry, action, runner, **kwargs):
+        self.actions.append((action, code.name))
+        return True
+
+    def make(self, directory, version):
+        return harness.make_module(directory, {
+            "schema": 1, "id": MODULE, "name": "LCD", "kind": "driver", "widget": "Widget.qml",
+            "defaultEnabled": False, "defaultSection": "right",
+        }, extra={"bin/thermalright_lcd.py": f"# {version}\n"})
+
+    def write_source(self, url):
+        (self.installed / ".source.json").write_text(json.dumps({"url": url, "commit": "a" * 40}))
+
+    def assert_stopped_once_with_the_old_code(self):
+        self.assertEqual(self.actions, [("service-disable", self.old)])
+        self.assertEqual(module_setup.marked(MODULE, self.state), "")
+
+    def test_disable_stops_the_service(self):
+        self.assertEqual(self.run_cli("disable", MODULE)[0], 0)
+        self.assert_stopped_once_with_the_old_code()
+
+    def test_apply_disable_stops_the_service(self):
+        self.assertEqual(self.run_cli("apply", "--disable", MODULE)[0], 0)
+        self.assert_stopped_once_with_the_old_code()
+
+    def test_installing_over_the_module_stops_the_service(self):
+        source = self.make(self.root / "new", "new")
+        self.assertEqual(self.run_cli("module", "install", str(source), "--yes", isatty=False)[0], 0)
+        self.assert_stopped_once_with_the_old_code()
+
+    def test_an_install_refused_for_its_hash_stops_nothing(self):
+        source = self.make(self.root / "new", "new")
+        with self.assertRaises(harness.ConfigError):
+            self.run_cli("module", "install", str(source), "--yes", "--sha256=" + "0" * 64, isatty=False)
+        self.assertEqual(self.actions, [])
+
+    def update(self, url):
+        repo = self.make(self.root / "repo", "new")
+        self.write_source(url)
+        with harness.ModuleCliTests.fake_clone(self, repo, ["b" * 40]):
+            self.assertEqual(self.run_cli("module", "update", MODULE, "--yes", isatty=False)[0], 0)
+
+    def test_an_update_that_leaves_the_module_disabled_stops_the_service(self):
+        self.update(self.url)
+        self.assert_stopped_once_with_the_old_code()
+
+    def test_an_official_update_restarts_the_service_with_the_new_code(self):
+        self.update(harness.ModuleCliTests.OFFICIAL)
+        new = module_fingerprint(self.installed)["sha256"]
+        self.assertEqual(self.actions, [("service-disable", self.old), ("build", new), ("service-enable", new)])
+        self.assertEqual(module_setup.marked(MODULE, self.state), new)
 
 
 class CommandAndTextTests(TemporaryCase):
@@ -280,6 +378,20 @@ class CommandAndTextTests(TemporaryCase):
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertEqual(sorted(keys - set(catalog)), [], language)
+
+    def test_the_window_waits_longer_than_the_module_script_may_take(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        setup_limit, limit = map(int, re.search(r'\? "(\d+)s" : "(\d+)s";', window).groups())
+        entry = module_setup.RECIPES[MODULE]
+        self.assertLess(module_setup.ROOT_TIMEOUT_SECONDS + len(entry["apply"]) * module_setup.USER_TIMEOUT_SECONDS,
+                        setup_limit)
+        self.assertLess(module_setup.STOP_TIMEOUT_SECONDS, limit)
+        runner = Runner()
+        with patch.object(module_setup, "marked", return_value="x"), \
+                patch.object(module_setup, "trusted_code", return_value=(self.root, "x")), \
+                patch.object(module_setup, "marker", return_value=self.root / "marker"):
+            self.assertEqual(module_setup.stop(MODULE, self.root, self.root, runner=runner), "")
+        self.assertEqual(runner.calls[0][1]["timeout"], module_setup.STOP_TIMEOUT_SECONDS)
 
     def test_the_window_sets_up_only_from_the_button_and_only_that_call_may_elevate(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")

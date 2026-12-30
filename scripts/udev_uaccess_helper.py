@@ -135,7 +135,9 @@ GPG_DIRECTORIES = ("/etc/pki/rpm-gpg", "/usr/share/pki/rpm-gpg")
 # What `--setup` serves: ID -> ((package, file that shows it is installed)..., device of ALLOWED_DEVICES).
 # lib/swayshell/module_setup.py keeps the same list (a test compares them).
 SETUPS = {
-    "thermalright-lcd": ((("gcc", "/usr/bin/gcc"),), ("usb", "0416", "5302")),
+    "thermalright-lcd": ((("gcc-c++", "/usr/bin/g++"), ("pkgconf-pkg-config", "/usr/bin/pkg-config"),
+                          ("qt6-qtbase-devel", "/usr/lib64/pkgconfig/Qt6Core.pc"),
+                          ("libusb1-devel", "/usr/lib64/pkgconfig/libusb-1.0.pc")), ("usb", "0416", "5302")),
 }
 MAX_RULE_BYTES = 4096
 FILE_NOT_BACK = "the rule file could not be put back as it was (or deleted when there was none)"

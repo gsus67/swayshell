@@ -1187,6 +1187,13 @@ def module_setup_command(args, config_dir, state_dir):
     return 0 if not key else 1
 
 
+def stop_module_setup(module_id, config_dir, state_dir):
+    """Stop what the setup of a module started; a failure is said and does not block the change."""
+    key = module_setup.stop(module_id, config_dir, state_dir)
+    if key:
+        print(module_setup.message(key), file=sys.stderr)
+
+
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
                    no_overwrite=False, commit=None):
     if os.geteuid() == 0:
@@ -1226,6 +1233,9 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         official = origin is not None and origin["url"] == OFFICIAL_MODULES_URL
         reviewed = module_fingerprint(source_root) if official and enable else None
         failure = None
+        # Before the authorized code is replaced, and only if the hash is not going to refuse the install.
+        if overwrite and (sha256 is None or module_fingerprint(source_root)["sha256"] == sha256):
+            stop_module_setup(module_id, config_dir, state_dir)
         with state_lock(state_dir):
             installed_path = install_module_tree(source_root, modules_dir, module_id,
                                                  overwrite=overwrite, origin=origin, expected_sha256=sha256)
@@ -1285,6 +1295,10 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         reviewed = module_fingerprint(source_root)
         keep_enabled = False
         failure = None
+        # Only the installed and authorized code can stop what its setup started: before it is replaced.
+        set_up = reviewed != previous_fingerprint and bool(module_setup.marked(module_id, state_dir))
+        if set_up:
+            stop_module_setup(module_id, modules_dir.parent, state_dir)
         with state_lock(state_dir):
             target = module_target(modules_dir, module_id)
             if read_module_source(target) != previous:
@@ -1311,7 +1325,7 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
     if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
         action = "enable" if keep_enabled else "disable"
         status = execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
-        if status == 0 and keep_enabled and module_setup.marked(module_id, state_dir):
+        if status == 0 and keep_enabled and set_up:
             # The new code repeats the user step; a failure leaves it pending, the update is done.
             key = module_setup.finish(module_id, modules_dir.parent, state_dir)
             if key:
@@ -1394,9 +1408,7 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
         print(t("cli.module_cancelled"))
         return 1
     # What its setup started is stopped while its authorized code is still there; a failure does not keep it.
-    key = module_setup.stop(module_id, config_dir, state_dir)
-    if key:
-        print(module_setup.message(key), file=sys.stderr)
+    stop_module_setup(module_id, config_dir, state_dir)
     with state_lock(state_dir):
         if modules_dir.is_symlink():
             raise ConfigError(t("manifest.root_symlink"))
@@ -2010,6 +2022,10 @@ def execute(args, config_dir):
                 failed = True
             if failed:
                 print(t("cli.sway_colors_failed"), file=sys.stderr)
+    # A module turned off by any command stops what its setup started. Never as root: it runs its code.
+    if os.geteuid() != 0:
+        for turned_off in args.id if args.action == "disable" else args.disable if args.action == "apply" else ():
+            stop_module_setup(turned_off, config_dir, state_dir)
     if screen_off_value is not None:
         try:
             refresh_listener(screen_off_value)

@@ -180,7 +180,7 @@ FloatingWindow {
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
         // A setup may wait for the password and install packages: it gets longer than the other calls.
-        const limit = !confined && args[1] === "setup" ? "2700s" : "180s";
+        const limit = !confined && args[1] === "setup" ? "3600s" : "180s";
         return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--expand-environment=no", ...(confined ? ["-p", "NoNewPrivileges=yes"] : []), "-p", "UMask=0077",
             "-p", "RuntimeMaxSec=" + limit, ...environment, "--",

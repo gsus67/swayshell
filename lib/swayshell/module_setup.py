@@ -20,19 +20,24 @@ from swayshell.manifest import module_fingerprint, read_trust
 ROOT = Path(__file__).resolve().parents[2]
 SETUP_PROGRAM = ROOT / "scripts" / "udev_helper_setup.py"
 # `packages` maps each Fedora package to the file that shows it is installed, `device` is one of
-# `udev_uaccess.ALLOWED_DEVICES`, and `apply` and `remove` are actions of the module's `script`.
+# `udev_uaccess.ALLOWED_DEVICES`, and `apply` and `remove` are actions of the module's `script`, run in order.
 RECIPES = {
     "thermalright-lcd": {
-        "packages": {"gcc": "/usr/bin/gcc"},
+        # What the module compiles with: the compiler, pkg-config and the Qt and libusb headers.
+        "packages": {"gcc-c++": "/usr/bin/g++", "pkgconf-pkg-config": "/usr/bin/pkg-config",
+                     "qt6-qtbase-devel": "/usr/lib64/pkgconfig/Qt6Core.pc",
+                     "libusb1-devel": "/usr/lib64/pkgconfig/libusb-1.0.pc"},
         "device": ("usb", "0416", "5302"),
         "script": "bin/thermalright_lcd.py",
-        "apply": "setup",
-        "remove": "disable",
+        "apply": ("build", "service-enable"),
+        "remove": ("service-disable",),
     },
 }
 # Longer than what the root side allows itself (the package installation and the rule).
 ROOT_TIMEOUT_SECONDS = 2100
 USER_TIMEOUT_SECONDS = 600
+# Shorter than the 180 s the module window gives a call: it must not cut a stop halfway.
+STOP_TIMEOUT_SECONDS = 120
 # Exit statuses of `udev_helper_setup.py setup`, those of pkexec and of the helper.
 ROOT_ERRORS = {**udev_uaccess.HELPER_REFUSALS,
                udev_uaccess.HELPER_REJECTED: "module_setup.rejected",
@@ -104,7 +109,7 @@ def status(module_id, config_dir, state_dir):
             "done": not root and code is not None and marked(module_id, state_dir) == code[1]}
 
 
-def run_module_action(code, entry, action, runner):
+def run_module_action(code, entry, action, runner, *, timeout=USER_TIMEOUT_SECONDS):
     """Run one action of the authorized script as the user; True when it succeeded.
 
     Without bytecode files: one written inside the snapshot would change its fingerprint.
@@ -113,7 +118,7 @@ def run_module_action(code, entry, action, runner):
         # What it prints goes to stderr: the standard output of the command is its JSON answer.
         result = runner([sys.executable, "-B", str(code / entry["script"]), action], stdin=subprocess.DEVNULL,
                         stdout=2, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, check=False,
-                        timeout=USER_TIMEOUT_SECONDS)
+                        timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
@@ -127,9 +132,9 @@ def finish(module_id, config_dir, state_dir, *, runner=subprocess.run):
     code = trusted_code(module_id, config_dir, state_dir)
     if code is None:
         return "module_setup.untrusted"
-    # Written before the action: a setup that fails halfway may have started something, so it is stopped too.
+    # Written before the actions: a setup that fails halfway may have started something, so it is stopped too.
     atomic_bytes(marker(module_id, state_dir), b"unfinished")
-    if not run_module_action(code[0], entry, entry["apply"], runner):
+    if not all(run_module_action(code[0], entry, action, runner) for action in entry["apply"]):
         return "module_setup.unfinished"
     atomic_bytes(marker(module_id, state_dir), code[1].encode("ascii"))
     return ""
@@ -160,7 +165,10 @@ def stop(module_id, config_dir, state_dir, *, runner=subprocess.run):
     if entry is None or not marked(module_id, state_dir):
         return ""
     code = trusted_code(module_id, config_dir, state_dir)
-    if code is None or not run_module_action(code[0], entry, entry["remove"], runner):
+    if code is None or not all(run_module_action(code[0], entry, action, runner, timeout=STOP_TIMEOUT_SECONDS)
+                               for action in entry["remove"]):
+        # Still marked, so it is stopped again later, but no longer done: the setup has to be repeated.
+        atomic_bytes(marker(module_id, state_dir), b"unfinished")
         return "module_setup.stop_failed"
     marker(module_id, state_dir).unlink(missing_ok=True)
     return ""
