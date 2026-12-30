@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.127
+
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
