@@ -27,6 +27,7 @@ aplicaciones y anclados con el menú, la barra de tareas y el Dock.
 | Módulos externos | `~/.config/swayshell/modules/<id>/` | Contenido instalado pendiente de autorización o ya revisado. |
 | Estado resuelto | `~/.local/state/swayshell/resolved.json` | Modelo generado para la interfaz. |
 | Confianza | `~/.local/state/swayshell/module-trust/` | Registros y copias verificadas del contenido autorizado. |
+| Origen de los módulos | `~/.local/state/swayshell/module-origin/` | Dirección, commit y SHA-256 de lo que el instalador descargó, para la ventana de autorización. |
 | Recuperación | `~/.local/state/swayshell/last-working.json` | Commit anterior, ruta del checkout y estado generado previo. |
 | Disposición Eleven | `~/.local/state/swayshell/eleven-layout.json` | Barra y módulos anteriores, para `eleven-layout undo`. |
 | Disposición Crystal | `~/.local/state/swayshell/crystal-layout.json` | Barra, módulos y dock anteriores, para `crystal-layout undo`. |

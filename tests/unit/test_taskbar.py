@@ -212,6 +212,32 @@ class TaskbarTests(unittest.TestCase):
         self.assertIn("popupType: Controls.Popup.Window", notice)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_shows_a_thumbnail_or_the_icon_of_each_window(self):
+        data = self.probe(THUMBNAIL_PROBE)
+        missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
+        self.assertEqual(data["group"]["titles"], ["<b>Notes</b>", "Other"])
+        self.assertEqual(data["group"]["missing"], [missing] * 2)
+        self.assertEqual(data["single"], {"titles": [""], "missing": [missing]})
+        # A pinned application with no window has nothing to show.
+        self.assertEqual(data["closed"], {"titles": [], "missing": []})
+        # Hovering asks for the current geometry.
+        self.assertEqual(data["refreshed"], 1)
+        self.assertTrue(data["plain"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_discards_the_frame_when_the_crop_changes(self):
+        data = self.probe(THUMBNAIL_CROP_PROBE)
+        self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True})
+
+    def test_thumbnails_never_reach_the_disk(self):
+        for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
+                     "core/OutputCapture.qml"):
+            with self.subTest(name=name):
+                source = (ROOT / "shell" / name).read_text(encoding="utf-8")
+                for forbidden in ("grabToImage", "saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
+                    self.assertNotIn(forbidden, source)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
         data = self.probe(NOTICE_PROBE)
         expected = dict.fromkeys(("window", "shown", "text", "plain", "bounded", "clear",
@@ -324,6 +350,12 @@ class TaskbarTests(unittest.TestCase):
                     (shell / name / "startmenu/launch.py").write_text(
                         'import sys\nsys.exit(0 if sys.argv[1] == "/success.desktop" else 1)\n',
                         encoding="utf-8")
+                elif name == "core" and fake_launcher:
+                    shutil.copytree(ROOT / "shell/core", shell / name)
+                    service = shell / name / "ApplicationService.qml"
+                    # A probe does not send the failure notices to the desktop.
+                    service.write_text(service.read_text(encoding="utf-8").replace(
+                        "Quickshell.execDetached(", 'console.log("NOTICE " + '), encoding="utf-8")
                 else:
                     (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             for name in ("themes", "i18n", "bin", "lib", "scripts"):
@@ -927,7 +959,8 @@ ShellRoot {
                 panel.activate(root.entry(false));
                 root.phase++;
             } else if (root.phase === 3 && root.completed === 3) {
-                root.check(panel.localMessage === "startmenu.launch_failed" && !panel.closing);
+                root.check(panel.localMessage === "" && panel.closing);
+                panel.closing = false;
                 panel.activate(root.entry(true));
                 root.phase++;
             } else if (root.phase === 4 && root.completed === 4) {
@@ -940,7 +973,8 @@ ShellRoot {
                 panel.activate(root.entry(false));
                 root.phase++;
             } else if (root.phase === 6 && root.completed === 5) {
-                root.check(panel.localMessage === "startmenu.launch_failed" && !panel.closing);
+                root.check(panel.localMessage === "" && panel.closing);
+                panel.closing = false;
                 panel.activate(root.entry(true));
                 root.phase++;
             } else if (root.phase === 7 && root.completed === 6) {
@@ -1127,6 +1161,125 @@ ShellRoot {
                 root.result[key].menuClear = root.clear(widget.lastMenuOffset, menu.width, menu.height);
                 menu.close();
             }
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property int refreshed: 0
+    property var result: ({})
+    // The language the test reads its expected text from.
+    Component.onCompleted: I18n.language = "en"
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function refreshTree() { root.refreshed++; }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    function read() {
+        const titles = collect(tip.contentItem, "thumbnailTitle", []);
+        const missing = collect(tip.contentItem, "thumbnailMissing", []).filter(text => text.visible);
+        return {titles: titles.map(text => text.text), missing: missing.map(text => text.text)};
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const notes = {id: 2, title: "<b>Notes</b>"}, other = {id: 3, title: "Other"};
+            if (step === 0) {
+                tip.entry = {window: notes, windows: [notes, other]};
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.result.group = root.read();
+                root.result.refreshed = root.refreshed;
+                root.result.plain = root.collect(tip.contentItem, "thumbnailTitle", [])
+                    .every(text => text.textFormat === Text.PlainText);
+                tip.entry = {window: notes, windows: [notes]};
+            } else if (step === 2) {
+                root.result.single = root.read();
+                tip.entry = {application: {id: "viewer.desktop", name: "Viewer"}, window: null, windows: []};
+            } else {
+                root.result.closed = root.read();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_CROP_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var first: null
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function find(parent) {
+        if (parent.objectName === "thumbnailCapture") return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child);
+            if (found) return found;
+        }
+        return null;
+    }
+    // Every tree read gives a new object, with the same values or not.
+    function place(x) {
+        mock.previews = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: 100, height: 100}};
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.place(0);
+                tip.entry = {window: {id: 2}, windows: [{id: 2}]};
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.first = root.find(tip.contentItem).item;
+                root.result.open = root.first !== null;
+                root.place(0);
+            } else if (step === 2) {
+                root.result.kept = root.find(tip.contentItem).item === root.first;
+                root.place(10);
+            } else if (step === 3) {
+                root.result.moved = root.find(tip.contentItem).active;
+                tip.pointed = false;
+            } else if (step === 4) {
+                tip.pointed = true;
+            } else {
+                root.result.reopened = root.find(tip.contentItem).item !== null;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
         }
     }
 }

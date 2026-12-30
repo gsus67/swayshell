@@ -10,6 +10,17 @@ import "../../core/TaskbarModel.js" as TaskbarModel
 PlainToolTip {
     id: tooltip
     property var entry: null
+    property var taskbar: null
+    property string iconSource: ""
+    // The same windows the notice names.
+    readonly property var windows: (entry?.windows?.length ? entry.windows
+        : entry?.window ? [entry.window] : []).slice(0, 5)
+    readonly property int thumbnailWidth: windows.length === 1 ? 200 : windows.length === 2 ? 158 : 104
+    readonly property int columns: Math.min(windows.length, 3)
+    // The thumbnails can need more room than the text.
+    contentWidth: Math.max(columns ? columns * thumbnailWidth + (columns - 1) * 4 : 0,
+                           Math.min(naturalTextWidth, maximumTextWidth))
+    onPointedChanged: if (pointed && typeof taskbar?.refreshTree === "function") taskbar.refreshTree()
     // The pointer is over the icon.
     property bool pointed: false
     // The menu is open, or the icon was pressed.
@@ -25,6 +36,23 @@ PlainToolTip {
     popupType: Controls.Popup.Window
     visible: pointed && !suppressed
     contentItem: Column {
+        Flow {
+            objectName: "thumbnails"
+            width: parent?.width ?? 0
+            spacing: 4
+            visible: tooltip.windows.length > 0
+            Repeater {
+                model: tooltip.windows
+                WindowThumbnail {
+                    required property var modelData
+                    width: tooltip.thumbnailWidth
+                    crop: tooltip.taskbar?.previews?.[modelData.id] ?? null
+                    iconSource: tooltip.iconSource
+                    title: tooltip.windows.length > 1 ? Theme.plainText(modelData.title ?? "", 512) : ""
+                    showing: tooltip.visible
+                }
+            }
+        }
         Repeater {
             model: tooltip.lines
             Text {

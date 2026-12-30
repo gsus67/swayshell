@@ -96,8 +96,7 @@ class BoundConfirmationTests(unittest.TestCase):
         self.assertIn("module: window.confirmingLabel,", self.source)
         for language in ("es", "en"):
             data = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
-            for key in ("modules_manager.confirm_remove", "modules_manager.confirm_install"):
-                self.assertIn("{module}", data[key], (language, key))
+            self.assertIn("{module}", data["modules_manager.confirm_remove"], language)
 
 
 if __name__ == "__main__":

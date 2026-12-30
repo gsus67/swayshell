@@ -65,6 +65,7 @@ PackageWindow 1.0 PackageWindow.qml
 ExeSavesWindow 1.0 ExeSavesWindow.qml
 WindowsSetupWindow 1.0 WindowsSetupWindow.qml
 ModuleManagerWindow 1.0 ModuleManagerWindow.qml
+ModuleTrustWindow 1.0 ModuleTrustWindow.qml
 KeybindingsService 1.0 KeybindingsService.qml
 SystemInfoService 1.0 SystemInfoService.qml
 WorkspaceService 1.0 WorkspaceService.qml
@@ -74,5 +75,6 @@ DockWindow 1.0 DockWindow.qml
 EntryMotion 1.0 EntryMotion.qml
 TaskViewPanel 1.0 TaskViewPanel.qml
 IdentifyWindows 1.0 IdentifyWindows.qml
+OutputCapture 1.0 OutputCapture.qml
 
 PolkitAgentController 1.0 PolkitAgentController.qml

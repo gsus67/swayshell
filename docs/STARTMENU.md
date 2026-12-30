@@ -152,8 +152,9 @@ swayshell. Este modo requiere systemd 254 o posterior para usar
 El modo alternativo solo se activa si falta `systemd-run` o si este rechaza esa
 opción por desconocida. En ese caso GIO lanza desde la unidad de swayshell con
 sus restricciones y el menú registra un aviso en el diario. `swayshellctl
-doctor` avisa si falta el ejecutable. Cualquier otro error de lanzamiento se
-muestra en el menú.
+doctor` avisa si falta el ejecutable. Cualquier otro error de lanzamiento llega
+como notificación del escritorio, no en el menú; si no está `notify-send`
+(`libnotify`), solo queda en el diario.
 
 ## Primeros pasos
 
@@ -781,11 +782,15 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   terminal ofrece instalar Chromium. Al confirmar la instalación de un acceso con
   la URL que escribes tú, intenta guardar el favicon HTTPS del sitio en el
   directorio del lanzador. Si no puede obtenerlo, usa un icono genérico del
-  tema. Los accesos del catálogo (WhatsApp, Corsair Hub, Xbox Cloud Gaming y
-  GeForce NOW) copian al lanzador su icono empaquetado de `shell/icons/web` y
-  no hacen ninguna petición de red. Las aplicaciones de escritorio usan
-  su icono local original. El terminal distingue un nombre no válido, una URL no
-  válida, una URL que ya tiene acceso y una ventana que ya reclama otro acceso.
+  tema. Si creas otra vez, con exactamente la misma URL, un acceso propio que
+  quedó sin icono, lo sustituye (con el nombre que indiques esta vez) cuando
+  llega un icono; si no llega, avisa y lo deja como estaba. Los accesos del
+  catálogo (WhatsApp, Corsair Hub, Xbox Cloud Gaming y GeForce NOW) copian al
+  lanzador su icono empaquetado de `shell/icons/web` y no hacen ninguna petición
+  de red. Las aplicaciones de escritorio usan su icono local original. El
+  terminal distingue un nombre no válido, una URL no válida, una URL que ya
+  tiene acceso (salvo ese acceso propio sin icono) y una ventana que ya reclama
+  otro acceso.
   Eliminar ofrece los accesos de swayshell con la clave
   `X-Swayshell-WebApp=true` y pide confirmación. Cada acceso declara en
   `StartupWMClass` el nombre que Chromium, Chrome o Brave dan a la ventana, para
@@ -1175,8 +1180,12 @@ falta (entonces el lanzador usa un icono genérico del tema). La única descarga
 es la que pide la persona al crear su propio lanzador web (**Web apps**) con la
 URL que escribe: entonces swayshell usa el `curl` del sistema y consulta los
 enlaces de icono y el manifiesto de esa página por HTTPS y en el mismo origen.
-El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
-SVG; los PNG admiten hasta 512 × 512 píxeles. Un ICO admite hasta 32 imágenes y
+El límite es de 2 MiB para la página, 512 KiB para el manifiesto y 256 KiB por
+imagen PNG, ICO o SVG; lo que pasa de su límite se descarta entero (con la
+página, también los iconos que declara). Si creas otra vez, con la misma URL, un
+acceso propio que quedó sin icono, se repite esta descarga: si llega un icono,
+el acceso se sustituye; si no, se avisa y se deja como estaba. Los PNG admiten
+hasta 512 × 512 píxeles. Un ICO admite hasta 32 imágenes y
 524 288 píxeles entre todas sus entradas, contando cada vez las que repiten la
 misma imagen. Un PNG o un ICO cortado o dañado se rechaza, y también,
 estrictamente según la especificación aunque Qt tolere algunos de estos casos,
@@ -1260,7 +1269,10 @@ nada antes de la declaración XML, salvo una marca de orden de bytes.
 El icono (el favicon descargado, o el empaquetado en un acceso del catálogo) se
 guarda junto al lanzador, en el directorio de aplicaciones del usuario. Si falla
 la descarga o el icono no se acepta, el lanzador usa un icono genérico del
-tema. Al eliminar un acceso web se borra también ese icono.
+tema. Un acceso propio (con una URL que no es del catálogo) que quedó así se
+puede crear otra vez con la misma URL: si ahora llega un icono válido, sustituye
+al anterior; si no, se avisa y se deja como estaba. Al eliminar un acceso web se
+borra también ese icono.
 
 **Corsair Hub**: solo al ejecutar `scripts/bundle-icons.py` (herramienta manual
 de desarrollo, con red) se da prioridad al icono a color del manifiesto de su
