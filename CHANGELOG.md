@@ -13,6 +13,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   qué pasa y los detalles técnicos ocultos hasta pedirlos. Las rutas y órdenes largas se muestran enteras,
   y lo que aun así se corte lleva «…». Interrumpir `swayshellctl update` o cerrar su terminal mientras se
   busca una actualización ya no deja carpetas temporales.
+
+## v0.1.132
+
 - **El menú del clic derecho ya no se cierra solo.** En el dock y en la barra de tareas se cerraba en
   cuanto cualquier ventana cambiaba de título. Se sigue cerrando al abrirse o cerrarse una entrada de
   la lista, al abrirse o cerrarse una ventana de su grupo o al cambiar de sitio su icono.
