@@ -16,6 +16,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmes el disco) y, si falla, el tamaño sigue constando como desconocido. Si la ventana tiene
   que instalar Podman y entonces aparece un disco así, se detiene sin crear nada; al volver pide la
   confirmación. El disco se anota antes de crearlo.
+  Salvo sobre un disco de tamaño desconocido, «Instalar» anota también la memoria y los núcleos
+  elegidos antes de crear el contenedor.
   Sobre un disco ya usado hay una sola regla de tamaño, igual en la ventana y en la terminal: si se
   conoce, no se puede elegir uno menor y siempre se puede dejar como está; si no se conoce, el
   máximo es lo que cabe en el sistema de archivos entero y no el espacio libre de ahora, que el

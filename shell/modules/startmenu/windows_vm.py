@@ -926,20 +926,16 @@ def _install(ensure, language, runner, setup):
         base = previous or saved
         write_state(complete=complete, disk_used=True, resources=chosen if base else None)
         if code := _step(runner, run_argv(language, chosen)):
-            # «run» puede dejarlo creado con los valores nuevos, que no deben quedar anotados.
-            left =owned(runner=runner) if kept else ABSENT
+            # «run» puede dejarlo creado con los valores nuevos: solo sin él vuelven los anteriores.
+            # Si sigue ahí, lo elegido se queda anotado: es con lo que «Instalar» lo arrancaría.
+            left = owned(runner=runner) if kept else ABSENT
             if left is True and not runner(rm_argv(), check=False).returncode:
                 left = ABSENT
-            # Si sigue ahí, «Instalar» lo arrancaría con ese disco: el tamaño no se olvida.
             if left == ABSENT and previous:
                 write_state(complete=complete, resources=previous, disk_used=kept)
             elif left == ABSENT:
                 # Sin previous (disco conservado), write_state recuperaría lo anotado antes de «run».
                 atomic_json(state_path(), {**noted, "disk_used": True})
-            elif base:
-                # Sigue ahí: vuelven la memoria y los núcleos anteriores; el disco elegido se queda.
-                write_state(complete=complete, disk_used=True,
-                            resources={**base, "disk": chosen["disk"]})
             return code
         write_state(complete=complete, resources=chosen)
     else:
@@ -998,18 +994,24 @@ def _reconfigure(values, language, runner, report):
             return code
     complete = bool(state.get("complete"))
     # Antes de borrar el contenedor: si algo falla después, «Instalar» lo recrea con los mismos datos.
-    # Los valores nuevos no se anotan hasta que funcionan.
     write_state(complete=complete, resources=saved_resources(state) or container, disk_used=True)
+    noted = read_state()
     report("stop")
     # El resultado lo decide «rm», que no borra un contenedor en marcha.
     runner(stop_argv(), check=False)
     if code := _step(runner, rm_argv()):
         return code
     report("create")
+    # Lo elegido se anota justo antes de «run»: si el proceso muere después, el contenedor ya lo usa.
+    write_state(complete=complete, resources=chosen, disk_used=True)
     if code := _step(runner, run_argv(language, chosen)):
-        # «run» puede dejarlo creado con los valores nuevos: sin él, «Instalar» usa los anteriores.
-        if owned(runner=runner) is True:
-            runner(rm_argv(), check=False)
+        # «run» puede dejarlo creado con los valores nuevos: solo sin él vuelven los anteriores.
+        left = owned(runner=runner)
+        if left is True and not runner(rm_argv(), check=False).returncode:
+            left = ABSENT
+        if left == ABSENT:
+            # Tal cual: si antes no constaban recursos, write_state recuperaría los elegidos.
+            atomic_json(state_path(), noted)
         return code
     write_state(complete=True, replaced=True, resources=chosen)
     if previous:

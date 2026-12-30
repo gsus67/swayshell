@@ -369,6 +369,9 @@ class SizeTableTests(FlowCase):
             "ready": (lambda: windows_vm.mark_ready(self.podman), "unreadable", "legacy", ""),
             "new_resources": (lambda: self.call(windows_vm.reconfigure, 12, 6, language="es"),
                               "unreadable", "legacy", "rm"),
+            # Un cambio fallido tampoco deja anotados los originales deducidos.
+            "new_resources_run": (lambda: self.call(windows_vm.reconfigure, 12, 6, language="es"),
+                                  "unreadable", "legacy", "run"),
             "repair": (self.repair, "unreadable", "legacy", "rm"),
             "remove": (lambda: self.call(windows_vm.remove, answers=("n",)), "unreadable", "legacy", "rm"),
             "install": (install, "absent", "legacy_complete", "run"),
@@ -407,7 +410,23 @@ class SizeTableTests(FlowCase):
                 self.assertEqual(self.repair()[0], 0)
                 self.assertIn(windows_vm.run_argv("es", chosen), self.podman.argvs)
 
-    def test_a_failed_run_that_leaves_the_container_keeps_the_old_memory_and_cores(self):
+    def test_an_interrupted_change_keeps_the_chosen_memory_and_cores(self):
+        real = FakePodman.__call__
+        chosen = {"ram": 12, "cpu": 6, "disk": SAVED["disk"]}
+
+        def die(podman, argv, **kwargs):
+            result = real(podman, argv, **kwargs)
+            if argv == windows_vm.run_argv("es", chosen):
+                raise KeyboardInterrupt  # El proceso muere con el contenedor ya creado.
+            return result
+
+        self.facts(True, "readable", "saved_used")
+        with patch.object(FakePodman, "__call__", die), self.assertRaises(KeyboardInterrupt):
+            self.call(windows_vm.reconfigure, 12, 6, language="es")
+        self.assertIn("container", self.podman.objects)
+        self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()), chosen)
+
+    def test_a_failed_run_that_leaves_the_container_keeps_the_chosen_values(self):
         real = FakePodman.__call__
 
         def half(podman, argv, **kwargs):
@@ -416,15 +435,21 @@ class SizeTableTests(FlowCase):
                 result.returncode, podman.fail = 125, "rm"  # Queda creado y no se deja borrar.
             return result
 
-        for state, old, disk in (("legacy_complete", ORIGINAL, 72), ("saved_used", SAVED, 108)):
-            with self.subTest(state=state):
+        def change():
+            return self.call(windows_vm.reconfigure, CHOSEN["ram"], CHOSEN["cpu"], language="es")
+
+        cases = (("install", "absent", "legacy_complete", 72),
+                 ("install", "absent", "saved_used", 108),
+                 ("change", "readable", "saved_used", SAVED["disk"]))
+        for action, container, state, disk in cases:
+            with self.subTest(action=action, state=state):
                 chosen = {**CHOSEN, "disk": disk}
-                self.facts(True, "absent", state)
+                self.facts(True, container, state)
                 with patch.object(FakePodman, "__call__", half):
-                    self.assertEqual(self.window(disk)[0], 125)
+                    result = self.window(disk) if action == "install" else change()
+                self.assertEqual(result[0], 125)
                 self.assertIn("container", self.podman.objects)
-                self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()),
-                                 {**old, "disk": disk})
+                self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()), chosen)
 
     def test_the_window_cannot_install_over_a_disk_it_could_not_see(self):
         warning = windows_vm.t("startmenu.windows_vm_size_unknown_install")
