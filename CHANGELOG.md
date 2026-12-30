@@ -27,6 +27,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   entero. El orden de los anclados se guarda con los anclados (también cambia en Inicio); el de los demás
   dura mientras sigan abiertos. Con `bar.dragReorder` desactivado no se mueven. Si los iconos ocupan todo
   el módulo, este ya no se arrastra desde ellos, y la lista que no cabe se desplaza con la rueda.
+
+## v0.1.130
+
 - **La configuración de un módulo con dispositivo USB se hace con un solo clic.** Para los módulos con
   receta incluida (por ahora, la pantalla LCD Thermalright), al instalarlo o activarlo desde el gestor de
   módulos la configuración se completa sola: instala los paquetes de Fedora y el permiso del dispositivo
