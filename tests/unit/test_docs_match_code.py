@@ -1,5 +1,6 @@
 """Documentation claims that must keep matching the code (issue #412)."""
 
+import itertools
 import json
 import re
 import shlex
@@ -232,7 +233,7 @@ class AccentDocTest(unittest.TestCase):
 class ChangelogTest(unittest.TestCase):
     def test_every_version_heading_follows_a_blank_line(self):
         lines = read("CHANGELOG.md").splitlines()
-        glued = [line for previous, line in zip(lines, lines[1:], strict=False)
+        glued = [line for previous, line in itertools.pairwise(lines)
                  if line.startswith("## ") and previous.strip()]
         self.assertEqual(glued, [])
 

@@ -477,6 +477,10 @@ def missing_default_bindings(content, source, keybindings):
         missing.append(b"bindsym --no-warn " + OPEN_START)
         if toggle is None:
             missing.append(TOGGLE_FOCUS)
+    elif (start == [OPEN_START.partition(b" ")[2]] and toggle and toggle[0] == FOCUS_TOGGLE
+          and toggle[-1] not in (FOCUS_TOGGLE, b"")):
+        # An own shortcut after the base took the toggle's new default: the toggle stays on Super+Space.
+        missing.append(b"bindsym --no-warn Mod4+space " + FOCUS_TOGGLE)
     if CLOSE_COMBO not in commands:
         missing.append(CLOSE_WINDOW)
     return missing
@@ -498,6 +502,15 @@ def binding_options(words):
         if word in IDENTITY_OPTIONS or word.startswith(b"--input-device="):
             options.append(word)
     return tuple(sorted(options))
+
+
+def override_lines(lines, combo):
+    """The words of each line of keybindings.conf that binds or unbinds `combo` in the default mode."""
+    for line in lines:
+        words = line.split()
+        if (line.startswith((b"bindsym ", b"unbindsym "))
+                and next((combo_key(word) for word in words[1:] if not word.startswith(b"--")), None) == combo):
+            yield words
 
 
 def migrated_overrides(content, commands):
@@ -522,7 +535,17 @@ def migrated_overrides(content, commands):
     moved = bool(start) and start[-1].endswith(b" startmenu")
     old = {"mode": "default", "from": "Mod4+space", "command": FOCUS_TOGGLE.decode(), "flags": []}
     item = next((item for item in items if old.items() <= item.items()), None)
-    if moved and item is not None and b"unbindsym Mod4+space" in lines:
+    # Saved while Super+Ctrl+Space was free: afterwards Settings unbinds its default before using it.
+    first_use = next(override_lines(lines, TOGGLE_COMBO), None)
+    if (moved and toggle and toggle[-1] == FOCUS_TOGGLE and first_use and first_use[0] == b"bindsym"
+            and first_use[-1] != b"nop" and b" ".join(first_use[-2:]) != FOCUS_TOGGLE
+            and not any(override_lines(lines, START_COMBO))):
+        # The user's shortcut took the toggle's new default, so the toggle stays on Super+Space.
+        items.insert(0, {**old, "from": "Mod4+Control+space", "to": "Mod4+space"})
+        lines[tag + 1:tag + 1] = [TOGGLE_GUARD, UNBIND_TOGGLE, b"unbindsym Mod4+space",
+                                  b"bindsym Mod4+space " + FOCUS_TOGGLE]
+        lines[tag] = OVERRIDES_TAG + json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
+    elif moved and item is not None and b"unbindsym Mod4+space" in lines:
         index = lines.index(b"unbindsym Mod4+space")
         position = items.index(item)
         new = "Mod4+Control+space"

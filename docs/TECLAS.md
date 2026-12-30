@@ -21,6 +21,10 @@ La configuración base de Sway incluye estos atajos:
 | Ctrl+Shift+Esc | Abre el administrador de tareas flotante (`swayshellctl task-manager`) |
 | Super+P | Abre o cierra la paleta de búsqueda (`swayshellctl search`; solo con el tema `crystalshell`, con otros no hace nada) |
 
+Si al actualizar ya usabas Super+Ctrl+Espacio para otra cosa y no habías movido
+el foco flotante, se conserva la tuya, Super+Espacio sigue alternando el foco e
+Inicio se abre con la tecla Super.
+
 Alt+Tab recorre solo el layout actual (la división, las pestañas o la pila donde
 está el foco), no todas las ventanas del espacio de trabajo. El instalador añade
 cada uno de estos atajos (Alt+Tab, Alt+Shift+Tab, Super+Tab, Super+E,

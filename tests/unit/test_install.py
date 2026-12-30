@@ -2514,6 +2514,54 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(json.loads(moved[1].partition(b": ")[2]), [
                     {**self.override("Mod4+Control+Mod3+F34", "Mod4+t", "focus mode_toggle"), "added": True}])
 
+    def test_an_own_settings_shortcut_on_the_new_toggle_keeps_the_toggle_on_super_space(self):
+        own = self.override("Mod4+b", "Mod4+Control+space", "splith")
+        body = [b"unbindsym Mod4+b", b"bindsym Mod4+Control+space splith"]
+        expected_items = [self.override("Mod4+Control+space", "Mod4+space", "focus mode_toggle"), own]
+        expected_body = [*self.GUARDED_UNBIND, b"unbindsym Mod4+space", b"bindsym Mod4+space focus mode_toggle",
+                         *body]
+        for path in ("installer", "apply"):
+            with self.subTest(path):
+                keybindings = self.overrides_file([own], *body)
+                if path == "installer":
+                    self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
+                else:
+                    self.sway_config.write_text(
+                        f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n"
+                        f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
+                    for _ in range(2):
+                        result = self.cli("apply", "--if-missing")
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                moved = keybindings.read_bytes().splitlines()
+                self.assertEqual(json.loads(moved[1].partition(b": ")[2]), expected_items)
+                self.assertEqual(moved[2:], expected_body)
+
+    def test_a_choice_that_already_took_the_toggle_leaves_super_space_to_start(self):
+        stock = b"# mine\nbindsym Mod4+space focus mode_toggle\n"
+        own = self.override("Mod4+b", "Mod4+Control+space", "splith")
+        for items, body in (
+            # Saved after the update: Settings removed the toggle from its new default first.
+            ([own], [b"unbindsym Mod4+b", *self.GUARDED_UNBIND, b"bindsym Mod4+Control+space splith"]),
+            # The user had already given Super+Space to something else.
+            ([self.override("Mod4+d", "Mod4+space", "exec launcher"), own],
+             [b"unbindsym Mod4+d", b"unbindsym Mod4+space", b"bindsym Mod4+space exec launcher",
+              b"unbindsym Mod4+b", b"bindsym Mod4+Control+space splith"]),
+        ):
+            with self.subTest(body=body):
+                keybindings = self.overrides_file(items, *body)
+                self.installed_lines(stock)
+                content = keybindings.read_bytes()
+                self.assertEqual(json.loads(content.splitlines()[1].partition(b": ")[2]), items)
+                self.assertNotIn(b"Mod4+space focus mode_toggle", content)
+
+    def test_an_own_sway_shortcut_on_the_new_toggle_keeps_the_toggle_on_super_space(self):
+        base = f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n".encode()
+        restored = b"bindsym --no-warn Mod4+space focus mode_toggle"
+        lines = self.installed_lines(base + b"bindsym Mod4+Control+space exec mine\n")
+        self.assertEqual(lines.count(restored), 1)
+        # Removing the new default leaves Super+Space to Start: nothing of the user's asked for it.
+        self.assertNotIn(restored, self.installed_lines(base + b"unbindsym Mod4+Control+space\n"))
+
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
         shortcut_file = self.sway_config.parent / "shortcuts"

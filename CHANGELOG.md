@@ -18,6 +18,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   válido si se vuelve a la versión anterior.
 - Si Super+Ctrl+Espacio ya tiene algo propio (o se ha quitado en la configuración de Sway), «Alternar
   foco flotante» movido desde Ajustes sigue en su tecla, y Super+Espacio abre Inicio.
+- Si Super+Ctrl+Espacio ya tenía un atajo propio y «Alternar foco flotante» no se había movido,
+  este sigue en Super+Espacio en lugar de quedarse sin tecla; Inicio se abre con la tecla Super.
 - Un atajo movido desde Ajustes a una de las nuevas combinaciones por defecto y con otras opciones
   (Inicio movido desde la tecla Super, o un atajo que funciona con la pantalla bloqueada) sustituye al
   atajo por defecto en lugar de ejecutarse junto a él.
