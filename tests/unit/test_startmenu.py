@@ -951,10 +951,15 @@ ShellRoot {
             } else if (phase === 3 && root.ready()) {
                 root.report.workingClosed = root.launch("ok.desktop");
                 root.press("other");
+                // Reopened while the application is starting: its list is read before the recent entry is written.
+                root.press("startmenu");
                 phase = 4;
-            } else if (phase === 4 && !root.launching.launchPending) {
+            } else if (phase === 4 && !root.launching.launchPending
+                    && host.panelItem?.applications.recentIds.includes("ok.desktop")) {
+                root.report.lateRecent = true;
                 saved.reload();
                 root.report.recent = JSON.parse(saved.text()).recent;
+                root.press("other");
                 root.press("startmenu");
                 phase = 5;
             } else if (phase === 5 && root.ready()) {
@@ -1115,6 +1120,8 @@ class CatalogueScanTests(unittest.TestCase):
                 report, output, opened = self.launching(with_taskbar)
                 self.assertEqual([report[key] for key in ("failingClosed", "failingOther", "workingClosed", "recent")],
                                  [True, "other", True, ["ok.desktop"]])
+                # The menu reopened meanwhile learns of the recent entry without another opening.
+                self.assertTrue(report["lateRecent"])
                 self.assertEqual(opened, ["/nonexistent", "/nonexistent/ok", "/nonexistent/ok"])
                 # The one failure is told once, by the service: no panel of the menu is left to show it.
                 self.assertEqual(output.count("NOTICE /usr/bin/notify-send,--,"), 1)

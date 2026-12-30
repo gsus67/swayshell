@@ -93,6 +93,14 @@ class QuickInstallTest(unittest.TestCase):
         self.assertEqual([line for before, line in pairwise(lines)
                           if line.startswith("## ") and before.strip()], [])
 
+    def test_the_changelog_does_not_announce_a_fix_for_a_double_read_never_released(self):
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertNotIn("ya no se leen dos veces", " ".join(changelog.split()))
+
+    def test_the_start_menu_guide_says_where_a_failed_launch_is_told(self):
+        guide = " ".join((ROOT / "docs/STARTMENU.md").read_text(encoding="utf-8").split())
+        self.assertIn("error de lanzamiento llega como notificación del escritorio, no en el menú", guide)
+
 
 class ReadmeTest(unittest.TestCase):
     def test_readme_is_short(self):

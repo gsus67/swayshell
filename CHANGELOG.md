@@ -14,8 +14,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   aunque se abra otro panel o se vuelva a pedir Inicio, que se abre como siempre. Si la aplicación no se
   puede abrir, lo dice una notificación del escritorio. Si se pide una aplicación mientras otra
   todavía se está abriendo, el menú ya no lo ignora en silencio: lo dice.
-- **Con Eleven o Crystal y barra de tareas, las preferencias de Inicio ya no se leen dos veces al
-  arrancar.**
 - **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
   terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
   la instalación de los paquetes elegidos.

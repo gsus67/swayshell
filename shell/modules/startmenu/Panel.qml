@@ -1930,6 +1930,15 @@ FocusScope {
         preferencesEnabled: panel.homeLayout && !panel.services?.taskbar
     }
 
+    // The shell writes the recent entry once the application has opened: this menu may have read its list before.
+    Connections {
+        target: panel.services?.launcher ?? null
+        function onLaunchFinished(success: bool, origin: var): void {
+            if (success && localApps.preferencesEnabled)
+                localApps.preference("list", "");
+        }
+    }
+
     Connections {
         target: panel.apps
         // The list read for a step of the guide ends: the step goes on, if the probe has answered.

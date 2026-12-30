@@ -119,9 +119,18 @@ SERVICE
     Timer {
         interval: 20; running: true
         onTriggered: {
+            BEFORE
             Theme.eleven = true;
             SCENARIO
             root.loadedRevision = "1";
+            report.start();
+        }
+    }
+    // Later: the service takes its setting once the whole apply is over.
+    Timer {
+        id: report
+        interval: 100
+        onTriggered: {
             console.log("QUEUE " + JSON.stringify({events: Probe.events,
                 pending: menuApplications.preferenceQueue.length}));
             Qt.quit();
@@ -161,7 +170,7 @@ class PreferenceQueueTests(unittest.TestCase):
         self.assertEqual(state["pending"], 0, state)
         return state
 
-    def test_startup_lists_preferences_only_without_a_task_bar(self):
+    def startup_template(self):
         source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         service = re.search(r"(?ms)^    ApplicationService \{\n        id: menuApplications$.*?^    \}$", source)
         self.assertIsNotNone(service)
@@ -169,8 +178,16 @@ class PreferenceQueueTests(unittest.TestCase):
         order = [source.index(text) for text in (
             "Theme.themeName = candidate", "root.runtime = nextLayout;", "root.loadedRevision = candidate")]
         self.assertEqual(order, sorted(order))
-        template = STARTUP_PROBE.replace("SERVICE", service[0])
+        return STARTUP_PROBE.replace("SERVICE", service[0])
+
+    def test_startup_lists_preferences_only_without_a_task_bar(self):
+        template = self.startup_template().replace("BEFORE", "")
         # With a task bar, its own service lists them: the shell's one must not run a second list.
+        self.assertEqual(self.probe("taskbarLoader.item = root;", template)["events"], [])
+        self.assertEqual(self.probe("", template)["events"], ["list"])
+
+    def test_a_hot_change_of_theme_and_task_bar_does_not_list_preferences_twice(self):
+        template = self.startup_template().replace("BEFORE", 'root.loadedRevision = "0";')
         self.assertEqual(self.probe("taskbarLoader.item = root;", template)["events"], [])
         self.assertEqual(self.probe("", template)["events"], ["list"])
 
