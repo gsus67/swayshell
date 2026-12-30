@@ -152,8 +152,9 @@ swayshell. Este modo requiere systemd 254 o posterior para usar
 El modo alternativo solo se activa si falta `systemd-run` o si este rechaza esa
 opción por desconocida. En ese caso GIO lanza desde la unidad de swayshell con
 sus restricciones y el menú registra un aviso en el diario. `swayshellctl
-doctor` avisa si falta el ejecutable. Cualquier otro error de lanzamiento se
-muestra en el menú.
+doctor` avisa si falta el ejecutable. Cualquier otro error de lanzamiento llega
+como notificación del escritorio, no en el menú; si no está `notify-send`
+(`libnotify`), solo queda en el diario.
 
 ## Primeros pasos
 

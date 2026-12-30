@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -401,6 +402,9 @@ ShellRoot {
             if (row !== undefined) host.panelItem.activate(row);
         }],
         ["leaveGuide", () => {
+            // Opening the machine closes the menu: the guide is asked for again.
+            if (!host.isOpen)
+                openFirstSteps();
             // Read once the system has answered: the guide does not ask for it by itself.
             const tool = host.panelItem.pages.tools.find(e => e.id === "windows-vm");
             console.log("WINDOWS_TOOL " + (tool ? host.panelItem.catalogState(tool) : "absent"));
@@ -858,6 +862,133 @@ ShellRoot {
 """, "WINDOWS")
 
 
+# A launch closes the menu at once. What it left under way (the launch, its recent entry and the notice of a
+# failure) goes on when another panel takes over or the menu is opened and closed again. SERVICE and LAUNCHER
+# are the launching service and its entry in the services of shell.qml.
+LAUNCH_PROBE = with_probe_clock("""
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    // shell.qml's: resolved.json has been read.
+    property string loadedRevision: "1"
+    property var report: ({})
+    Loader {
+        id: taskbarLoader
+        active: root.shared
+        sourceComponent: Item {
+            readonly property alias applications: list
+            ApplicationService { id: list; preferencesEnabled: true }
+        }
+    }
+    SERVICE
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() { armedAction = ""; }
+    }
+    ProbeHost {
+        id: host
+        services: ({power: power, LAUNCHER, taskbar: taskbarLoader.item})
+    }
+    FileView {
+        id: saved
+        path: Quickshell.env("XDG_CONFIG_HOME") + "/swayshell/startmenu/applications.json"
+        blockAllReads: true
+        printErrors: false
+    }
+    readonly property var launching: host.services.LAUNCHER_NAME
+    function press(id) {
+        host.toggle({id: id, panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+    }
+    function shown() { return host.backdropArea.Window.window?.visible === true; }
+    function row(id) { return host.panelItem?.visibleEntries.find(entry => entry.id === id); }
+    function ready() {
+        if (host.entry?.id !== "startmenu" || host.panelItem === null || host.panelItem.applications.loading
+                || launching.launchPending)
+            return false;
+        host.panelItem.setPage("apps");
+        return row("ok.desktop") !== undefined;
+    }
+    // True when the menu is gone as soon as the launch is asked for.
+    function launch(id) {
+        host.panelItem.activate(row(id));
+        return !shown() && !host.isOpen;
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        // PROBE_CLOCK
+        onTriggered: {
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("LAUNCH_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
+            if (phase === 0) {
+                Theme.themeName = "eleven";
+                root.press("startmenu");
+                phase = 1;
+            } else if (phase === 1 && root.ready()) {
+                // Another panel takes over while the application is starting.
+                root.report.failingClosed = root.launch("a.desktop");
+                root.press("other");
+                root.report.failingOther = host.entry.id;
+                phase = 2;
+            } else if (phase === 2 && !root.launching.launchPending) {
+                root.press("startmenu");
+                phase = 3;
+            } else if (phase === 3 && root.ready()) {
+                root.report.workingClosed = root.launch("ok.desktop");
+                root.press("other");
+                // Reopened while the application is starting: its list is read before the recent entry is written.
+                root.press("startmenu");
+                phase = 4;
+            } else if (phase === 4 && !root.launching.launchPending
+                    && host.panelItem?.applications.recentIds.includes("ok.desktop")) {
+                root.report.lateRecent = true;
+                saved.reload();
+                root.report.recent = JSON.parse(saved.text()).recent;
+                root.press("other");
+                root.press("startmenu");
+                phase = 5;
+            } else if (phase === 5 && root.ready()) {
+                // Another launch is under way: the request is refused, and the menu stays and says why.
+                root.launching.launch(root.row("ok.desktop"));
+                root.launch("ok.desktop");
+                root.report.busy = [root.shown(),
+                    host.panelItem.statusMessage === I18n.t("startmenu.launch_busy")];
+                host.panelItem.close();
+                // Asked for again during a launch: a new opening, whose confirmation dies with it.
+                root.press("startmenu");
+                root.report.reopened = root.shown() && host.panelItem.page === "root";
+                power.armedAction = "poweroff";
+                host.close();
+                phase = 6;
+            } else if (phase === 6 && host.panelItem === null && !root.launching.launchPending) {
+                root.report.disarmed = power.armedAction === "";
+                root.press("startmenu");
+                root.report.confirming = host.panelItem.confirming;
+                stop();
+                console.log("LAUNCH_REPORT " + JSON.stringify(root.report));
+                Qt.quit();
+            }
+        }
+    }
+}
+""", "LAUNCH")
+
+
 @unittest.skipUnless(QS, "Quickshell requerido")
 class CatalogueScanTests(unittest.TestCase):
     """Runs of apps.py per opening of the Start menu, hosted by PanelHost (hidden until the panel loads)."""
@@ -894,7 +1025,9 @@ class CatalogueScanTests(unittest.TestCase):
             signature = "function busy(): bool {"
             self.assertIn(signature, source)
             catalogue_service.write_text(source.replace(
-                signature, "function expire(): void { catalogDeadline.triggered(); }\n    " + signature),
+                signature, "function expire(): void { catalogDeadline.triggered(); }\n    " + signature)
+                # A probe records the notices instead of sending them to the desktop.
+                .replace("Quickshell.execDetached(", 'console.log("NOTICE " + '),
                 encoding="utf-8")
             for module in (ROOT / "shell/modules").iterdir():
                 if module != MODULE:
@@ -942,12 +1075,12 @@ class CatalogueScanTests(unittest.TestCase):
                 "                  'windows_vm_launcher_gone': windows_vm.launcher_gone(),\n"
                 "                  'removals': {'windows_vm': windows_vm.read_state() is not None}}))\n",
                 encoding="utf-8")
-            # Opening the shortcut is only recorded; failing keeps the menu open for the next steps.
+            # Opening the shortcut is only recorded, and fails. Only a path ending in /ok launches.
             launches = root / "launches"
             (menu / "launch.py").write_text(
                 "import sys\n"
                 f"open({str(launches)!r}, 'a').write(sys.argv[1] + '\\n')\n"
-                "sys.exit(1)\n", encoding="utf-8")
+                "sys.exit(0 if sys.argv[1].endswith('/ok') else 1)\n", encoding="utf-8")
             (session / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
             (session / "shell.qml").write_text(
                 probe.replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())), encoding="utf-8")
@@ -968,6 +1101,43 @@ class CatalogueScanTests(unittest.TestCase):
                 self.assertNotIn(error, output)
             opened = launches.read_text(encoding="utf-8").splitlines() if launches.exists() else []
             return output, shortcut, opened
+
+    def launching(self, with_taskbar):
+        """Runs LAUNCH_PROBE with what shell.qml launches with. Returns its report, its output and what it opened."""
+        source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        service = re.search(r"(?ms)^    ApplicationService \{\n        id: menuApplications$.*?^    \}$", source)
+        launcher = re.search(r"\b(launcher): [^\n]*(?=,$)", source, re.MULTILINE)
+        self.assertIsNotNone(service)
+        self.assertIsNotNone(launcher)
+        probe = (LAUNCH_PROBE.replace("SERVICE", service[0]).replace("LAUNCHER_NAME", launcher[1])
+                 .replace("LAUNCHER", launcher[0]))
+        output, _, opened = self.session(probe, with_taskbar, "absent", (("ok.desktop", "/nonexistent/ok"),))
+        return json.loads(output.split("LAUNCH_REPORT ", 1)[1].splitlines()[0]), output, opened
+
+    def test_a_launch_closes_the_menu_and_does_not_depend_on_it(self):
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                report, output, opened = self.launching(with_taskbar)
+                self.assertEqual([report[key] for key in ("failingClosed", "failingOther", "workingClosed", "recent")],
+                                 [True, "other", True, ["ok.desktop"]])
+                # The menu reopened meanwhile learns of the recent entry without another opening.
+                self.assertTrue(report["lateRecent"])
+                self.assertEqual(opened, ["/nonexistent", "/nonexistent/ok", "/nonexistent/ok"])
+                # The one failure is told once, by the service: no panel of the menu is left to show it.
+                self.assertEqual(output.count("NOTICE /usr/bin/notify-send,--,"), 1)
+
+    def test_a_power_confirmation_does_not_survive_closing_the_menu_opened_during_a_launch(self):
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                report, _, _ = self.launching(with_taskbar)
+                self.assertEqual([report[key] for key in ("reopened", "disarmed", "confirming")], [True, True, False])
+
+    def test_a_request_during_a_launch_is_not_ignored_in_silence(self):
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                report, _, opened = self.launching(with_taskbar)
+                self.assertEqual(report["busy"], [True, True])
+                self.assertEqual(opened, ["/nonexistent", "/nonexistent/ok", "/nonexistent/ok"])
 
     def scans(self, with_taskbar, windows="complete", listed=()):
         output, shortcut, opened = self.session(CATALOGUE_PROBE, with_taskbar, windows, listed)
@@ -1308,6 +1478,10 @@ class DesktopEntryTests(unittest.TestCase):
         # A muted color with alpha (the exports drop it). It reads on the panel in each mode (black on the light
         # one, white on the dark one): an unreadable fixture would leave the glass limit at 0 and the slider off.
         theme.write_text(theme.read_text().replace('tone("muted", text)', 'light ? "#e6000000" : "#e6ffffff"'))
+        service = core / "ApplicationService.qml"
+        # The probe's failed launch does not send its notice to the desktop.
+        service.write_text(service.read_text(encoding="utf-8").replace(
+            "Quickshell.execDetached(", 'console.log("NOTICE " + '), encoding="utf-8")
         (session / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
         self.desktop(user, "first.desktop", "Name=Editor\nGenericName=Texto\nExec=/usr/bin/true\n")
         probe = self.root / "probe.py"
@@ -2251,10 +2425,20 @@ ShellRoot {
     ConfigurationWriterService { id: appearanceProbe }
     PackageWindow { id: catalog; firewall: firewall }
     TextMetrics { id: fallbackGlyph; font.family: Icons.iconFont; font.pixelSize: 24 }
+    // As shell.qml does: what launches outlives the menu, which closes at once.
+    property int failedLaunches: 0
+    ApplicationService {
+        id: shellApps
+        autoScan: false
+        onLaunchFinished: (success, origin) => {
+            if (!success)
+                root.failedLaunches++;
+        }
+    }
     ProbeHost {
         id: host
         services: ({power: power, appearance: appearance, settingsWriter: settingsWriter, firewall: firewall,
-            packages: catalog, exeSaves: exeSaves})
+            packages: catalog, exeSaves: exeSaves, launcher: shellApps})
     }
 
     Timer {
@@ -2842,10 +3026,23 @@ ShellRoot {
                     host.press(Qt.Key_Down);
                 host.press(Qt.Key_Return);
                 phase++;
-            } else if (phase === 3 && host.isOpen && panel.localMessage === "startmenu.launch_failed") {
+            } else if (phase === 3 && !host.isOpen && root.failedLaunches === 1) {
+                // The first attempt fails with the menu already gone: asked for again, it launches.
+                widget.widget.togglePanel();
+                phase = 300;
+            } else if (phase === 300 && host.isOpen) {
+                panel.activate(panel.menuEntries.find(entry => entry.id === "apps"));
+                for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
+                    host.press(key);
+                phase = 301;
+            } else if (phase === 301) {
+                const target = panel.matches.findIndex(entry => entry.label === "Visor" && entry.page === "apps");
+                root.require(target >= 0, "The launcher must still be found after a failed launch");
+                for (let i = 0; i < target; i++)
+                    host.press(Qt.Key_Down);
                 host.press(Qt.Key_Return);
-                phase++;
-            } else if (phase === 4 && !host.isOpen) {
+                phase = 4;
+            } else if (phase === 4 && !host.isOpen && !shellApps.launchPending) {
                 I18n.language = "en";
                 if (widget.widget.tooltip === "Start menu") {
                     power.available = true;
@@ -2880,7 +3077,7 @@ ShellRoot {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,update,appearance,modules,system,first-steps,energy", "wrong English root order");
-                root.require(power.hibernateChecks === 2 && panel.powerActions.some(entry => entry.id === "hibernate"),
+                root.require(power.hibernateChecks === 3 && panel.powerActions.some(entry => entry.id === "hibernate"),
                     "reopening did not refresh or expose supported hibernation");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
                 root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
