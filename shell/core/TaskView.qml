@@ -146,15 +146,24 @@ Item {
         ProgressTrack {
             width: body.width
             percent: view.phase === "done" ? 100 : view.task.percent ?? -1
-            running: view.running
+            // While a question waits for the person, nothing is being worked on.
+            running: view.running && view.question === null
             failed: view.phase === "error"
             description: view.task.status || ""
         }
 
         Plain {
+            id: status
             objectName: "statusText"
             width: body.width
             text: view.question ? view.question.prompt : view.task.status || ""
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+            // Screen readers are told each new sentence: the focus is on a button or on none.
+            onTextChanged: () => {
+                if (status.text !== "" && status.Accessible.announce)
+                    status.Accessible.announce(status.text);
+            }
         }
 
         TextBox {

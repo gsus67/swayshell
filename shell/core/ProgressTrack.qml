@@ -22,6 +22,9 @@ Rectangle {
     Rectangle {
         id: fill
         objectName: "progressFill"
+        // 0 to 1 along the track: x follows the width, which may arrive after the animation starts.
+        property real travel: 0
+        x: track.unknown ? travel * (track.width + width) - width : 0
         width: track.unknown ? track.width / 4
             : track.percent < 0 ? track.width : track.width * Math.min(100, track.percent) / 100
         height: track.height
@@ -29,14 +32,12 @@ Rectangle {
         color: track.failed ? Theme.critical : Theme.accent
         visible: !track.unknown || track.running
 
-        NumberAnimation on x {
+        NumberAnimation on travel {
             running: track.unknown && track.running
             loops: Animation.Infinite
-            from: -track.width / 4
-            to: track.width
+            from: 0
+            to: 1
             duration: 1600
-            // The animation leaves x where it stopped; a known amount starts at the left edge.
-            onRunningChanged: if (!running) fill.x = 0
         }
     }
 }

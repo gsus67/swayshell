@@ -424,7 +424,7 @@ class EngineTest(unittest.TestCase):
         with patch.object(task_progress, "ask", lambda *_args, **options: asked.append(options["text"])), \
                 patch("sys.stdout", io.StringIO()):
             self.assertIsNone(maintenance.confirm_commands(
-                [["dnf5", "upgrade"]], "Packages", "startmenu.source_fedora", lambda: []))
+                [["dnf5", "upgrade"]], "Packages", "startmenu.source_fedora", list))
         text, = asked
         self.assertIn("dnf5 upgrade", text)
 
@@ -492,7 +492,10 @@ ShellRoot {
 
     function snapshot() {
         const fill = find(view, "progressFill");
+        const status = find(view, "statusText");
         return {
+            alert: status.Accessible.role === Accessible.AlertMessage
+                && status.Accessible.name === status.text,
             details: view.details,
             log: find(view, "detailsLog").visible,
             review: find(view, "reviewText").visible,
@@ -691,6 +694,67 @@ ShellRoot {
 '''
 
 
+MOTION_FIXTURE = '''
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var seen: []
+    property int step: 0
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function look() {
+        const fill = find(view, "progressFill");
+        seen.push({x: fill.x, shown: fill.visible});
+    }
+
+    function ask(question) {
+        view.task = {title: "Title", phase: "running", status: "Working", percent: -1,
+            question: question, log: "", cancellable: true};
+    }
+
+    // The bar gets its width after it exists, as in the real window.
+    property var steps: [
+        () => { ask(null); view.width = 600; },
+        () => look(),
+        () => { look(); ask({id: 1, kind: "yesno", prompt: "Continue?", text: "", options: []}); },
+        () => { look(); ask(null); },
+        () => { look(); console.info("RESULT " + JSON.stringify(seen)); Qt.quit(); }
+    ]
+
+    Window {
+        visible: true
+        width: 600
+        height: 500
+
+        TaskView {
+            id: view
+            height: 500
+        }
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        repeat: true
+        onTriggered: root.steps[root.step++]()
+    }
+}
+'''
+
+
 def environment(directory):
     env ={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
            "QT_QUICK_BACKEND": "software", "QT_LOGGING_RULES": "qml.debug=true",
@@ -738,7 +802,7 @@ class TaskWindowTest(unittest.TestCase):
 
     def test_bar_question_details_and_buttons(self):
         result = self.run_fixture(FIXTURE)
-        common ={"details": False, "log": False, "review": False, "status": "Working", "fill": 25,
+        common ={"alert": True, "details": False,"log": False, "review": False, "status": "Working", "fill": 25,
                   "failed": False, "yes": False, "cancel": True, "close": False}
         self.assertEqual(result["states"], [
             common,
@@ -752,6 +816,11 @@ class TaskWindowTest(unittest.TestCase):
         ])
         self.assertEqual(result["sent"],
                          [[1, True], [1, False], "cancel", [2, "b"], [3, "host"], "close"])
+
+    def test_the_bar_moves_from_the_start_and_stops_while_a_question_waits(self):
+        seen = self.run_fixture(MOTION_FIXTURE)
+        self.assertGreater(seen[1]["x"], seen[0]["x"] + 10)
+        self.assertEqual([look["shown"] for look in seen], [True, True, False, True])
 
     def test_the_window_process_reports_ready_and_quits_when_cancelled_work_is_closed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -771,6 +840,10 @@ class TaskWiringTest(unittest.TestCase):
     def test_the_window_is_a_separate_process_without_hot_reload(self):
         qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
         self.assertIn("settings.watchFiles: false", qml)
+
+    def test_the_window_announces_each_new_sentence_to_screen_readers(self):
+        qml = (ROOT / "shell/core/TaskView.qml").read_text(encoding="utf-8")
+        self.assertIn("status.Accessible.announce(status.text)", qml)
 
     def test_the_window_has_a_scroll_bar_and_follows_the_focus(self):
         qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
