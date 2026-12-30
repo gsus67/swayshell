@@ -46,6 +46,18 @@ BarModule {
     tooltip: showsStatus ? I18n.t("quicksettings.bar_status", {status: strip.summary})
         : I18n.t("module.quicksettings.name")
 
+    // One click on an icon opens what it shows: the panel of its module, or, with that module off (no
+    // panel of its own), this one scrolled to its part.
+    function openIcon(moduleId: string): void {
+        // A drag (or the click that ends one) must not open a panel.
+        if (suppressClick)
+            return;
+        if (services?.openModule?.(moduleId, screen?.name ?? ""))
+            return;
+        quickSettings.section = moduleId;
+        togglePanel();
+    }
+
     ElevenStatusIcons {
         id: strip
         anchors.centerIn: parent
@@ -54,6 +66,7 @@ BarModule {
         only: widget.tiles ? null : widget.declared
         vertical: widget.vertical
         showPercent: widget.showsPercent
+        onRequested: moduleId => widget.openIcon(moduleId)
     }
 
     // The wheel and the middle click of the hidden volume button work on this one.

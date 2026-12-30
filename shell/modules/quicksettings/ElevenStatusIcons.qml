@@ -71,16 +71,36 @@ Grid {
     columns: vertical ? 1 : Math.max(1, count + Number(percentShown))
     spacing: Math.round(Theme.barPadding / 2)
 
+    // A click on one icon: the id of its module.
+    signal requested(string moduleId)
+
+    // Each icon takes its own click, gap around it included; the rest of the button keeps the button's.
+    component IconClick: MouseArea {
+        required property string moduleId
+        anchors.fill: parent
+        anchors.margins: -Math.floor(strip.spacing / 2)
+        cursorShape: Qt.PointingHandCursor
+        onClicked: strip.requested(moduleId)
+    }
+
     component StatusGlyph: IconGlyph {
+        id: glyph
+        required property string moduleId
         visible: text !== ""
         color: Theme.barForeground
         monochrome: true
         slotSize: strip.iconSize
         inkSize: strip.iconInk
+
+        IconClick {
+            objectName: glyph.objectName + "Click"
+            moduleId: glyph.moduleId
+        }
     }
 
     StatusGlyph {
         id: statusNetwork
+        moduleId: "network"
         objectName: "statusNetwork"
         text: strip.wants("network") ? strip.networkGlyph : ""
         // The warning of the hidden network button stays visible here.
@@ -88,23 +108,27 @@ Grid {
     }
     StatusGlyph {
         id: statusBluetooth
+        moduleId: "bluetooth"
         objectName: "statusBluetooth"
         // The condition of the loose Bluetooth module; the service is the one the controls already load.
         text: strip.wants("bluetooth") ? strip.bluetoothGlyph : ""
     }
     StatusGlyph {
         id: statusVolume
+        moduleId: "audio"
         objectName: "statusVolume"
         // The condition and the icon of the loose audio module.
         text: strip.wants("audio") ? strip.volumeGlyph : ""
     }
     StatusGlyph {
         id: statusDisplay
+        moduleId: "display"
         objectName: "statusDisplay"
         text: strip.wants("display") ? strip.displayGlyph : ""
     }
     StatusGlyph {
         id: statusBattery
+        moduleId: "battery"
         objectName: "statusBattery"
         text: strip.wants("battery") ? strip.batteryGlyph : ""
         color: Hardware.batteryCritical(strip.battery?.percent, strip.batteryStatus, strip.plugged)
@@ -121,5 +145,10 @@ Grid {
         font.family: Theme.barFontFamily
         // Sized from the bar, not the text scale: the bar and its slot keep their size.
         font.pixelSize: Theme.barFontSize
+
+        IconClick {
+            objectName: "statusPercentClick"
+            moduleId: "battery"
+        }
     }
 }

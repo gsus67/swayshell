@@ -973,6 +973,64 @@ ShellRoot {
         calls = before;
     }
 
+    // One click on an icon of the button is enough: the panel of its module or, with that module off,
+    // this button's panel told which part to show.
+    function checkIconClicks() {
+        const names = ["statusNetwork", "statusBluetooth", "statusVolume", "statusBattery"];
+        const ids = ["network", "bluetooth", "audio", "battery"];
+        const controls = bar.item.quickSettings;
+        let toggled = 0;
+        const count = () => toggled++;
+        const click = name => {
+            const area = find(bar.item, name + "Click");
+            require(area !== null, "icono sin clic propio: " + name);
+            keys.mouseClick(area, area.width / 2, area.height / 2, Qt.LeftButton);
+        };
+        bar.item.togglePanel.connect(count);
+        opened = [];
+        names.forEach(click);
+        require(JSON.stringify(opened) === JSON.stringify(ids) && toggled === 0,
+            "un clic no abre cada panel: " + opened + ", " + toggled);
+        bar.item.services = Object.assign({}, root.services, {openModule: () => false});
+        names.forEach((name, index) => {
+            controls.section = "";
+            click(name);
+            require(controls.section === ids[index] && toggled === index + 1,
+                "módulo apagado sin su parte del panel: " + ids[index]);
+        });
+        // The click that ends a drag opens nothing.
+        controls.section = "";
+        bar.item.suppressClick = true;
+        click(names[0]);
+        require(controls.section === "" && toggled === ids.length, "un arrastre abre el panel");
+        bar.item.suppressClick = false;
+        bar.item.togglePanel.disconnect(count);
+        bar.item.services = root.services;
+        opened = [];
+    }
+
+    // A panel opened for a part shows it at the top, and takes the request so the next one does not.
+    function checkSection() {
+        const controls = bar.item.quickSettings;
+        controls.section = "network";
+        const extra = Qt.createComponent(PANEL_URL).createObject(window.contentItem,
+            {settings: {}, screen: null, services: root.services, width: 390, height: 200});
+        require(extra !== null && controls.section === "", "el panel no toma la parte pedida");
+        keys.wait(100);
+        const list = find(extra, "wifiList");
+        let view = list.parent;
+        while (view.contentY === undefined)
+            view = view.parent;
+        const wanted = Math.min(list.mapToItem(view.contentItem, 0, 0).y, view.contentHeight - view.height);
+        require(list.visible && wanted > 0 && Math.abs(view.contentY - wanted) < 1,
+            "la lista Wi-Fi no queda a la vista: " + view.contentY + " de " + wanted);
+        extra.destroy();
+        // Its opening checked the gamma again: the Night Light tile waits for that.
+        for (let tries = 0; tries < 100 && controls.probingGamma; tries++)
+            keys.wait(50);
+        keys.wait(50);
+    }
+
     function record(call) { calls = calls.concat([call]); }
     function find(item, name) {
         if (item.objectName === name)
@@ -2344,6 +2402,8 @@ ShellRoot {
             require(bar.item.tooltip.includes(I18n.t("quicksettings.displays")), "descripción sin pantallas");
             bar.item.services = root.services;
             checkVolumeGestures();
+            checkIconClicks();
+            checkSection();
             // The power profiles are only in the battery panel: the row opens it.
             const batteryLink = find(panel.item, "battery");
             require(batteryLink.actionable && batteryLink.activeFocusOnTab, "batería sin acceso a su panel");

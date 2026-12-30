@@ -83,6 +83,12 @@ Item {
     Component.onCompleted: {
         // First, so that the destruction hook always pairs with an opening.
         panel.controls?.panelOpened();
+        // Taken once: the next opening starts at the top again.
+        section = panel.controls?.section ?? "";
+        if (section !== "") {
+            panel.controls.section = "";
+            sectionLater.start();
+        }
         refreshBluetooth();
         // The panel is created on each opening: ports are never polled.
         if (panel.audio?.refreshPorts)
@@ -93,7 +99,29 @@ Item {
     readonly property Item focusedItem: panel.Window.activeFocusItem
     // Set while a rebuilt row takes the focus back: its Column has not placed it yet.
     property bool holdReveal: false
-    onFocusedItemChanged: if (!holdReveal) reveal(focusedItem)
+    onFocusedItemChanged: {
+        if (focusInside(contents))
+            section = "";
+        if (!holdReveal)
+            reveal(focusedItem);
+    }
+
+    // The part a bar icon asked for (QuickSettings.section): it stays at the top while the panel takes its
+    // size and the lists fill in, until the person moves the panel or the focus.
+    property string section: ""
+    property Timer sectionLater: Timer {
+        interval: 0
+        onTriggered: panel.showSection()
+    }
+    function showSection(): void {
+        const item = ({network: wifiList, bluetooth: bluetoothList, audio: volumeCard,
+                       battery: batteryLink})[panel.section];
+        if (!item?.visible)
+            return;
+        contents.forceLayout();
+        scroll.contentY = Math.max(0, Math.min(item.mapToItem(scroll.contentItem, 0, 0).y,
+                                               scroll.contentHeight - scroll.height));
+    }
 
     // Gives the focus back to a rebuilt row without moving the panel: settleListFocus reveals it once placed.
     function refocus(item: Item, reason: int): void {
@@ -188,8 +216,14 @@ Item {
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
         clip: true
+        onContentHeightChanged: if (panel.section !== "") panel.sectionLater.start()
+        onHeightChanged: if (panel.section !== "") panel.sectionLater.start()
+        onMovementStarted: panel.section = ""
 
-        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+        ScrollBar.vertical: ThemedScrollBar {
+            id: scrollBar
+            onPressedChanged: if (pressed) panel.section = ""
+        }
 
         Column {
             id: contents
@@ -353,6 +387,7 @@ Item {
 
             // Sound, microphone and brightness come before the lists, so their sliders never move down.
             Card {
+                id: volumeCard
                 objectName: "volumeCard"
                 visible: panel.controls.volumeReady || panel.controls.outputs.length > 0
                     || panel.otherPorts(false).length > 0
@@ -860,6 +895,7 @@ Item {
 
             // Its panel holds the power profiles, which are nowhere else.
             PanelLink {
+                id: batteryLink
                 objectName: "battery"
                 moduleId: "battery"
                 opens: panel.stoodIn.includes("battery") && !!panel.services?.battery
