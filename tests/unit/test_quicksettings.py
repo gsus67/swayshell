@@ -947,6 +947,7 @@ ShellRoot {
     property int placedTicks: 0
     property var listBackup: []
     property real grownFrom: 0
+    property real scrolledTo: 0
     property bool hasPorts: false
     property var focusedPort: null
     property var opened: []
@@ -1569,6 +1570,25 @@ ShellRoot {
             kind.model[kind.key] = listBackup;
         }
     }
+    // With the focus left on a tile above and the panel scrolled down with the wheel, a refresh that
+    // rebuilds the rows of a list leaves the panel where it is.
+    function startScrolledRefresh(kind) {
+        const outer = panelScroll();
+        const above = tile("wifi");
+        outer.contentY = 0;
+        above.forceActiveFocus();
+        outer.contentY = outer.contentHeight - outer.height;
+        require(above.activeFocus && above.mapToItem(outer, 0, 0).y + above.height <= 0,
+            "el mosaico enfocado sigue a la vista antes de refrescar " + kind.name);
+        scrolledTo = outer.contentY;
+        listBackup = kind.model[kind.key];
+        kind.model[kind.key] = listBackup.map(entry => Object.assign({}, entry, kind.change));
+    }
+    function checkScrolledRefresh(kind) {
+        require(tile("wifi").activeFocus && panelScroll().contentY === scrolledTo,
+            "el refresco de " + kind.name + " mueve el panel: " + panelScroll().contentY + " de " + scrolledTo);
+        kind.model[kind.key] = listBackup;
+    }
     // A scan that finds more networks pushes down the Bluetooth row that has the focus: it stays in view.
     function startListGrowth() {
         const kind = listKinds().bluetooth;
@@ -1682,6 +1702,10 @@ ShellRoot {
             () => { checkListRefocus(kinds.wifi, true); startListRefocus(kinds.bluetooth, false); },
             () => { checkListRefocus(kinds.bluetooth, false); startListRefocus(kinds.bluetooth, true); },
             () => checkListRefocus(kinds.bluetooth, true),
+            () => startScrolledRefresh(kinds.wifi),
+            () => checkScrolledRefresh(kinds.wifi),
+            () => startScrolledRefresh(kinds.bluetooth),
+            () => checkScrolledRefresh(kinds.bluetooth),
             () => startListGrowth(),
             () => { checkListGrowth(); hasPorts = true; },
             () => startPortRefocus("outputPort", 1, []),

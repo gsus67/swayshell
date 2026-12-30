@@ -119,6 +119,16 @@ Item {
         return false;
     }
 
+    // The control with the keyboard focus if it shows whole in the panel, or null. A list notes it before
+    // its new rows are placed, so that a refresh only brings back what it pushed out of view itself.
+    function focusInView(): var {
+        const item = panel.Window.activeFocusItem;
+        if (!item)
+            return null;
+        const top = item.mapToItem(scroll, 0, 0).y;
+        return top >= -1 && top + item.height <= scroll.height + 1 ? item : null;
+    }
+
     function nodeName(node: var): string {
         return Theme.plainText(panel.audio?.nodeLabel ? panel.audio.nodeLabel(node) : Levels.deviceLabel(node), 80);
     }
@@ -152,12 +162,14 @@ Item {
                 panel.forceActiveFocus();
         }
         // With the focus somewhere else (another list, or below this one), a list that grows pushes that
-        // control down: every Column up to the panel's is laid out, and it is brought into view too.
+        // control down: every Column up to the panel's is laid out, and it is brought into view too, but
+        // only if it showed before (`seen`): one the person scrolled away from stays where it is.
         for (let item = rows.parent; item && item !== contents.parent; item = item.parent) {
             if (typeof item.forceLayout === "function")
                 item.forceLayout();
         }
-        reveal(focused ?? panel.Window.activeFocusItem);
+        const active = panel.Window.activeFocusItem;
+        reveal(focused ?? (repeater.seen === active ? active : null));
     }
 
     Flickable {
@@ -217,7 +229,6 @@ Item {
                 id: tiles
                 objectName: "elevenTiles"
                 readonly property int columns: Theme.crystal ? 2 : 3
-                readonly property real tileWidth: Math.floor((width - (columns - 1) * spacing) / columns)
                 // Which tiles there are, in their order below. Service state, not child visibility: that
                 // one is effective and would never turn back on.
                 readonly property var offered: [!!panel.controls.wifiReady, !!panel.bluetooth?.available,
@@ -589,8 +600,14 @@ Item {
                                 focusedSsid = item.modelData.ssid;
                             }
                         }
-                        // Also with the focus elsewhere: the new rows may have moved it out of view.
-                        onModelChanged: settleLater.start()
+                        // Also with the focus elsewhere: the new rows may move it out of view. They are not
+                        // placed yet, and of several changes in one turn the first one still saw the old ones.
+                        property var seen: null
+                        onModelChanged: {
+                            if (!settleLater.running)
+                                seen = panel.focusInView();
+                            settleLater.start();
+                        }
                         onItemAdded: (index, item) => {
                             if (focusedSsid !== "" && item.modelData.ssid === focusedSsid) {
                                 focusedSsid = "";
@@ -716,7 +733,12 @@ Item {
                                 focusedAddress = item.modelData.address;
                             }
                         }
-                        onModelChanged: settleLater.start()
+                        property var seen: null
+                        onModelChanged: {
+                            if (!settleLater.running)
+                                seen = panel.focusInView();
+                            settleLater.start();
+                        }
                         onItemAdded: (index, item) => {
                             if (focusedAddress !== "" && item.modelData.address === focusedAddress) {
                                 focusedAddress = "";
