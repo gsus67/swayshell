@@ -24,6 +24,48 @@ function windows(tree) {
     return result;
 }
 
+// Sway lets the shell capture whole outputs, not single windows: a thumbnail is the part of the
+// output a window takes, so only windows on screen with no window over them have one.
+// Returns window id → {output, x, y, width, height}, relative to the output.
+function previews(tree) {
+    const shown = [];
+    const pending = [[tree, null, null]];
+    while (pending.length) {
+        const [node, inheritedOutput, stack] = pending.pop();
+        const output = node?.type === "output" ? node : inheritedOutput;
+        if (node?.visible === true && node.rect && output?.rect && Number.isSafeInteger(node.id) && node.id > 0)
+            shown.push({id: node.id, output, stack, rect: node.rect});
+        for (const child of node?.nodes ?? []) pending.push([child, output, stack]);
+        const floating = node?.floating_nodes ?? [];
+        floating.forEach((child, index) => pending.push([child, output, {list: floating, index, node: child}]));
+    }
+    const overlap = (a, b) => ({x: Math.max(a.x, b.x), y: Math.max(a.y, b.y),
+        width: Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
+        height: Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)});
+    const result = {};
+    for (const window of shown) {
+        // A rotated output is captured unrotated.
+        if ((window.output.transform ?? "normal") !== "normal") continue;
+        const part = overlap(window.rect, window.output.rect);
+        // floating_nodes lists windows bottom first; focus alone does not raise one (focus_follows_mouse).
+        // Rects are global, and two lists do not order each other: neither window is surely on top.
+        const covered = shown.some(other => {
+            if (other === window || !other.stack) return false;
+            if (window.stack?.list === other.stack.list && other.stack.index <= window.stack.index) return false;
+            // A rect leaves out the title bar above it. The floating container's own rect holds
+            // every tab and stack bar of the windows inside it.
+            const frame = other.stack.node, bar = frame.deco_rect?.height ?? 0;
+            const common = overlap(part, {x: frame.rect.x, y: frame.rect.y - bar,
+                width: frame.rect.width, height: frame.rect.height + bar});
+            return common.width > 0 && common.height > 0;
+        });
+        if (covered || !(part.width > 0 && part.height > 0)) continue;
+        result[window.id] = {output: window.output.name, x: part.x - window.output.rect.x,
+            y: part.y - window.output.rect.y, width: part.width, height: part.height};
+    }
+    return result;
+}
+
 // Task view order: numbered workspaces, then named ones, then the scratchpad.
 function workspaceGroups(values) {
     const groups = new Map();
