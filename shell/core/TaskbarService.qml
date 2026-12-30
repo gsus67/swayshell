@@ -7,6 +7,8 @@ import "TaskbarModel.js" as Model
 Scope {
     id: service
     property var values: []
+    // Window id → part of its output that shows it. Apart from `values`: geometry never rebuilds the task list.
+    property var previews: ({})
     property string grouping: "combined"
     readonly property var workspaces: I3.workspaces.values.filter(workspace => workspace.name)
         .map(workspace => ({number: workspace.number, name: workspace.name}))
@@ -16,6 +18,11 @@ Scope {
     ApplicationService {
         id: applications
         preferencesEnabled: true
+    }
+
+    // Resizing sends no event: a hover notice asks for the current geometry.
+    function refreshTree(): void {
+        refresh.restart();
     }
 
     function activate(item: var): void {
@@ -84,8 +91,12 @@ Scope {
         onFinished: (code, data) => {
             if (code !== 0) return;
             try {
-                const next = Model.windows(JSON.parse(data));
+                const tree = JSON.parse(data);
+                const next = Model.windows(tree);
                 if (next !== null) {
+                    service.previews = Model.previews(tree);
+                    // A new list rebuilds the buttons under the pointer, which would ask again.
+                    if (JSON.stringify(next) === JSON.stringify(service.values)) return;
                     if (next.some(window => !service.values.some(previous => previous.id === window.id)))
                         applications.refresh();
                     service.values = next;
