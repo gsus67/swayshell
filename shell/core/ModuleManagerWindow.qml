@@ -1208,10 +1208,11 @@ FloatingWindow {
                 onClicked: window.askModule("packages", window.current)
             }
 
-            // Only for a setup that did not start or did not finish by itself.
+            // Only for a setup that did not start or did not finish by itself. Without the required programs
+            // nothing else is asked for.
             IconButton {
                 Layout.alignment: Qt.AlignRight
-                visible: setupText.visible && window.current?.enabled === true
+                visible: setupText.visible && window.current?.enabled === true && window.current?.status !== "missing"
                     && !(runner.running && runner.operation === "setup")
                 label: I18n.t(window.setupFailedId === window.setup?.id ? "modules_manager.setup_retry"
                     : "modules_manager.setup_run")
@@ -1381,6 +1382,8 @@ FloatingWindow {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         activeFocusOnTab: contentHeight > height
+        Accessible.role: Accessible.StaticText
+        Accessible.name: Theme.plainText(content.text.replace(/\n/g, " "), 20000)
         Keys.onUpPressed: contentY = Math.max(0, contentY - Theme.menuRowHeight)
         Keys.onDownPressed: contentY = Math.max(0, Math.min(contentHeight - height, contentY + Theme.menuRowHeight))
         ScrollBar.vertical: ThemedScrollBar { id: scrollerBar }

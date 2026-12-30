@@ -143,6 +143,16 @@ class ModulePackagesWindowTests(unittest.TestCase):
         self.assertRegex(WINDOW, r"ScrollingText \{\n\s*id: missingText\n")
         self.assertRegex(WINDOW, r'ScrollingText \{\n\s*visible: text !== ""\n')
 
+    def test_the_scrolling_text_reached_with_tab_tells_a_screen_reader_what_it_says(self):
+        component = re.search(r"\n    component ScrollingText: Flickable \{.*?\n    \}\n", WINDOW, re.DOTALL).group(0)
+        self.assertIn("Accessible.role: Accessible.StaticText", component)
+        self.assertIn(r'Accessible.name: Theme.plainText(content.text.replace(/\n/g, " "), 20000)', component)
+
+    def test_the_setup_is_not_offered_while_required_programs_are_missing(self):
+        button = re.search(r"IconButton \{(?:(?!IconButton \{).)*?onClicked: window\.finishSetup\(\)",
+                           WINDOW, re.DOTALL).group(0)
+        self.assertIn('window.current?.status !== "missing"', button)
+
     def test_the_confirmations_name_the_programs_in_both_languages(self):
         for language in ("es", "en"):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
