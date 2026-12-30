@@ -32,6 +32,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las disposiciones Eleven y CrystalShell ya no apagan el módulo de red.** `undo` sigue devolviendo
   su interruptor desde una copia guardada por una versión anterior. Quien ya la tenga aplicada no
   cambia solo: basta una vez `swayshellctl enable network`.
+- **Pantallas y teclado viene activado.** En una configuración nueva aparece en la barra desde el primer
+  arranque, también con los diseños que la recolocan. Quien ya tiene `config.json` conserva su elección.
+- **Panel de pantallas más compacto.** Cada ajuste es una fila con su título a la izquierda; el nombre del
+  monitor comparte fila con su botón de encendido, el teclado queda en una sola fila e «Identificar» y
+  «Escenas» van lado a lado. Las funciones y el orden del teclado no cambian.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
