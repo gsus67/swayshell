@@ -498,6 +498,14 @@ class EngineTest(unittest.TestCase):
             self.assertEqual(maintenance.execute("install-web-apps", "https://example.org/ My app"), 0)
         create.assert_called_once_with("install-web-apps", "My app", "https://example.org/")
         asked.assert_not_called()
+
+        # A refused name or address stays said in the window, not only in Details.
+        with patch.object(maintenance, "ensure_component", return_value=0), \
+                patch.object(maintenance, "install_web_app",
+                             side_effect=maintenance.CatalogError("startmenu.web_app_url_invalid")), \
+                patch.object(maintenance, "say") as said:
+            self.assertEqual(maintenance.execute("install-web-apps", "http://example.org/ My app"), 1)
+        said.assert_called_once_with("startmenu.web_app_url_invalid")
         self.assertEqual(maintenance.execute("run-exe", "relative.exe"), 2)
 
         with patch.object(maintenance.task_progress, "active", return_value="/state"), \
@@ -902,6 +910,68 @@ def environment(directory):
     return env
 
 
+PACKAGE_WINDOW_FIXTURE = '''
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property int step: 0
+    property int finished: 0
+    property var seen: ({})
+
+    PackageWindow { id: catalog }
+    Connections {
+        target: catalog.testMaintenance
+        function onLaunchFinished() { root.finished++; }
+    }
+
+    Timer {
+        interval: 30
+        running: true
+        repeat: true
+        onTriggered: {
+            const service = catalog.testMaintenance;
+            const idle = !service.launching && !catalog.loading;
+            if (root.step === 0) {
+                catalog.openRemoval("remove-user-packages", Quickshell.screens[0], {foot: true});
+                root.step = 1;
+            } else if (root.step === 1 && idle && catalog.entries.length === 2) {
+                catalog.toggle("a");
+                catalog.install();
+                root.step = 2;
+            } else if (root.step === 2 && root.finished === 1) {
+                catalog.toggle("b");
+                catalog.install();
+                root.step = 3;
+            } else if (root.step === 3 && root.finished === 2) {
+                catalog.toggle("a");
+                service.refresh();
+                root.step = 4;
+            } else if (root.step === 4 && idle && catalog.entries.length === 1) {
+                root.seen.kept = catalog.selectedRefs;
+                catalog.openList("install-web-apps", Quickshell.screens[0], {foot: true});
+                catalog.testSearch.text = "My app";
+                catalog.testAddress.text = "https://example.com/a b";
+                catalog.install();
+                root.seen.refused = catalog.message;
+                root.seen.launched = service.launching;
+                catalog.testAddress.text = "https://example.com/a";
+                root.seen.cleared = catalog.message;
+                catalog.install();
+                root.step = 5;
+            } else if (root.step === 5 && root.finished === 3) {
+                root.step = 6;
+                console.info("RESULT " + JSON.stringify(root.seen));
+                Qt.quit();
+            }
+        }
+    }
+}
+'''
+
+
 @unittest.skipUnless(QS, "quickshell is not installed")
 class TaskWindowTest(unittest.TestCase):
     def run_quickshell(self, path, env):
@@ -927,6 +997,73 @@ class TaskWindowTest(unittest.TestCase):
         line = next((line for line in output.splitlines() if "RESULT " in line), None)
         self.assertIsNotNone(line, output[-2500:])
         return json.loads(line.split("RESULT ", 1)[1])
+
+    def test_the_package_window_sends_only_what_is_still_picked(self):
+        def patch_source(path, old, new):
+            source = path.read_text(encoding="utf-8")
+            self.assertIn(old, source)
+            path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "shell"
+            root.mkdir()
+            for name in ("i18n", "themes"):
+                (base / name).symlink_to(ROOT / name, target_is_directory=True)
+            (root / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            for name in ("core", "modules"):
+                shutil.copytree(ROOT / "shell" / name, root / name,
+                                ignore=shutil.ignore_patterns("__pycache__"))
+
+            # Stands for the engine: "a" is gone from the second reading on.
+            reads = base / "reads"
+            (root / "modules/startmenu/maintenance.py").write_text(
+                "import json, sys\nfrom pathlib import Path\n"
+                f"reads = Path({str(reads)!r})\n"
+                "if sys.argv[1] == 'probe':\n"
+                "    print(json.dumps({'foot': True}))\n"
+                "else:\n"
+                "    rows = [{'ref': 'b', 'name': 'B'}]\n"
+                "    if not reads.exists():\n"
+                "        rows.insert(0, {'ref': 'a', 'name': 'A'})\n"
+                "    reads.touch()\n"
+                "    print(json.dumps(rows))\n",
+                encoding="utf-8")
+
+            # Stands for systemd: records the action and the value, and runs nothing.
+            sent = base / "sent"
+            launcher = base / "systemd-run"
+            launcher.write_text(
+                "#!/usr/bin/python3\nimport json, sys\n"
+                f"with open({str(sent)!r}, 'a') as log:\n"
+                "    log.write(json.dumps(sys.argv[-2:]) + '\\n')\n",
+                encoding="utf-8")
+            launcher.chmod(0o700)
+
+            patch_source(root / "core/MaintenanceService.qml", '"/usr/bin/systemd-run"', json.dumps(str(launcher)))
+            window = root / "core/PackageWindow.qml"
+            patch_source(window, "    id: window\n",
+                         "    id: window\n"
+                         "    property alias testSearch: search\n"
+                         "    property alias testAddress: address\n"
+                         "    property alias testMaintenance: maintenance\n")
+            # No applications are listed for their icons.
+            patch_source(window, "active: window.visible", "active: false")
+
+            (root / "shell.qml").write_text(PACKAGE_WINDOW_FIXTURE, encoding="utf-8")
+            output = self.run_quickshell(root / "shell.qml", environment(directory))
+            line = next((line for line in output.splitlines() if "RESULT " in line), None)
+            self.assertIsNotNone(line, output[-2500:])
+            values = [json.loads(entry) for entry in sent.read_text(encoding="utf-8").splitlines()]
+
+        self.assertEqual(json.loads(line.split("RESULT ", 1)[1]), {
+            "kept": [], "refused": "startmenu.web_app_url_invalid", "launched": False, "cleared": "",
+        })
+        self.assertEqual(values, [
+            ["remove-user-packages", "a"],
+            ["remove-user-packages", "b"],
+            ["install-web-apps", "https://example.com/a My app"],
+        ])
 
     def test_the_keyboard_answers_reads_and_leaves_the_window(self):
         result = self.run_fixture(KEYS_FIXTURE)

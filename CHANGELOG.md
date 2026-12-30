@@ -13,8 +13,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   AI, juegos, mensajería, LocalSend, Bitwarden, RustDesk, mise, controladores Mesa (Fedora), compatibilidad
   con `.exe` y la desinstalación de la máquina virtual de Windows usan la misma ventana que actualizar: una
   pregunta con **Sí** y **No**, barra de progreso y la salida técnica en **Detalles**. La clave se pide con
-  Polkit y, al desinstalar paquetes, la pregunta muestra lo que se quitará con ellos. Siguen en la terminal
-  las rutas que eligen en una lista o piden escribir.
+  Polkit y, al desinstalar paquetes, la pregunta muestra lo que se quitará con ellos. Lo que se va a
+  desinstalar (paquetes, Flatpak y aplicaciones web) se marca en la ventana de paquetes; ahí se escriben
+  también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
+  la terminal AUR (su receta se revisa a mano), `yay` y quitar juegos o mensajería sin haber elegido cuál.
 - **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
   **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con

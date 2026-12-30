@@ -71,9 +71,13 @@ FloatingWindow {
         selectedRefs = [];
         reload();
         visible = true;
-        search.forceActiveFocus();
-        if (exePicker)
+        if (exePicker) {
+            // El campo de texto está oculto: el foco va al botón que abre el selector.
+            actionButton.forceActiveFocus();
             executableDialog.open();
+        } else {
+            search.forceActiveFocus();
+        }
     }
 
     // Detiene la lectura propia y la da por obsoleta: ya no cuenta como carga.
@@ -126,9 +130,12 @@ FloatingWindow {
         if (exePicker) {
             executableDialog.open();
         } else if (webForm) {
-            // The address goes first: it has no spaces and the name may have them.
-            if (address.text.trim() && search.text.trim())
-                maintenance.run(catalog, address.text.trim() + " " + search.text.trim());
+            // The address goes first, so it cannot hold a space; the name may.
+            const url = address.text.trim();
+            if (/\s/.test(url))
+                message = "startmenu.web_app_url_invalid";
+            else if (url && search.text.trim())
+                maintenance.run(catalog, url + " " + search.text.trim());
         } else if (removal) {
             if (selectedRefs.length)
                 maintenance.run(catalog, selectedRefs.join(" "));
@@ -140,12 +147,26 @@ FloatingWindow {
             maintenance.run(flatpak ? "install-flatpak-app" : "install-package", selectedRefs.join(" "));
     }
 
+    // Intro en el formulario: pasa al campo que falta y, con los dos, envía.
+    function submitWebForm(): void {
+        if (!search.text.trim())
+            search.forceActiveFocus();
+        else if (!address.text.trim())
+            address.forceActiveFocus();
+        else
+            install();
+    }
+
     MaintenanceService {
         id: maintenance
         probeOnStart: false
         onLoadingChanged: if (!loading && window.visible) window.reload()
         onLaunchFinished: (success, files) => {
-            if (!success) window.message = "startmenu.terminal_failed";
+            if (!success)
+                window.message = "startmenu.terminal_failed";
+            else if (!window.singleApp)
+                // Lo ya enviado no puede volver a viajar en el envío siguiente.
+                window.selectedRefs = [];
         }
     }
 
@@ -165,6 +186,8 @@ FloatingWindow {
             if (path)
                 maintenance.run("run-exe", path);
         }
+        // Sin archivo elegido la ventana no tiene nada que mostrar.
+        onRejected: window.visible = false
     }
 
     Loader {
@@ -186,10 +209,16 @@ FloatingWindow {
             if (code === 0) {
                 try {
                     window.entries = JSON.parse(text);
+                    // Lo que ya no está en la lista no se puede desmarcar: fuera.
+                    window.selectedRefs = window.selectedRefs.filter(
+                        ref => window.entries.some(entry => entry.ref === ref));
                     return;
                 } catch (error) {}
             }
-            window.message = window.flatpak ? "startmenu.flathub_query_failed" : "startmenu.packages_unavailable";
+            window.selectedRefs = [];
+            window.message = window.flatpak ? "startmenu.flathub_query_failed"
+                : window.removal && window.singleChoice ? "startmenu.removal_list_unavailable"
+                    : "startmenu.packages_unavailable";
         }
     }
 
@@ -204,6 +233,16 @@ FloatingWindow {
             onActivated: window.visible = false
         }
 
+        Text {
+            Layout.fillWidth: true
+            visible: window.webForm
+            text: I18n.t("startmenu.web_name_field")
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spacing
@@ -212,7 +251,8 @@ FloatingWindow {
                 id: search
                 Layout.fillWidth: true
                 visible: !window.exePicker
-                placeholderText: I18n.t(window.webForm ? "startmenu.web_name_field" : "startmenu.search")
+                placeholderText: window.webForm ? "" : I18n.t("startmenu.search")
+                Accessible.name: I18n.t(window.webForm ? "startmenu.web_name_field" : "startmenu.search")
                 color: Theme.text
                 placeholderTextColor: Theme.muted
                 font.family: Theme.fontFamily
@@ -227,6 +267,10 @@ FloatingWindow {
                 Keys.onDownPressed: list.incrementCurrentIndex()
                 Keys.onUpPressed: list.decrementCurrentIndex()
                 onAccepted: {
+                    if (window.webForm) {
+                        window.submitWebForm();
+                        return;
+                    }
                     const ref = window.filtered[list.currentIndex]?.ref;
                     if (ref) window.toggle(ref);
                 }
@@ -244,13 +288,22 @@ FloatingWindow {
             }
         }
 
+        Text {
+            Layout.fillWidth: true
+            visible: window.webForm
+            text: I18n.t("startmenu.web_url_field")
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+        }
+
         TextField {
             id: address
             Layout.fillWidth: true
             visible: window.webForm
-            placeholderText: I18n.t("startmenu.web_url_field")
+            Accessible.name: I18n.t("startmenu.web_url_field")
             color: Theme.text
-            placeholderTextColor: Theme.muted
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
             background: Rectangle {
@@ -259,7 +312,8 @@ FloatingWindow {
                 border.color: Theme.accent
                 border.width: Theme.borderWidth
             }
-            onAccepted: window.install()
+            onTextChanged: window.message = ""
+            onAccepted: window.submitWebForm()
         }
 
         ListView {
@@ -347,10 +401,13 @@ FloatingWindow {
 
             IconButton {
                 label: I18n.t("startmenu.catalog_refresh")
+                // El formulario web y el selector no muestran ninguna lista.
+                visible: !window.webForm && !window.exePicker
                 enabled: !window.loading && !maintenance.launching
                 onClicked: maintenance.refresh()
             }
             IconButton {
+                id: actionButton
                 label: I18n.t(window.removal ? "startmenu.remove" : window.exePicker ? "startmenu.choose_file"
                     : window.needsFlathub ? "startmenu.add_flathub" : "startmenu.install")
                 enabled: !window.loading && !maintenance.launching && !!maintenance.data.foot

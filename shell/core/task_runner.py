@@ -165,7 +165,7 @@ def main(arguments):
             module = importlib.import_module(name)
             declared = module.WINDOW_ACTIONS.get(action)
             if (declared and not getattr(module, "needs_terminal", lambda *_args: False)(action, value)
-            and component_ready(module, declared[0])):
+                    and component_ready(module, declared[0])):
                 engine = [PYTHON, "-B", *ENGINES[name](language, action, value)]
                 window = [QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/task.qml")]
                 if run_task(t(declared[1]), engine, window):

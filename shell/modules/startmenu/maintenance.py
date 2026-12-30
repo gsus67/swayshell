@@ -3525,7 +3525,7 @@ def execute(action, value):
         except RemovalPreviewError as error:
             say(error.message)
         except CatalogError as error:
-            print(t(str(error)))
+            say(str(error))
         except (RuntimeError, ValueError):
             print(t("startmenu.maintenance_unavailable"))
         return 1

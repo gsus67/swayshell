@@ -204,7 +204,8 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(source, r"readonly property bool loading: maintenance\.loading \|\| "
                                  r"\(reader\.running && readerCatalog === catalog && visible\)")
         # La lectura recuerda su catálogo al lanzarse, antes de arrancar el proceso.
-        self.assertRegex(source, r"readerCatalog = catalog;\s*reader\.arguments = \[catalog\];\s*"
+        self.assertRegex(source, r"readerCatalog = catalog;\s*"
+                                 r"reader\.arguments = removal \? \[\"removable\", catalog\] : \[catalog\];\s*"
                                  r"reader\.running = true;")
         # Cerrar o cambiar de catálogo detiene la lectura obsoleta y la invalida.
         self.assertRegex(source, r"function stopReader\(\): void \{\s*readerCatalog = \"\";\s*"
