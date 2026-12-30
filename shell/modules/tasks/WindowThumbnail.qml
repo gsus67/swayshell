@@ -3,21 +3,42 @@ import QtQuick
 import qs.core
 import qs.ui
 
-// One window of the hover notice: its part of a capture of its output, or else its icon.
-// A click picks the window.
-Column {
+// One window of the hover notice: a card with a header (icon, title and a button that closes the
+// window) over its part of a capture of its output, or else over its icon. A click elsewhere on the
+// card picks the window.
+Rectangle {
     id: thumbnail
+    objectName: "thumbnail"
     // {output, x, y, width, height} from TaskbarModel.previews(), or null when it cannot be captured.
     property var crop: null
     property string iconSource: ""
-    // Empty for a single window: the notice already shows its title.
     property string title: ""
     // The notice is on screen.
     property bool showing: false
+    // Windows are being closed from the notice: the picture already taken stays.
+    property bool keeping: false
+    // Limits of the picture, whose width follows the proportion of the window.
+    property int pictureHeight: 120
+    property int minimumWidth: 272
+    property int maximumWidth: 272
+    property int padding: 6
     signal picked()
-    // Room for the outline of the pointed thumbnail, which the capture must not cover.
-    readonly property int outline: Math.max(2, Theme.borderWidth)
-    spacing: 2
+    signal closeRequested()
+
+    // A window with no known size takes a usual proportion.
+    readonly property real ratio: preview.cut && preview.cut.width > 0 && preview.cut.height > 0
+        ? preview.cut.width / preview.cut.height : 1.6
+    readonly property int imageWidth: Math.min(maximumWidth, Math.round(pictureHeight * ratio))
+    readonly property int imageHeight: Math.round(imageWidth / ratio)
+    readonly property int iconSize: Theme.scaled(16)
+
+    implicitWidth: Math.max(minimumWidth, imageWidth) + 2 * padding
+    implicitHeight: header.height + picture.height + 3 * padding
+    radius: Theme.controlRadius
+    color: hover.hovered ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
+        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
+    border.width: hover.hovered ? Math.max(2, Theme.borderWidth) : Math.max(1, Theme.borderWidth)
+    border.color: hover.hovered ? Theme.accent : Theme.panelOutline
     Accessible.role: Accessible.Button
     Accessible.name: title || I18n.t("taskbar.activate")
     Accessible.onPressAction: thumbnail.picked()
@@ -26,50 +47,116 @@ Column {
         id: hover
         cursorShape: Qt.PointingHandCursor
     }
+    // With the default gesture policy it takes no exclusive grab, so the close button keeps its tap.
     TapHandler {
-        gesturePolicy: TapHandler.ReleaseWithinBounds
-        onTapped: thumbnail.picked()
+        // A tap that starts or ends on the close button is only for that button.
+        onTapped: eventPoint => {
+            const onCloser = point => closer.contains(closer.mapFromItem(thumbnail, point));
+            if (!onCloser(eventPoint.pressPosition) && !onCloser(eventPoint.position))
+                thumbnail.picked();
+        }
     }
 
-    Rectangle {
-        width: thumbnail.width
-        height: Math.round(width * 9 / 16)
-        radius: Theme.controlRadius
-        color: Theme.clear
-        border.width: hover.hovered ? thumbnail.outline : Theme.borderWidth
-        border.color: hover.hovered ? Theme.accent : Theme.muted
-        clip: true
-
-        OutputCapture {
-            id: preview
+    // The icon of the application, or a generic one.
+    component AppIcon: Item {
+        id: icon
+        // An inline component does not see the ids around it.
+        property string source: ""
+        property int size: 16
+        width: size
+        height: size
+        IconImage {
+            id: image
             anchors.fill: parent
-            anchors.margins: thumbnail.outline
-            crop: thumbnail.crop
-            showing: thumbnail.showing
+            source: icon.source
+            sourceSize: Qt.size(2 * icon.size, 2 * icon.size)
+            visible: status === Image.Ready
         }
+        IconGlyph {
+            anchors.centerIn: parent
+            slotSize: icon.size
+            inkSize: Math.round(icon.size * 0.85)
+            text: Icons.glyph("application")
+            color: Theme.text
+            visible: !image.visible
+        }
+    }
+
+    Item {
+        id: header
+        x: thumbnail.padding
+        y: thumbnail.padding
+        width: thumbnail.width - 2 * thumbnail.padding
+        // Room for two lines whatever the title, so the pictures of a row stay level.
+        height: Math.max(thumbnail.iconSize, closer.height, label.implicitHeight,
+            2 * Math.ceil(metrics.lineSpacing))
+        FontMetrics {
+            id: metrics
+            font: label.font
+        }
+        AppIcon {
+            id: mark
+            anchors.verticalCenter: parent.verticalCenter
+            source: thumbnail.iconSource
+            size: thumbnail.iconSize
+        }
+        Text {
+            id: label
+            objectName: "thumbnailTitle"
+            anchors.left: mark.right
+            anchors.leftMargin: thumbnail.padding
+            anchors.right: closer.left
+            anchors.rightMargin: thumbnail.padding
+            anchors.verticalCenter: parent.verticalCenter
+            text: thumbnail.title
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+        }
+        IconButton {
+            id: closer
+            objectName: "thumbnailClose"
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.rowHeight
+            height: Theme.rowHeight
+            label: "✕"
+            description: thumbnail.title
+                ? I18n.t("taskbar.close_named", {title: thumbnail.title}) : I18n.t("taskbar.close")
+            // The end of a long title is what tells two windows apart.
+            accessibleNameLimit: 600
+            onClicked: thumbnail.closeRequested()
+        }
+    }
+
+    // As wide as the card and as tall in every card, so a row stays level: the backing fills what a
+    // narrow or a very wide window leaves.
+    Item {
+        id: picture
+        x: thumbnail.padding
+        y: header.y + header.height + thumbnail.padding
+        width: header.width
+        height: thumbnail.pictureHeight
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.controlRadius
+            color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
+        }
+        // Stands in for the picture until there is one.
         Column {
             anchors.centerIn: parent
-            width: parent.width - 4
-            spacing: 2
+            width: parent.width - 2 * thumbnail.padding
+            spacing: thumbnail.padding
             visible: !preview.captured
-            Item {
+            AppIcon {
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 24
-                height: 24
-                IconImage {
-                    id: image
-                    anchors.fill: parent
-                    source: thumbnail.iconSource
-                    visible: status === Image.Ready
-                }
-                IconGlyph {
-                    anchors.centerIn: parent
-                    slotSize: 24
-                    inkSize: 20
-                    text: Icons.glyph("application")
-                    color: Theme.text
-                    visible: !image.visible
-                }
+                source: thumbnail.iconSource
+                size: Math.min(Theme.scaled(48), Math.round(picture.height * 0.45), picture.width)
             }
             Text {
                 objectName: "thumbnailMissing"
@@ -84,20 +171,26 @@ Column {
                 horizontalAlignment: Text.AlignHCenter
                 color: Theme.muted
                 font.family: Theme.fontFamily
-                font.pixelSize: Math.round(Theme.bodyFontSize * 0.8)
+                font.pixelSize: Theme.labelFontSize
             }
         }
-    }
-    Text {
-        objectName: "thumbnailTitle"
-        width: thumbnail.width
-        visible: text !== ""
-        text: thumbnail.title
-        textFormat: Text.PlainText
-        maximumLineCount: 1
-        elide: Text.ElideRight
-        color: Theme.text
-        font.family: Theme.fontFamily
-        font.pixelSize: Math.round(Theme.bodyFontSize * 0.8)
+        // Around the capture, never over it.
+        Rectangle {
+            anchors.fill: preview
+            anchors.margins: -Theme.borderWidth
+            color: Theme.clear
+            border.width: Theme.borderWidth
+            border.color: Theme.panelOutline
+            visible: preview.captured
+        }
+        OutputCapture {
+            id: preview
+            anchors.centerIn: parent
+            width: thumbnail.imageWidth
+            height: thumbnail.imageHeight
+            crop: thumbnail.crop
+            showing: thumbnail.showing
+            keeping: thumbnail.keeping
+        }
     }
 }
