@@ -42,7 +42,14 @@ Cualquier otro valor se rechaza al validar.
 `packages` admite dos listas de nombres de paquetes RPM, `required` y
 `optional`. La CLI omite el módulo si está habilitado y falta un paquete
 requerido. Informa de los paquetes ausentes para que el usuario decida si
-instalarlos desde los repositorios oficiales.
+instalarlos desde los repositorios oficiales. La ventana «Instalar módulos y
+controladores», en cambio, instala los `required` que faltan al instalar o activar
+el módulo, tras enumerarlos en su confirmación; el sistema puede pedir la
+contraseña, y si no se completa ofrece «Reintentar» (ver
+[Módulos externos](MODULOS-EXTERNOS.md#instalar-desde-la-ventana-gráfica)).
+`required` admite como máximo 100 nombres. La ventana no instala paquetes del
+kernel (`kernel`, `kernel-*`): si el módulo requiere alguno, o uno que no está en
+los repositorios oficiales, no instala ninguno y lo nombra.
 
 Los manifiestos usan siempre los nombres de Fedora. En Arch la CLI consulta
 `pacman` y traduce los que allí se llaman distinto: `python3` (`python`),
