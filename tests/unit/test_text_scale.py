@@ -104,7 +104,7 @@ class BarAndPanelScalingTests(unittest.TestCase):
                 self.assertNotRegex(source, r"implicitWidth:\s*(?:360|380)\b")
 
     def test_the_display_panel_width_comes_from_the_scaled_field_width(self):
-        self.assertIn("Math.round(Theme.fieldWidth * 1.5)", code(SHELL / "modules/display/Panel.qml"))
+        self.assertIn("implicitWidth: Math.round(Theme.fieldWidth * 1.9)", code(SHELL / "modules/display/Panel.qml"))
 
     def test_the_task_view_tiles_are_scaled(self):
         source = code(SHELL / "core/TaskViewPanel.qml")

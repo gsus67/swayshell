@@ -10,7 +10,7 @@ import Quickshell.Io
 // It is more lenient than `swayshellctl`, which only keeps and undoes a copy that passes its whole check
 // (read_arrangement_snapshot, has_undo_copy). Here only the version and the shape of `modules` are checked.
 // Among other things, the CLI also rejects: a version that is not an integer (`1.0` passes in JS), top-level
-// keys other than version, bar, layout, modules and dock, entries with keys outside section, order and
+// keys other than version, bar, layout, modules, networkKept and dock, entries with keys outside section, order and
 // enabled, copies nested too deeply, and a file that is not a regular one or is a symbolic link (a FileView
 // follows links). Those copies are never written by the CLI, and the state directory is the user's own, so
 // nothing is crossed by reading one; it is only a difference.
@@ -47,6 +47,9 @@ FileView {
         return ["network", "bluetooth", "audio", "battery"].filter(id => {
             const entry = modules[id];
             if (entry === null || typeof entry !== "object" || Array.isArray(entry))
+                return false;
+            // A newer copy may name the network only for its place; no arrangement turns it off now.
+            if (id === "network" && data.networkKept === true)
                 return false;
             return id === "battery" ? entry.enabled === true : entry.enabled !== false;
         });

@@ -41,7 +41,8 @@ class ResolvedTests(unittest.TestCase):
                 "dock": {"enabled": False, "position": "bottom", "autohide": False},
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
-                        "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined"},
+                        "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined",
+                        "folderColor": "auto"},
                 "layout": {"left": [["clock"]], "center-left": [], "center": [],
                            "center-right": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
@@ -248,6 +249,17 @@ class ResolvedTests(unittest.TestCase):
         for accent in ("red", "toString", "#aaaaaa\n", "#001122ff", False):
             value["bar"].update(panelMode="sepia", accent=accent)
             with self.subTest(accent=accent):
+                self.assertEqual(self.sanitize(value), self.candidate())
+
+    def test_folder_color_defaults_validates_and_survives(self):
+        value = self.candidate()
+        del value["bar"]["folderColor"]
+        self.assertEqual(self.sanitize(value), self.candidate())
+        value["bar"]["folderColor"] = "#aBc123"
+        self.assertEqual(self.sanitize(value), value)
+        for color in ("green", "#aaaaaa\n", "#001122ff", "../x", False):
+            value["bar"]["folderColor"] = color
+            with self.subTest(color=color):
                 self.assertEqual(self.sanitize(value), self.candidate())
 
     def test_legacy_runtime_defaults_to_spanish(self):

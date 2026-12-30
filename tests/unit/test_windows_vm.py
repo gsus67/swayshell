@@ -24,6 +24,8 @@ LABEL = "swayshell.component=windows-vm"
 DIGEST = ("docker.io/dockurr/windows@sha256:"
           "16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea")
 GIB = 1024 ** 3
+# (lo que tiene el equipo, mínimo, máximo, recomendado)
+LIMITS = {"ram": (16, 4, 14, 4), "cpu": (8, 2, 7, 2), "disk": (100, 64, 84, 64)}
 
 
 def every_argv():
@@ -32,11 +34,14 @@ def every_argv():
             windows_vm.volume_create_argv(), windows_vm.volume_rm_argv(),
             windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
             windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({}),
+            windows_vm.window_argv({}), windows_vm.running_argv(),
             windows_vm.rdp_argv("/usr/bin/xfreerdp3")]
 
 
 # Prefijo con el que run y start sobreviven al cierre del terminal flotante.
 SCOPE = ["/usr/bin/systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+# El cliente de FreeRDP se lanza a través del programa que vigila su ventana.
+WATCH = ["/usr/bin/python3", "-IB", str(windows_vm.VIEWER_SCRIPT), "rdp"]
 
 
 class ArgvTests(unittest.TestCase):
@@ -321,6 +326,7 @@ class FakePodman:
         self.image = False
         self.changes = []
         self.argvs = []
+        self.env = []
         self.fail = ""
         self.labels = {"swayshell.component": "windows-vm"}
 
@@ -349,6 +355,8 @@ class FakePodman:
             stdout = f"{self.password}\n"
         elif action == "inspect":
             data = {"Labels": self.objects[kind]}
+            if kind == "container":
+                data["Env"] = self.env
             stdout = json.dumps([{"Config": data} if kind == "container" else
                                  {"Spec": data} if kind == "secret" else data])
         else:
@@ -365,6 +373,7 @@ class FakePodman:
                 self.image = True
             elif step == "run":
                 self.objects["container"] = self.labels
+                self.env = [argv[index + 1] for index, word in enumerate(argv) if word == "--env"]
         return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr="")
 
 
@@ -380,14 +389,22 @@ class FlowCase(unittest.TestCase):
                                                 "XDG_DATA_HOME": str(data)}),
                         patch.object(windows_vm, "reason", return_value=""),
                         patch.object(windows_vm, "preflight", return_value=([], [])),
+                        patch.object(windows_vm, "resource_limits", return_value=LIMITS),
+                        patch.object(windows_vm, "viewer_ready", return_value=True),
                         patch.object(windows_vm, "podman_installed", return_value=True),
                         patch("sys.stdin.isatty", return_value=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.podman = FakePodman()
 
-    def install(self, answer="s", ensure=lambda: 0, language="es"):
-        with patch("builtins.input", return_value=answer) as prompt, \
+    def install(self, answer="s", ensure=lambda: 0, language="es", resources=()):
+        """resources: respuestas a memoria, núcleos y disco; sin ellas, Enter."""
+        typed = iter(resources or ("", "", ""))
+
+        def reply(question):
+            return answer if "[S/n]" in question or "[Y/n]" in question else next(typed)
+
+        with patch("builtins.input", side_effect=reply) as prompt, \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             result = windows_vm.install(ensure=ensure, language=language, runner=self.podman)
         self.prompts = prompt.call_count
@@ -452,6 +469,96 @@ class FlowTests(FlowCase):
                 self.assertEqual(result, 0)
                 self.assertEqual(self.podman.changes, self.CREATE[index:])
                 self.assertEqual(output.count(self.podman.password), 1)
+
+    def test_failed_retries_keep_the_existing_disk(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"]
+        self.podman.fail = "run"
+        for attempt in (1, 2, 3):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.install()[0], 125)
+                self.assertTrue(windows_vm.resource_limits.call_args.kwargs["keep_disk"])
+                self.assertTrue(windows_vm.read_state().get("complete"))
+
+    def test_a_failed_retry_keeps_the_previous_resources(self):
+        self.assertEqual(self.install()[0], 0)
+        saved = windows_vm.read_state()["resources"]
+        for step in ("pull", "run"):
+            with self.subTest(step=step):
+                self.podman.objects.pop("container", None)
+                self.podman.image = False
+                self.podman.fail = step
+                self.assertEqual(self.install(resources=("", "", "80"))[0], 125)
+                self.assertEqual(windows_vm.read_state()["resources"], saved)
+        self.podman.fail = ""
+        self.assertEqual(self.install(resources=("", "", "80"))[0], 0)
+        self.assertEqual(windows_vm.read_state()["resources"], {**saved, "disk": 80})
+
+    def test_a_failed_retry_removes_the_container_with_the_new_resources(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"]
+        podman = self.podman
+
+        def run_creates_and_fails(argv, **kwargs):
+            result = podman(argv, **kwargs)
+            if "run" in argv:
+                podman.objects["container"] = podman.labels
+                result.returncode = 125
+            return result
+
+        self.podman = run_creates_and_fails
+        self.assertEqual(self.install(resources=("", "", "80"))[0], 125)
+        self.assertNotIn("container", podman.objects)
+
+    def test_dying_after_the_run_does_not_forget_the_grown_disk(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"]
+        podman = self.podman
+
+        def run_succeeds_and_dies(argv, **kwargs):
+            result = podman(argv, **kwargs)
+            if "run" in argv:
+                raise KeyboardInterrupt
+            return result
+
+        self.podman = run_succeeds_and_dies
+        with self.assertRaises(KeyboardInterrupt):
+            self.install(resources=("8", "", "80"))
+        saved = windows_vm.saved_resources(windows_vm.read_state())
+        # El disco ya puede medir 80; lo demás no se anota hasta que funciona.
+        self.assertEqual(saved, {"ram": 4, "cpu": 2, "disk": 80})
+
+    def test_a_failed_password_display_still_remembers_the_disk(self):
+        for left_by_run in (False, True):
+            with self.subTest(left_by_run=left_by_run):
+                self.podman = FakePodman()
+                windows_vm.state_path().unlink(missing_ok=True)
+                podman = self.podman
+
+                def run(argv, *, podman=podman, left_by_run=left_by_run, **kwargs):
+                    result = podman(argv, **kwargs)
+                    if left_by_run and "run" in argv:
+                        result.returncode = 125  # creado, pero «run» falla
+                    if "--showsecret" in argv:
+                        result.returncode = 125
+                    return result
+
+                self.podman = run
+                if left_by_run:
+                    self.assertEqual(self.install()[0], 125)
+                self.assertEqual(self.install()[0], 125)
+                self.assertNotIn("complete", windows_vm.read_state())
+                del podman.objects["container"]
+                self.install()
+                self.assertTrue(windows_vm.resource_limits.call_args.kwargs["keep_disk"])
+
+    def test_a_new_secret_for_an_existing_disk_is_shown_even_if_a_later_step_fails(self):
+        self.assertEqual(self.install()[0], 0)
+        del self.podman.objects["container"], self.podman.objects["secret"]
+        self.podman.fail = "run"
+        result, output = self.install()
+        self.assertEqual(result, 125)
+        self.assertEqual(output.count(self.podman.password), 1)
 
     def test_nothing_is_created_when_a_check_fails(self):
         for kind in ("container", "volume", "secret"):
@@ -540,14 +647,22 @@ class OpenTests(FlowCase):
         self.assertEqual(result, 0)
         self.assertEqual(self.podman.changes, ["start"])
         self.assertIn(windows_vm.start_argv(), self.podman.argvs)
-        self.assertEqual(self.client.argv, [*SCOPE, self.CLIENT, "/args-from:stdin"])
+        self.assertEqual(self.client.argv, [*SCOPE, *WATCH, self.CLIENT])
         self.assertTrue(self.client.kwargs["start_new_session"])
         self.assertEqual(self.client.options.splitlines(), [
             "/v:127.0.0.1:13389", "/u:swayshell", f"/p:{self.podman.password}", "/cert:tofu",
-            "+clipboard", "/dynamic-resolution",
+            "+clipboard", "/dynamic-resolution", "/wm-class:swayshell-windows-vm",
         ])
         self.assertNotIn(self.podman.password, str([self.client.argv, self.podman.argvs]))
         self.assertNotIn(self.podman.password, output)
+
+    def test_opening_updates_an_older_launcher_and_installs_its_icon(self):
+        icon = windows_vm.icon_path()
+        icon.unlink()
+        self.desktop.write_bytes(windows_vm.DESKTOP_MARKER + b"Icon=computer\n")
+        self.assertEqual(self.open()[0], 0)
+        self.assertIn(b"Icon=swayshell-windows-vm\n", self.desktop.read_bytes())
+        self.assertEqual(icon.read_bytes(), windows_vm.ICON_SOURCE.read_bytes())
 
     def test_without_rdp_it_opens_the_viewer_and_notifies(self):
         result, output = self.open(ready=False)
@@ -562,7 +677,15 @@ class OpenTests(FlowCase):
     def test_a_client_that_fails_at_once_falls_back_to_the_viewer(self):
         self.client = FakeClient(code=131)
         self.assertEqual(self.open()[0], 0)
-        self.assertEqual(self.podman.argvs[-1][-1], windows_vm.VIEWER_URL)
+        self.assertEqual(self.podman.argvs[-1], windows_vm.window_argv(os.environ))
+
+    def test_closing_the_window_at_once_does_not_open_the_viewer(self):
+        for code in (0, 11, 145):
+            with self.subTest(code=code):
+                self.client = FakeClient(code=code)
+                self.podman.argvs.clear()
+                self.assertEqual(self.open()[0], 0)
+                self.assertNotIn(windows_vm.window_argv(os.environ), self.podman.argvs)
 
     def test_open_touches_nothing_without_an_own_container(self):
         for objects in ({}, {"container": {}}):
@@ -582,9 +705,23 @@ class OpenTests(FlowCase):
     def test_install_writes_the_launcher(self):
         content = self.desktop.read_bytes()
         self.assertTrue(content.startswith(b"[Desktop Entry]\nX-Swayshell-WindowsVm=true\n"))
-        self.assertIn(b"Icon=computer\n", content)
+        self.assertIn(b"Icon=swayshell-windows-vm\n", content)
+        self.assertIn(b"StartupWMClass=org.swayshell.WindowsVm\n", content)
         self.assertIn(b'windows_vm.py" open\n', content)
         self.assertNotIn(self.podman.password.encode(), content)
+
+    def test_install_puts_the_icon_in_the_user_theme(self):
+        icon = self.desktop.parents[1] / "icons/hicolor/scalable/apps/swayshell-windows-vm.svg"
+        content = icon.read_bytes()
+        self.assertTrue(content.startswith(windows_vm.ICON_MARKER))
+        self.assertEqual(content, windows_vm.ICON_SOURCE.read_bytes())
+
+    def test_a_foreign_icon_is_left_alone(self):
+        icon = windows_vm.icon_path()
+        icon.write_bytes(b"<svg/>\n")
+        self.assertEqual(self.install()[0], 0)
+        self.assertEqual(icon.read_bytes(), b"<svg/>\n")
+        self.assertTrue(self.desktop.exists())
 
     def test_a_foreign_launcher_is_left_alone(self):
         foreign = b"[Desktop Entry]\nName=Other\n"
@@ -620,6 +757,15 @@ class RemoveTests(FlowCase):
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             result = windows_vm.repair(ensure=lambda: 0, language="es", runner=self.podman)
         return result, output.getvalue()
+
+    def test_removing_the_vm_removes_only_its_own_icon(self):
+        icon = windows_vm.icon_path()
+        self.assertTrue(icon.exists())
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        self.assertFalse(icon.exists())
+        icon.write_bytes(b"<svg/>\n")
+        self.assertEqual(self.remove("n")[0], 0)
+        self.assertEqual(icon.read_bytes(), b"<svg/>\n")
 
     def test_the_launcher_entry_follows_the_shortcut_not_the_kept_state(self):
         entry = {"id": "swayshell-windows-vm.desktop", "path": str(self.desktop)}
@@ -713,6 +859,15 @@ class RemoveTests(FlowCase):
         self.assertEqual(set(self.podman.objects), {"container", "volume", "secret"})
         self.assertEqual(self.desktop.read_bytes(), foreign)
 
+    def test_removing_without_a_state_remembers_the_disk_size_of_the_container(self):
+        self.remove("s", "s")
+        self.assertEqual(self.install(resources=("8", "4", "80"))[0], 0)
+        windows_vm.state_path().unlink()
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        state = windows_vm.read_state()
+        self.assertTrue(windows_vm.disk_in_use(state))
+        self.assertEqual(windows_vm.saved_resources(state), {"ram": 8, "cpu": 4, "disk": 80})
+
     def test_a_failed_container_removal_keeps_the_state_and_the_data(self):
         self.podman.fail = "rm"
         self.assertEqual(self.remove("s")[0], 125)
@@ -734,6 +889,22 @@ class RemoveTests(FlowCase):
         self.assertIn(windows_vm.run_argv("es"), self.podman.argvs)
         self.assertNotIn(self.podman.password, output)
         self.assertTrue(windows_vm.read_state()["complete"])
+
+    def test_repair_without_a_state_keeps_the_resources_of_the_container(self):
+        self.remove("s", "s")
+        self.assertEqual(self.install(resources=("8", "4", "80"))[0], 0)
+        chosen = {"ram": 8, "cpu": 4, "disk": 80}
+        # Con «run» correcto y fallido: en los dos casos queda anotado el disco.
+        for step, code in (("", 0), ("run", 125)):
+            with self.subTest(step=step):
+                windows_vm.state_path().unlink()
+                self.podman.argvs.clear()
+                self.podman.fail = step
+                self.assertEqual(self.repair()[0], code)
+                self.assertIn(windows_vm.run_argv("es", chosen), self.podman.argvs)
+                state = windows_vm.read_state()
+                self.assertTrue(windows_vm.disk_in_use(state))
+                self.assertEqual(windows_vm.saved_resources(state), chosen)
 
     def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
         self.assertIsNone(self.repair("n")[0])
@@ -771,15 +942,16 @@ class RemoveTests(FlowCase):
         with patch.object(windows_vm, "podman_installed", return_value=False):
             self.assertIsNone(self.remove("n")[0])
             self.assertTrue(self.desktop.exists())
-            self.assertIsNotNone(windows_vm.read_state())
+            state = windows_vm.read_state()
+            self.assertIsNotNone(state)
             self.assertEqual(self.remove("s")[0], 0)
             self.assertFalse(self.desktop.exists())
             self.assertFalse(self.certificate.exists())
-            self.assertIsNone(windows_vm.read_state())
+            # El disco puede seguir en Podman: no se olvida lo que mide.
+            self.assertEqual(windows_vm.read_state(), state)
             # Sin acceso directo no queda nada que preguntar.
-            windows_vm.write_state()
             self.assertEqual(self.remove()[0], 0)
-            self.assertIsNone(windows_vm.read_state())
+            self.assertEqual(windows_vm.read_state(), state)
 
     def test_a_launcher_replaced_while_asking_is_left_alone(self):
         foreign = b"[Desktop Entry]\nName=Other\n"

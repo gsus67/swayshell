@@ -271,4 +271,7 @@ for (const appId of ['swayshell-maintenance', ...actions.map(action => 'swayshel
 // An external module opens its foot window with app_id ai-team: it has no icon of its own either.
 assert.equal(packaged('ai-team'), 'file:///icons/foot.svg');
 assert.deepEqual(clean(model.iconNames('swayshell-other')), ['swayshell-other', 'swayshell-other']);
+// The Windows VM: the RDP client window and the preparation window both show its own icon.
+for (const appId of ['swayshell-windows-vm', 'org.swayshell.WindowsVm'])
+    assert.equal(packaged(appId), 'file:///icons/swayshell-windows-vm.svg', appId);
 console.log('taskbar model: ok');
