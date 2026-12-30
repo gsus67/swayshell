@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import shell_update, system_information, udev_uaccess, units
+from swayshell import module_setup, shell_update, system_information, udev_uaccess, units
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
@@ -1161,6 +1161,17 @@ def applied_look():
     return {**{key: data[key] for key in keys if key in data}, "layout": {}, "modules": {}}
 
 
+def setup_notice(module_id):
+    """What activating a module also installs, in the person's language; "" without a setup recipe."""
+    entry = module_setup.recipe(module_id)
+    if entry is None or not module_setup.fedora():
+        return ""
+    return "\n".join([t("modules_manager.setup_preview"),
+                      t("modules_manager.setup_packages", packages=", ".join(entry["packages"])),
+                      t("modules_manager.setup_permission"), t("modules_manager.setup_helper"),
+                      t("modules_manager.setup_password"), t("modules_manager.setup_service")])
+
+
 def ask_trust_window(module, *, origin, commit, sha256):
     """Ask in the Yes/No window to authorize `module`."""
     packages = module["packages"]
@@ -1174,6 +1185,7 @@ def ask_trust_window(module, *, origin, commit, sha256):
         "capabilities": plain_text(", ".join(module["permissions"]), 1024),
         "required": shortened_list(package_list(packages.get("required", []))),
         "optional": shortened_list(package_list(packages.get("optional", []))),
+        "setup": setup_notice(module["id"]),
     })
 
 
@@ -1261,12 +1273,16 @@ def module_source(source):
     return clone_module(source) if ":" in source.partition("/")[0] else nullcontext((Path(source), None))
 
 
-def module_scan(source):
+def module_scan(source, config_dir, state_dir):
     """Print, as JSON, the modules found under a source. Read-only: no module code runs."""
     with module_source(source) as (directory, origin):
         result = scan_modules(directory, bundled_root=ROOT / "shell/modules")
         shown = origin["url"] if origin else str(directory.resolve(strict=True))
         result.update(source=plain_text(shown, 240), commit=origin["commit"] if origin else "")
+    # What activating a module would also install, so that the window shows it before the person asks.
+    for entry in result["modules"]:
+        if not entry.get("error") and module_setup.recipe(entry.get("id")) is not None:
+            entry["setup"] = module_setup.status(entry["id"], config_dir, state_dir)
     print(json.dumps(result, ensure_ascii=True))
     return 0
 
@@ -1290,6 +1306,53 @@ def module_udev_apply(args):
     key = udev_uaccess.change(args.remove, args.subsystem, args.vendor, args.product, args.sha256 or "")
     print(json.dumps({"error": key, "message": t(key) if key else ""}, ensure_ascii=True))
     return 0 if not key else 1
+
+
+def module_setup_command(args, config_dir, state_dir):
+    """Check, finish or stop the one-step setup of a module (see lib/swayshell/module_setup.py)."""
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    module_id = identifier(args.id)
+    if args.check:
+        print(json.dumps(module_setup.status(module_id, config_dir, state_dir), ensure_ascii=True))
+        return 0
+    action = module_setup.stop if args.remove else module_setup.apply
+    key = action(module_id, config_dir, state_dir)
+    print(json.dumps({"error": key, "message": module_setup.message(key)}, ensure_ascii=True))
+    return 0 if not key else 1
+
+
+def module_setup_finished(module_id, state_dir):
+    """True when there is something to start again if a change fails: ask before stopping it."""
+    return module_setup.marked(module_id, state_dir).split(" ")[0] not in ("", "unfinished")
+
+
+def stop_module_setup(module_id, config_dir, state_dir):
+    """Stop what the setup of a module started; a failure is said and does not block the change."""
+    key = module_setup.stop(module_id, config_dir, state_dir)
+    if key:
+        print(module_setup.message(key), file=sys.stderr)
+
+
+def finish_module_setup(module_id, config_dir, state_dir):
+    """Run the user step again; a failure leaves it pending and is said."""
+    key = module_setup.finish(module_id, config_dir, state_dir)
+    if key:
+        print(module_setup.message(key), file=sys.stderr)
+
+
+@contextmanager
+def restarted_on_failure(module_id, config_dir, state_dir):
+    """Stop what the setup started for a change, and start it again if the stop or the change fails or is
+    interrupted and the module stays in place."""
+    finished = module_setup_finished(module_id, state_dir)
+    try:
+        stop_module_setup(module_id, config_dir, state_dir)
+        yield
+    except (Exception, KeyboardInterrupt):
+        if finished and (config_dir / "modules" / module_id).is_dir():
+            finish_module_setup(module_id, config_dir, state_dir)
+        raise
 
 
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
@@ -1348,17 +1411,28 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
                 return 1
             expected = reviewed["sha256"]
         failure = None
-        with state_lock(state_dir):
-            installed_path = install_module_tree(source_root, modules_dir, module_id,
-                                                 overwrite=overwrite, origin=origin, expected_sha256=expected)
-            revoke_trust(state_dir / "module-trust", module_id)
-            try:
-                record_module_origin(state_dir / "module-origin", module_id, origin,
-                                     module_fingerprint(reviewed_root)["sha256"] if origin else "")
-                if reviewed is not None:
-                    authorize_module(installed_path, state_dir / "module-trust", reviewed)
-            except (ConfigError, OSError) as error:
-                failure = error
+        # Before the authorized code is replaced, and only if the hash is not going to refuse the install.
+        replacing = overwrite and (expected is None or module_fingerprint(source_root)["sha256"] == expected)
+        stopped = replacing and module_setup_finished(module_id, state_dir)
+        try:
+            if replacing:
+                stop_module_setup(module_id, config_dir, state_dir)
+            with state_lock(state_dir):
+                installed_path = install_module_tree(source_root, modules_dir, module_id,
+                                                     overwrite=overwrite, origin=origin, expected_sha256=expected)
+                revoke_trust(state_dir / "module-trust", module_id)
+                try:
+                    record_module_origin(state_dir / "module-origin", module_id, origin,
+                                         module_fingerprint(reviewed_root)["sha256"] if origin else "")
+                    if reviewed is not None:
+                        authorize_module(installed_path, state_dir / "module-trust", reviewed)
+                except (ConfigError, OSError) as error:
+                    failure = error
+        except (Exception, KeyboardInterrupt):
+            # The module stays as it was, so what was stopped is started again.
+            if stopped:
+                finish_module_setup(module_id, config_dir, state_dir)
+            raise
     if failure is not None:
         # The authorization is already revoked: config and runtime must not keep offering the module.
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
@@ -1378,6 +1452,19 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
     return 0
 
 
+@contextmanager
+def restarted_if_cut_short(module_id, config_dir, state_dir):
+    """Yield a list that is not empty while a stopped service has to be started again if the change fails or
+    is interrupted."""
+    pending = []
+    try:
+        yield pending
+    except (Exception, KeyboardInterrupt):
+        if pending:
+            finish_module_setup(module_id, config_dir, state_dir)
+        raise
+
+
 def update_git_module(module_id, modules_dir, state_dir, *, yes):
     target = module_target(modules_dir, identifier(module_id))
     if not target.is_dir():
@@ -1386,7 +1473,9 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
     previous = read_module_source(target)
     if previous is None:
         raise ConfigError(t("cli.module_no_source", id=module_id))
-    with clone_module(previous["url"]) as (checkout, origin):
+    # Everything up to the end stays inside: an interrupt while the clone is deleted starts the service too.
+    with restarted_if_cut_short(module_id, modules_dir.parent, state_dir) as pending, \
+            clone_module(previous["url"]) as (checkout, origin):
         # A module installed from a subfolder is updated from that same subfolder.
         subpath = previous.get("path")
         directory = module_subdirectory(checkout, subpath)
@@ -1414,6 +1503,13 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         reviewed = module_fingerprint(source_root)
         keep_enabled = False
         failure = None
+        # Only the installed and authorized code can stop what its setup started: before it is replaced.
+        set_up = reviewed != previous_fingerprint and bool(module_setup.marked(module_id, state_dir))
+        # While the module stays as it was, what is stopped here is started again.
+        if set_up and module_setup_finished(module_id, state_dir):
+            pending.append(module_id)
+        if set_up:
+            stop_module_setup(module_id, modules_dir.parent, state_dir)
         with state_lock(state_dir):
             target = module_target(modules_dir, module_id)
             if read_module_source(target) != previous:
@@ -1437,15 +1533,23 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
             except (ConfigError, OSError) as error:
                 revoke_trust(state_dir / "module-trust", module_id)
                 failure = error
-    if failure is not None:
-        # The authorization is already revoked: config and runtime must not keep offering the module.
-        execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
-        raise failure
-    print(t("cli.module_updated", id=module_id))
-    if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
-        action = "enable" if keep_enabled else "disable"
-        return execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
-    return 0
+        # The update is done: only an authorized module that stays enabled is started again.
+        if failure is not None or not keep_enabled:
+            pending.clear()
+        if failure is not None:
+            # The authorization is already revoked: config and runtime must not keep offering the module.
+            execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
+            raise failure
+        print(t("cli.module_updated", id=module_id))
+        if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
+            action = "enable" if keep_enabled else "disable"
+            status = execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
+            if status == 0 and keep_enabled and set_up:
+                # The new code repeats the user step; a failure leaves it pending, the update is done.
+                pending.clear()
+                finish_module_setup(module_id, modules_dir.parent, state_dir)
+            return status
+        return 0
 
 
 def module_update(module_id, config_dir, state_dir, *, yes=False):
@@ -1523,7 +1627,11 @@ def remove_module_from_menu(raw_id, config_dir, state_dir, executable):
         if module_id in CORE_MODULES:
             raise ConfigError(t("cli.module_remove_core", id=module_id))
         if not bundled:
-            return module_remove(module_id, config_dir, state_dir, executable, ask=ask)
+            status = module_remove(module_id, config_dir, state_dir, executable, ask=ask)
+            # A removal that could not stop what the setup started keeps the mark.
+            if status == 0 and module_setup.marked(module_id, state_dir):
+                notify(module_setup.message("module_setup.stop_failed"))
+            return status
         if not ask():
             print(t("cli.module_cancelled"))
             return 1
@@ -1567,7 +1675,9 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False, ask=N
                         confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240))):
         print(t("cli.module_cancelled"))
         return 1
-    with state_lock(state_dir):
+    # What its setup started is stopped while its authorized code is still there; a failure does not keep it.
+    # It is listed first so that the restart runs after the lock is released.
+    with restarted_on_failure(module_id, config_dir, state_dir), state_lock(state_dir):
         if modules_dir.is_symlink():
             raise ConfigError(t("manifest.root_symlink"))
         if target.is_symlink():
@@ -1582,14 +1692,14 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False, ask=N
             raise ConfigError(t("manifest.root_symlink"))
         backup = modules_dir / f".{module_id}.rm.{uuid4().hex}"
         os.rename(target, backup)
-        config_path = config_dir / "config.json"
-        state_path = state_dir / "resolved.json"
-        bundled = load_json(ROOT / "config/config.default.json")
-        defaults = default_settings(bundled)
-        fresh = {key: bundled[key] for key in ("layout", "modules")}
-        fresh["bar"] = {"background": bundled["bar"]["background"]}
-        has_config = config_path.exists() or config_path.is_symlink()
         try:
+            config_path = config_dir / "config.json"
+            state_path = state_dir / "resolved.json"
+            bundled = load_json(ROOT / "config/config.default.json")
+            defaults = default_settings(bundled)
+            fresh = {key: bundled[key] for key in ("layout", "modules")}
+            fresh["bar"] = {"background": bundled["bar"]["background"]}
+            has_config = config_path.exists() or config_path.is_symlink()
             raw = read_optional(config_path, fresh)
             pruned = remove_module_references(raw, {module_id})
             updated_config = pruned if (has_config and pruned is not raw) else None
@@ -1789,6 +1899,11 @@ def parse_args():
                                 help=t("cli.module_udev_product_help"))
     udev_apply_cmd.add_argument("--sha256", type=sha256_text, metavar="SHA256",
                                 help=t("cli.module_udev_sha256_help"))
+    setup_cmd = module_commands.add_parser("setup", help=t("cli.module_setup_help"))
+    setup_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
+    setup_mode = setup_cmd.add_mutually_exclusive_group()
+    setup_mode.add_argument("--check", action="store_true", help=t("cli.module_setup_check_help"))
+    setup_mode.add_argument("--remove", action="store_true", help=t("cli.module_setup_remove_help"))
     choices_of(module_commands)
     choices_of(commands)
     args = parser.parse_args()
@@ -1917,7 +2032,7 @@ def execute(args, config_dir):
         if args.module_action == "new":
             return module_new(args.id)
         if args.module_action == "scan":
-            return module_scan(args.source)
+            return module_scan(args.source, config_dir, xdg_dir("XDG_STATE_HOME", ".local/state"))
         if args.module_action == "udev-plan":
             return module_udev_plan(args.id, config_dir)
         if args.module_action == "udev-apply":
@@ -2024,6 +2139,8 @@ def execute(args, config_dir):
         return 0
     if args.action == "module":
         state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
+        if args.module_action == "setup":
+            return module_setup_command(args, config_dir, state_dir)
         with termination_guard():
             if args.module_action == "trust":
                 return module_trust(args.id, config_dir, state_dir, expected_sha256=args.sha256,
@@ -2205,6 +2322,10 @@ def execute(args, config_dir):
                 failed = True
             if failed:
                 print(t("cli.sway_colors_failed"), file=sys.stderr)
+    # A module turned off by any command stops what its setup started. Never as root: it runs its code.
+    if os.geteuid() != 0:
+        for turned_off in args.id if args.action == "disable" else args.disable if args.action == "apply" else ():
+            stop_module_setup(turned_off, config_dir, state_dir)
     if screen_off_value is not None:
         try:
             refresh_listener(screen_off_value)

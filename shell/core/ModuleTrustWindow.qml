@@ -13,8 +13,9 @@ import qs.ui
 PanelWindow {
     id: window
 
-    // {id, name, origin, commit, sha256, network, capabilities, required, optional} from swayshellctl, or
+    // {id, name, origin, commit, sha256, network, capabilities, required, optional, setup} from swayshellctl, or
     // {action: "remove" | "disable", id, name} to remove a module.
+    // `setup` is swayshell's own text of what activating the module also installs, or "".
     property var request: null
     // Not `title`: the window that stands in for this one in the tests already has a property with that name.
     readonly property string questionTitle: I18n.t(request?.action === "remove" ? "modules_manager.remove_title"
@@ -149,6 +150,13 @@ PanelWindow {
                         : window.request?.action === "disable" ? "modules_manager.disable_window_warning"
                         : "modules_manager.trust_window_warning")
                     color: Theme.warning
+                }
+                // Never behind the details button: the Yes also starts this.
+                Line {
+                    id: setupNotice
+                    visible: text !== ""
+                    text: String(window.request?.setup ?? "")
+                    color: Theme.text
                 }
             }
 
