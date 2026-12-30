@@ -89,6 +89,22 @@ BarModule {
         contentHeight: widget.vertical ? widget.entries.length * Theme.controlHeight : height
         flickableDirection: widget.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
+        // A drag moves the icon, not the list: the wheel scrolls, also while dragging.
+        interactive: !reorder.allowed
+
+        IconReorder {
+            id: reorder
+            view: viewport
+            entries: widget.entries
+            taskbar: widget.taskbar
+            vertical: widget.vertical
+            slot: widget.vertical ? Theme.controlHeight : widget.slotWidth
+            allowed: widget.taskbar?.dragReorder !== false
+            onDropped: key => {
+                const entry = widget.entries.find(item => item.key === key);
+                if (entry) widget.dismissed = TaskbarModel.noticeKey(entry, widget.taskbar?.grouping);
+            }
+        }
 
         WheelHandler {
             onWheel: event => {
@@ -110,9 +126,10 @@ BarModule {
                 required property var modelData
                 required property int index
                 objectName: "taskbarItem-" + index
-                x: !widget.vertical ? index * widget.slotWidth
+                x: !widget.vertical ? reorder.place(index)
                     : Theme.eleven ? Math.round((viewport.width - width) / 2) : 0
-                y: widget.vertical ? index * Theme.controlHeight : 0
+                y: widget.vertical ? reorder.place(index) : 0
+                z: reorder.sourceIndex === index ? 1 : 0
                 width: widget.slotWidth
                 height: Theme.controlHeight
                 compact: true
@@ -185,7 +202,7 @@ BarModule {
                     taskbar: widget.taskbar
                     iconSource: button.iconSource
                     pointed: titleHover.hovered
-                    suppressed: contextMenu.visible || widget.dismissed === button.noticeKey
+                    suppressed: contextMenu.visible || reorder.dragging || widget.dismissed === button.noticeKey
                 }
             }
         }

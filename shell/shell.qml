@@ -254,7 +254,10 @@ ShellRoot {
     Loader {
         id: taskbarLoader
         active: root.runtime.modules.tasks !== undefined || root.dock.enabled
-        sourceComponent: TaskbarService { grouping: root.runtime.bar.taskbarGrouping ?? "combined" }
+        sourceComponent: TaskbarService {
+            grouping: root.runtime.bar.taskbarGrouping ?? "combined"
+            dragReorder: root.runtime.bar.dragReorder !== false
+        }
     }
 
     // Loaded by URL so that nothing registers on D-Bus unless the module is enabled.

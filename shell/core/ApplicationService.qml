@@ -48,6 +48,20 @@ Scope {
         if (preferencesEnabled && entries.some(app => app.id === entry.id)) preference("toggle", entry.id);
     }
 
+    // The places `ids` hold in `pinned`, filled in their new order; preferences.py applies the same rule.
+    function inOrder(pinned: var, ids: var): var {
+        const moving = ids.filter(id => pinned.includes(id));
+        let next = 0;
+        return pinned.map(id => moving.includes(id) ? moving[next++] : id);
+    }
+
+    // Applied at once so the icons do not jump back while the file is written.
+    function reorderPinned(ids: var): void {
+        if (!preferencesEnabled) return;
+        preferences = Object.assign({}, preferences, {pinned: inOrder(pinnedIds, ids)});
+        preference("reorder", JSON.stringify(ids));
+    }
+
     // Applied at once so the menu does not wait for the file to be written.
     function setMoreOpen(open: bool): void {
         preferences = Object.assign({}, preferences, {moreOpen: open});
@@ -72,6 +86,8 @@ Scope {
                     // A write still waiting in the queue wins over what was just read.
                     const pending = apps.preferenceQueue.filter(item => ["expand", "collapse"].includes(item.action)).pop();
                     if (pending) next.moreOpen = pending.action === "expand";
+                    const reorder = apps.preferenceQueue.filter(item => item.action === "reorder").pop();
+                    if (reorder) next.pinned = apps.inOrder(next.pinned, JSON.parse(reorder.id));
                     apps.preferences = next;
                 }
                 catch (error) { apps.preferencesFailed = true; }

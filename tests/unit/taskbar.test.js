@@ -274,4 +274,51 @@ assert.deepEqual(clean(model.iconNames('swayshell-other')), ['swayshell-other', 
 // The Windows VM: the RDP client window and the preparation window both show its own icon.
 for (const appId of ['swayshell-windows-vm', 'org.swayshell.WindowsVm'])
     assert.equal(packaged(appId), 'file:///icons/swayshell-windows-vm.svg', appId);
+
+// Drag to reorder. Every entry has a key that survives a rebuild of the list.
+{
+const tool = {id: 'tool.desktop'};
+const apps = [editor, pinned, tool];
+const open = [{id: 7, appId: 'editor'}, {id: 8, appId: 'other'}, {id: 9, appId: 'editor'}];
+const keys = list => clean(list.map(item => item.key));
+const combined = model.items(open, apps, [pinned.id, tool.id], 'combined');
+assert.deepEqual(keys(combined), ['app:' + pinned.id, 'app:tool.desktop', 'app:editor.desktop', 'id:other']);
+assert.deepEqual(clean(combined.map(item => item.slot ?? null)), [pinned.id, tool.id, null, null]);
+const loose = model.items(open, apps, [editor.id], 'independent');
+assert.deepEqual(keys(loose), ['app:editor.desktop', 'window:8', 'window:9']);
+assert.deepEqual(clean(loose.map(item => item.slot ?? null)), [editor.id, null, null]);
+assert.deepEqual(keys(model.reorder(combined, 'id:other', 1)),
+    ['app:' + pinned.id, 'id:other', 'app:tool.desktop', 'app:editor.desktop']);
+assert.deepEqual(keys(model.reorder(combined, 'app:tool.desktop', 99)),
+    ['app:' + pinned.id, 'app:editor.desktop', 'id:other', 'app:tool.desktop']);
+assert.equal(keys(model.reorder(combined, 'id:other', -5))[0], 'id:other');
+assert.equal(model.reorder(combined, 'id:other', 99), null);
+assert.equal(model.reorder(combined, 'app:' + pinned.id, -1), null);
+assert.equal(model.reorder(combined, 'gone', 0), null);
+assert.equal(model.reorder(combined, 'id:other', NaN), null);
+assert.equal(model.arrange(combined, []), combined);
+const moved = model.reorder(combined, 'id:other', 0);
+const order = model.orderKeys(moved);
+assert.deepEqual(keys(model.arrange(combined, order)), keys(moved));
+assert.deepEqual(clean(model.pinnedOrder(model.reorder(combined, 'app:tool.desktop', 0))), [tool.id, pinned.id]);
+// The saved pin order wins over the session order for the pinned entries.
+const saved = model.items(open, apps, [tool.id, pinned.id], 'combined');
+assert.deepEqual(keys(model.arrange(saved, order)),
+    ['id:other', 'app:tool.desktop', 'app:' + pinned.id, 'app:editor.desktop']);
+// A new pin joins the pins; a new window goes to the end.
+const more = model.items([...open, {id: 10, appId: 'new'}], [...apps, legacy], [pinned.id, tool.id, legacy.id]);
+assert.deepEqual(keys(model.arrange(more, order)),
+    ['id:other', 'app:' + pinned.id, 'app:tool.desktop', 'app:old-editor.desktop', 'app:editor.desktop', 'id:new']);
+// An order taken before the catalog loaded still applies, through the window ids.
+const unknown = model.items(open.slice(0, 2), [], [], 'combined');
+const sorted = model.orderKeys(model.reorder(unknown, 'id:other', 0));
+assert.deepEqual(clean(model.arrange(model.items(open.slice(0, 2), apps, [], 'combined'), sorted)
+    .map(item => item.window.id)), [8, 7]);
+// Closed entries are forgotten: reopened, they go to the end.
+const closed = model.items(open.filter(window => window.id !== 8), apps, [pinned.id, tool.id], 'combined');
+const pruned = model.pruneOrder(order, closed);
+assert.equal(pruned.includes('id:other') || pruned.includes('window:8'), false);
+assert.equal(keys(model.arrange(combined, pruned)).at(-1), 'id:other');
+assert.equal(model.pruneOrder(order, combined), order);
+}
 console.log('taskbar model: ok');

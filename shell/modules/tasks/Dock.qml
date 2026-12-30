@@ -13,6 +13,7 @@ Rectangle {
     property string position: "bottom"
     readonly property alias contextMenu: contextMenu
     readonly property bool menuOpen: contextMenu.visible
+    readonly property alias dragging: reorder.dragging
     readonly property var entries: taskbar?.items ?? []
     readonly property int count: entries.length
     readonly property bool vertical: BarGeometry.vertical(position)
@@ -109,7 +110,7 @@ Rectangle {
 
     // Full size under the pointer, fading to none two slots away. Slots do not
     // move or grow, so the targets stay put and the window keeps its size.
-    function magnification(index: int): real {
+    function magnification(index: real): real {
         const reach = 2 * slotSize;
         const distance = Math.min(reach, Math.abs((index + 0.5) * slotSize - pointerAt));
         const weight = (1 + Math.cos(Math.PI * distance / reach)) / 2;
@@ -140,6 +141,22 @@ Rectangle {
         contentHeight: dock.vertical ? dock.count * dock.slotSize : height
         flickableDirection: dock.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
+        // A drag moves the icon, not the list: the wheel scrolls, also while dragging.
+        interactive: !reorder.allowed
+
+        IconReorder {
+            id: reorder
+            view: viewport
+            entries: dock.entries
+            taskbar: dock.taskbar
+            vertical: dock.vertical
+            slot: dock.slotSize
+            allowed: dock.taskbar?.dragReorder !== false
+            onDropped: key => {
+                const entry = dock.entries.find(item => item.key === key);
+                if (entry) dock.dismissed = TaskbarModel.noticeKey(entry, dock.taskbar?.grouping);
+            }
+        }
 
         WheelHandler {
             onWheel: event => {
@@ -161,13 +178,15 @@ Rectangle {
                 required property var modelData
                 required property int index
                 objectName: "dockItem-" + index
-                x: dock.vertical ? 0 : index * dock.slotSize
-                y: dock.vertical ? index * dock.slotSize : 0
+                x: dock.vertical ? 0 : reorder.place(index)
+                y: dock.vertical ? reorder.place(index) : 0
+                z: reorder.sourceIndex === index ? 1 : 0
                 width: dock.slotSize
                 height: dock.slotSize
                 externalSurface: true
                 iconSize: dock.iconSize
-                iconScale: dock.magnification(index)
+                // By the place the button is at now, which a drag changes.
+                iconScale: dock.magnification((dock.vertical ? y : x) / dock.slotSize)
                 iconDetail: dock.magnify ? dock.magnifiedIconSize / dock.iconSize : 1
                 icon: Icons.glyph("application")
                 iconSource: dock.taskbar?.icon(modelData) ?? ""
@@ -228,7 +247,7 @@ Rectangle {
                     taskbar: dock.taskbar
                     iconSource: button.iconSource
                     pointed: titleHover.hovered
-                    suppressed: contextMenu.visible || dock.dismissed === button.noticeKey
+                    suppressed: contextMenu.visible || reorder.dragging || dock.dismissed === button.noticeKey
                 }
             }
         }

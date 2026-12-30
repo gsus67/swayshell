@@ -93,14 +93,15 @@ function application(window, catalog) {
     return matches.length === 1 ? matches[0] : null;
 }
 
-// Pins keep a stable leading slot in either presentation.
+// Pins keep a stable leading slot in either presentation, until the user reorders the entries.
+// `key` identifies an entry across rebuilds; `slot` is the pinned id whose place the entry holds.
 function items(values, catalog, pinnedIds, grouping = "independent") {
     const result = [];
     const groups = new Map();
     for (const id of new Set(pinnedIds)) {
         const app = catalog.find(entry => entry.id === id);
         if (!app) continue;
-        const item = {application: app, window: null, windows: [], pinned: true};
+        const item = {key: "app:" + id, slot: id, application: app, window: null, windows: [], pinned: true};
         result.push(item);
         groups.set("app:" + id, item);
     }
@@ -109,7 +110,8 @@ function items(values, catalog, pinnedIds, grouping = "independent") {
         const key = app ? "app:" + app.id : window.appId ? "id:" + window.appId.toLowerCase() : "window:" + window.id;
         let item = groups.get(key);
         if (!item || (grouping !== "combined" && item.windows.length)) {
-            item = {application: app, window: null, windows: [], pinned: pinnedIds.includes(app?.id)};
+            item = {key: grouping === "combined" ? key : "window:" + window.id,
+                application: app, window: null, windows: [], pinned: pinnedIds.includes(app?.id)};
             result.push(item);
             groups.set(key, item);
         }
@@ -120,6 +122,55 @@ function items(values, catalog, pinnedIds, grouping = "independent") {
         active: item.windows.some(window => window.active),
         urgent: item.windows.some(window => window.urgent)
     }));
+}
+
+// Moves one entry to `index`, kept inside the list. Null when nothing moves.
+function reorder(items, key, index) {
+    const from = items.findIndex(item => item.key === key);
+    if (from < 0 || !Number.isInteger(index)) return null;
+    const to = Math.max(0, Math.min(items.length - 1, index));
+    if (to === from) return null;
+    const result = items.slice();
+    result.splice(to, 0, ...result.splice(from, 1));
+    return result;
+}
+
+// The order to remember: each entry and its windows, which keep their ids if the entry's key changes.
+function orderKeys(items) {
+    return items.flatMap(item => [item.key, ...item.windows.map(window => "window:" + window.id)]);
+}
+
+function pinnedOrder(items) {
+    return items.filter(item => item.slot).map(item => item.slot);
+}
+
+// Applies a remembered order. A new pin goes after the pins, anything else new goes last, and the
+// places the pins take keep the saved pin order.
+function arrange(items, order) {
+    if (!order.length) return items;
+    const rank = item => {
+        let found = order.indexOf(item.key);
+        for (let i = 0; found < 0 && i < item.windows.length; ++i)
+            found = order.indexOf("window:" + item.windows[i].id);
+        return found;
+    };
+    const result = items.filter(item => rank(item) >= 0).sort((a, b) => rank(a) - rank(b));
+    for (const item of items) {
+        if (rank(item) >= 0) continue;
+        if (!item.slot) { result.push(item); continue; }
+        let after = result.length;
+        while (after > 0 && !result[after - 1].slot) --after;
+        result.splice(after, 0, item);
+    }
+    const pins = items.filter(item => item.slot);
+    return result.map(item => item.slot ? pins.shift() : item);
+}
+
+// Forgets what is closed. The same array when nothing is.
+function pruneOrder(order, items) {
+    const open = new Set(orderKeys(items));
+    const result = order.filter(key => open.has(key));
+    return result.length === order.length ? order : result;
 }
 
 // A click on the focused group moves to its next window. Ids give a stable order:

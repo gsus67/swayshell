@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los iconos de la barra de tareas y del dock se pueden ordenar arrastrándolos.** Valen los anclados y
+  los que no lo están, en barras horizontales y verticales. El icono solo se mueve dentro de la parte
+  visible de su lista: soltarlo fuera lo deja en el extremo más cercano, y arrastrarlo no mueve el módulo
+  entero. El orden de los anclados se guarda con los anclados (también cambia en Inicio); el de los demás
+  dura mientras sigan abiertos. Con `bar.dragReorder` desactivado no se mueven. Si los iconos ocupan todo
+  el módulo, este ya no se arrastra desde ellos, y la lista que no cabe se desplaza con la rueda.
 - **La barra de tareas enseña miniaturas de las ventanas.** Al pasar el ratón sobre un icono, en la barra
   y en el dock, el aviso muestra de cada ventana (hasta cinco) la parte de la pantalla que ocupa. Sway
   solo permite capturar pantallas enteras, así que no hay miniatura de las ventanas que no están a la

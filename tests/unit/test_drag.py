@@ -107,6 +107,179 @@ TestCase {
 }
 '''
 
+REORDER_POINTER_QML = '''
+import QtQuick
+import QtTest
+import "../../core" as Core
+
+// Icons of 50 px in a list 150 px long inside a module that can be dragged itself.
+TestCase {
+    id: test
+    name: "IconReorderPointer"
+    when: windowShown
+    visible: true
+    width: 400; height: 400
+
+    QtObject {
+        id: moduleDrag
+        property bool allowed: true
+        property var sourceItem: null
+        property int presses: 0
+        function press(id, item) { ++presses; sourceItem = item; }
+        function move(point) {}
+        function release(point) { sourceItem = null; }
+        function cancel(grabLost) { sourceItem = null; }
+        function reset() { sourceItem = null; }
+    }
+    QtObject {
+        id: mock
+        property var calls: []
+        function reorder(key, index) { calls.push([key, index]); }
+    }
+    property int clicks: 0
+    property var entries: ["a", "b", "c", "d", "e"].map(key => ({key: key}))
+
+    Item {
+        id: module
+        x: 100; y: 100
+        width: list.vertical ? 50 : 150; height: list.vertical ? 150 : 50
+        Core.DragSource { controller: moduleDrag; moduleId: "tasks" }
+        Flickable {
+            id: list
+            property bool vertical: false
+            anchors.fill: parent
+            clip: true
+            interactive: !reorder.allowed
+            contentWidth: vertical ? width : 250
+            contentHeight: vertical ? 250 : height
+            IconReorder {
+                id: reorder
+                view: list
+                entries: test.entries
+                taskbar: mock
+                vertical: list.vertical
+                slot: 50
+            }
+            Repeater {
+                model: test.entries
+                MouseArea {
+                    required property int index
+                    objectName: "icon-" + index
+                    x: list.vertical ? 0 : reorder.place(index)
+                    y: list.vertical ? reorder.place(index) : 0
+                    width: 50; height: 50
+                    onClicked: ++test.clicks
+                }
+            }
+        }
+    }
+
+    function icon(index) { return findChild(list.contentItem, "icon-" + index); }
+    // Presses the middle of a visible icon and moves the pointer to (x, y) of the test.
+    function drag(from, x, y) {
+        mousePress(module, list.vertical ? 25 : from * 50 + 25, list.vertical ? from * 50 + 25 : 25, Qt.LeftButton);
+        mouseMove(test, x, y, 0, Qt.LeftButton);
+        mouseMove(test, x, y, 0, Qt.LeftButton);
+    }
+    function release(x, y) { mouseRelease(test, x, y, Qt.LeftButton); }
+
+    function init() {
+        list.vertical = false;
+        list.contentX = 0;
+        list.contentY = 0;
+        reorder.allowed = true;
+        moduleDrag.allowed = true;
+        mock.calls = [];
+        moduleDrag.presses = 0;
+        clicks = 0;
+    }
+
+    function test_click_stays_a_click() {
+        mouseClick(module, 25, 25, Qt.LeftButton);
+        compare(clicks, 1);
+        compare(mock.calls, []);
+        compare(reorder.dragging, false);
+    }
+
+    function test_move_without_dragging_the_module() {
+        drag(0, 225, 125);
+        verify(reorder.dragging);
+        compare(icon(0).x, 100);
+        compare(icon(1).x, 0);
+        compare(icon(2).x, 50);
+        release(225, 125);
+        compare(mock.calls, [["a", 2]]);
+        compare(moduleDrag.presses, 0);
+        compare(clicks, 0);
+        compare(reorder.dragging, false);
+        compare(icon(0).x, 0);
+    }
+
+    function test_the_zone_is_the_limit_data() {
+        return [
+            {tag: "far right", from: 0, x: 399, y: 125, position: 100, call: ["a", 2], vertical: false},
+            {tag: "far left", from: 2, x: 0, y: 125, position: 0, call: ["c", 0], vertical: false},
+            {tag: "below the bar", from: 0, x: 175, y: 390, position: 50, call: ["a", 1], vertical: false},
+            {tag: "outside the window", from: 0, x: 2000, y: -900, position: 100, call: ["a", 2], vertical: false},
+            {tag: "vertical end", from: 0, x: 390, y: 399, position: 100, call: ["a", 2], vertical: true},
+            {tag: "vertical start", from: 2, x: 125, y: 0, position: 0, call: ["c", 0], vertical: true},
+        ];
+    }
+    function test_the_zone_is_the_limit(data) {
+        list.vertical = data.vertical;
+        drag(data.from, data.x, data.y);
+        const item = icon(data.from);
+        compare(data.vertical ? item.y : item.x, data.position);
+        compare(data.vertical ? item.x : item.y, 0);
+        release(data.x, data.y);
+        compare(mock.calls, [data.call]);
+        compare(moduleDrag.presses, 0);
+    }
+
+    // Scrolled: the zone is the visible part, and scrolling during the drag reaches the rest.
+    function test_scrolled_list() {
+        list.contentX = 100;
+        drag(0, 0, 125);
+        compare(icon(2).x, 100);
+        release(0, 125);
+        compare(mock.calls, []);
+        drag(0, 399, 125);
+        compare(icon(2).x, 200);
+        list.contentX = 50;
+        compare(icon(2).x, 150);
+        release(399, 125);
+        compare(mock.calls, [["c", 3]]);
+    }
+
+    // The task list is rebuilt whenever a title changes: the drag goes on.
+    function test_rebuilt_and_closed() {
+        const all = entries;
+        drag(0, 225, 125);
+        entries = all.map(entry => ({key: entry.key}));
+        verify(reorder.dragging);
+        compare(icon(0).x, 100);
+        release(225, 125);
+        compare(mock.calls, [["a", 2]]);
+        mock.calls = [];
+        drag(0, 225, 125);
+        entries = all.slice(1);
+        compare(reorder.dragging, false);
+        release(225, 125);
+        compare(mock.calls, []);
+        entries = all;
+    }
+
+    function test_disabled() {
+        reorder.allowed = false;
+        moduleDrag.allowed = false;
+        drag(0, 225, 125);
+        compare(reorder.dragging, false);
+        release(225, 125);
+        compare(mock.calls, []);
+    }
+}
+'''
+
 QML = '''
 import QtQuick
 import Quickshell
@@ -297,6 +470,22 @@ class BarDragTests(unittest.TestCase):
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory}
             result = run_in_group([QML_TEST, "-input", str(fixture)], env=env, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(QML_TEST, "qmltestrunner requerido")
+    def test_icon_drag_stays_in_its_area_and_never_drags_the_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "core").mkdir()
+            (root / "modules/tasks").mkdir(parents=True)
+            for name in ("DragSource.qml", "DragModel.js"):
+                shutil.copy(ROOT / "shell/core" / name, root / "core")
+            shutil.copy(ROOT / "shell/modules/tasks/IconReorder.qml", root / "modules/tasks")
+            fixture = root / "modules/tasks/tst_reorder.qml"
+            fixture.write_text(REORDER_POINTER_QML, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory}
+            result = run_in_group([QML_TEST, "-input", str(fixture)], env=env, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_press_drag_cancel_and_persist_through_argument_list(self):

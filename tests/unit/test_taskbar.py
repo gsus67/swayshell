@@ -126,6 +126,44 @@ class TaskbarTests(unittest.TestCase):
             update("toggle", "viewer.desktop", env)
             self.assertEqual(update("list", environment=env)["pinned"], ["old.desktop"])
 
+    def test_pinned_order_is_saved_where_pins_are(self):
+        sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+        update = runpy.run_path(str(ROOT / "shell/modules/startmenu/preferences.py"))["update"]
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            for name in ("a", "gone", "b", "c"):
+                update("toggle", f"{name}.desktop", env)
+            # Pins left out (uninstalled, hidden) keep their place; ids that are not pinned are not added.
+            data = update("reorder", json.dumps(["c.desktop", "new.desktop", "a.desktop", "b.desktop"]), env)
+            expected = ["c.desktop", "gone.desktop", "a.desktop", "b.desktop"]
+            self.assertEqual(data["pinned"], expected)
+            saved = Path(directory) / "swayshell/startmenu/applications.json"
+            self.assertEqual(json.loads(saved.read_text())["pinned"], expected)
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+            for value in ("", "a.desktop", "{}", "1", '["a.desktop", 2]', '["../a.desktop"]', "[" * 5000,
+                          json.dumps([f"{index}.desktop" for index in range(49)])):
+                with self.subTest(value=value[:40]), self.assertRaises(ValueError):
+                    update("reorder", value, env)
+            self.assertEqual(update("list", environment=env)["pinned"], expected)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_service_reorders_saves_pins_and_forgets_closed_entries(self):
+        data = self.probe(REORDER_SERVICE_PROBE)
+        self.assertEqual(data["start"], ["app:editor.desktop", "app:viewer.desktop", "id:other",
+                                         "app:tool.desktop"])
+        moved = ["app:viewer.desktop", "app:tool.desktop", "app:editor.desktop", "id:other"]
+        self.assertEqual(data["moved"], moved)
+        # Applied at once, then read back from the file.
+        self.assertEqual(data["pins"], ["viewer.desktop", "editor.desktop"])
+        self.assertEqual(data["saved"], ["viewer.desktop", "editor.desktop"])
+        # Pinning a moved icon keeps it where it is, also after a restart.
+        self.assertEqual(data["pinnedInPlace"], moved)
+        self.assertEqual(data["pinnedSaved"], ["viewer.desktop", "tool.desktop", "editor.desktop"])
+        # Closed and opened again: last.
+        self.assertEqual(data["front"][0], "id:other")
+        self.assertEqual(data["reopened"], moved)
+        self.assertEqual(data["disabled"], moved)
+
     def test_optional_module_preserves_default_layout(self):
         modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
@@ -765,6 +803,76 @@ ShellRoot {
             root.report[name].left = root.state();
             root.phase = 0;
             root.step++;
+        }
+    }
+}
+"""
+
+
+# No Sway here: the window snapshots are given by hand. Pins go through the real preferences helper.
+REORDER_SERVICE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var report: ({})
+    property int step: 0
+    TaskbarService { id: taskbar }
+    function keys() { return taskbar.items.map(item => item.key); }
+    function open(windows) {
+        taskbar.update(windows.map(([id, appId]) => ({id: id, appId: appId, title: appId})));
+    }
+    // Forget what is in memory and read the file again, after whatever is queued before.
+    function reread() {
+        const apps = taskbar.applications;
+        apps.preferences = {pinned: [], recent: []};
+        apps.preference("list", "");
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            const apps = taskbar.applications;
+            if (root.step === 0) {
+                if (apps.loading) return;
+                apps.entries = [{id: "editor.desktop"}, {id: "viewer.desktop"}, {id: "tool.desktop"}];
+                apps.togglePinned({id: "editor.desktop"});
+                apps.togglePinned({id: "viewer.desktop"});
+                root.step++;
+            } else if (root.step === 1) {
+                if (apps.pinnedIds.length !== 2) return;
+                root.open([[1, "other"], [2, "tool"]]);
+                root.report.start = root.keys();
+                taskbar.reorder("app:viewer.desktop", 0);
+                taskbar.reorder("app:tool.desktop", 1);
+                root.report.moved = root.keys();
+                root.report.pins = apps.pinnedIds;
+                root.reread();
+                root.step++;
+            } else if (root.step === 2) {
+                if (apps.pinnedIds.length !== 2) return;
+                root.report.saved = apps.pinnedIds;
+                taskbar.togglePinned(taskbar.items[1]);
+                root.step++;
+            } else if (root.step === 3) {
+                if (apps.pinnedIds.length !== 3 || apps.pinnedIds[1] !== "tool.desktop") return;
+                root.report.pinnedInPlace = root.keys();
+                root.reread();
+                root.step++;
+            } else if (root.step === 4) {
+                if (apps.pinnedIds.length !== 3) return;
+                root.report.pinnedSaved = apps.pinnedIds;
+                taskbar.reorder("id:other", 0);
+                root.report.front = root.keys();
+                root.open([[2, "tool"]]);
+                root.open([[2, "tool"], [3, "other"]]);
+                root.report.reopened = root.keys();
+                taskbar.dragReorder = false;
+                taskbar.reorder("id:other", 0);
+                root.report.disabled = root.keys();
+                console.log("TASKBAR " + JSON.stringify(root.report));
+                Qt.quit();
+            }
         }
     }
 }
