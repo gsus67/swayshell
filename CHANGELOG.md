@@ -15,6 +15,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vista, de las que puede tapar una flotante ni de las de una pantalla girada: en su lugar aparecen el
   icono y «No está a la vista». Se captura un fotograma cada vez que se abre el aviso; se queda en
   memoria y no se escribe en disco.
+## v0.1.125
+
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
