@@ -4858,6 +4858,8 @@ class InstallTests(unittest.TestCase):
                 self.assertFalse(self.log.exists())
 
     def test_autostart_restarts_even_when_unit_was_not_loaded(self):
+        # A wiring of the user that does not start the target: the host's sway-systemd cannot pick the verb.
+        self.write_sway_config(self.SESSION_WIRING + b"50-systemd-user.conf\n")
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         prefix = "exec --no-startup-id "

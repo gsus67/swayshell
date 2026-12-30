@@ -4003,8 +4003,21 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertEqual(self.launch(target), 0)
         self.assertEqual(os.fsdecode(self.argv.read_bytes()).split("\0")[-2], str(target))
 
+    def isolate_system_umu(self):
+        script = self.launcher.read_text()
+        self.assertIn("umu=/usr/local/bin/umu-run", script)
+        # A copy inside the same tree layout, so that no system-wide umu-run is ever reached.
+        self.launcher = self.home / "tree/shell/modules/startmenu/run-exe.sh"
+        self.launcher.parent.mkdir(parents=True, exist_ok=True)
+        self.launcher.write_text(script.replace("/usr/local/bin/umu-run", str(self.home / "no-umu-run")))
+        self.launcher.chmod(0o700)
+        library = self.home / "tree/lib"
+        if not library.exists():
+            library.symlink_to(MODULE.parents[2] / "lib", target_is_directory=True)
+
     def test_missing_umu_notifies_and_preserves_unowned_logs_during_pruning(self):
         (self.bin / "umu-run").unlink()
+        self.isolate_system_umu()
         self.isolate_launcher_path()
         self.cache.mkdir(parents=True)
         for index in range(32):
@@ -4050,16 +4063,7 @@ class ExeLauncherTests(unittest.TestCase):
         self.env["XDG_CACHE_HOME"] = str(target)  # A file cannot hold the log directory.
         run(target, 1)
         self.env["XDG_CACHE_HOME"] = str(self.cache.parent)
-        script = self.launcher.read_text()
-        self.assertIn("umu=/usr/local/bin/umu-run", script)
-        # A copy inside the same tree layout, so that no system-wide umu-run is ever reached.
-        self.launcher = self.home / "tree/shell/modules/startmenu/run-exe.sh"
-        self.launcher.parent.mkdir(parents=True, exist_ok=True)
-        self.launcher.write_text(script.replace("/usr/local/bin/umu-run", str(self.home / "no-umu-run")))
-        self.launcher.chmod(0o700)
-        library = self.home / "tree/lib"
-        if not library.exists():
-            library.symlink_to(MODULE.parents[2] / "lib", target_is_directory=True)
+        self.isolate_system_umu()
         (self.bin / "umu-run").unlink()
         self.isolate_launcher_path()
         if not python_fails:

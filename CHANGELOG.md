@@ -14,13 +14,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
   cambia nada; `--yes` las acepta, como los demás opcionales. Actualizar no vuelve a preguntar ni
   reactiva las que hayas retirado, y sin ellas no se piden icoutils ni bubblewrap al actualizar.
-## v0.1.126
-
-- **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
-  terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
-  la instalación de los paquetes elegidos.
-
-## v0.1.125
 - **Las carpetas de Thunar (GTK) siguen el color de acento o un color fijo.** En Apariencia > Tema hay
   «Color de carpetas»: automático (el acento, por defecto), uno de los colores del tema o un `#RRGGBB`
   escrito en el buscador (`bar.folderColor`; también `swayshellctl appearance folderColor`). Antes se usaba
@@ -77,6 +70,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `bluetooth.service`; si ya estaba instalado y lo tienes desactivado, no lo toca. Cuando trae firmware
   nuevo, el servicio está activado y aún no hay controlador, recarga `btusb` o, si no basta, pide
   reiniciar. Antes de usar `sudo` para esto dice para qué puede pedir la contraseña.
+
+## v0.1.126
+
+- **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
+  terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
+  la instalación de los paquetes elegidos.
+
+## v0.1.125
+
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
