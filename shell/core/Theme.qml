@@ -156,7 +156,7 @@ Singleton {
     // 4.5:1 over the panel, a card and an inset fill on a black and on a white desktop. This is the thinnest
     // level (percent, at most the widest panel limit) that does, in the current light or dark mode.
     readonly property var glassAccents: [accent, tone("accent", text),
-        ...accentOptions.slice(1).map(name => namedAccents[name][light ? 1 : 0])]
+        ...Object.keys(namedAccents).map(name => namedAccents[name][light ? 1 : 0])]
     readonly property int glassContrastLimit: glassLimit()
 
     function glassLimit(): int {
