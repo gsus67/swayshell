@@ -8,7 +8,7 @@ import qs.ui
 
 // The Yes/No question to authorize an external module or to remove a module (shell/trust.qml). It sits in the
 // overlay layer and owns the keyboard. No has the focus and Yes is only enabled one second after the window is
-// on screen, so a click or a key meant for something else never accepts. It shows the name and the warning;
+// on screen, so a click or a key meant for something else never accepts. It shows the name, the ID and the warning;
 // to authorize, the rest is behind a details button.
 PanelWindow {
     id: window
@@ -135,8 +135,10 @@ PanelWindow {
                         x: Theme.spacing
                         y: Theme.spacing
                         width: parent.width - 2 * Theme.spacing
-                        text: Theme.plainText(String(window.request?.name ?? ""), 1024)
-                            || I18n.t("modules_manager.none")
+                        // With the ID: two modules may have the same name.
+                        text: (Theme.plainText(String(window.request?.name ?? ""), 1024)
+                            || I18n.t("modules_manager.none"))
+                            + " · " + Theme.plainText(String(window.request?.id ?? ""), 1024)
                         color: Theme.text
                         font.bold: true
                     }

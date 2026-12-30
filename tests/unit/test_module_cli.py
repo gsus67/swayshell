@@ -825,6 +825,35 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(len(notices), 1)
         self.assertIn("missing", notices[0])
 
+    def test_remove_window_says_disable_when_a_bundled_module_cannot_be_disabled(self):
+        notices, asked = [], []
+
+        def answer(question):
+            asked.append(question)
+            return True
+
+        failure = subprocess.CalledProcessError(1, "disable")
+        with patch.dict(GLOBALS, ask_window=answer, notify=notices.append), \
+                patch("subprocess.run", side_effect=failure), self.assertRaises(subprocess.CalledProcessError):
+            self.run_cli("module", "remove", "--window", "--", "audio")
+        name = asked[0]["name"]
+        self.assertEqual(notices, [GLOBALS["t"]("modules_manager.disable_failed_notice", name=name)])
+        catalog = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+        self.assertNotIn("eliminar", catalog["modules_manager.disable_failed_notice"])
+
+    def test_remove_window_rejects_core_modules(self):
+        def never_ask(_question):
+            raise AssertionError("asked")
+
+        for core_id in sorted(manifest_module.CORE_MODULES):
+            notices = []
+            with self.subTest(core_id=core_id), \
+                    patch.dict(GLOBALS, ask_window=never_ask, notify=notices.append), \
+                    patch("subprocess.run") as run, self.assertRaises(ConfigError):
+                self.run_cli("module", "remove", "--window", "--", core_id)
+            run.assert_not_called()
+            self.assertEqual(len(notices), 1)
+
     def test_notify_doubles_the_backslashes_of_third_party_text(self):
         with patch("subprocess.run") as run:
             GLOBALS["notify"]("a\\nb")

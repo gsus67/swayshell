@@ -35,7 +35,7 @@ from swayshell.config import (
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, current_language, t, using_language
 from swayshell.manifest import (
-    GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
+    CORE_MODULES, GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
     install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_origin, read_module_source,
     read_trust, record_module_origin, review_copy, revoke_trust, scan_modules, setting_value, validate_module_source,
 )
@@ -1520,6 +1520,8 @@ def remove_module_from_menu(raw_id, config_dir, state_dir, executable):
         return ask_window({"action": "disable" if bundled else "remove", "id": module_id, "name": name})
 
     try:
+        if module_id in CORE_MODULES:
+            raise ConfigError(t("cli.module_remove_core", id=module_id))
         if not bundled:
             return module_remove(module_id, config_dir, state_dir, executable, ask=ask)
         if not ask():
@@ -1528,7 +1530,9 @@ def remove_module_from_menu(raw_id, config_dir, state_dir, executable):
         subprocess.run(  # noqa: S603 - current interpreter and this CLI, validated id, no shell
             [sys.executable, "-B", str(Path(__file__).resolve()), "disable", "--", module_id], check=True)
     except (ConfigError, OSError, subprocess.SubprocessError):
-        notify(t("modules_manager.remove_failed_notice", name=name))
+        # A bundled module is only disabled: its notice never speaks of deleting it.
+        notify(t("modules_manager.disable_failed_notice" if bundled else "modules_manager.remove_failed_notice",
+                 name=name))
         raise
     return 0
 

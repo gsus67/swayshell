@@ -43,7 +43,7 @@ from swayshell.config import (
     xdg_dir,
 )
 from swayshell.i18n import confirm, current_language, t, using_language
-from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
+from swayshell.manifest import CORE_MODULES, MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
 from webicons import IMAGE_EXTENSIONS, bundled_icon_file, bundled_icons, favicon
@@ -256,7 +256,6 @@ GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLA
                     | GAMING_WEB_APPS.keys()) - {"proton-ge"}
 NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine"}
 FLOATING_REMOVALS = {*NATIVE_REMOVALS, "remove-game", "remove-proton-ge", "remove-run-exe"}
-CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
     "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme",

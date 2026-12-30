@@ -1655,16 +1655,19 @@ class DesktopEntryTests(unittest.TestCase):
         # QtTest sends keys, so expose the IME composition state in the copied input.
         panel = menu / "Panel.qml"
         # The removal order is recorded instead of sent: the probe must never reach the real systemd-run.
-        removal_order = 'Quickshell.execDetached(["/usr/bin/systemd-run"'
+        removal_order = "removalRunner.running = true;"
         panel_source = panel.read_text(encoding="utf-8")
         self.assertEqual(panel_source.count(removal_order), 1)
         panel.write_text(panel_source.replace(
-            removal_order, 'panel.testRemovals.push(["/usr/bin/systemd-run"',
+            removal_order,
+            "panel.testRemovals.push(Array.from(removalRunner.command)); "
+            "removalRunner.command = panel.testRemovalProgram; removalRunner.running = true;",
         ).replace(
             'objectName: "menuSearch"', 'objectName: "menuSearch"\n                property string preeditText: ""',
         ).replace(
             "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance\n"
             "    property var testRemovals: []\n"
+            "    property var testRemovalProgram: []\n"
             "    property alias testShortcuts: shortcutPanel\n"
             "    property alias testDiskRunner: diskRunner\n"
             "    property alias testConfiguration: configuration\n"
@@ -2453,6 +2456,7 @@ ShellRoot {
         repeat: true
         running: true
         property int phase: 0
+        property var removalRow: null
         property int ticks: 0
         property int lastPhase: -1
         // PROBE_CLOCK
@@ -3697,29 +3701,43 @@ ShellRoot {
                 // Remove → Modules: one row per module of the inventory, and the order a row sends.
                 const inventory = panel.maintenanceData;
                 panel.testMaintenance.data = Object.assign({}, inventory, {ai: {}, removals: {modules: [
-                    {id: "zeta", name: "Zeta"}, {id: "alpha", name: "Alpha"}]}});
+                    {id: "zeta", name: "Reloj"}, {id: "alpha", name: "Reloj"}]}});
                 panel.setPage("remove");
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") === "remove-modules",
                     "Remove must offer Modules when there is a module to remove");
                 panel.activate(panel.menuEntries[0]);
                 root.require(panel.page === "remove-modules"
                     && panel.menuEntries.map(entry => entry.id).join(",") === "remove-module-zeta,remove-module-alpha"
-                    && panel.menuEntries.map(entry => entry.label).join(",") === "Zeta,Alpha"
+                    && panel.menuEntries.map(entry => entry.label).join(",") === "Reloj · zeta,Reloj · alpha"
                     && panel.menuEntries.every(entry => panel.interactive(entry))
-                    && root.findButton(panel, "remove-module-zeta", "objectName"),
+                    && root.findButton(panel, "remove-module-zeta", "objectName")?.labelElide === Text.ElideMiddle,
                     "wrong module removal rows");
-                const row = panel.menuEntries[1];
+                removalRow = panel.menuEntries[1];
                 panel.testMaintenance.data = inventory;
-                panel.activate(row);
+                // First a systemd-run that does not exist, then one that fails and one that works.
+                panel.testRemovalProgram = ["/nonexistent/systemd-run"];
+                panel.activate(removalRow);
                 const sent = panel.testRemovals[0] ?? [];
                 root.require(panel.testRemovals.length === 1 && !panel.testMaintenance.launching
-                    && sent.slice(0, 9).join(" ") === "/usr/bin/systemd-run --user --quiet --collect "
-                        + "--expand-environment=no -p NoNewPrivileges=yes -p UMask=0077"
-                    && sent.slice(9, -7).every(value => value.startsWith("--setenv="))
-                    && sent.slice(9, -7).some(value => value.startsWith("--setenv=XDG_CONFIG_HOME="))
+                    && sent.slice(0, 11).join(" ") === "/usr/bin/systemd-run --user --quiet --collect "
+                        + "--expand-environment=no -p NoNewPrivileges=yes -p UMask=0077 -p RuntimeMaxSec=240s"
+                    && sent.slice(11, -7).every(value => value.startsWith("--setenv="))
+                    && sent.slice(11, -7).some(value => value.startsWith("--setenv=XDG_CONFIG_HOME="))
                     && sent.slice(-7)[0] === "--" && String(sent.slice(-6)[0]).endsWith("/bin/swayshellctl")
                     && sent.slice(-5).join(" ") === "module remove --window -- alpha",
                     "wrong module removal order: " + JSON.stringify(panel.testRemovals));
+                phase = 9171;
+            } else if (phase === 9171 && panel.localMessage === "startmenu.module_remove_failed") {
+                root.require(host.isOpen, "A systemd-run that cannot start must be told in the menu");
+                panel.localMessage = "";
+                panel.testRemovalProgram = ["/usr/bin/false"];
+                panel.activate(removalRow);
+                phase = 9172;
+            } else if (phase === 9172 && panel.localMessage === "startmenu.module_remove_failed") {
+                root.require(host.isOpen, "A failed systemd-run must be told in the menu");
+                panel.testRemovalProgram = ["/usr/bin/true"];
+                panel.activate(removalRow);
+                root.require(panel.testRemovals.length === 3, "wrong number of removal orders");
                 phase = 918;
             } else if (phase === 918 && !host.isOpen) {
                 widget.widget.togglePanel();
