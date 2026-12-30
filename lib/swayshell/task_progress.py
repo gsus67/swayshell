@@ -32,7 +32,7 @@ def create(title, runtime=None):
         raise OSError("XDG_RUNTIME_DIR is not an absolute path")
     directory = Path(tempfile.mkdtemp(prefix="swayshell-task.", dir=runtime))
     atomic_json(directory / "state.json", {
-        "title": title, "phase": "running", "status": "", "percent": -1, "question": None, "asked": 0,
+        "title": title, "phase": "running", "status": t("task.running"), "percent": -1, "question": None, "asked": 0,
         "log": "", "cancellable": True, "declined": False, "summary": "",
     })
     return directory

@@ -631,6 +631,7 @@
   "installer.install": "Instalar",
   "installer.start": "Empezar",
   "installer.close": "Cerrar",
+  "task.running": "Trabajando…",
   "task.done": "Completado.",
   "task.failed": "No se ha podido completar. El motivo está en Detalles.",
   "task.yes": "Sí",

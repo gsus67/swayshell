@@ -105,6 +105,10 @@ class TaskStateTest(unittest.TestCase):
     def ask(self, *args, **options):
         return task_progress.ask(*args, directory=self.directory, timeout=2, **options)
 
+    def test_a_running_task_says_so_until_it_has_something_else_to_say(self):
+        self.assertEqual(task_progress.read(self.directory)["status"], t("task.running"))
+        self.assertNotEqual(t("task.running"), "task.running")
+
     def test_folder_is_private_and_starts_running_without_percentage(self):
         self.assertEqual(stat.S_IMODE(self.directory.stat().st_mode), 0o700)
         self.assertEqual(self.directory.parent, Path(self.runtime))

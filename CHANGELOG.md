@@ -13,7 +13,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   hasta pedirlos. Las rutas y órdenes largas se muestran enteras, y lo que aun así se corte lleva «…»;
   el aviso de lista incompleta cuenta bien las líneas que faltan. Si no se puede escribir la frase
   final, la tarea no se da por fallida; si no se puede escribir el resultado, se reintenta y, si sigue
-  fallando, la ventana se cierra en vez de quedarse como trabajando.
+  fallando, la ventana se cierra en vez de quedarse como trabajando. Mientras la tarea sigue en marcha,
+  una frase lo dice.
 
 ## v0.1.125
 
@@ -75,6 +76,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ese atajo. Si `swayshellctl update --rollback` (o la reversión automática) deja un `sway-keys.sh` que no
   abre los paneles, avisa de que Super, Super+P, Super+E y Super+Tab pueden no responder y pide volver a
   ejecutar `scripts/install.sh` y recargar Sway.
+
 ## v0.1.123
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la

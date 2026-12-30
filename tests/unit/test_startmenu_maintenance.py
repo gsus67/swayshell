@@ -4005,6 +4005,13 @@ class ExeLauncherTests(unittest.TestCase):
     def test_missing_umu_notifies_and_preserves_unowned_logs_during_pruning(self):
         (self.bin / "umu-run").unlink()
         self.isolate_launcher_path()
+        # A copy inside the same tree layout, so that no system-wide umu-run is ever reached.
+        script = self.launcher.read_text().replace("/usr/local/bin/umu-run", str(self.home / "no-umu-run"))
+        self.launcher = self.home / "tree/shell/modules/startmenu/run-exe.sh"
+        self.launcher.parent.mkdir(parents=True)
+        self.launcher.write_text(script)
+        self.launcher.chmod(0o700)
+        (self.home / "tree/lib").symlink_to(MODULE.parents[2] / "lib", target_is_directory=True)
         self.cache.mkdir(parents=True)
         for index in range(32):
             (self.cache / f"launch-2000-{index:02d}.log").write_text("swayshell exe log\n")
