@@ -217,6 +217,19 @@ Scope {
                 }
             }
 
+            // Panels without their own button in the bar (the quick settings button stands in for
+            // them), such as Display, Network or Battery, go back to the quick settings with the mouse
+            // Back button. Above the content, so it also works over its controls; other buttons reach
+            // them. Qt Wayland maps BTN_SIDE to BackButton and BTN_BACK to ExtraButton4.
+            MouseArea {
+                objectName: "standInBack"
+                anchors.fill: parent
+                enabled: !host.closing && (host.services.standsInFor?.("quicksettings",
+                    host.targetScreen?.name ?? "") ?? []).includes(host.shownId)
+                acceptedButtons: Qt.BackButton | Qt.ExtraButton4
+                onClicked: host.services.openModule("quicksettings", host.targetScreen.name)
+            }
+
             Rectangle {
                 objectName: "panelOutline"
                 anchors.fill: parent
