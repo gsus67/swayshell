@@ -418,9 +418,30 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual((data["resumed"]["shots"], data["resumed"]["frames"]), (2, ["2", "3"]))
         self.assertEqual(data["outdated"]["shots"], 2)
         self.assertEqual(data["reread"]["shots"], 3)
+        # A notice that closes with nothing changed takes nothing.
+        self.assertEqual(data["unchanged"]["shots"], 3)
+        # With swaylock running nothing is taken; what was due is taken once it is gone.
+        self.assertEqual(data["swaylock"]["shots"], 3)
+        self.assertEqual(data["unlocked"]["shots"], 4)
         self.assertEqual(data["closed"]["frames"], ["3"])
         # Thumbnails off: nothing kept and nothing taken.
-        self.assertEqual((data["off"]["shots"], data["off"]["frames"]), (3, []))
+        self.assertEqual((data["off"]["shots"], data["off"]["frames"]), (4, []))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_an_open_icon_menu_holds_the_pictures(self):
+        data = self.probe(THUMBNAIL_MENU_PROBE)
+        self.assertEqual(data, {"open": 1, "closed": 0})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_lock_screen_holds_the_pictures_and_a_failed_read_is_retried_twice(self):
+        data = self.probe(THUMBNAIL_SERVICE_PROBE)
+        # Unlocked, locked, a notice without the lock, neither.
+        self.assertEqual(data["paused"], [False, True, True, False])
+        # A failed command, an unreadable tree, a third failure: no third retry.
+        self.assertEqual(data["failed"], [[1, True], [2, True], [2, False]])
+        self.assertEqual(data["read"], 0)
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        self.assertIn("locked: sessionLockScreen.locked || sessionLockScreen.lockPending", shell)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
@@ -1691,6 +1712,83 @@ ShellRoot {
 """
 
 
+THUMBNAIL_MENU_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    QtObject {
+        id: mock
+        property int notices: 0
+        property var workspaces: []
+        property var items: []
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.ContextMenu { id: menu; taskbar: mock } }
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                menu.open();
+            } else if (step === 1) {
+                root.result.open = mock.notices;
+                menu.close();
+            } else {
+                root.result.closed = mock.notices;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_SERVICE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var result: ({paused: [], failed: []})
+    TaskbarService { id: taskbar }
+    // Longer than the wait before a read: there is no Sway here, so none is started.
+    Timer {
+        interval: 200; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.result.paused.push(taskbar.paused);
+                taskbar.locked = true;
+                root.result.paused.push(taskbar.paused);
+                taskbar.locked = false;
+                taskbar.notices = 1;
+                root.result.paused.push(taskbar.paused);
+                taskbar.notices = 0;
+                root.result.paused.push(taskbar.paused);
+            }
+            if (step < 3) {
+                taskbar.treeReader.finished(step === 1 ? 0 : 1, "not json");
+                root.result.failed.push([taskbar.retries, taskbar.reading]);
+            } else {
+                taskbar.treeReader.finished(0, JSON.stringify({id: 1, type: "root", nodes: []}));
+                root.result.read = taskbar.retries;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
 THUMBNAIL_CACHE_PROBE = """
 import QtQuick
 import Quickshell
@@ -1721,6 +1819,8 @@ ShellRoot {
         }
     }
     ThumbnailCache { id: cache; grabber: fake; settleTime: 10; enabled: true; ids: [2, 3] }
+    // Stands in for pgrep: `false` finds no swaylock, `true` finds one.
+    Component.onCompleted: cache.locker.executable = "/usr/bin/false"
     function show(id) {
         const crops = {};
         crops[id] = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 960, height: 720};
@@ -1729,7 +1829,7 @@ ShellRoot {
     }
     function read() { return {shots: root.shots, frames: Object.keys(cache.frames)}; }
     Timer {
-        interval: 80; running: true; repeat: true
+        interval: 200; running: true; repeat: true
         property int step: 0
         onTriggered: {
             if (step === 0) {
@@ -1762,6 +1862,19 @@ ShellRoot {
             } else if (step === 7) {
                 // Once read, the same scene is taken again.
                 root.result.reread = root.read();
+                cache.paused = true;
+                cache.paused = false;
+            } else if (step === 8) {
+                root.result.unchanged = root.read();
+                cache.locker.executable = "/usr/bin/true";
+                root.show(2);
+            } else if (step === 9) {
+                root.result.swaylock = root.read();
+                cache.locker.executable = "/usr/bin/false";
+                cache.paused = true;
+                cache.paused = false;
+            } else if (step === 10) {
+                root.result.unlocked = root.read();
                 cache.ids = [3];
                 root.result.closed = root.read();
                 cache.enabled = false;

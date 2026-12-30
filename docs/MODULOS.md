@@ -163,7 +163,8 @@ persisten en su archivo privado de preferencias. Al pasar el puntero por un icon
 un aviso muestra una tarjeta por ventana (hasta cinco): icono, título como texto
 plano en hasta dos líneas, botón ✕ y su imagen. El shell solo captura pantallas
 enteras: de una ventana que no está a la vista enseña la última imagen que tomó
-mientras lo estaba (solo en memoria, tras un cambio de foco o de disposición),
+mientras lo estaba (solo en memoria, tras un cambio de foco o de disposición;
+nunca con la sesión bloqueada ni con un aviso o el menú de un icono abiertos),
 marcada con un pequeño reloj, o el icono si nunca la vio. `"bar": {"thumbnails": false}` desactiva las imágenes.
 Un clic en la tarjeta enfoca la ventana; ✕ la cierra sin enfocarla.
 El indicador distingue ventanas abiertas, activas y urgentes;

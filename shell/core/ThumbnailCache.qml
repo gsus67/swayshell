@@ -14,7 +14,7 @@ Scope {
     // Ids of the open windows.
     property var ids: []
     property int focused: 0
-    // A notice of the shell is on screen: a frame would hold it.
+    // A notice or menu of the shell, or its lock screen, is on screen: a frame would hold it.
     property bool paused: false
     // Window id → {source, width, height, at, grab}; `grab` keeps the picture alive.
     property var frames: ({})
@@ -29,11 +29,22 @@ Scope {
 
     // What a frame would show: a new title or an unchanged tree read gives the same text.
     readonly property string scene: focused + " " + JSON.stringify(crops)
-    onSceneChanged: schedule()
+    // Something changed since the last complete round: without it, closing a notice takes nothing.
+    property bool due: true
+    // A frame of this round never arrived.
+    property bool missed: false
+    onSceneChanged: {
+        due = true;
+        schedule();
+    }
     onPausedChanged: schedule()
-    onOutdatedChanged: schedule()
+    onOutdatedChanged: {
+        if (outdated) due = true;
+        schedule();
+    }
     onEnabledChanged: {
         if (!enabled) frames = {};
+        due = true;
         schedule();
     }
     onIdsChanged: {
@@ -46,10 +57,13 @@ Scope {
     property int order: 0
     // What an abandoned capture still sends is ignored.
     property int run: 0
+    // The round that asked for a locker.
+    property int asked: -1
+    readonly property alias locker: lockerCheck
 
     function schedule(): void {
         stop();
-        if (enabled && !paused && !outdated) settle.restart();
+        if (enabled && due && !paused && !outdated) settle.restart();
     }
     function stop(): void {
         settle.stop();
@@ -62,10 +76,18 @@ Scope {
         if (current) current.destroy();
         current = null;
     }
+    function capture(): void {
+        missed = false;
+        queue = Model.captureJobs(crops);
+        next();
+    }
     function next(): void {
         drop();
         const job = queue.shift();
-        if (!job) return;
+        if (!job) {
+            due = missed;
+            return;
+        }
         const screen = Array.from(Quickshell.screens).find(candidate => candidate.name === job.output);
         if (!screen) {
             next();
@@ -96,14 +118,31 @@ Scope {
         id: settle
         interval: cache.settleTime
         onTriggered: {
-            cache.queue = Model.captureJobs(cache.crops);
-            cache.next();
+            // With nothing to capture there is nothing to ask either.
+            if (Object.keys(cache.crops).length === 0) cache.capture();
+            else if (lockerCheck.run(["-x", "swaylock"])) cache.asked = cache.run;
+            else settle.restart();
+        }
+    }
+    // swaylock, which `swayshellctl lock` and the idle lock may run, never reaches `paused`: each round
+    // asks for it first, and nothing is asked in between.
+    LocalRunner {
+        id: lockerCheck
+        executable: "/usr/bin/pgrep"
+        declared: true
+        timeoutMs: 2000
+        // Only a swaylock that was found holds the round: without pgrep the shell does not start it.
+        onFinished: code => {
+            if (cache.asked === cache.run && code !== 0) cache.capture();
         }
     }
     // A frame that never arrives must not leave its window on screen.
     Timer {
         id: limit
         interval: cache.timeLimit
-        onTriggered: cache.next()
+        onTriggered: {
+            cache.missed = true;
+            cache.next();
+        }
     }
 }

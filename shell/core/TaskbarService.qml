@@ -14,8 +14,22 @@ Scope {
     // Keeps the last picture of each window for when it is off screen: only for the hover notices.
     property bool remember: false
     readonly property var frames: cache.frames
-    // Hover notices on screen.
+    // Hover notices and icon menus on screen.
     property int notices: 0
+    // The lock screen of the shell has the session, or is about to.
+    property bool locked: false
+    readonly property alias paused: cache.paused
+    // Reads again after a failed one, so far.
+    property int retries: 0
+    readonly property alias reading: refresh.running
+    readonly property alias treeReader: reader
+
+    // A failed read would hold every capture until the next event: read again, but only twice.
+    function retry(): void {
+        if (retries >= 2) return;
+        retries++;
+        refresh.start();
+    }
     onThumbnailsChanged: {
         if (!thumbnails) previews = {};
         refresh.restart();
@@ -117,7 +131,7 @@ Scope {
         crops: service.previews
         ids: service.values.map(window => window.id)
         focused: service.values.find(window => window.active)?.id ?? 0
-        paused: service.notices > 0
+        paused: service.notices > 0 || service.locked
     }
 
     I3IpcListener {
@@ -131,6 +145,7 @@ Scope {
             }
             // These move nothing: cancelling for a busy title would put off every capture.
             if (!["title", "mark", "urgent"].includes(change)) cache.outdated = true;
+            service.retries = 0;
             refresh.start();
         }
     }
@@ -152,11 +167,17 @@ Scope {
         declared: true
         Component.onCompleted: refresh.restart()
         onFinished: (code, data) => {
-            if (code !== 0) return;
+            if (code !== 0) {
+                service.retry();
+                return;
+            }
             try {
                 const tree = JSON.parse(data);
                 const next = Model.windows(tree);
-                if (next !== null) {
+                if (next === null) {
+                    service.retry();
+                } else {
+                    service.retries = 0;
                     service.previews = service.thumbnails ? Model.previews(tree) : {};
                     // A new list may rebuild the buttons under the pointer, which would ask again.
                     if (JSON.stringify(next) !== JSON.stringify(service.values)) {
@@ -170,6 +191,7 @@ Scope {
             } catch (error) {
                 // Retain the last complete snapshot, and say why this one was dropped.
                 console.warn("swayshell: taskbar: " + error);
+                service.retry();
             }
         }
     }
