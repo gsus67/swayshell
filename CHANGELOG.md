@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.126
+
 - **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
   terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
   la instalación de los paquetes elegidos.
