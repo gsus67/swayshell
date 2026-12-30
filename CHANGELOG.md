@@ -13,6 +13,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   forma de llegar a los perfiles de rendimiento. Con batería no cambia; sin ella lleva el icono de
   rendimiento, abre los mismos perfiles (con un aviso si el servicio no está disponible) y no ofrece
   mostrar el porcentaje.
+- **La ventana de módulos lee los instalados y trae el repositorio oficial.** Siempre decía «No se
+  pudieron leer los módulos instalados»: `swayshellctl module list --json` imprime una lista y la ventana
+  solo aceptaba objetos. El repositorio oficial de módulos de swayshell (`gsus67/swayshell-modulos`, una
+  carpeta por módulo) aparece ya escrito; no se descarga nada hasta pulsar «Buscar módulos». Sus módulos
+  se tratan como oficiales: «Instalar» los instala, autoriza y activa, y al actualizarlos se vuelven a
+  autorizar. Solo vale para exactamente esa dirección `https`; cualquier otro origen se sigue autorizando
+  en una terminal, escribiendo el ID. Si no se puede descargar un repositorio, el aviso pide comprobar la
+  conexión y la dirección.
+
 - **«Montar al iniciar» admite discos NTFS.** `lsblk` los llama `ntfs` y la lista de sistemas
   admitidos solo tenía `ntfs3`, así que todos salían como «no compatible». La línea de fstab es de tipo
   `ntfs` (ntfs-3g) con `nofail`, `uid`/`gid` del usuario, `umask=022`, `nosuid`, `nodev` y `norecover`.
