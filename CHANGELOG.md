@@ -61,6 +61,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   creada no se pregunta nada. La pantalla se abre en una ventana GTK4 con WebKitGTK 6.0 (dependencia
   nueva, `webkitgtk6.0`) en lugar del navegador, y entra sola sin teclear usuario ni contraseña. Sin
   WebKitGTK instalado se sigue abriendo el navegador.
+- **Bluetooth queda listo al instalar.** En Fedora, junto a BlueZ se ofrece `iwlbluetooth-firmware`, sin el
+  que un adaptador Intel se queda sin controlador. Si la propia instalación trae BlueZ, activa e inicia
+  `bluetooth.service`; si ya estaba instalado y lo tienes desactivado, no lo toca. Cuando trae firmware
+  nuevo, el servicio está activado y aún no hay controlador, recarga `btusb` o, si no basta, pide
+  reiniciar. Antes de usar `sudo` para esto dice para qué puede pedir la contraseña.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la

@@ -353,6 +353,7 @@ detect_package_manager() {
             [iwlwifi-dvm-firmware]=iwlwifi-dvm-firmware [iwlegacy-firmware]=iwlegacy-firmware
             [realtek-firmware]=realtek-firmware [atheros-firmware]=atheros-firmware [mt7xxx-firmware]=mt7xxx-firmware
             [brcmfmac-firmware]=brcmfmac-firmware [nxpwireless-firmware]=nxpwireless-firmware
+            [iwlbluetooth-firmware]=iwlbluetooth-firmware
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             # Fedora ships bluetoothctl in bluez itself, so both keys name that package.
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [bluez-utils]=bluez [nightlight]=gammastep
@@ -569,6 +570,9 @@ collect_optionals() {
     collect_optional btop btop
     if split_bluez; then
         collect_optional bluez bluez bluez-utils
+    elif has_command dnf; then
+        # Without its own firmware package an Intel adapter is left with no controller.
+        collect_optional bluez bluez iwlbluetooth-firmware
     else
         collect_optional bluez bluez
     fi
@@ -620,6 +624,86 @@ seed_default_app() {
         ! "$translator" -I -B "$root/shell/modules/startmenu/default_apps.py" seed "$seed_language" "$role"; then
         message install.default_app_failed "name=$name" >&2
     fi
+}
+
+# The Fedora packages with firmware for Bluetooth adapters that btusb handles.
+bluetooth_firmware=(iwlbluetooth-firmware realtek-firmware atheros-firmware mt7xxx-firmware)
+bluetooth_firmware_absent=()
+bluez_absent=false
+
+# Called before this run installs any Bluetooth package (the window's own quickshell and python3 may
+# already be in), so ensure_bluetooth can tell what it brought.
+note_bluetooth_packages() {
+    local package
+    bluetooth_firmware_absent=()
+    bluez_absent=false
+    if ! available bluez; then bluez_absent=true; fi
+    has_command dnf || return 0
+    for package in "${bluetooth_firmware[@]}"; do
+        if ! available "$package"; then bluetooth_firmware_absent+=("$package"); fi
+    done
+}
+
+bluetooth_firmware_added() {
+    local package
+    for package in "${bluetooth_firmware_absent[@]}"; do
+        if available "$package"; then return 0; fi
+    done
+    return 1
+}
+
+bluetooth_usb_adapter() {
+    local device
+    for device in /sys/bus/usb/drivers/btusb/*:*; do
+        if [[ -e $device ]]; then return 0; fi
+    done
+    return 1
+}
+
+# BlueZ may take a few seconds to list a controller. bluetoothctl waits for a daemon that is not
+# there, so each attempt has a limit.
+bluetooth_controller() {
+    local attempt list
+    for attempt in 1 2 3 4 5; do
+        list=$(timeout 3 bluetoothctl list 2>/dev/null) || list=
+        if [[ $list == *"Controller "* ]]; then return 0; fi
+        if (( attempt < 5 )); then sleep 1; fi
+    done
+    return 1
+}
+
+# Runs one command as root with the same sudo as the package installation.
+bluetooth_root() {
+    local sudo_bin
+    sudo_bin=$(type -P sudo) || return 1
+    if $gui && ! "$sudo_bin" -n -v 2>/dev/null; then
+        ui_set password 1
+        "$sudo_bin" -v || true
+        if "$sudo_bin" -n -v 2>/dev/null; then ui_set password 0; fi
+    fi
+    "$sudo_bin" "$@"
+}
+
+# Switches on a BlueZ that this run brought: a package installed now is not started until the next
+# boot. One that was already there and is off was turned off on purpose, and stays off. An adapter that
+# had no firmware at boot gets btusb reloaded. Nothing here ends the installation.
+ensure_bluetooth() {
+    available bluez || return 0
+    if $bluez_absent && { ! systemctl is-enabled --quiet bluetooth.service ||
+        { [[ -d /sys/class/bluetooth ]] && ! systemctl is-active --quiet bluetooth.service; }; }; then
+        message install.bluetooth_enabling >&2
+        bluetooth_root /usr/bin/systemctl enable --now bluetooth.service ||
+            message install.bluetooth_service_failed >&2
+    fi
+    if bluetooth_firmware_added && systemctl is-enabled --quiet bluetooth.service &&
+        bluetooth_usb_adapter && ! bluetooth_controller; then
+        message install.bluetooth_reloading >&2
+        if ! { bluetooth_root /usr/sbin/modprobe -r btusb && bluetooth_root /usr/sbin/modprobe btusb &&
+            bluetooth_controller; }; then
+            message install.bluetooth_reboot >&2
+        fi
+    fi
+    return 0
 }
 
 # Installer window (scripts/installer_ui.py). Every failure here leaves the text install as it was.
@@ -954,6 +1038,7 @@ else
         start_installer_ui
         if [[ -n $ui_pid ]]; then ask_installer_ui; fi
     fi
+    if ! $dry_run; then note_bluetooth_packages; fi
     collect_required
     if (( ${#missing[@]} )); then
         missing_labels=()
@@ -1050,6 +1135,7 @@ print(configured_language())
         seed_default_app mousepad Mousepad editor
         seed_default_app imv imv images
         seed_default_app mpv mpv video
+        ensure_bluetooth
     fi
     ui_step optional "done"
     ui_step files running
