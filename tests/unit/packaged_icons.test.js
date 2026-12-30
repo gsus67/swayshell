@@ -42,6 +42,10 @@ assert.equal(resolve([], {base, theme}), "");
 assert.equal(resolve(["", undefined, null], {base, theme}), "");
 assert.equal(resolve(["steam"], {base}), "");
 
+// A package installed after the shell started: the theme cache misses its name and the catalogue's file is next.
+const installed = "file:///usr/share/icons/hicolor/48x48/apps/tigervnc.png";
+assert.equal(resolve(["tigervnc", installed], {base, theme, generic, themeFirst: true}), installed);
+
 // Every mapped id resolves to its packaged file when the theme has nothing.
 for (const name of Object.keys(FILES))
     assert.equal(resolve([name], {base, theme: () => ""}), base + FILES[name], name);
