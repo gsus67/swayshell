@@ -39,7 +39,8 @@ El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
 del sistema o Atajos de teclado. Las listas largas se desplazan dentro del
 menú. Las opciones atenuadas, entre ellas Hibernar si el equipo no lo admite,
 se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
-abren un terminal flotante para revisar y confirmar la operación. Instalar
+abren un terminal flotante para revisar y confirmar la operación, salvo las
+limpiezas de **Eliminar → Limpieza**, que usan una ventana de progreso. Instalar
 ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
 aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
 **Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.

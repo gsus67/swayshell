@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las tareas largas del menú se siguen en una ventana de progreso,** con una barra, una frase que dice
+  qué pasa y los detalles técnicos ocultos hasta pedirlos. Las rutas y órdenes largas se muestran enteras,
+  y lo que aun así se corte lleva «…». Interrumpir `swayshellctl update` o cerrar su terminal mientras se
+  busca una actualización ya no deja carpetas temporales.
+
 ## v0.1.132
 
 - **El menú del clic derecho ya no se cierra solo.** En el dock y en la barra de tareas se cerraba en

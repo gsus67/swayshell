@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from swayshell import units
+from swayshell import task_progress, units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
 from swayshell.units import recovery_guard
@@ -307,8 +307,11 @@ def print_lines(lines, file=None):
 
 
 def progress(key):
+    """Tell the next step, also as the sentence of the progress window when there is one."""
+    sentence = t(key)
+    task_progress.status(sentence)
     # Flushed: the commands that follow write to the same terminal on their own.
-    print(t(key), flush=True)
+    print(sentence, flush=True)
 
 
 def incoming_subjects(preview_args, current, latest):
@@ -448,9 +451,9 @@ def update_lock():
         os.close(descriptor)
 
 
-def save_checkpoint(repo, current, directory):
+def save_checkpoint(repo, current, directory, installed):
     runtime = directory / "resolved.json"
-    data = {"worktree": str(repo.worktree), "commit": current,
+    data = {"worktree": str(repo.worktree), "commit": current, "installed": installed,
             "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
     target = directory / "last-working.json"
     if target.is_symlink():
@@ -479,6 +482,19 @@ def update_signal_guard():
             signal.signal(signum, handler)
 
 
+def has_own_commits(repo, current, target, installed):
+    """Whether the version being left holds the person's commits; None when that cannot be told."""
+    if not isinstance(installed, str) or not OID.fullmatch(installed):
+        return None
+    # What the update brought and what origin publishes is not theirs.
+    command = git_args(*repo.args, "rev-list", "--count", "--ignore-missing", current,
+                       "--not", target, installed, "--remotes=origin")
+    try:
+        return run_git(command).stdout.strip() != "0"
+    except UpdateError:
+        return None
+
+
 def restore_checkpoint(repo, data, directory):
     with recovery_guard():
         _restore_checkpoint(repo, data, directory)
@@ -503,7 +519,11 @@ def _restore_checkpoint(repo, data, directory):
         backup = "swayshell-backup-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run_git(git_args(*repo.args, "branch", "--", backup, current),
                 error="startmenu.shell_update_recovery_failed")
-        print(t("startmenu.shell_update_backup", branch=backup))
+        own = has_own_commits(repo, current, target, data.get("installed"))
+        if own:
+            keep_in_sight(t("startmenu.shell_update_backup", branch=backup))
+        elif own is None:
+            keep_in_sight(t("startmenu.shell_update_backup_unknown", branch=backup))
     # --keep refuses to overwrite concurrent tracked edits; never clean user files.
     run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed")
     runtime_path = directory / "resolved.json"
@@ -575,7 +595,7 @@ def apply_adoption(adoption, directory):
         except BaseException:
             os.rename(previous, worktree)
             raise
-    print(t("startmenu.shell_update_adopt_backup", path=previous))
+    keep_in_sight(t("startmenu.shell_update_adopt_backup", path=previous))
 
 
 def print_adoption(adoption):
@@ -620,15 +640,19 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
         repo = locate(path)
         state = checkout_state(repo)
         print_header(channel)
-        return preview_update(path, repo, state, None, directory=directory, assume_yes=assume_yes, channel=channel)
+        # Interrupted (SIGTERM) or terminal closed (SIGHUP): the preview folder must not outlive it.
+        with update_signal_guard(), task_progress.copied_output() as shown:
+            return preview_update(path, repo, state, None, directory=directory, assume_yes=assume_yes,
+                                  channel=channel, shown=shown)
     worktree = path.resolve(strict=True)
     print_header(channel)
     # A closed window or SIGTERM must remove the staging folder too.
-    with update_signal_guard(), tempfile.TemporaryDirectory(prefix=".swayshell-adopt-", dir=worktree.parent) as temp:
+    with update_signal_guard(), task_progress.copied_output() as shown, \
+            tempfile.TemporaryDirectory(prefix=".swayshell-adopt-", dir=worktree.parent) as temp:
         adoption = stage_adoption(worktree, tag, Path(temp))
         print_adoption(adoption)
         return preview_update(path, adoption.staged, None, adoption,
-                              directory=directory, assume_yes=assume_yes, channel=channel)
+                              directory=directory, assume_yes=assume_yes, channel=channel, shown=shown)
 
 
 def print_header(channel):
@@ -637,7 +661,20 @@ def print_header(channel):
     progress("startmenu.shell_update_checking")
 
 
-def preview_update(path, repo, state, adoption, *, directory, assume_yes, channel):
+def keep_in_sight(sentence):
+    """Print it and add it to the progress window's final sentence: Details stays folded."""
+    task_progress.note(sentence, keep=True)
+    print(sentence)
+
+
+def nothing_to_apply(message):
+    """Say why nothing changes, also as the last sentence of the progress window."""
+    print(message)
+    task_progress.note(message)
+    return 0
+
+
+def preview_update(path, repo, state, adoption, *, directory, assume_yes, channel, shown):
     """Show what would arrive and, once confirmed, apply it; `adoption` is set for a published copy."""
     current = adoption.commit if adoption else state[2]
     # Both channels fetch main and release tags (explicit refspecs; --no-tags stays): tags name the
@@ -670,9 +707,8 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
             latest = commit(preview_args, "refs/remotes/origin/main")
         if latest == current:
             version = installed_version(preview_args, current)
-            print(t("startmenu.shell_update_current_version", version=version) if version
-                  else t("startmenu.shell_update_current"))
-            return 0
+            return nothing_to_apply(t("startmenu.shell_update_current_version", version=version) if version
+                                    else t("startmenu.shell_update_current"))
         alternates = preview / "objects"
         ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, latest),
                            accepted=(0, 1), alternates=alternates)
@@ -689,8 +725,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
                     output = (*git_output_lines(reverse), exit_line(reverse.returncode))
                     raise UpdateError("startmenu.shell_update_git_failed", command_lines(command, output))
                 if not reverse.returncode:
-                    print(t("startmenu.shell_update_ahead_stable"))
-                    return 0
+                    return nothing_to_apply(t("startmenu.shell_update_ahead_stable"))
             raise UpdateError("startmenu.shell_update_diverged")
         # The preview holds the full history of latest, so current is there too.
         installed, incoming = (installed_version(preview_args, name) for name in (current, latest))
@@ -707,7 +742,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         # Only when there is something to apply: up to date, the folder stays where it is.
         if adoption and adoption.changes:
             print(t("startmenu.shell_update_adopt_keep", path=adoption.staged.worktree))
-        if not assume_yes and not confirm("startmenu.shell_update_confirm"):
+        if not assume_yes and not confirm("startmenu.shell_update_confirm", review=shown.getvalue()):
             print(t("startmenu.shell_update_cancelled"))
             return 1
 
@@ -736,7 +771,9 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         repo = locate(path)
         if repo != final or checkout_state(repo)[2] != current:
             raise UpdateError("startmenu.shell_update_changed")
-    checkpoint = save_checkpoint(repo, current, directory)
+    checkpoint = save_checkpoint(repo, current, directory, latest)
+    # Translated before the merge: the restored catalogues may not have the message.
+    failed_restored = t("startmenu.shell_update_failed_restored")
     # The recovery stays inside: outside, termination would end the process before it restores.
     with update_signal_guard():
         try:
@@ -768,6 +805,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
                     second = (t(str(exc)), *second)
                 raise UpdateError("startmenu.shell_update_recovery_failed",
                                   (*error_detail(failure), *second)) from exc
+            task_progress.note(failed_restored)
             print(t("startmenu.shell_update_restored"))
             raise
     print(t("startmenu.shell_update_done"))
@@ -804,7 +842,7 @@ def restore_version(repo, checkpoint, directory, command):
     finally:
         # Also after a partial restore: the checkout may already be the old one.
         if had_panels and not opens_panels(repo):
-            print(warning)
+            keep_in_sight(warning)
     cli = repo.worktree / "bin/swayshellctl"
     health_check(repo)
     run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")

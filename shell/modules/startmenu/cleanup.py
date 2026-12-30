@@ -17,8 +17,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import task_progress
 from swayshell.config import xdg_dir
-from swayshell.i18n import discard_typed_input, t, using_language
+from swayshell.i18n import discard_typed_input, t, using_language, window_prompt
 
 DAY = 24 * 60 * 60
 LARGE = 100 * 1024 * 1024
@@ -46,6 +47,8 @@ JOURNALCTL = Path("/usr/bin/journalctl")
 NOTIFY = Path("/usr/bin/notify-send")
 LOCAL = ("tmp", "cache")
 SYSTEM = ("packages", "orphans", "coredumps", "journal")
+# Actions that can run behind the progress window: nothing to install first, title of the window.
+WINDOW_ACTIONS = {action: (None, "startmenu.cleanup") for action in LOCAL + SYSTEM}
 CONSEQUENCES = {
     "chromium": "browser", "google-chrome": "browser", "mozilla": "browser",
     "thumbnails": "thumbnails", "mesa_shader_cache": "shaders", "mesa_shader_cache_db": "shaders",
@@ -710,6 +713,7 @@ def report(result, failed=False):
     if failed:
         body += "\n" + t("cleanup.command_failed")
     print(body, flush=True)
+    task_progress.note(body)
     if available(NOTIFY):
         try:
             # Fixed notifier, plain text (no HTML). notify-send interprets backslash
@@ -720,7 +724,9 @@ def report(result, failed=False):
             pass
 
 
-def confirmed():
+def confirmed(review=""):
+    if task_progress.active() is not None:
+        return task_progress.ask(window_prompt("cleanup.confirm"), text=review) is True
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         return False
     discard_typed_input()
@@ -731,30 +737,34 @@ def confirmed():
 
 
 def terminal(action):
-    if action not in LOCAL + SYSTEM or not sys.stdin.isatty() or not sys.stdout.isatty():
+    in_window = task_progress.active() is not None
+    if action not in LOCAL + SYSTEM or not (in_window or sys.stdin.isatty() and sys.stdout.isatty()):
         raise CleanupError("cleanup.failed")
     platform = distro()
     is_local = action in LOCAL
     plan = local_plan(action, open_targets(PROC)) if is_local else system_plan(action, platform)
     if plan is None or (not is_local and not plan.count):
         print(t("cleanup.empty"))
+        task_progress.note(t("cleanup.empty"))
         return 0
     title = f"packages_{platform}" if action == "packages" else action
     print(t(f"cleanup.{title}"))
-    print(t(f"cleanup.about_{title}"))
     count = len(plan.planned) if is_local else plan.count
-    print(t("cleanup.preview", count=count, size=format_size(plan.size)))
     names = plan.planned if is_local else plan.names
-    for name in names:
-        print("  " + display_name(name))
+    # What the person accepts: printed here and shown with the question in the window.
+    head = [t(f"cleanup.about_{title}"), t("cleanup.preview", count=count, size=format_size(plan.size))]
+    listed = ["  " + display_name(name) for name in names]
+    skipped = []
     if is_local and plan.skipped:
-        print(t("cleanup.skipped", names=", ".join(map(display_name, plan.skipped))))
+        skipped = [t("cleanup.skipped", names=", ".join(map(display_name, plan.skipped)))]
+    print("\n".join([*head, *listed, *skipped]))
     if not count:
         report(Result(skipped=plan.skipped))
         return 0
     if not is_local:
         print(t("startmenu.terminal_command", command=shlex.join(map(str, (PKEXEC, *plan.command)))))
-    if not confirmed():
+    # The window starts at the top and may cut a long list: what is skipped goes before it.
+    if not confirmed("\n".join([*head, *skipped, *listed])):
         print(t("startmenu.terminal_cancelled"))
         return 0
     if is_local:
@@ -776,9 +786,11 @@ def main(args):
                 try:
                     return terminal(args[2])
                 except CleanupError as error:
-                    print(t(str(error)))
+                    message = t(str(error))
                 except (OSError, RecursionError, subprocess.SubprocessError, KeyboardInterrupt):
-                    print(t("cleanup.failed"))
+                    message = t("cleanup.failed")
+                print(message)
+                task_progress.note(message)
                 return 1
         else:
             return 1
