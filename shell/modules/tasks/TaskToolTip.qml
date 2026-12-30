@@ -49,23 +49,72 @@ PlainToolTip {
     // The thumbnails can need more room than the text.
     contentWidth: Math.max(columns ? columns * thumbnailWidth + (columns - 1) * 4 : 0,
                            Math.min(naturalTextWidth, maximumTextWidth))
-    onPointedChanged: if (pointed && typeof taskbar?.refreshTree === "function") taskbar.refreshTree()
+    onPointedChanged: {
+        chosen = false;
+        if (pointed && typeof taskbar?.refreshTree === "function") taskbar.refreshTree();
+        track();
+    }
     // The pointer is over the icon.
     property bool pointed: false
     // The menu is open, or the icon was pressed.
     property bool suppressed: false
+    onSuppressedChanged: if (suppressed && !pointed) release()
+    // The notice stays while the pointer goes from the icon to it, to pick a window.
+    property bool held: false
+    // How long that way may take.
+    property int lingerTime: 300
+    readonly property Timer linger: Timer {
+        interval: tooltip.lingerTime
+        onTriggered: tooltip.held = false
+    }
+    // A window was picked: the notice stays closed until the pointer leaves or returns to the icon.
+    property bool chosen: false
+    // The pointer is over the notice. Apart from the handler so tests can drive it: offscreen, hover is unreliable.
+    property bool overNotice: over.hovered
+    onOverNoticeChanged: track()
+    function track(): void {
+        // Closing changes the hover: it must not hold the notice again.
+        if (chosen) return;
+        if (pointed || (visible && overNotice)) {
+            linger.stop();
+            held = true;
+        } else if (visible) {
+            linger.restart();
+        } else {
+            // Left before the notice was shown: it must not appear afterwards.
+            held = false;
+        }
+    }
+    function release(): void {
+        linger.stop();
+        held = false;
+    }
+    function pick(windowId: string): void {
+        const target = windows.find(candidate => String(candidate.id) === windowId);
+        if (target) taskbar?.dispatch(target.id, "focus");
+        chosen = true;
+        release();
+    }
     readonly property var notice: TaskbarModel.details(Object.assign({}, entry, {windows: ordered}),
         text => Theme.plainText(text, 512), 5)
     // Application and titles come first; our own lines follow and are never cut.
     readonly property var lines: notice.lines.concat([
         notice.hidden > 0 ? I18n.t("taskbar.more_windows", {count: notice.hidden}) : "",
+        windows.length > 0 ? I18n.t("taskbar.thumbnail_hint") : "",
         entry ? I18n.t(TaskbarModel.opensWindow(entry) ? "taskbar.group_hint" : "taskbar.menu_hint") : ""
     ].filter(Boolean))
     description: lines.join("\n")
     // A window of its own: the bar and dock surfaces are too small to hold it.
     popupType: Controls.Popup.Window
-    visible: pointed && !suppressed
+    visible: held && !suppressed
+    // Only `visible` closes it: a press on a thumbnail must reach it.
+    closePolicy: Controls.Popup.NoAutoClose
     contentItem: Column {
+        HoverHandler {
+            id: over
+            // The padding around the content is part of the notice.
+            margin: tooltip.leftPadding
+        }
         Flow {
             objectName: "thumbnails"
             width: parent?.width ?? 0
@@ -82,6 +131,7 @@ PlainToolTip {
                     title: tooltip.windows.length > 1 ? Theme.plainText(
                         tooltip.windows.find(window => String(window.id) === windowId)?.title ?? "", 512) : ""
                     showing: tooltip.visible
+                    onPicked: tooltip.pick(windowId)
                 }
             }
         }

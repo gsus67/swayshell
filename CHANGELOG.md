@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las miniaturas se pueden pinchar.** En la barra de tareas y en el dock, el aviso de un icono ya no
+  se cierra al llevar el puntero hasta él, y un clic en una miniatura enfoca su ventana, también si
+  está en otro espacio de trabajo o en el scratchpad. El dock con ocultación automática no se esconde
+  mientras tanto. Siguen siempre activas, sin ajuste: solo se captura al abrirse el aviso. Las ventanas
+  que no están a la vista muestran su icono, su título y «No está a la vista».
+
 ## v0.1.133
 
 - **Las tareas largas del menú se siguen en una ventana de progreso,** con una barra, una frase que dice
