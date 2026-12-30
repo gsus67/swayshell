@@ -362,7 +362,7 @@ detect_package_manager() {
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
             [rm]=coreutils [install]=coreutils [sudo]=sudo
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
-            [udisksctl]=udisks2 [xdg-open]=xdg-utils
+            [udisksctl]=udisks2 [xdg-open]=xdg-utils [ntfs-3g]=ntfs-3g [ntfs-3g.probe]=ntfs-3g
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [ss]=iproute [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
@@ -407,7 +407,7 @@ detect_package_manager() {
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
             [rm]=coreutils [install]=coreutils [sudo]=sudo
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
-            [udisksctl]=udisks2 [xdg-open]=xdg-utils
+            [udisksctl]=udisks2 [xdg-open]=xdg-utils [ntfs-3g]=ntfs-3g [ntfs-3g.probe]=ntfs-3g
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [ss]=iproute2 [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
@@ -600,7 +600,8 @@ collect_optionals() {
     collect_optional privileges pkexec:polkit udevadm:udev
     collect_optional lock swaylock swayidle pgrep:procps-ng
     collect_optional screenshots grim slurp
-    collect_optional disks lsblk:util-linux findmnt:util-linux mount:util-linux udisksctl:udisks2 xdg-open:xdg-utils
+    collect_optional disks lsblk:util-linux findmnt:util-linux mount:util-linux udisksctl:udisks2 xdg-open:xdg-utils \
+        ntfs-3g.probe:ntfs-3g
     collect_optional notifications notify-send:libnotify
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
         update-desktop-database:desktop-file-utils
