@@ -24,7 +24,7 @@ BarModule {
     implicitWidth: vertical ? slotWidth : slots * slotWidth
     implicitHeight: vertical ? slots * Theme.controlHeight : Theme.controlHeight
 
-    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt with the task list.
+    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt when the list changes length.
     property string dismissed: ""
     HoverHandler { onHoveredChanged: if (!hovered) widget.dismissed = "" }
 
@@ -104,11 +104,12 @@ BarModule {
         }
 
         Repeater {
-            model: widget.entries
+            // By number: a new list of the same length, as after a title change, keeps the buttons and their open menu.
+            model: widget.entries.length
             IconButton {
                 id: button
-                required property var modelData
                 required property int index
+                readonly property var modelData: widget.entries[index] ?? ({})
                 objectName: "taskbarItem-" + index
                 x: !widget.vertical ? index * widget.slotWidth
                     : Theme.eleven ? Math.round((viewport.width - width) / 2) : 0

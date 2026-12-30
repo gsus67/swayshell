@@ -51,7 +51,7 @@ Rectangle {
         viewport.contentY = 0;
     }
 
-    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt with the task list.
+    // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt when the list changes length.
     property string dismissed: ""
     HoverHandler { onHoveredChanged: if (!hovered) dock.dismissed = "" }
 
@@ -155,11 +155,12 @@ Rectangle {
         }
 
         Repeater {
-            model: dock.entries
+            // By number: a new list of the same length, as after a title change, keeps the buttons and their open menu.
+            model: dock.count
             IconButton {
                 id: button
-                required property var modelData
                 required property int index
+                readonly property var modelData: dock.entries[index] ?? ({})
                 objectName: "dockItem-" + index
                 x: dock.vertical ? 0 : index * dock.slotSize
                 y: dock.vertical ? index * dock.slotSize : 0

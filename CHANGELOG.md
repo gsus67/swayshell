@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El menú del clic derecho ya no se cierra solo.** En el dock y en la barra de tareas se cerraba en
+  cuanto cualquier ventana cambiaba de título. Al abrirse o cerrarse una entrada de la lista se sigue
+  cerrando.
+- **Miniaturas de grupos grandes.** Un grupo con más de cinco ventanas se quedaba sin miniaturas si las
+  que estaban a la vista no eran de las cinco primeras. Ahora van delante.
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.

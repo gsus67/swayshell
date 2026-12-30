@@ -229,6 +229,22 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(THUMBNAIL_CROP_PROBE)
         self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_of_a_large_group_keeps_the_windows_with_a_preview(self):
+        data = self.probe(LARGE_GROUP_PROBE)
+        names = ["w6", "w7", "w1", "w2", "w3"]
+        self.assertEqual(data["titles"], names)
+        self.assertEqual(data["lines"], ["Editor", *(f"\u2022 {name}" for name in names)])
+        self.assertEqual(data["hidden"], 2)
+        # A tree read with the same windows on screen keeps the thumbnails.
+        self.assertTrue(data["kept"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_menu_stays_open_when_a_window_title_changes(self):
+        data = self.probe(MENU_TITLE_PROBE)
+        expected = {"opened": True, "open": True, "kept": True, "updated": True}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
                      "core/OutputCapture.qml"):
@@ -1276,6 +1292,140 @@ ShellRoot {
                 tip.pointed = true;
             } else {
                 root.result.reopened = root.find(tip.contentItem).item !== null;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+LARGE_GROUP_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var first: null
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, found) {
+        if (parent.objectName === "thumbnailTitle") found.push(parent);
+        for (const child of parent.children ?? []) collect(child, found);
+        return found;
+    }
+    // Only the last two windows of the group are on screen.
+    function place() {
+        const part = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 100, height: 100};
+        mock.previews = {6: part, 7: part};
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                const windows = [1, 2, 3, 4, 5, 6, 7].map(id => ({id: id, title: "w" + id}));
+                root.place();
+                tip.entry = {application: {id: "editor.desktop", name: "Editor"},
+                    window: windows[0], windows: windows};
+                tip.pointed = true;
+            } else if (step === 1) {
+                const titles = root.collect(tip.contentItem, []);
+                root.first = titles[0];
+                root.result.titles = titles.map(text => text.text);
+                root.result.lines = tip.notice.lines;
+                root.result.hidden = tip.notice.hidden;
+                root.place();
+            } else {
+                root.result.kept = root.collect(tip.contentItem, [])[0] === root.first;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+MENU_TITLE_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({widget: {}, dock: {}})
+    property var first: null
+    // A new list with new objects, as after every tree read.
+    function list(title) {
+        const window = {id: 2, title: title};
+        return [{application: null, window: window, windows: [window], pinned: false}];
+    }
+    QtObject {
+        id: mock
+        property var items: root.list("One")
+        property var workspaces: []
+        function icon(item) { return ""; }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function open(surface, name, key) {
+        first = find(surface, name);
+        surface.showMenu(first);
+        result[key].opened = surface.contextMenu.visible;
+    }
+    function check(surface, name, key, title) {
+        const button = find(surface, name);
+        result[key].open = surface.contextMenu.visible;
+        result[key].kept = button === first;
+        result[key].updated = button.description === title;
+        surface.contextMenu.close();
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.open(widget, "taskbarItem-0", "widget");
+            } else if (step === 1) {
+                mock.items = root.list("Two");
+            } else if (step === 2) {
+                root.check(widget, "taskbarItem-0", "widget", "Two");
+            } else if (step === 3) {
+                root.open(dock, "dockItem-0", "dock");
+            } else if (step === 4) {
+                mock.items = root.list("Three");
+            } else if (step === 5) {
+                root.check(dock, "dockItem-0", "dock", "Three");
+            } else {
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

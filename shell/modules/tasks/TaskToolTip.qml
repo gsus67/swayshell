@@ -12,9 +12,20 @@ PlainToolTip {
     property var entry: null
     property var taskbar: null
     property string iconSource: ""
+    readonly property var allWindows: entry?.windows?.length ? entry.windows
+        : entry?.window ? [entry.window] : []
+    // Ids with a preview, as text: a tree read that changes none does not rebuild the thumbnails.
+    readonly property string previewed: allWindows.filter(window => taskbar?.previews?.[window.id])
+        .map(window => window.id).join(" ")
+    // With more than five windows, those with a preview go first, so they are not left out.
+    readonly property var ordered: {
+        if (allWindows.length <= 5) return allWindows;
+        const ids = previewed.split(" ");
+        const shown = window => ids.includes(String(window.id));
+        return allWindows.filter(shown).concat(allWindows.filter(window => !shown(window)));
+    }
     // The same windows the notice names.
-    readonly property var windows: (entry?.windows?.length ? entry.windows
-        : entry?.window ? [entry.window] : []).slice(0, 5)
+    readonly property var windows: ordered.slice(0, 5)
     readonly property int thumbnailWidth: windows.length === 1 ? 200 : windows.length === 2 ? 158 : 104
     readonly property int columns: Math.min(windows.length, 3)
     // The thumbnails can need more room than the text.
@@ -25,7 +36,8 @@ PlainToolTip {
     property bool pointed: false
     // The menu is open, or the icon was pressed.
     property bool suppressed: false
-    readonly property var notice: TaskbarModel.details(entry ?? ({}), text => Theme.plainText(text, 512), 5)
+    readonly property var notice: TaskbarModel.details(Object.assign({}, entry, {windows: ordered}),
+        text => Theme.plainText(text, 512), 5)
     // Application and titles come first; our own lines follow and are never cut.
     readonly property var lines: notice.lines.concat([
         notice.hidden > 0 ? I18n.t("taskbar.more_windows", {count: notice.hidden}) : "",
