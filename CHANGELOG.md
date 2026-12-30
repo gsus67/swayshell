@@ -37,6 +37,43 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ni el de petición rechazada aseguran ya que no se cambió nada.
 - Si al desactivar un módulo falla la primera parada de su servicio y el reintento funciona, la ventana ya
   no avisa del fallo.
+- **La máquina de Windows ya no usa valores por defecto sobre un disco del que no sabe el tamaño.**
+  Instalar, reparar, cambiar memoria o núcleos y quitar deciden igual, a partir de si existe el
+  disco y de lo que digan el contenedor y el archivo de estado. «Reparar» y cambiar memoria o
+  núcleos no tocan nada si no se sabe. «Instalar» pide que escribas los valores (en la ventana, que
+  confirmes el disco) y, si falla, el tamaño sigue constando como desconocido. Si la ventana tiene
+  que instalar Podman y entonces aparece un disco así, se detiene sin crear nada; al volver pide la
+  confirmación. El disco se anota antes de crearlo.
+  Salvo sobre un disco de tamaño desconocido, «Instalar» anota también la memoria y los núcleos
+  elegidos antes de crear el contenedor.
+  Al cambiar memoria o núcleos, los valores nuevos se anotan antes de crear el contenedor y los
+  anteriores solo vuelven si no queda contenedor.
+  Sobre un disco ya usado hay una sola regla de tamaño, igual en la ventana y en la terminal: si se
+  conoce, no se puede elegir uno menor y siempre se puede dejar como está; si no se conoce, el
+  máximo es lo que cabe en el sistema de archivos entero y no el espacio libre de ahora, que el
+  propio disco ya ocupa, así que siempre puedes escribir el que tenía. Con un disco ya usado, tener
+  menos de 40 GiB libres avisa, pero ya no impide instalar.
+  Un estado de v0.1.127 o v0.1.128 sin los recursos, pero con el disco usado o Windows instalado,
+  también es de tamaño desconocido si el contenedor no lo dice; alcanza a las máquinas anteriores
+  que esas versiones llegaron a abrir. Límite conocido: un estado sin recursos ni esas marcas, como
+  `{"version": 1}`, no se distingue del de una versión anterior a ellas y se toma por los valores
+  originales (disco de 64 GB), aunque v0.1.127 y v0.1.128 también podían dejarlo tras elegir
+  otros.
+- **Los colores de acento se distinguen entre sí en todos los temas.** Había parejas que parecían el
+  mismo color (naranja, rojo y amarillo; azul y magenta o morado; cian y verde; marrón y otros), y las
+  carpetas se pintan con ellos. Se han ajustado los colores con nombre de CrystalShell, Eleven, Cielo y
+  Retro Terminal, en oscuro y en claro, para que cualquier pareja quede al menos a 45 de distancia CIELAB
+  (dE76), con los mismos mínimos de contraste. El marrón de CrystalShell oscuro pasa a ser un tostado
+  claro y, en CrystalShell claro, la barra admite como mucho un 8 % de transparencia (antes, 18 %) para
+  seguir siendo legible. Por eso, en CrystalShell claro la barra con cristal automático se ve más opaca:
+  pasa del 16 al 8 % de transparencia, el máximo legible. Un color fijo de carpetas elegido antes
+  conserva su tono anterior y no aparecerá marcada ninguna opción con nombre: vuelve a elegirlo
+  para usar el nuevo. El rojo de CrystalShell oscuro pasa a ser un rojo rosado.
+- **La documentación de temas muestra los acentos actuales.** El ejemplo de `docs/TEMAS.md` usa el rosa
+  y el morado nuevos de Cielo.
+
+## v0.1.129
+
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.
