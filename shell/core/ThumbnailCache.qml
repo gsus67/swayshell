@@ -160,14 +160,17 @@ Scope {
         executable: "/usr/bin/pgrep"
         declared: true
         timeoutMs: 2000
-        // Only a swaylock that was found holds the round: without pgrep the shell does not start it.
+        // Only "no match" (1) lets pictures be taken or kept. Any other end, a timeout or a pgrep that
+        // does not start among them, says nothing: the next event tries again.
         onFinished: code => {
             if (cache.asked !== cache.run) return;
-            if (code === 0) {
-                cache.staged = [];
-                lockerWait.running = true;
-            } else if (cache.confirming) cache.keep();
-            else cache.capture();
+            if (code === 1) {
+                if (cache.confirming) cache.keep();
+                else cache.capture();
+                return;
+            }
+            cache.staged = [];
+            if (code === 0) lockerWait.running = true;
         }
     }
     // Ends with the swaylock that held the round, which is then taken: nothing is asked while it runs.

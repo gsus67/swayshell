@@ -165,7 +165,10 @@ plano en hasta dos líneas, botón ✕ y su imagen. El shell solo captura pantal
 enteras: de una ventana que no está a la vista enseña la última imagen que tomó
 mientras lo estaba (solo en memoria, tras un cambio de foco o de disposición;
 nunca con la sesión bloqueada ni con un aviso o el menú de un icono abiertos),
-marcada con un pequeño reloj, o el icono si nunca la vio. `"bar": {"thumbnails": false}` desactiva las imágenes.
+marcada con un pequeño reloj, o el icono si nunca la vio. Antes y después de
+cada captura, `pgrep` comprueba que `swaylock` no esté en marcha: sin `pgrep`, o
+si no responde, no se guardan miniaturas. `"bar": {"thumbnails": false}`
+desactiva las imágenes.
 Un clic en la tarjeta enfoca la ventana; ✕ la cierra sin enfocarla.
 El indicador distingue ventanas abiertas, activas y urgentes;
 el icono procede de la entrada de aplicación y del tema de iconos, con respaldo

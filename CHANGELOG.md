@@ -19,11 +19,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tapada por una flotante. La toma tras un cambio de foco o de disposición, sin sondeos y sin cambiar de área
   ni de foco; guarda como mucho 24 imágenes de hasta 480×360 y olvida las de las ventanas cerradas. La imagen
   no se actualiza mientras la ventana está oculta, y lleva un pequeño reloj en la esquina y una descripción
-  accesible. Una ventana que aún no se ha visto muestra su icono y su
-  título, sin el texto «No está a la vista». No se toma ninguna imagen con la sesión bloqueada (tampoco con
-  swaylock de la propia cuenta, y lo pendiente se toma cuando termina) ni con un aviso o el menú de un icono abiertos. Otros avisos, paneles o el dock que estén sobre la
-  ventana al tomar la imagen pueden salir en ella, y en una pantalla girada no hay miniaturas. Se pueden desactivar con
-  `"bar": {"thumbnails": false}`.
+  accesible. Una ventana que aún no se ha visto muestra su icono y su título, sin el texto «No está a la
+  vista». No se toma ninguna imagen con la sesión bloqueada (tampoco con swaylock de la propia cuenta, y lo
+  pendiente se toma cuando termina) ni con un aviso o el menú de un icono abiertos. Otros avisos, paneles o
+  el dock que estén sobre la ventana al tomar la imagen pueden salir en ella, y en una pantalla girada no
+  hay miniaturas. Se pueden desactivar con `"bar": {"thumbnails": false}`.
+
+## v0.1.136
+
 - **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
   **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con

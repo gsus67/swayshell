@@ -470,6 +470,16 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual((data["off"]["shots"], data["off"]["frames"]), (4, []))
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_only_a_locker_search_without_matches_lets_pictures_be_taken(self):
+        data = self.probe(THUMBNAIL_LOCKER_FAILURE_PROBE)
+        # An error of pgrep, or one that does not start: nothing is taken.
+        self.assertEqual(data["error"], {"shots": 0, "frames": []})
+        self.assertEqual(data["unstarted"], {"shots": 0, "frames": []})
+        # The same on the second ask: the picture is dropped, and the next event tries again.
+        self.assertEqual(data["confirm"], {"shots": 1, "frames": []})
+        self.assertEqual(data["next"], {"shots": 2, "frames": ["2"]})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_an_open_icon_menu_holds_the_pictures(self):
         data = self.probe(THUMBNAIL_MENU_PROBE)
         self.assertEqual(data, {"open": 1, "closed": 0})
@@ -1973,6 +1983,75 @@ ShellRoot {
                 root.show(2);
             } else {
                 root.result.off = root.read();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# pgrep ending with anything but 1: `ls` ends with 2 and a missing program never starts.
+THUMBNAIL_LOCKER_FAILURE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var result: ({})
+    property int shots: 0
+    // What pgrep becomes while a picture is taken, so only the second ask gets it.
+    property string swap: ""
+    Component {
+        id: fake
+        Item {
+            id: shot
+            property var screen
+            property var cuts: []
+            signal grabbed(int id, var result, int width, int height)
+            signal finished()
+            Component.onCompleted: root.shots++
+            Timer {
+                interval: 1; running: true
+                onTriggered: {
+                    if (root.swap) cache.locker.executable = root.swap;
+                    for (const cut of shot.cuts)
+                        shot.grabbed(cut.id, {url: "shot:" + cut.id}, cut.width, cut.height);
+                    shot.finished();
+                }
+            }
+        }
+    }
+    ThumbnailCache { id: cache; grabber: fake; settleTime: 10; enabled: true; ids: [2] }
+    // Each call is a new scene, as an event gives.
+    function show(executable, x) {
+        cache.locker.executable = executable;
+        cache.crops = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: 100, height: 100}};
+    }
+    function read() { return {shots: root.shots, frames: Object.keys(cache.frames)}; }
+    Timer {
+        interval: 200; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.show("/usr/bin/ls", 0);
+            } else if (step === 1) {
+                root.result.error = root.read();
+                cache.locker.timeoutMs = 50;
+                root.show("/nonexistent/pgrep", 1);
+            } else if (step === 2) {
+                root.result.unstarted = root.read();
+                cache.locker.timeoutMs = 2000;
+                root.swap = "/usr/bin/ls";
+                root.show("/usr/bin/false", 2);
+            } else if (step === 3) {
+                root.result.confirm = root.read();
+                root.swap = "";
+                root.show("/usr/bin/false", 3);
+            } else {
+                root.result.next = root.read();
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
