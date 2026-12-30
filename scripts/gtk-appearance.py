@@ -31,9 +31,11 @@ PAPIRUS_THEMES = {True: "Papirus-Dark", False: "Papirus"}  # keyed by dark mode
 PAPIRUS_GENERATED = "SwayShell-Papirus-"
 PAPIRUS_TEMPLATE = "blue"  # the folder variant that is repainted with the chosen color
 PAPIRUS_STAMP = "X-SwayShell-Source"  # index.theme key: the Papirus files a theme was painted from
+PAPIRUS_ICONS = "X-SwayShell-Icons"  # index.theme key: fingerprint of the icons written in a theme
 # Names we have ever generated, with the Papirus theme they inherit and their color.
 GENERATED_NAME = re.compile(r"SwayShell-(Papirus(?:-Dark)?)-[a-z0-9]+(?:-[a-z0-9]+)*")
 GENERATED_ICON = re.compile(r"[A-Za-z0-9]+(?:[_.+-][A-Za-z0-9]+)*\.svg")  # any icon name: aliases vary
+LEGACY_ICON = re.compile(r"(folder|user)(?:-[a-z0-9-]+)?\.svg")  # themes without PAPIRUS_ICONS
 PROVISIONAL_ICONS = b"# swayshell-provisional-icons"  # settings.ini comment
 SVG_PAINT = re.compile(r"""((?:fill|stroke|stop-color|color)\s*[=:]\s*["']?)(#[0-9a-fA-F]{6})\b""")
 THUNAR_SETTINGS = {
@@ -670,6 +672,11 @@ def source_stamp(sources):
     return digest.hexdigest()
 
 
+def icons_stamp(names):
+    """A fingerprint of the exact set of icons of a generated theme (paths inside it)."""
+    return hashlib.sha256(b"\0".join(sorted(map(os.fsencode, names)))).hexdigest()
+
+
 def own_theme(theme):
     """Whether `theme` is a directory written by swayshell with nothing else added to it."""
     name = GENERATED_NAME.fullmatch(theme.name)
@@ -677,8 +684,11 @@ def own_theme(theme):
     if not name or theme.is_symlink() or index.is_symlink() or not index.is_file():
         return False
     header = f"[Icon Theme]\nName={theme.name}\nInherits={name[1]}\nDirectories="
-    if not index.read_bytes().startswith(header.encode("ascii")):
+    content = index.read_bytes()
+    if not content.startswith(header.encode("ascii")):
         return False
+    listed = re.search(rf"(?m)^{PAPIRUS_ICONS}=(.*)$".encode("ascii"), content)
+    icons = []
     for entry in theme.rglob("*"):
         parts = entry.relative_to(theme).parts
         if parts == ("index.theme",):
@@ -689,10 +699,15 @@ def own_theme(theme):
             if entry.is_symlink() or not entry.is_dir():
                 return False
         # Earlier versions linked the icons instead of writing them; a link is removed, not followed.
-        elif len(parts) > 3 or not GENERATED_ICON.fullmatch(parts[2]) or (entry.is_dir() and
-                                                                        not entry.is_symlink()):
+        elif (
+            len(parts) > 3
+            or (entry.is_dir() and not entry.is_symlink())
+            or (not listed and not LEGACY_ICON.fullmatch(parts[2]))
+        ):
             return False
-    return True
+        else:
+            icons.append("/".join(parts))
+    return not listed or listed[1] == icons_stamp(icons).encode("ascii")
 
 
 def remove_old_themes(data, current):
@@ -743,8 +758,9 @@ def papirus_folder_theme(data, source, color):
             with open(theme / relative / target, "x", encoding="utf-8") as output:
                 output.write(recolor_folder(icon.read_text(encoding="utf-8"), main, color))
         directories = list(dict.fromkeys(relative for relative, _, _ in sources))
+        icons_key = icons_stamp(f"{relative}/{target}" for relative, target, _ in sources)
         index = (f"[Icon Theme]\nName={name}\nInherits={source.name}\n"
-                 f"Directories={','.join(directories)}\n{stamp}")
+                 f"Directories={','.join(directories)}\n{stamp}{PAPIRUS_ICONS}={icons_key}\n")
         for directory in directories:
             size = directory.split("x", 1)[0]
             index += f"\n[{directory}]\nSize={size}\nContext=Places\nType=Fixed\n"

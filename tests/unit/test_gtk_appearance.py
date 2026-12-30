@@ -274,6 +274,25 @@ class GtkAppearanceTests(unittest.TestCase):
             self.gtk["configure_gtk"]({**PALETTE, "accent": "#123456"})
         self.assertEqual((theme / "personal.txt").read_text(), "mine")
 
+    def test_an_svg_added_by_the_user_keeps_the_theme(self):
+        self.colored_papirus()
+        icons = self.root / "data/icons"
+        source = icons / "Papirus-Dark/48x48/places"
+        for color, added in (("111111", "mine.svg"), ("222222", "folder-mine.svg"),
+                             ("333333", os.fsdecode(b"\xff.svg"))):
+            with self.subTest(added=ascii(added)), patch("subprocess.run"):
+                theme = icons / f"SwayShell-Papirus-Dark-{color}"
+                self.gtk["configure_gtk"]({**PALETTE, "accent": f"#{color}"})
+                self.assertTrue(self.gtk["own_theme"](theme))
+                (theme / "48x48/places" / added).write_text("<svg/>")
+                self.assertFalse(self.gtk["own_theme"](theme))
+                # Neither a Papirus change nor another color may take the added icon away.
+                (source / f"folder-blue-{color}.svg").write_text('<svg><path fill="#2020cc"/></svg>')
+                self.gtk["configure_gtk"]({**PALETTE, "accent": f"#{color}"})
+                self.assertFalse((theme / f"48x48/places/folder-{color}.svg").exists())
+                self.gtk["configure_gtk"](PALETTE)
+                self.assertEqual((theme / "48x48/places" / added).read_text(), "<svg/>")
+
     def old_theme(self, name, header=None):
         """A theme in the shape of the earlier generated ones: links to the Papirus icons."""
         theme = self.root / "data/icons" / name
@@ -292,6 +311,9 @@ class GtkAppearanceTests(unittest.TestCase):
                 self.old_theme("SwayShell-Papirus-Dark-red"),
                 self.old_theme("Personal-Dark")]
         (kept[1] / "48x48/places/extra.txt").write_text("mine")
+        # Without a list of generated icons, only folder and user names count as generated.
+        kept.append(self.old_theme("SwayShell-Papirus-Dark-blue"))
+        (kept[-1] / "48x48/places/mine.svg").write_text("<svg/>")
         linked = self.old_theme("SwayShell-Papirus-Dark-pink")
         outside = self.root / "outside"
         linked.rename(outside)
