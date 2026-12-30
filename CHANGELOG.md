@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.128
+
 - **Autorizar un módulo ya no pide una terminal desde la ventana de módulos.** Una ventana aparte muestra
   el nombre del módulo y el aviso de riesgo, y pregunta Sí o No: solo «Sí» autoriza, el foco empieza en
   «No» y «Sí» se activa al cabo de un segundo. El ID, el origen, el commit, el SHA-256 y lo que el módulo
