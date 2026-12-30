@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 
-from swayshell import shell_update, units
+from swayshell import shell_update, task_progress, units
 from swayshell.config import ConfigError
 from swayshell.i18n import using_language
 
@@ -749,15 +749,47 @@ class ShellUpdateTests(unittest.TestCase):
         self.newer_version()
         self.assertEqual(self.run_update("y")[0], 0)
         local = self.add_commit(self.clone, "personal", "local work after update")
-        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+        directory = task_progress.create("Update", str(self.root))
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}):
             self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0)
         backups = self.git(self.clone, "for-each-ref", "--format=%(refname:short)",
                            "refs/heads/swayshell-backup-*").splitlines()
         self.assertEqual(len(backups), 1)
         self.assertIn(backups[0], output.getvalue())
+        notice, = task_progress.read(directory)["notices"]
+        self.assertIn(backups[0], notice)
         self.assertEqual(self.git(self.clone, "rev-parse", backups[0]), local)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
         self.assertEqual(self.git(self.clone, "show", backups[0] + ":personal"), "local work after update")
+
+    def rollback_notices(self, *, forget_installed=False):
+        """Roll back an update with no commits of the person's: its output and window notices."""
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        if forget_installed:
+            # A checkpoint saved by an earlier version does not say what that update installed.
+            checkpoint = self.root / "state/swayshell/last-working.json"
+            data = json.loads(checkpoint.read_text())
+            del data["installed"]
+            checkpoint.write_text(json.dumps(data))
+        directory = task_progress.create("Update", str(self.root))
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}):
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0)
+        return output.getvalue(), task_progress.read(directory)["notices"]
+
+    def test_rollback_without_own_commits_does_not_mention_them(self):
+        output, notices = self.rollback_notices()
+        self.assertEqual(notices, [])
+        self.assertNotIn("local branch", output)
+
+    def test_rollback_that_cannot_tell_whose_commits_uses_a_neutral_notice(self):
+        output, notices = self.rollback_notices(forget_installed=True)
+        notice, = notices
+        self.assertIn("before restoring is saved in the local branch swayshell-backup-", notice)
+        self.assertNotIn("commits", notice)
+        self.assertIn(notice, output)
 
     def test_checkpoint_rejects_commit_absent_from_installed_repository(self):
         foreign = self.newer_version()
@@ -921,6 +953,36 @@ class ShellUpdateTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
         self.assertEqual(entered, [True])
         install.assert_not_called()
+
+    def test_interrupting_during_the_preview_leaves_no_temporary_folder(self):
+        self.newer_version()
+        temporary = self.root / "tmp"
+        temporary.mkdir()
+        transport = shell_update.subprocess.run.side_effect
+        created = []
+
+        def interrupt_during_fetch(args, **options):
+            result = transport(args, **options)
+            if "fetch" in args:
+                created.extend(temporary.glob("swayshell-update-*"))
+                os.kill(os.getpid(), signum)
+            return result
+
+        shell_update.subprocess.run.side_effect = interrupt_during_fetch
+        # SIGTERM: the command is stopped. SIGHUP: its terminal is closed.
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=signum.name):
+                created.clear()
+                # Stands for the default action, which would end this test process without any cleanup.
+                unguarded = Mock()
+                self.addCleanup(signal.signal, signum, signal.signal(signum, unguarded))
+                with patch.object(tempfile, "tempdir", str(temporary)):
+                    status, output, prompt = self.run_update("y")
+                unguarded.assert_not_called()
+                self.assertEqual(status, 1, output)
+                prompt.assert_not_called()
+                self.assertEqual(len(created), 1)
+                self.assertEqual(list(temporary.iterdir()), [])
 
     def test_failed_automatic_recovery_explains_manual_recovery_in_both_languages(self):
         self.newer_version()
@@ -1597,6 +1659,75 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertIn("You are up to date.\n", output)
         prompt.assert_not_called()
 
+    def window_summary(self):
+        """What the progress window would end with after an update in Spanish that applies nothing."""
+        directory = task_progress.create("Update", str(self.root))
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}):
+            status, output, _ = self.run_update(language="es")
+        self.assertEqual(status, 0, output)
+        return task_progress.read(directory)["summary"]
+
+    def test_progress_window_says_it_was_already_up_to_date(self):
+        self.assertEqual(self.window_summary(), "Ya estás al día · v0.0.1")
+
+    def test_progress_window_shows_each_step_and_ends_saying_it_restored(self):
+        self.newer_version()
+        directory = task_progress.create("Update", str(self.root))
+        real_cli, steps = shell_update.run_cli, []
+
+        def fail_apply(cli, command, error):
+            steps.append(task_progress.read(directory)["status"])
+            if len(steps) == 1:
+                raise shell_update.UpdateError(error)
+            return real_cli(cli, command, error)
+
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}), \
+                patch.object(shell_update, "run_cli", side_effect=fail_apply), \
+                patch("swayshell.task_progress.ask", return_value=True):
+            status, output, _ = self.run_update(language="es")
+        self.assertEqual(status, 1, output)
+        self.assertEqual(steps[0], "Aplicando la configuración…")
+        state = task_progress.read(directory)
+        self.assertEqual(state["status"], "Restaurando la versión anterior…")
+        self.assertEqual(state["summary"], "La actualización ha fallado y se ha restaurado la versión anterior.")
+        # The person made no commits: nothing to say about them.
+        self.assertEqual(state["notices"], [])
+        self.assertNotIn("rama local", output)
+
+    def test_progress_window_warns_about_the_keys_after_restoring(self):
+        helper = self.upstream / "scripts/sway-keys.sh"
+        helper.parent.mkdir()
+        helper.write_text("#!/bin/sh\nexit 2\n")
+        self.git(self.upstream, "add", "--", "scripts")
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        helper.write_text((ROOT / "scripts/sway-keys.sh").read_text())
+        self.git(self.upstream, "add", "--", "scripts")
+        self.add_commit(self.upstream, "changed", "panel shortcuts")
+        directory = task_progress.create("Update", str(self.root))
+        real_cli, calls = shell_update.run_cli, []
+
+        def fail_apply(cli, command, error):
+            calls.append(command)
+            if len(calls) == 1:
+                raise shell_update.UpdateError(error)
+            return real_cli(cli, command, error)
+
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}), \
+                patch.object(shell_update, "run_cli", side_effect=fail_apply), \
+                patch("swayshell.task_progress.ask", return_value=True):
+            status, output, _ = self.run_update(language="es")
+        self.assertEqual(status, 1, output)
+        state = task_progress.read(directory)
+        self.assertEqual(state["summary"], "La actualización ha fallado y se ha restaurado la versión anterior.")
+        notice, = state["notices"]
+        self.assertIn("Super+Tab pueden no responder", notice)
+        self.assertIn("recarga Sway", notice)
+
+    def test_progress_window_says_it_is_ahead_of_the_stable_release(self):
+        self.add_commit(self.clone, "local", "ahead")
+        self.assertIn("por delante del último release estable", self.window_summary())
+
     def test_grouped_change_list_keeps_the_total_cap(self):
         total = shell_update.SUBJECT_LIMIT + 3
         for index in range(total):
@@ -2242,11 +2373,16 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertIn("is kept next to", output)
         self.assertNotIn("\x1b", output)
         self.assertEqual(self.snapshot(), before)
-        status, output, _ = self.run_update("y")
+        directory = task_progress.create("Update", str(self.root))
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}), \
+                patch("swayshell.task_progress.ask", return_value=True):
+            status, output, _ = self.run_update("y")
         self.assertEqual(status, 0, output)
         backup, = (item for item in self.clone.parent.iterdir() if item != self.clone)
         self.assertTrue(backup.name.startswith("swayshell-src.previous."), backup.name)
         self.assertIn(str(backup), output)
+        notice, = task_progress.read(directory)["notices"]
+        self.assertIn(str(backup), notice)
         self.assertEqual((backup / "first").read_text(), "personal edit")
         self.assertEqual(os.readlink(backup / "published"), str(outside))
         self.assertEqual((backup / "notes\x1b[31m.txt").read_text(), "mine")

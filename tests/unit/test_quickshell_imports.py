@@ -10,9 +10,10 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 SHELL = ROOT / "shell"
 IMPORT = re.compile(r"^[ \t]*\.?import[ \t]+Quickshell(?:\.[A-Za-z0-9_]+)*(?=[ \t;\r\n]|$)")
-# Only the main shell, the standalone Polkit agent, the installer and the module authorization windows are entry
-# points outside core.
-ENTRY_POINTS = {SHELL / "shell.qml", SHELL / "polkit.qml", SHELL / "installer" / "installer.qml", SHELL / "trust.qml"}
+# Only the main shell, the standalone Polkit agent, the installer window, the window of a long task and the module
+# authorization window are entry points outside core.
+ENTRY_POINTS = {SHELL / "shell.qml", SHELL / "polkit.qml", SHELL / "installer" / "installer.qml",
+                SHELL / "task.qml", SHELL / "trust.qml"}
 
 
 class QuickshellImportsTest(unittest.TestCase):

@@ -9793,6 +9793,19 @@ class SecurityWindowSourceTests(unittest.TestCase):
     def test_the_unreleased_changes_have_no_entry_twice(self):
         self.assertEqual(self.repeated_unreleased_titles(self.read("CHANGELOG.md")), [])
 
+    # A release leaves the section empty: one blank line between its title and the next is enough.
+    UNRELEASED_ENDS_BLANK = r"(?ms)^## Sin publicar\n(?:(?:(?!^## ).)*\n)?\n## "
+
+    def test_the_unreleased_section_ends_with_a_blank_line(self):
+        self.assertRegex(self.read("CHANGELOG.md"), self.UNRELEASED_ENDS_BLANK)
+        for body in ("\n", "\n- a\n\n"):
+            self.assertRegex(f"## Sin publicar\n{body}## v1\n", self.UNRELEASED_ENDS_BLANK)
+        for body in ("", "\n- a\n"):
+            self.assertNotRegex(f"## Sin publicar\n{body}## v1\n", self.UNRELEASED_ENDS_BLANK)
+
+    def test_every_changelog_section_starts_after_a_blank_line(self):
+        self.assertEqual(re.findall(r"(?m)(?<!\n\n)^## .*", self.read("CHANGELOG.md")), [])
+
     def test_a_repeated_entry_is_found_whatever_its_issue_number_looks_like(self):
         forms = (("A (PR 1, refs #1).", "A (PR 1, refs #2)."), ("A (refs #1).", "A (refs #2)."),
                  ("A (#1).", "A (#2)."), ("A (refs #1).", "A."), ("A\n  (#1).", "A (refs #2)."),
