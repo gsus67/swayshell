@@ -70,7 +70,16 @@ def discard_typed_input():
         termios.tcflush(sys.stdin, termios.TCIFLUSH)
 
 
+def window_prompt(key, **args):
+    """The question as a window asks it: without the hint about which keys answer it."""
+    return re.sub(r"\s*\[[sSyY]/[nN]\]\s*$", "", t(key, **args))
+
+
 def confirm(key, **args):
+    from swayshell import task_progress  # here: task_progress imports config, which imports this module
+
+    if task_progress.active() is not None:
+        return task_progress.ask("yesno", window_prompt(key, **args)) is True
     if sys.stdin is None or not sys.stdin.isatty():
         return False
     # Enter accepts, so one typed during a download must not answer yes.

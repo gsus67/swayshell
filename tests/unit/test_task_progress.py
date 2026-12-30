@@ -1,0 +1,495 @@
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from typing import ClassVar
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT / "shell/core"))
+sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import run_in_group
+
+import task_runner
+from swayshell import task_progress
+from swayshell.i18n import confirm, t, using_language
+
+QS = shutil.which("quickshell") or shutil.which("qs")
+
+# Stands for the window: it says it is ready, answers as told and records what it saw.
+FAKE_WINDOW = '''
+import json, os, sys, time
+from pathlib import Path
+directory = Path(os.environ["SWAYSHELL_TASK_DIR"])
+answer, action, record = json.loads(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+(directory / "ready").write_text("1")
+seen, answered = [], None
+deadline = time.monotonic() + 20
+while time.monotonic() < deadline:
+    state = json.loads((directory / "state.json").read_text())
+    if not seen or seen[-1] != state:
+        seen.append(state)
+        record.write_text(json.dumps(seen))
+    question = state["question"]
+    if action == "close" and "working" in state["log"]:
+        break
+    if action == "cancel" and "working" in state["log"]:
+        (directory / "cancel").write_text("1")
+    if question and question["id"] != answered:
+        answered = question["id"]
+        (directory / "answers.json").write_text(json.dumps({"id": answered, "value": answer}))
+        if action == "close-after-answer":
+            break
+    if state["phase"] != "running":
+        break
+    time.sleep(0.02)
+'''
+
+# Stands for an engine: progress, one question, then the exit status it is told to give.
+FAKE_ENGINE = '''
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from swayshell import task_progress
+mode, marker = sys.argv[2], Path(sys.argv[3])
+print("\\x1b[31mworking\\x1b[0m", flush=True)
+if mode == "sleep":
+    time.sleep(20)
+if not task_progress.ask("yesno", "Continue?", text="one file"):
+    sys.exit(1)
+time.sleep(0.3)
+marker.write_text("done")
+if mode == "summary":
+    task_progress.note("Freed 1 MiB")
+sys.exit({"ok": 0, "summary": 0, "fail": 1, "auth": 126}[mode])
+'''
+
+
+class TaskStateTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.runtime = temporary.name
+        self.directory = task_progress.create("Title", self.runtime)
+
+    def answer_later(self, value, identifier=None):
+        def run():
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                question = task_progress.read(self.directory)["question"]
+                if question:
+                    task_progress.atomic_json(self.directory / "answers.json",
+                                              {"id": identifier or question["id"], "value": value})
+                    return
+                time.sleep(0.01)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.addCleanup(thread.join, 6)
+
+    def ask(self, *args, **options):
+        return task_progress.ask(*args, directory=self.directory, timeout=2, **options)
+
+    def test_folder_is_private_and_starts_running_without_percentage(self):
+        self.assertEqual(stat.S_IMODE(self.directory.stat().st_mode), 0o700)
+        self.assertEqual(self.directory.parent, Path(self.runtime))
+        state = task_progress.read(self.directory)
+        self.assertEqual((state["title"], state["phase"], state["percent"], state["question"], state["cancellable"]),
+                         ("Title", "running", -1, None, True))
+
+    def test_accepting_ends_the_chance_to_cancel(self):
+        self.answer_later(True)
+        self.assertIs(self.ask("yesno", "Continue?"), True)
+        state = task_progress.read(self.directory)
+        self.assertEqual((state["question"], state["cancellable"], state["declined"]), (None, False, False))
+
+    def test_declining_is_remembered_and_stays_cancellable(self):
+        self.answer_later(False)
+        self.assertIs(self.ask("yesno", "Continue?"), False)
+        state = task_progress.read(self.directory)
+        self.assertEqual((state["cancellable"], state["declined"]), (True, True))
+
+    def test_list_and_text_answers_are_checked(self):
+        self.answer_later("b")
+        self.assertEqual(self.ask("list", "Which?", options=["a", "b"]), "b")
+        self.answer_later("host")
+        self.assertEqual(self.ask("text", "Name?"), "host")
+
+    def test_wrong_answers_are_ignored(self):
+        for kind, value, identifier in (("yesno", "yes", None), ("list", "z", None), ("yesno", True, 99)):
+            with self.subTest(kind=kind, value=value, identifier=identifier):
+                self.answer_later(value, identifier)
+                self.assertIsNone(task_progress.ask(kind, "?", options=["a"], directory=self.directory, timeout=0.3))
+
+    def test_a_closed_or_cancelled_window_answers_nothing(self):
+        for name in ("closed", "cancel"):
+            with self.subTest(name):
+                (self.directory / name).write_text("1")
+                self.answer_later(True)
+                self.assertIsNone(self.ask("yesno", "Continue?"))
+                (self.directory / name).unlink()
+
+    def test_only_an_own_absolute_folder_counts_as_a_task(self):
+        for value in (None, "", "relative", self.runtime + "/missing"):
+            environment = {} if value is None else {task_progress.TASK_ENV: value}
+            with self.subTest(value=value), patch.dict(os.environ, environment):
+                if value is None:
+                    os.environ.pop(task_progress.TASK_ENV, None)
+                self.assertIsNone(task_progress.active())
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(self.directory)}):
+            self.assertEqual(task_progress.active(), self.directory)
+
+    def test_confirm_asks_in_the_window_without_the_key_hint(self):
+        asked = []
+
+        def ask(kind, prompt, **_options):
+            asked.append((kind, prompt))
+            return True
+
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(self.directory)}), \
+                patch.object(task_progress, "ask", ask), using_language("es"):
+            self.assertTrue(confirm("startmenu.terminal_confirm"))
+        self.assertEqual(asked, [("yesno", "¿Continuar?")])
+
+
+class TaskRunnerTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.record = self.root / "record.json"
+        self.marker = self.root / "marker"
+        self.enterContext(patch.dict(os.environ, {"XDG_RUNTIME_DIR": temporary.name}))
+        self.enterContext(using_language("en"))
+
+    def run_task(self, mode, answer=True, action="answer", window=None):
+        engine = [sys.executable, "-I", "-c", FAKE_ENGINE, str(ROOT / "lib"), mode, str(self.marker)]
+        window = window or [sys.executable, "-I", "-c", FAKE_WINDOW, json.dumps(answer), action, str(self.record)]
+        return task_runner.run_task("Title", engine, window, ready_timeout=10)
+
+    def states(self):
+        return json.loads(self.record.read_text())
+
+    def leftovers(self):
+        return list(self.root.glob("swayshell-task.*"))
+
+    def test_progress_question_and_success(self):
+        self.assertTrue(self.run_task("ok"))
+        states = self.states()
+        question = next(state["question"] for state in states if state["question"])
+        self.assertEqual((question["kind"], question["prompt"], question["text"]), ("yesno", "Continue?", "one file"))
+        last = states[-1]
+        self.assertEqual((last["phase"], last["percent"], last["status"]), ("done", 100, t("task.done")))
+        self.assertIn("working", last["log"])
+        self.assertNotIn("\x1b", last["log"])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_failure_says_one_sentence_and_keeps_the_log(self):
+        self.assertTrue(self.run_task("fail"))
+        last = self.states()[-1]
+        self.assertEqual((last["phase"], last["status"], last["percent"]), ("error", t("task.failed"), -1))
+
+    def test_the_engine_can_give_its_own_final_sentence(self):
+        self.assertTrue(self.run_task("summary"))
+        self.assertEqual(self.states()[-1]["status"], "Freed 1 MiB")
+
+    def test_declining_or_dismissing_the_password_is_not_an_error(self):
+        for mode, answer in (("ok", False), ("auth", True)):
+            with self.subTest(mode=mode, answer=answer):
+                self.assertTrue(self.run_task(mode, answer))
+                last = self.states()[-1]
+                self.assertEqual((last["phase"], last["status"]), ("cancelled", t("startmenu.terminal_cancelled")))
+
+    def test_cancel_stops_the_engine_before_it_starts_changing_things(self):
+        started = time.monotonic()
+        self.assertTrue(self.run_task("sleep", action="cancel"))
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(self.states()[-1]["phase"], "cancelled")
+        self.assertFalse(self.marker.exists())
+
+    def test_closing_the_window_before_accepting_stops_the_engine(self):
+        started = time.monotonic()
+        self.assertTrue(self.run_task("sleep", action="close"))
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_closing_the_window_after_accepting_lets_the_engine_finish(self):
+        self.assertTrue(self.run_task("ok", action="close-after-answer"))
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_window_that_does_not_start_runs_nothing(self):
+        for window in ([str(self.root / "missing")], [sys.executable, "-I", "-c", "raise SystemExit(1)"]):
+            with self.subTest(window=window):
+                self.assertFalse(self.run_task("ok", window=window))
+                self.assertFalse(self.marker.exists())
+                self.assertEqual(self.leftovers(), [])
+
+
+class TaskRoutingTest(unittest.TestCase):
+    FOOT: ClassVar[list[str]] = ["/usr/bin/foot", "--", "/usr/bin/python3", "engine"]
+
+    def route(self, engine, action, *, installed=True, shown=True):
+        calls = []
+        with patch.object(task_runner, "run_task", lambda *args, **_kw: calls.append(("window", args)) or shown), \
+                patch.object(task_runner.os, "execv", lambda path, args: calls.append(("foot", args))), \
+                patch.object(task_runner, "component_ready", lambda *_args: installed):
+            task_runner.main([engine, "en", action, "", "--", *self.FOOT])
+        return calls
+
+    def test_declared_actions_run_in_the_window(self):
+        for engine, action in (("maintenance", "add-flathub"), ("maintenance", "shell-update"),
+                               ("maintenance", "shell-update-main"), ("maintenance", "shell-rollback"),
+                               *(("cleanup", action) for action in
+                                 ("tmp", "cache", "packages", "orphans", "coredumps", "journal"))):
+            with self.subTest(action=action):
+                calls = self.route(engine, action)
+                self.assertEqual([kind for kind, _ in calls], ["window"])
+                command = calls[0][1][1]
+                self.assertEqual(command[:2], ["/usr/bin/python3", "-B"])
+                self.assertIn(action, command)
+
+    def test_anything_else_keeps_its_terminal(self):
+        for label, options, engine, action in (
+                ("undeclared", {}, "maintenance", "upgrade"),
+                ("needs a password in a terminal", {"installed": False}, "maintenance", "shell-update")):
+            with self.subTest(label):
+                self.assertEqual(self.route(engine, action, **options), [("foot", self.FOOT)])
+
+    def test_terminal_again_when_the_window_does_not_start(self):
+        calls = self.route("cleanup", "tmp", shown=False)
+        self.assertEqual([kind for kind, _ in calls], ["window", "foot"])
+
+    def test_other_engines_are_refused(self):
+        self.assertEqual(task_runner.main(["other", "en", "tmp", "", "--", *self.FOOT]), 2)
+        self.assertEqual(task_runner.main(["cleanup", "en", "tmp", "", "--", "foot"]), 2)
+
+
+class EngineTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = task_progress.create("Title", temporary.name)
+        self.enterContext(patch.dict(os.environ, {task_progress.TASK_ENV: str(self.directory)}))
+        self.enterContext(using_language("en"))
+
+    def test_maintenance_does_not_wait_for_enter_and_tells_a_cancellation(self):
+        import maintenance
+
+        with patch("builtins.input", side_effect=AssertionError("no terminal")), patch("builtins.print"):
+            self.assertEqual(maintenance.finish_terminal(1), 1)
+            self.assertFalse(task_progress.read(self.directory)["declined"])
+            self.assertEqual(maintenance.finish_terminal(None), 0)
+        self.assertTrue(task_progress.read(self.directory)["declined"])
+
+    def test_cleanup_shows_what_it_will_delete_before_asking(self):
+        import cleanup
+
+        asked = []
+        planned = {"old.log": cleanup.Node("old.log", None)}
+        plan = cleanup.LocalPlan(Path("/tmp"), (), planned=planned)  # noqa: S108 - nothing is read or deleted
+        with patch.object(task_progress, "ask", lambda *args, **options: asked.append((args, options))), \
+                patch.object(cleanup, "local_plan", lambda *_args: plan), \
+                patch.object(cleanup, "open_targets", lambda _proc: set()), \
+                patch.object(cleanup, "allocated", lambda _infos: 2048), \
+                patch.object(cleanup, "execute_local", side_effect=AssertionError("not accepted")), \
+                patch("builtins.print"):
+            self.assertEqual(cleanup.terminal("tmp"), 0)
+        (args, options), = asked
+        self.assertEqual(args, ("yesno", "Proceed with cleanup?"))
+        self.assertIn("2.0 KiB", options["text"])
+        self.assertIn("old.log", options["text"])
+
+    def test_cleanup_ends_with_the_space_it_freed(self):
+        import cleanup
+
+        with patch("builtins.print"), patch.object(cleanup, "available", lambda *_args: False):
+            cleanup.report(cleanup.Result(freed=1048576))
+        self.assertIn("1.0 MiB", task_progress.read(self.directory)["summary"])
+
+
+FIXTURE = '''
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var sent: []
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function snapshot() {
+        const fill = find(view, "progressFill");
+        return {
+            details: view.details,
+            log: find(view, "detailsLog").visible,
+            review: find(view, "reviewText").visible,
+            status: find(view, "statusText").text,
+            fill: Math.round(fill.width / fill.parent.width * 100),
+            failed: Qt.colorEqual(fill.color, Theme.critical),
+            yes: find(view, "yesButton").visible,
+            cancel: find(view, "cancelButton").visible && find(view, "cancelButton").enabled,
+            close: find(view, "closeButton").visible,
+        };
+    }
+
+    Window {
+        visible: true
+        width: 600
+        height: 500
+
+        TaskView {
+            id: view
+            width: 600
+            height: 500
+            onAnswered: (id, value) => root.sent.push([id, value])
+            onCancelRequested: root.sent.push("cancel")
+            onCloseRequested: root.sent.push("close")
+        }
+    }
+
+    function state(changes) {
+        return Object.assign({title: "Title", phase: "running", status: "Working", percent: -1,
+            question: null, log: "", cancellable: true}, changes);
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            const states = [];
+            view.task = root.state({});
+            states.push(root.snapshot());
+            view.task = root.state({question: {id: 1, kind: "yesno", prompt: "Continue?", text: "old.log", options: []},
+                log: "rm old.log"});
+            states.push(root.snapshot());
+            // A preview that was only printed is shown with its question, not hidden in Details.
+            view.task = root.state({question: {id: 1, kind: "yesno", prompt: "Update?", text: "", options: []},
+                log: "new commits"});
+            states.push(root.snapshot());
+            root.find(view, "yesButton").clicked();
+            root.find(view, "noButton").clicked();
+            root.find(view, "cancelButton").clicked();
+            view.task = root.state({question: {id: 2, kind: "list", prompt: "Which?", text: "", options: ["a", "b"]}});
+            root.find(view, "option1").clicked();
+            view.task = root.state({question: {id: 3, kind: "text", prompt: "Name?", text: "", options: []}});
+            root.find(view, "answerField").text = "host";
+            root.find(view, "acceptButton").clicked();
+            view.task = root.state({cancellable: false, percent: 25, log: "rm old.log"});
+            root.find(view, "detailsButton").clicked();
+            states.push(root.snapshot());
+            view.task = root.state({phase: "error", status: "It failed.", cancellable: false});
+            states.push(root.snapshot());
+            view.task = root.state({phase: "done", status: "Done.", percent: 100, cancellable: false});
+            root.find(view, "closeButton").clicked();
+            states.push(root.snapshot());
+            console.info("RESULT " + JSON.stringify({states: states, sent: root.sent}));
+            Qt.quit();
+        }
+    }
+}
+'''
+
+
+def environment(directory):
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+           "QT_QUICK_BACKEND": "software", "QT_LOGGING_RULES": "*.debug=true",
+           "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+           "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+    env.pop("WAYLAND_DISPLAY", None)
+    return env
+
+
+@unittest.skipUnless(QS, "quickshell is not installed")
+class TaskWindowTest(unittest.TestCase):
+    def run_quickshell(self, path, env):
+        try:
+            result = run_in_group([QS, "-p", str(path), "--no-color"], env=env, timeout=30)
+        except subprocess.TimeoutExpired as error:
+            self.fail(str(error.stderr)[-2500:])
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output[-2500:])
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+            self.assertNotIn(error, output)
+        return output
+
+    def test_bar_question_details_and_buttons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text(FIXTURE, encoding="utf-8")
+            output = self.run_quickshell(root / "shell.qml", environment(directory))
+        line = next((line for line in output.splitlines() if "RESULT " in line), None)
+        self.assertIsNotNone(line, output[-2500:])
+        result = json.loads(line.split("RESULT ", 1)[1])
+        common = {"details": False, "log": False, "review": False, "status": "Working", "fill": 25,
+                  "failed": False, "yes": False, "cancel": True, "close": False}
+        self.assertEqual(result["states"], [
+            common,
+            {**common, "review": True, "status": "Continue?", "yes": True},
+            {**common, "review": True, "status": "Update?", "yes": True},
+            {**common, "details": True, "log": True, "cancel": False},
+            {**common, "details": True, "log": False, "status": "It failed.", "fill": 100, "failed": True,
+             "cancel": False, "close": True},
+            {**common, "details": True, "log": False, "status": "Done.", "fill": 100,
+             "cancel": False, "close": True},
+        ])
+        self.assertEqual(result["sent"],
+                         [[1, True], [1, False], "cancel", [2, "b"], [3, "host"], "close"])
+
+    def test_the_window_process_reports_ready_and_quits_when_cancelled_work_is_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            task = task_progress.create("Title", directory)
+            task_progress.update(task, phase="done", status="Done.")
+            env = {**environment(directory), task_progress.TASK_ENV: str(task),
+                   "SWAYSHELL_TASK_PREVIEW": "close"}
+            self.run_quickshell(ROOT / "shell/task.qml", env)
+            self.assertTrue((task / "ready").is_file())
+
+
+class TaskWiringTest(unittest.TestCase):
+    def test_the_window_is_a_separate_process_without_hot_reload(self):
+        qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
+        self.assertIn("settings.watchFiles: false", qml)
+
+    def test_the_menu_sends_only_declared_actions_to_the_runner(self):
+        qml = (ROOT / "shell/core/MaintenanceService.qml").read_text(encoding="utf-8")
+        self.assertIn('(data.window_actions || []).includes(action)', qml)
+        self.assertIn('(data.window_cleanup || []).includes(action)', qml)
+
+    def test_the_menu_data_lists_the_actions_the_window_can_take(self):
+        import maintenance
+
+        with patch.object(maintenance, "component_available", lambda name: name == "flatpak"):
+            self.assertEqual(maintenance.window_actions(), ["add-flathub"])
+        with patch.object(maintenance, "component_available", lambda _name: True):
+            self.assertEqual(maintenance.window_actions(),
+                             ["add-flathub", "shell-rollback", "shell-update", "shell-update-main"])
+
+
+if __name__ == "__main__":
+    unittest.main()

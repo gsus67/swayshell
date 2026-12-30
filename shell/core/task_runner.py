@@ -1,0 +1,155 @@
+#!/usr/bin/python3
+"""Run a declared menu action behind the progress window; anything else keeps its terminal.
+
+task_runner.py ENGINE LANGUAGE ACTION VALUE -- TERMINAL_COMMAND...
+"""
+
+import contextlib
+import importlib
+import os
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+
+from swayshell import task_progress  # noqa: E402 - lib goes on sys.path first
+from swayshell.config import ConfigError  # noqa: E402 - lib goes on sys.path first
+from swayshell.i18n import t, using_language  # noqa: E402 - lib goes on sys.path first
+
+PYTHON = "/usr/bin/python3"
+QUICKSHELL = "/usr/bin/quickshell"
+STARTMENU = ROOT / "shell/modules/startmenu"
+ENGINES = {
+    "maintenance": lambda language, action, value: [str(STARTMENU / "maintenance.py"), "run", language, action, value],
+    "cleanup": lambda language, action, _value: [str(STARTMENU / "cleanup.py"), "terminal", language, action],
+}
+
+
+def component_ready(module, component):
+    """A missing component would be installed with a password typed in a terminal."""
+    return component is None or module.component_available(component)
+
+
+def wait_ready(directory, window, timeout):
+    deadline = time.monotonic() + timeout
+    while window.poll() is None and time.monotonic() < deadline:
+        if (directory / "ready").exists():
+            return True
+        time.sleep(0.05)
+    return (directory / "ready").exists()
+
+
+def stop(directory, engine):
+    """End the engine, unless what it does can no longer be cancelled."""
+    with task_progress.locked(directory):
+        # An answer given just before closing the window is still to be read.
+        pending = (directory / "answers.json").exists() and not (directory / "cancel").exists()
+        if pending or not task_progress.read(directory)["cancellable"]:
+            return False
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(engine.pid, signal.SIGTERM)
+    return True
+
+
+def follow(directory, command, environment, window):
+    """Run the engine, keep its output in the state and record how it ended."""
+    output = task_progress.Output()
+    try:
+        engine = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL,  # noqa: S603 - fixed engine
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError:
+        task_progress.update(directory, phase="error", status=t("task.failed"), cancellable=False)
+        return
+    stopped = dirty = False
+    published = 0.0
+    with engine:
+        source = engine.stdout.fileno()
+        reading = True
+        while True:
+            running = engine.poll() is None
+            chunk = b""
+            if reading and select.select([source], [], [], 0.2 if running else 0)[0]:
+                chunk = os.read(source, 65536)
+                reading = bool(chunk)
+                output.feed(chunk)
+                dirty = True
+            elif running and not reading:
+                time.sleep(0.2)
+            if dirty and time.monotonic() - published > 0.2:
+                task_progress.update(directory, log=output.text())
+                published, dirty = time.monotonic(), False
+            if running and not stopped:
+                closed = window.poll() is not None
+                if closed:
+                    (directory / "closed").touch()
+                if closed or (directory / "cancel").exists():
+                    stopped = stop(directory, engine)
+            if not running and not chunk:
+                break
+    state = task_progress.read(directory)
+    code = engine.returncode
+    percent = -1
+    if stopped or state["declined"] or code == 126:  # 126: the password dialog was dismissed
+        phase, status = "cancelled", t("startmenu.terminal_cancelled")
+    elif code == 0:
+        phase, status, percent = "done", state["summary"] or t("task.done"), 100
+    else:
+        phase, status = "error", state["summary"] or t("task.failed")
+    task_progress.update(directory, phase=phase, status=status, percent=percent, question=None,
+                         cancellable=False, log=output.text())
+
+
+def run_task(title, engine, window, *, ready_timeout=15):
+    """Show the window and run `engine` behind it; False, with nothing run, if the window does not start."""
+    try:
+        directory = task_progress.create(title)
+    except OSError:
+        return False
+    environment = {**os.environ, task_progress.TASK_ENV: str(directory), "PYTHONUNBUFFERED": "1"}
+    shown = None
+    try:
+        try:
+            shown = subprocess.Popen(window, env=environment, stdin=subprocess.DEVNULL)  # noqa: S603 - fixed window
+        except OSError:
+            return False
+        if not wait_ready(directory, shown, ready_timeout):
+            return False
+        follow(directory, engine, environment, shown)
+        shown.wait()  # the result stays until the person closes it
+        return True
+    finally:
+        if shown is not None and shown.poll() is None:
+            shown.kill()
+            shown.wait(timeout=5)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def main(arguments):
+    if len(arguments) < 6 or arguments[4] != "--" or arguments[0] not in ENGINES or not os.path.isabs(arguments[5]):
+        return 2
+    name, language, action, value = arguments[:4]
+    terminal = arguments[5:]
+    try:
+        with using_language(language):
+            module = importlib.import_module(name)
+            declared = module.WINDOW_ACTIONS.get(action)
+            if declared and component_ready(module, declared[0]):
+                engine = [PYTHON, "-B", *ENGINES[name](language, action, value)]
+                window = [QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/task.qml")]
+                if run_task(t(declared[1]), engine, window):
+                    return 0
+    except (OSError, ConfigError, ImportError) as error:
+        print(error, file=sys.stderr)
+    os.execv(terminal[0], terminal)  # noqa: S606 - the menu's own terminal command, no shell
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

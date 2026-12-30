@@ -1,0 +1,147 @@
+"""State of a long task, shared by the process that does it and the window that shows it.
+
+A private folder holds state.json (title, phase, sentence, percentage, question and log),
+answers.json (written by the window) and the marks "ready", "cancel" and "closed".
+"""
+
+import contextlib
+import fcntl
+import os
+import re
+import stat
+import tempfile
+import time
+from collections import deque
+from pathlib import Path
+
+from swayshell.config import ConfigError, atomic_json, load_json
+
+TASK_ENV = "SWAYSHELL_TASK_DIR"
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
+LINES, LINE_LENGTH, TEXT_LENGTH = 200, 200, 20000
+
+
+def create(title, runtime=None):
+    """The private folder of a new task, inside the runtime directory of the user."""
+    runtime = runtime or os.environ.get("XDG_RUNTIME_DIR", "")
+    if not os.path.isabs(runtime):
+        raise OSError("XDG_RUNTIME_DIR is not an absolute path")
+    directory = Path(tempfile.mkdtemp(prefix="swayshell-task.", dir=runtime))
+    atomic_json(directory / "state.json", {
+        "title": title, "phase": "running", "status": "", "percent": -1, "question": None, "asked": 0,
+        "log": "", "cancellable": True, "declined": False, "summary": "",
+    })
+    return directory
+
+
+def active():
+    """The folder of the task this process works for, or None when it runs in a terminal."""
+    value = os.environ.get(TASK_ENV, "")
+    if not os.path.isabs(value):
+        return None
+    try:
+        info = os.lstat(value)
+    except OSError:
+        return None
+    private = stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+    return Path(value) if private else None
+
+
+def read(directory):
+    return load_json(directory / "state.json")
+
+
+@contextlib.contextmanager
+def locked(directory):
+    with open(directory / ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def update(directory, **fields):
+    with locked(directory):
+        atomic_json(directory / "state.json", {**read(directory), **fields})
+
+
+def note(sentence):
+    """The sentence the window ends with, instead of the generic one."""
+    directory = active()
+    if directory is not None:
+        update(directory, summary=sentence[:TEXT_LENGTH])
+
+
+def _stopped(directory):
+    return (directory / "cancel").exists() or (directory / "closed").exists()
+
+
+def _answer(path, identifier, kind, options):
+    try:
+        answer = load_json(path)
+    except (OSError, ConfigError):
+        return None  # not written yet
+    if not isinstance(answer, dict) or answer.get("id") != identifier:
+        return None
+    value = answer.get("value")
+    if kind == "yesno":
+        return value if isinstance(value, bool) else None
+    if not isinstance(value, str) or len(value) > TEXT_LENGTH:
+        return None
+    return value if kind == "text" or value in options else None
+
+
+def ask(kind, prompt, *, options=(), text="", directory=None, timeout=None):
+    """Ask in the window ("yesno", "list" or "text"); None when nobody can or will answer.
+
+    Accepting a yes/no question starts the work: from then on it cannot be cancelled.
+    """
+    directory = directory or active()
+    if directory is None:
+        return None
+    options = list(options)
+    answers = directory / "answers.json"
+    with locked(directory):
+        state = read(directory)
+        identifier = state["asked"] + 1
+        answers.unlink(missing_ok=True)
+        question = {"id": identifier, "kind": kind, "prompt": prompt, "text": text[:TEXT_LENGTH],
+                    "options": options}
+        atomic_json(directory / "state.json", {**state, "asked": identifier, "question": question})
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        # Read first what ended the wait: an answer written before the window closed is still found.
+        over = _stopped(directory) or (deadline is not None and time.monotonic() >= deadline)
+        value = _answer(answers, identifier, kind, options)
+        if value is not None or over:
+            break
+        time.sleep(0.1)
+    with locked(directory):
+        state = read(directory)
+        if (directory / "cancel").exists():
+            value = None
+        answers.unlink(missing_ok=True)
+        state["question"] = None
+        state["declined"] = value is None or value is False
+        if kind == "yesno" and value is True:
+            state["cancellable"] = False
+        atomic_json(directory / "state.json", state)
+    return value
+
+
+class Output:
+    """The newest lines of what the task prints, without terminal colours."""
+
+    def __init__(self):
+        self.lines = deque(maxlen=LINES)
+        self.partial = b""
+
+    def feed(self, chunk):
+        lines = (self.partial + chunk).replace(b"\r", b"\n").split(b"\n")
+        self.partial = lines.pop()[-LINE_LENGTH:]
+        self.lines.extend(filter(None, map(self.clean, lines)))
+
+    @staticmethod
+    def clean(line):
+        return ANSI.sub("", line.decode("utf-8", "replace")).rstrip()[:LINE_LENGTH]
+
+    def text(self):
+        return "\n".join(filter(None, [*self.lines, self.clean(self.partial)]))
