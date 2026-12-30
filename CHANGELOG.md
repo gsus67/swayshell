@@ -14,6 +14,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instalada y la nueva, los cambios, la pregunta y una frase corta por cada paso. Los avisos (copia
   anterior conservada, archivos distintos, cambios locales) siguen igual. Si algo falla, debajo del
   mensaje aparecen el comando, su salida y el código de salida para poder diagnosticarlo.
+
 ## v0.1.124
 
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había
