@@ -716,6 +716,8 @@ class GtkAppearanceTests(unittest.TestCase):
                     # Super+E skips the menu's check: the script itself says that nothing opened.
                     run.assert_called_once()
                     self.assertEqual(run.call_args.args[0][:2], ["/usr/bin/notify-send", "--"])
+                    self.assertIn(run.call_args.args[0][3], ("No file manager is installed.",
+                                                             "No hay ningún explorador de archivos instalado."))
 
     def test_the_thunar_settings_are_applied_only_once(self):
         failure = subprocess.CalledProcessError(1, "xfconf-query")

@@ -34,7 +34,13 @@ import exe_handler
 import exe_thumbnail
 import windows_vm
 from apps import discover as desktop_applications
-from default_apps import NAUTILUS, RECOMMENDED, file_manager, set_recommended, xdg_environment
+from default_apps import (
+    NAUTILUS,
+    RECOMMENDED,
+    file_manager,
+    set_recommended,
+    xdg_environment,
+)
 from swayshell import distro, shell_update, task_progress, vpn
 from swayshell.config import (
     atomic_json,

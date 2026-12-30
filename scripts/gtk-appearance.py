@@ -900,7 +900,7 @@ def apply_thunar_settings_once():
 def report_no_file_manager():
     """Super+E skips the menu's check and nobody reads our status: say here that nothing opened."""
     with using_language(configured_language()):
-        title, body = t("startmenu.this_pc"), t("startmenu.files_failed")
+        title, body = t("startmenu.this_pc"), t("startmenu.thunar_missing")
     try:
         subprocess.run([NOTIFY, "--", title, body], check=False, timeout=3)  # noqa: S603 - fixed notifier
     except (OSError, subprocess.SubprocessError):

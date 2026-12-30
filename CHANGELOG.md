@@ -16,6 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Este equipo aplica los ajustes de Thunar, una sola vez** (vista de iconos, barra de menú oculta, ruta
   y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Lo que
   cambies después en Thunar se conserva.
+
+## v0.1.135
+
 - **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin
   cambiar el tamaño de la ficha, y el botón Atrás del ratón vuelve a Ajustes rápidos desde los paneles sin
   botón propio en la barra, como Pantallas, Red o Batería, también sobre sus controles.
