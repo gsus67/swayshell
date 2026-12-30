@@ -59,6 +59,7 @@ from swayshell.sway_reload import (  # noqa: E402 - lib goes on sys.path first
     check_reload,
     deferred_stop,
     in_session,
+    reload_config,
 )
 from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
     DEFAULT_IMAGE,
@@ -207,6 +208,17 @@ DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MA
                     b"mod1+tab": NEXT_WINDOW, b"mod1+shift+tab": PREVIOUS_WINDOW}
 # Sway accepts several names for one modifier; compare combinations by a single one.
 MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4"}
+# Super+Space and Alt+F4 only reach who never changed or added a shortcut. They go in the managed block,
+# after the base, so that the base leaves everybody else's keys exactly as they were.
+NEW_SHORTCUTS_MARK = b"# swayshell new shortcuts"
+NEW_SHORTCUTS = (
+    b"bindsym --no-warn Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu",
+    b"bindsym Mod4+Control+space focus mode_toggle",
+    b"bindsym Mod1+F4 kill",
+)
+SHORTCUT_DIRECTIVE = re.compile(rb"\b(?:un)?bind(?:sym|code)\b", re.IGNORECASE)
+# The line of keybindings.conf with the reassignments made in Settings (shell/core/SwayKeys.js).
+OVERRIDES_TAG = b"# swayshell-overrides: "
 
 
 def client_colors(palette):
@@ -386,29 +398,97 @@ def config_words(line):
         yield line[start:]
 
 
-def missing_default_bindings(content, source, keybindings):
-    include = f"\ninclude {shlex.quote(str(keybindings))}"
+def combo_key(combo):
+    return frozenset(MODIFIER_ALIASES.get(part, part) for part in combo.strip(b"\"'").lower().split(b"+"))
+
+
+def bound_combos(content, source):
+    """Every combination that `content` binds, includes followed, and those of the default mode."""
     try:
-        content = expand_config(content.decode() + include, source, None)["config"].encode()
+        content = expand_config(content.decode(), source, None)["config"].encode()
     except (OSError, ValueError, RuntimeError):
         # A dynamic or unreadable include must not stop the installer from checking the main file.
         pass
     variables = {}
     existing = set()
+    default_mode = set()
+    # Open blocks: the words of a `bindsym … {` header, which Sway puts in front of each of its
+    # lines, or None for any other block (mode, bar).
+    open_blocks = []
+    previous = []
+
+    def expand(word):
+        return re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), word)
+
     for _, _, line in logical_lines(content.splitlines(keepends=True)):
         words = list(config_words(line))
         if not words:
             continue
+        if words[0] == b"}":
+            del open_blocks[-1:]
+            continue
+        if words == [b"{"]:
+            # The brace can be on the line after its header.
+            words = previous + words
+        elif open_blocks and open_blocks[-1]:
+            words = open_blocks[-1] + words
+        previous = words
+        if words[-1].endswith(b"{"):
+            open_blocks.append(words[:-1] if words[0].lower() == b"bindsym" and words[-1] == b"{" else None)
+            continue
         directive = words[0].lower()
         if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
-            variables[words[1]] = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]),
-                                        b" ".join(words[2:]).strip(b"\"'"))
+            variables[words[1]] = expand(b" ".join(words[2:]).strip(b"\"'"))
         if directive == b"bindsym":
-            combo = next((word for word in words[1:] if not word.startswith(b"--")), b"").strip(b"\"'")
-            combo = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), combo)
-            modifiers = combo.lower().split(b"+")
-            existing.add(frozenset(MODIFIER_ALIASES.get(part, part) for part in modifiers))
-    return [line for combo, line in DEFAULT_BINDINGS.items() if frozenset(combo.split(b"+")) not in existing]
+            combo = next((word for word in words[1:] if not word.startswith(b"--")), b"")
+            key = combo_key(expand(combo))
+            existing.add(key)
+            if None not in open_blocks:
+                default_mode.add(key)
+    return existing, default_mode
+
+
+def missing_default_bindings(content, source, keybindings):
+    """The managed bindings that `content` (without the managed block) still lacks."""
+    include = f"\ninclude {shlex.quote(str(keybindings))}".encode()
+    existing, _ = bound_combos(content + include, source)
+    return [line for combo, line in DEFAULT_BINDINGS.items() if combo_key(combo) not in existing]
+
+
+def shortcuts_untouched(content, source, keybindings):
+    """Whether no shortcut was changed or added, in Sway or in Settings; False whenever in doubt.
+
+    `content` is the Sway configuration without the managed block.
+    """
+    lines = content.splitlines()
+    # Without the swayshell base the whole configuration is the user's own.
+    if MANAGED_BASE not in lines:
+        return False
+    try:
+        own = b"\n".join(line for line in lines if line != BASE_INCLUDE)
+        expanded = expand_config(own.decode(), source, None)["config"].encode()
+        saved = keybindings.read_bytes().splitlines() if os.path.lexists(keybindings) else []
+    except (OSError, ValueError, RuntimeError):
+        return False
+    if any(SHORTCUT_DIRECTIVE.search(b" ".join(config_words(line)))
+           for _, _, line in logical_lines(expanded.splitlines(keepends=True))):
+        return False
+    # Comments only, or the empty list that Settings leaves once everything is restored.
+    return all(line.strip() in (b"", OVERRIDES_TAG + b"[]")
+               or (line.startswith(b"#") and not line.startswith(OVERRIDES_TAG)) for line in saved)
+
+
+def new_shortcuts(content, source):
+    """The block lines for the new shortcuts whose combination `content` leaves free."""
+    # The base's bindings do not take a combination, as the new shortcuts replace them, but its
+    # variables (`$mod`) name the keys of the user's own.
+    base = (ROOT / "config/sway-base.conf").read_bytes().splitlines()
+    variables = b"\n".join(line for line in base if line.split()[:1] == [b"set"])
+    content = b"\n".join(variables if line == BASE_INCLUDE else line for line in content.splitlines())
+    _, taken = bound_combos(content, source)
+    free = [line for line in NEW_SHORTCUTS
+            if combo_key(next(word for word in line.split()[1:] if not word.startswith(b"--"))) not in taken]
+    return [NEW_SHORTCUTS_MARK, *free]
 
 
 def direct_program(arguments):
@@ -775,6 +855,33 @@ def restore_written(path, target, original, mode, written):
     return True
 
 
+def add_new_shortcuts(keybindings):
+    """Give the new shortcuts after an update, which does not run the installer, if none was touched."""
+    # The one Sway reads: ~/.sway/config goes first.
+    config = next((path for path in reversed(default_sway_configs()) if path.is_file()), None)
+    if config is None:
+        return
+    original = config.read_bytes()
+    lines = original.splitlines(keepends=True)
+    parts = split_block(original)
+    include = b"include " + os.fsencode(shlex.quote(str(keybindings))) + b"\n"
+    if parts is None or NEW_SHORTCUTS_MARK + b"\n" in lines or include not in lines:
+        return
+    content = b"".join(parts)
+    target = config.resolve()
+    if not shortcuts_untouched(content, target, keybindings):
+        return
+    # write_file replaces the file, so a read-only one has to be refused here, as the installer does.
+    if not os.access(target, os.W_OK):
+        raise PermissionError(t("autostart.file_writable", target=target))
+    index = lines.index(include)
+    lines[index:index] = [line + b"\n" for line in new_shortcuts(content, target)]
+    write_file(target, b"".join(lines), target.stat().st_mode & 0o777)
+    # Sway already loaded the previous text, and without the installer nothing else reloads it.
+    if in_session() and blocks(reload_config()):
+        print(t("cli.keybindings_reload_needed", path=config), file=sys.stderr)
+
+
 def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None, validate=False):
     original = None
     upgrade = None
@@ -829,9 +936,14 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         wallpaper = default_wallpaper(converted, target, theme_wallpaper(palette)) + preserved
         wallpaper += (listener_lines(b"\n".join([converted, *preserved])) if upgrade is None
                       else upgraded_listener_lines(upgrade))
+        bindings = missing_default_bindings(converted, target, keybindings)
+        # Once given they stay, even if other shortcuts are changed later.
+        if (NEW_SHORTCUTS_MARK in (original or b"").splitlines()
+                or shortcuts_untouched(converted, target, keybindings)):
+            bindings += new_shortcuts(converted, target)
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
-                             bindings=missing_default_bindings(converted, target, keybindings),
+                             bindings=bindings,
                              systemd_session=not loads_systemd_session(converted, target),
                              autostart=session_target_start(converted, target))
         if not check:
@@ -907,6 +1019,7 @@ def parse_args():
     operation.add_argument("--uninstall", action="store_true")
     operation.add_argument("--colors-only", action="store_true")
     operation.add_argument("--window-rules", action="store_true")
+    operation.add_argument("--new-shortcuts", action="store_true")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--dry-run", action="store_true")
     preview.add_argument("--check", action="store_true")
@@ -915,7 +1028,7 @@ def parse_args():
     parser.add_argument("--login-profile", action="store_true")
     parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
-    if args.path is None and not (args.colors_only or args.window_rules):
+    if args.path is None and not (args.colors_only or args.window_rules or args.new_shortcuts):
         parser.error(t("autostart.path_required"))
     return args
 
@@ -986,6 +1099,10 @@ def main():
                         else:
                             if foot_status == "kept" and foot_changed:
                                 print(t("cli.foot_user_config"), file=sys.stderr)
+                elif args.new_shortcuts:
+                    if not preview:
+                        add_new_shortcuts(args.keybindings
+                                          or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf")
                 elif args.login_profile:
                     changed = update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
                     # The installer's --dry-run asks whether a refresh would change the block: the path

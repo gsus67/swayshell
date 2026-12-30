@@ -75,8 +75,9 @@ vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
 una selección redondeada en el panel lateral. Los iconos siguen el modo:
 swayshell usa Papirus-Dark en oscuro y Papirus en claro (el instalador incluye
 Papirus y las miniaturas de `tumbler`), y los aplica también mediante `gsettings` cuando está disponible.
-Si el tema incluye variantes de color, swayshell usa la más cercana al acento
-mediante un tema de usuario que hereda de él. [Papirus Folders](https://github.com/PapirusDevelopmentTeam/papirus-folders)
+Las carpetas usan el color de acento o el fijado en **Color de carpetas**
+(`bar.folderColor`): swayshell repinta las carpetas azules de Papirus en un tema
+de usuario que hereda del original. [Papirus Folders](https://github.com/PapirusDevelopmentTeam/papirus-folders)
 
 ## Arranque manual en Sway
 

@@ -20,6 +20,91 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   caracteres faltan. Actualizar un módulo ya al día anota su origen si el contenido es idéntico al
   descargado, para que la ventana no muestre la carpeta local. La guía de funciones, la auditoría y la
   arquitectura describen la autorización actual.
+- **Un programa recién instalado muestra su icono sin reiniciar nada.** Inicio, el dock y la barra de
+  tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
+  arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
+  que se busca cada vez que se relee la lista de aplicaciones.
+
+## v0.1.127
+
+- **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
+  pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
+  instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
+  cambia nada; `--yes` las acepta, como los demás opcionales. Actualizar no vuelve a preguntar ni
+  reactiva las que hayas retirado, y sin ellas no se piden icoutils ni bubblewrap al actualizar.
+- **Las carpetas de Thunar (GTK) siguen el color de acento o un color fijo.** En Apariencia > Tema hay
+  «Color de carpetas»: automático (el acento, por defecto), uno de los colores del tema o un `#RRGGBB`
+  escrito en el buscador (`bar.folderColor`; también `swayshellctl appearance folderColor`). Antes se usaba
+  la variante de Papirus más parecida al acento; ahora se repintan las carpetas azules de Papirus con el
+  color exacto en un tema propio de `~/.local/share/icons` que hereda del original, sin descargas y sin
+  escribir a través de enlaces. El tema se vuelve a generar si ya no es idéntico al que saldría ahora.
+  No se borra ningún tema: antes de regenerar uno, o de retirar los generados antes al aplicar uno
+  nuevo, se mueve entero a `~/.local/share/swayshell/icon-themes-backup/` (si no se puede mover, no se
+  toca). Si no se puede generar, se usa Papirus sin colorear de forma provisional, anotado en
+  `settings.ini` para no confundirlo con un tema elegido por ti. Límites: solo con Papirus (si elegiste
+  otro tema de iconos se respeta y entonces no se retira ningún tema generado).
+- **Pantallas en el botón de ajustes rápidos (Eleven y CrystalShell).** Con el módulo de pantallas
+  activo, su botón suelto se agrupa con red, Bluetooth, volumen y batería: un icono más y un mosaico
+  **Pantallas** que abre su panel. Si el botón de ajustes rápidos queda en la bandeja o no cabe, el de
+  pantallas vuelve a la barra. En los temas clásicos sigue como estaba.
+- **Panel de ajustes rápidos más cómodo.** Nuevo orden, también en los temas clásicos: mosaicos,
+  sonido, micrófono, brillo, Wi-Fi, Bluetooth, aplicaciones y accesos. La salida y la entrada se ven
+  como una fila con el dispositivo en uso, que despliega las demás y sus puertos. El mosaico Wi-Fi
+  muestra el nombre de la red conectada y cada red de la lista anuncia su señal.
+- **Las disposiciones Eleven y CrystalShell ya no apagan el módulo de red.** `undo` sigue devolviendo
+  su interruptor desde una copia guardada por una versión anterior. Quien ya la tenga aplicada no
+  cambia solo: basta una vez `swayshellctl enable network`.
+- **Pantallas y teclado viene activado.** En una configuración nueva aparece en la barra desde el primer
+  arranque, también con los diseños que la recolocan. Quien ya tiene `config.json` conserva su elección.
+- **Panel de pantallas más compacto.** Cada ajuste es una fila con su título a la izquierda; el nombre del
+  monitor comparte fila con su botón de encendido, el teclado queda en una sola fila e «Identificar» y
+  «Escenas» van lado a lado. Las funciones y el orden del teclado no cambian.
+- **Al cerrar la ventana de Windows, la máquina virtual se detiene.** Cerrar la ventana, sea la de
+  escritorio remoto (FreeRDP) o la del visor, hace una parada normal del contenedor, con su margen de dos
+  minutos para que Windows se apague. No se detiene si falla la conexión o el arranque, si queda otra
+  ventana de Windows abierta, si hay otra operación en curso o si Windows todavía se instala: en ese caso
+  un aviso lo explica. Se considera instalado cuando su escritorio remoto ha respondido alguna vez.
+  Desconectarse o cerrar la sesión desde Windows, o cerrar la pestaña del navegador, no detiene la
+  máquina. Tampoco se detiene mientras quede una conexión al visor en el navegador o a otro
+  escritorio remoto.
+- **La clave de Windows se puede ver o copiar desde los ajustes de su ventana**, solo al pedirlo; la
+  acción de ajustes del menú abre ya en ellos. El visor deja de recargar tras varias contraseñas
+  rechazadas, y un cambio de memoria o núcleos que falla conserva los valores anteriores.
+- **Windows se instala desde una ventana, sin terminal.** La fila Windows abre una ventana con
+  deslizadores de memoria, núcleos y disco (con el valor recomendado), un botón «Instalar» y el progreso
+  por pasos; al terminar abre el visor. Solo se pide la contraseña de administrador (Polkit) si faltan
+  paquetes. Con la máquina creada, el botón ⚙ (o «Ajustes de la máquina virtual de Windows» en el menú)
+  cambia memoria y núcleos: avisa de que Windows se apaga y vuelve a arrancar, recrea solo el contenedor y
+  conserva el disco y los archivos.
+- **La máquina virtual de Windows se ve en su propia ventana y pregunta cuánto puede usar.** Antes de
+  crearla se preguntan la memoria, los núcleos y el tamaño del disco, con lo que tiene el equipo y un
+  valor recomendado que se acepta con Enter; no se permite bajar de los mínimos de Windows y los máximos
+  dejan recursos al anfitrión. Los valores se guardan y la reparación los respeta; con la máquina ya
+  creada no se pregunta nada. La pantalla se abre en una ventana GTK4 con WebKitGTK 6.0 (dependencia
+  nueva, `webkitgtk6.0`) en lugar del navegador, y entra sola sin teclear usuario ni contraseña. Sin
+  WebKitGTK instalado se sigue abriendo el navegador. Un disco existente nunca admite un tamaño menor,
+  tampoco tras un reintento fallido, una interrupción, un fallo al mostrar la contraseña, quitar sin
+  Podman o quitar la máquina sin su archivo de estado (el tamaño se lee del contenedor, igual que
+  al reparar, al cambiar memoria y núcleos y al mostrar los valores actuales en la ventana); si al
+  reintentar desde la terminal se crea una contraseña, se muestra.
+- **Bluetooth queda listo al instalar.** En Fedora, junto a BlueZ se ofrece `iwlbluetooth-firmware`, sin el
+  que un adaptador Intel se queda sin controlador. Si la propia instalación trae BlueZ, activa e inicia
+  `bluetooth.service`; si ya estaba instalado y lo tienes desactivado, no lo toca. Cuando trae firmware
+  nuevo, el servicio está activado y aún no hay controlador, recarga `btusb` o, si no basta, pide
+  reiniciar. Antes de usar `sudo` para esto dice para qué puede pedir la contraseña.
+- **Super+Espacio abre Inicio y Alt+F4 cierra la ventana activa.** La tecla Super sola y Super+Shift+Q
+  siguen igual. «Alternar foco flotante», que usaba Super+Espacio, pasa a **Super+Ctrl+Espacio**.
+- Los reciben las instalaciones nuevas y quien no haya cambiado ni añadido ningún atajo, al ejecutar
+  el instalador o al actualizar. Si cambiaste o añadiste alguno, en Ajustes o en tu configuración de
+  Sway, tus teclas quedan exactamente como antes y puedes poner los nuevos desde Ajustes.
+- Al actualizar, si tu configuración de Sway está en solo lectura no se modifica: se avisa y el shell
+  arranca igual.
+
+## v0.1.126
+
+- **Instalar paquetes oficiales desde la ventana vuelve a funcionar.** Al confirmar la selección, la
+  terminal respondía «Esta acción no está disponible»: la orden no llegaba al instalador. Ahora abre
+  la instalación de los paquetes elegidos.
 
 ## v0.1.125
 
@@ -83,6 +168,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ejecutar `scripts/install.sh` y recargar Sway.
 
 ## v0.1.123
+
 - **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
   instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
   opción quedaba desactivada. Ahora, al pedir la actualización, se descarga del repositorio oficial la
