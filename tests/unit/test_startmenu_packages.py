@@ -1,7 +1,9 @@
 import hashlib
+import inspect
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import signal
@@ -18,7 +20,7 @@ import zlib
 from contextlib import chdir
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -318,24 +320,35 @@ class PackageMenuTests(unittest.TestCase):
                   ({"/usr/bin/podman", clients[0]}, False), ({"/usr/bin/xdg-open", clients[0]}, False)]
         for present, expected in cases:
             with self.subTest(present=sorted(present)), \
+                    patch.object(self.functions["windows_vm"], "viewer_ready", return_value=True), \
                     patch.dict(self.functions, {"available": lambda path, *, present=present: path in present}):
                 self.assertIs(self.helper["component_available"]("windows-vm"), expected)
+        # Sin WebKitGTK falta la ventana propia: instalar o reparar lo añade.
+        with patch.object(self.functions["windows_vm"], "viewer_ready", return_value=False), \
+                patch.dict(self.functions, {"available": lambda _path: True}):
+            self.assertIs(self.helper["component_available"]("windows-vm"), False)
 
     def test_windows_vm_installs_only_official_packages_and_skips_sudo_when_present(self):
         packages = ["podman", "freerdp", "xdg-utils"]
-        for context, expected in (
-            (FEDORA, ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
-                      "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", *packages]),
-            (ARCH, ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", *packages]),
+        fedora, arch = [*packages, "webkitgtk6.0"], [*packages, "webkitgtk-6.0"]
+        for context, names, expected in (
+            (FEDORA, fedora, ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                              "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", *fedora]),
+            (ARCH, arch, ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", *arch]),
         ):
-            with self.subTest(backend=context[0]), patch.dict(self.functions, {
-                "available": lambda path: path == "/usr/bin/sudo",
-                "package_context": lambda _installing, *, context=context: context,
-                "probe": lambda *_args, **_kwargs: "\n".join(packages),
-            }):
+            with self.subTest(backend=context[0]), \
+                    patch.object(self.functions["windows_vm"], "viewer_ready", return_value=False), \
+                    patch.dict(self.functions, {
+                        "available": lambda path: path == "/usr/bin/sudo",
+                        "package_context": lambda _installing, *, context=context: context,
+                        "probe": lambda *_args, names=names, **_kwargs: "\n".join(names),
+                    }):
                 self.assertEqual(self.helper["component_command"]("windows-vm"), expected)
 
         present = {"/usr/bin/sudo", "/usr/bin/podman", "/usr/bin/xdg-open", "/usr/bin/xfreerdp"}
+        ready = patch.object(self.functions["windows_vm"], "viewer_ready", return_value=True)
+        ready.start()
+        self.addCleanup(ready.stop)
         with patch.dict(self.functions, {"available": lambda path: path in present}), \
                 patch("subprocess.run") as run:
             self.assertIsNone(self.helper["component_command"]("windows-vm"))
@@ -2756,3 +2769,67 @@ class PackageReaderTerminationTests(unittest.TestCase):
         previous = signal.getsignal(signal.SIGTERM)
         helper["main"](["is-arch"])
         self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
+
+class WindowActionRoutingTests(unittest.TestCase):
+    """Lo que mandan las ventanas llega a su manejador, no a la tabla de órdenes fijas de command()."""
+
+    COMMAND_ACTIONS = frozenset({"timezone", "firmware", "system-upgrade", "mesa"})
+
+    def setUp(self):
+        self.helper = runpy.run_path(str(HELPER))
+        self.functions = self.helper["package_context"].__globals__
+        self.enterContext(patch("sys.stdin.isatty", return_value=True))
+        self.enterContext(patch("builtins.input", return_value=""))
+        self.enterContext(patch("os.geteuid", return_value=1000))
+        self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
+
+    def test_install_package_from_the_window_reaches_the_installer(self):
+        execute = Mock(return_value=0)
+        with patch.dict(self.functions, {"execute_packages": execute, "capabilities": Mock(return_value={})}):
+            self.assertEqual(self.helper["dispatch"](["run", "es", "install-package", "uno dos"]), 0)
+        execute.assert_called_once_with("install-packages", ["uno", "dos"])
+
+    def test_install_package_from_the_window_rejects_invalid_names(self):
+        execute = Mock(return_value=0)
+        values = ("", "-y", "uno --installroot=/tmp", "uno;dos", "https://example.invalid/a.rpm",
+                  " ".join(f"p{number}" for number in range(101)))
+        with patch.dict(self.functions, {"execute_packages": execute, "capabilities": Mock(return_value={})}):
+            for value in values:
+                with self.subTest(value=value):
+                    self.assertEqual(self.helper["dispatch"](["run", "es", "install-package", value]), 2)
+        execute.assert_not_called()
+
+    def test_every_action_sent_by_the_windows_is_routed(self):
+        # MaintenanceService only launches the actions that have a terminal title, plus two with their own terminal.
+        script = (ROOT / "shell/core/ThemedTerminal.js").read_text()
+        titles = script.split("const maintenanceTitles = {", 1)[1].split("\n};", 1)[0]
+        actions = set(re.findall(r'^\s*"([a-z0-9-]+)":', titles, re.MULTILINE))
+        actions |= {"system-information", "task-manager"}
+        literals = {name for path in (ROOT / "shell").rglob("*.qml")
+                    for name in re.findall(r'maintenance\.run\("([a-z0-9-]+)"', path.read_text())}
+        self.assertIn("add-flathub", literals)
+        self.assertLessEqual(literals | {"install-package", "install-flatpak-app"}, actions)
+        service = (ROOT / "shell/core/MaintenanceService.qml").read_text()
+        floating = set(re.findall(r'"([a-z0-9-]+)"', service.split("const entrypoint = [", 1)[1].split("]", 1)[0]))
+
+        command = Mock(return_value=None)
+        # Every handler is replaced: only the routing of dispatch() and execute() runs.
+        handlers = {name: MagicMock(return_value=0) for name, value in self.functions.items()
+                    if inspect.isfunction(value) and value.__globals__ is self.functions
+                    and name not in {"dispatch", "execute"}}
+        handlers |= {"command": command, "has_foot_parent": Mock(return_value=True),
+                     "using_language": MagicMock(), "show_system_information": Mock(return_value=0)}
+        with patch.dict(self.functions, handlers), \
+                patch.object(self.functions["disks"], "run", return_value=0), \
+                patch.object(self.functions["windows_vm"], "run", return_value=0), \
+                patch.object(self.functions["shell_update"], "update", return_value=0), \
+                patch.object(self.functions["exe_thumbnail"], "registered", return_value=False), \
+                patch("subprocess.run", side_effect=AssertionError("subprocess.run")), \
+                patch("subprocess.Popen", side_effect=AssertionError("subprocess.Popen")):
+            for action in sorted(actions):
+                with self.subTest(action=action):
+                    command.reset_mock()
+                    entrypoint = "run-floating" if action in floating else "run"
+                    self.helper["dispatch"]([entrypoint, "es", action, ""])
+                    self.assertEqual(command.called, action in self.COMMAND_ACTIONS)

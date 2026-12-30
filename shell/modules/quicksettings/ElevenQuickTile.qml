@@ -12,6 +12,8 @@ Button {
     property bool active: false
     // A busy tile stays enabled so that it keeps the keyboard focus.
     property bool interactive: true
+    // A tile that opens a panel is a button with an arrow, not a switch.
+    property bool opens: false
     // Crystal puts the icon in a circle beside the text; the circle carries the state.
     readonly property bool circled: Theme.crystal
     readonly property bool filled: active && !circled
@@ -26,11 +28,11 @@ Button {
     Keys.onReturnPressed: event => { if (!event.isAutoRepeat) tile.clicked(); }
     Keys.onEnterPressed: event => { if (!event.isAutoRepeat) tile.clicked(); }
 
-    Accessible.role: Accessible.CheckBox
-    Accessible.checkable: true
-    Accessible.checked: active
+    Accessible.role: opens ? Accessible.Button : Accessible.CheckBox
+    Accessible.checkable: !opens
+    Accessible.checked: !opens && active
     Accessible.onPressAction: if (interactive) requested()
-    Accessible.onToggleAction: if (interactive) requested()
+    Accessible.onToggleAction: if (interactive && !opens) requested()
     Accessible.name: text
     Accessible.description: status
 
@@ -47,6 +49,18 @@ Button {
         // Accent on accent would be invisible, so a filled tile outlines with its ink.
         border.color: tile.activeFocus || tile.hovered
             ? (tile.filled ? tile.ink : Theme.accent) : Theme.panelOutline
+
+        IconGlyph {
+            objectName: "tileArrow"
+            visible: tile.opens
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: 4
+            text: Icons.glyph("next")
+            color: Theme.muted
+            slotSize: 12
+            monochrome: true
+        }
     }
 
     // Icon above the text in Eleven; beside it in Crystal.

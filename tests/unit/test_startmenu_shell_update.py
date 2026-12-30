@@ -1513,16 +1513,22 @@ class ShellUpdateTests(unittest.TestCase):
             self.assertEqual(runpy.run_path(str(maintenance))["execute"]("shell-update", "x"), 2)
             update.assert_not_called()
 
-    def run_menu_update(self, answer, missing_binary, ensure_component):
+    def run_menu_update(self, answer, missing_binary, ensure_component, *, thumbnails=True):
         maintenance = ROOT / "shell/modules/startmenu/maintenance.py"
         execute = runpy.run_path(str(maintenance))["execute"]
         with patch.dict(execute.__globals__, {
             "installed_checkout": lambda: self.clone,
             "available": lambda path: Path(path).name != missing_binary,
             "ensure_component": ensure_component,
-        }), using_language("en"), patch("sys.stdout", new=io.StringIO()), \
+        }), patch.object(execute.__globals__["exe_thumbnail"], "registered", return_value=thumbnails), \
+                using_language("en"), patch("sys.stdout", new=io.StringIO()), \
                 patch("builtins.input", return_value=answer):
             return execute("shell-update", "")
+
+    def test_update_does_not_offer_icon_tools_without_exe_thumbnails(self):
+        ensure_component = Mock()
+        self.assertEqual(self.run_menu_update("n", "icotool", ensure_component, thumbnails=False), 0)
+        ensure_component.assert_not_called()
 
     def test_successful_update_installs_missing_icon_tools_after_restart(self):
         self.newer_version()

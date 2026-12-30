@@ -4,8 +4,8 @@ import qs.core
 import qs.ui
 import "../../core/HardwareModel.js" as Hardware
 
-// The single bar button of Eleven and Crystal: network, Bluetooth, volume and battery, each under the
-// condition of its loose module (which the layout turns off), so that each icon shows exactly once.
+// The single bar button of Eleven and Crystal: network, Bluetooth, volume, displays and battery, each under
+// the condition of its loose module (turned off or hidden), so that each icon shows exactly once.
 Grid {
     id: strip
 
@@ -26,17 +26,20 @@ Grid {
     readonly property bool bluetoothStateKnown: controls.bluetooth?.known === true && controls.bluetooth?.stale !== true
     readonly property bool muted: !!controls.audio?.sink?.audio?.muted
     // Counted from the glyphs: visibility is effective and would depend on this count.
-    readonly property int count: [statusNetwork.text, statusBluetooth.text, statusVolume.text, statusBattery.text]
-        .filter(glyph => glyph !== "").length
+    readonly property int count: [statusNetwork.text, statusBluetooth.text, statusVolume.text, statusDisplay.text,
+        statusBattery.text].filter(glyph => glyph !== "").length
     // The glyph of each loose module whenever it has one, whatever `only` says: what this button could show.
     readonly property string networkGlyph: controls.network?.available ? controls.network.icon ?? "" : ""
     readonly property string bluetoothGlyph: controls.bluetooth?.available ? Icons.glyph("bluetooth") : ""
     readonly property string volumeGlyph: controls.audio?.available ? controls.audio.icon ?? "" : ""
+    // The configuration says whether the displays module is on; its own icon is the system one.
+    readonly property string displayGlyph: controls.hostServices?.displayEnabled ? Icons.glyph("system") : ""
     readonly property string batteryGlyph: battery?.available ? Icons.batteryIcon(battery.percent, plugged, batteryStatus) : ""
     // The loose modules with a glyph, in the order of the bar. It never reads `only`: the bar derives that
     // from what the button declares out of this, and a dependency back would be a binding loop.
     readonly property var present: [networkGlyph !== "" ? "network" : "", bluetoothGlyph !== "" ? "bluetooth" : "",
-        volumeGlyph !== "" ? "audio" : "", batteryGlyph !== "" ? "battery" : ""].filter(id => id !== "")
+        volumeGlyph !== "" ? "audio" : "", displayGlyph !== "" ? "display" : "",
+        batteryGlyph !== "" ? "battery" : ""].filter(id => id !== "")
     // Crystal uses the sizes of the other compact bar icons.
     readonly property int iconSize: Theme.crystal ? Theme.barIconCanvas
         : Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8)))
@@ -53,6 +56,8 @@ Grid {
         if (statusVolume.text !== "")
             parts.push(I18n.t("quicksettings.volume") + " " + (!controls.volumeReady ? I18n.t("audio.no_device")
                 : muted ? I18n.t("quicksettings.muted") : controls.audio.percentage + "%"));
+        if (statusDisplay.text !== "")
+            parts.push(I18n.t("quicksettings.displays"));
         if (statusBattery.text !== "")
             parts.push(I18n.t("quicksettings.battery", {value: battery.percent + "%"}));
         return parts.join(", ");
@@ -92,6 +97,11 @@ Grid {
         objectName: "statusVolume"
         // The condition and the icon of the loose audio module.
         text: strip.wants("audio") ? strip.volumeGlyph : ""
+    }
+    StatusGlyph {
+        id: statusDisplay
+        objectName: "statusDisplay"
+        text: strip.wants("display") ? strip.displayGlyph : ""
     }
     StatusGlyph {
         id: statusBattery
