@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.134
+
 - **Las miniaturas se pueden pinchar.** En la barra de tareas y en el dock, el aviso de un icono ya no
   se cierra al llevar el puntero hasta él, y un clic en una miniatura enfoca su ventana, también si
   está en otro espacio de trabajo o en el scratchpad. El dock con ocultación automática no se esconde
