@@ -66,6 +66,22 @@ Menu {
             onObjectRemoved: (index, object) => moveMenu.removeItem(object)
         }
     }
+    // Without the mouse, what dragging the icon does: one place earlier or later in its list.
+    readonly property int place: entry?.key
+        ? (taskbar?.items ?? []).findIndex(item => item.key === entry.key) : -1
+    readonly property bool movable: place >= 0 && taskbar?.dragReorder !== false
+    PlainMenuItem {
+        objectName: "taskbarMoveBefore"
+        text: I18n.t("taskbar.move_before")
+        enabled: menu.movable && menu.place > 0
+        onTriggered: menu.taskbar?.reorder(menu.entry.key, menu.place - 1)
+    }
+    PlainMenuItem {
+        objectName: "taskbarMoveAfter"
+        text: I18n.t("taskbar.move_after")
+        enabled: menu.movable && menu.place < menu.taskbar.items.length - 1
+        onTriggered: menu.taskbar?.reorder(menu.entry.key, menu.place + 1)
+    }
     PlainMenuItem {
         objectName: "taskbarClose"
         text: I18n.t(menu.windows.length > 1 ? "taskbar.close_all" : "taskbar.close")
@@ -105,7 +121,7 @@ Menu {
                 onTriggered: menu.taskbar?.close(windowMenu.windowEntry)
             }
         }
-        onObjectAdded: (index, object) => menu.insertMenu(index + 4, object)
+        onObjectAdded: (index, object) => menu.insertMenu(index + 6, object)
         onObjectRemoved: (index, object) => menu.removeMenu(object)
     }
 }

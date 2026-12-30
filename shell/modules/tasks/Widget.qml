@@ -7,6 +7,8 @@ import "../../core/TaskbarModel.js" as TaskbarModel
 BarModule {
     id: widget
     readonly property alias contextMenu: contextMenu
+    // The bar takes the keyboard while this is true.
+    readonly property bool menuOpen: contextMenu.visible
     readonly property var taskbar: services?.taskbar
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])
@@ -89,16 +91,39 @@ BarModule {
         contentHeight: widget.vertical ? widget.entries.length * Theme.controlHeight : height
         flickableDirection: widget.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
+        // A pointer drag moves the icon, not the list: wheel and touchpad scroll, also while dragging.
+        interactive: !reorder.allowed
+
+        IconReorder {
+            id: reorder
+            view: viewport
+            entries: widget.entries
+            taskbar: widget.taskbar
+            vertical: widget.vertical
+            slot: widget.vertical ? Theme.controlHeight : widget.slotWidth
+            allowed: widget.taskbar?.dragReorder !== false
+            onDropped: key => {
+                const entry = widget.entries.find(item => item.key === key);
+                if (entry) widget.dismissed = TaskbarModel.noticeKey(entry, widget.taskbar?.grouping);
+            }
+        }
+
+        TouchScroll { list: reorder }
+
+        // A WheelHandler listens to one axis. Each takes its own events, so a diagonal one counts once.
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: event => {
+                if (event.angleDelta.y !== 0) reorder.scroll(event.angleDelta);
+                event.accepted = true;
+            }
+        }
 
         WheelHandler {
+            orientation: Qt.Horizontal
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: event => {
-                const delta = (event.angleDelta.y || event.angleDelta.x) / 120;
-                if (widget.vertical)
-                    viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
-                        viewport.contentY - delta * Theme.controlHeight));
-                else
-                    viewport.contentX = Math.max(0, Math.min(viewport.contentWidth - viewport.width,
-                        viewport.contentX - delta * widget.slotWidth));
+                if (event.angleDelta.y === 0) reorder.scroll(event.angleDelta);
                 event.accepted = true;
             }
         }
@@ -110,9 +135,10 @@ BarModule {
                 required property var modelData
                 required property int index
                 objectName: "taskbarItem-" + index
-                x: !widget.vertical ? index * widget.slotWidth
+                x: !widget.vertical ? reorder.place(index)
                     : Theme.eleven ? Math.round((viewport.width - width) / 2) : 0
-                y: widget.vertical ? index * Theme.controlHeight : 0
+                y: widget.vertical ? reorder.place(index) : 0
+                z: reorder.sourceIndex === index ? 1 : 0
                 width: widget.slotWidth
                 height: Theme.controlHeight
                 compact: true
@@ -185,7 +211,7 @@ BarModule {
                     taskbar: widget.taskbar
                     iconSource: button.iconSource
                     pointed: titleHover.hovered
-                    suppressed: contextMenu.visible || widget.dismissed === button.noticeKey
+                    suppressed: contextMenu.visible || reorder.dragging || widget.dismissed === button.noticeKey
                 }
             }
         }
