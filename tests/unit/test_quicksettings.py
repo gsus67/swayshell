@@ -1685,6 +1685,107 @@ ShellRoot {
             }
         ];
     }
+    // With the focus on a row of a list and that row left out of view (or cut) with the wheel, a refresh
+    // gives it the focus back without moving the panel, neither while the rows are rebuilt nor once placed.
+    property real heightBackup: 0
+    function contentTop(item) { return item.mapToItem(panelScroll().contentItem, 0, 0).y; }
+    function farFrom(control) {
+        const outer = panelScroll();
+        // Just past the row, not at the end: a list that gets shorter there would move the view by itself.
+        return contentTop(control) >= outer.height ? 0
+            : Math.min(contentTop(control) + control.height, outer.contentHeight - outer.height);
+    }
+    function startUnseenRefocus(name, index, place, change) {
+        const outer = panelScroll();
+        const control = findAll(panel.item, name)[index];
+        control.forceActiveFocus(Qt.TabFocusReason);
+        outer.contentY = place(control);
+        const y = control.mapToItem(outer, 0, 0).y;
+        require(control.activeFocus && (y < 0 || y + control.height > outer.height),
+            "la fila enfocada sigue a la vista: " + name + " " + y);
+        scrolledTo = outer.contentY;
+        focusedPort = control;
+        change();
+        require(outer.contentY === scrolledTo,
+            "reconstruir " + name + " mueve el panel: " + outer.contentY + " de " + scrolledTo);
+    }
+    function requireUnmoved(name, index, count) {
+        requireFocus(name, index, count, "con la fila fuera de la vista");
+        require(panelScroll().contentY === scrolledTo,
+            "el refresco de " + name + " mueve el panel: " + panelScroll().contentY + " de " + scrolledTo);
+    }
+    function unseenSteps() {
+        const kinds = listKinds();
+        // Only the focused entry changes, so the rows keep their order.
+        const refresh = kind => () => {
+            listBackup = kind.model[kind.key];
+            kind.model[kind.key] = listBackup.map((entry, at) =>
+                Object.assign({}, entry, at === kind.index ? kind.change : {}));
+        };
+        const lose = (kind, index) => () => {
+            listBackup = kind.model[kind.key];
+            kind.model[kind.key] = listBackup.filter((entry, at) => at !== index);
+        };
+        // Twice in one turn: the second rebuild sees rows that are not placed yet.
+        const twice = kind => () => {
+            refresh(kind)();
+            kind.model[kind.key] = listBackup.map(entry => Object.assign({}, entry));
+        };
+        const bottom = () => panelScroll().contentHeight - panelScroll().height;
+        const halfCut = control => contentTop(control) + control.height / 2 - panelScroll().height;
+        const restore = kind => kind.model[kind.key] = listBackup;
+        const rowSteps = (kind, name, index, place, change, landing, count) => [
+            () => startUnseenRefocus(name, index, place, change(kind)),
+            () => { requireUnmoved(name, landing, listBackup.length - count); restore(kind); }
+        ];
+        return [
+            () => {
+                heightBackup = panel.height;
+                panel.height = 260;
+            },
+            ...rowSteps(kinds.wifi, "wifiNetwork", 4, farFrom, refresh, 4, 0),
+            ...rowSteps(kinds.wifi, "wifiNetwork", 4, bottom, refresh, 4, 0),
+            ...rowSteps(kinds.wifi, "wifiNetwork", 4, halfCut, twice, 4, 0),
+            ...rowSteps(kinds.wifi, "wifiNetwork", 4, farFrom, kind => lose(kind, 4), 0, 1),
+            ...rowSteps(kinds.bluetooth, "bluetoothDevice", 3, farFrom, refresh, 3, 0),
+            ...rowSteps(kinds.bluetooth, "bluetoothDevice", 3, halfCut, twice, 3, 0),
+            ...rowSteps(kinds.bluetooth, "bluetoothDevice", 3, farFrom, kind => lose(kind, 3), 0, 1),
+            () => startUnseenRefocus("output", 0, farFrom,
+                () => audio.outputList = [audio.hdmiDevice, audio.device]),
+            () => { requireUnmoved("output", 1, 2); audio.outputList = null; },
+            () => startUnseenRefocus("input", 0, farFrom, () => audio.inputList = [audio.webcam, audio.mic]),
+            () => { requireUnmoved("input", 1, 2); audio.inputList = null; },
+            () => startUnseenRefocus("outputPort", 1, farFrom, () => audio.listPorts([])),
+            () => requireUnmoved("outputPort", 1, 2),
+            () => startUnseenRefocus("outputPort", 1, farFrom, () => audio.listPorts(["speaker"])),
+            () => { requireUnmoved("outputPort", 0, 1); audio.listPorts([]); },
+            () => startUnseenRefocus("outputOther", 0, farFrom, () => audio.listPorts([])),
+            () => requireUnmoved("outputOther", 0, 1),
+            () => startUnseenRefocus("streamMute", 0, farFrom,
+                () => audio.streamList = [audio.callStream, audio.appStream]),
+            () => requireUnmoved("streamMute", 1, 2),
+            () => startUnseenRefocus("streamMute", 1, farFrom, () => audio.streamList = [audio.callStream]),
+            () => { requireUnmoved("streamMute", 0, 1); audio.streamList = null; },
+            // A row that showed whole and is pushed out of view is still brought back, also when the list
+            // changes twice in one turn.
+            () => {
+                panelScroll().contentY = 0;
+                focusControl("output", 0);
+                audio.outputList = [audio.hdmiDevice, audio.device];
+                audio.outputList = [audio.hdmiDevice, audio.webcam, audio.device];
+            },
+            () => {
+                requireFocus("output", 2, 3, "con la fila a la vista");
+                const outer = panelScroll();
+                const row = findAll(panel.item, "output")[2];
+                const y = row.mapToItem(outer, 0, 0).y;
+                require(y >= 0 && y + row.height <= outer.height + 1,
+                    "el panel no muestra la salida enfocada al crecer la lista: " + y);
+                audio.outputList = null;
+                panel.height = heightBackup;
+            }
+        ];
+    }
     function checkAudioError() {
         const error = find(panel.item, "audioError");
         require(!error.visible, "aviso de audio sin fallo");
@@ -1713,6 +1814,7 @@ ShellRoot {
             () => { requirePortFocus("outputPort", 0, 1, "al perder su puerto"); startPortRefocus("outputOther", 0, []); },
             () => { requirePortFocus("outputOther", 0, 1, "en otras salidas"); checkAudioError(); },
             ...deviceSteps(),
+            ...unseenSteps(),
             // The lists are whole again and everything back at the top for the next phases.
             () => {
                 panel.item.forceActiveFocus();

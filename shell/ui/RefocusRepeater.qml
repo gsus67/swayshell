@@ -9,6 +9,11 @@ Repeater {
     // Null, or where the focus was: the key of its row and the mark of the control inside it.
     property var focused: null
     property int focusedReason: Qt.OtherFocusReason
+    // Null, or the view that scrolls these rows: its focusInView() tells whether the focused control shows
+    // whole, noted in focusedShown while its row is still placed, and its refocus() gives the focus back
+    // without scrolling.
+    property var view: null
+    property bool focusedShown: false
     // Emitted once the new rows exist; `lost` when the focused one is not among them.
     signal rebuilt(bool lost, int reason)
 
@@ -79,6 +84,9 @@ Repeater {
     onItemRemoved: (index, item) => {
         const control = focusedIn(item);
         if (control) {
+            // Of several changes in one turn only the first one still saw its row placed.
+            if (!settleLater.running)
+                focusedShown = !!view?.focusInView();
             focused = {key: key(item.modelData), mark: mark(item, control)};
             // Not every control says why it has the focus: the plain buttons do not.
             focusedReason = control.focusReason ?? Qt.OtherFocusReason;
@@ -94,7 +102,10 @@ Repeater {
         const control = found.find(candidate => mark(item, candidate) === focused.mark) ?? found[0];
         if (control) {
             focused = null;
-            control.forceActiveFocus(focusedReason);
+            if (view)
+                view.refocus(control, focusedReason);
+            else
+                control.forceActiveFocus(focusedReason);
         }
     }
 }

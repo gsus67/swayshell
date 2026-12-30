@@ -91,7 +91,16 @@ Item {
     // The panel keeps the keyboard-focused control in view with any theme: the Wi-Fi and Bluetooth
     // lists follow the loose modules, so they can show up with the classic theme too.
     readonly property Item focusedItem: panel.Window.activeFocusItem
-    onFocusedItemChanged: reveal(focusedItem)
+    // Set while a rebuilt row takes the focus back: its Column has not placed it yet.
+    property bool holdReveal: false
+    onFocusedItemChanged: if (!holdReveal) reveal(focusedItem)
+
+    // Gives the focus back to a rebuilt row without moving the panel: settleListFocus reveals it once placed.
+    function refocus(item: Item, reason: int): void {
+        holdReveal = true;
+        item.forceActiveFocus(reason);
+        holdReveal = false;
+    }
 
     // Scrolls view just enough to show item, which lives in view.contentItem.
     function scrollInto(view: var, item: var): void {
@@ -134,11 +143,11 @@ Item {
     }
 
     // A refresh that changes a list rebuilds its rows, and a Column only places them when it polishes,
-    // after the rows took the focus back: the reveal made then still saw every row at the top. Once the
-    // new rows exist (the next turn of the event loop) the Column is laid out on the spot and the row
-    // that has the focus is brought into view. When that network or device is gone (`lost`), the first
-    // row takes the focus, or the panel itself when the list is empty, so the keyboard never ends up
-    // on nothing.
+    // after the rows took the focus back, so they take it without moving the panel. Once the new rows
+    // exist (the next turn of the event loop) the Column is laid out on the spot and the row that has the
+    // focus is brought into view, if the one it replaces showed whole (`focusedShown`). When that network
+    // or device is gone (`lost`), the first row takes the focus, or the panel itself when the list is
+    // empty, so the keyboard never ends up on nothing.
     function settleListFocus(repeater: var, rows: var, lost: bool, reason: int): void {
         // The audio lists (RefocusRepeater) have rows with several controls; the others are one each.
         if (repeater.layOut)
@@ -157,7 +166,7 @@ Item {
         if (!focused && lost && (!focusInside(panel) || panel.Window.activeFocusItem === scroll)) {
             focused = first;
             if (focused)
-                focused.forceActiveFocus(reason);
+                refocus(focused, reason);
             else
                 panel.forceActiveFocus();
         }
@@ -169,7 +178,7 @@ Item {
                 item.forceLayout();
         }
         const active = panel.Window.activeFocusItem;
-        reveal(focused ?? (repeater.seen === active ? active : null));
+        reveal(focused ? (repeater.focusedShown ? focused : null) : repeater.seen === active ? active : null);
     }
 
     Flickable {
@@ -397,6 +406,7 @@ Item {
 
                     RefocusRepeater {
                         id: outputRows
+                        view: panel
                         model: panel.controls.outputs
                         onRebuilt: (lost, reason) => panel.settleListFocus(outputRows, outputSection, lost, reason)
                         DeviceGroup {
@@ -467,6 +477,7 @@ Item {
 
                     RefocusRepeater {
                         id: inputRows
+                        view: panel
                         model: panel.controls.inputs
                         onRebuilt: (lost, reason) => panel.settleListFocus(inputRows, inputSection, lost, reason)
                         DeviceGroup {
@@ -582,6 +593,7 @@ Item {
                         // A scan that changes some signal assigns the whole list again and the rows are
                         // rebuilt: the row with the focus is put back on the same network.
                         property string focusedSsid: ""
+                        property bool focusedShown: false
                         // Deferred until the new rows exist. The Repeater owns the Timer, so
                         // closing the panel drops the call.
                         property Timer settleLater: Timer {
@@ -598,6 +610,9 @@ Item {
                             if (item.activeFocus) {
                                 // Still set once the new rows exist: that network is not in the list any more.
                                 focusedSsid = item.modelData.ssid;
+                                // Of several changes in one turn only the first one still saw its row placed.
+                                if (!settleLater.running)
+                                    focusedShown = panel.focusInView() === item;
                             }
                         }
                         // Also with the focus elsewhere: the new rows may move it out of view. They are not
@@ -611,7 +626,7 @@ Item {
                         onItemAdded: (index, item) => {
                             if (focusedSsid !== "" && item.modelData.ssid === focusedSsid) {
                                 focusedSsid = "";
-                                item.forceActiveFocus();
+                                panel.refocus(item, Qt.OtherFocusReason);
                             }
                         }
 
@@ -717,6 +732,7 @@ Item {
 
                         // Same as the Wi-Fi rows: a refresh that changes a device rebuilds them.
                         property string focusedAddress: ""
+                        property bool focusedShown: false
                         property Timer settleLater: Timer {
                             interval: 0
                             onTriggered: {
@@ -731,6 +747,8 @@ Item {
                             if (item.activeFocus) {
                                 // Still set once the new rows exist: that device is not in the list any more.
                                 focusedAddress = item.modelData.address;
+                                if (!settleLater.running)
+                                    focusedShown = panel.focusInView() === item;
                             }
                         }
                         property var seen: null
@@ -742,7 +760,7 @@ Item {
                         onItemAdded: (index, item) => {
                             if (focusedAddress !== "" && item.modelData.address === focusedAddress) {
                                 focusedAddress = "";
-                                item.forceActiveFocus();
+                                panel.refocus(item, Qt.OtherFocusReason);
                             }
                         }
 
@@ -819,6 +837,7 @@ Item {
                 }
                 RefocusRepeater {
                     id: streamRows
+                    view: panel
                     model: panel.controls.streams.slice(0, 32)
                     onRebuilt: (lost, reason) => panel.settleListFocus(streamRows, streamSection, lost, reason)
                     StreamDelegate {
@@ -1006,6 +1025,7 @@ Item {
         }
         RefocusRepeater {
             id: portRows
+            view: panel
             model: panel.portsFor(group.node, group.input)
             onRebuilt: (lost, reason) => panel.settleListFocus(portRows, group, lost, reason)
             DeviceDelegate {
@@ -1036,6 +1056,7 @@ Item {
         }
         RefocusRepeater {
             id: otherRows
+            view: panel
             model: others.entries.slice(0, 32)
             onRebuilt: (lost, reason) => panel.settleListFocus(otherRows, others, lost, reason)
             DeviceDelegate {
