@@ -6,7 +6,7 @@ import qs.core
 import qs.ui
 import "../../core/TaskbarModel.js" as TaskbarModel
 
-// Hover notice of a taskbar or dock icon: a few windows, each title on two lines at most.
+// Hover notice of a taskbar or dock icon: a card for each of a few windows, or the application's name.
 PlainToolTip {
     id: tooltip
     property var entry: null
@@ -44,11 +44,39 @@ PlainToolTip {
             else if (row !== index) thumbnails.move(row, index, 1);
         });
     }
-    readonly property int thumbnailWidth: windows.length === 1 ? 200 : windows.length === 2 ? 158 : 104
-    readonly property int columns: Math.min(windows.length, 3)
-    // The thumbnails can need more room than the text.
-    contentWidth: Math.max(columns ? columns * thumbnailWidth + (columns - 1) * 4 : 0,
-                           Math.min(naturalTextWidth, maximumTextWidth))
+    readonly property int columns: Math.max(1, Math.min(windows.length, 3))
+    // The screen of the icon: the cards shrink rather than leave it.
+    readonly property real screenWidth: parent?.Screen.width ?? 0
+    readonly property real screenHeight: parent?.Screen.height ?? 0
+    readonly property int cardGap: Theme.scaled(4)
+    readonly property int cardPadding: Math.max(Theme.scaled(6), Theme.borderWidth + 2)
+    readonly property int widestPicture: screenWidth > 0
+        ? Math.floor((screenWidth * 0.85 - (columns - 1) * cardGap) / columns) - 2 * cardPadding : 4096
+    // Held with the size of the notice: fewer windows would make taller pictures, and it would grow.
+    readonly property int pictureHeight: holding ? heldPictureHeight : Math.min(
+        Theme.scaled(windows.length === 1 ? 180 : windows.length === 2 ? 144 : 120),
+        Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
+    contentWidth: windows.length > 0 ? Math.max(cards.implicitWidth, holding ? heldWidth : 0)
+        : Math.min(naturalTextWidth, maximumTextWidth)
+    // From the item itself: implicitContentHeight does not give its height once contentHeight is set.
+    contentHeight: Math.max(contentItem.implicitHeight, holding ? heldHeight : 0)
+    leftPadding: windows.length > 0 ? topPadding : Theme.spacing
+    rightPadding: leftPadding
+    background: Rectangle {
+        color: Theme.panelBackground
+        radius: Theme.panelRadius
+        border.width: Theme.borderWidth
+        border.color: Theme.panelOutline
+    }
+    // A short fade, unless panel animations are off.
+    // By its duration: a popup runs its transition even when it is not enabled.
+    enter: Transition {
+        NumberAnimation {
+            property: "opacity"; from: 0; to: 1
+            duration: Theme.panelAnimation ? 120 : 0
+            easing.type: Easing.OutCubic
+        }
+    }
     onPointedChanged: {
         chosen = false;
         if (pointed && typeof taskbar?.refreshTree === "function") taskbar.refreshTree();
@@ -95,14 +123,32 @@ PlainToolTip {
         chosen = true;
         release();
     }
+    // A window was closed from the notice: Sway moves the others, and their cards keep their picture.
+    property bool holding: false
+    onVisibleChanged: if (!visible) holding = false
+    // Meanwhile the notice does not shrink: placed again, it could slip from under the pointer.
+    property real heldWidth: 0
+    property real heldHeight: 0
+    property int heldPictureHeight: 0
+    // With no card left the notice goes too: the icon may then stand for another application.
+    function closeWindow(windowId: string): void {
+        const target = windows.find(candidate => String(candidate.id) === windowId);
+        if (!target) return;
+        const last = windows.length === 1;
+        heldWidth = contentWidth;
+        heldHeight = contentHeight;
+        heldPictureHeight = pictureHeight;
+        holding = true;
+        taskbar?.dispatch(target.id, "kill");
+        if (!last) return;
+        chosen = true;
+        release();
+    }
     readonly property var notice: TaskbarModel.details(Object.assign({}, entry, {windows: ordered}),
         text => Theme.plainText(text, 512), 5)
-    // Application and titles come first; our own lines follow and are never cut.
-    readonly property var lines: notice.lines.concat([
-        notice.hidden > 0 ? I18n.t("taskbar.more_windows", {count: notice.hidden}) : "",
-        windows.length > 0 ? I18n.t("taskbar.thumbnail_hint") : "",
-        entry ? I18n.t(TaskbarModel.opensWindow(entry) ? "taskbar.group_hint" : "taskbar.menu_hint") : ""
-    ].filter(Boolean))
+    // The cards name their windows: below them, only how many are left out.
+    readonly property var lines: windows.length === 0 ? notice.lines
+        : notice.hidden > 0 ? [I18n.t("taskbar.more_windows", {count: notice.hidden})] : []
     description: lines.join("\n")
     // A window of its own: the bar and dock surfaces are too small to hold it.
     popupType: Controls.Popup.Window
@@ -115,23 +161,33 @@ PlainToolTip {
             // The padding around the content is part of the notice.
             margin: tooltip.leftPadding
         }
-        Flow {
+        Grid {
+            id: cards
             objectName: "thumbnails"
-            width: parent?.width ?? 0
-            spacing: 4
+            // In the middle of a notice that keeps the width it had with more cards.
+            x: Math.round(((parent?.width ?? width) - width) / 2)
+            columns: tooltip.columns
+            spacing: tooltip.cardGap
+            horizontalItemAlignment: Grid.AlignHCenter
             visible: tooltip.windows.length > 0
             Repeater {
                 model: tooltip.thumbnails
                 WindowThumbnail {
                     required property string windowId
-                    width: tooltip.thumbnailWidth
+                    pictureHeight: tooltip.pictureHeight
+                    minimumWidth: Math.min(tooltip.widestPicture, Theme.scaled(272))
+                    maximumWidth: Math.min(tooltip.widestPicture, 2 * tooltip.pictureHeight)
+                    padding: tooltip.cardPadding
                     crop: tooltip.taskbar?.previews?.[windowId] ?? null
                     iconSource: tooltip.iconSource
                     // Read from the current list: a new title changes the text and nothing else.
-                    title: tooltip.windows.length > 1 ? Theme.plainText(
-                        tooltip.windows.find(window => String(window.id) === windowId)?.title ?? "", 512) : ""
+                    title: Theme.plainText(tooltip.windows.find(
+                        window => String(window.id) === windowId)?.title ?? "", 512)
+                        || (tooltip.notice.lines[0] ?? "")
                     showing: tooltip.visible
+                    keeping: tooltip.holding
                     onPicked: tooltip.pick(windowId)
+                    onCloseRequested: tooltip.closeWindow(windowId)
                 }
             }
         }
@@ -139,16 +195,16 @@ PlainToolTip {
             model: tooltip.lines
             Text {
                 required property string modelData
-                required property int index
                 width: parent?.width ?? 0
                 text: modelData
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                maximumLineCount: index < tooltip.notice.lines.length ? 2 : 100
+                maximumLineCount: 2
                 elide: Text.ElideRight
-                color: Theme.text
+                horizontalAlignment: Text.AlignHCenter
+                color: tooltip.windows.length > 0 ? Theme.muted : Theme.text
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize
+                font.pixelSize: tooltip.windows.length > 0 ? Theme.labelFontSize : Theme.bodyFontSize
             }
         }
     }

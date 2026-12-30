@@ -1008,7 +1008,7 @@ for (const data of [{}, {thunar: false}, {thunar: true}]) {
     assert.equal(terminal.running, true);
     assert.equal(terminal.files, true);
     assert.deepEqual(Array.from(terminal.command), ['/usr/bin/systemd-run', '--user', '--collect',
-        '--expand-environment=no', '-p', 'Type=exec', '--', '/usr/bin/python3', '-B',
+        '--expand-environment=no', '-p', 'Type=exec', '-p', 'ExitType=cgroup', '--', '/usr/bin/python3', '-B',
         '/shell/../scripts/gtk-appearance.py', 'files', 'computer:///']);
     assert.ok(notification, 'session launch failures must notify the user');
     assert.ok(exit);

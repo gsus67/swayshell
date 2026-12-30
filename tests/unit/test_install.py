@@ -68,6 +68,7 @@ CATALOG_MANAGED = {
     "yay", "xfconf-query", "google-chrome", "google-chrome-stable", "google-chrome-beta",
     "google-chrome-unstable", "brave", "brave-browser", "brave-browser-stable",
     "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
+    "nautilus",
 }
 # Executable name -> key of the installer package maps when they differ.
 PACKAGE_KEY = {

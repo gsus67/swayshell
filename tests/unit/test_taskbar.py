@@ -243,13 +243,6 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(MIDDLE_PROBE, fake_launcher=True)
         self.assertEqual(data, {"single": "", "unknown": "", "group": "editor.desktop"})
 
-    def test_task_surfaces_explain_the_group_clicks(self):
-        source = (ROOT / "shell/modules/tasks/TaskToolTip.qml").read_text(encoding="utf-8")
-        self.assertIn('TaskbarModel.opensWindow(entry) ? "taskbar.group_hint" : "taskbar.menu_hint"', source)
-        for language in ("es", "en"):
-            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
-            self.assertIn("taskbar.group_hint", messages)
-
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
             with self.subTest(name=name):
@@ -264,9 +257,11 @@ class TaskbarTests(unittest.TestCase):
         missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
         self.assertEqual(data["group"]["titles"], ["<b>Notes</b>", "Other"])
         self.assertEqual(data["group"]["missing"], [missing] * 2)
-        self.assertEqual(data["single"], {"titles": [""], "missing": [missing]})
+        self.assertEqual(data["single"], {"titles": ["<b>Notes</b>"], "missing": [missing]})
         # A pinned application with no window has nothing to show.
         self.assertEqual(data["closed"], {"titles": [], "missing": []})
+        # The cards name their windows: no header and no help text around them.
+        self.assertEqual(data["lines"], {"group": [], "closed": ["Viewer"]})
         # Hovering asks for the current geometry.
         self.assertEqual(data["refreshed"], 1)
         self.assertTrue(data["plain"])
@@ -274,7 +269,35 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_discards_the_frame_when_the_crop_changes(self):
         data = self.probe(THUMBNAIL_CROP_PROBE)
-        self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True})
+        # held: after ✕ on another card the frame stays, cut as it was, until the notice closes.
+        self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True,
+                                "square": True, "held": True, "released": True, "discarded": True})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_starts_no_capture_after_a_window_is_closed_from_it(self):
+        data = self.probe(NOTICE_NEW_CARD_PROBE)
+        self.assertEqual(data["open"], dict.fromkeys(("w2", "w3", "w4", "w5", "w6"), True))
+        # The card that comes in would capture the notice itself: it waits for the next time.
+        self.assertEqual(data["closed"], {**dict.fromkeys(("w3", "w4", "w5", "w6"), True), "w7": False})
+        self.assertEqual(data["reopened"], dict.fromkeys(("w3", "w4", "w5", "w6", "w7"), True))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_does_not_shrink_while_windows_are_closed_from_it(self):
+        data = self.probe(NOTICE_SIZE_PROBE)
+        checks = ("tallOpened", "oneRow", "tallOneRow", "picturesOneRow", "twoCards", "tallTwoCards",
+                  "picturesTwoCards", "centred", "released", "tallReopened", "limits")
+        self.assertEqual(data, dict.fromkeys(checks, True))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_fades_in_only_with_panel_animations(self):
+        data = self.probe(NOTICE_FADE_PROBE)
+        self.assertEqual(data, {"off": {"full": True, "faded": False},
+                                "on": {"full": True, "faded": True}})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_cards_keep_long_titles_readable(self):
+        data = self.probe(THUMBNAIL_LONG_TITLE_PROBE)
+        self.assertEqual(data, {"lines": 2, "cut": False, "level": True, "wide": True, "radius": True})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_of_a_large_group_keeps_the_windows_with_a_preview(self):
@@ -329,7 +352,7 @@ class TaskbarTests(unittest.TestCase):
                                             "titles": ["Renamed", "Other"]})
         # The thumbnail of a window that stays follows it by id, whatever its place.
         self.assertEqual(data["regrouped"], {"kept": True, "titles": ["Other", "Renamed", "New"]})
-        self.assertEqual(data["alone"], {"kept": True, "titles": [""]})
+        self.assertEqual(data["alone"], {"kept": True, "titles": ["Renamed"]})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_stays_on_the_way_to_it_and_a_thumbnail_focuses_its_window(self):
@@ -337,6 +360,20 @@ class TaskbarTests(unittest.TestCase):
         # held, picked: an autohidden dock stays for as long as the notice does.
         self.assertEqual(data, {"held": True, "lingers": True, "left": [False, False],
                                 "picked": [[[3, "focus"]], False, False], "brief": False})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_close_button_closes_its_window_without_focusing_it(self):
+        data = self.probe(NOTICE_CLOSE_PROBE)
+        self.assertEqual(data["names"], ["Close window: Notes", "Close window: Other"])
+        # A press and a release on different sides of the button's edge do nothing.
+        self.assertEqual(data["across"], [[], True])
+        # One card of two: the notice stays and follows the new list.
+        self.assertEqual(data["one"], [[[3, "kill"]], True])
+        self.assertEqual(data["updated"], ["Notes"])
+        # The last card: the notice goes, and nothing is focused.
+        self.assertEqual(data["last"], [[[3, "kill"], [2, "kill"]], False])
+        # The rest of the card still focuses its window.
+        self.assertEqual(data["body"], [[3, "kill"], [2, "kill"], [2, "focus"]])
 
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
@@ -1319,6 +1356,11 @@ ShellRoot {
     function noticeLines() {
         return Array.from(tip().contentItem.children).filter(child => child.textFormat !== undefined);
     }
+    function cardTitles(parent, found) {
+        if (parent.objectName === "thumbnailTitle") found.push(parent);
+        for (const child of parent.children ?? []) cardTitles(child, found);
+        return found;
+    }
     // Whether a popup at that offset stays clear of the bar the button sits in.
     function clear(at, width, height) {
         const item = button();
@@ -1401,14 +1443,15 @@ ShellRoot {
                 root.tip().visible = true;
             } else if (step === 1) {
                 const popup = root.tip();
-                const lines = root.noticeLines();
+                const lines = root.noticeLines().concat(root.cardTitles(popup.contentItem, []));
                 const text = lines.map(line => line.text).join("\\n");
                 root.result[key] = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
-                    text: ["Editor", root.longTitle, root.unbroken,
+                    text: [root.longTitle, root.unbroken,
                         I18n.t("taskbar.more_windows", {count: 25})].every(line => text.includes(line))
                         && !text.includes("6 <b>"),
                     plain: lines.length > 0 && lines.every(line => line.textFormat === Text.PlainText),
-                    bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight,
+                    bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight
+                        && popup.implicitWidth <= widget.Screen.width,
                     clear: root.clear(popup.at, popup.implicitWidth, popup.implicitHeight)};
                 popup.visible = false;
                 widget.showMenu(root.button());
@@ -1455,6 +1498,10 @@ ShellRoot {
         const missing = collect(tip.contentItem, "thumbnailMissing", []).filter(text => text.visible);
         return {titles: titles.map(text => text.text), missing: missing.map(text => text.text)};
     }
+    function lines() {
+        return Array.from(tip.contentItem.children).filter(child => child.textFormat !== undefined)
+            .map(text => text.text);
+    }
     Timer {
         interval: 60; running: true; repeat: true
         property int step: 0
@@ -1465,6 +1512,7 @@ ShellRoot {
                 tip.pointed = true;
             } else if (step === 1) {
                 root.result.group = root.read();
+                root.result.lines = {group: root.lines()};
                 root.result.refreshed = root.refreshed;
                 root.result.plain = root.collect(tip.contentItem, "thumbnailTitle", [])
                     .every(text => text.textFormat === Text.PlainText);
@@ -1474,6 +1522,7 @@ ShellRoot {
                 tip.entry = {application: {id: "viewer.desktop", name: "Viewer"}, window: null, windows: []};
             } else {
                 root.result.closed = root.read();
+                root.result.lines.closed = root.lines();
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
@@ -1492,26 +1541,29 @@ ShellRoot {
     id: root
     property var result: ({})
     property var first: null
+    property real left: 0
     QtObject {
         id: mock
         property var previews: ({})
+        function dispatch(id, action) {}
     }
     Window {
         visible: true; width: 600; height: 600
         // Closed well before the next step.
         Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
     }
-    function find(parent) {
-        if (parent.objectName === "thumbnailCapture") return parent;
+    // The capture, unless another name is given.
+    function find(parent, name) {
+        if (parent.objectName === (name ?? "thumbnailCapture")) return parent;
         for (const child of parent.children ?? []) {
-            const found = find(child);
+            const found = find(child, name);
             if (found) return found;
         }
         return null;
     }
     // Every tree read gives a new object, with the same values or not.
-    function place(x) {
-        mock.previews = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: 100, height: 100}};
+    function place(x, width) {
+        mock.previews = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: width ?? 100, height: 100}};
     }
     Timer {
         interval: 60; running: true; repeat: true
@@ -1519,11 +1571,16 @@ ShellRoot {
         onTriggered: {
             if (step === 0) {
                 root.place(0);
-                tip.entry = {window: {id: 2}, windows: [{id: 2}]};
+                tip.entry = {window: {id: 2}, windows: [{id: 2}, {id: 3}]};
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
                 tip.pointed = true;
             } else if (step === 1) {
                 root.first = root.find(tip.contentItem).item;
                 root.result.open = root.first !== null;
+                // The picture keeps the proportion of its window.
+                const card = root.find(tip.contentItem, "thumbnail");
+                root.result.square = card.imageWidth > 0 && card.imageWidth === card.imageHeight;
                 root.place(0);
             } else if (step === 2) {
                 root.result.kept = root.find(tip.contentItem).item === root.first;
@@ -1533,8 +1590,284 @@ ShellRoot {
                 tip.pointed = false;
             } else if (step === 4) {
                 tip.pointed = true;
+            } else if (step === 5) {
+                root.first = root.find(tip.contentItem).item;
+                root.result.reopened = root.first !== null;
+                root.left = root.first.x;
+                tip.closeWindow("3");
+                root.place(20, 200);
+            } else if (step === 6) {
+                const card = root.find(tip.contentItem, "thumbnail");
+                root.result.held = root.find(tip.contentItem).item === root.first
+                    && root.first.x === root.left && card.imageWidth === card.imageHeight;
+                tip.pointed = false;
+            } else if (step === 7) {
+                tip.pointed = true;
+            } else if (step === 8) {
+                const card = root.find(tip.contentItem, "thumbnail");
+                root.result.released = card.imageWidth > card.imageHeight;
+                root.place(30, 200);
             } else {
-                root.result.reopened = root.find(tip.contentItem).item !== null;
+                root.result.discarded = !root.find(tip.contentItem).active;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_LONG_TITLE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step++ === 0) {
+                const half = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 950, height: 1040};
+                // A very wide window beside a tall one: the cards are still level.
+                const wide = {output: half.output, x: 0, y: 0, width: 1900, height: 500};
+                mock.previews = {2: half, 3: wide};
+                const long = {id: 2, title: "Pull request #612 - swayshell - Mozilla Firefox"};
+                tip.entry = {window: long, windows: [long, {id: 3, title: "Other"}]};
+                tip.pointed = true;
+                return;
+            }
+            const title = root.collect(tip.contentItem, "thumbnailTitle", [])[0];
+            const cards = root.collect(tip.contentItem, "thumbnail", []);
+            console.log("TASKBAR " + JSON.stringify({lines: title.lineCount, cut: title.truncated,
+                level: cards[0].implicitHeight === cards[1].implicitHeight,
+                wide: cards.every(card => card.width >= Theme.scaled(272)),
+                radius: cards.every(card => card.radius === Theme.controlRadius)}));
+            Qt.quit();
+        }
+    }
+}
+"""
+
+
+# Four windows in two rows: closing two of them shrinks neither side of the notice while it is shown.
+NOTICE_SIZE_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var size: []
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function dispatch(id, action) {}
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+        // With its own limits, which the notice replaces.
+        Taskbar.WindowThumbnail { id: bare; visible: false }
+    }
+    function show(ids) {
+        const windows = ids.map(id => ({id: id, title: "w" + id}));
+        tip.entry = {window: windows[0], windows: windows};
+    }
+    function current() { return [tip.implicitWidth, tip.implicitHeight]; }
+    function kept() { return current().every((side, index) => side === root.size[index]); }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    function grid() { return collect(tip.contentItem, "thumbnails", [])[0]; }
+    // The notice is at least as tall as its cards, which have a height.
+    function tall() {
+        const cards = collect(tip.contentItem, "thumbnail", []);
+        return cards.length > 0 && cards.every(card => card.height > 0)
+            && grid().implicitHeight > 0 && tip.contentHeight >= grid().implicitHeight
+            && tip.implicitHeight >= grid().implicitHeight;
+    }
+    // The height of a card, which follows that of its picture.
+    function card() { return collect(tip.contentItem, "thumbnail", [])[0].implicitHeight; }
+    property real cardHeight: 0
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.show([2, 3, 4, 5]);
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.size = root.current();
+                root.cardHeight = root.card();
+                root.result.tallOpened = root.tall();
+                tip.closeWindow("5");
+                root.show([2, 3, 4]);
+            } else if (step === 2) {
+                root.result.oneRow = root.kept();
+                root.result.tallOneRow = root.tall();
+                root.result.picturesOneRow = root.card() === root.cardHeight;
+                tip.closeWindow("4");
+                root.show([2, 3]);
+            } else if (step === 3) {
+                root.result.twoCards = root.kept();
+                root.result.tallTwoCards = root.tall();
+                root.result.picturesTwoCards = root.card() === root.cardHeight;
+                const cards = root.grid();
+                root.result.centred = cards.x > 0
+                    && Math.abs(2 * cards.x + cards.width - cards.parent.width) <= 1;
+                tip.pointed = false;
+            } else if (step === 4) {
+                tip.pointed = true;
+            } else {
+                // Opened again, it takes the size of what it shows.
+                const now = root.current();
+                root.result.released = now[0] < root.size[0] && now[1] < root.size[1];
+                root.result.tallReopened = root.tall();
+                root.result.limits = bare.minimumWidth <= bare.maximumWidth;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# Six windows: closing one brings a card that was left out.
+NOTICE_NEW_CARD_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var windows: [2, 3, 4, 5, 6, 7].map(id => ({id: id, title: "w" + id}))
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function dispatch(id, action) {}
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        // Closed well before the next step.
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    // Whether each card has a capture, by its title.
+    function captures() {
+        const found = {};
+        for (const card of collect(tip.contentItem, "thumbnail", []))
+            found[card.title] = collect(card, "thumbnailCapture", [])[0].active;
+        return found;
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                const previews = {};
+                for (const window of root.windows)
+                    previews[window.id] = {output: Quickshell.screens[0].name, x: 0, y: 0,
+                        width: 100, height: 100};
+                mock.previews = previews;
+                tip.entry = {window: root.windows[0], windows: root.windows};
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.result.open = root.captures();
+                tip.closeWindow("2");
+                // As the next tree read would.
+                tip.entry = {window: root.windows[1], windows: root.windows.slice(1)};
+            } else if (step === 2) {
+                root.result.closed = root.captures();
+                tip.pointed = false;
+            } else if (step === 3) {
+                tip.pointed = true;
+            } else {
+                root.result.reopened = root.captures();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+NOTICE_FADE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var seen: []
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item {
+            Taskbar.TaskToolTip {
+                id: tip
+                taskbar: mock
+                delay: 0
+                lingerTime: 10
+                onOpacityChanged: root.seen.push(opacity)
+            }
+        }
+    }
+    Timer {
+        interval: 300; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                Theme.panelAnimation = false;
+                tip.entry = {window: {id: 2}, windows: [{id: 2}]};
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.result.off = {full: tip.visible && tip.opacity === 1,
+                    faded: root.seen.some(value => value > 0 && value < 1)};
+                tip.pointed = false;
+            } else if (step === 2) {
+                Theme.panelAnimation = true;
+                root.seen = [];
+                tip.pointed = true;
+            } else {
+                root.result.on = {full: tip.visible && tip.opacity === 1,
+                    faded: root.seen.some(value => value < 1)};
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
@@ -2099,8 +2432,7 @@ ShellRoot {
                 root.result.left = [popup.visible, dock.noticeOpen];
                 popup.pointed = true;
             } else if (step === 6) {
-                // The title of a thumbnail is a child of it.
-                root.find(popup.contentItem, "thumbnailTitle", [])[1].parent.picked();
+                root.find(popup.contentItem, "thumbnail", [])[1].picked();
                 root.result.picked = [root.dispatched, popup.visible, dock.noticeOpen];
                 popup.pointed = false;
                 // Over the icon for less than the delay: the notice never shows.
@@ -2109,6 +2441,83 @@ ShellRoot {
                 popup.pointed = false;
             } else if (step === 10) {
                 root.result.brief = popup.visible;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# Real clicks: the close button and the card under it have their own tap handlers.
+NOTICE_CLOSE_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var dispatched: []
+    // The language the test reads its expected text from.
+    Component.onCompleted: I18n.language = "en"
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function dispatch(id, action) { root.dispatched.push([id, action]); }
+    }
+    TestEvent { id: events }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    function click(item, y) {
+        events.mouseClick(item, item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+    }
+    // Press and release at two points of the item, too close to each other to be a drag.
+    function slip(item, from, to) {
+        events.mousePress(item, from, item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+        events.mouseRelease(item, to, item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+    }
+    Timer {
+        interval: 150; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const notes = {id: 2, title: "Notes"}, other = {id: 3, title: "Other"};
+            const closers = root.collect(tip.contentItem, "thumbnailClose", []);
+            if (step === 0) {
+                tip.entry = {window: notes, windows: [notes, other]};
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.result.names = closers.map(button => button.Accessible.name);
+                root.slip(closers[1], 2, -2);
+                root.slip(closers[1], -2, 2);
+                root.result.across = [root.dispatched.slice(), tip.visible];
+                root.click(closers[1]);
+                root.result.one = [root.dispatched.slice(), tip.visible];
+                // As the next tree read would.
+                tip.entry = {window: notes, windows: [notes]};
+            } else if (step === 2) {
+                root.result.updated = root.collect(tip.contentItem, "thumbnailTitle", [])
+                    .map(text => text.text);
+                root.click(closers[0]);
+                root.result.last = [root.dispatched.slice(), tip.visible];
+                tip.pointed = false;
+                tip.pointed = true;
+            } else if (step === 3) {
+                const card = root.collect(tip.contentItem, "thumbnail", [])[0];
+                root.click(card, card.height - 12);
+                root.result.body = root.dispatched.slice();
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

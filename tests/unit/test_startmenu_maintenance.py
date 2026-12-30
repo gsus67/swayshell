@@ -781,7 +781,7 @@ class MaintenanceTests(unittest.TestCase):
                               r'\.\.\.\(files \? \["-p", "ExitType=cgroup"\] : \[\]\), \.\.\.session, "--", \.\.\.args\]')
         # Closing the file manager must not kill the terminal it opened.
         self.assertRegex(qml, r'gtk-appearance\.py"\), "files", "computer:///"\], true\);')
-        panel = (MODULE.parent / "Panel.qml").read_text(encoding="utf-8")
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
         self.assertIn('I18n.t(recommended.incomplete ? "startmenu.default_complete" : "startmenu.default_install",',
                       panel)
         self.assertIn('const command = ThemedTerminal.maintenance(action, Theme, I18n);', qml)
