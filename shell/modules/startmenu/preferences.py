@@ -42,6 +42,17 @@ def valid_id(value):
             and "/" not in value and "\\" not in value and value.isprintable())
 
 
+def order_ids(value):
+    """The pinned ids in the wanted order, from the JSON list the shell sends."""
+    try:
+        ids = json.loads(value) if len(value) <= 65536 else None
+    except RecursionError:
+        ids = None
+    if not isinstance(ids, list) or len(ids) > LIMIT or not all(valid_id(item) for item in ids):
+        raise ValueError("Invalid application order")
+    return list(dict.fromkeys(ids))
+
+
 def clean(data):
     if not isinstance(data, dict):
         data = {}
@@ -86,6 +97,11 @@ def change(directory, action, app_id, environment):
         data["moreOpen"] = True
     elif action == "collapse":
         data.pop("moreOpen", None)
+    elif action == "reorder":
+        # Only the places of the given pins change; pins left out (not installed, hidden) keep theirs.
+        moving = [value for value in order_ids(app_id) if value in data["pinned"]]
+        places = iter(moving)
+        data["pinned"] = [next(places) if value in moving else value for value in data["pinned"]]
     if action != "list":
         atomic_write(directory, "applications.json", json.dumps(data).encode())
     return data
@@ -93,9 +109,11 @@ def change(directory, action, app_id, environment):
 
 def update(action, app_id="", environment=None):
     environment = os.environ if environment is None else environment
-    if (action not in {"list", "toggle", "recent", "expand", "collapse"}
+    if (action not in {"list", "toggle", "recent", "expand", "collapse", "reorder"}
             or action in {"toggle", "recent"} and not valid_id(app_id)):
         raise ValueError("Invalid application preference")
+    if action == "reorder":
+        order_ids(app_id)  # rejected before anything is created on disk
     root = xdg_dir(environment, "XDG_CONFIG_HOME", ".config")
     with absolute_directory(root / "swayshell/startmenu", create=True) as directory:
         if action == "list":
