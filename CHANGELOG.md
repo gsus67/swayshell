@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.133
+
 - **Las tareas largas del menú se siguen en una ventana de progreso,** con una barra, una frase que dice
   qué pasa y los detalles técnicos ocultos hasta pedirlos. Las rutas y órdenes largas se muestran enteras,
   y lo que aun así se corte lleva «…». Interrumpir `swayshellctl update` o cerrar su terminal mientras se
