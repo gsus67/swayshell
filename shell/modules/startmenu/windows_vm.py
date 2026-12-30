@@ -894,6 +894,7 @@ def _install(ensure, language, runner, setup):
         # Con un disco así, los valores nuevos no se anotan hasta que funcionan.
         previous = saved_resources(state) if kept else chosen
         write_state(complete=complete, resources=previous, new_disk=size == NO_DISK)
+        noted = read_state()
         if found["secret"] == ABSENT:
             report("password")
             if code := _step(runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True):
@@ -912,16 +913,21 @@ def _install(ensure, language, runner, setup):
         report("create")
         # El disco se anota antes de «run»: si el proceso muere después, pudo crecer. Si no se
         # sabía su tamaño, sigue sin saberse hasta que «run» funcione.
+        # De un estado antiguo no hay previous: se parte de lo deducido (saved).
+        base = previous or saved
         write_state(complete=complete, disk_used=True,
-                    resources={**previous, "disk": chosen["disk"]} if previous else None)
+                    resources={**base, "disk": chosen["disk"]} if base else None)
         if code := _step(runner, run_argv(language, chosen)):
             # «run» puede dejarlo creado con los valores nuevos, que no quedan anotados.
             left = owned(runner=runner) if kept else ABSENT
             if left is True and not runner(rm_argv(), check=False).returncode:
                 left = ABSENT
             # Si sigue ahí, «Instalar» lo arrancaría con ese disco: el tamaño no se olvida.
-            if left == ABSENT:
+            if left == ABSENT and previous:
                 write_state(complete=complete, resources=previous, disk_used=kept)
+            elif left == ABSENT:
+                # Sin previous (disco conservado), write_state recuperaría lo anotado antes de «run».
+                atomic_json(state_path(), {**noted, "disk_used": True})
             return code
         write_state(complete=complete, resources=chosen)
     else:

@@ -378,6 +378,24 @@ class SizeTableTests(FlowCase):
                 self.assertEqual(windows_vm.disk_size(True, CONTAINER, windows_vm.read_state()),
                                  (windows_vm.KNOWN_SIZE, CONTAINER))
 
+    def test_an_interrupted_run_keeps_the_chosen_disk(self):
+        real = FakePodman.__call__
+
+        def die(podman, argv, **kwargs):
+            result = real(podman, argv, **kwargs)
+            if argv == windows_vm.run_argv("es", CHOSEN):
+                raise KeyboardInterrupt  # El proceso muere con el contenedor ya creado.
+            return result
+
+        self.facts(True, "absent", "legacy_complete")
+        with patch.object(FakePodman, "__call__", die), self.assertRaises(KeyboardInterrupt):
+            self.window(CHOSEN["disk"])
+        self.assertIn("container", self.podman.objects)
+        # Ni el contenedor dice el tamaño: «Reparar» no vuelve al disco original.
+        self.podman.env = []
+        self.assertEqual(self.repair()[0], 0)
+        self.assertIn(windows_vm.run_argv("es", {**ORIGINAL, "disk": CHOSEN["disk"]}), self.podman.argvs)
+
     def test_the_window_cannot_install_over_a_disk_it_could_not_see(self):
         warning = windows_vm.t("startmenu.windows_vm_size_unknown_install")
         for state in ("missing", "null_used"):
