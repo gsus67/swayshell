@@ -2612,7 +2612,6 @@
   "modules_manager.state_untrusted": "Sin autorizar",
   "modules_manager.review": "Revisar antes de instalar",
   "modules_manager.review_installed": "Revisar antes de autorizar",
-  "modules_manager.field_name": "Nombre",
   "modules_manager.field_id": "ID",
   "modules_manager.field_origin": "Origen",
   "modules_manager.field_subfolder": "Subcarpeta",

@@ -2612,7 +2612,6 @@
   "modules_manager.state_untrusted": "Not authorized",
   "modules_manager.review": "Review before installing",
   "modules_manager.review_installed": "Review before authorizing",
-  "modules_manager.field_name": "Name",
   "modules_manager.field_id": "ID",
   "modules_manager.field_origin": "Origin",
   "modules_manager.field_subfolder": "Subfolder",
