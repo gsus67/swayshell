@@ -69,6 +69,12 @@ CATALOG_MANAGED = {
     "google-chrome-unstable", "brave", "brave-browser", "brave-browser-stable",
     "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
 }
+# Catalog browsers without a distribution package (executable -> catalog key): the start menu gets them
+# from Flathub when the person asks. A test checks that the catalog still declares them that way.
+FLATHUB_BROWSERS = {
+    "librewolf": "librewolf", "zen-browser": "zen", "vivaldi-stable": "vivaldi",
+    "microsoft-edge-stable": "edge",
+}
 # Executable name -> key of the installer package maps when they differ.
 PACKAGE_KEY = {
     "ntfs-3g.probe": "ntfs-3g", "mount.ntfs": "ntfs-3g",
@@ -5252,11 +5258,20 @@ class InstallTests(unittest.TestCase):
         used = self.used_executables()
         self.assertIn("qrencode", used)
         self.assertIn("wl-copy", used)
-        for name in sorted(used - BASE_SYSTEM - CATALOG_MANAGED):
+        for name in sorted(used - BASE_SYSTEM - CATALOG_MANAGED - FLATHUB_BROWSERS.keys()):
             key = PACKAGE_KEY.get(name, name)
             for package_map in maps:
                 with self.subTest(executable=name):
                     self.assertIn(key, package_map, "no package for " + name)
+
+    def test_browsers_without_a_package_come_from_flathub(self):
+        catalog = runpy.run_path(str(ROOT / "shell/modules/startmenu/maintenance.py"))
+        for name, key in FLATHUB_BROWSERS.items():
+            with self.subTest(executable=name):
+                paths, *packages = catalog["BROWSER_TOOLS"][key]
+                self.assertIn("/usr/bin/" + name, paths)
+                self.assertEqual(packages, [(), ()])
+                self.assertIn(key, catalog["TOOL_FALLBACK_FLATPAKS"])
 
     def test_file_operation_tools_have_correct_packages_on_both_distributions(self):
         maps = self.package_maps()
