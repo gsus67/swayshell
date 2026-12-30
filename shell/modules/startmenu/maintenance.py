@@ -617,7 +617,10 @@ def installed_checkout():
 
 
 def window_actions():
-    return sorted(action for action, (component, _) in WINDOW_ACTIONS.items() if component_available(component))
+    # Actualizar y restaurar solo piden las herramientas de iconos con las miniaturas de .exe activas.
+    thumbnails = exe_thumbnail.registered()
+    return sorted(action for action, (component, _) in WINDOW_ACTIONS.items()
+                  if (component == "icoutils" and not thumbnails) or component_available(component))
 
 
 def capabilities(*, include_removals=False):

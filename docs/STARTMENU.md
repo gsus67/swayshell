@@ -743,9 +743,10 @@ acción termina aunque cierres la ventana. Las limpiezas del sistema piden la
 clave en el diálogo de Polkit (`pkexec`).
 
 Las demás acciones abren un terminal flotante foot, igual que las anteriores si
-la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o `wrestool`,
-`icotool` o `bwrap` (las tres de swayshell). El terminal muestra la acción, el
-equipo, el origen y el comando completo. En la pregunta `[S/n]`, Intro o `s`
+la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o, solo con las
+miniaturas de `.exe` activadas, `wrestool`, `icotool` o `bwrap` (las tres de
+swayshell). El terminal muestra la acción, el equipo, el origen y el comando
+completo. En la pregunta `[S/n]`, Intro o `s`
 aceptan (`y` en inglés); las limpiezas preguntan `[s/N]` e Intro las declina. El
 fin de entrada o la ausencia de terminal declinan la operación. Si el comando
 necesita autenticarte, `sudo` pide la contraseña en el terminal. El terminal se

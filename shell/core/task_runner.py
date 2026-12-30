@@ -35,6 +35,8 @@ ENGINES = {
 
 def component_ready(module, component):
     """A missing component would be installed with a password typed in a terminal."""
+    if component == "icoutils" and not module.exe_thumbnail.registered():
+        return True  # the icon tools are only asked for with .exe thumbnails on
     return component is None or module.component_available(component)
 
 

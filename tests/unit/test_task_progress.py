@@ -603,11 +603,22 @@ class TaskWiringTest(unittest.TestCase):
     def test_the_menu_data_lists_the_actions_the_window_can_take(self):
         import maintenance
 
-        with patch.object(maintenance, "component_available", lambda name: name == "flatpak"):
-            self.assertEqual(maintenance.window_actions(), ["add-flathub"])
-        with patch.object(maintenance, "component_available", lambda _name: True):
-            self.assertEqual(maintenance.window_actions(),
-                             ["add-flathub", "shell-rollback", "shell-update", "shell-update-main"])
+        everything = ["add-flathub", "shell-rollback", "shell-update", "shell-update-main"]
+        with patch.object(maintenance.exe_thumbnail, "registered", lambda: True):
+            with patch.object(maintenance, "component_available", lambda name: name == "flatpak"):
+                self.assertEqual(maintenance.window_actions(), ["add-flathub"])
+            with patch.object(maintenance, "component_available", lambda _name: True):
+                self.assertEqual(maintenance.window_actions(), everything)
+
+    def test_icon_tools_are_only_needed_with_exe_thumbnails_on(self):
+        import maintenance
+
+        for registered in (False, True):
+            with self.subTest(registered=registered), \
+                    patch.object(maintenance.exe_thumbnail, "registered", lambda value=registered: value), \
+                    patch.object(maintenance, "component_available", lambda name: name == "flatpak"):
+                self.assertEqual("shell-update" in maintenance.window_actions(), not registered)
+                self.assertEqual(task_runner.component_ready(maintenance, "icoutils"), not registered)
 
     def test_the_menu_documentation_describes_the_progress_window(self):
         import maintenance
