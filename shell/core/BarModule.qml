@@ -34,6 +34,8 @@ Item {
     property bool hasPanel: false
     // Ids of the loose modules whose status this one already shows: the bar hides them while it is on screen.
     property var replaces: []
+    // Ids of the loose modules whose panel this one opens when they do not fit on the bar; it never hides them.
+    property var standsBy: []
     readonly property bool hasContent: icon !== "" || (showText && text !== "")
 
     signal togglePanel()

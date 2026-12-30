@@ -16,7 +16,7 @@ Item {
     readonly property var items: tray?.items ?? []
     // Bar modules kept behind the chevron; their widgets and clicks are the bar's own.
     readonly property var overflow: services.overflow ?? []
-    // A module may have nothing to show here, such as the battery on a desktop.
+    // A module may have nothing to show here, such as the brightness on a desktop.
     readonly property bool modulesShown: Array.from(moduleFlow.children).some(child => child.wanted === true)
     readonly property int depth: tray?.depth ?? 0
     readonly property bool menuOpen: depth > 0

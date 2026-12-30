@@ -797,12 +797,13 @@ Item {
                 objectName: "battery"
                 moduleId: "battery"
                 opens: panel.stoodIn.includes("battery") && !!panel.services?.battery
-                visible: !!panel.battery?.available
+                readonly property bool hasBattery: panel.battery?.available === true
+                visible: hasBattery || opens
                 width: opens ? parent.width : implicitWidth
-                icon: visible ? Icons.batteryIcon(panel.battery.percent, panel.battery.entries[0].charging,
-                    panel.battery.entries[0].status || "") : ""
-                label: visible ? panel.battery.percent + "%" : ""
-                Accessible.name: I18n.t("quicksettings.battery", {value: label})
+                icon: hasBattery ? Icons.batteryIcon(panel.battery.percent, panel.battery.entries[0].charging,
+                    panel.battery.entries[0].status || "") : Icons.glyph("profile-performance")
+                label: hasBattery ? panel.battery.percent + "%" : I18n.t("battery.power_profile")
+                Accessible.name: hasBattery ? I18n.t("quicksettings.battery", {value: label}) : label
             }
 
             ListRow {

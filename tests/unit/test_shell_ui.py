@@ -517,9 +517,11 @@ class ShellSourceTests(unittest.TestCase):
                     self.assertNotRegex(source, r"\b(?:Text|Label)\s*\{|\blabel\s*:")
                     bindings = re.findall(r"^\s*text\s*:\s*(.+)$", source, re.MULTILINE)
                     self.assertEqual(len(bindings), 1)
+                    # The battery button stays without a battery, so there `available` is not its condition.
+                    shown = "hasBattery" if widget.parent.name == "battery" else "available"
                     self.assertRegex(
                         bindings[0],
-                        r'^available \? (?:Math\.round\()?monitor(?:\.snapshot)?\.percent\)? \+ "%" : ""$',
+                        rf'^{shown} \? (?:Math\.round\()?monitor(?:\.snapshot)?\.percent\)? \+ "%" : ""$',
                     )
                 else:
                     self.assertNotRegex(source, r"\b(?:Text|Label)\s*\{|\b(?:text|label)\s*:")
@@ -589,9 +591,9 @@ class ShellUiTests(unittest.TestCase):
             (root / "swayshell").mkdir()
             (root / "swayshell/keybindings.conf").touch()
             config = (
-                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
-                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu\n"
-                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files\n"
+                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshell-keys startmenu\n"
+                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshell-keys startmenu\n"
+                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshell-keys files\n"
                 "bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager\n"
                 "set $custom custom-tool\n"
                 "bindsym F6 exec $custom"

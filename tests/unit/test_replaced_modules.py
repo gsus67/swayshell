@@ -546,6 +546,31 @@ ShellRoot {
         self.assertEqual(results["shown"], ["audio"])
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_without_a_battery_eleven_and_crystal_open_the_profiles_when_its_button_does_not_fit(self):
+        # The status button has no battery icon then, so it hides nothing of the battery module; but its
+        # panel is the way to the power profiles when the bar has no room for that module's button.
+        for theme in ("eleven", "crystalshell"):
+            with self.subTest(theme=theme):
+                results = self.probe(f'''
+                    r => {{ Theme.themeName = "{theme}";mockBattery.available = false; mockBattery.percent = 0; }},
+                    r => {{ r.tiles = root.hosts().find(host => host.entry.id === "quicksettings").widget.tiles;
+                           r.fits = {{shown: root.state().shown, covered: root.covered()}};
+                           root.barWidth = 600; }},
+                    r => {{ r.narrow = {{shown: root.state().shown, covered: root.covered(),
+                                        replaced: bar.replacedModules}};
+                           r.opened = root.requested(["battery"]); }}
+                ''', layout='{"left": [["battery"]], "right": [["quicksettings"]]}',
+                    widths='({"battery": 400})', real=True)
+                self.assertTrue(results["tiles"])
+                # On the bar, its button stays and the status button does not stand in for it.
+                self.assertEqual(results["fits"]["shown"], ["battery", "quicksettings"])
+                self.assertNotIn("battery", results["fits"]["covered"])
+                self.assertEqual(results["narrow"]["shown"], ["quicksettings"])
+                self.assertIn("battery", results["narrow"]["covered"])
+                self.assertNotIn("battery", results["narrow"]["replaced"])
+                self.assertEqual(results["opened"], ["battery"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_the_status_button_keeps_its_width_whatever_the_bar_answers_on_a_narrow_bar(self):
         # The real button of a classic theme, standing in for what the tray keeps. Its width is the one of
         # its icons from the start: were it narrow until the bar gives it modules, it would fit a bar that

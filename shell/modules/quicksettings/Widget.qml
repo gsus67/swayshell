@@ -37,6 +37,8 @@ BarModule {
     available: quickSettings.hasControls
     // Never reads what the bar answers: the bar derives that from this, so a read would loop.
     replaces: tiles ? strip.present : declared
+    // Without a battery there is no icon to hide its button for, but its panel holds the power profiles.
+    standsBy: tiles && services?.battery?.available === false ? ["battery"] : []
     icon: Icons.glyph("active")
     contentColor: showsStatus ? Theme.clear : Theme.barForeground
     minimumWidth: showsStatus && !vertical ? Math.max(Theme.scaled(44), strip.implicitWidth + 2 * Theme.barPadding) : 0
