@@ -14,6 +14,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
   cambia nada; `--yes` las acepta, como los demás opcionales. Actualizar no vuelve a preguntar ni
   reactiva las que hayas retirado, y sin ellas no se piden icoutils ni bubblewrap al actualizar.
+- **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
+  ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
+  ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
+  barra y en el dock muestra la aplicación y los títulos de hasta cinco ventanas del icono, cada uno en
+  dos líneas como mucho, y «y N más» con el resto, siempre como texto plano. Al pulsar el icono el aviso
+  se oculta. El menú contextual se ensancha hasta un máximo, reparte cada entrada en dos líneas como
+  mucho, no pasa del alto de la pantalla (se desplaza) y se vuelve a colocar si cambia de tamaño abierto;
+  se abre hacia fuera de la barra en todos los temas, no solo en Eleven.
+- **La ventana de «Actualizar swayshell» se lee de un vistazo.** Ya no muestra los comandos de Git, el
+  nombre del equipo, la dirección del origen ni las carpetas temporales: quedan el canal, la versión
+  instalada y la nueva, los cambios, la pregunta y una frase corta por cada paso. Los avisos (copia
+  anterior conservada, archivos distintos, cambios locales) siguen igual. Si algo falla, debajo del
+  mensaje aparecen el comando, su salida y el código de salida para poder diagnosticarlo.
 
 ## v0.1.124
 

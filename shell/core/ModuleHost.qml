@@ -11,6 +11,7 @@ Item {
     property bool suppressClick: false
     property bool vertical: false
     property string barPosition: "top"
+    property int barMargin: 0
 
     signal panelRequested()
 
@@ -55,6 +56,7 @@ Item {
             showText: host.showsText,
             vertical: host.vertical,
             barPosition: host.barPosition,
+            barMargin: host.barMargin,
             hasPanel: entry.panel !== ""
         });
     }
@@ -105,6 +107,13 @@ Item {
         target: loader.item
         property: "barPosition"
         value: host.barPosition
+        when: host.contractValid
+    }
+
+    Binding {
+        target: loader.item
+        property: "barMargin"
+        value: host.barMargin
         when: host.contractValid
     }
 
