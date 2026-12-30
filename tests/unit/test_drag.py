@@ -160,6 +160,7 @@ TestCase {
                 vertical: list.vertical
                 slot: 50
             }
+            TouchScroll { list: reorder }
             Repeater {
                 model: test.entries
                 MouseArea {
@@ -267,6 +268,25 @@ TestCase {
         release(225, 125);
         compare(mock.calls, []);
         entries = all;
+    }
+
+    // A finger scrolls the list: it neither moves an icon nor drags the module.
+    function test_touch_scrolls_data() {
+        return [{tag: "horizontal", vertical: false}, {tag: "vertical", vertical: true}];
+    }
+    function test_touch_scrolls(data) {
+        list.vertical = data.vertical;
+        const at = along => data.vertical ? [25, along] : [along, 25];
+        const touch = touchEvent(module);
+        touch.press(0, module, ...at(125)).commit();
+        touch.move(0, module, ...at(75)).commit();
+        touch.move(0, module, ...at(25)).commit();
+        compare(data.vertical ? list.contentY : list.contentX, 100);
+        compare(reorder.dragging, false);
+        touch.release(0, module, ...at(25)).commit();
+        compare(mock.calls, []);
+        compare(moduleDrag.presses, 0);
+        compare(clicks, 0);
     }
 
     function test_disabled() {
@@ -481,7 +501,8 @@ class BarDragTests(unittest.TestCase):
             (root / "modules/tasks").mkdir(parents=True)
             for name in ("DragSource.qml", "DragModel.js"):
                 shutil.copy(ROOT / "shell/core" / name, root / "core")
-            shutil.copy(ROOT / "shell/modules/tasks/IconReorder.qml", root / "modules/tasks")
+            for name in ("IconReorder.qml", "TouchScroll.qml"):
+                shutil.copy(ROOT / "shell/modules/tasks" / name, root / "modules/tasks")
             fixture = root / "modules/tasks/tst_reorder.qml"
             fixture.write_text(REORDER_POINTER_QML, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",

@@ -379,6 +379,8 @@ class TaskbarTests(unittest.TestCase):
             with self.subTest(name=name):
                 source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
                 self.assertIn("acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad", source)
+                self.assertIn("orientation: Qt.Horizontal", source)
+                self.assertIn("TouchScroll { list: reorder }", source)
 
     def test_shell_passes_the_bar_position_to_modules(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
@@ -516,9 +518,10 @@ ShellRoot {
                 plain: first.description === "<b>Notes</b>" && tooltip.contentItem.text === first.description
                     && tooltip.contentItem.textFormat === Text.PlainText,
                 scroll: find(widget, "taskbarViewport").contentWidth > widget.width};
-            // A quarter of a notch, one sideways, one sideways with jitter, and past the start.
+            // Sideways only first (no earlier wheel event), a quarter of a notch, one sideways with
+            // jitter, and past the start.
             const viewport = find(widget, "taskbarViewport");
-            result.wheel = [[0, -30], [-30, 0], [-30, 8], [0, 1200]].map(angle => {
+            result.wheel = [[-30, 0], [0, -30], [-30, 8], [0, 1200]].map(angle => {
                 mouse.mouseWheel(widget, widget.width / 2, widget.height / 2, angle[0], angle[1]);
                 return Math.round(viewport.contentX / widget.slotWidth * 100) / 100;
             });

@@ -31,6 +31,8 @@ DragHandler {
 
     target: null
     enabled: allowed
+    // Not the finger: it scrolls the list (TouchScroll.qml).
+    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     acceptedButtons: Qt.LeftButton
     dragThreshold: DragModel.threshold()
     // No approval of takeovers: once an icon is being dragged, the module's own drag cannot take it.
@@ -55,10 +57,14 @@ DragHandler {
     // in the list's offset. Either axis counts: the larger one wins over the jitter of the other.
     function scroll(angle: point): void {
         const step = (Math.abs(angle.x) > Math.abs(angle.y) ? angle.x : angle.y) / 120 * slot;
+        scrollTo(scrolled - step);
+    }
+
+    function scrollTo(offset: real): void {
         if (vertical)
-            view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, view.contentY - step));
+            view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, offset));
         else
-            view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, view.contentX - step));
+            view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, offset));
     }
 
     onActiveChanged: {

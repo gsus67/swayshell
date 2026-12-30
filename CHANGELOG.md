@@ -14,6 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y con `bar.dragReorder` desactivado.
 - **El touchpad desplaza la lista de iconos que no cabe.** En la barra de tareas y en el dock valía solo la
   rueda del ratón; ahora también los desplazamientos finos y horizontales del touchpad.
+- **Con pantalla táctil el dedo desplaza la lista de iconos.** Arrastrar un icono con el dedo no lo
+  reordena: eso se hace con el ratón, con el touchpad o con «Mover antes» y «Mover después».
 - **El menú del clic derecho de la barra de tareas y del dock pide el teclado.** La barra y el dock lo
   solicitan solo mientras el menú está abierto, para manejarlo con las flechas, `Intro` y `Escape`.
 - **La documentación de módulos explica cómo ordenar los iconos.** «Reordenar con el ratón» describe el
@@ -25,6 +27,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   entero. El orden de los anclados se guarda con los anclados (también cambia en Inicio); el de los demás
   dura mientras sigan abiertos. Con `bar.dragReorder` desactivado no se mueven. Si los iconos ocupan todo
   el módulo, este ya no se arrastra desde ellos, y la lista que no cabe se desplaza con la rueda.
+
+## v0.1.129
+
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.

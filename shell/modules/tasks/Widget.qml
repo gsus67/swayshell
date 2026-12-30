@@ -91,7 +91,7 @@ BarModule {
         contentHeight: widget.vertical ? widget.entries.length * Theme.controlHeight : height
         flickableDirection: widget.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
-        // A drag moves the icon, not the list: wheel and touchpad scroll, also while dragging.
+        // A pointer drag moves the icon, not the list: wheel and touchpad scroll, also while dragging.
         interactive: !reorder.allowed
 
         IconReorder {
@@ -108,10 +108,22 @@ BarModule {
             }
         }
 
+        TouchScroll { list: reorder }
+
+        // A WheelHandler listens to one axis. Each takes its own events, so a diagonal one counts once.
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: event => {
-                reorder.scroll(event.angleDelta);
+                if (event.angleDelta.y !== 0) reorder.scroll(event.angleDelta);
+                event.accepted = true;
+            }
+        }
+
+        WheelHandler {
+            orientation: Qt.Horizontal
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: event => {
+                if (event.angleDelta.y === 0) reorder.scroll(event.angleDelta);
                 event.accepted = true;
             }
         }
