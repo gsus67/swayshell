@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import runpy
 import socket
 import subprocess
 import sys
@@ -665,6 +666,19 @@ class OpenTests(FlowCase):
         ])
         self.assertNotIn(self.podman.password, str([self.client.argv, self.podman.argvs]))
         self.assertNotIn(self.podman.password, output)
+
+    def test_sway_tiles_the_window_of_either_client(self):
+        self.open()
+        name = next(line.partition(":")[2] for line in self.client.options.splitlines()
+                    if line.startswith("/wm-class:"))
+        sway = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        block = sway["with_block"](b"", Path("keys"), [], [], bindings=[])
+        # app_id en Wayland (sdl-freerdp) y class en XWayland (xfreerdp).
+        for criterion in ("app_id", "class"):
+            with self.subTest(criterion=criterion):
+                rule = f'for_window [{criterion}="^{name}$"] floating disable'.encode()
+                self.assertIn(rule, sway["WINDOW_RULES"])
+                self.assertIn(rule + b"\n", block)
 
     def test_opening_updates_an_older_launcher_and_installs_its_icon(self):
         icon = windows_vm.icon_path()
