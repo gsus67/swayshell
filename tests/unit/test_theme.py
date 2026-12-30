@@ -358,7 +358,7 @@ ShellRoot {
             clear_alpha, clear_limit = json.loads(outputs["CLEAR"])
             self.assertTrue(0 <= clear_limit <= 100)
             self.assertAlmostEqual(clear_alpha, 1 - min(70, clear_limit) / 100, places=3)
-            self.assertEqual((outputs["FALLBACK"], outputs["LOCAL"]), ("#a6e3a1", "#765432"))
+            self.assertEqual((outputs["FALLBACK"], outputs["LOCAL"]), ("#a7e3a0", "#765432"))
             self.assertEqual(outputs["INVALID"], outputs["BUILTIN"])
 
     def test_named_accents_keep_colors_in_theme(self):

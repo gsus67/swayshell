@@ -18,6 +18,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   seguir siendo legible. Por eso, en CrystalShell claro la barra con cristal automático se ve más opaca:
   pasa del 16 al 8 % de transparencia, el máximo legible. Un color fijo de carpetas elegido antes
   conserva su tono anterior: vuelve a elegirlo para usar el nuevo.
+- **La documentación de temas muestra los acentos actuales.** El ejemplo de `docs/TEMAS.md` usa el rosa
+  y el morado nuevos de Cielo.
 - **La barra de tareas enseña miniaturas de las ventanas.** Al pasar el ratón sobre un icono, en la barra
   y en el dock, el aviso muestra de cada ventana (hasta cinco) la parte de la pantalla que ocupa. Sway
   solo permite capturar pantallas enteras, así que no hay miniatura de las ventanas que no están a la
