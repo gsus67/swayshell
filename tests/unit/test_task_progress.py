@@ -483,6 +483,29 @@ class EngineTest(unittest.TestCase):
         confirm.assert_called_once()
         self.assertEqual(maintenance.execute("remove-user-packages", "bad;name"), 2)
 
+    def test_web_shortcuts_with_the_same_name_can_be_told_apart(self):
+        import maintenance
+
+        # Long enough for the row to cut the address before the part that differs.
+        urls = [f"https://example.org/{'a' * 200}/{end}" for end in ("one", "two")]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"XDG_DATA_HOME": directory}):
+            applications = Path(directory) / "applications"
+            applications.mkdir(mode=0o700)
+            for url in urls:
+                (applications / maintenance.web_app_id(url)).write_text(
+                    "[Desktop Entry]\nType=Application\nName=Example\n"
+                    f"{maintenance.WEB_MARKER}=true\n{maintenance.WEB_MARKER}URL={url}\n",
+                    encoding="utf-8")
+            rows = {row["ref"]: row for row in maintenance.removal_rows("remove-web-apps")}
+
+        self.assertEqual(set(rows), {maintenance.web_app_id(url) for url in urls})
+        for url in urls:
+            row = rows[maintenance.web_app_id(url)]
+            self.assertEqual(row["name"], "Example")
+            self.assertTrue(row["summary"].endswith(f" · {url}"), row["summary"])
+        self.assertEqual(len({row["summary"][:20] for row in rows.values()}), 2)
+
     def test_a_web_app_and_a_program_given_in_the_window_need_no_terminal(self):
         import maintenance
 
@@ -968,10 +991,13 @@ ShellRoot {
                 catalog.testDialog.selectedFile = "https://example.com/a.exe";
                 catalog.testDialog.accepted();
                 root.seen.remote = [catalog.message, catalog.visible];
-                catalog.testDialog.selectedFile = "file:///tmp/%FF.exe";
+                // The dialog drops a file that is not there: the handler is given this address instead.
+                catalog.message = "";
+                catalog.testUrl = "file:///x/%FF.exe";
                 catalog.testDialog.accepted();
                 root.seen.undecodable = [catalog.message, catalog.visible];
-                catalog.testDialog.selectedFile = "file:///tmp/a.exe";
+                catalog.testUrl = "";
+                catalog.testDialog.selectedFile = "@PROGRAM@";
                 catalog.testDialog.accepted();
                 root.step = 6;
             } else if (root.step === 6 && root.finished === 4) {
@@ -1065,13 +1091,19 @@ class TaskWindowTest(unittest.TestCase):
                          "    property alias testSearch: search\n"
                          "    property alias testAddress: address\n"
                          "    property alias testMaintenance: maintenance\n"
-                         "    property alias testDialog: executableDialog\n")
+                         "    property alias testDialog: executableDialog\n"
+                         "    property string testUrl\n")
+            patch_source(window, "const url = String(selectedFile);",
+                         "const url = window.testUrl || String(selectedFile);")
             # The file is given to the dialog, which is never shown.
             patch_source(window, "            executableDialog.open();\n        } else {", "        } else {")
             # No applications are listed for their icons.
             patch_source(window, "active: window.visible", "active: false")
 
-            (root / "shell.qml").write_text(PACKAGE_WINDOW_FIXTURE, encoding="utf-8")
+            program = base / "a.exe"
+            program.touch()
+            (root / "shell.qml").write_text(
+                PACKAGE_WINDOW_FIXTURE.replace("@PROGRAM@", program.as_uri()), encoding="utf-8")
             output = self.run_quickshell(root / "shell.qml", environment(directory))
             line = next((line for line in output.splitlines() if "RESULT " in line), None)
             self.assertIsNotNone(line, output[-2500:])
@@ -1086,7 +1118,7 @@ class TaskWindowTest(unittest.TestCase):
             ["remove-user-packages", "a", True],
             ["remove-user-packages", "b", True],
             ["install-web-apps", "https://example.com/a My app", False],
-            ["run-exe", "/tmp/a.exe", False],
+            ["run-exe", str(program), False],
         ])
 
     def test_the_keyboard_answers_reads_and_leaves_the_window(self):

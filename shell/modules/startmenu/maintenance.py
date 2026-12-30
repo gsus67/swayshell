@@ -2169,10 +2169,22 @@ def removable_entries(action):
             for app_id, name in web_app_entries().items()}
 
 
+def web_app_url(app_id):
+    with open_app_directory(web_app_directory()) as fd:
+        fields = None if fd is None else web_app_fields(fd, app_id)
+    return "" if fields is None else fields[f"{WEB_MARKER}URL"]
+
+
 def removal_rows(action):
     """The rows of a removal list in the package window; None if it cannot be read."""
     if action not in PACKAGE_ACTIONS:
-        return [{"ref": ref, "name": label} for ref, (label, _) in removable_entries(action).items()]
+        rows = [{"ref": ref, "name": label} for ref, (label, _) in removable_entries(action).items()]
+        if action == "remove-web-apps":
+            # Two shortcuts may share a name. The short id goes first: a long address is cut.
+            for row in rows:
+                if url := web_app_url(row["ref"]):
+                    row["summary"] = f"{row['ref'].rsplit('.app', 1)[-1][:8]} · {url}"
+        return rows
     context = package_context(False)
     if not context or (action == "remove-aur" and context[0] != PACMAN):
         return None
