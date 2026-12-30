@@ -757,11 +757,28 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     return 0
 
 
+def opens_panels(repo):
+    """Whether the checkout's key helper handles the panel shortcuts (read, never run)."""
+    try:
+        return b"toggleStartMenu" in (repo.worktree / "scripts/sway-keys.sh").read_bytes()
+    except OSError:
+        return False
+
+
 def restore_version(repo, checkpoint, directory, command):
     """Return to the checkpoint, its installed user units included, and restart it."""
     # This process may predate the version being left: learn its units while they are still there.
     abandoned = units.source_hashes(repo.worktree)
-    restore_checkpoint(repo, checkpoint, directory)
+    # An older sway-keys.sh rejects the panel actions that the bindings written for this one still send.
+    # Translate now too: the restored catalogues may not have the message.
+    had_panels = opens_panels(repo)
+    warning = t("startmenu.shell_update_rollback_keys", path=repo.worktree / "scripts/install.sh")
+    try:
+        restore_checkpoint(repo, checkpoint, directory)
+    finally:
+        # Also after a partial restore: the checkout may already be the old one.
+        if had_panels and not opens_panels(repo):
+            print(warning)
     cli = repo.worktree / "bin/swayshellctl"
     health_check(repo)
     run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
