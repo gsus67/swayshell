@@ -135,7 +135,7 @@ class SettingsTests(unittest.TestCase):
         return {row["id"]: row["enabled"] for row in self.settings_data()["modules"]}
 
     # The quicksettings panel already shows these as tiles, so the layouts turn the loose modules off.
-    tiles_off = dict.fromkeys(("network", "bluetooth", "nightlight", "audio"), False)
+    tiles_off = dict.fromkeys(("bluetooth", "nightlight", "audio"), False)
 
     def test_eleven_layout_places_the_bar_and_keeps_every_module(self):
         self.write_config({"version": 1, "bar": {"style": "gotas", "position": "left", "margin": 6, "height": 30,
@@ -282,8 +282,47 @@ class SettingsTests(unittest.TestCase):
         config["modules"].update({key: {"enabled": value} for key, value in switches.items()})
         self.write_config(config)
 
+    def test_layout_leaves_network_on_and_marks_a_copy_that_only_places_it(self):
+        original = {"version": 1, "modules": {"network": {"enabled": True, "section": "left", "order": 2}}}
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                shutil.rmtree(self.root / "state", ignore_errors=True)
+                self.write_config(original)
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                copy = self.root / f"state/swayshell/{layout}.json"
+                saved = json.loads(copy.read_text())
+                self.assertIs(saved["networkKept"], True)
+                self.assertEqual(saved["modules"]["network"], {"section": "left", "order": 2})
+                self.assertTrue(self.enabled_modules()["network"])
+                # The user turns it off afterwards: that switch is theirs, `undo` leaves it.
+                self.assertEqual(self.run_cli("disable", "network")[0], 0, self.err.getvalue())
+                self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+                self.assertEqual(self.config()["modules"]["network"],
+                                 {"enabled": False, "section": "left", "order": 2})
+
+    def test_layout_undo_of_an_older_copy_returns_the_network_switch(self):
+        # Older versions turned network off with the tiles; their copy has no `networkKept`.
+        for before in ({"enabled": True}, {}):
+            for layout in ("eleven-layout", "crystal-layout"):
+                with self.subTest(layout=layout, before=before):
+                    shutil.rmtree(self.root / "state", ignore_errors=True)
+                    original = {"version": 1, "modules": {"audio": {"enabled": True}}}
+                    if before:
+                        original["modules"]["network"] = before
+                    self.write_config(original)
+                    self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                    copy = self.root / f"state/swayshell/{layout}.json"
+                    saved = json.loads(copy.read_text())
+                    saved["modules"]["network"] = dict(before)
+                    copy.write_text(json.dumps(saved))
+                    self.assertEqual(self.run_cli("disable", "network")[0], 0, self.err.getvalue())
+
+                    self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+
+                    self.assertEqual(self.config(), original)
+
     def test_layout_undo_returns_an_explicit_false_and_a_missing_switch_of_the_tiles(self):
-        original = {"version": 1, "modules": {"network": {"enabled": False}, "audio": {"enabled": True},
+        original = {"version": 1, "modules": {"network": {"enabled": True}, "audio": {"enabled": True},
                                               "bluetooth": {"enabled": False}}}
         for layout in ("eleven-layout", "crystal-layout"):
             with self.subTest(layout=layout):
@@ -292,10 +331,9 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
                 copy = self.root / f"state/swayshell/{layout}.json"
                 modules = json.loads(copy.read_text())["modules"]
-                self.assertEqual({key: modules.get(key) for key in self.tiles_off},
-                                 {"network": {"enabled": False}, "bluetooth": {"enabled": False},
-                                  "nightlight": {}, "audio": {"enabled": True}})
-                self.assertEqual(self.enabled_modules()["network"], False)
+                self.assertEqual(modules, {"bluetooth": {"enabled": False}, "nightlight": {},
+                                           "audio": {"enabled": True}})
+                self.assertTrue(self.enabled_modules()["network"])
                 self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
                 self.assertEqual(self.config(), original)
 
@@ -312,16 +350,13 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
 
                 modules = json.loads(copy.read_text())["modules"]
-                self.assertEqual({key: modules.get(key) for key in self.tiles_off},
-                                 {"network": {"enabled": False}, "bluetooth": {}, "nightlight": {},
-                                  "audio": {"enabled": True}})
+                self.assertEqual(modules, {"bluetooth": {}, "nightlight": {}, "audio": {"enabled": True}})
                 # The user turns one back on and runs it again: the `false` it wrote on bluetooth and
                 # nightlight is its own, not an original switch.
                 self.assertEqual(self.run_cli("enable", "audio")[0], 0, self.err.getvalue())
                 self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
-                self.assertEqual({key: json.loads(copy.read_text())["modules"].get(key) for key in self.tiles_off},
-                                 {"network": {"enabled": False}, "bluetooth": {}, "nightlight": {},
-                                  "audio": {"enabled": True}})
+                self.assertEqual(json.loads(copy.read_text())["modules"],
+                                 {"bluetooth": {}, "nightlight": {}, "audio": {"enabled": True}})
                 self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
                 self.assertEqual(self.config(), original)
 
@@ -356,7 +391,7 @@ class SettingsTests(unittest.TestCase):
         result = tiles_snapshot({"version": 1, "modules": {}},
                                 {"modules": {"bluetooth": {"enabled": False}, "audio": {"enabled": True}}})
         self.assertEqual(result["modules"], {"bluetooth": {"enabled": False}, "audio": {"enabled": True},
-                                             "network": {}, "nightlight": {}})
+                                             "nightlight": {}})
 
     def test_layout_tiles_keeps_a_tile_without_switch_empty_after_the_user_turns_it_on(self):
         for layout in ("eleven-layout", "crystal-layout"):
@@ -556,6 +591,19 @@ class SettingsTests(unittest.TestCase):
         self.assertNotEqual(self.eleven("undo"), 0)
         self.assertTrue(copy.exists())
 
+    def test_layout_undo_rejects_a_network_marker_that_is_not_true(self):
+        for marker in (False, 1, "true", None):
+            with self.subTest(marker=marker):
+                shutil.rmtree(self.root / "state", ignore_errors=True)
+                self.write_config({"version": 1})
+                self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+                copy = self.root / "state/swayshell/eleven-layout.json"
+                saved = json.loads(copy.read_text())
+                saved["networkKept"] = marker
+                copy.write_text(json.dumps(saved))
+                self.assertNotEqual(self.eleven("undo"), 0)
+                self.assertTrue(copy.exists())
+
     def test_layout_tiles_needs_an_applied_arrangement_and_leaves_the_config_alone(self):
         self.write_config({"version": 1})
         config_path = self.root / "config/swayshell/config.json"
@@ -597,7 +645,8 @@ class SettingsTests(unittest.TestCase):
 
                 modules = self.config()["modules"]
                 self.assertEqual({key: modules[key] for key in ("network", "nightlight", "audio")},
-                                 {key: {"enabled": False} for key in ("network", "nightlight", "audio")})
+                                 {"network": {"enabled": True}, "nightlight": {"enabled": False},
+                                  "audio": {"enabled": False}})
                 self.assertNotIn("bluetooth", modules)
                 # The next layout starts from no copy, as Crystal waits while Eleven's exists.
                 (self.root / f"state/swayshell/{layout}.json").unlink()

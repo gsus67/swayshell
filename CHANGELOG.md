@@ -21,6 +21,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   toca). Si no se puede generar, se usa Papirus sin colorear de forma provisional, anotado en
   `settings.ini` para no confundirlo con un tema elegido por ti. Límites: solo con Papirus (si elegiste
   otro tema de iconos se respeta y entonces no se retira ningún tema generado).
+- **Pantallas en el botón de ajustes rápidos (Eleven y CrystalShell).** Con el módulo de pantallas
+  activo, su botón suelto se agrupa con red, Bluetooth, volumen y batería: un icono más y un mosaico
+  **Pantallas** que abre su panel. Si el botón de ajustes rápidos queda en la bandeja o no cabe, el de
+  pantallas vuelve a la barra. En los temas clásicos sigue como estaba.
+- **Panel de ajustes rápidos más cómodo.** Nuevo orden, también en los temas clásicos: mosaicos,
+  sonido, micrófono, brillo, Wi-Fi, Bluetooth, aplicaciones y accesos. La salida y la entrada se ven
+  como una fila con el dispositivo en uso, que despliega las demás y sus puertos. El mosaico Wi-Fi
+  muestra el nombre de la red conectada y cada red de la lista anuncia su señal.
+- **Las disposiciones Eleven y CrystalShell ya no apagan el módulo de red.** `undo` sigue devolviendo
+  su interruptor desde una copia guardada por una versión anterior. Quien ya la tenga aplicada no
+  cambia solo: basta una vez `swayshellctl enable network`.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
