@@ -47,7 +47,13 @@ from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import CORE_MODULES, MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
-from webicons import IMAGE_EXTENSIONS, LocalSite, bundled_icon_file, bundled_icons, favicon
+from webicons import (
+    IMAGE_EXTENSIONS,
+    LocalSite,
+    bundled_icon_file,
+    bundled_icons,
+    favicon,
+)
 
 SUDO = "/usr/bin/sudo"
 TIMEDATECTL = "/usr/bin/timedatectl"

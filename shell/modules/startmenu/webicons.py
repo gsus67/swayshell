@@ -451,7 +451,8 @@ def _direct_icon_url(parsed):
 
 
 def _origin(parts):
-    return parts.scheme, parts.hostname, parts.port or 443
+    # A final dot names the same host: _pinned drops it, so curl reports redirect targets without it.
+    return parts.scheme, (parts.hostname or "").rstrip("."), parts.port or 443
 
 
 def _same_origin_url(base, path, valid_url):

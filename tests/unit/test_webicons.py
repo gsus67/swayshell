@@ -664,7 +664,7 @@ class WebIconsTests(unittest.TestCase):
                     self.assertEqual(local(host, 9443), (host,))
             # Public, loopback, link-local (cloud metadata) and shared addresses; names of any other kind.
             for host in ("93.184.216.34", "172.32.0.1", "127.0.0.1", "::1", "169.254.169.254", "fe80::1",
-                         "0.0.0.0", "100.64.0.1", "localhost", "nas", "example.org", "nas.lan.example.org"):
+                         "0.0.0.0", "100.64.0.1", "localhost", "nas", "example.org", "nas.lan.example.org"):  # noqa: S104 - a rejected address, not a bind
                 with self.subTest(host=host):
                     self.assertEqual(local(host, 443), ())
             resolve.assert_not_called()
@@ -717,6 +717,18 @@ class WebIconsTests(unittest.TestCase):
         self.write_responses({origin + "/": origin + "/"})
         self.assertEqual(favicon(str(self.fake_curl), origin + "/", valid_url, site), ("", b""))
         self.assertEqual(len(self.curl_calls()), self.webicons["MAX_REDIRECTS"] + 2)
+        # A name typed with a final dot is the same origin as the target curl reports without it.
+        self.log.unlink()
+        named = "https://nas.local:9443"
+        self.write_responses({
+            named + "/": named + "/desktop/",
+            named + "/desktop/": b'<link rel="icon" href="./favicon.ico">',
+            named + "/desktop/favicon.ico": png,
+        })
+        site = self.webicons["LocalSite"]("nas.local.", 9443, ("10.0.0.7",))
+        self.assertEqual(favicon(str(self.fake_curl), "https://nas.local.:9443/", valid_url, site), (".png", png))
+        self.assertEqual([call[-1] for call in self.curl_calls()],
+                         [named + "/", named + "/desktop/", named + "/desktop/favicon.ico"])
 
     def test_a_local_server_with_a_self_signed_certificate_gives_its_icon_to_the_web_app(self):
         openssl = shutil.which("openssl")
