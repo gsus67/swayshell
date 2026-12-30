@@ -2639,6 +2639,7 @@
   "modules_manager.disable_title": "¿Quitar este módulo?",
   "modules_manager.disable_window_warning": "Se quitará de la barra. Puedes volver a activarlo en Módulos.",
   "modules_manager.remove_failed_notice": "No se pudo eliminar el módulo {name}.",
+  "modules_manager.window_failed_notice": "No se pudo abrir la ventana Sí/No, así que la respuesta es No.",
   "modules_manager.enable_after": "Activar tras autorizar",
   "modules_manager.back": "Volver",
   "modules_manager.install": "Instalar",

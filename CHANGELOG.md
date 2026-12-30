@@ -13,7 +13,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   módulo que estaba en la barra. Ahora **Eliminar → Módulos** muestra los módulos en el propio menú y
   pregunta **Sí** o **No** en una ventana, sin terminal. Los módulos instalados, también los externos y
   los que tienen el manifiesto dañado, se borran (ya no se archivan); los integrados se desactivan. Si
-  falla, se avisa con una notificación. `swayshellctl module remove --window` hace lo mismo.
+  falla, o no se puede abrir la ventana, se avisa con una notificación.
+  `swayshellctl module remove --window` hace lo mismo.
+
+## v0.1.129
+
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.

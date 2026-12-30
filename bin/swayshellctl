@@ -60,6 +60,7 @@ COPY_MAX_DEPTH = 4
 # The Yes/No authorization window: its own Quickshell process, and the only exit code that means Yes.
 TRUST_QUICKSHELL = "/usr/bin/quickshell"
 TRUST_WINDOW_YES = 42
+TRUST_WINDOW_NO = 0
 # The graphical window gives a --window command 240 s: clone, this wait and there is time left to install.
 TRUST_WINDOW_SECONDS = 120
 # Characters that are drawn as blank without being white space: Hangul fillers and the empty Braille pattern.
@@ -1180,19 +1181,25 @@ def ask_window(question):
     """Ask Yes or No in a window of its own process. True only for the exit code of the Yes button.
 
     No socket, answer file or IPC: a failure, a signal, a timeout, no Quickshell or no Wayland mean No.
+    A window that could not be opened or that broke is also notified, so it is not mistaken for the person's No.
     """
-    if not os.environ.get("WAYLAND_DISPLAY"):
-        return False
-    request = json.dumps({**question, "lang": current_language(), "look": applied_look()})
-    try:
-        answer = subprocess.run(  # noqa: S603 - absolute Quickshell and bundled QML, without a shell
-            [TRUST_QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/trust.qml")],
-            env={**os.environ, "SWAYSHELL_TRUST_REQUEST": request}, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TRUST_WINDOW_SECONDS, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return answer.returncode == TRUST_WINDOW_YES
+    if os.environ.get("WAYLAND_DISPLAY"):
+        request = json.dumps({**question, "lang": current_language(), "look": applied_look()})
+        try:
+            answer = subprocess.run(  # noqa: S603 - absolute Quickshell and bundled QML, without a shell
+                [TRUST_QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/trust.qml")],
+                env={**os.environ, "SWAYSHELL_TRUST_REQUEST": request}, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TRUST_WINDOW_SECONDS, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False  # nobody answered
+        except OSError:
+            pass
+        else:
+            if answer.returncode in (TRUST_WINDOW_YES, TRUST_WINDOW_NO):
+                return answer.returncode == TRUST_WINDOW_YES
+    notify(t("modules_manager.window_failed_notice"))
+    return False
 
 
 def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_sha256=None, window=False):
@@ -1529,7 +1536,8 @@ def remove_module_from_menu(raw_id, config_dir, state_dir, executable):
 def notify(message):
     try:
         subprocess.run(  # noqa: S603 - fixed program, the message is one argument
-            ["/usr/bin/notify-send", "--", "swayshell", message], check=False, timeout=10)
+            ["/usr/bin/notify-send", "--", "swayshell", message.replace("\\", "\\\\")],
+            check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         print(message, file=sys.stderr)
 
