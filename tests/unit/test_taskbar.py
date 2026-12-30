@@ -334,6 +334,18 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data, {"held": True, "lingers": True, "left": [False, False],
                                 "picked": [[[3, "focus"]], False, False], "brief": False})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_close_button_closes_its_window_without_focusing_it(self):
+        data = self.probe(NOTICE_CLOSE_PROBE)
+        self.assertEqual(data["names"], ["Close window"] * 2)
+        # One card of two: the notice stays and follows the new list.
+        self.assertEqual(data["one"], [[[3, "kill"]], True])
+        self.assertEqual(data["updated"], ["Notes"])
+        # The last card: the notice goes, and nothing is focused.
+        self.assertEqual(data["last"], [[[3, "kill"], [2, "kill"]], False])
+        # The rest of the card still focuses its window.
+        self.assertEqual(data["body"], [[3, "kill"], [2, "kill"], [2, "focus"]])
+
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
                      "core/OutputCapture.qml"):
@@ -2120,6 +2132,75 @@ ShellRoot {
                 popup.pointed = false;
             } else if (step === 10) {
                 root.result.brief = popup.visible;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# Real clicks: the close button and the card under it have their own tap handlers.
+NOTICE_CLOSE_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var dispatched: []
+    // The language the test reads its expected text from.
+    Component.onCompleted: I18n.language = "en"
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function dispatch(id, action) { root.dispatched.push([id, action]); }
+    }
+    TestEvent { id: events }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    function click(item, y) {
+        events.mouseClick(item, item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+    }
+    Timer {
+        interval: 150; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const notes = {id: 2, title: "Notes"}, other = {id: 3, title: "Other"};
+            const closers = root.collect(tip.contentItem, "thumbnailClose", []);
+            if (step === 0) {
+                tip.entry = {window: notes, windows: [notes, other]};
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.result.names = closers.map(button => button.Accessible.name);
+                root.click(closers[1]);
+                root.result.one = [root.dispatched.slice(), tip.visible];
+                // As the next tree read would.
+                tip.entry = {window: notes, windows: [notes]};
+            } else if (step === 2) {
+                root.result.updated = root.collect(tip.contentItem, "thumbnailTitle", [])
+                    .map(text => text.text);
+                root.click(closers[0]);
+                root.result.last = [root.dispatched.slice(), tip.visible];
+                tip.pointed = false;
+                tip.pointed = true;
+            } else if (step === 3) {
+                const card = root.collect(tip.contentItem, "thumbnail", [])[0];
+                root.click(card, card.height - 12);
+                root.result.body = root.dispatched.slice();
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

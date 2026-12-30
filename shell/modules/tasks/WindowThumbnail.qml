@@ -3,8 +3,9 @@ import QtQuick
 import qs.core
 import qs.ui
 
-// One window of the hover notice: a card with its icon and title over its part of a capture of its
-// output, or else over its icon. A click picks the window.
+// One window of the hover notice: a card with a header (icon, title and a button that closes the
+// window) over its part of a capture of its output, or else over its icon. A click elsewhere on the
+// card picks the window.
 Rectangle {
     id: thumbnail
     objectName: "thumbnail"
@@ -20,6 +21,7 @@ Rectangle {
     property int maximumWidth: 240
     property int padding: 6
     signal picked()
+    signal closeRequested()
 
     // A window with no known size takes a usual proportion.
     readonly property real ratio: crop && crop.width > 0 && crop.height > 0 ? crop.width / crop.height : 1.6
@@ -29,10 +31,11 @@ Rectangle {
 
     implicitWidth: Math.max(minimumWidth, imageWidth) + 2 * padding
     implicitHeight: header.height + picture.height + 3 * padding
-    radius: Theme.controlRadius
-    color: hover.hovered ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16) : Theme.clear
-    border.width: hover.hovered ? Math.max(2, Theme.borderWidth) : 0
-    border.color: Theme.accent
+    radius: Math.max(Theme.controlRadius, Theme.scaled(8))
+    color: hover.hovered ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
+        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
+    border.width: hover.hovered ? Math.max(2, Theme.borderWidth) : Math.max(1, Theme.borderWidth)
+    border.color: hover.hovered ? Theme.accent : Theme.panelOutline
     Accessible.role: Accessible.Button
     Accessible.name: title || I18n.t("taskbar.activate")
     Accessible.onPressAction: thumbnail.picked()
@@ -41,9 +44,13 @@ Rectangle {
         id: hover
         cursorShape: Qt.PointingHandCursor
     }
+    // With the default gesture policy it takes no exclusive grab, so the close button keeps its tap.
     TapHandler {
-        gesturePolicy: TapHandler.ReleaseWithinBounds
-        onTapped: thumbnail.picked()
+        // A tap on the close button is only for that button.
+        onTapped: eventPoint => {
+            if (!closer.contains(closer.mapFromItem(thumbnail, eventPoint.position)))
+                thumbnail.picked();
+        }
     }
 
     // The icon of the application, or a generic one.
@@ -76,7 +83,7 @@ Rectangle {
         x: thumbnail.padding
         y: thumbnail.padding
         width: thumbnail.width - 2 * thumbnail.padding
-        height: Math.max(thumbnail.iconSize, label.implicitHeight)
+        height: Math.max(thumbnail.iconSize, label.implicitHeight, closer.height)
         AppIcon {
             id: mark
             anchors.verticalCenter: parent.verticalCenter
@@ -88,7 +95,8 @@ Rectangle {
             objectName: "thumbnailTitle"
             anchors.left: mark.right
             anchors.leftMargin: thumbnail.padding
-            anchors.right: parent.right
+            anchors.right: closer.left
+            anchors.rightMargin: thumbnail.padding
             anchors.verticalCenter: parent.verticalCenter
             text: thumbnail.title
             textFormat: Text.PlainText
@@ -98,48 +106,57 @@ Rectangle {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
         }
+        IconButton {
+            id: closer
+            objectName: "thumbnailClose"
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.rowHeight
+            height: Theme.rowHeight
+            label: "✕"
+            description: I18n.t("taskbar.close")
+            onClicked: thumbnail.closeRequested()
+        }
     }
 
+    // As wide as the card: a narrow window leaves its sides to the backing.
     Item {
         id: picture
         x: thumbnail.padding
         y: header.y + header.height + thumbnail.padding
         width: header.width
-        height: thumbnail.pictureHeight
+        height: thumbnail.imageHeight
 
-        // Stands in for the picture until there is one.
         Rectangle {
-            anchors.centerIn: parent
-            width: thumbnail.imageWidth
-            height: thumbnail.imageHeight
+            anchors.fill: parent
             radius: Theme.controlRadius
             color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
+        }
+        // Stands in for the picture until there is one.
+        Column {
+            anchors.centerIn: parent
+            width: parent.width - 2 * thumbnail.padding
+            spacing: thumbnail.padding
             visible: !preview.captured
-
-            Column {
-                anchors.centerIn: parent
-                width: parent.width - 2 * thumbnail.padding
-                spacing: thumbnail.padding
-                AppIcon {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    source: thumbnail.iconSource
-                    size: Math.min(Theme.scaled(48), Math.round(thumbnail.imageHeight * 0.45), thumbnail.imageWidth)
-                }
-                Text {
-                    objectName: "thumbnailMissing"
-                    width: parent.width
-                    // Only for a window that cannot be captured, not while its frame arrives.
-                    visible: preview.screen === null
-                    text: I18n.t("taskbar.no_preview")
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignHCenter
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.labelFontSize
-                }
+            AppIcon {
+                anchors.horizontalCenter: parent.horizontalCenter
+                source: thumbnail.iconSource
+                size: Math.min(Theme.scaled(48), Math.round(picture.height * 0.45), picture.width)
+            }
+            Text {
+                objectName: "thumbnailMissing"
+                width: parent.width
+                // Only for a window that cannot be captured, not while its frame arrives.
+                visible: preview.screen === null
+                text: I18n.t("taskbar.no_preview")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
             }
         }
         // Around the capture, never over it.

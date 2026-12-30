@@ -10,8 +10,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con
-  icono, título de una línea y su imagen en su proporción real; la señalada se realza con el color de
-  acento. El aviso ya no repite el nombre y los títulos ni muestra textos de ayuda sobre los clics, se
+  una cabecera (icono, título de una línea y botón ✕) sobre su imagen en su proporción real, a lo
+  ancho de la tarjeta; la señalada se realza con el color de acento. El botón ✕ cierra esa ventana sin
+  enfocarla, y al cerrar la última tarjeta el aviso se oculta. El aviso ya no repite el nombre y los títulos ni muestra textos de ayuda sobre los clics, se
   ajusta a la pantalla y aparece con un fundido breve, que se desactiva con `panels.animation`.
 
 ## v0.1.134

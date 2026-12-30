@@ -115,6 +115,16 @@ PlainToolTip {
         chosen = true;
         release();
     }
+    // With no card left the notice goes too: the icon may then stand for another application.
+    function closeWindow(windowId: string): void {
+        const target = windows.find(candidate => String(candidate.id) === windowId);
+        if (!target) return;
+        const last = windows.length === 1;
+        taskbar?.dispatch(target.id, "kill");
+        if (!last) return;
+        chosen = true;
+        release();
+    }
     readonly property var notice: TaskbarModel.details(Object.assign({}, entry, {windows: ordered}),
         text => Theme.plainText(text, 512), 5)
     // The cards name their windows: below them, only how many are left out.
@@ -155,6 +165,7 @@ PlainToolTip {
                         || (tooltip.notice.lines[0] ?? "")
                     showing: tooltip.visible
                     onPicked: tooltip.pick(windowId)
+                    onCloseRequested: tooltip.closeWindow(windowId)
                 }
             }
         }
