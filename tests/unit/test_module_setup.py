@@ -1,5 +1,6 @@
 """One-step setup of a module: the recipe, its root part (never run for real here) and the user step."""
 
+import fnmatch
 import hashlib
 import importlib.util
 import io
@@ -40,6 +41,8 @@ installer = load_script("module_setup_installer", "scripts/udev_helper_setup.py"
 MODULE = "thermalright-lcd"
 QS = shutil.which("quickshell")
 FEDORA = {"ID": "fedora", "VERSION_ID": "43"}
+KERNEL_EXCLUDES = ("kernel,kernel-core,kernel-modules*,kernel-uki-virt*,kernel-debug*,kernel-rt*,"
+                   "kernel-64k*")
 
 
 class Runner:
@@ -97,7 +100,7 @@ class RootRecipeTests(TemporaryCase):
     def test_the_package_command_is_fixed_to_the_fedora_repositories_and_their_key(self):
         key = str(self.root / "RPM-GPG-KEY-fedora-43-x86_64")
         expected = ["/usr/bin/dnf", "--no-plugins", "--repo=fedora", "--repo=updates",
-                    "--exclude=kernel,kernel-*", "--setopt=install_weak_deps=False", "-y"]
+                    "--exclude=" + KERNEL_EXCLUDES, "--setopt=install_weak_deps=False", "-y"]
         for repo, channel in (("fedora", "fedora-$releasever"), ("updates", "updates-released-f$releasever")):
             expected += [f"--setopt={repo}.baseurl=", f"--setopt={repo}.mirrorlist=",
                          (f"--setopt={repo}.metalink=https://mirrors.fedoraproject.org/metalink?repo={channel}"
@@ -106,6 +109,14 @@ class RootRecipeTests(TemporaryCase):
                          f"--setopt={repo}.gpgkey=file://{key}"]
         self.assertEqual(helper.package_command(["gcc"], FEDORA, "x86_64", [str(self.root)]),
                          [*expected, "install", "gcc"])
+
+    def test_the_kernel_is_excluded_but_not_the_headers_the_compiler_needs(self):
+        argv = helper.package_command(["gcc-c++"], FEDORA, "x86_64", [str(self.root)])
+        patterns = next(item for item in argv if item.startswith("--exclude=")).partition("=")[2].split(",")
+        for name in ("kernel", "kernel-core", "kernel-modules", "kernel-modules-core", "kernel-debug-core"):
+            self.assertTrue(any(fnmatch.fnmatch(name, pattern) for pattern in patterns), name)
+        # gcc-c++ needs gcc, gcc needs glibc-devel and glibc-devel needs kernel-headers.
+        self.assertFalse(any(fnmatch.fnmatch("kernel-headers", pattern) for pattern in patterns))
 
     def test_nothing_is_installed_outside_fedora_or_without_its_key(self):
         runner = Runner()
@@ -211,10 +222,34 @@ class UserStepTests(TemporaryCase):
             "defaultEnabled": False, "defaultSection": "right"}))
         authorize_module(module, self.state / "module-trust", module_fingerprint(module))
         self.module = module
+        self.enable(True)
         self.enterContext(patch.object(module_setup, "fedora", return_value=True))
         self.packages = self.enterContext(patch.object(module_setup, "missing_packages", return_value=[]))
         self.rule = self.enterContext(patch.object(udev_uaccess, "installed_rule", return_value=True))
         self.enterContext(patch.object(udev_uaccess, "connected_devices", return_value=["device"]))
+
+    def enable(self, enabled):
+        (self.config / "config.json").write_text(json.dumps({"modules": {MODULE: {"enabled": enabled}}}))
+
+    def test_a_disabled_module_is_not_set_up(self):
+        runner = Runner()
+        for enabled in (False, None):
+            with self.subTest(enabled=enabled):
+                self.enable(enabled)
+                self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=runner),
+                                 "module_setup.disabled")
+        (self.config / "config.json").unlink()
+        self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=runner), "module_setup.disabled")
+        self.assertEqual(runner.calls, [])
+
+    def test_the_status_says_whether_something_is_still_to_be_stopped(self):
+        self.assertFalse(self.status()["stopPending"])
+        module_setup.finish(MODULE, self.config, self.state, runner=Runner())
+        self.assertTrue(self.status()["stopPending"])
+        module_setup.stop(MODULE, self.config, self.state, runner=Runner(1))
+        self.assertTrue(self.status()["stopPending"])
+        module_setup.stop(MODULE, self.config, self.state, runner=Runner())
+        self.assertFalse(self.status()["stopPending"])
 
     def status(self):
         return module_setup.status(MODULE, self.config, self.state)
@@ -450,7 +485,7 @@ class CliStopTests(TemporaryCase):
 class WindowDisableTests(TemporaryCase):
     """The real module window under an offscreen quickshell, with a controller that only records its calls."""
 
-    def disable(self, stop_status):
+    def disable(self, stop_status, pending=True):
         shell = self.root / "shell"
         shell.mkdir()
         for name in ("core", "ui", "modules"):
@@ -468,7 +503,11 @@ class WindowDisableTests(TemporaryCase):
         controller.write_text(f'''#!/usr/bin/sh
 echo "$*" >> "{self.root}/calls"
 case "$1 $2" in
-"module setup") echo '{{"error": "x", "message": "no se detuvo"}}'; exit {stop_status};;
+"module setup")
+    if [ "$3" = --check ]; then
+        echo '{{"id": "demo", "supported": true, "stopPending": {json.dumps(pending)}}}'; exit 0
+    fi
+    echo '{{"error": "x", "message": "no se detuvo"}}'; exit {stop_status};;
 "list --json") echo '[]';;
 esac
 ''', encoding="utf-8")
@@ -515,6 +554,12 @@ ShellRoot {
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertIn(notice, catalog)
+
+    def test_a_stop_that_works_on_the_retry_is_not_reported_as_failed(self):
+        calls, notice, detail = self.disable(1, pending=False)
+        self.assertEqual(calls[:3], ["module setup --remove -- demo", "apply --disable=demo",
+                                     "module setup --check -- demo"])
+        self.assertEqual((notice, detail), ("modules_manager.disabled_ok", ""))
 
 
 class DocumentationTests(unittest.TestCase):
@@ -574,6 +619,14 @@ class CommandAndTextTests(TemporaryCase):
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertEqual(sorted(keys - set(catalog)), [], language)
+
+    def test_the_not_fedora_text_names_the_key_and_does_not_promise_that_nothing_changed(self):
+        # The same status is a missing signing key, and the helper may already have been installed.
+        for language, key, promise in (("es", "clave de firma", "No se cambió nada"),
+                                       ("en", "signing key", "Nothing was changed")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn(key, catalog["module_setup.not_fedora"])
+            self.assertNotIn(promise, catalog["module_setup.not_fedora"])
 
     def test_the_texts_shown_before_elevating_say_what_root_installs(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")

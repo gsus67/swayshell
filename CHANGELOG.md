@@ -23,6 +23,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   para siempre.
 - La documentación de módulos externos e instalación describe `module setup`, el botón «Continuar» y que
   el ayudante de administrador también instala paquetes de Fedora.
+- La instalación de paquetes de un módulo ya no excluye `kernel-headers`, que el compilador necesita; el
+  núcleo sigue excluido.
+- `swayshellctl module setup ID` no arranca el servicio de un módulo desactivado.
+- El mensaje de instalación rechazada nombra la clave de firma de Fedora y ya no asegura que no se cambió
+  nada.
+- Si al desactivar un módulo falla la primera parada de su servicio y el reintento funciona, la ventana ya
+  no avisa del fallo.
 
 ## v0.1.125
 

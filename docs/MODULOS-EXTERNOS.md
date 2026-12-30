@@ -285,6 +285,7 @@ falta y el botón «Continuar» («Reintentar» si falló). Desde una terminal:
   del dispositivo con una sola contraseña (y el ayudante, si falta o está desactualizado); después
   ejecuta, con tu usuario y desde la copia autorizada, la preparación y el servicio del módulo.
   Con el dispositivo desconectado y sin su permiso no pide la contraseña ni instala nada.
+  Con el módulo desactivado tampoco hace nada.
 - `swayshellctl module setup ID --check`: dice lo que falta; solo lee archivos.
 - `swayshellctl module setup ID --remove`: detiene el servicio que arrancó la configuración. No
   desinstala paquetes, ni el permiso, ni el ayudante.

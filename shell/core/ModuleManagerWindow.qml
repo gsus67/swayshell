@@ -468,13 +468,18 @@ FloatingWindow {
             return;
         }
         if (operation === "setup_stop") {
-            const failure = ok ? "" : plain(parse(output)?.message ?? "", 240) || lastLine(errors);
             runner.stopFailed = !ok;
+            runner.stopDetail = ok ? "" : plain(parse(output)?.message ?? "", 240) || lastLine(errors);
             // Later: the same Process runs it, and this exit is still being handled.
-            Qt.callLater(() => {
-                window.run("disable", ["apply", "--disable=" + runner.target]);
-                window.detail = failure;
-            });
+            Qt.callLater(() => window.run("disable", ["apply", "--disable=" + runner.target]));
+            return;
+        }
+        if (operation === "stop_check") {
+            // Disabling tries the stop again: the warning stays only if something is still to be stopped.
+            const pending = !ok || parse(output)?.stopPending !== false;
+            notice = pending ? "modules_manager.disabled_stop_failed" : "modules_manager.disabled_ok";
+            detail = pending ? runner.stopDetail : "";
+            reload();
             return;
         }
         if (!ok) {
@@ -508,10 +513,14 @@ FloatingWindow {
             return;
         }
         confirming = "";
+        if (operation === "disable" && runner.stopFailed) {
+            Qt.callLater(() => window.run("stop_check", ["module", "setup", "--check", "--", runner.target]));
+            return;
+        }
         notice = {
             install: officialInstall ? "modules_manager.official_installed_ok" : "modules_manager.installed_ok",
             enable: "modules_manager.enabled_ok",
-            disable: runner.stopFailed ? "modules_manager.disabled_stop_failed" : "modules_manager.disabled_ok",
+            disable: "modules_manager.disabled_ok",
             remove: "modules_manager.removed_ok"
         }[operation] ?? "";
         if (operation === "install") {
@@ -572,6 +581,7 @@ FloatingWindow {
         property string target: ""
         // Whether the stop that preceded the last disable failed.
         property bool stopFailed: false
+        property string stopDetail: ""
         stdinEnabled: false
         stdout: StdioCollector { id: output }
         stderr: StdioCollector { id: errors }

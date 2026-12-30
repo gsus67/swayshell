@@ -621,7 +621,9 @@ def package_command(names, release, machine, gpg_directories=GPG_DIRECTORIES):
     key = next((path for path in paths if os.path.isfile(path)), None)
     if key is None:
         raise Refused(EXIT_NOT_FEDORA, "the Fedora signing key of this release is missing")
-    argv = [DNF, "--no-plugins", "--repo=fedora", "--repo=updates", "--exclude=kernel,kernel-*",
+    # The kernel is left alone, but not kernel-headers: the compiler needs it through glibc-devel.
+    argv = [DNF, "--no-plugins", "--repo=fedora", "--repo=updates",
+            "--exclude=kernel,kernel-core,kernel-modules*,kernel-uki-virt*,kernel-debug*,kernel-rt*,kernel-64k*",
             "--setopt=install_weak_deps=False", "-y"]
     for repo, channel in (("fedora", "fedora-$releasever"), ("updates", "updates-released-f$releasever")):
         argv += ["--setopt=" + repo + ".baseurl=", "--setopt=" + repo + ".mirrorlist=",

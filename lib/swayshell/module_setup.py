@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from swayshell import udev_uaccess
-from swayshell.config import ConfigError, atomic_bytes
+from swayshell.config import ConfigError, atomic_bytes, load_json
 from swayshell.i18n import t
 from swayshell.manifest import module_fingerprint, read_trust
 
@@ -61,6 +61,14 @@ def fedora():
 
 def missing_packages(entry):
     return [name for name, path in entry["packages"].items() if not os.path.exists(path)]
+
+
+def enabled(module_id, config_dir):
+    """Whether the person has the module turned on: an external module is off unless config.json says so."""
+    try:
+        return load_json(config_dir / "config.json")["modules"][module_id]["enabled"] is True
+    except (ConfigError, OSError, KeyError, TypeError):
+        return False
 
 
 def authorized_copy(module_id, state_dir):
@@ -119,7 +127,8 @@ def status(module_id, config_dir, state_dir):
     permission = rule is not True and not (rule is None and finished)
     root = bool(packages) or permission
     return {"id": module_id, "supported": True, "packages": packages, "permission": permission,
-            "connected": connected, "root": root, "done": not root and finished}
+            "connected": connected, "root": root, "done": not root and finished,
+            "stopPending": bool(marked(module_id, state_dir))}
 
 
 def run_module_action(code, entry, action, runner, *, timeout=USER_TIMEOUT_SECONDS):
@@ -158,6 +167,9 @@ def apply(module_id, config_dir, state_dir, *, runner=subprocess.run):
     entry = recipe(module_id)
     if entry is None or not fedora():
         return "module_setup.unsupported"
+    # A module that was turned off must not have its service started.
+    if not enabled(module_id, config_dir):
+        return "module_setup.disabled"
     # Before asking for the password: without authorized code the setup could not be finished.
     if trusted_code(module_id, config_dir, state_dir) is None:
         return "module_setup.untrusted"
