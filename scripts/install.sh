@@ -1547,6 +1547,11 @@ if $uninstall; then
                 message install.dry_uninstall_sway "path=$path"
             done
         fi
+        if ! $blocks_kept; then
+            for path in "$state_home/swayshell/module-setup"/*; do
+                if [[ -f $path ]]; then message install.dry_uninstall_module "module=${path##*/}"; fi
+            done
+        fi
         preview_unit "$polkit_unit" "$polkit_unit_path"
         preview_unit "$unit" "$unit_path"
         if ! $blocks_kept; then
@@ -1687,6 +1692,17 @@ if $uninstall; then
     # with the app of another copy it and its entries in the lists stay with that copy.
     if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
+    fi
+    # What the one-step setup of a module started is stopped with its authorized copy, which is kept in
+    # the state folder. With the app of another copy it stays with that copy.
+    if ! $blocks_kept; then
+        for path in "$state_home/swayshell/module-setup"/*; do
+            if [[ -f $path ]] &&
+                ! "$translator" -IB "$root/bin/swayshellctl" module setup "${path##*/}" --remove >/dev/null; then
+                message install.module_stop_failed "module=${path##*/}" >&2
+                foot_failed=true
+            fi
+        done
     fi
     # The helper of the device permissions (if it was installed): it asks for the administrator
     # password only when something of it is on the system, and lists what it will remove first.
