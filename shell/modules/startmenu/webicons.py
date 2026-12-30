@@ -142,12 +142,18 @@ class IconLinks(HTMLParser):
             self.manifest = href
 
 
+def _canonical_host(host):
+    """The host without its final dot and, for an IPv6 literal, compressed as curl reports it."""
+    host = (host or "").rstrip(".")
+    return ipaddress.IPv6Address(host).compressed if ":" in host else host
+
+
 class LocalSite:
     """Resolver of the one local network server a person typed: its checked private addresses for that
     host and port, and none for any other. Only there curl accepts a certificate it cannot verify."""
 
     def __init__(self, host, port, addresses):
-        self.server = (host.rstrip(".").lower(), port)
+        self.server = (_canonical_host(host).lower(), port)
         self.addresses = tuple(addresses)
 
     def __call__(self, host, port):
@@ -161,7 +167,7 @@ def _pinned(url, resolve):
     so the --resolve entry applies to it (an address literal needs none). ("", []) refuses the request.
     """
     parts = urlsplit(url)
-    host = (parts.hostname or "").rstrip(".")
+    host = _canonical_host(parts.hostname)
     port = parts.port or 443
     addresses = resolve(host, port) if host else ()
     if not addresses:
@@ -451,8 +457,8 @@ def _direct_icon_url(parsed):
 
 
 def _origin(parts):
-    # A final dot names the same host: _pinned drops it, so curl reports redirect targets without it.
-    return parts.scheme, (parts.hostname or "").rstrip("."), parts.port or 443
+    # _pinned gives curl the canonical host, so redirect targets come back written that way.
+    return parts.scheme, _canonical_host(parts.hostname), parts.port or 443
 
 
 def _same_origin_url(base, path, valid_url):

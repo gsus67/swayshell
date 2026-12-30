@@ -730,6 +730,20 @@ class WebIconsTests(unittest.TestCase):
         self.assertEqual([call[-1] for call in self.curl_calls()],
                          [named + "/", named + "/desktop/", named + "/desktop/favicon.ico"])
 
+    def test_an_uncompressed_ipv6_server_follows_the_redirect_curl_reports_compressed(self):
+        png, typed, origin = make_png(), "https://[fd00:0:0:0:0:0:0:1]:9443", "https://[fd00::1]:9443"
+        host = "fd00:0:0:0:0:0:0:1"
+        site = self.webicons["LocalSite"](host, 9443, (host,))
+        favicon, valid_url = self.webicons["favicon"], self.maintenance["valid_web_url"]
+        self.write_responses({
+            origin + "/": origin + "/desktop/",
+            origin + "/desktop/": b'<link rel="icon" href="./favicon.ico">',
+            origin + "/desktop/favicon.ico": png,
+        })
+        self.assertEqual(favicon(str(self.fake_curl), typed + "/", valid_url, site), (".png", png))
+        self.assertEqual([call[-1] for call in self.curl_calls()],
+                         [origin + "/", origin + "/desktop/", origin + "/desktop/favicon.ico"])
+
     def test_a_local_server_with_a_self_signed_certificate_gives_its_icon_to_the_web_app(self):
         openssl = shutil.which("openssl")
         if (openssl is None or not os.access(self.webicons["CURL"], os.X_OK)) \
