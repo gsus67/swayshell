@@ -327,6 +327,19 @@ class SizeTableTests(FlowCase):
             windows_vm.mark_ready(self.podman)
             self.assertEqual(self.size(), want)
 
+    def test_a_ready_windows_keeps_its_disk_without_the_container(self):
+        for state in ("missing", "legacy", "saved"):
+            with self.subTest(state=state):
+                self.facts(True, "readable", state)
+                windows_vm.mark_ready(self.podman)
+                del self.podman.objects["container"]
+                current = windows_vm.read_state()
+                kind, resources = windows_vm.disk_size(True, {}, current)
+                self.assertEqual(kind, windows_vm.KNOWN_SIZE)
+                self.assertTrue(windows_vm.disk_kept(kind, current))
+                limits = windows_vm.resource_limits(saved=resources, keep_disk=True)
+                self.assertEqual(limits["disk"]["min"], resources["disk"])
+
     def test_starting_the_machine_changes_no_size(self):
         for *_, want in self.combinations(volumes=(True,), containers=("readable", "unreadable")):
             result, _ = self.call(windows_vm.install, ensure=lambda: 0, language="es",
@@ -341,12 +354,13 @@ class SizeTableTests(FlowCase):
                 self.facts(True, "absent", state)
                 before = windows_vm.read_state()
                 installed = []
-                with patch.object(windows_vm, "podman_installed", side_effect=lambda: bool(installed)), \
+                with patch.object(windows_vm, "podman_installed",
+                                  side_effect=lambda installed=installed: bool(installed)), \
                         patch.object(windows_setup.maintenance, "component_available", return_value=True):
                     # Sin Podman la ventana no ve el disco y manda sus valores sin confirmar.
                     self.assertEqual(windows_setup.status(self.podman)["size_unknown"], "")
                     result, output = self.call(windows_vm.install,
-                                               ensure=lambda: installed.append(True) or 0,
+                                               ensure=lambda installed=installed: installed.append(True) or 0,
                                                language="es", setup=windows_vm.Unattended(ORIGINAL))
                     self.assertEqual((result, self.podman.changes), (1, []))
                     self.assertEqual(windows_vm.read_state(), before)

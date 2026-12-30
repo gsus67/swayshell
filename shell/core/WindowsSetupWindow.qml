@@ -360,6 +360,12 @@ FloatingWindow {
                         onClicked: window.confirming = true
                     }
 
+                    StatusText {
+                        visible: window.confirming && !window.installed
+                        text: I18n.t("windows_setup.confirm_disk", {disk: window.chosen.disk ?? 0})
+                        color: Theme.warning
+                    }
+
                     ConfirmationButtons {
                         active: window.confirming
                         canConfirm: window.confirming && !window.busy

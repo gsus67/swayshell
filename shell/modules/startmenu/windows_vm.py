@@ -578,7 +578,8 @@ def read_state(path=None):
 
 def disk_in_use(state):
     """El disco ya pudo llegar al tamaño anotado: no se puede pedir uno menor."""
-    return bool(state.get("complete") or state.get("disk_used"))
+    # Con «ready» Windows está instalado en él, aunque no conste «disk_used».
+    return bool(state.get("complete") or state.get("disk_used") or state.get("ready"))
 
 
 def disk_kept(size, state, installed=False):
