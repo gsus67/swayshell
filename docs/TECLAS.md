@@ -1,6 +1,6 @@
 # Teclas multimedia y capturas
 
-La configuración base de Sway incluye estos atajos:
+SwayShell configura estos atajos en Sway:
 
 | Tecla | Acción |
 | --- | --- |
@@ -12,18 +12,27 @@ La configuración base de Sway incluye estos atajos:
 | Shift+Print | Selecciona una región con slurp y la captura con grim |
 | Ctrl+Print | Copia la pantalla completa al portapapeles con grim y wl-copy |
 | Super | Abre o cierra Inicio |
-| Super+Espacio | Abre o cierra Inicio |
-| Super+Ctrl+Espacio | Alterna el foco entre ventanas flotantes y en mosaico (antes en Super+Espacio) |
-| Alt+F4 | Cierra la ventana enfocada |
+| Super+Espacio | Abre o cierra Inicio ([atajo nuevo](#atajos-nuevos)) |
+| Super+Ctrl+Espacio | Alterna el foco entre ventanas flotantes y en mosaico ([atajo nuevo](#atajos-nuevos)) |
+| Alt+F4 | Cierra la ventana enfocada ([atajo nuevo](#atajos-nuevos)) |
 | Alt+Tab / Alt+Shift+Tab | Recorre las ventanas del layout actual, hacia delante o hacia atrás |
 | Super+Tab | Abre o cierra la vista de tareas (solo `eleven` y `crystalshell`) |
 | Super+E | Abre la pantalla de inicio de Archivos (`swayshellctl files`) |
 | Ctrl+Shift+Esc | Abre el administrador de tareas flotante (`swayshellctl task-manager`) |
 | Super+P | Abre o cierra la paleta de búsqueda (`swayshellctl search`; solo con el tema `crystalshell`, con otros no hace nada) |
 
-Si al actualizar ya usabas Super+Ctrl+Espacio para otra cosa y no habías movido
-el foco flotante, se conserva la tuya, Super+Espacio sigue alternando el foco e
-Inicio se abre con la tecla Super.
+### Atajos nuevos
+
+Super+Espacio (Inicio), Super+Ctrl+Espacio (foco flotante, antes en
+Super+Espacio) y Alt+F4 (cerrar) los reciben las instalaciones nuevas y quien no
+haya cambiado ni añadido ningún atajo, al ejecutar el instalador o al actualizar.
+
+Si cambiaste o añadiste algún atajo, en Ajustes o en tu configuración de Sway,
+no se toca nada: tus teclas quedan como antes (Super+Espacio sigue alternando el
+foco) y puedes poner los nuevos desde Ajustes. Ajustes mueve cada atajo, no lo
+duplica: la tecla anterior deja de hacer esa acción. Mueve antes «Alternar foco
+flotante» a Super+Ctrl+Espacio para que no se quede sin tecla. Tampoco se añaden
+a una configuración de Sway propia que no use la base de SwayShell.
 
 Alt+Tab recorre solo el layout actual (la división, las pestañas o la pila donde
 está el foco), no todas las ventanas del espacio de trabajo. El instalador añade

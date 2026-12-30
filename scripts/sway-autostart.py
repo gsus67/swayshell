@@ -2,7 +2,6 @@
 
 import argparse
 import errno
-import json
 import os
 import re
 import shlex
@@ -209,23 +208,17 @@ DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MA
                     b"mod1+tab": NEXT_WINDOW, b"mod1+shift+tab": PREVIOUS_WINDOW}
 # Sway accepts several names for one modifier; compare combinations by a single one.
 MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4"}
-START_COMBO = frozenset((b"mod4", b"space"))
-TOGGLE_COMBO = frozenset((b"mod4", b"control", b"space"))
-CLOSE_COMBO = frozenset((b"mod1", b"f4"))
-OPEN_START = b"Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu"
-FOCUS_TOGGLE = b"focus mode_toggle"
-TOGGLE_FOCUS = b"bindsym Mod4+Control+space " + FOCUS_TOGGLE
-UNBIND_TOGGLE = b"unbindsym Mod4+Control+space"
-# A rolled back base does not bind Mod4+Control+space, and Sway rejects removing a missing binding.
-TOGGLE_GUARD = b"bindsym --no-warn Mod4+Control+space nop"
-CLOSE_WINDOW = b"bindsym Mod1+F4 kill"
-# Stands for the origin of a choice that no base binding holds; a rolled back shell ignores it.
-KEPT_ORIGIN = "Mod4+Control+Mod3+F34"
-# The first line of a keybindings.conf written from Settings (shell/core/SwayKeys.js).
+# Super+Space and Alt+F4 only reach who never changed or added a shortcut. They go in the managed block,
+# after the base, so that the base leaves everybody else's keys exactly as they were.
+NEW_SHORTCUTS_MARK = b"# swayshell new shortcuts"
+NEW_SHORTCUTS = (
+    b"bindsym --no-warn Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu",
+    b"bindsym Mod4+Control+space focus mode_toggle",
+    b"bindsym Mod1+F4 kill",
+)
+SHORTCUT_DIRECTIVE = re.compile(rb"\b(?:un)?bind(?:sym|code)\b", re.IGNORECASE)
+# The line of keybindings.conf with the reassignments made in Settings (shell/core/SwayKeys.js).
 OVERRIDES_TAG = b"# swayshell-overrides: "
-# The options by which Sway tells two bindings of one combination apart (SWAY_BINDING_FLAGS there).
-IDENTITY_OPTIONS = frozenset((b"--release", b"--locked", b"--inhibited", b"--whole-window", b"--border",
-                              b"--exclude-titlebar"))
 
 
 def client_colors(palette):
@@ -409,8 +402,8 @@ def combo_key(combo):
     return frozenset(MODIFIER_ALIASES.get(part, part) for part in combo.strip(b"\"'").lower().split(b"+"))
 
 
-def scan_bindings(content, source):
-    """Every combination bound in `content` and, for the default mode, the commands given to each."""
+def bound_combos(content, source):
+    """Every combination that `content` binds, includes followed, and those of the default mode."""
     try:
         content = expand_config(content.decode(), source, None)["config"].encode()
     except (OSError, ValueError, RuntimeError):
@@ -418,10 +411,10 @@ def scan_bindings(content, source):
         pass
     variables = {}
     existing = set()
-    commands = {}
+    default_mode = set()
     # Open blocks: the words of a `bindsym … {` header, which Sway puts in front of each of its
     # lines, or None for any other block (mode, bar).
-    blocks = []
+    open_blocks = []
     previous = []
 
     def expand(word):
@@ -432,189 +425,65 @@ def scan_bindings(content, source):
         if not words:
             continue
         if words[0] == b"}":
-            del blocks[-1:]
+            del open_blocks[-1:]
             continue
         if words == [b"{"]:
             # The brace can be on the line after its header.
             words = previous + words
-        elif blocks and blocks[-1]:
-            words = blocks[-1] + words
+        elif open_blocks and open_blocks[-1]:
+            words = open_blocks[-1] + words
         previous = words
         if words[-1].endswith(b"{"):
-            blocks.append(words[:-1] if words[0].lower() == b"bindsym" and words[-1] == b"{" else None)
+            open_blocks.append(words[:-1] if words[0].lower() == b"bindsym" and words[-1] == b"{" else None)
             continue
         directive = words[0].lower()
         if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
             variables[words[1]] = expand(b" ".join(words[2:]).strip(b"\"'"))
         if directive == b"bindsym":
-            index = next((i for i in range(1, len(words)) if not words[i].startswith(b"--")), len(words))
-            key = combo_key(expand(words[index] if index < len(words) else b""))
+            combo = next((word for word in words[1:] if not word.startswith(b"--")), b"")
+            key = combo_key(expand(combo))
             existing.add(key)
-            if None not in blocks:
-                # The options stay with the command: a binding with --locked or --to-code is not the stock one.
-                commands.setdefault(key, []).append(expand(b" ".join(words[1:index] + words[index + 1:])))
-        elif directive == b"unbindsym" and len(words) == 2 and None not in blocks:
-            # Only the focus toggle's new default: the empty command says nothing runs there now.
-            key = combo_key(expand(words[1]))
-            if key == TOGGLE_COMBO and key in commands:
-                commands[key].append(b"")
-    return existing, commands
+            if None not in open_blocks:
+                default_mode.add(key)
+    return existing, default_mode
 
 
 def missing_default_bindings(content, source, keybindings):
     """The managed bindings that `content` (without the managed block) still lacks."""
     include = f"\ninclude {shlex.quote(str(keybindings))}".encode()
-    existing, _ = scan_bindings(content + include, source)
-    missing = [line for combo, line in DEFAULT_BINDINGS.items() if combo_key(combo) not in existing]
-    # Settings bindings load after the block and win over it. These defaults ignore them, so
-    # that the combinations Settings unbinds are still there on the next update.
-    _, commands = scan_bindings(content, source)
-    start, toggle = commands.get(START_COMBO), commands.get(TOGGLE_COMBO)
-    if start is None:
-        missing.append(b"bindsym " + OPEN_START)
-    elif set(start) == {FOCUS_TOGGLE} and set(toggle or ()) <= {FOCUS_TOGGLE}:
-        # The stock binding of Super+Space moves to Super+Ctrl+Space.
-        missing.append(b"bindsym --no-warn " + OPEN_START)
-        if toggle is None:
-            missing.append(TOGGLE_FOCUS)
-    elif (start == [OPEN_START.partition(b" ")[2]] and toggle and toggle[0] == FOCUS_TOGGLE
-          and toggle[-1] not in (FOCUS_TOGGLE, b"")):
-        # An own shortcut after the base took the toggle's new default: the toggle stays on Super+Space.
-        missing.append(b"bindsym --no-warn Mod4+space " + FOCUS_TOGGLE)
-    if CLOSE_COMBO not in commands:
-        missing.append(CLOSE_WINDOW)
-    return missing
+    existing, _ = bound_combos(content + include, source)
+    return [line for combo, line in DEFAULT_BINDINGS.items() if combo_key(combo) not in existing]
 
 
-def binds(line, combo):
-    """Whether this line of keybindings.conf binds `combo` in the default mode."""
-    words = line.split()
-    return (line.startswith(b"bindsym ")
-            and next((combo_key(word) for word in words[1:] if not word.startswith(b"--")), None) == combo)
+def shortcuts_untouched(content, source, keybindings):
+    """Whether no shortcut was changed or added, in Sway or in Settings; False whenever in doubt.
 
-
-def binding_options(words):
-    """The leading options of a binding that keep it apart from another one of its combination."""
-    options = []
-    for word in words:
-        if not word.startswith(b"--"):
-            break
-        if word in IDENTITY_OPTIONS or word.startswith(b"--input-device="):
-            options.append(word)
-    return tuple(sorted(options))
-
-
-def override_lines(lines, combo):
-    """The words of each line of keybindings.conf that binds or unbinds `combo` in the default mode."""
-    for line in lines:
-        words = line.split()
-        if (line.startswith((b"bindsym ", b"unbindsym "))
-                and next((combo_key(word) for word in words[1:] if not word.startswith(b"--")), None) == combo):
-            yield words
-
-
-def migrated_overrides(content, commands):
-    """keybindings.conf adapted to the new defaults, keeping every choice made in Settings.
-
-    `commands` are the bindings in effect before keybindings.conf loads.
+    `content` is the Sway configuration without the managed block.
     """
-    lines = content.split(b"\n")
-    tag = next((i for i, line in enumerate(lines) if line.startswith(OVERRIDES_TAG)), None)
-    if tag is None:
-        return content
+    lines = content.splitlines()
+    # Without the swayshell base the whole configuration is the user's own.
+    if MANAGED_BASE not in lines:
+        return False
     try:
-        items = json.loads(lines[tag][len(OVERRIDES_TAG):])
-    except ValueError:
-        return content
-    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-        return content
+        own = b"\n".join(line for line in lines if line != BASE_INCLUDE)
+        expanded = expand_config(own.decode(), source, None)["config"].encode()
+        saved = keybindings.read_bytes().splitlines() if os.path.lexists(keybindings) else []
+    except (OSError, ValueError, RuntimeError):
+        return False
+    if any(SHORTCUT_DIRECTIVE.search(b" ".join(config_words(line)))
+           for _, _, line in logical_lines(expanded.splitlines(keepends=True))):
+        return False
+    # Comments only, or the empty list that Settings leaves once everything is restored.
+    return all(line.strip() in (b"", OVERRIDES_TAG + b"[]")
+               or (line.startswith(b"#") and not line.startswith(OVERRIDES_TAG)) for line in saved)
 
-    start, toggle = commands.get(START_COMBO), commands.get(TOGGLE_COMBO)
-    # An earlier migration may have added --no-warn to a binding that Settings wrote.
-    plain = [line.replace(b"bindsym --no-warn ", b"bindsym ", 1) for line in lines]
-    moved = bool(start) and start[-1].endswith(b" startmenu")
-    old = {"mode": "default", "from": "Mod4+space", "command": FOCUS_TOGGLE.decode(), "flags": []}
-    item = next((item for item in items if old.items() <= item.items()), None)
-    # Saved while Super+Ctrl+Space was free: afterwards Settings unbinds its default before using it.
-    first_use = next(override_lines(lines, TOGGLE_COMBO), None)
-    if (moved and toggle and toggle[-1] == FOCUS_TOGGLE and first_use and first_use[0] == b"bindsym"
-            and first_use[-1] != b"nop" and b" ".join(first_use[-2:]) != FOCUS_TOGGLE
-            and not any(override_lines(lines, START_COMBO))):
-        # The user's shortcut took the toggle's new default, so the toggle stays on Super+Space.
-        items.insert(0, {**old, "from": "Mod4+Control+space", "to": "Mod4+space"})
-        lines[tag + 1:tag + 1] = [TOGGLE_GUARD, UNBIND_TOGGLE, b"unbindsym Mod4+space",
-                                  b"bindsym Mod4+space " + FOCUS_TOGGLE]
-        lines[tag] = OVERRIDES_TAG + json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
-    elif moved and item is not None and b"unbindsym Mod4+space" in lines:
-        index = lines.index(b"unbindsym Mod4+space")
-        position = items.index(item)
-        new = "Mod4+Control+space"
-        # Settings may have bound something else to the new combination before moving the toggle.
-        taken = next((i for i, line in enumerate(lines) if binds(line, TOGGLE_COMBO)), None)
-        first = next((i for i, other in enumerate(items[:position]) if other.get("to") == new), None)
-        if b"bindsym " + str(item.get("to")).encode() + b" " + FOCUS_TOGGLE not in plain:
-            # Another shortcut took Super+Space before this entry applied, so it never got a
-            # bindsym: drop it, and the toggle stays on its new default.
-            del items[position]
-        elif not toggle or toggle[-1] != FOCUS_TOGGLE:
-            # The new default holds something of the user's: the toggle's choice stays on its own.
-            del lines[index]
-            item.update({"from": KEPT_ORIGIN, "added": True})
-        elif first is None and item.get("to") == new:
-            # The user's choice is the default now: nothing is left to override.
-            del items[position]
-            if taken is not None and plain[taken] == TOGGLE_FOCUS:
-                del lines[taken]
-            lines.remove(b"unbindsym Mod4+space")
-        else:
-            item["from"] = new
-            # Freed ahead of every bindsym of the combination, so that none of them is lost.
-            at = index if taken is None else min(index, taken)
-            # Settings applies the entries in order, and each one erases whatever is at its destination.
-            # The toggle now starts on the new combination: it has to leave it before `first` lands there.
-            if first is None or not any(item.get("to") in (other.get("from"), other.get("to"))
-                                        for other in items[first:position]):
-                del lines[index]
-                lines.insert(at, UNBIND_TOGGLE)
-                if first is not None:
-                    items.insert(first, items.pop(position))
-            else:
-                # Going first would not do (a swap, or the toggle replaced that binding): it waits on
-                # a free combination until its turn.
-                used = {combo_key(word) for line in lines for word in line.split()} | set(commands)
-                parked = next(combo for combo in (f"Mod4+Control+Mod3+F{number}" for number in range(35, 12, -1))
-                              if combo_key(combo.encode()) not in used)
-                items.insert(first, {**old, "from": new, "to": parked})
-                lines[index] = b"unbindsym " + parked.encode()
-                lines[at:at] = [UNBIND_TOGGLE, b"bindsym " + parked.encode() + b" " + FOCUS_TOGGLE]
-        lines[tag] = OVERRIDES_TAG + json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
-        lines = [kept for line in lines
-                 for kept in ((TOGGLE_GUARD, line) if line == UNBIND_TOGGLE else (line,))]
 
-    # A combination chosen in Settings while it was free is a default now: the choice still
-    # wins, without Sway warning that it overwrites a binding. A binding with other options
-    # does not overwrite the default, which would stay active too: it is removed first.
-    held = {key: {binding_options(command.split()) for command in commands.get(key, ()) if command}
-            for key in (START_COMBO, TOGGLE_COMBO, CLOSE_COMBO)}
-    result = []
-    for line in lines:
-        words = line.split()
-        index = next((i for i in range(1, len(words)) if not words[i].startswith(b"--")), None)
-        key = None if index is None or line != line.lstrip() else combo_key(words[index])
-        if key in held:
-            options = binding_options(words[1:])
-            if words[0] == b"unbindsym":
-                held[key].discard(options)
-            # A guard (`--no-warn … nop`) is not a choice: the unbindsym after it does the work.
-            elif words[0] == b"bindsym" and not (b"--no-warn" in words[1:index] and words[index + 1:] == [b"nop"]):
-                for other in sorted(held[key] - {options}):
-                    target = b" ".join((*other, words[index]))
-                    result += [b"bindsym --no-warn " + target + b" nop", b"unbindsym " + target]
-                if options in held[key] and b"--no-warn" not in words[1:index]:
-                    line = line.replace(b"bindsym ", b"bindsym --no-warn ", 1)
-                held[key] = set()
-        result.append(line)
-    return b"\n".join(result)
+def new_shortcuts(content, source):
+    """The block lines for the new shortcuts whose combination `content` leaves free."""
+    _, taken = bound_combos(content, source)
+    free = [line for line in NEW_SHORTCUTS
+            if combo_key(next(word for word in line.split()[1:] if not word.startswith(b"--"))) not in taken]
+    return [NEW_SHORTCUTS_MARK, *free]
 
 
 def direct_program(arguments):
@@ -981,39 +850,33 @@ def restore_written(path, target, original, mode, written):
     return True
 
 
-def write_overrides(path, original, updated):
-    """Replace keybindings.conf; returns the call that puts the previous text back."""
-    target = path.resolve()
-    mode = target.stat().st_mode & 0o777
-    written = file_version(write_file(target, updated, mode))
-    return lambda: restore_written(path, target, original, mode, written)
-
-
-def migrate_keybindings(keybindings):
-    """Adapt keybindings.conf to the new defaults after an update, which does not run the installer."""
-    include = b"include " + os.fsencode(shlex.quote(str(keybindings)))
+def add_new_shortcuts(keybindings):
+    """Give the new shortcuts after an update, which does not run the installer, if none was touched."""
     # The one Sway reads: ~/.sway/config goes first.
     config = next((path for path in reversed(default_sway_configs()) if path.is_file()), None)
-    if config is None or not keybindings.is_file():
+    if config is None:
         return
-    lines = config.read_bytes().splitlines()
-    if include not in lines:
+    original = config.read_bytes()
+    lines = original.splitlines(keepends=True)
+    parts = split_block(original)
+    include = b"include " + os.fsencode(shlex.quote(str(keybindings))) + b"\n"
+    if parts is None or NEW_SHORTCUTS_MARK + b"\n" in lines or include not in lines:
         return
-    commands = scan_bindings(b"\n".join(line for line in lines if line != include), config.resolve())[1]
-    previous = keybindings.read_bytes()
-    migrated = migrated_overrides(previous, commands)
-    if migrated == previous:
+    content = b"".join(parts)
+    target = config.resolve()
+    if not shortcuts_untouched(content, target, keybindings):
         return
-    write_overrides(keybindings, previous, migrated)
+    index = lines.index(include)
+    lines[index:index] = [line + b"\n" for line in new_shortcuts(content, target)]
+    write_file(target, b"".join(lines), target.stat().st_mode & 0o777)
     # Sway already loaded the previous text, and without the installer nothing else reloads it.
     if not in_session() or blocks(reload_config()):
-        print(t("cli.keybindings_reload_needed", path=keybindings), file=sys.stderr)
+        print(t("cli.keybindings_reload_needed", path=config), file=sys.stderr)
 
 
 def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None, validate=False):
     original = None
     upgrade = None
-    overrides = None
     mode = 0o600
     exists = os.path.lexists(path)
     if not exists and uninstall:
@@ -1066,6 +929,11 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         wallpaper += (listener_lines(b"\n".join([converted, *preserved])) if upgrade is None
                       else upgraded_listener_lines(upgrade))
         bindings = missing_default_bindings(converted, target, keybindings)
+        # Once given they stay, even if other shortcuts are changed later.
+        if (NEW_SHORTCUTS_MARK in (original or b"").splitlines()
+                or shortcuts_untouched(converted, target, keybindings)):
+            own = b"\n".join(line for line in converted.splitlines() if line != BASE_INCLUDE)
+            bindings += new_shortcuts(own, target)
         updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
                              bindings=bindings,
@@ -1084,13 +952,6 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                 missing.append(user_file)
             elif not stat.S_ISREG(user_file.lstat().st_mode):
                 raise ValueError(t("autostart.regular_user_file", path=user_file))
-        if keybindings not in missing:
-            previous = keybindings.read_bytes()
-            commands = scan_bindings(b"\n".join((converted, *bindings)), target)[1]
-            migrated = migrated_overrides(previous, commands)
-            if migrated != previous:
-                check_writable_directory(keybindings.resolve().parent)
-                overrides = (keybindings, previous, migrated)
     if updated == original:
         if dry_run or check:
             if validate and not uninstall:
@@ -1098,12 +959,6 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         elif not uninstall:
             for user_file in missing:
                 ensure_user_file(user_file)
-            if overrides is not None:
-                # The base file can bring new defaults while the Sway config stays the same.
-                with deferred_stop() if validate else nullcontext(()) as stopped:
-                    restore = write_overrides(*overrides)
-                    if validate:
-                        require_valid_reload(path, restore, stopped=stopped)
         return
 
     remove_file = (uninstall and (parts is not None or has_managed_base)
@@ -1134,12 +989,10 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
             write_file(backup, original, 0o600, backup=True)
         with deferred_stop() if validate and not uninstall else nullcontext(()) as stopped:
             metadata = write_file(target, updated, mode)
-            undo = write_overrides(*overrides) if overrides is not None else lambda: True
             if validate and not uninstall:
                 written = file_version(metadata)
                 # `path`, not the resolved link: Sway resolves relative includes from where it reads.
-                require_valid_reload(path, lambda: all([restore_written(path, target, original, mode, written),
-                                                        undo()]),
+                require_valid_reload(path, lambda: restore_written(path, target, original, mode, written),
                                      stopped=stopped)
         if not uninstall and bar_count:
             print(t("autostart.disabled_bars", count=bar_count, path=path))
@@ -1159,7 +1012,7 @@ def parse_args():
     operation.add_argument("--uninstall", action="store_true")
     operation.add_argument("--colors-only", action="store_true")
     operation.add_argument("--window-rules", action="store_true")
-    operation.add_argument("--migrate-keybindings", action="store_true")
+    operation.add_argument("--new-shortcuts", action="store_true")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--dry-run", action="store_true")
     preview.add_argument("--check", action="store_true")
@@ -1168,7 +1021,7 @@ def parse_args():
     parser.add_argument("--login-profile", action="store_true")
     parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
-    if args.path is None and not (args.colors_only or args.window_rules or args.migrate_keybindings):
+    if args.path is None and not (args.colors_only or args.window_rules or args.new_shortcuts):
         parser.error(t("autostart.path_required"))
     return args
 
@@ -1239,10 +1092,10 @@ def main():
                         else:
                             if foot_status == "kept" and foot_changed:
                                 print(t("cli.foot_user_config"), file=sys.stderr)
-                elif args.migrate_keybindings:
+                elif args.new_shortcuts:
                     if not preview:
-                        migrate_keybindings(args.keybindings
-                                            or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf")
+                        add_new_shortcuts(args.keybindings
+                                          or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf")
                 elif args.login_profile:
                     changed = update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
                     # The installer's --dry-run asks whether a refresh would change the block: the path

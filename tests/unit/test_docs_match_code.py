@@ -247,8 +247,9 @@ class KeysDocTest(unittest.TestCase):
         source = read("scripts/sway-autostart.py")
         combos = re.findall(r'(?m)^[A-Z_]+ = b"bindsym ([\w+]+) ', source)
         self.assertGreaterEqual(len(combos), 6)
-        # Start's binding is written without the `bindsym ` prefix.
-        combos += re.findall(r'(?m)^OPEN_START = b"([\w+]+) ', source)
+        # The new shortcuts are listed in one tuple.
+        new = re.search(r"(?ms)^NEW_SHORTCUTS = \(\n(.*?)^\)", source).group(1)
+        combos += re.findall(r'b"bindsym (?:--no-warn )?([\w+]+) ', new)
         self.assertTrue({"Mod4+space", "Mod4+Control+space", "Mod1+F4"} <= set(combos), combos)
         doc = read("docs/TECLAS.md")
         for combo in combos:

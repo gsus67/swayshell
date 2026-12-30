@@ -136,10 +136,15 @@ for (const [command, action] of Object.entries(ACTIONS)) {
     }
 }
 
+// What a new install gets: the base and, after it, the new shortcuts of the managed block.
+const newInstall = fs.readFileSync(path.join(__dirname, '../../config/sway-base.conf'), 'utf8')
+    + '\nbindsym --no-warn Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu'
+    + '\nbindsym Mod4+Control+space focus mode_toggle\nbindsym Mod1+F4 kill\n';
+
 // The packaged Super shortcuts are one editable row, with a single release
 // binding at the new destination and both originals recovered on restore.
 {
-    const config = fs.readFileSync(path.join(__dirname, '../../config/sway-base.conf'), 'utf8');
+    const config = newInstall;
     const {bindings, variables} = keys.parseConfig(config);
     const pair = keys.startMenuPair(bindings, variables);
     const menuRows = effective => keys.shortcutRows(effective, pair, variables)
@@ -213,8 +218,7 @@ for (const [command, action] of Object.entries(ACTIONS)) {
 }
 // Shipped defaults: Start on Super (alone) and Super+Space, Alt+F4 closes beside Super+Shift+Q.
 {
-    const shipped = keys.parseConfig(fs.readFileSync(
-        path.join(__dirname, '../../config/sway-base.conf'), 'utf8'));
+    const shipped = keys.parseConfig(newInstall);
     const pair = keys.startMenuPair(shipped.bindings, shipped.variables);
     assert.equal(pair.length, 2);
     const rows = keys.shortcutRows(shipped.bindings, pair, shipped.variables);
@@ -376,47 +380,8 @@ assert.deepEqual(plain(keys.parseOverrides('# swayshell-overrides: ' +
     JSON.stringify([{...plan, mode: 'Cambiar tamaño'}]))).map(item => item.mode), ['Cambiar tamaño']);
 assert.equal(keys.canonicalCombo('x\nexec a'), null);
 
-// A migrated swap: the toggle waits on a free combination, and a rolled back base accepts the file.
-const move = (from, to, command) => ({mode: 'default', from, to, command, flags: []});
-const swapBase = keys.parseConfig(
-    'bindsym Mod4+g exec mine\nbindsym Mod4+Control+space focus mode_toggle').bindings;
-const swap = [move('Mod4+Control+space', 'Mod4+Control+Mod3+F35', 'focus mode_toggle'),
-    move('Mod4+g', 'Mod4+Control+space', 'exec mine'),
-    move('Mod4+Control+space', 'Mod4+g', 'focus mode_toggle')];
-const swapped = keys.applyOverrides(swapBase, swap);
-assert.deepEqual(plain(swapped).map(binding => [binding.combo, binding.command]).sort(),
-    [['Mod4+Control+space', 'exec mine'], ['Mod4+g', 'focus mode_toggle']]);
-swapped.forEach(binding => assert.deepEqual(plain(keys.restoreOverride(swap, binding).overrides), [],
-    'restoring either side of the swap leaves nothing parked'));
-const swapText = keys.renderOverrides(swapBase, swap);
-assert.deepEqual(plain(keys.parseOverrides(swapText)), swap);
-assert.match(swapText, /^bindsym --no-warn Mod4\+Control\+space nop\nunbindsym Mod4\+Control\+space$/m);
-const bound = new Set(['Mod4+g', 'Mod4+space']); // the previous base
-swapText.split('\n').forEach(line => {
-    const [action, combo] = line.split(' ').filter(word => !word.startsWith('--'));
-    if (action === 'bindsym') bound.add(combo);
-    if (action === 'unbindsym') assert.ok(bound.delete(combo), line);
-});
-
-// A moved toggle whose new default is taken: no base binding holds it, only its override does.
-const takenBase = keys.parseConfig(
-    'bindsym Mod4+space exec swayshell-keys startmenu\nbindsym Mod4+Control+space exec mine').bindings;
-const kept = {...move('Mod4+Control+Mod3+F34', 'Mod4+t', 'focus mode_toggle'), added: true};
-const keptText = keys.renderOverrides(takenBase, [kept]);
-assert.deepEqual(plain(keys.parseOverrides(keptText)), [kept]);
-assert.equal(keptText.split('\n').slice(2).join('\n'), 'bindsym Mod4+t focus mode_toggle\n');
-const comboCommands = list => plain(list).map(binding => [binding.combo, binding.command]).sort();
-const shown = keys.applyOverrides(takenBase, [kept]);
-assert.deepEqual(comboCommands(shown), [['Mod4+Control+space', 'exec mine'],
-    ['Mod4+space', 'exec swayshell-keys startmenu'], ['Mod4+t', 'focus mode_toggle']]);
-const toggleRow = shown.find(binding => binding.combo === 'Mod4+t');
-assert.equal(keys.restoreOverride([kept], toggleRow), null, 'there is no default to go back to');
-const again = keys.upsertOverride([kept], keys.planReassign(shown, toggleRow, 'Mod4+y'));
-assert.deepEqual(plain(again), [{...kept, to: 'Mod4+y'}]);
-assert.match(keys.renderOverrides(takenBase, again), /^bindsym Mod4\+y focus mode_toggle$/m);
-// Reassigning Start neither claims the toggle nor drops it.
-const startRow = shown.find(binding => binding.combo === 'Mod4+space');
-const startMoved = keys.upsertOverride([kept], keys.planReassign(shown, startRow, 'Mod4+u'));
-assert.deepEqual(comboCommands(keys.applyOverrides(takenBase, startMoved)), [
-    ['Mod4+Control+space', 'exec mine'], ['Mod4+t', 'focus mode_toggle'],
-    ['Mod4+u', 'exec swayshell-keys startmenu']]);
+// Removing a new shortcut leaves a binding to remove for a version that does not bind it.
+const closeBase = keys.parseConfig('bindsym Mod1+F4 kill').bindings;
+const closeText = keys.renderOverrides(closeBase,
+    [{mode: 'default', from: 'Mod1+F4', to: 'Mod4+y', command: 'kill', flags: []}]);
+assert.match(closeText, /^bindsym --no-warn Mod1\+F4 nop\nunbindsym Mod1\+F4$/m);

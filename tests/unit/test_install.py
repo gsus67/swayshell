@@ -2208,359 +2208,118 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(generated, self.sway_config.read_bytes())
 
-    START = b"Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu"
-    TOGGLE = b"bindsym Mod4+Control+space focus mode_toggle"
-    CLOSE = b"bindsym Mod1+F4 kill"
+    NEW_SHORTCUTS = (
+        b"# swayshell new shortcuts",
+        b"bindsym --no-warn Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu",
+        b"bindsym Mod4+Control+space focus mode_toggle",
+        b"bindsym Mod1+F4 kill",
+    )
 
-    def installed_lines(self, user_config):
-        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
-        self.sway_config.write_bytes(user_config)
+    def install_twice(self):
         for _ in range(2):
             result = self.install()
             self.assertEqual(result.returncode, 0, result.stderr)
-        return self.sway_config.read_bytes().splitlines()
+        return self.sway_config.read_bytes()
 
-    def test_autostart_gives_an_own_config_the_new_start_and_close_shortcuts(self):
-        lines = self.installed_lines(b"# mine\n")
-        self.assertEqual(lines.count(b"bindsym " + self.START), 1)
-        self.assertEqual(lines.count(self.CLOSE), 1)
-        self.assertNotIn(self.TOGGLE, lines)
+    def installed_before_the_new_shortcuts(self):
+        lines = self.install_twice().splitlines(keepends=True)
+        self.sway_config.write_bytes(b"".join(
+            line for line in lines if line.rstrip(b"\n") not in self.NEW_SHORTCUTS))
 
-    def test_autostart_moves_the_stock_focus_toggle_off_super_space(self):
-        stock = b"set $mod Mod4\nbindsym $mod+space focus mode_toggle\n"
-        lines = self.installed_lines(stock)
-        self.assertEqual(lines.count(b"bindsym --no-warn " + self.START), 1)
-        self.assertEqual(lines.count(self.TOGGLE), 1)
+    def add_own_lines(self, *own):
+        lines = self.sway_config.read_bytes().splitlines(keepends=True)
+        index = next(i for i, line in enumerate(lines) if b"sway-base.conf" in line)
+        lines[index + 1:index + 1] = [line + b"\n" for line in own]
+        self.sway_config.write_bytes(b"".join(lines))
 
-    def test_autostart_keeps_custom_bindings_on_the_new_shortcuts(self):
-        for user_config in (
-            b"bindsym Mod4+space exec mine\nbindsym Alt+F4 exec mine\n",
-            (b"bindsym Mod4+space focus mode_toggle\nbindsym Mod4+Ctrl+space exec mine\n"
-             b"bindsym Mod1+F4 exec mine\n"),
-        ):
-            with self.subTest(user_config=user_config):
-                installed = b"\n".join(self.installed_lines(user_config))
-                self.assertNotIn(self.START, installed)
-                self.assertNotIn(self.TOGGLE, installed)
-                self.assertNotIn(self.CLOSE, installed)
-
-    def test_autostart_keeps_own_shortcuts_written_in_bindsym_blocks(self):
-        for user_config in (
-            b"set $mod Mod4\nbindsym {\n    $mod+space exec mine\n    Alt+F4 exec mine\n}\n",
-            b"bindsym --locked {\n    Mod4+space focus mode_toggle\n    Mod1+F4 exec mine\n}\n",
-            b"bindsym\n{\n    Mod4+space exec mine\n    Mod1+F4 exec mine\n}\n",
-        ):
-            with self.subTest(user_config=user_config):
-                installed = b"\n".join(self.installed_lines(user_config))
-                self.assertNotIn(self.START, installed)
-                self.assertNotIn(self.TOGGLE, installed)
-                self.assertNotIn(self.CLOSE, installed)
-        # A block inside a mode leaves the combinations of the default mode free.
-        lines = self.installed_lines(
-            b'mode "mine" {\n    bindsym {\n        Mod4+space exec mine\n        Mod1+F4 exec mine\n    }\n}\n')
-        self.assertIn(b"bindsym " + self.START, lines)
-        self.assertIn(self.CLOSE, lines)
-
-    def assert_unbinds_only_bound(self, config, body):
-        """Sway rejects an unbindsym of a combination that nothing binds."""
-        bound = set()
-        for line in (config + b"\n" + body).splitlines():
-            words = [word for word in line.split() if not word.startswith(b"--")]
-            if words[:1] == [b"bindsym"]:
-                bound.add(words[1])
-            elif words[:1] == [b"unbindsym"]:
-                self.assertIn(words[1], bound, line)
-                bound.remove(words[1])
-
-    def overrides_file(self, items, *body):
+    def settings_file(self, *lines):
         keybindings = self.config_home / "swayshell/keybindings.conf"
         keybindings.parent.mkdir(parents=True, exist_ok=True)
-        tag = b"# swayshell-overrides: " + json.dumps(items, separators=(",", ":")).encode()
-        keybindings.write_bytes(b"\n".join((b"# generated", tag, *body)) + b"\n")
+        keybindings.write_bytes(b"".join(line + b"\n" for line in (b"# generated", *lines)))
         return keybindings
 
-    @staticmethod
-    def override(source, to, command):
-        return {"mode": "default", "from": source, "to": to, "command": command, "flags": []}
+    def update_without_installer(self):
+        for _ in range(2):
+            result = self.cli("apply", "--if-missing")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return self.sway_config.read_bytes()
 
-    def test_autostart_keeps_a_focus_toggle_moved_from_settings(self):
-        keybindings = self.overrides_file(
-            [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
-            b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
-        lines = self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
-        self.assertIn(b"bindsym --no-warn " + self.START, lines)
-        self.assertIn(self.TOGGLE, lines)
-        moved = keybindings.read_bytes().splitlines()
-        self.assertEqual(moved[2:], [b"bindsym --no-warn Mod4+Control+space nop", b"unbindsym Mod4+Control+space",
-                                     b"bindsym Mod4+t focus mode_toggle"])
-        # Rolling back leaves the previous base, which does not bind Mod4+Control+space.
-        self.assert_unbinds_only_bound(b"bindsym Mod4+space focus mode_toggle", keybindings.read_bytes())
-        self.assertEqual(json.loads(moved[1].partition(b": ")[2])[0]["from"], "Mod4+Control+space")
+    def assert_new_shortcuts(self, content, count):
+        lines = content.splitlines()
+        for line in self.NEW_SHORTCUTS:
+            self.assertEqual(lines.count(line), count, line)
 
-    def test_autostart_drops_a_settings_move_that_is_now_the_default(self):
-        keybindings = self.overrides_file(
-            [self.override("Mod4+space", "Mod4+Control+space", "focus mode_toggle")],
-            b"unbindsym Mod4+space", b"bindsym Mod4+Control+space focus mode_toggle")
-        lines = self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
-        self.assertIn(self.TOGGLE, lines)
-        self.assertEqual(keybindings.read_bytes(), b"# generated\n# swayshell-overrides: []\n")
+    def test_a_new_install_gets_the_new_shortcuts_once(self):
+        self.assert_new_shortcuts(self.install_twice(), 1)
 
-    def test_autostart_keeps_settings_choices_on_the_new_shortcuts(self):
-        items = [self.override("Mod4+Shift+q", "Mod1+F4", "exec mine"),
-                 self.override("Mod4+d", "Mod4+space", "exec launcher")]
-        keybindings = self.overrides_file(
-            items, b"unbindsym Mod4+Shift+q", b"bindsym Mod1+F4 exec mine",
-            b"unbindsym Mod4+d", b"bindsym Mod4+space exec launcher")
-        lines = self.installed_lines(b"# mine\n")
-        # The defaults stay in the block, so that a later unbindsym always finds them.
-        self.assertIn(self.CLOSE, lines)
-        self.assertIn(b"bindsym " + self.START, lines)
-        self.assertEqual(keybindings.read_bytes().splitlines()[2:], [
-            b"unbindsym Mod4+Shift+q", b"bindsym --no-warn Mod1+F4 exec mine",
-            b"unbindsym Mod4+d", b"bindsym --no-warn Mod4+space exec launcher"])
+    def test_an_untouched_installation_gets_the_new_shortcuts_from_the_installer(self):
+        for saved in ((), (b"# swayshell-overrides: []",)):
+            with self.subTest(saved=saved):
+                self.installed_before_the_new_shortcuts()
+                self.settings_file(*saved)
+                self.assert_new_shortcuts(self.install_twice(), 1)
 
-    def test_autostart_treats_a_focus_toggle_with_options_as_the_users_own(self):
-        for option in (b"--locked", b"--to-code"):
-            with self.subTest(option=option):
-                installed = b"\n".join(self.installed_lines(
-                    b"bindsym " + option + b" Mod4+space focus mode_toggle\n"))
-                self.assertNotIn(self.START, installed)
-                self.assertNotIn(self.TOGGLE, installed)
-
-    def assert_moved_toggle_keeps_the_own_binding(self, mine_first):
-        mine = (self.override("Mod4+d", "Mod4+Control+space", "exec mine"),
-                [b"unbindsym Mod4+d", b"bindsym Mod4+Control+space exec mine"])
-        toggle = (self.override("Mod4+space", "Mod4+t", "focus mode_toggle"),
-                  [b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle"])
-        first, second = (mine, toggle) if mine_first else (toggle, mine)
-        keybindings = self.overrides_file([first[0], second[0]], *first[1], *second[1])
-        self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
-        moved = keybindings.read_bytes().splitlines()
-        body = moved[2:]
-        self.assertLess(body.index(b"unbindsym Mod4+Control+space"),
-                        body.index(b"bindsym Mod4+Control+space exec mine"))
-        self.assertEqual(sorted(body), sorted([
-            b"unbindsym Mod4+d", b"bindsym Mod4+Control+space exec mine",
-            b"bindsym --no-warn Mod4+Control+space nop",
-            b"unbindsym Mod4+Control+space", b"bindsym Mod4+t focus mode_toggle"]))
-        self.assertEqual([item["from"] for item in json.loads(moved[1].partition(b": ")[2])],
-                         ["Mod4+Control+space", "Mod4+d"])
-
-    def test_autostart_keeps_an_own_binding_saved_before_the_moved_focus_toggle(self):
-        self.assert_moved_toggle_keeps_the_own_binding(mine_first=True)
-
-    def test_autostart_keeps_an_own_binding_saved_after_the_moved_focus_toggle(self):
-        self.assert_moved_toggle_keeps_the_own_binding(mine_first=False)
-
-    # Where the toggle waits while another shortcut takes over its combination.
-    PARKED = "Mod4+Control+Mod3+F35"
-    GUARDED_UNBIND = (b"bindsym --no-warn Mod4+Control+space nop", b"unbindsym Mod4+Control+space")
-
-    def assert_migrated_through_parking(self, own, old_items, old_body, new_body):
-        """The tag, applied in order by Settings, has to give what the migrated body gives."""
-        keybindings = self.overrides_file(old_items, *old_body)
-        old_config = b"bindsym " + own + b" exec mine\nbindsym Mod4+space focus mode_toggle\n"
-        self.installed_lines(old_config)
-        migrated = keybindings.read_bytes().splitlines()
-        self.assertEqual(migrated[2:], new_body)
-        toggle = "Mod4+Control+space"
-        self.assertEqual(json.loads(migrated[1].partition(b": ")[2]), [
-            self.override(toggle, self.PARKED, "focus mode_toggle"), old_items[0],
-            self.override(toggle, old_items[1]["to"], "focus mode_toggle")])
-        for config in (old_config, self.sway_config.read_bytes()):
-            self.assert_unbinds_only_bound(config, keybindings.read_bytes())
-
-    def test_autostart_keeps_the_focus_toggle_that_replaced_an_own_binding(self):
-        parked = self.PARKED.encode()
-        self.assert_migrated_through_parking(
-            b"Mod4+d",
-            [self.override("Mod4+d", "Mod4+Control+space", "exec mine"),
-             self.override("Mod4+space", "Mod4+Control+space", "focus mode_toggle")],
-            [b"unbindsym Mod4+d", b"bindsym Mod4+Control+space exec mine", b"unbindsym Mod4+space",
-             b"unbindsym Mod4+Control+space", b"bindsym Mod4+Control+space focus mode_toggle"],
-            [b"unbindsym Mod4+d", *self.GUARDED_UNBIND, b"bindsym " + parked + b" focus mode_toggle",
-             b"bindsym Mod4+Control+space exec mine", b"unbindsym " + parked, *self.GUARDED_UNBIND,
-             b"bindsym Mod4+Control+space focus mode_toggle"])
-
-    def test_autostart_keeps_a_swap_between_the_focus_toggle_and_an_own_binding(self):
-        parked = self.PARKED.encode()
-        self.assert_migrated_through_parking(
-            b"Mod4+g",
-            [self.override("Mod4+g", "Mod4+Control+space", "exec mine"),
-             self.override("Mod4+space", "Mod4+g", "focus mode_toggle")],
-            [b"unbindsym Mod4+g", b"bindsym Mod4+Control+space exec mine", b"unbindsym Mod4+space",
-             b"bindsym Mod4+g focus mode_toggle"],
-            [b"unbindsym Mod4+g", *self.GUARDED_UNBIND, b"bindsym " + parked + b" focus mode_toggle",
-             b"bindsym Mod4+Control+space exec mine", b"unbindsym " + parked,
-             b"bindsym Mod4+g focus mode_toggle"])
-
-    def test_autostart_drops_a_focus_toggle_that_never_got_a_bindsym(self):
-        # Another shortcut had taken Super+Space, so Settings wrote nothing for the later toggle entry.
-        mine = self.override("Mod4+d", "Mod4+space", "exec mine")
-        body = [b"unbindsym Mod4+d", b"unbindsym Mod4+space", b"bindsym Mod4+space exec mine"]
-        keybindings = self.overrides_file([mine, self.override("Mod4+space", "Mod4+t", "focus mode_toggle")], *body)
-        lines = self.installed_lines(
-            b"# mine\nbindsym Mod4+d exec launcher\nbindsym Mod4+space focus mode_toggle\n")
-        self.assertIn(self.TOGGLE, lines)
-        moved = keybindings.read_bytes().splitlines()
-        self.assertEqual(moved[2:], body)
-        self.assertEqual(json.loads(moved[1].partition(b": ")[2]), [mine])
-
-    def test_autostart_drops_the_default_move_after_it_got_no_warn(self):
-        keybindings = self.overrides_file(
-            [self.override("Mod4+space", "Mod4+Control+space", "focus mode_toggle")],
-            b"unbindsym Mod4+space", b"bindsym --no-warn Mod4+Control+space focus mode_toggle")
-        self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
-        self.assertEqual(keybindings.read_bytes(), b"# generated\n# swayshell-overrides: []\n")
-
-    @staticmethod
-    def effective_bindings(config):
-        """What Sway keeps bound: --release, --locked… tell two bindings of one combination apart."""
-        state = {}
-        for line in config.splitlines():
-            words = line.split()
-            if words[:1] not in ([b"bindsym"], [b"unbindsym"]):
-                continue
-            index = next(i for i in range(1, len(words)) if not words[i].startswith(b"--"))
-            key = (words[index].lower(), frozenset(words[1:index]) - {b"--no-warn"})
-            if words[0] == b"bindsym":
-                state[key] = b" ".join(words[index + 1:])
-            else:
-                del state[key]  # Sway rejects an unbindsym of what nothing binds.
-        return state
-
-    def test_autostart_frees_a_new_default_that_a_settings_choice_cannot_replace(self):
-        opens = b"exec --no-startup-id ~/.local/bin/swayshell-keys startmenu"
-        supers = [b"bindsym --release Super_L " + opens, b"bindsym --release Super_R " + opens]
-        unbind_supers = [b"unbindsym --release Super_L", b"unbindsym --release Super_R"]
-        toggle = self.override("Mod4+space", "Mod4+t", "focus mode_toggle")
-        moved_toggle = [b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle"]
-        for combo, items, extra, flag, command in (
-            ("Mod1+F4", [], [], b"--release", opens),
-            ("Mod4+Control+space", [], [], b"--release", opens),
-            ("Mod4+space", [toggle], moved_toggle, b"--release", opens),
-            ("Mod1+F4", [], [], b"--locked", b"exec mine"),
-        ):
-            with self.subTest(combo=combo, flag=flag):
-                start = flag == b"--release"
-                own = supers if start else [b"bindsym --locked XF86AudioPlay exec mine"]
-                unbind = unbind_supers if start else [b"unbindsym --locked XF86AudioPlay"]
-                item = {**self.override("Super_L" if start else "XF86AudioPlay", combo, command.decode()),
-                        "flags": [flag.decode()]}
-                chosen = b"bindsym " + flag + b" " + combo.encode() + b" " + command
-                keybindings = self.overrides_file(items + [item], *extra, *unbind, chosen)
-                old_config = b"\n".join((b"bindsym Mod4+space focus mode_toggle", *own)) + b"\n"
-                self.installed_lines(old_config)
-                migrated = keybindings.read_bytes()
-                bound = self.effective_bindings(self.sway_config.read_bytes() + b"\n" + migrated)
-                key = combo.lower().encode()
-                self.assertEqual({name: value for name, value in bound.items() if name[0] == key},
-                                 {(key, frozenset((flag,))): command})
-                # Rolling back leaves the previous base: every unbindsym still finds its binding.
-                self.effective_bindings(old_config + migrated)
-                self.installed_lines(old_config)
-                self.assertEqual(keybindings.read_bytes(), migrated)
-
-    def test_apply_at_start_reloads_sway_after_migrating_the_shortcuts(self):
-        keybindings = self.overrides_file(
-            [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
-            b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
-        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
-        self.sway_config.write_text(
-            f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n"
-            f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
+    def test_an_untouched_installation_gets_the_new_shortcuts_without_the_installer(self):
+        self.installed_before_the_new_shortcuts()
         version = json.dumps({"loaded_config_file_name": str(self.sway_config)})
         self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n'
                                    f"[ \"$1\" = reload ] || printf '%s' {shlex.quote(version)}\n")
         self.env["SWAYSOCK"] = str(self.home / "sway.sock")
-        for _ in range(2):
-            result = self.cli("apply", "--if-missing")
-            self.assertEqual(result.returncode, 0, result.stderr)
-        reloads = (self.home / "swaymsg.log").read_text().splitlines().count("reload")
-        self.assertEqual(reloads, 1)
+        content = self.update_without_installer()
+        self.assert_new_shortcuts(content, 1)
+        # Ahead of the Settings file, which keeps the last word.
+        self.assertLess(content.index(self.NEW_SHORTCUTS[0]), content.index(b"keybindings.conf"))
+        self.assertEqual((self.home / "swaymsg.log").read_text().splitlines().count("reload"), 1)
 
-    def test_apply_at_start_migrates_a_moved_focus_toggle_without_the_installer(self):
-        keybindings = self.overrides_file(
-            [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
+    def test_a_shortcut_changed_in_settings_leaves_every_key_as_it_was(self):
+        changed = (
+            b'# swayshell-overrides: [{"mode":"default","from":"Mod4+space","to":"Mod4+t",'
+            b'"command":"focus mode_toggle","flags":[]}]',
             b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
-        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
-        self.sway_config.write_text(
-            f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n"
-            f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
-        # No session to reload: only the run that migrates says so.
-        for migrates in (True, False):
-            result = self.cli("apply", "--if-missing")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual("swaymsg reload" in result.stderr, migrates, result.stderr)
-            self.assertEqual(keybindings.read_bytes().splitlines()[2:], [
-                *self.GUARDED_UNBIND, b"bindsym Mod4+t focus mode_toggle"])
+        for update in (self.install_twice, self.update_without_installer):
+            with self.subTest(update=update.__name__):
+                self.installed_before_the_new_shortcuts()
+                keybindings = self.settings_file(*changed)
+                saved = keybindings.read_bytes()
+                self.assert_new_shortcuts(update(), 0)
+                self.assertEqual(keybindings.read_bytes(), saved)
 
-    def test_apply_at_start_keeps_a_moved_focus_toggle_when_its_new_default_is_taken(self):
-        for unmine, own in ((b"bindsym Mod4+Control+space exec mine", "an own binding"),
-                            (b"unbindsym Mod4+Control+space", "an own unbindsym")):
-            with self.subTest(own):
-                keybindings = self.overrides_file(
-                    [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
-                    b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
-                self.sway_config.parent.mkdir(parents=True, exist_ok=True)
-                self.sway_config.write_text(
-                    f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n{unmine.decode()}\n"
-                    f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
-                result = self.cli("apply", "--if-missing")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                moved = keybindings.read_bytes().splitlines()
-                # Super+Space stays with the Start menu, and Settings keeps the toggle on its own.
-                self.assertEqual(moved[2:], [b"bindsym Mod4+t focus mode_toggle"])
-                self.assertEqual(json.loads(moved[1].partition(b": ")[2]), [
-                    {**self.override("Mod4+Control+Mod3+F34", "Mod4+t", "focus mode_toggle"), "added": True}])
-
-    def test_an_own_settings_shortcut_on_the_new_toggle_keeps_the_toggle_on_super_space(self):
-        own = self.override("Mod4+b", "Mod4+Control+space", "splith")
-        body = [b"unbindsym Mod4+b", b"bindsym Mod4+Control+space splith"]
-        expected_items = [self.override("Mod4+Control+space", "Mod4+space", "focus mode_toggle"), own]
-        expected_body = [*self.GUARDED_UNBIND, b"unbindsym Mod4+space", b"bindsym Mod4+space focus mode_toggle",
-                         *body]
-        for path in ("installer", "apply"):
-            with self.subTest(path):
-                keybindings = self.overrides_file([own], *body)
-                if path == "installer":
-                    self.installed_lines(b"# mine\nbindsym Mod4+space focus mode_toggle\n")
-                else:
-                    self.sway_config.write_text(
-                        f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n"
-                        f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
-                    for _ in range(2):
-                        result = self.cli("apply", "--if-missing")
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                moved = keybindings.read_bytes().splitlines()
-                self.assertEqual(json.loads(moved[1].partition(b": ")[2]), expected_items)
-                self.assertEqual(moved[2:], expected_body)
-
-    def test_a_choice_that_already_took_the_toggle_leaves_super_space_to_start(self):
-        stock = b"# mine\nbindsym Mod4+space focus mode_toggle\n"
-        own = self.override("Mod4+b", "Mod4+Control+space", "splith")
-        for items, body in (
-            # Saved after the update: Settings removed the toggle from its new default first.
-            ([own], [b"unbindsym Mod4+b", *self.GUARDED_UNBIND, b"bindsym Mod4+Control+space splith"]),
-            # The user had already given Super+Space to something else.
-            ([self.override("Mod4+d", "Mod4+space", "exec launcher"), own],
-             [b"unbindsym Mod4+d", b"unbindsym Mod4+space", b"bindsym Mod4+space exec launcher",
-              b"unbindsym Mod4+b", b"bindsym Mod4+Control+space splith"]),
+    def test_an_own_sway_shortcut_leaves_every_key_as_it_was(self):
+        included = self.sway_config.parent / "mine"
+        for own in (
+            (b"bindsym Mod4+b exec mine",),
+            (b"unbindsym Mod4+Shift+q",),
+            (b"bindcode Mod4+56 exec mine",),
+            (b"bindsym {", b"    Mod4+b exec mine", b"}"),
+            (b'mode "mine" {', b"    bindsym b exec mine", b"}"),
+            (b"include " + os.fsencode(shlex.quote(str(included))),),
         ):
-            with self.subTest(body=body):
-                keybindings = self.overrides_file(items, *body)
-                self.installed_lines(stock)
-                content = keybindings.read_bytes()
-                self.assertEqual(json.loads(content.splitlines()[1].partition(b": ")[2]), items)
-                self.assertNotIn(b"Mod4+space focus mode_toggle", content)
+            for update in (self.install_twice, self.update_without_installer):
+                with self.subTest(own=own, update=update.__name__):
+                    self.sway_config.unlink(missing_ok=True)
+                    self.installed_before_the_new_shortcuts()
+                    included.write_bytes(b"bindsym Mod4+b exec mine\n")
+                    self.add_own_lines(*own)
+                    before = self.sway_config.read_bytes()
+                    after = update()
+                    self.assert_new_shortcuts(after, 0)
+                    self.assertEqual(after, before)
 
-    def test_an_own_sway_shortcut_on_the_new_toggle_keeps_the_toggle_on_super_space(self):
-        base = f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n".encode()
-        restored = b"bindsym --no-warn Mod4+space focus mode_toggle"
-        lines = self.installed_lines(base + b"bindsym Mod4+Control+space exec mine\n")
-        self.assertEqual(lines.count(restored), 1)
-        # Removing the new default leaves Super+Space to Start: nothing of the user's asked for it.
-        self.assertNotIn(restored, self.installed_lines(base + b"unbindsym Mod4+Control+space\n"))
+    def test_an_own_config_without_the_base_gets_no_new_shortcuts(self):
+        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+        self.sway_config.write_bytes(b"set $mod Mod4\nbindsym $mod+space focus mode_toggle\n")
+        self.assert_new_shortcuts(self.install_twice(), 0)
+
+    def test_new_shortcuts_already_given_stay_when_others_change_later(self):
+        self.install_twice()
+        self.add_own_lines(b"bindsym Mod4+b exec mine", b'mode "mine" {', b"    bindsym Mod4+space exec mine", b"}",
+                           b"bindsym --locked {", b"    Mod1+F4 exec mine", b"}")
+        self.settings_file(b"# swayshell-overrides: [{}]")
+        lines = self.install_twice().splitlines()
+        self.assertEqual(lines.count(self.NEW_SHORTCUTS[1]), 1)
+        self.assertEqual(lines.count(self.NEW_SHORTCUTS[2]), 1)
+        # The combination the user took is left alone.
+        self.assertNotIn(self.NEW_SHORTCUTS[3], lines)
 
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"

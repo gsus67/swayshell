@@ -12,7 +12,7 @@ var SWAY_DISPLAY_MODS = {Mod4: "Super", Control: "Ctrl", Mod1: "Alt"};
 var SWAY_OVERRIDES_TAG = "# swayshell-overrides: ";
 var SWAY_FILE_HEADER = "# Generado por swayshell (módulo about). Se regenera al reasignar atajos; no lo edites a mano.";
 var SWAY_EDITOR_MODS = ["Mod4", "Control", "Mod1", "Shift"];
-// Defaults that a rolled back version does not bind: removing one needs a binding to remove.
+// Shortcuts that a rolled back version does not bind: removing one needs a binding to remove.
 var SWAY_NEW_DEFAULTS = ["Mod4+Control+space", "Mod1+F4"];
 var SWAY_BINDING_FLAGS = ["--release", "--locked", "--inhibited", "--whole-window", "--border", "--exclude-titlebar"];
 var SWAYSHELL_ACTIONS = {
@@ -114,13 +114,7 @@ function sameBindingFlags(a, b) {
 
 function matchesOrigin(binding, override) {
     return !binding.code && binding.mode === override.mode && binding.origin === override.from
-        && !binding.added === !override.added && sameBindingFlags(binding.flags, override.flags);
-}
-
-// An added override has no base binding: it is its own source.
-function addedBinding(override) {
-    return {mode: override.mode, combo: override.to, origin: override.from, command: override.command,
-        flags: override.flags, code: false, added: true};
+        && sameBindingFlags(binding.flags, override.flags);
 }
 
 // Devuelve {variables, bindings, modes}. Cada binding: {mode, combo, origin, command, flags, code, line}.
@@ -280,7 +274,6 @@ function planReassign(bindings, binding, to, pair = []) {
     const plan = {ok: true, mode: source.mode, from: source.origin, to: combo, command: source.command,
         flags: source.flags, conflicts};
     if (grouped) plan.superPair = true;
-    if (source.added) plan.added = true;
     return plan;
 }
 
@@ -289,10 +282,10 @@ function applyOverrides(bindings, overrides, pair = []) {
     let state = bindings.map(binding => Object.assign({}, binding));
     overrides.forEach(override => {
         const sources = state.filter(binding => affectsBinding(override, binding, pair));
-        if (sources.length === 0 && !override.added) return;
+        if (sources.length === 0) return;
         state = state.filter(binding => !sources.includes(binding)
             && !(!binding.code && binding.mode === override.mode && binding.combo === override.to));
-        const source = override.superPair ? pair[0] : sources[0] || addedBinding(override);
+        const source = override.superPair ? pair[0] : sources[0];
         state.push(Object.assign({}, source, {combo: override.to}));
     });
     return state;
@@ -306,7 +299,6 @@ function upsertOverride(overrides, plan, pair = []) {
     if (plan.to === plan.from) return kept;
     const override = {mode: plan.mode, from: plan.from, to: plan.to, command: plan.command, flags: plan.flags};
     if (plan.superPair) override.superPair = true;
-    if (plan.added) override.added = true;
     return kept.concat([override]);
 }
 
@@ -321,8 +313,8 @@ function renderOverrides(bindings, overrides, pair = []) {
     const body = [];
     overrides.forEach(override => {
         const sources = state.filter(binding => affectsBinding(override, binding, pair));
-        if (sources.length === 0 && !override.added) return;
-        const source = override.superPair ? pair[0] : sources[0] || addedBinding(override);
+        if (sources.length === 0) return;
+        const source = override.superPair ? pair[0] : sources[0];
         const replaced = state.filter(binding => !binding.code && binding.mode === override.mode && binding.combo === override.to
             && !sources.includes(binding));
         state = state.filter(binding => !sources.includes(binding));
@@ -365,8 +357,7 @@ function parseOverrides(text) {
         && typeof item.to === "string" && canonicalCombo(item.to) === item.to && Array.isArray(item.flags)
         && item.flags.every(flag => /^--[a-z-]+$/.test(flag))
         && (item.superPair === undefined || (item.superPair === true && item.mode === "default"
-            && item.from === "Super_L" && item.flags.length === 1 && item.flags[0] === "--release"))
-        && (item.added === undefined || (item.added === true && item.superPair === undefined)));
+            && item.from === "Super_L" && item.flags.length === 1 && item.flags[0] === "--release")));
     return valid ? data : [];
 }
 
@@ -467,8 +458,6 @@ function typedCombo(text, modifiers = []) {
 }
 
 function restoreOverride(overrides, binding, pair = []) {
-    // Dropping an added override would remove the shortcut: it has no default to go back to.
-    if (binding.added) return null;
     const sources = inStartMenuPair(binding, pair) ? pair : [binding];
     const current = overrides.filter(item => sources.some(source => affectsBinding(item, source, pair)));
     if (current.length === 0) return null;
@@ -476,10 +465,7 @@ function restoreOverride(overrides, binding, pair = []) {
     // shortcut must be confirmed before removing the override that displaced it.
     const conflicts = overrides.filter(item => !current.includes(item)
         && sources.some(source => item.mode === source.mode && item.to === source.origin));
-    // A migrated swap moves one shortcut in two overrides: restoring over it drops both.
-    const displaced = overrides.filter(item => conflicts.some(other => other.mode === item.mode
-        && other.from === item.from && sameBindingFlags(other.flags, item.flags)));
-    return {overrides: overrides.filter(item => !current.includes(item) && !displaced.includes(item)),
+    return {overrides: overrides.filter(item => !current.includes(item) && !conflicts.includes(item)),
         conflicts};
 }
 

@@ -10,19 +10,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Super+Espacio abre Inicio y Alt+F4 cierra la ventana activa.** La tecla Super sola y Super+Shift+Q
-  siguen igual. «Alternar foco flotante», que usaba Super+Espacio, pasa a **Super+Ctrl+Espacio**. El
-  instalador añade los nuevos atajos a las instalaciones existentes sin pisar combinaciones propias y
-  conserva lo reasignado desde Ajustes.
-- El instalador también respeta los atajos propios escritos en un bloque `bindsym { … }`. Al migrar
-  `keybindings.conf`, lo que lee Ajustes coincide con lo que carga Sway, y el archivo sigue siendo
-  válido si se vuelve a la versión anterior.
-- Si Super+Ctrl+Espacio ya tiene algo propio (o se ha quitado en la configuración de Sway), «Alternar
-  foco flotante» movido desde Ajustes sigue en su tecla, y Super+Espacio abre Inicio.
-- Si Super+Ctrl+Espacio ya tenía un atajo propio y «Alternar foco flotante» no se había movido,
-  este sigue en Super+Espacio en lugar de quedarse sin tecla; Inicio se abre con la tecla Super.
-- Un atajo movido desde Ajustes a una de las nuevas combinaciones por defecto y con otras opciones
-  (Inicio movido desde la tecla Super, o un atajo que funciona con la pantalla bloqueada) sustituye al
-  atajo por defecto en lugar de ejecutarse junto a él.
+  siguen igual. «Alternar foco flotante», que usaba Super+Espacio, pasa a **Super+Ctrl+Espacio**.
+- Los reciben las instalaciones nuevas y quien no haya cambiado ni añadido ningún atajo, al ejecutar
+  el instalador o al actualizar. Si cambiaste o añadiste alguno, en Ajustes o en tu configuración de
+  Sway, tus teclas quedan exactamente como antes y puedes poner los nuevos desde Ajustes.
 
 ## v0.1.125
 

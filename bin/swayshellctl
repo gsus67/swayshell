@@ -1667,18 +1667,22 @@ def link_keys_helper(config_dir):
         print(t("cli.keys_link_unusable", path=keys), file=sys.stderr)
 
 
-def migrate_keybindings(config_dir):
-    """Adapt the shortcuts saved from Settings to the new defaults: an update does not run the installer."""
-    keybindings = config_dir / "keybindings.conf"
+def add_new_shortcuts(config_dir):
+    """Give the new shortcuts to whoever touched none: an update does not run the installer."""
+    configs = (Path.home() / ".sway/config", config_dir.with_name("sway") / "config")
+    config = next((path for path in configs if path.is_file()), None)
+    if config is None:
+        return
     try:
-        # Only a file with reassignments needs it: every other start spends no second interpreter.
-        if keybindings.is_file() and b"# swayshell-overrides: " in keybindings.read_bytes():
+        content = config.read_bytes()
+        # Only the swayshell base without them yet: every other start spends no second interpreter.
+        if b"# swayshell generated base" in content and b"# swayshell new shortcuts" not in content:
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper
-                [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--migrate-keybindings"],
-                check=True, timeout=30,  # it may validate and reload Sway; below the unit's start timeout
+                [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--new-shortcuts"],
+                check=True, timeout=30,  # it may reload Sway; below the unit's start timeout
             )
     except (OSError, subprocess.SubprocessError):
-        print(t("cli.keybindings_migration_failed", path=keybindings), file=sys.stderr)
+        print(t("cli.keybindings_migration_failed", path=config), file=sys.stderr)
 
 
 def execute(args, config_dir):
@@ -1877,7 +1881,7 @@ def execute(args, config_dir):
     prepare = args.action == "apply" and args.if_missing
     if prepare:
         link_keys_helper(config_dir)
-        migrate_keybindings(config_dir)
+        add_new_shortcuts(config_dir)
     if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
         try:
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper
