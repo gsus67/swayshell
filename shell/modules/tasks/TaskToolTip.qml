@@ -52,12 +52,14 @@ PlainToolTip {
     readonly property int cardPadding: Math.max(Theme.scaled(6), Theme.borderWidth + 2)
     readonly property int widestPicture: screenWidth > 0
         ? Math.floor((screenWidth * 0.85 - (columns - 1) * cardGap) / columns) - 2 * cardPadding : 4096
-    readonly property int pictureHeight: Math.min(
+    // Held with the size of the notice: fewer windows would make taller pictures, and it would grow.
+    readonly property int pictureHeight: holding ? heldPictureHeight : Math.min(
         Theme.scaled(windows.length === 1 ? 180 : windows.length === 2 ? 144 : 120),
         Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
     contentWidth: windows.length > 0 ? Math.max(cards.implicitWidth, holding ? heldWidth : 0)
         : Math.min(naturalTextWidth, maximumTextWidth)
-    contentHeight: Math.max(implicitContentHeight, holding ? heldHeight : 0)
+    // From the item itself: implicitContentHeight does not give its height once contentHeight is set.
+    contentHeight: Math.max(contentItem.implicitHeight, holding ? heldHeight : 0)
     leftPadding: windows.length > 0 ? topPadding : Theme.spacing
     rightPadding: leftPadding
     background: Rectangle {
@@ -127,6 +129,7 @@ PlainToolTip {
     // Meanwhile the notice does not shrink: placed again, it could slip from under the pointer.
     property real heldWidth: 0
     property real heldHeight: 0
+    property int heldPictureHeight: 0
     // With no card left the notice goes too: the icon may then stand for another application.
     function closeWindow(windowId: string): void {
         const target = windows.find(candidate => String(candidate.id) === windowId);
@@ -134,6 +137,7 @@ PlainToolTip {
         const last = windows.length === 1;
         heldWidth = contentWidth;
         heldHeight = contentHeight;
+        heldPictureHeight = pictureHeight;
         holding = true;
         taskbar?.dispatch(target.id, "kill");
         if (!last) return;
@@ -160,6 +164,8 @@ PlainToolTip {
         Grid {
             id: cards
             objectName: "thumbnails"
+            // In the middle of a notice that keeps the width it had with more cards.
+            x: Math.round(((parent?.width ?? width) - width) / 2)
             columns: tooltip.columns
             spacing: tooltip.cardGap
             horizontalItemAlignment: Grid.AlignHCenter

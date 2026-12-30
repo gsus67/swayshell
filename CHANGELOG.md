@@ -10,11 +10,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con
-  una cabecera (icono, título de hasta dos líneas y botón ✕) sobre su imagen en su proporción real, a lo
-  ancho de la tarjeta; la señalada se realza con el color de acento. El botón ✕ cierra esa ventana sin
-  enfocarla: mientras siga abierto, el aviso no encoge y las demás conservan su imagen (una tarjeta que entre
-  entonces muestra el icono hasta que el aviso vuelva a abrirse), y al cerrar la última
-  tarjeta el aviso se oculta. El aviso ya no repite el nombre y los
+  una cabecera (icono, título de hasta dos líneas y botón ✕) sobre su imagen en su proporción real,
+  centrada en la tarjeta; la señalada se realza con el color de acento. El botón ✕ cierra esa ventana sin
+  enfocarla: mientras siga abierto, el aviso no encoge, las imágenes mantienen su alto y las demás conservan
+  su imagen (una tarjeta que entre entonces muestra el icono hasta que el aviso vuelva a abrirse), y al cerrar
+  la última tarjeta el aviso se oculta. El aviso ya no repite el nombre y los
   títulos ni muestra textos de ayuda sobre los clics, se ajusta a la pantalla y aparece con un fundido
   breve, que se desactiva con `panels.animation`.
 - **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin

@@ -284,7 +284,9 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_does_not_shrink_while_windows_are_closed_from_it(self):
         data = self.probe(NOTICE_SIZE_PROBE)
-        self.assertEqual(data, dict.fromkeys(("oneRow", "twoCards", "released", "limits"), True))
+        checks = ("tallOpened", "oneRow", "tallOneRow", "picturesOneRow", "twoCards", "tallTwoCards",
+                  "picturesTwoCards", "centred", "released", "tallReopened", "limits")
+        self.assertEqual(data, dict.fromkeys(checks, True))
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_fades_in_only_with_panel_animations(self):
@@ -1690,6 +1692,22 @@ ShellRoot {
     }
     function current() { return [tip.implicitWidth, tip.implicitHeight]; }
     function kept() { return current().every((side, index) => side === root.size[index]); }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    function grid() { return collect(tip.contentItem, "thumbnails", [])[0]; }
+    // The notice is at least as tall as its cards, which have a height.
+    function tall() {
+        const cards = collect(tip.contentItem, "thumbnail", []);
+        return cards.length > 0 && cards.every(card => card.height > 0)
+            && grid().implicitHeight > 0 && tip.contentHeight >= grid().implicitHeight
+            && tip.implicitHeight >= grid().implicitHeight;
+    }
+    // The height of a card, which follows that of its picture.
+    function card() { return collect(tip.contentItem, "thumbnail", [])[0].implicitHeight; }
+    property real cardHeight: 0
     Timer {
         interval: 60; running: true; repeat: true
         property int step: 0
@@ -1701,14 +1719,23 @@ ShellRoot {
                 tip.pointed = true;
             } else if (step === 1) {
                 root.size = root.current();
+                root.cardHeight = root.card();
+                root.result.tallOpened = root.tall();
                 tip.closeWindow("5");
                 root.show([2, 3, 4]);
             } else if (step === 2) {
                 root.result.oneRow = root.kept();
+                root.result.tallOneRow = root.tall();
+                root.result.picturesOneRow = root.card() === root.cardHeight;
                 tip.closeWindow("4");
                 root.show([2, 3]);
             } else if (step === 3) {
                 root.result.twoCards = root.kept();
+                root.result.tallTwoCards = root.tall();
+                root.result.picturesTwoCards = root.card() === root.cardHeight;
+                const cards = root.grid();
+                root.result.centred = cards.x > 0
+                    && Math.abs(2 * cards.x + cards.width - cards.parent.width) <= 1;
                 tip.pointed = false;
             } else if (step === 4) {
                 tip.pointed = true;
@@ -1716,6 +1743,7 @@ ShellRoot {
                 // Opened again, it takes the size of what it shows.
                 const now = root.current();
                 root.result.released = now[0] < root.size[0] && now[1] < root.size[1];
+                root.result.tallReopened = root.tall();
                 root.result.limits = bare.minimumWidth <= bare.maximumWidth;
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
