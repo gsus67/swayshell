@@ -87,6 +87,14 @@ iconview, XfceIconView {
   font-family: inherit;
 }
 """
+# GTK 3 paints the drag selection rectangle with the view's own node plus `.rubberband`, so the
+# opaque view backgrounds also match it. Its rules go after them and are at least as specific.
+RUBBERBAND_STYLE = """ {
+  background-color: alpha(@swayshell_accent, 0.2);
+  border: 1px solid @swayshell_accent;
+}
+"""
+RUBBERBAND_RULES = "rubberband, .rubberband, .view.rubberband, treeview.view.rubberband" + RUBBERBAND_STYLE
 # When Sway controls Thunar window opacity, keep Thunar's CSS backgrounds opaque
 # so translucency matches the shell opacity instead of compounding twice.
 THUNAR_SWAY_OPAQUE_RULES = """
@@ -104,7 +112,7 @@ window.thunar .thunar-side-pane, window.thunar .shortcuts-pane,
 window.thunar notebook > header {
   background-color: @swayshell_surface;
 }
-"""
+""" + "window.thunar .view.rubberband, window.thunar treeview.view.rubberband" + RUBBERBAND_STYLE
 # Only palette variables and alpha() of them: no literal colors outside the defines.
 RULES = """
 * {
@@ -488,6 +496,7 @@ def render_css(palette, *, gtk3=False, opacity=1.0, sway_opacity=False):
     rules = RULES + THUNAR_RULES if gtk3 else RULES
     if gtk3 and sway_opacity and level < 1.0:
         rules += THUNAR_SWAY_OPAQUE_RULES
+    rules += RUBBERBAND_RULES
     return BEGIN + b"\n" + (declarations + rules).encode("ascii") + END + b"\n"
 
 

@@ -1142,8 +1142,8 @@ class PackageMenuTests(unittest.TestCase):
     def test_localsend_installs_fixed_flatpak_with_firewall_note_only_after_confirmation(self):
         ref = "app/org.localsend.localsend_app//stable"
         cases = (
-            ("es", "--user", "53317 TCP/UDP", "Sistema → Firewall"),
-            ("en", "--system", "53317 TCP/UDP", "System → Firewall"),
+            ("es", "--user", "53317 TCP/UDP", "Sistema → Seguridad → SELinux y cortafuegos"),
+            ("en", "--system", "53317 TCP/UDP", "System → Security → SELinux and firewall"),
         )
         for language, scope, port_note, panel_hint in cases:
             args = ["/usr/bin/flatpak", "install", scope, "--", "flathub", ref]

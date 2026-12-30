@@ -8,7 +8,8 @@ import qs.ui
 //
 // Layout (docs/DISENO-SELINUX-FIREWALL.md, section 2): from 820 px wide a centred frame of at most
 // 920 px with a 196 px sidebar (groups SELINUX and CORTAFUEGOS); below 820 px the sidebar folds
-// into a Flow of tab buttons above the page, with the same content and nothing cut off.
+// into a Flow of tab buttons above the page, with the same content and nothing cut off. The frame
+// moves by dragging its title bar; only the close button of that bar (or Esc) closes the window.
 FocusScope {
     id: rootItem
 
@@ -34,6 +35,20 @@ FocusScope {
     readonly property Item scrollerItem: scroller
 
     focus: true
+
+    // Where the title bar was dragged to (top left corner of the frame); centred until then.
+    property bool moved: false
+    property real movedX: 0
+    property real movedY: 0
+
+    // A position of the frame held inside this item, which covers the whole screen.
+    function clampX(x: real): real {
+        return Math.max(0, Math.min(width - frame.width, x));
+    }
+
+    function clampY(y: real): real {
+        return Math.max(0, Math.min(height - frame.height, y));
+    }
 
     function pageIndex(): int {
         return controller.pages.findIndex(entry => entry.id === controller.page);
@@ -198,30 +213,16 @@ FocusScope {
         }
     }
 
-    MouseArea {
-        anchors.fill: parent
-        onClicked: {
-            if (rootItem.controller.firewall && rootItem.controller.firewall.terminalRunning)
-                return;
-            if (rootItem.controller.selinux && rootItem.controller.selinux.terminalRunning)
-                return;
-            if (rootItem.controller.contexts && rootItem.controller.contexts.terminalRunning)
-                return;
-            if (rootItem.controller.packageTerminal && rootItem.controller.packageTerminal.running)
-                return;
-            rootItem.controller.close();
-        }
-    }
-
     Rectangle {
         id: frame
         objectName: "securityFrame"
-        anchors.centerIn: parent
+        x: rootItem.clampX(rootItem.moved ? rootItem.movedX : Math.round((rootItem.width - width) / 2))
+        y: rootItem.clampY(rootItem.moved ? rootItem.movedY : Math.round((rootItem.height - height) / 2))
         width: Math.min(rootItem.maxFrameWidth, parent.width - 4 * Theme.spacing)
         height: Math.min(rootItem.maxFrameHeight, parent.height - 4 * Theme.spacing,
-                         (rootItem.compact ? tabsFlow.height + pageHost.height + 3 * Theme.spacing
-                                           : Math.max(pageHost.height, sidebarColumn.implicitHeight)
-                                             + 2 * Theme.spacing))
+                         titleBar.height + (rootItem.compact
+                             ? tabsFlow.height + pageHost.height + 4 * Theme.spacing
+                             : Math.max(pageHost.height, sidebarColumn.implicitHeight) + 3 * Theme.spacing))
         color: Theme.panelBackground
         radius: Theme.panelRadius
         border.width: Theme.borderWidth
@@ -232,6 +233,68 @@ FocusScope {
             anchors.fill: parent
         }
 
+        // The title bar, over the sidebar or the tabs and the page.
+        Item {
+            id: titleBar
+            objectName: "securityTitleBar"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Theme.spacing
+            height: Math.max(titleText.implicitHeight, closeButton.implicitHeight)
+
+            // Dragging the bar moves the frame. The pointer is read in the coordinates of the whole
+            // window, which stay still while the bar moves under it.
+            MouseArea {
+                anchors.left: parent.left
+                anchors.right: closeButton.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+
+                // From the pointer to the top left corner of the frame, taken on press.
+                property point grab
+
+                onPressed: mouse => {
+                    const point = mapToItem(rootItem, mouse.x, mouse.y);
+                    grab = Qt.point(frame.x - point.x, frame.y - point.y);
+                }
+                onPositionChanged: mouse => {
+                    const point = mapToItem(rootItem, mouse.x, mouse.y);
+                    rootItem.movedX = rootItem.clampX(point.x + grab.x);
+                    rootItem.movedY = rootItem.clampY(point.y + grab.y);
+                    rootItem.moved = true;
+                }
+            }
+
+            Text {
+                id: titleText
+                objectName: "securityTitle"
+                anchors.left: parent.left
+                anchors.right: closeButton.left
+                anchors.rightMargin: Theme.spacing
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.t("security.title")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize + 2
+                font.bold: true
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+
+            IconButton {
+                id: closeButton
+                objectName: "securityClose"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                label: "×"
+                description: I18n.t("common.close_window")
+                onClicked: rootItem.controller.close()
+            }
+        }
+
         Item {
             id: sidebar
             objectName: "securitySidebar"
@@ -239,7 +302,7 @@ FocusScope {
             Accessible.role: Accessible.PageTabList
             Accessible.name: I18n.t("security.nav_label")
             anchors.left: parent.left
-            anchors.top: parent.top
+            anchors.top: titleBar.bottom
             anchors.bottom: parent.bottom
             width: rootItem.sidebarWidth
 
@@ -250,19 +313,6 @@ FocusScope {
                 anchors.top: parent.top
                 anchors.margins: Theme.spacing
                 spacing: Theme.spacing / 2
-
-                Text {
-                    width: parent.width
-                    text: I18n.t("security.title")
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize + 2
-                    font.bold: true
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: text
-                }
 
                 Repeater {
                     id: navigation
@@ -391,7 +441,7 @@ FocusScope {
             Accessible.name: I18n.t("security.nav_label")
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: parent.top
+            anchors.top: titleBar.bottom
             anchors.margins: Theme.spacing
             spacing: Theme.spacing / 2
 
@@ -443,7 +493,7 @@ FocusScope {
             id: scroller
             anchors.left: rootItem.compact ? parent.left : sidebar.right
             anchors.right: parent.right
-            anchors.top: rootItem.compact ? tabsFlow.bottom : parent.top
+            anchors.top: rootItem.compact ? tabsFlow.bottom : titleBar.bottom
             anchors.bottom: parent.bottom
             anchors.margins: Theme.spacing
             clip: true
