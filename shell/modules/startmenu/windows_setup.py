@@ -37,11 +37,12 @@ def status(runner=subprocess.run):
     state = windows_vm.read_state() or {}
     installed = found["container"] is True
     size, saved = windows_vm.current_size(found, state, runner)
-    keep_disk = size == windows_vm.KNOWN_SIZE and (installed or windows_vm.disk_in_use(state))
     # Sobre un disco del que no se sabe el tamaño, la ventana confirma antes de instalar.
     unknown = not installed and size == windows_vm.UNKNOWN_SIZE
     usual = windows_vm.resource_limits()
-    limits = windows_vm.resource_limits(saved=saved, keep_disk=keep_disk)
+    # Los mismos límites que comprobará install() al recibir los valores.
+    limits = windows_vm.resource_limits(saved=saved,
+                                        keep_disk=windows_vm.disk_kept(size, state, installed))
     resources = {}
     for name, (have, minimum, maximum, value) in limits.items():
         if installed:

@@ -405,18 +405,28 @@ def port_busy(port):
     return False
 
 
-def _free_gib(storage):
+def _disk_usage(storage):
+    """El sistema de archivos donde Podman guarda el disco, o None si no se puede medir."""
     folder = Path(storage or storage_path())
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
     try:
-        return shutil.disk_usage(folder).free / GIB
+        return shutil.disk_usage(folder)
     except OSError:
         return None
 
 
-def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS, ram=RAM_GIB):
-    """Devuelve (bloqueos, avisos) como listas de (clave i18n, parámetros)."""
+def _free_gib(storage):
+    usage = _disk_usage(storage)
+    return None if usage is None else usage.free / GIB
+
+
+def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS, ram=RAM_GIB, keep_disk=False):
+    """Devuelve (bloqueos, avisos) como listas de (clave i18n, parámetros).
+
+    keep_disk es el de disk_kept(): el espacio que falta solo bloquea un disco nuevo. El que
+    ya se usó ocupa parte de lo que falta, y bloquear dejaría sin salida a quien lo tiene.
+    """
     blockers, warnings = [], []
     memory = memory_gib(meminfo)
     total, available = memory.get("MemTotal"), memory.get("MemAvailable")
@@ -429,7 +439,7 @@ def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS, ram=RAM_GIB):
     if cores is not None and cores < MIN_CPU:
         blockers.append(("startmenu.windows_vm_cpu_low", {"total": cores, "needed": MIN_CPU}))
     free = _free_gib(storage)
-    if free is not None and free < MIN_DISK_GIB:
+    if free is not None and free < MIN_DISK_GIB and not keep_disk:
         blockers.append(("startmenu.windows_vm_disk_low", {"free": int(free), "needed": MIN_DISK_GIB}))
     elif free is not None and free < COMFORT_DISK_GIB:
         warnings.append(("startmenu.windows_vm_disk_tight",
@@ -441,8 +451,18 @@ def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS, ram=RAM_GIB):
 def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, keep_disk=False):
     """{nombre: (lo que tiene el equipo o None, mínimo, máximo, recomendado)}.
 
-    Los máximos dejan memoria, un núcleo y disco al anfitrión. saved son los
-    valores de una instalación anterior; keep_disk, que su disco ya existe.
+    Los máximos dejan memoria, un núcleo y disco al anfitrión. saved son los recursos que da
+    disk_size(); keep_disk, lo que responde disk_kept(). La regla del disco, la misma para la
+    terminal y la ventana:
+
+    - Sin keep_disk (no hay disco o nunca se usó): de DISK_GIB a lo que cabe en el espacio libre.
+    - Con keep_disk y tamaño conocido: no se puede encoger y siempre se puede dejar como está,
+      aunque ya no quepa en el espacio libre, que él mismo ocupa.
+    - Con keep_disk y tamaño desconocido (saved vacío): desde DISK_GIB hasta lo que cabe en el
+      sistema de archivos entero. El espacio libre de ahora no vale de tope: ningún disco creado
+      aquí pudo ser mayor que eso, así que la persona siempre puede escribir el que tenía.
+
+    Si el sistema de archivos no se puede medir, el disco se queda en DISK_GIB o en el conocido.
     """
     saved = saved or {}
     limits = {name: (None, minimum, minimum, minimum) for name, minimum in RESOURCES.items()}
@@ -452,9 +472,13 @@ def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, ke
     if cores := cores or os.cpu_count():
         maximum = max(MIN_CPU, cores - 1)
         limits["cpu"] = (cores, MIN_CPU, maximum, min(maximum, 4, max(MIN_CPU, cores // 2)))
-    if (free := _free_gib(storage)) is not None:
+    if (usage := _disk_usage(storage)) is not None:
+        free = usage.free / GIB
         maximum = max(DISK_GIB, int(free) - HOST_DISK_GIB)
-        limits["disk"] = (int(free), DISK_GIB, maximum, 128 if free >= 256 and maximum >= 128 else DISK_GIB)
+        recommended = 128 if free >= 256 and maximum >= 128 else DISK_GIB
+        if keep_disk and "disk" not in saved:
+            maximum = max(maximum, int(usage.total / GIB) - HOST_DISK_GIB)
+        limits["disk"] = (int(free), DISK_GIB, maximum, recommended)
     for name, value in saved.items():
         have, minimum, maximum, _ = limits[name]
         if keep_disk and name == "disk":
@@ -555,6 +579,15 @@ def read_state(path=None):
 def disk_in_use(state):
     """El disco ya pudo llegar al tamaño anotado: no se puede pedir uno menor."""
     return bool(state.get("complete") or state.get("disk_used"))
+
+
+def disk_kept(size, state, installed=False):
+    """¿Hay que conservar el disco? size es el de disk_size(); installed, que hay contenedor.
+
+    Sí cuando pudo usarse: no se sabe su tamaño, o se sabe y un contenedor lo usa o lo usó.
+    Entonces no se puede encoger (resource_limits) ni lo bloquea el poco espacio (preflight).
+    """
+    return size == UNKNOWN_SIZE or (size == KNOWN_SIZE and (installed or disk_in_use(state)))
 
 
 def write_state(path=None, *, complete=False, replaced=False, resources=None, new_disk=False,
@@ -804,21 +837,21 @@ def _install(ensure, language, runner, setup):
     if (found := _objects(runner)) is None:
         return 1
     if found["container"] == ABSENT:
+        state = read_state() or {}
+        size, saved = current_size(found, state, runner)
+        unknown = size == UNKNOWN_SIZE
+        # Un disco que ya se usó, o del que no se sabe, no admite dar por buenos otros valores.
+        kept = disk_kept(size, state)
         # Primero los bloqueos: no se pregunta nada si no se va a poder crear.
-        blockers, warnings = preflight()
+        blockers, warnings = preflight(keep_disk=kept)
         if blockers:
             for key, params in blockers + warnings:
                 print(t(key, **params))
             return 1
-        state = read_state() or {}
-        size, saved = current_size(found, state, runner)
-        unknown = size == UNKNOWN_SIZE
         if unknown and unseen:
             # Al volver a la ventana, status() ya ve el disco y pide confirmarlo.
             print(t("startmenu.windows_vm_size_unknown_install"))
             return 1
-        # Un disco que ya se usó, o del que no se sabe, no admite dar por buenos otros valores.
-        kept = unknown or (size == KNOWN_SIZE and disk_in_use(state))
         complete = size != NO_DISK and bool(state.get("complete"))
         limits = resource_limits(saved=saved, keep_disk=kept)
         if setup is None:
@@ -826,7 +859,7 @@ def _install(ensure, language, runner, setup):
                 return None
         elif (chosen := checked_resources(setup.resources, limits)) is None:
             return 1
-        blockers, warnings = preflight(ram=chosen["ram"])
+        blockers, warnings = preflight(ram=chosen["ram"], keep_disk=kept)
         for key, params in blockers + warnings:
             print(t(key, **params))
         if blockers:

@@ -19,11 +19,13 @@ import windows_viewer
 
 
 class ResourceLimitTests(unittest.TestCase):
-    def limits(self, *, total=15.5, free=200.0, cores=8, **options):
+    def limits(self, *, total=15.5, free=200.0, cores=8, filesystem=None, **options):
+        """total es la memoria; filesystem, el tamaño del sistema de archivos del disco."""
         with tempfile.TemporaryDirectory() as directory:
             meminfo = Path(directory) / "meminfo"
             meminfo.write_text(f"MemTotal: {int(total * GIB) // 1024} kB\n")
-            usage = type("Usage", (), {"free": int(free * GIB)})()
+            usage = type("Usage", (), {"free": int(free * GIB),
+                                       "total": int((filesystem or free) * GIB)})()
             with patch("shutil.disk_usage", return_value=usage):
                 return windows_vm.resource_limits(meminfo=meminfo, storage=Path(directory), cores=cores,
                                                   **options)
@@ -51,6 +53,14 @@ class ResourceLimitTests(unittest.TestCase):
 
     def test_an_existing_windows_disk_cannot_shrink(self):
         self.assertEqual(self.limits(free=60, saved={"disk": 128}, keep_disk=True)["disk"], (60, 128, 128, 128))
+
+    def test_a_used_disk_of_unknown_size_is_not_capped_by_the_free_space_left(self):
+        # Con 200 GiB libres se eligió uno de 184; Windows escribió 30 y ya solo quedan 170.
+        self.assertEqual(self.limits(free=170, filesystem=220, keep_disk=True)["disk"], (170, 64, 204, 64))
+        # Un disco nuevo y uno de tamaño conocido se siguen midiendo con el espacio libre.
+        self.assertEqual(self.limits(free=170, filesystem=220)["disk"], (170, 64, 154, 64))
+        self.assertEqual(self.limits(free=170, filesystem=220, saved={"disk": 100}, keep_disk=True)["disk"],
+                         (170, 100, 154, 100))
 
     def test_a_single_core_machine_is_blocked(self):
         with patch("shutil.disk_usage", return_value=type("Usage", (), {"free": 200 * GIB})()), \

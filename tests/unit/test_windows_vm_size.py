@@ -5,18 +5,34 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.unit.test_windows_vm import FakePodman, FlowCase, windows_vm
+from tests.unit.test_windows_vm import GIB, FakePodman, FlowCase, windows_vm
 
 import windows_setup
 
+# FlowCase los cambia por valores fijos; esta tabla usa los que calcula el código.
+REAL_LIMITS = windows_vm.resource_limits
+REAL_PREFLIGHT = windows_vm.preflight
+
 SAVED = {"ram": 6, "cpu": 3, "disk": 100}
 CONTAINER = {"ram": 8, "cpu": 4, "disk": 80}
-CHOSEN = {"ram": 10, "cpu": 5, "disk": 72}  # Dentro de los LIMITS simulados.
+CHOSEN = {"ram": 10, "cpu": 5, "disk": 72}  # Cabe en el equipo «roomy».
 ORIGINAL = {"ram": 4, "cpu": 2, "disk": 64}
 NONE, KNOWN, UNKNOWN = "none", "known", "unknown"
+
+# Equipos simulados, todos con 16 GiB de memoria y 8 núcleos (de 4 a 14 GiB y de 2 a 7 núcleos):
+# (GiB del sistema de archivos donde va el disco, GiB libres ahora).
+HOSTS = {
+    "roomy": (500, 300),
+    # Se eligió un disco de 184 GiB con 200 libres y Windows ya escribió 30.
+    "filled": (220, 170),
+    # El disco lo ocupa casi todo: queda menos de lo que pide uno nuevo.
+    "tight": (220, 20),
+}
+REAL_DISK = 184  # El disco que la persona creó cuando ya no consta su tamaño.
 
 # Texto del archivo de estado; None es que no existe.
 STATES = {
@@ -51,11 +67,44 @@ def expected(volume, container, state):
     return UNKNOWN, {}
 
 
+def disk_rule(want, used, total, free):
+    """La regla del disco al instalar sin contenedor: (mínimo, máximo, ¿lo impide el poco espacio?).
+
+    Escrita aparte del código y con los números a la vista (64 de disco original, 16 para el
+    equipo, 40 para un disco nuevo). want es lo que da expected(); used, que el disco pudo usarse.
+    """
+    kind, resources = want
+    fits = max(64, free - 16)
+    if kind == UNKNOWN:
+        # Pudo crearse con más espacio libre que ahora: vale lo que cabe en el sistema de archivos.
+        return 64, max(fits, total - 16), False
+    if kind == KNOWN and used:
+        return resources["disk"], max(fits, resources["disk"]), False
+    return 64, fits, free < 40
+
+
 class SizeTableTests(FlowCase):
+    def setUp(self):
+        super().setUp()
+        self.host(*HOSTS["roomy"])
+        for patcher in (patch.object(windows_vm, "resource_limits", REAL_LIMITS),
+                        patch.object(windows_vm, "preflight", REAL_PREFLIGHT),
+                        patch.object(windows_vm, "memory_gib",
+                                     return_value={"MemTotal": 16.0, "MemAvailable": 12.0}),
+                        patch.object(windows_vm, "port_busy", return_value=False),
+                        patch("os.cpu_count", return_value=8),
+                        patch("shutil.disk_usage", side_effect=lambda folder: self.usage)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def host(self, total, free):
+        """El equipo simulado: lo único que no se calcula de verdad es lo que mide el sistema."""
+        self.usage = SimpleNamespace(total=total * GIB, free=free * GIB)
+
     def facts(self, volume, container, state):
         """Deja el Podman simulado y el archivo de estado como dicen los hechos."""
         self.podman = FakePodman()
-        self.podman.password = "clave"
+        self.podman.password = "clave"  # noqa: S105 - clave falsa de prueba
         self.podman.image = True
         self.podman.objects["secret"] = self.podman.labels
         if volume:
@@ -106,27 +155,95 @@ class SizeTableTests(FlowCase):
     def repair(self):
         return self.call(windows_vm.repair, ensure=lambda: 0, language="es")
 
+    def window(self, disk):
+        """«Instalar» desde la ventana, con ese disco."""
+        return self.call(windows_vm.install, ensure=lambda: 0, language="es",
+                         setup=windows_vm.Unattended({**CHOSEN, "disk": disk}))
+
+    def terminal(self, disk):
+        """«Instalar» desde la terminal, escribiendo ese disco."""
+        return self.call(windows_vm.install, ensure=lambda: 0, language="es",
+                         answers=(str(CHOSEN["ram"]), str(CHOSEN["cpu"]), str(disk)))
+
     def test_the_single_decision(self):
         for *_, want in self.combinations():
             self.assertEqual(self.size(), want)
 
+    def test_the_disk_rule_on_every_host(self):
+        for name, (total, free) in HOSTS.items():
+            self.host(total, free)
+            for volume, _, state, want in self.combinations(containers=("absent",)):
+                with self.subTest(host=name):
+                    self.check_disk_rule(volume, state, want, total, free)
+
+    def check_disk_rule(self, volume, state, want, total, free):
+        used = state.endswith(("used", "complete"))
+        minimum, maximum, blocked = disk_rule(want, used, total, free)
+        with patch.object(windows_setup.maintenance, "component_available", return_value=True):
+            shown = windows_setup.status(self.podman)["resources"]["disk"]
+        # La ventana ofrece los mismos límites que luego comprueba «Instalar».
+        self.assertEqual((shown["have"], shown["min"], shown["max"]), (free, minimum, maximum))
+        for disk in (minimum - 1, maximum + 1):
+            self.facts(volume, "absent", state)
+            before = windows_vm.read_state()
+            result, _ = self.window(disk)
+            self.assertEqual((result, self.podman.changes), (1, []), disk)
+            self.assertEqual(windows_vm.read_state(), before, disk)
+        self.facts(volume, "absent", state)
+        before = windows_vm.read_state()
+        result, output = self.window(maximum)
+        if blocked:
+            # Solo un disco nuevo o sin usar: no hay nada que perder y «Reparar» sigue valiendo.
+            self.assertEqual((result, self.podman.changes), (1, []))
+            self.assertEqual(windows_vm.read_state(), before)
+            self.assertIn(windows_vm.t("startmenu.windows_vm_disk_low", free=free, needed=40), output)
+        else:
+            self.assertEqual(result, 0)
+            self.assertIn(windows_vm.run_argv("es", {**CHOSEN, "disk": maximum}), self.podman.argvs)
+            self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()),
+                             {**CHOSEN, "disk": maximum})
+        if want[0] == KNOWN:
+            # Con el tamaño conocido, «Reparar» nunca depende del espacio libre.
+            self.facts(volume, "absent", state)
+            self.assertEqual(self.repair()[0], 0)
+            self.assertIn(windows_vm.run_argv("es", want[1]), self.podman.argvs)
+        if not (want[0] == UNKNOWN or (want[0] == KNOWN and used)):
+            return
+        # Un disco que pudo usarse: nadie queda sin salida ni con un disco menor. El tamaño que
+        # tiene se puede elegir en cualquier equipo, quede el espacio que quede.
+        real = want[1]["disk"] if want[0] == KNOWN else REAL_DISK
+        for how in (self.window, self.terminal):
+            with self.subTest(install=how.__name__):
+                self.facts(volume, "absent", state)
+                self.assertEqual(how(real)[0], 0)
+                self.assertIn(windows_vm.run_argv("es", {**CHOSEN, "disk": real}), self.podman.argvs)
+        if want[0] == KNOWN:
+            # La terminal tampoco acepta uno menor: vuelve a preguntar y, sin respuesta, no hace nada.
+            self.facts(volume, "absent", state)
+            before = windows_vm.read_state()
+            result, _ = self.terminal(real - 1)
+            self.assertEqual((result, self.podman.changes), (None, []))
+            self.assertEqual(windows_vm.read_state(), before)
+
     def test_install(self):
-        chosen = [str(value) for value in CHOSEN.values()]
         for volume, _, state, want in self.combinations(containers=("absent",)):
             used = state.endswith(("used", "complete"))
+            # Un disco conocido que ya se usó no admite uno menor: se escribe uno mayor.
+            kept = want[0] == KNOWN and used
+            typed = {**CHOSEN, "disk": max(CHOSEN["disk"], want[1]["disk"] + 8)} if kept else CHOSEN
             for step in ("pull", "run", ""):
                 with self.subTest(fail=step):
                     self.facts(volume, "absent", state)
                     self.podman.image = False
                     self.podman.fail = step
                     result, output = self.call(windows_vm.install, ensure=lambda: 0, language="es",
-                                               answers=chosen)
+                                               answers=[str(value) for value in typed.values()])
                     self.assertEqual(result, 125 if step else 0)
                     warned = windows_vm.t("startmenu.windows_vm_size_unknown_install") in output
                     self.assertEqual(warned, want[0] == UNKNOWN)
                     saved = windows_vm.saved_resources(windows_vm.read_state())
-                    keeps = step and (want[0] == UNKNOWN or (want[0] == KNOWN and used))
-                    self.assertEqual(saved, want[1] if keeps else CHOSEN)
+                    keeps = step and (want[0] == UNKNOWN or kept)
+                    self.assertEqual(saved, want[1] if keeps else typed)
                     if step and want[0] == UNKNOWN:
                         # El caso del informe: «Instalar» falla y «Reparar» sigue negándose.
                         self.podman.changes.clear()
@@ -178,7 +295,7 @@ class SizeTableTests(FlowCase):
     def test_new_memory_and_cores(self):
         for volume, _, state, want in self.combinations(containers=("readable", "unreadable")):
             before = windows_vm.read_state()
-            # LIMITS simulado: de 4 a 14 GiB y de 2 a 7 núcleos.
+            # El equipo simulado admite de 4 a 14 GiB y de 2 a 7 núcleos.
             result, output = self.call(windows_vm.reconfigure, 12, 6, language="es")
             if not volume:
                 self.assertEqual((result, self.podman.changes), (1, []))

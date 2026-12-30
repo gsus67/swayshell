@@ -127,7 +127,7 @@ class ReasonTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
-    def check(self, *, total=16, available=12, free=200, ports=()):
+    def check(self, *, total=16, available=12, free=200, ports=(), **options):
         with tempfile.TemporaryDirectory() as directory:
             meminfo = Path(directory) / "meminfo"
             meminfo.write_text(f"MemTotal: {int(total * GIB) // 1024} kB\n"
@@ -135,7 +135,7 @@ class PreflightTests(unittest.TestCase):
             usage = type("Usage", (), {"free": int(free * GIB)})()
             with patch("shutil.disk_usage", return_value=usage):
                 return windows_vm.preflight(meminfo=meminfo, storage=Path(directory) / "absent/storage",
-                                            ports=ports)
+                                            ports=ports, **options)
 
     def keys(self, problems):
         return [key for key, _ in problems]
@@ -149,6 +149,14 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(free=free):
                 blockers, warnings = self.check(free=free)
                 self.assertEqual("startmenu.windows_vm_disk_low" in self.keys(blockers), blocked)
+                self.assertEqual("startmenu.windows_vm_disk_tight" in self.keys(warnings), warned)
+
+    def test_little_free_space_only_warns_when_the_disk_is_kept(self):
+        # Ese disco ocupa parte de lo que falta: bloquear dejaría sin salida a quien lo tiene.
+        for free, warned in ((5, True), (39, True), (71, True), (72, False)):
+            with self.subTest(free=free):
+                blockers, warnings = self.check(free=free, keep_disk=True)
+                self.assertEqual(blockers, [])
                 self.assertEqual("startmenu.windows_vm_disk_tight" in self.keys(warnings), warned)
 
     def test_memory_blocks_small_machines_and_warns_when_busy(self):

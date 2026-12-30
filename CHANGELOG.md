@@ -16,6 +16,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmes el disco) y, si falla, el tamaño sigue constando como desconocido. Si la ventana tiene
   que instalar Podman y entonces aparece un disco así, se detiene sin crear nada; al volver pide la
   confirmación. El disco se anota antes de crearlo.
+  Sobre un disco ya usado hay una sola regla de tamaño, igual en la ventana y en la terminal: si se
+  conoce, no se puede elegir uno menor y siempre se puede dejar como está; si no se conoce, el
+  máximo es lo que cabe en el sistema de archivos entero y no el espacio libre de ahora, que el
+  propio disco ya ocupa, así que siempre puedes escribir el que tenía. Con un disco ya usado, tener
+  menos de 40 GiB libres avisa, pero ya no impide instalar.
   Un estado de v0.1.127 sin los recursos, pero con el disco usado o Windows instalado, también es de
   tamaño desconocido si el contenedor no lo dice; alcanza a las máquinas anteriores que v0.1.127
   llegó a abrir. Límite conocido: un estado sin recursos ni esas marcas, como `{"version": 1}`, no
