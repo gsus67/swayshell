@@ -22,6 +22,34 @@ from swayshell.resolve import resolve
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 
+# The only file reading and commands of ThumbnailCache.qml, without its comment lines.
+THUMBNAIL_CACHE_ALLOWED = (
+    r"""    function lockerArguments(): var {
+        const uid = /^Uid:\s+\d+\s+(\d+)/m.exec(identity.text());
+        return (uid ? ["-u", uid[1]] : []).concat(["-x", "swaylock"]);
+    }
+""",
+    """    FileView {
+        id: identity
+        path: "/proc/self/status"
+        blockLoading: true
+        printErrors: false
+    }
+""",
+    """    Process {
+        id: lockerWait
+        command: ["/usr/bin/pidwait"].concat(cache.lockerArguments())
+        stdinEnabled: false
+        onExited: (code, status) => {
+            if (status === 0 && (code === 0 || code === 1)) cache.schedule();
+        }
+    }
+""",
+    'executable: "/usr/bin/pgrep"\n',
+    "readonly property alias waiter: lockerWait\n",
+    "lockerWait.running = true;\n",
+)
+
 
 class TaskbarTests(unittest.TestCase):
     def test_new_window_reports_missing_desktop_bindings(self):
@@ -403,7 +431,19 @@ class TaskbarTests(unittest.TestCase):
                      "core/OutputCapture.qml", "core/ThumbnailCache.qml", "core/ThumbnailGrabber.qml"):
             with self.subTest(name=name):
                 source = (ROOT / "shell" / name).read_text(encoding="utf-8")
-                for forbidden in ("saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
+                for forbidden in ("saveToFile", "/tmp"):  # noqa: S108 - searched, not used
+                    self.assertNotIn(forbidden, source)
+                if name == "core/ThumbnailCache.qml":
+                    source = "".join(line for line in source.splitlines(keepends=True)
+                                     if not line.lstrip().startswith("//"))
+                    for allowed in THUMBNAIL_CACHE_ALLOWED:
+                        self.assertEqual(source.count(allowed), 1, allowed)
+                        source = source.replace(allowed, "")
+                    # Nothing else reaches the reader or the waiter, and no other path is named.
+                    for forbidden in ("setText", "identity", "lockerWait", "waiter"):
+                        self.assertNotIn(forbidden, source)
+                    self.assertNotRegex(source, r"""["'`](?:file:)?/""")
+                for forbidden in ("Process", "FileView"):
                     self.assertNotIn(forbidden, source)
 
     @unittest.skipUnless(QS, "quickshell requerido")
