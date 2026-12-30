@@ -12,6 +12,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.
+- **La barra de tareas enseña miniaturas de las ventanas.** Al pasar el ratón sobre un icono, en la barra
+  y en el dock, el aviso muestra de cada ventana (hasta cinco) la parte de la pantalla que ocupa. Sway
+  solo permite capturar pantallas enteras, así que no hay miniatura de las ventanas que no están a la
+  vista, de las que puede tapar una flotante ni de las de una pantalla girada: en su lugar aparecen el
+  icono y «No está a la vista». Se captura un fotograma cada vez que se abre el aviso; se queda en
+  memoria y no se escribe en disco. Si una notificación, un panel o el dock tapan
+  la ventana en ese momento, pueden salir dentro de la miniatura.
 - **La ventana de la máquina de Windows entra en mosaico.** Dos reglas nuevas en el bloque gestionado de
   sway (`floating disable`, para el cliente de FreeRDP de Wayland y para el de XWayland) la sacan de
   flotante al abrirse, para que ocupe su hueco como las demás. Las escriben las instalaciones nuevas y
@@ -20,6 +27,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
   arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
   que se busca cada vez que se relee la lista de aplicaciones.
+- **Ajustes rápidos: las redes Wi-Fi y los dispositivos Bluetooth salen ordenados.** El título de la lista
+  ya no parece un botón, las dos listas van en su tarjeta (tema crystalshell) como el volumen y el
+  micrófono, se ven enteras y solo se desplaza el panel, sin una segunda barra ni filas cortadas. Cuando
+  los mosaicos no llenan la última fila, el último se ensancha y no queda un hueco. Al refrescarse las redes,
+  los dispositivos o las listas de sonido, el panel ya no salta si te habías desplazado lejos de la fila enfocada.
 
 ## v0.1.127
 
