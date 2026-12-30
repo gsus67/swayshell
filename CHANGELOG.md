@@ -14,9 +14,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   al pulsar «Continuar», instala los paquetes de Fedora y el permiso del dispositivo con una sola
   contraseña y activa su servicio con tu usuario. También `swayshellctl module setup ID`.
   Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio se detiene, aunque sus archivos se
-  hayan modificado; si la eliminación, la reinstalación o la actualización falla, se vuelve a activar,
-  salvo que sus archivos se hayan modificado. Con el dispositivo desconectado y sin su permiso no se pide
-  la contraseña ni se instala nada; solo se instalan los paquetes que falten si el permiso ya está puesto.
+  hayan modificado; si la eliminación, la reinstalación o la actualización falla o se interrumpe con
+  Ctrl+C (también mientras se detiene el servicio), se vuelve a activar, salvo que sus archivos se hayan
+  modificado. Una parada interrumpida deja la configuración como pendiente. Con el dispositivo
+  desconectado y sin su permiso no se pide la contraseña ni se instala nada; solo se instalan los paquetes
+  que falten si el permiso ya está puesto.
 - **Desactivar un módulo configurado avisa si su servicio no se detuvo.** El aviso sale en color de
   advertencia y la desactivación se lanza cuando ha terminado la orden de parada.
 - El gestor de módulos solo pide conectar el dispositivo cuando falta su permiso; si ya está puesto,

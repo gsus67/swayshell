@@ -294,6 +294,16 @@ class UserStepTests(TemporaryCase):
         # What a removal leaves behind: the same code installed again has to repeat the setup.
         self.assertFalse(self.status()["done"])
 
+    def test_an_interrupted_stop_does_not_leave_the_setup_as_done(self):
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        self.assertEqual(module_setup.finish(MODULE, self.config, self.state, runner=Runner()), "")
+        with self.assertRaises(KeyboardInterrupt):
+            module_setup.stop(MODULE, self.config, self.state, runner=interrupt)
+        status = self.status()
+        self.assertEqual((status["done"], status["stopPending"]), (False, True))
+
     def test_a_failed_user_step_stays_pending_and_a_retry_completes_it(self):
         self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=Runner(1)),
                          "module_setup.unfinished")
@@ -481,6 +491,44 @@ class CliStopTests(TemporaryCase):
                 self.run_cli("module", "remove", MODULE, "--yes", isatty=False)
             self.assertTrue(self.installed.is_dir())
             self.assert_started_again()
+        self.actions.clear()
+        with self.subTest("remove, before publishing"):
+            with patch.dict(harness.GLOBALS, default_settings=interrupt), self.assertRaises(KeyboardInterrupt):
+                self.run_cli("module", "remove", MODULE, "--yes", isatty=False)
+            self.assertTrue(self.installed.is_dir())
+            self.assert_started_again()
+
+    def test_interrupting_the_stop_itself_starts_the_service_again(self):
+        def interrupt(code, entry, action, runner, **kwargs):
+            self.record(code, entry, action, runner, **kwargs)
+            if action == "service-disable":
+                raise KeyboardInterrupt
+            return True
+
+        source = self.make(self.root / "new", "new")
+        changes = {
+            "install": lambda: self.run_cli("module", "install", str(source), "--yes", isatty=False),
+            "update": lambda: self.update(self.url),
+            "remove": lambda: self.run_cli("module", "remove", MODULE, "--yes", isatty=False),
+        }
+        for name, change in changes.items():
+            self.actions.clear()
+            with self.subTest(name):
+                with patch.object(module_setup, "run_module_action", interrupt), \
+                        self.assertRaises(KeyboardInterrupt):
+                    change()
+                self.assertTrue(self.installed.is_dir())
+                self.assert_started_again()
+
+    def test_an_official_update_interrupted_while_enabling_repeats_the_setup(self):
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        with patch.dict(harness.GLOBALS, publish=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.update(harness.ModuleCliTests.OFFICIAL)
+        new = module_fingerprint(self.installed)["sha256"]
+        self.assertEqual(self.actions, [("service-disable", self.old), ("build", new), ("service-enable", new)])
+        self.assertEqual(module_setup.marked(MODULE, self.state), new)
 
     def test_a_modified_module_is_not_started_again_after_a_failed_update(self):
         def refuse(*args, **kwargs):

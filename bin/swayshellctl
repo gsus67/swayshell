@@ -1197,16 +1197,16 @@ def module_setup_command(args, config_dir, state_dir):
     return 0 if not key else 1
 
 
-def stop_module_setup(module_id, config_dir, state_dir):
-    """Stop what the setup of a module started; a failure is said and does not block the change.
+def module_setup_finished(module_id, state_dir):
+    """True when there is something to start again if a change fails: ask before stopping it."""
+    return module_setup.marked(module_id, state_dir) not in ("", "unfinished")
 
-    True when the setup was finished: what has to be started again if the change then fails.
-    """
-    finished = module_setup.marked(module_id, state_dir) not in ("", "unfinished")
+
+def stop_module_setup(module_id, config_dir, state_dir):
+    """Stop what the setup of a module started; a failure is said and does not block the change."""
     key = module_setup.stop(module_id, config_dir, state_dir)
     if key:
         print(module_setup.message(key), file=sys.stderr)
-    return finished
 
 
 def finish_module_setup(module_id, config_dir, state_dir):
@@ -1217,12 +1217,15 @@ def finish_module_setup(module_id, config_dir, state_dir):
 
 
 @contextmanager
-def restarted_on_failure(stopped, module_id, config_dir, state_dir):
-    """Start again what was stopped for a change that failed and left the module in place."""
+def restarted_on_failure(module_id, config_dir, state_dir):
+    """Stop what the setup started for a change, and start it again if the stop or the change fails or is
+    interrupted and the module stays in place."""
+    finished = module_setup_finished(module_id, state_dir)
     try:
+        stop_module_setup(module_id, config_dir, state_dir)
         yield
     except (Exception, KeyboardInterrupt):
-        if stopped and (config_dir / "modules" / module_id).is_dir():
+        if finished and (config_dir / "modules" / module_id).is_dir():
             finish_module_setup(module_id, config_dir, state_dir)
         raise
 
@@ -1267,9 +1270,11 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         reviewed = module_fingerprint(source_root) if official and enable else None
         failure = None
         # Before the authorized code is replaced, and only if the hash is not going to refuse the install.
-        stopped = (overwrite and (sha256 is None or module_fingerprint(source_root)["sha256"] == sha256)
-                   and stop_module_setup(module_id, config_dir, state_dir))
+        replacing = overwrite and (sha256 is None or module_fingerprint(source_root)["sha256"] == sha256)
+        stopped = replacing and module_setup_finished(module_id, state_dir)
         try:
+            if replacing:
+                stop_module_setup(module_id, config_dir, state_dir)
             with state_lock(state_dir):
                 installed_path = install_module_tree(source_root, modules_dir, module_id,
                                                      overwrite=overwrite, origin=origin, expected_sha256=sha256)
@@ -1336,8 +1341,10 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         failure = None
         # Only the installed and authorized code can stop what its setup started: before it is replaced.
         set_up = reviewed != previous_fingerprint and bool(module_setup.marked(module_id, state_dir))
-        stopped = set_up and stop_module_setup(module_id, modules_dir.parent, state_dir)
+        stopped = set_up and module_setup_finished(module_id, state_dir)
         try:
+            if set_up:
+                stop_module_setup(module_id, modules_dir.parent, state_dir)
             with state_lock(state_dir):
                 target = module_target(modules_dir, module_id)
                 if read_module_source(target) != previous:
@@ -1368,7 +1375,13 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
     print(t("cli.module_updated", id=module_id))
     if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
         action = "enable" if keep_enabled else "disable"
-        status = execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
+        try:
+            status = execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
+        except (Exception, KeyboardInterrupt):
+            # The update is done and the module stays enabled: what was running is started again all the same.
+            if keep_enabled and stopped:
+                finish_module_setup(module_id, modules_dir.parent, state_dir)
+            raise
         if status == 0 and keep_enabled and set_up:
             # The new code repeats the user step; a failure leaves it pending, the update is done.
             finish_module_setup(module_id, modules_dir.parent, state_dir)
@@ -1450,9 +1463,8 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
         print(t("cli.module_cancelled"))
         return 1
     # What its setup started is stopped while its authorized code is still there; a failure does not keep it.
-    stopped = stop_module_setup(module_id, config_dir, state_dir)
-    # The restart is listed first so that it runs after the lock is released.
-    with restarted_on_failure(stopped, module_id, config_dir, state_dir), state_lock(state_dir):
+    # It is listed first so that the restart runs after the lock is released.
+    with restarted_on_failure(module_id, config_dir, state_dir), state_lock(state_dir):
         if modules_dir.is_symlink():
             raise ConfigError(t("manifest.root_symlink"))
         if target.is_symlink():
@@ -1467,14 +1479,14 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
             raise ConfigError(t("manifest.root_symlink"))
         backup = modules_dir / f".{module_id}.rm.{uuid4().hex}"
         os.rename(target, backup)
-        config_path = config_dir / "config.json"
-        state_path = state_dir / "resolved.json"
-        bundled = load_json(ROOT / "config/config.default.json")
-        defaults = default_settings(bundled)
-        fresh = {key: bundled[key] for key in ("layout", "modules")}
-        fresh["bar"] = {"background": bundled["bar"]["background"]}
-        has_config = config_path.exists() or config_path.is_symlink()
         try:
+            config_path = config_dir / "config.json"
+            state_path = state_dir / "resolved.json"
+            bundled = load_json(ROOT / "config/config.default.json")
+            defaults = default_settings(bundled)
+            fresh = {key: bundled[key] for key in ("layout", "modules")}
+            fresh["bar"] = {"background": bundled["bar"]["background"]}
+            has_config = config_path.exists() or config_path.is_symlink()
             raw = read_optional(config_path, fresh)
             pruned = remove_module_references(raw, {module_id})
             updated_config = pruned if (has_config and pruned is not raw) else None

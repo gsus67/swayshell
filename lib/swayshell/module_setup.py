@@ -195,10 +195,11 @@ def stop(module_id, config_dir, state_dir, *, runner=subprocess.run):
         return ""
     # The installed tree may have been changed; what stops the service is the authorized copy, still intact.
     code = authorized_copy(module_id, state_dir)
+    # Written before the actions: a stop that fails or is interrupted leaves it marked, so it is stopped again
+    # later, but no longer done: the setup has to be repeated.
+    atomic_bytes(marker(module_id, state_dir), b"unfinished")
     if code is None or not all(run_module_action(code[0], entry, action, runner, timeout=STOP_TIMEOUT_SECONDS)
                                for action in entry["remove"]):
-        # Still marked, so it is stopped again later, but no longer done: the setup has to be repeated.
-        atomic_bytes(marker(module_id, state_dir), b"unfinished")
         return "module_setup.stop_failed"
     marker(module_id, state_dir).unlink(missing_ok=True)
     return ""
