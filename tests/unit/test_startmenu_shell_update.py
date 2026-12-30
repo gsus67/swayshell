@@ -134,6 +134,105 @@ class ShellUpdateTests(unittest.TestCase):
             status = shell_update.update(self.clone, assume_yes=assume_yes)
         return status, output.getvalue(), prompt
 
+    def assert_readable(self, output):
+        """No commands, hosts, origin nor temporary folders: that detail is only for failures."""
+        for technical in ("/usr/bin/", "Command ·", "Comando ·", "Computer ·", "Equipo ·", "swayshell-update-",
+                          ".swayshell-adopt-", shell_update.ORIGIN):
+            self.assertNotIn(technical, output)
+
+    def test_successful_update_prints_only_readable_progress(self):
+        self.newer_version()
+        for language, answer, expected in (
+                ("en", "y", ("Update channel: stable", "Checking for updates…", "Installed version: ",
+                             "New changes:", "Downloading the update…", "Installing the update…",
+                             "Applying the settings…", "Restarting swayshell…", "swayshell was updated")),
+                ("es", "s", ("Canal de actualización: stable", "Buscando actualizaciones…", "Versión instalada: ",
+                             "Cambios nuevos:", "Descargando la actualización…", "Instalando la actualización…",
+                             "Aplicando la configuración…", "Reiniciando swayshell…", "swayshell se actualizó"))):
+            with self.subTest(language=language):
+                self.git(self.clone, "reset", "-q", "--hard", self.original)
+                status, output, _ = self.run_update(answer, language=language)
+                self.assertEqual(status, 0, output)
+                self.assert_readable(output)
+                self.assertNotIn(str(self.clone), output)
+                positions = [output.index(line) for line in expected]
+                self.assertEqual(positions, sorted(positions), output)
+
+    def test_declined_update_stops_after_the_question(self):
+        self.newer_version()
+        status, output, _ = self.run_update("n")
+        self.assertEqual(status, 1, output)
+        self.assert_readable(output)
+        self.assertIn("Checking for updates…", output)
+        self.assertNotIn("Downloading the update…", output)
+
+    def test_published_copy_checks_once_and_hides_the_staging_folder(self):
+        self.published_copy()
+        self.newer_version()
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assert_readable(output)
+        self.assertEqual(output.count("Checking for updates…"), 1, output)
+
+    def test_rollback_prints_readable_progress(self):
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0)
+        self.assert_readable(output.getvalue())
+        self.assertIn("Restoring the previous version…", output.getvalue())
+
+    def test_fetch_failure_shows_the_command_and_the_git_output(self):
+        self.upstream = self.root / "gone"
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        message = output.index("Could not fetch from the official swayshell repository.")
+        command = output.index("Command · /usr/bin/git ")
+        self.assertLess(message, command)
+        self.assertIn(" fetch --no-tags ", output)
+        self.assertIn("fatal:", output[command:])
+
+    def test_git_timeout_shows_the_command_and_the_reason(self):
+        failure = subprocess.TimeoutExpired("git", 120)
+        with patch("swayshell.shell_update.subprocess.run", side_effect=failure):
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("Command · /usr/bin/git ", output)
+        self.assertIn("timed out after 120 seconds", output)
+
+    def test_apply_failure_shows_the_command_and_exit_code(self):
+        self.newer_version()
+        cli = self.upstream / "bin/swayshellctl"
+        cli.write_text("#!/usr/bin/python3\nraise SystemExit(4)\n")
+        self.git(self.upstream, "add", "--", "bin/swayshellctl")
+        self.add_commit(self.upstream, "broken", "make apply fail")
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"Command · {shlex.join([str(self.cli), 'apply'])}\nExit code: 4\n", output)
+
+    def test_failed_recovery_keeps_the_detail_of_both_failures(self):
+        self.newer_version()
+        first = shell_update.UpdateError("startmenu.shell_update_apply_failed", ("first failure detail",))
+        with patch.object(shell_update, "run_cli", side_effect=first), \
+                patch.object(shell_update, "restore_checkpoint", side_effect=OSError("second failure detail")):
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("Automatic rollback failed", output)
+        self.assertIn("first failure detail", output)
+        self.assertIn("second failure detail", output)
+
+    def test_unexpected_system_error_shows_its_reason(self):
+        self.newer_version()
+        with patch.object(shell_update, "save_checkpoint", side_effect=OSError("no space left")):
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("Could not run the command.", output)
+        self.assertIn("no space left", output)
+
+    def test_multiline_command_stays_readable_in_the_detail(self):
+        lines = shell_update.command_lines([sys.executable, "-c", "import a\nimport b"])
+        self.assertIn("\nimport b", lines[0])
+
     def test_preview_decline_then_fast_forward_and_restart(self):
         latest = self.newer_version()
         for answer, language, confirmation in (("n", "en", "[Y/n]"), ("", "es", "[S/n]")):
@@ -141,9 +240,9 @@ class ShellUpdateTests(unittest.TestCase):
                 status, output, prompt = self.run_update(answer, language=language)
                 self.assertEqual(status, 1 if answer else 0, output)
                 self.assertIn("describe the change", output)
-                self.assertIn(shell_update.ORIGIN, output)
+                self.assert_readable(output)
                 self.assertIn(confirmation, prompt.call_args.args[0])
-                self.assertEqual("merge --ff-only --no-overwrite-ignore --" in output, not answer)
+                self.assertEqual(any("merge" in args and "--ff-only" in args for args in self.calls), not answer)
                 self.assertNotIn(self.original, output)
                 self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest if not answer else self.original)
                 self.assertEqual(self.actions.exists(), not answer)
@@ -387,6 +486,7 @@ class ShellUpdateTests(unittest.TestCase):
         prompt.assert_called_once()
         self.assertIn("Could not list", output)
         self.assertIn("fatal: bad revision", output)
+        self.assertIn("Command · /usr/bin/git ", output)
         self.assertNotIn("•", output)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
 
