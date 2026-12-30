@@ -556,7 +556,7 @@ ShellRoot {
                 for (const host of hosts) {
                     if (!shown.includes(host.entry.id))
                         continue;
-                    for (const id of host.replaces)
+                    for (const id of host.replaces.concat(host.standsBy))
                         if (!shown.includes(id))
                             standIns[id] = host.entry.id;
                 }
@@ -917,6 +917,7 @@ ShellRoot {
                         // Controls are a little shorter than the island: breathing room, not a slab.
                         vertical: section.vertical
                         barPosition: section.barWindow.position
+                        barMargin: section.barWindow.outerMargin
                         width: vertical ? controlsColumn.width : implicitWidth
                         height: vertical ? implicitHeight : Math.min(controlsRow.height, Theme.controlHeight)
                         anchors.verticalCenter: parent && parent === controlsRow ? parent.verticalCenter : undefined

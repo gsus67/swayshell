@@ -20,12 +20,16 @@ import "ThemedTerminal.js" as ThemedTerminal
 // when the shell starts; the window looks at the installed modules only when it is opened, and at a source
 // only when the user asks.
 //
-// Installing never authorizes the code to run. Authorizing needs a person: the window opens a terminal that
-// runs `swayshellctl module trust ID --sha256=HASH`, where the ID has to be typed (the hash only makes it
-// abort if the content changed since the review). Nothing in this window can authorize without that step.
+// The modules of the official repository (exactly officialSource) are installed, authorized and enabled by
+// the Install button. For any other source installing never authorizes the code to run: authorizing needs a
+// person, the window opens a terminal that runs `swayshellctl module trust ID --sha256=HASH`, where the ID
+// has to be typed (the hash only makes it abort if the content changed since the review).
 FloatingWindow {
     id: window
 
+    // Swayshell's own modules. Already written in the source field, so nobody has to type it; nothing is
+    // downloaded until the user asks to look.
+    readonly property string officialSource: "https://github.com/gsus67/swayshell-modulos"
     property var installed: []
     // The modules found in a source: {modules, truncated, source, commit}. null until the user looks for some.
     property var found: null
@@ -33,6 +37,10 @@ FloatingWindow {
     property var chosen: null
     property bool reviewingInstalled: false
     property string foundSource: ""
+    // The review is of a module that comes from exactly the official repository: no other spelling counts.
+    readonly property bool officialReview: !reviewingInstalled && foundSource === officialSource
+    // The install that is running is an official one, which also authorizes and enables.
+    property bool officialInstall: false
     property string selectedId: ""
     // The installed module whose review was asked for: what comes back has to be exactly that one.
     property string inspectingId: ""
@@ -88,6 +96,8 @@ FloatingWindow {
         if (!visible)
             screen = target;
         visible = true;
+        if (sourceField.text.trim() === "")
+            sourceField.text = officialSource;
         if (!busy)
             reload();
     }
@@ -191,9 +201,9 @@ FloatingWindow {
         runner.running = true;
     }
 
-    // The last JSON object printed: swayshellctl prints one per call.
+    // The last JSON object or array printed: swayshellctl prints one per call (`list --json` prints an array).
     function parse(text: string): var {
-        const line = text.split("\n").filter(candidate => candidate.startsWith("{")).pop();
+        const line = text.split("\n").filter(candidate => candidate.startsWith("{") || candidate.startsWith("[")).pop();
         try {
             return line ? JSON.parse(line) : null;
         } catch (error) {
@@ -324,8 +334,8 @@ FloatingWindow {
         run("remove", ["module", "remove", "--yes", "--", target]);
     }
 
-    // Installs the reviewed content without authorizing it: the code does not run until it is authorized
-    // in a terminal. --no-overwrite makes swayshellctl itself refuse to replace a module that exists.
+    // Installs the reviewed content. An official module is also authorized and enabled; any other one does not
+    // run until it is authorized in a terminal. --no-overwrite makes swayshellctl refuse to replace a module.
     function confirm(): void {
         const operation = confirming;
         const target = confirmingId;
@@ -347,6 +357,9 @@ FloatingWindow {
         }
         if ((chosen.path ?? ".") !== ".")
             args.push("--path=" + chosen.path);
+        if (officialReview)
+            args.push("--enable");
+        officialInstall = officialReview;
         justInstalled = chosen.id;
         run("install", [...args, "--", foundSource]);
     }
@@ -416,7 +429,8 @@ FloatingWindow {
         }
         confirming = "";
         notice = {
-            install: "modules_manager.installed_ok", enable: "modules_manager.enabled_ok",
+            install: officialInstall ? "modules_manager.official_installed_ok" : "modules_manager.installed_ok",
+            enable: "modules_manager.enabled_ok",
             disable: "modules_manager.disabled_ok", remove: "modules_manager.removed_ok"
         }[operation] ?? "";
         if (operation === "install") {
@@ -549,6 +563,7 @@ FloatingWindow {
                 ThemedField {
                     id: sourceField
                     Layout.fillWidth: true
+                    text: window.officialSource
                     placeholder: I18n.t("modules_manager.source")
                     maximumLength: 4096
                     onEdited: value => sourceField.text = value
@@ -559,6 +574,13 @@ FloatingWindow {
                     label: I18n.t("modules_manager.look")
                     onClicked: window.look()
                 }
+            }
+
+            StatusText {
+                Layout.fillWidth: true
+                visible: window.listing && window.found === null
+                text: I18n.t("modules_manager.source_hint")
+                wrapMode: Text.Wrap
             }
 
             StatusText {
@@ -728,7 +750,8 @@ FloatingWindow {
 
                     StatusText {
                         Layout.fillWidth: true
-                        text: I18n.t("modules_manager.trust_warning")
+                        text: I18n.t(window.officialReview ? "modules_manager.official_warning"
+                                     : "modules_manager.trust_warning")
                         color: Theme.warning
                         wrapMode: Text.Wrap
                     }
@@ -969,10 +992,13 @@ FloatingWindow {
                     label: I18n.t(window.reviewingInstalled ? "modules_manager.authorize" : "modules_manager.install")
                     enabled: !window.busy
                     onClicked: {
-                        if (window.reviewingInstalled)
+                        if (window.reviewingInstalled) {
                             window.authorize();
-                        else
+                        } else {
                             window.askModule("install", window.chosen);
+                            if (window.officialReview)
+                                window.confirm();
+                        }
                     }
                 }
             }

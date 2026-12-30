@@ -11,6 +11,7 @@ Item {
     property bool suppressClick: false
     property bool vertical: false
     property string barPosition: "top"
+    property int barMargin: 0
 
     signal panelRequested()
 
@@ -20,8 +21,9 @@ Item {
     readonly property bool contractValid: widget !== null
     // Only the ids of a list, as a new array: a module can declare anything here and the bar must go on.
     // Not Array.isArray: the list may be a QML one.
-    readonly property var replaces: {
-        const declared = contractValid ? widget.replaces : [];
+    readonly property var replaces: idList(contractValid ? widget.replaces : [])
+    readonly property var standsBy: idList(contractValid ? widget.standsBy : [])
+    function idList(declared: var): var {
         return typeof declared?.filter === "function"
             ? Array.from(declared).filter(id => typeof id === "string") : [];
     }
@@ -54,6 +56,7 @@ Item {
             showText: host.showsText,
             vertical: host.vertical,
             barPosition: host.barPosition,
+            barMargin: host.barMargin,
             hasPanel: entry.panel !== ""
         });
     }
@@ -104,6 +107,13 @@ Item {
         target: loader.item
         property: "barPosition"
         value: host.barPosition
+        when: host.contractValid
+    }
+
+    Binding {
+        target: loader.item
+        property: "barMargin"
+        value: host.barMargin
         when: host.contractValid
     }
 
