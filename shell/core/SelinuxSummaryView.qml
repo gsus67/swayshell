@@ -69,8 +69,8 @@ Item {
         || Boolean(selinux && (selinux.localBooleansLoading || selinux.localBooleansRunning))
     // Another page of the window applies a change (contexts, ports or fixes of the alerts, the firewall):
     // that change holds its own authorization prompt, so neither the read nor the return to Enforcing may
-    // ask for a second one. The window sets it. A click outside closes the window while they work, and
-    // opening it again on this page must not offer a second prompt.
+    // ask for a second one. The window sets it. The x button or Esc may close the window while they
+    // work, and opening it again on this page must not offer a second prompt.
     property bool windowWorking: false
     // The service of this page is busy with something that is not the return to Enforcing shown here (a
     // boolean, a fix of the alerts, their terminal, or a stale result next to a change of another page):
