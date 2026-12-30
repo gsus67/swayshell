@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las pruebas del instalador aguantan un runner cargado.** Tienen más margen de tiempo.
+
 ## v0.1.131
 
 - **Eliminar un módulo vuelve a funcionar.** El menú respondía «módulo desconocido» al eliminar un
