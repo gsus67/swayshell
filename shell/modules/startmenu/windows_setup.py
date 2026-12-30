@@ -42,7 +42,8 @@ def status(runner=subprocess.run):
     usual = windows_vm.resource_limits()
     # Los mismos límites que comprobará install() al recibir los valores.
     limits = windows_vm.resource_limits(saved=saved,
-                                        keep_disk=windows_vm.disk_kept(size, state, installed))
+                                        keep_disk=windows_vm.disk_kept(size, state, installed),
+                                        deduced=not installed and windows_vm.disk_deduced(state))
     resources = {}
     for name, (have, minimum, maximum, value) in limits.items():
         if installed:

@@ -67,15 +67,21 @@ def expected(volume, container, state):
     return UNKNOWN, {}
 
 
-def disk_rule(want, used, total, free):
+def deduced(want, state):
+    """¿El tamaño es el original supuesto, que nadie ha leído? El disco real puede ser mayor."""
+    return state.startswith("legacy") and want == (KNOWN, ORIGINAL)
+
+
+def disk_rule(want, state, total, free):
     """La regla del disco al instalar sin contenedor: (mínimo, máximo, ¿lo impide el poco espacio?).
 
     Escrita aparte del código y con los números a la vista (64 de disco original, 16 para el
-    equipo, 40 para un disco nuevo). want es lo que da expected(); used, que el disco pudo usarse.
+    equipo, 40 para un disco nuevo). want es lo que da expected() con ese estado.
     """
     kind, resources = want
+    used = state.endswith(("used", "complete"))
     fits = max(64, free - 16)
-    if kind == UNKNOWN:
+    if kind == UNKNOWN or deduced(want, state):
         # Pudo crearse con más espacio libre que ahora: vale lo que cabe en el sistema de archivos.
         return 64, max(fits, total - 16), False
     if kind == KNOWN and used:
@@ -178,7 +184,7 @@ class SizeTableTests(FlowCase):
 
     def check_disk_rule(self, volume, state, want, total, free):
         used = state.endswith(("used", "complete"))
-        minimum, maximum, blocked = disk_rule(want, used, total, free)
+        minimum, maximum, blocked = disk_rule(want, state, total, free)
         with patch.object(windows_setup.maintenance, "component_available", return_value=True):
             shown = windows_setup.status(self.podman)["resources"]["disk"]
         # La ventana ofrece los mismos límites que luego comprueba «Instalar».
@@ -207,11 +213,12 @@ class SizeTableTests(FlowCase):
             self.facts(volume, "absent", state)
             self.assertEqual(self.repair()[0], 0)
             self.assertIn(windows_vm.run_argv("es", want[1]), self.podman.argvs)
-        if not (want[0] == UNKNOWN or (want[0] == KNOWN and used)):
+        guessed = want[0] == UNKNOWN or deduced(want, state)
+        if not (guessed or (want[0] == KNOWN and used)):
             return
         # Un disco que pudo usarse: nadie queda sin salida ni con un disco menor. El tamaño que
         # tiene se puede elegir en cualquier equipo, quede el espacio que quede.
-        real = want[1]["disk"] if want[0] == KNOWN else REAL_DISK
+        real = REAL_DISK if guessed else want[1]["disk"]
         for how in (self.window, self.terminal):
             with self.subTest(install=how.__name__):
                 self.facts(volume, "absent", state)
@@ -221,15 +228,15 @@ class SizeTableTests(FlowCase):
             # La terminal tampoco acepta uno menor: vuelve a preguntar y, sin respuesta, no hace nada.
             self.facts(volume, "absent", state)
             before = windows_vm.read_state()
-            result, _ = self.terminal(real - 1)
+            result, _ = self.terminal(want[1]["disk"] - 1)
             self.assertEqual((result, self.podman.changes), (None, []))
             self.assertEqual(windows_vm.read_state(), before)
 
     def test_install(self):
         for volume, _, state, want in self.combinations(containers=("absent",)):
             used = state.endswith(("used", "complete"))
-            # Un disco conocido que ya se usó no admite uno menor: se escribe uno mayor.
-            kept = want[0] == KNOWN and used
+            # Un disco conocido que ya se usó, o deducido, no admite uno menor: se escribe uno mayor.
+            kept = want[0] == KNOWN and (used or deduced(want, state))
             typed = {**CHOSEN, "disk": max(CHOSEN["disk"], want[1]["disk"] + 8)} if kept else CHOSEN
             for step in ("pull", "run", ""):
                 with self.subTest(fail=step):
@@ -244,9 +251,9 @@ class SizeTableTests(FlowCase):
                     saved = windows_vm.saved_resources(windows_vm.read_state())
                     keeps = step and (want[0] == UNKNOWN or kept)
                     # De un estado antiguo no se anota lo deducido, pero se sigue deduciendo.
-                    deduced = keeps and state.startswith("legacy")
-                    self.assertEqual(saved, {} if deduced else want[1] if keeps else typed)
-                    if deduced:
+                    unread = keeps and deduced(want, state)
+                    self.assertEqual(saved, {} if unread else want[1] if keeps else typed)
+                    if unread:
                         self.assertEqual(self.size(), want)
                     if step and want[0] == UNKNOWN:
                         # El caso del informe: «Instalar» falla y «Reparar» sigue negándose.
@@ -383,18 +390,41 @@ class SizeTableTests(FlowCase):
 
         def die(podman, argv, **kwargs):
             result = real(podman, argv, **kwargs)
-            if argv == windows_vm.run_argv("es", CHOSEN):
+            if argv == windows_vm.run_argv("es", chosen):
                 raise KeyboardInterrupt  # El proceso muere con el contenedor ya creado.
             return result
 
-        self.facts(True, "absent", "legacy_complete")
-        with patch.object(FakePodman, "__call__", die), self.assertRaises(KeyboardInterrupt):
-            self.window(CHOSEN["disk"])
-        self.assertIn("container", self.podman.objects)
-        # Ni el contenedor dice el tamaño: «Reparar» no vuelve al disco original.
-        self.podman.env = []
-        self.assertEqual(self.repair()[0], 0)
-        self.assertIn(windows_vm.run_argv("es", {**ORIGINAL, "disk": CHOSEN["disk"]}), self.podman.argvs)
+        for state, disk in (("legacy_complete", CHOSEN["disk"]), ("saved_used", 108)):
+            with self.subTest(state=state):
+                chosen = {**CHOSEN, "disk": disk}
+                self.facts(True, "absent", state)
+                with patch.object(FakePodman, "__call__", die), self.assertRaises(KeyboardInterrupt):
+                    self.window(disk)
+                self.assertIn("container", self.podman.objects)
+                # Ni el contenedor dice nada: «Reparar» usa lo elegido, no lo anterior.
+                self.podman.env = []
+                self.podman.argvs.clear()
+                self.assertEqual(self.repair()[0], 0)
+                self.assertIn(windows_vm.run_argv("es", chosen), self.podman.argvs)
+
+    def test_a_failed_run_that_leaves_the_container_keeps_the_old_memory_and_cores(self):
+        real = FakePodman.__call__
+
+        def half(podman, argv, **kwargs):
+            result = real(podman, argv, **kwargs)
+            if argv == windows_vm.run_argv("es", chosen):
+                result.returncode, podman.fail = 125, "rm"  # Queda creado y no se deja borrar.
+            return result
+
+        for state, old, disk in (("legacy_complete", ORIGINAL, 72), ("saved_used", SAVED, 108)):
+            with self.subTest(state=state):
+                chosen = {**CHOSEN, "disk": disk}
+                self.facts(True, "absent", state)
+                with patch.object(FakePodman, "__call__", half):
+                    self.assertEqual(self.window(disk)[0], 125)
+                self.assertIn("container", self.podman.objects)
+                self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()),
+                                 {**old, "disk": disk})
 
     def test_the_window_cannot_install_over_a_disk_it_could_not_see(self):
         warning = windows_vm.t("startmenu.windows_vm_size_unknown_install")

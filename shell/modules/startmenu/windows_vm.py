@@ -448,12 +448,13 @@ def preflight(*, meminfo=MEMINFO, storage=None, ports=PORTS, ram=RAM_GIB, keep_d
     return blockers, warnings
 
 
-def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, keep_disk=False):
+def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, keep_disk=False,
+                    deduced=False):
     """{nombre: (lo que tiene el equipo o None, mínimo, máximo, recomendado)}.
 
     Los máximos dejan memoria, un núcleo y disco al anfitrión. saved son los recursos que da
-    disk_size(); keep_disk, lo que responde disk_kept(). La regla del disco, la misma para la
-    terminal y la ventana:
+    disk_size(); keep_disk, lo que responde disk_kept(); deduced, lo que responde
+    disk_deduced() sin contenedor. La regla del disco, la misma para la terminal y la ventana:
 
     - Sin keep_disk (no hay disco o nunca se usó): de DISK_GIB a lo que cabe en el espacio libre.
     - Con keep_disk y tamaño conocido: no se puede encoger y siempre se puede dejar como está,
@@ -461,6 +462,7 @@ def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, ke
     - Con keep_disk y tamaño desconocido (saved vacío): desde DISK_GIB hasta lo que cabe en el
       sistema de archivos entero. El espacio libre de ahora no vale de tope: ningún disco creado
       aquí pudo ser mayor que eso, así que la persona siempre puede escribir el que tenía.
+    - Con keep_disk y deduced: igual, pero el mínimo y el recomendado son el deducido.
 
     Si el sistema de archivos no se puede medir, el disco se queda en DISK_GIB o en el conocido.
     """
@@ -476,7 +478,7 @@ def resource_limits(*, meminfo=MEMINFO, storage=None, cores=None, saved=None, ke
         free = usage.free / GIB
         maximum = max(DISK_GIB, int(free) - HOST_DISK_GIB)
         recommended = 128 if free >= 256 and maximum >= 128 else DISK_GIB
-        if keep_disk and "disk" not in saved:
+        if keep_disk and (deduced or "disk" not in saved):
             maximum = max(maximum, int(usage.total / GIB) - HOST_DISK_GIB)
         limits["disk"] = (int(free), DISK_GIB, maximum, recommended)
     for name, value in saved.items():
@@ -538,6 +540,11 @@ def legacy_state(state):
                             or not {"resources", "disk_used", "ready"} & state.keys())
 
 
+def disk_deduced(state):
+    """Sin contenedor que leer, ¿el tamaño conocido es el original supuesto, que nadie leyó?"""
+    return legacy_state(state) and not saved_resources(state)
+
+
 def disk_size(volume, container, state):
     """La única decisión sobre lo que usa la máquina: (tamaño, recursos).
 
@@ -595,10 +602,12 @@ def disk_in_use(state):
 def disk_kept(size, state, installed=False):
     """¿Hay que conservar el disco? size es el de disk_size(); installed, que hay contenedor.
 
-    Sí cuando pudo usarse: no se sabe su tamaño, o se sabe y un contenedor lo usa o lo usó.
-    Entonces no se puede encoger (resource_limits) ni lo bloquea el poco espacio (preflight).
+    Sí cuando pudo usarse: no se sabe su tamaño, o se sabe y un contenedor lo usa o lo usó, o
+    es el deducido de un estado antiguo. Entonces no se puede encoger (resource_limits) ni lo
+    bloquea el poco espacio (preflight).
     """
-    return size == UNKNOWN_SIZE or (size == KNOWN_SIZE and (installed or disk_in_use(state)))
+    return size == UNKNOWN_SIZE or (size == KNOWN_SIZE and (
+        installed or disk_in_use(state) or disk_deduced(state)))
 
 
 def write_state(path=None, *, complete=False, replaced=False, resources=None, new_disk=False,
@@ -870,7 +879,7 @@ def _install(ensure, language, runner, setup):
             print(t("startmenu.windows_vm_size_unknown_install"))
             return 1
         complete = size != NO_DISK and bool(state.get("complete"))
-        limits = resource_limits(saved=saved, keep_disk=kept)
+        limits = resource_limits(saved=saved, keep_disk=kept, deduced=disk_deduced(state))
         if setup is None:
             if (chosen := ask_resources(limits, typed=unknown)) is None:
                 return None
@@ -891,7 +900,7 @@ def _install(ensure, language, runner, setup):
             return 1
         # El estado va primero: si algo falla después, queda constancia para quitarlo.
         # «complete» sigue valiendo mientras el disco exista: con él no se puede pedir uno menor.
-        # Con un disco así, los valores nuevos no se anotan hasta que funcionan.
+        # Con un disco así, hasta «run» se dejan los anteriores.
         previous = saved_resources(state) if kept else chosen
         write_state(complete=complete, resources=previous, new_disk=size == NO_DISK)
         noted = read_state()
@@ -911,15 +920,14 @@ def _install(ensure, language, runner, setup):
             if code := _step(runner, pull_argv()):
                 return code
         report("create")
-        # El disco se anota antes de «run»: si el proceso muere después, pudo crecer. Si no se
-        # sabía su tamaño, sigue sin saberse hasta que «run» funcione.
-        # De un estado antiguo no hay previous: se parte de lo deducido (saved).
+        # Lo elegido se anota antes de «run»: si el proceso muere después, el contenedor ya lo usa
+        # y el disco pudo crecer. Si no se sabía su tamaño, sigue sin saberse hasta que «run»
+        # funcione. De un estado antiguo no hay previous: se parte de lo deducido (saved).
         base = previous or saved
-        write_state(complete=complete, disk_used=True,
-                    resources={**base, "disk": chosen["disk"]} if base else None)
+        write_state(complete=complete, disk_used=True, resources=chosen if base else None)
         if code := _step(runner, run_argv(language, chosen)):
-            # «run» puede dejarlo creado con los valores nuevos, que no quedan anotados.
-            left = owned(runner=runner) if kept else ABSENT
+            # «run» puede dejarlo creado con los valores nuevos, que no deben quedar anotados.
+            left =owned(runner=runner) if kept else ABSENT
             if left is True and not runner(rm_argv(), check=False).returncode:
                 left = ABSENT
             # Si sigue ahí, «Instalar» lo arrancaría con ese disco: el tamaño no se olvida.
@@ -928,6 +936,10 @@ def _install(ensure, language, runner, setup):
             elif left == ABSENT:
                 # Sin previous (disco conservado), write_state recuperaría lo anotado antes de «run».
                 atomic_json(state_path(), {**noted, "disk_used": True})
+            elif base:
+                # Sigue ahí: vuelven la memoria y los núcleos anteriores; el disco elegido se queda.
+                write_state(complete=complete, disk_used=True,
+                            resources={**base, "disk": chosen["disk"]})
             return code
         write_state(complete=complete, resources=chosen)
     else:

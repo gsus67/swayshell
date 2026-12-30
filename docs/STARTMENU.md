@@ -940,7 +940,10 @@ ventana **Windows** (`windows_setup.py`):
   disco de 64 GB). Límite conocido: v0.1.127 también podía dejar un estado así,
   como `{"version": 1}`, aunque hubieras elegido otros valores. Si elegiste un
   disco mayor y el contenedor no existe o no se puede leer, no uses «Reparar»:
-  usa «Instalar» y elige ese tamaño.
+  usa «Instalar» y elige ese tamaño. Si el contenedor existe pero no se puede
+  leer, antes tienes que quitar la máquina conservando los datos («Quitar», sin
+  aceptar la segunda confirmación): con el contenedor, «Instalar» solo lo
+  arranca.
   «Instalar» sobre un disco que ya se usó aplica una sola regla, igual en la
   ventana y en la terminal. Si el tamaño se conoce, no admite uno menor y
   siempre admite el mismo, aunque ya no quepa en el espacio libre. Si no se

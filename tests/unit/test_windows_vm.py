@@ -535,8 +535,8 @@ class FlowTests(FlowCase):
         with self.assertRaises(KeyboardInterrupt):
             self.install(resources=("8", "", "80"))
         saved = windows_vm.saved_resources(windows_vm.read_state())
-        # El disco ya puede medir 80; lo demás no se anota hasta que funciona.
-        self.assertEqual(saved, {"ram": 4, "cpu": 2, "disk": 80})
+        # El contenedor puede existir ya con lo elegido y el disco, medir 80.
+        self.assertEqual(saved, {"ram": 8, "cpu": 2, "disk": 80})
 
     def test_a_failed_password_display_still_remembers_the_disk(self):
         for left_by_run in (False, True):
