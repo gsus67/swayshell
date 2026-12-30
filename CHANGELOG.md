@@ -14,6 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   «Sí» autoriza, el foco empieza en «No» y «Sí» se activa al cabo de un segundo. El aviso queda siempre a
   la vista, las listas de paquetes que no caben dicen cuántos faltan y los datos y el SHA-256 salen de la
   misma copia del módulo. En la terminal se sigue escribiendo el ID.
+## v0.1.125
+
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
