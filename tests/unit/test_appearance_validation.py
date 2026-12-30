@@ -52,6 +52,14 @@ class AppearanceValidationTests(unittest.TestCase):
                 for value in ("", None, 5, valid[0].upper()):
                     self.assertIsNotNone(invalid_appearance(key, value), (key, value))
 
+    def test_folder_color_is_auto_or_a_hex_color(self):
+        for value in ("auto", "#1a2B3c"):
+            with self.subTest(value=value):
+                self.assertIsNone(invalid_appearance("folderColor", value))
+        for value in ("", "green", "#12345", "#001122ff", "#aaaaaa\n", None, 5):
+            with self.subTest(value=value):
+                self.assertEqual(invalid_appearance("folderColor", value), t("cli.expected_folder_color"))
+
     def test_theme_name_is_a_lowercase_slug_of_at_most_forty_characters(self):
         expected = t("cli.expected_theme_name")
         for value in ("retro-terminal", "eleven", "a", "a1-b2", "x" * 40):

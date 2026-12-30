@@ -19,12 +19,13 @@
     "iconSet": "auto",
     "panelOpacity": 1.0,
     "panelMode": "dark",
-    "accent": "auto"
+    "accent": "auto",
+    "folderColor": "auto"
   },
   "layout": {
     "left": [["startmenu"], ["workspaces"]],
     "center": [["brightness"], ["nightlight"], ["clock"]],
-    "right": [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]]
+    "right": [["cpu"], ["memory"], ["display"], ["bluetooth"], ["network"], ["audio"], ["battery"]]
   },
   "modules": {
     "startmenu": {"enabled": true},
@@ -35,6 +36,6 @@
     "gpu": {"enabled": false}, "temperature": {"enabled": false},
     "vpn": {"enabled": false},
     "power": {"enabled": false},
-    "display": {"enabled": false}
+    "display": {"enabled": true}
   }
 }
