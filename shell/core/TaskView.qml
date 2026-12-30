@@ -32,8 +32,14 @@ Item {
 
     // What a new stage asks for takes the keyboard: the safe answer, the field, the first option or Close.
     readonly property string stage: running ? kind + questionId : "end"
-    onStageChanged: Qt.callLater(focusStage)
-    Component.onCompleted: Qt.callLater(focusStage)
+    onStageChanged: focusLater.restart()
+    Component.onCompleted: focusLater.restart()
+
+    Timer {
+        id: focusLater
+        interval: 0
+        onTriggered: view.focusStage()
+    }
 
     function focusStage(): void {
         const target = !running ? closeButton : kind === "yesno" ? noButton
