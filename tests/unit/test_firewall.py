@@ -3093,14 +3093,9 @@ class FirewallWorkflowTests(unittest.TestCase):
         )
         self.assertIn("visible: overlay.surfaceVisible", window_qml)
         self.assertNotIn("open = false;", window_qml.split("function close")[0])
-        # El clic-fuera (en el contenido de la ventana) no cierra el panel mientras la terminal
-        # está abierta.
+        # Ningún clic fuera del marco cierra la ventana: no hay área de pulsación que la cierre.
         body_qml = (ROOT / "shell/core/SecurityWindowBody.qml").read_text(encoding="utf-8")
-        self.assertRegex(
-            body_qml,
-            r"onClicked:\s*\{\s*if \(rootItem\.controller\.firewall && rootItem\.controller\.firewall\.terminalRunning\)"
-            r"\s*return;",
-        )
+        self.assertNotRegex(body_qml, r"MouseArea \{[^}]*controller\.close\(\)")
 
     def test_no_shutdown_action_remains_in_sources(self):
         view = (ROOT / "shell/core/FirewallView.qml").read_text(encoding="utf-8")

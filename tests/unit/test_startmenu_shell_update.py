@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -88,7 +89,7 @@ class ShellUpdateTests(unittest.TestCase):
             if args[:3] == ["/usr/bin/python3", "-IB", str(self.clone / "shell/modules/startmenu/exe_handler.py")]:
                 self.assertEqual(args[3:], ["install"])
                 return subprocess.CompletedProcess(args, 0)
-            if args[0] == "/usr/bin/git" and "fetch" in args:
+            if args[0] == "/usr/bin/git" and ("fetch" in args or "ls-remote" in args):
                 self.assertIn(shell_update.ORIGIN, args)
                 self.assertEqual(options["env"]["GIT_ALLOW_PROTOCOL"], "https")
                 self.assertEqual(options["env"]["GIT_CONFIG_NOSYSTEM"], "1")
@@ -1857,6 +1858,215 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertIn("working tree", output.getvalue())
         self.assertEqual((self.clone / "first").read_text(), "personal edit")
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), current)
+
+    def published_copy(self):
+        """Replace the clone by what `bootstrap.sh --from-file` publishes: the release tree without .git."""
+        (self.upstream / "VERSION").write_text(f"0.0.{self.release_number + 1}\n")
+        (self.upstream / ".gitignore").write_text("__pycache__/\n")
+        self.git(self.upstream, "add", "--", "VERSION", ".gitignore")
+        self.original = self.add_commit(self.upstream, "published", "published release")
+        home = self.root / "home"
+        share = home / ".local/share"
+        share.mkdir(parents=True)
+        self.enterContext(patch.dict(os.environ, {"HOME": str(home)}))
+        archive = self.root / "release.tar"
+        self.git(self.upstream, "archive", "--format=tar", "--prefix=swayshell-src/", "-o", str(archive), "HEAD")
+        with tarfile.open(archive) as source:
+            source.extractall(share, filter="data")
+        self.clone = share / "swayshell-src"
+        self.cli = self.clone / "bin/swayshellctl"
+
+    def snapshot(self):
+        result = {}
+        for item in sorted(self.clone.parent.rglob("*")):
+            info = item.lstat()
+            content = os.readlink(item) if item.is_symlink() else item.read_bytes() if item.is_file() else None
+            result[str(item.relative_to(self.clone.parent))] = (info.st_mode, info.st_ino, content)
+        return result
+
+    def siblings(self):
+        return sorted(item.name for item in self.clone.parent.iterdir())
+
+    def test_published_copy_without_git_updates_and_can_roll_back(self):
+        self.published_copy()
+        (self.clone / "lib/__pycache__").mkdir(exist_ok=True)
+        (self.clone / "lib/__pycache__/x.pyc").write_bytes(b"cache")
+        self.assertTrue(shell_update.available(self.clone))
+        latest = self.newer_version()
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        prompt.assert_called_once()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
+        self.assertEqual(self.siblings(), ["swayshell-src"])
+        self.assertTrue((self.clone / "lib/__pycache__/x.pyc").is_file())
+        shell_update.checkout_state(shell_update.locate(self.clone))
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as rolled:
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0, rolled.getvalue())
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+
+    def test_published_copy_is_untouched_on_decline_or_without_network(self):
+        self.published_copy()
+        self.newer_version()
+        before = self.snapshot()
+        status, output, prompt = self.run_update("n")
+        self.assertEqual(status, 1, output)
+        prompt.assert_called_once()
+        self.assertEqual(self.snapshot(), before)
+        self.upstream.rename(self.root / "offline")
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        prompt.assert_not_called()
+        self.assertIn("official swayshell repository", output)
+        self.assertNotIn("not published", output)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_published_copy_of_an_unpublished_version_is_told_how_to_get_out(self):
+        self.published_copy()
+        self.newer_version()
+        self.git(self.upstream, "tag", "v0.0.10", "HEAD")
+        self.git(self.upstream, "tag", "v9.0.0-rc1", "HEAD")
+        (self.clone / "VERSION").write_text("0.0.99\n")
+        before = self.snapshot()
+        script = self.clone / "scripts/bootstrap.sh"
+        for language, expected in (("en", "not published"), ("es", "no está publicada")):
+            with self.subTest(language=language):
+                status, output, prompt = self.run_update("y", language=language)
+                self.assertEqual(status, 1, output)
+                self.assertIn(expected, output)
+                self.assertIn(f"bash {script} --release v0.0.10\n", output)
+                prompt.assert_not_called()
+                self.assertEqual(self.snapshot(), before)
+
+    def test_up_to_date_published_copy_with_changes_is_not_told_it_will_be_moved(self):
+        self.published_copy()
+        (self.clone / "first").write_text("personal edit")
+        before = self.snapshot()
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertIn("  • first\n", output)
+        self.assertNotIn("is kept next to", output)
+        prompt.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_apply_failure_after_adopting_restores_the_release_and_keeps_the_previous_folder(self):
+        self.published_copy()
+        (self.clone / "first").write_text("personal edit")
+        cli = self.upstream / "bin/swayshellctl"
+        cli.write_text("#!/usr/bin/python3\nraise SystemExit(4)\n")
+        self.git(self.upstream, "add", "--", "bin/swayshellctl")
+        self.add_commit(self.upstream, "broken", "make apply fail")
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("swayshellctl apply failed", output)
+        self.assertIn("restored", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        shell_update.checkout_state(shell_update.locate(self.clone))
+        backup, = (item for item in self.clone.parent.iterdir() if item != self.clone)
+        self.assertIn(str(backup), output)
+        self.assertEqual((backup / "first").read_text(), "personal edit")
+        self.assertEqual([args[1:] for args in self.calls if args[0] == str(self.cli)],
+                         [["apply"], ["--help"], ["restart"]])
+
+    def test_published_copy_with_changes_is_preserved_whole_and_announced(self):
+        self.published_copy()
+        self.newer_version()
+        outside = self.root / "outside"
+        outside.write_text("not ours")
+        (self.clone / "first").write_text("personal edit")
+        (self.clone / "published").unlink()
+        (self.clone / "published").symlink_to(outside)
+        (self.clone / "notes\x1b[31m.txt").write_text("mine")
+        self.clone.chmod(0o750)
+        before = self.snapshot()
+        status, output, _ = self.run_update("n")
+        self.assertEqual(status, 1, output)
+        for name in ("first", "published", "notes.txt"):
+            self.assertIn(f"  • {name}\n", output)
+        self.assertIn("is kept next to", output)
+        self.assertNotIn("\x1b", output)
+        self.assertEqual(self.snapshot(), before)
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        backup, = (item for item in self.clone.parent.iterdir() if item != self.clone)
+        self.assertTrue(backup.name.startswith("swayshell-src.previous."), backup.name)
+        self.assertIn(str(backup), output)
+        self.assertEqual((backup / "first").read_text(), "personal edit")
+        self.assertEqual(os.readlink(backup / "published"), str(outside))
+        self.assertEqual((backup / "notes\x1b[31m.txt").read_text(), "mine")
+        self.assertFalse((backup / ".git").exists())
+        self.assertEqual(outside.read_text(), "not ours")
+        self.assertFalse((self.clone / "published").is_symlink())
+        self.assertEqual(stat.S_IMODE(self.clone.stat().st_mode), 0o750)
+        shell_update.checkout_state(shell_update.locate(self.clone))
+
+    def test_interrupted_or_failed_swap_keeps_the_published_copy(self):
+        self.published_copy()
+        self.newer_version()
+        (self.clone / "first").write_text("personal edit")
+        before = self.snapshot()
+        real = os.rename
+        for failure in (OSError("busy"), KeyboardInterrupt()):
+            with self.subTest(failure=type(failure).__name__):
+                calls = []
+
+                def rename(source, target, *, failure=failure, calls=calls):
+                    calls.append(target)
+                    if len(calls) == 3:  # .git into the new tree, old tree away, new tree in.
+                        raise failure
+                    return real(source, target)
+
+                with patch.object(shell_update.os, "rename", side_effect=rename):
+                    status, output, _ = self.run_update("y")
+                self.assertEqual(status, 1, output)
+                self.assertEqual(len(calls), 4, calls)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_published_copy_edited_during_the_prompt_is_not_replaced(self):
+        self.published_copy()
+        self.newer_version()
+
+        def edit(_message):
+            (self.clone / "first").write_text("late edit")
+            return "y"
+
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch("builtins.input", side_effect=edit):
+            self.assertEqual(shell_update.update(self.clone), 1, output.getvalue())
+        self.assertIn("changed during the update", output.getvalue())
+        self.assertEqual((self.clone / "first").read_text(), "late edit")
+        self.assertEqual(self.siblings(), ["swayshell-src"])
+        self.assertFalse((self.clone / ".git").exists())
+
+    def test_published_copy_is_only_adopted_from_the_official_place_with_a_version(self):
+        self.published_copy()
+        self.newer_version()
+        version = self.clone / "VERSION"
+        published = version.read_text()
+        for content in ("main\n", "0.0.1\nextra\n", "1.0\n", "0.0.1" + "0" * 100):
+            with self.subTest(content=content[:12]):
+                version.write_text(content)
+                self.assertFalse(shell_update.available(self.clone))
+        version.unlink()
+        target = self.root / "version"
+        target.write_text(published)
+        version.symlink_to(target)
+        self.assertFalse(shell_update.available(self.clone))
+        version.unlink()
+        version.write_text(published)
+        (self.clone / ".git").symlink_to(self.root / "missing")
+        self.assertFalse(shell_update.available(self.clone))
+        (self.clone / ".git").unlink()
+        elsewhere = self.clone.rename(self.root / "elsewhere")
+        self.assertFalse(shell_update.available(elsewhere))
+        self.clone.symlink_to(elsewhere)
+        self.assertFalse(shell_update.available(self.clone))
+
+    def test_published_copy_without_checkpoint_reports_no_checkpoint(self):
+        self.published_copy()
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 1)
+        self.assertIn("No valid last working version", output.getvalue())
+        self.assertFalse((self.clone / ".git").exists())
 
     def test_public_cli_parses_and_dispatches_update_and_rollback(self):
         cli = runpy.run_path(str(ROOT / "bin/swayshellctl"))
