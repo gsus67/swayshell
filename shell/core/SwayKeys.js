@@ -318,11 +318,15 @@ function renderOverrides(bindings, overrides, pair = []) {
         const replaced = state.filter(binding => !binding.code && binding.mode === override.mode && binding.combo === override.to
             && !sources.includes(binding));
         state = state.filter(binding => !sources.includes(binding));
-        const unbind = (flags, combo) => (override.mode === "default" && SWAY_NEW_DEFAULTS.includes(combo)
-            ? [statement(["--no-warn"].concat(flags), "bindsym", combo, "nop")] : [])
-            .concat(statement(flags, "unbindsym", combo));
-        const lines = sources.flatMap(binding => unbind(binding.flags, binding.combo));
-        lines.push(...replaced.flatMap(binding => unbind(binding.flags, override.to)));
+        // QML's engine has no Array.prototype.flatMap (node does).
+        const lines = [];
+        const unbind = (flags, combo) => {
+            if (override.mode === "default" && SWAY_NEW_DEFAULTS.includes(combo))
+                lines.push(statement(["--no-warn"].concat(flags), "bindsym", combo, "nop"));
+            lines.push(statement(flags, "unbindsym", combo));
+        };
+        sources.forEach(binding => unbind(binding.flags, binding.combo));
+        replaced.forEach(binding => unbind(binding.flags, override.to));
         state = state.filter(binding => !replaced.includes(binding));
         lines.push(statement(override.flags, "bindsym", override.to, override.superPair ? source.command : override.command));
         state.push(Object.assign({}, source, {combo: override.to}));

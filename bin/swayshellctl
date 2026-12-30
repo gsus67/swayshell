@@ -1675,7 +1675,7 @@ def migrate_keybindings(config_dir):
         if keybindings.is_file() and b"# swayshell-overrides: " in keybindings.read_bytes():
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper
                 [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--migrate-keybindings"],
-                check=True, timeout=10,
+                check=True, timeout=45,  # it may validate and reload Sway
             )
     except (OSError, subprocess.SubprocessError):
         print(t("cli.keybindings_migration_failed", path=keybindings), file=sys.stderr)

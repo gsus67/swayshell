@@ -9,6 +9,9 @@ const load = file => {
     return context;
 };
 const keys = load('SwayKeys.js');
+// QML's engine lacks these two, which node has: they would only fail inside the shell.
+assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../../shell/core/SwayKeys.js'), 'utf8'),
+    /\.flat(Map)?\(/);
 const parse = text => JSON.parse(JSON.stringify(keys.parseConfig(text)));
 const combos = text => parse(text).bindings.map(binding => binding.combo);
 // Los resultados de keys.* son del realm del vm; deepStrictEqual exige el mismo prototipo, así que se normalizan.

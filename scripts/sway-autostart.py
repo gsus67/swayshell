@@ -60,6 +60,7 @@ from swayshell.sway_reload import (  # noqa: E402 - lib goes on sys.path first
     check_reload,
     deferred_stop,
     in_session,
+    reload_config,
 )
 from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
     DEFAULT_IMAGE,
@@ -505,7 +506,11 @@ def migrated_overrides(content, commands):
         # Settings may have bound something else to the new combination before moving the toggle.
         taken = next((i for i, line in enumerate(lines) if binds(line, TOGGLE_COMBO)), None)
         first = next((i for i, other in enumerate(items[:position]) if other.get("to") == new), None)
-        if first is None and item.get("to") == new:
+        if b"bindsym " + str(item.get("to")).encode() + b" " + FOCUS_TOGGLE not in lines:
+            # Another shortcut took Super+Space before this entry applied, so it never got a
+            # bindsym: drop it, and the toggle stays on its new default.
+            del items[position]
+        elif first is None and item.get("to") == new:
             # The user's choice is the default now: nothing is left to override.
             del items[position]
             if TOGGLE_FOCUS in lines and lines.index(TOGGLE_FOCUS) == taken:
@@ -938,8 +943,12 @@ def migrate_keybindings(keybindings):
     commands = scan_bindings(b"\n".join(line for line in lines if line != include), config.resolve())[1]
     previous = keybindings.read_bytes()
     migrated = migrated_overrides(previous, commands)
-    if migrated != previous:
-        write_overrides(keybindings, previous, migrated)
+    if migrated == previous:
+        return
+    write_overrides(keybindings, previous, migrated)
+    # Sway already loaded the previous text, and without the installer nothing else reloads it.
+    if not in_session() or blocks(reload_config()):
+        print(t("cli.keybindings_reload_needed", path=keybindings), file=sys.stderr)
 
 
 def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None, validate=False):

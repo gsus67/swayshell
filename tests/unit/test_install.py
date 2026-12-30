@@ -2394,6 +2394,36 @@ class InstallTests(unittest.TestCase):
              b"bindsym Mod4+Control+space exec mine", b"unbindsym " + parked,
              b"bindsym Mod4+g focus mode_toggle"])
 
+    def test_autostart_drops_a_focus_toggle_that_never_got_a_bindsym(self):
+        # Another shortcut had taken Super+Space, so Settings wrote nothing for the later toggle entry.
+        mine = self.override("Mod4+d", "Mod4+space", "exec mine")
+        body = [b"unbindsym Mod4+d", b"unbindsym Mod4+space", b"bindsym Mod4+space exec mine"]
+        keybindings = self.overrides_file([mine, self.override("Mod4+space", "Mod4+t", "focus mode_toggle")], *body)
+        lines = self.installed_lines(
+            b"# mine\nbindsym Mod4+d exec launcher\nbindsym Mod4+space focus mode_toggle\n")
+        self.assertIn(self.TOGGLE, lines)
+        moved = keybindings.read_bytes().splitlines()
+        self.assertEqual(moved[2:], body)
+        self.assertEqual(json.loads(moved[1].partition(b": ")[2]), [mine])
+
+    def test_apply_at_start_reloads_sway_after_migrating_the_shortcuts(self):
+        keybindings = self.overrides_file(
+            [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
+            b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
+        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+        self.sway_config.write_text(
+            f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n"
+            f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
+        version = json.dumps({"loaded_config_file_name": str(self.sway_config)})
+        self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n'
+                                   f"[ \"$1\" = reload ] || printf '%s' {shlex.quote(version)}\n")
+        self.env["SWAYSOCK"] = str(self.home / "sway.sock")
+        for _ in range(2):
+            result = self.cli("apply", "--if-missing")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        reloads = (self.home / "swaymsg.log").read_text().splitlines().count("reload")
+        self.assertEqual(reloads, 1)
+
     def test_apply_at_start_migrates_a_moved_focus_toggle_without_the_installer(self):
         keybindings = self.overrides_file(
             [self.override("Mod4+space", "Mod4+t", "focus mode_toggle")],
@@ -2402,9 +2432,11 @@ class InstallTests(unittest.TestCase):
         self.sway_config.write_text(
             f"include {shlex.quote(str(ROOT / 'config/sway-base.conf'))}\n"
             f"include {shlex.quote(str(keybindings))}\n", encoding="utf-8")
-        for _ in range(2):
+        # No session to reload: only the run that migrates says so.
+        for migrates in (True, False):
             result = self.cli("apply", "--if-missing")
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual("swaymsg reload" in result.stderr, migrates, result.stderr)
             self.assertEqual(keybindings.read_bytes().splitlines()[2:], [
                 *self.GUARDED_UNBIND, b"bindsym Mod4+t focus mode_toggle"])
 

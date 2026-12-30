@@ -367,6 +367,7 @@
   "cli.search_help": "Abre o cierra la paleta de búsqueda (tema crystalshell).",
   "cli.search_ipc_failed": "No se pudo abrir la paleta de búsqueda. Comprueba que swayshell está en ejecución.",
   "cli.keybindings_migration_failed": "No se pudieron adaptar los atajos guardados en {path}. Vuelve a ejecutar scripts/install.sh.",
+  "cli.keybindings_reload_needed": "Se adaptaron los atajos guardados en {path}, pero Sway no se recargó. Para aplicarlos ejecuta swaymsg reload.",
   "cli.keys_link_failed": "No se pudo crear {path}: los atajos del menú de inicio no funcionarán. Vuelve a ejecutar scripts/install.sh.",
   "cli.keys_link_unusable": "{path} falta o no enlaza con esta copia: la tecla Super y otros atajos pueden no responder. No se ha reemplazado nada: aparta los enlaces o archivos ajenos swayshellctl y swayshell-keys de esa carpeta y vuelve a ejecutar scripts/install.sh.",
   "cli.startmenu_help": "Abre o cierra el menú de inicio.",

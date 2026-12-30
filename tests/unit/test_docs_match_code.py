@@ -231,7 +231,8 @@ class AccentDocTest(unittest.TestCase):
 
 class KeysDocTest(unittest.TestCase):
     NAMES: ClassVar[dict[str, str]] = {"mod4": "Super", "mod1": "Alt", "control": "Ctrl", "shift": "Shift",
-                                       "escape": "Esc", "tab": "Tab", "e": "E", "p": "P"}
+                                       "escape": "Esc", "tab": "Tab", "e": "E", "p": "P",
+                                       "space": "Espacio", "f4": "F4"}
 
     def test_every_binding_the_installer_adds_is_in_teclas(self):
         source = read("scripts/sway-autostart.py")
