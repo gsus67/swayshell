@@ -97,7 +97,8 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "ddcutil", "pipewire", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "ntfs-3g.probe",
+                     "podman"):
             self.stub(name)
 
         self.release_assets = self.home / "release-assets"
@@ -1583,7 +1584,8 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "ddcutil", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "ntfs-3g.probe",
+                     "podman"):
             (self.bin / name).unlink()
         config = self.home / ".config/swayshell/config.json"
         config.parent.mkdir(parents=True)
@@ -1600,7 +1602,7 @@ class InstallerPackagesTests(unittest.TestCase):
             "fastfetch", "fzf", "fuzzel", "Thunar", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld + iproute", "pciutils", "fwupd", "power-profiles-daemon",
             "Podman", "brightnessctl + ddcutil", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
-            "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
+            "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils + ntfs-3g", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
         ])
         self.assertNotIn("[Y/n]", result.stderr)
@@ -1611,7 +1613,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(standard[standard.index("install") + 1:], ["papirus-icon-theme", "bubblewrap", "icoutils"])
         self.assertIn("qrencode", optional[optional.index("install") + 1:])
         self.assertEqual(optional.count("glib2"), 1)
-        for package in ("util-linux", "udisks2", "xdg-utils"):
+        for package in ("util-linux", "udisks2", "xdg-utils", "ntfs-3g"):
             self.assertEqual(optional.count(package), 1)
         self.assertNotIn("Unavailable.", result.stderr)
         self.assertFalse(self.log.exists())
