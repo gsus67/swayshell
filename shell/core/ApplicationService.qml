@@ -122,15 +122,17 @@ Scope {
         return PackagedIcons.resolve([installed?.icon, ...candidates], {themeFirst: themeFirst, generic: generic});
     }
 
-    function launch(entry: var, origin = null, newWindow = false): void {
+    // True when this request started a launch, whose end launchFinished tells.
+    function launch(entry: var, origin = null, newWindow = false): bool {
         if (launchPending || launcher.running)
-            return;
+            return false;
         launchingEntry = entry;
         launchingOrigin = origin;
         launcher.command = ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/launch.py"),
             entry.path, ...(newWindow ? ["--new-window"] : [])];
         launchDeadline.start();
         launcher.running = true;
+        return true;
     }
 
     Timer {

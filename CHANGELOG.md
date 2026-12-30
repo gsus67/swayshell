@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El menú Inicio se oculta en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
+  terminaba el lanzamiento. Ahora desaparece al momento y sigue cargado por detrás hasta que acaban el
+  lanzamiento y el guardado de recientes, sin que un cierre del panel en ese intervalo los interrumpa.
+  Si la aplicación no se puede abrir, el menú vuelve a mostrarse con el aviso del fallo.
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la

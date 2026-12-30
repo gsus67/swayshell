@@ -858,6 +858,87 @@ ShellRoot {
 """, "WINDOWS")
 
 
+# A launch that fails and then one that works, each followed at once by a close of the host.
+LAUNCH_PROBE = with_probe_clock("""
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    property var report: ({})
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService { preferencesEnabled: true }
+    }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    ProbeHost {
+        id: host
+        services: root.shared ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    FileView {
+        id: saved
+        path: Quickshell.env("XDG_CONFIG_HOME") + "/swayshell/startmenu/applications.json"
+        blockAllReads: true
+        printErrors: false
+    }
+    function row(id) { return host.panelItem.visibleEntries.find(entry => entry.id === id); }
+    function shown() { return host.backdropArea.Window.window?.visible === true; }
+    function launchAndClose(id) {
+        const before = shown();
+        host.panelItem.activate(row(id));
+        const hidden = !shown();
+        host.close();
+        return {before: before, hidden: hidden, kept: host.isOpen};
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        // PROBE_CLOCK
+        onTriggered: {
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("LAUNCH_TIMEOUT", phase, "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
+            if (phase === 0) {
+                Theme.themeName = "eleven";
+                host.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, Quickshell.screens[0], 40, 60, "top");
+                host.panelItem.setPage("apps");
+                phase = 1;
+            } else if (phase === 1 && root.row("ok.desktop") && !host.panelItem.applications.loading) {
+                root.report.failing = root.launchAndClose("a.desktop");
+                phase = 2;
+            } else if (phase === 2 && host.panelItem?.localMessage === "startmenu.launch_failed") {
+                root.report.failureShown = root.shown();
+                root.report.working = root.launchAndClose("ok.desktop");
+                phase = 3;
+            } else if (phase === 3 && !host.isOpen) {
+                saved.reload();
+                root.report.recent = JSON.parse(saved.text()).recent;
+                stop();
+                console.log("LAUNCH_REPORT " + JSON.stringify(root.report));
+                Qt.quit();
+            }
+        }
+    }
+}
+""", "LAUNCH")
+
+
 @unittest.skipUnless(QS, "Quickshell requerido")
 class CatalogueScanTests(unittest.TestCase):
     """Runs of apps.py per opening of the Start menu, hosted by PanelHost (hidden until the panel loads)."""
@@ -942,12 +1023,13 @@ class CatalogueScanTests(unittest.TestCase):
                 "                  'windows_vm_launcher_gone': windows_vm.launcher_gone(),\n"
                 "                  'removals': {'windows_vm': windows_vm.read_state() is not None}}))\n",
                 encoding="utf-8")
-            # Opening the shortcut is only recorded; failing keeps the menu open for the next steps.
+            # Opening the shortcut is only recorded; failing keeps the menu open for the next steps. Only a path
+            # ending in /ok launches.
             launches = root / "launches"
             (menu / "launch.py").write_text(
                 "import sys\n"
                 f"open({str(launches)!r}, 'a').write(sys.argv[1] + '\\n')\n"
-                "sys.exit(1)\n", encoding="utf-8")
+                "sys.exit(0 if sys.argv[1].endswith('/ok') else 1)\n", encoding="utf-8")
             (session / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
             (session / "shell.qml").write_text(
                 probe.replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())), encoding="utf-8")
@@ -968,6 +1050,17 @@ class CatalogueScanTests(unittest.TestCase):
                 self.assertNotIn(error, output)
             opened = launches.read_text(encoding="utf-8").splitlines() if launches.exists() else []
             return output, shortcut, opened
+
+    def test_a_launch_hides_the_menu_at_once_and_closing_does_not_drop_it(self):
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                output, _, opened = self.session(
+                    LAUNCH_PROBE, with_taskbar, "absent", (("ok.desktop", "/nonexistent/ok"),))
+                report = json.loads(output.split("LAUNCH_REPORT ", 1)[1].splitlines()[0])
+                expected = {"before": True, "hidden": True, "kept": True}
+                self.assertEqual(report, {"failing": expected, "failureShown": True, "working": expected,
+                                          "recent": ["ok.desktop"]})
+                self.assertEqual(opened, ["/nonexistent", "/nonexistent/ok"])
 
     def scans(self, with_taskbar, windows="complete", listed=()):
         output, shortcut, opened = self.session(CATALOGUE_PROBE, with_taskbar, windows, listed)

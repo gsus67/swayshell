@@ -701,6 +701,9 @@ FocusScope {
     property string page: "root"
     property string localMessage: ""
     property bool closing: false
+    // Read by PanelHost: an application is starting and the menu is no longer shown.
+    property bool launchHidden: false
+    signal closeRequested()
     // Set by PanelHost while the closed panel animates out; Settings, embedded below, is told so that it stops
     // listening for the answer of a Sway reload.
     property bool leaving: false
@@ -1123,7 +1126,17 @@ FocusScope {
     function close(): void {
         armedLayout = "";
         closing = true;
-        panel.Window.window?.close();
+        // A hidden window reports no close of its own.
+        if (launchHidden)
+            closeRequested();
+        else
+            panel.Window.window?.close();
+    }
+
+    // Hidden at once, and loaded until the launch and the recents write are done.
+    function launchApp(entry: var): void {
+        if (apps.launch(entry, panel))
+            launchHidden = true;
     }
 
     function cleanupSize(value: real): string {
@@ -1325,7 +1338,7 @@ FocusScope {
         // A graphical app with an installed launcher (ChatGPT) starts like any other application, not in a terminal.
         const launcher = catalogLauncher(entry);
         if (launcher) {
-            apps.launch(launcher, panel);
+            launchApp(launcher);
             return;
         }
         if (group === "ai") {
@@ -1608,7 +1621,7 @@ FocusScope {
         } else if (entry.id === "step-dismiss") {
             services.settingsWriter.saveSetting("first-steps", "dismissed");
         } else if (entry.launcher) {
-            apps.launch(entry.launcher, panel);
+            launchApp(entry.launcher);
         } else if (probePending) {
             pendingStep = entry.id;
             probeSystem();
@@ -1733,7 +1746,7 @@ FocusScope {
             if (entry.id === "thispc")
                 maintenance.openComputer();
             else
-                apps.launch(entry, panel);
+                launchApp(entry);
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
         } else if (entry.diskAction) {
@@ -1935,6 +1948,7 @@ FocusScope {
             if (success)
                 panel.close();
             else {
+                panel.launchHidden = false;
                 panel.localMessage = "startmenu.launch_failed";
                 console.warn(I18n.t("startmenu.launch_failed"));
             }

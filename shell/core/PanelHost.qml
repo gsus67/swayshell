@@ -25,6 +25,8 @@ Scope {
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
         || panelItem?.fileDialogOpen === true
+    // Out of sight but loaded: the panel is still waiting for an application it launched.
+    readonly property bool concealed: panelItem?.launchHidden === true
 
     function toggle(module: var, screen: var, along: real, edge: real, position: string): void {
         // External QML has the full authority of this process after authorization.
@@ -63,7 +65,8 @@ Scope {
     // Closes for the shell at once. On Eleven and CrystalShell the panel is
     // unloaded after its exit animation.
     function close(): void {
-        if (closing)
+        // A concealed panel closes itself: unloading it now would drop its launch.
+        if (closing || concealed && !panelItem.closing)
             return;
         if (!isOpen || !Theme.entryAnimation || !backdrop.visible) {
             unload();
@@ -124,7 +127,7 @@ Scope {
         screen: host.targetScreen
         readonly property Region passThrough: Region {}
 
-        visible: host.isOpen && !host.externalDialogOpen || host.closing
+        visible: host.isOpen && !host.externalDialogOpen && !host.concealed || host.closing
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
