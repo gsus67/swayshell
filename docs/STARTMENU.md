@@ -775,8 +775,8 @@ nivel.
 
 **Eliminar** sigue el orden de **Instalar**. Las secciones son Paquetes, Web
 apps, Flatpak, AUR (solo en Arch), Mensajería, Gaming, Compatibilidad, AI,
-Herramientas (que incluye LocalSend), Desarrollo, Creación y streaming y
-Navegadores. Módulos
+Herramientas (que incluye LocalSend), Desarrollo, Creación y streaming,
+Navegadores y Ciberseguridad. Módulos
 aparece al final de Eliminar. Solo se listan las secciones con algo que quitar,
 en el menú y en la búsqueda, así que van apareciendo según instalas cosas; si no
 hay ninguna, se muestra **Nada que eliminar**. Al elegir un elemento instalado,
