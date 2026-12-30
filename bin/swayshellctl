@@ -2322,6 +2322,20 @@ def execute(args, config_dir):
                 failed = True
             if failed:
                 print(t("cli.sway_colors_failed"), file=sys.stderr)
+        # An update applies the configuration with the new code and does not run the installer: the
+        # login block of an earlier install gets XDG_SESSION_TYPE here. Only a plain `apply` of the
+        # installed checkout: the installer's own commands leave a declined block as it was.
+        if args.action == "apply" and not prepare and units.installed_from(ROOT):
+            try:
+                result = subprocess.run(  # noqa: S603 - fixed local integration script and arguments
+                    [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--refresh-login"],
+                    timeout=10, check=False,
+                )
+                failed = result.returncode != 0
+            except (OSError, subprocess.SubprocessError):
+                failed = True
+            if failed:
+                print(t("cli.login_profile_failed"), file=sys.stderr)
     # A module turned off by any command stops what its setup started. Never as root: it runs its code.
     if os.geteuid() != 0:
         for turned_off in args.id if args.action == "disable" else args.disable if args.action == "apply" else ():

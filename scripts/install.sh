@@ -1984,6 +1984,12 @@ if $gui; then apply_installer_answers; fi
 
 if in_sway; then
     systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK
+    # Sway runs the `exec` of sway-systemd when it starts, not on reload: a session where it never ran
+    # keeps sway-session.target (and the portals) down. Its script sets and imports
+    # XDG_SESSION_TYPE=wayland and ends by itself when the target is already active.
+    if ! $no_reload; then
+        swaymsg -q exec 'test ! -x /usr/libexec/sway-systemd/session.sh || exec /usr/libexec/sway-systemd/session.sh' || true
+    fi
     # A newly installed unit may not have been loaded yet.
     systemctl --user reset-failed "$unit" 2>/dev/null || true
     systemctl --user restart "$polkit_unit"

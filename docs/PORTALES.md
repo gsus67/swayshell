@@ -14,8 +14,12 @@ compartición de pantalla; GTK proporciona Settings y FileChooser;
 Secret usa gnome-keyring.
 
 Al iniciar Sway se importa el entorno de Wayland a D-Bus y systemd de
-usuario con `XDG_CURRENT_DESKTOP=sway`. Cierra y abre la sesión después
-de instalar para que los servicios activados reciban el entorno nuevo.
+usuario con `XDG_CURRENT_DESKTOP=sway` y `XDG_SESSION_TYPE=wayland` (sin esta, los
+programas Electron eligen X11). Cierra y abre la sesión después
+de instalar o actualizar para que todo lo que se lanza reciba el entorno nuevo.
+Sway no ejecuta los `exec` al recargar: por eso, al instalar desde una sesión de Sway
+(salvo con `--no-reload`) el instalador lanza además el script de sesión de
+`sway-systemd`, que termina solo si `sway-session.target` ya está activo.
 `sway-systemd` aporta `/etc/sway/config.d/10-systemd-session.conf`, que arranca
 `sway-session.target` y con él `graphical-session.target`; los portales dependen
 de ese objetivo y sin él fallan con «Dependency failed». El bloque que swayshell

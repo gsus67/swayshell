@@ -673,8 +673,8 @@ fuera de `HOME`: la instalación se detiene antes de escribir nada (como con `ZD
 componente de `SHELL` (`bash` si está vacío; sin definir, bash toma el shell de la cuenta, el de
 `/etc/passwd`; si `SHELL` acaba en `/` se trata como bash), la misma regla para el perfil y para
 esta comprobación. Si no hay una sesión Wayland ni X11, el bloque arranca Sway en dos
-casos: en `tty1` (consola clásica) exportando `XDG_CURRENT_DESKTOP=sway` y con
-`exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
+casos: en `tty1` (consola clásica) exportando `XDG_CURRENT_DESKTOP=sway` y
+`XDG_SESSION_TYPE=wayland` y con `exec sway`, y en la consola `kmscon` de Fedora (que es la dueña
 de la pantalla, por lo que `sway` directo falla) con
 `kmscon-launch-gui sh -c 'sway …'`, solo si el inicio de sesión es
 el del terminal virtual 1 (`XDG_VTNR=1`), `KMS_START_SCRIPT` vale
@@ -701,9 +701,11 @@ exportada para que el bloque no vuelva a ejecutarse. Esa shell lee el perfil
 otra vez desde el principio (las líneas anteriores al bloque se ejecutan de
 nuevo) y ejecuta las que siguen al bloque. El estado del lanzador solo cuenta
 cuando `sway` no dio ninguno: un 127 del propio lanzador no oculta cómo terminó
-`sway`. En esta consola `XDG_CURRENT_DESKTOP=sway` se pone solo para `sway`,
-delante de su orden, de modo que esa shell de reemplazo no la hereda. La opción
-usa la consola del sistema y prescinde de un gestor gráfico.
+`sway`. En esta consola `XDG_CURRENT_DESKTOP=sway` y `XDG_SESSION_TYPE=wayland` se
+ponen solo para `sway`, delante de su orden, de modo que esa shell de reemplazo no
+las hereda. La opción usa la consola del sistema y prescinde de un gestor gráfico.
+`swayshellctl apply` (también al actualizar) pone al día el bloque de una
+instalación anterior, sin añadirlo a los perfiles que no lo tienen.
 
 Al reinstalar o actualizar sin que se haya preguntado (sin terminal, con un
 gestor gráfico activo, con una shell de entrada no soportada, con la ventana

@@ -44,7 +44,11 @@ class PortalTests(unittest.TestCase):
         lines = (ROOT / "config/sway-base.conf").read_text().splitlines()
         self.assertIn(
             "exec dbus-update-activation-environment --systemd "
-            "WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY", lines,
+            "WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY XDG_SESSION_TYPE=wayland", lines,
         )
         self.assertFalse(any(line.startswith("exec") and "gnome-keyring-daemon" in line
                              for line in lines))
+
+    def test_shell_unit_gives_what_it_launches_a_wayland_session_type(self):
+        lines = (ROOT / "systemd/swayshell.service").read_text().splitlines()
+        self.assertIn("Environment=XDG_SESSION_TYPE=wayland", lines)

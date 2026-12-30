@@ -43,6 +43,7 @@ SHIPPED = {
         "af072f18f61f39a470fb95b50267fefdf13fb560e355f046f56d0432151e99ea",
         "5aba269c2eee749bf0c395189e77a48a9d47482886612eff57b5cdccf83463a2",
         "759bbd72c490898b8b0a3cf5df8ab9e22d172192642bca6fad8ac8c39a9f53c3",
+        "8833627d193330d613295823d3c6d622998b1ebe8704acba2880b1df22f8167e",
     }),
     LEGACY_UNIT: frozenset({
         "a66fd35cf038e9ca1baed52e531e0db7e8bf5a773af8b7571dd2cb88ba6f1c12",

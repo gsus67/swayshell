@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
+  `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
+  arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
+  existentes la reciben al actualizar; cierra y abre la sesión. Al instalar desde una sesión de Sway
+  se lanza además el script de `sway-systemd`, para que `sway-session.target` y los portales no queden
+  inactivos hasta el siguiente inicio.
+
 ## v0.1.135
 
 - **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin
