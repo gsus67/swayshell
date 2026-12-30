@@ -31,13 +31,13 @@
     "critical": "#9a1f19"
   },
   "namedAccents": {
-    "blue": ["#8fb4ff", "#304c9e"],
-    "brown": ["#d2b39a", "#4e342e"],
-    "cyan": ["#7fd3e0", "#005563"],
-    "green": ["#8fd6a3", "#175a31"],
-    "magenta": ["#d9a5f0", "#6c3489"],
-    "orange": ["#ffa63d", "#8d3500"],
-    "red": ["#ff959f", "#a00a46"],
-    "yellow": ["#f5e45c", "#604e00"]
+    "blue": ["#8ab1ff", "#005dc7"],
+    "brown": ["#edcd9b", "#40251c"],
+    "cyan": ["#4dd6e6", "#0a607f"],
+    "green": ["#85e09a", "#036d46"],
+    "magenta": ["#f894ff", "#6c0070"],
+    "orange": ["#ff9d2e", "#a33c00"],
+    "red": ["#ff94a9", "#b52656"],
+    "yellow": ["#f6eb55", "#6b6000"]
   }
 }

@@ -9,11 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Los acentos naranja, rojo y amarillo se distinguen a simple vista.** En CrystalShell y Eleven tenían
-  casi la misma luminosidad y un tono muy próximo, sobre todo en modo claro, y parecían el mismo color.
-  Ahora el naranja es más vivo, el rojo tira a carmesí, el amarillo a dorado claro (oscuro) u oliva
-  (claro) y el marrón es más apagado, con los mismos mínimos de contraste. Un color fijo de carpetas
-  elegido antes conserva su tono anterior: vuelve a elegirlo para usar el nuevo.
+- **Los colores de acento se distinguen entre sí en todos los temas.** Había parejas que parecían el
+  mismo color (naranja, rojo y amarillo; azul y magenta o morado; cian y verde; marrón y otros), y las
+  carpetas se pintan con ellos. Se han ajustado los colores con nombre de CrystalShell, Eleven, Cielo y
+  Retro Terminal, en oscuro y en claro, para que cualquier pareja quede al menos a 45 de distancia CIELAB
+  (dE76), con los mismos mínimos de contraste. El marrón de CrystalShell oscuro pasa a ser un tostado
+  claro y, en CrystalShell claro, la barra admite como mucho un 8 % de transparencia (antes, 18 %) para
+  seguir siendo legible. Un color fijo de carpetas elegido antes conserva su tono anterior: vuelve a
+  elegirlo para usar el nuevo.
 - **Un programa recién instalado muestra su icono sin reiniciar nada.** Inicio, el dock y la barra de
   tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
   arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
