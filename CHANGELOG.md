@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La barra de tareas enseña miniaturas de las ventanas.** Al pasar el ratón sobre un icono, en la barra
+  y en el dock, el aviso muestra de cada ventana (hasta cinco) la parte de la pantalla que ocupa. Sway
+  solo permite capturar pantallas enteras, así que no hay miniatura de las ventanas que no están a la
+  vista, de las que puede tapar una flotante ni de las de una pantalla girada: en su lugar aparecen el
+  icono y «No está a la vista». Se captura un fotograma cada vez que se abre el aviso; se queda en
+  memoria y no se escribe en disco. Si una notificación, un panel o el dock tapan
+  la ventana en ese momento, pueden salir dentro de la miniatura.
 - **La ventana de la máquina de Windows entra en mosaico.** Dos reglas nuevas en el bloque gestionado de
   sway (`floating disable`, para el cliente de FreeRDP de Wayland y para el de XWayland) la sacan de
   flotante al abrirse, para que ocupe su hueco como las demás. Las escriben las instalaciones nuevas y
