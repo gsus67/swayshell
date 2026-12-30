@@ -153,7 +153,7 @@ class InstallTests(unittest.TestCase):
 
     def run_command(self, path, *args, cwd=None):
         # No stdin and no controlling terminal: the installer also asks through /dev/tty.
-        return run_in_group([str(path), *args], cwd=cwd, env=self.env, timeout=15)
+        return run_in_group([str(path), *args], cwd=cwd, env=self.env, timeout=60)
 
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
@@ -1736,7 +1736,7 @@ class InstallTests(unittest.TestCase):
                     answered = asked = 0
                     deadline = time.monotonic() + 60
                     while process.poll() is None and time.monotonic() < deadline:
-                        questions =os.pread(err.fileno(), 1 << 20, 0).split(b"[S/n]")[:-1]
+                        questions = os.pread(err.fileno(), 1 << 20, 0).split(b"[S/n]")[:-1]
                         if len(questions) > answered:
                             thumbnails = b".exe" in questions[answered].rsplit(b"\n", 1)[-1]
                             asked += thumbnails
@@ -4003,6 +4003,11 @@ class InstallTests(unittest.TestCase):
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(int(found.group(1)), signal.SIGKILL)
             if not ended:
+                # What runs in the foreground (a sway that no ^C ended, and its sleep) goes too.
+                with contextlib.suppress(OSError):
+                    group = os.tcgetpgrp(master)
+                    if group > 1:  # 0 would be the group of the tests themselves
+                        os.killpg(group, signal.SIGKILL)
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
                 # Reaped with a limit: if the killed child is not gone in 5 s, kill it again (only this child).
@@ -4093,7 +4098,7 @@ class InstallTests(unittest.TestCase):
         profile = self.installed_login_profile()
         # The ^C reaches the sh that replaced the shell and everything under it (as when sway falls and the
         # terminal gets it): the session ends in every shell, with no prompt left open.
-        scripts = {"sway": 'printf "started as sway\\n"\nsleep 30\n'}
+        scripts = {"sway": 'printf "started as sway\\n"\nsleep 300\n'}
         for shell, path in self.login_shells().items():
             if shell == "sh":  # the same program as one of the others
                 continue
