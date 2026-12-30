@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import runpy
@@ -7,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from itertools import pairwise
+from itertools import combinations, pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1257,13 +1258,13 @@ ShellRoot {
         })
         self.assertEqual(eleven["namedAccents"], {
             "blue": ["#0067c0", "#0067c0"],
-            "brown": ["#775338", "#775338"],
+            "brown": ["#5d4037", "#5d4037"],
             "cyan": ["#006b76", "#006b76"],
             "green": ["#14733b", "#14733b"],
             "magenta": ["#8344a5", "#8344a5"],
-            "orange": ["#a9460b", "#a9460b"],
-            "red": ["#b42318", "#b42318"],
-            "yellow": ["#805b00", "#805b00"],
+            "orange": ["#ad4600", "#ad4600"],
+            "red": ["#b80f4a", "#b80f4a"],
+            "yellow": ["#6f6200", "#6f6200"],
         })
 
     def test_eleven_bar_defaults_yield_to_the_user_choice(self):
@@ -1559,6 +1560,36 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
 
+    # Smallest OKLab distance between two named accents of a theme. The warm ones are asked for more: they
+    # share a hue range, and the readable contrast leaves them little room in lightness.
+    ACCENT_DISTANCE = 0.085
+    WARM_ACCENT_DISTANCE = 0.10
+    WARM_ACCENTS = frozenset({"orange", "red", "yellow"})
+
+    @classmethod
+    def oklab(cls, color):
+        red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                            for value in cls.channels(color))
+        long = (0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue) ** (1 / 3)
+        medium = (0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue) ** (1 / 3)
+        short = (0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue) ** (1 / 3)
+        return (0.2104542553 * long + 0.7936177850 * medium - 0.0040720468 * short,
+                1.9779984951 * long - 2.4285922050 * medium + 0.4505937099 * short,
+                0.0259040371 * long + 0.7827717662 * medium - 0.8086757660 * short)
+
+    def test_named_accents_are_told_apart_in_every_theme_and_mode(self):
+        # The accent is painted as the theme writes it, in glass and solid alike, so the table of each
+        # theme is what has to be told apart. Contrast is checked by the test above and the glass limits.
+        for name in self.bundled_theme_names():
+            for mode, _palette, accents in self.theme_palettes(name):
+                named = sorted(accent for accent in accents if accent != "auto")
+                for first, second in combinations(named, 2):
+                    minimum = (self.WARM_ACCENT_DISTANCE if {first, second} <= self.WARM_ACCENTS
+                               else self.ACCENT_DISTANCE)
+                    with self.subTest(case=f"{name} {mode}", accents=f"{first}-{second}"):
+                        self.assertGreaterEqual(
+                            math.dist(self.oklab(accents[first]), self.oklab(accents[second])), minimum)
+
     def test_bar_layout_chips_ink_keeps_4_5_to_1_on_the_opaque_card_and_on_the_accent_fill(self):
         # BarLayoutEditor chips: idle they write text (active module) or muted (not active) over the panel,
         # inside a card; under the pointer or the focus they take the solid accent and accentText. Neither
@@ -1631,13 +1662,13 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         })
         self.assertEqual(crystal["namedAccents"], {
             "blue": ["#8fb4ff", "#304c9e"],
-            "brown": ["#d8b08c", "#68442c"],
+            "brown": ["#d2b39a", "#4e342e"],
             "cyan": ["#7fd3e0", "#005563"],
             "green": ["#8fd6a3", "#175a31"],
             "magenta": ["#d9a5f0", "#6c3489"],
-            "orange": ["#ffb07a", "#853a0c"],
-            "red": ["#ff9d96", "#9a1f19"],
-            "yellow": ["#f0c36a", "#654700"],
+            "orange": ["#ffa63d", "#8d3500"],
+            "red": ["#ff959f", "#a00a46"],
+            "yellow": ["#f5e45c", "#604e00"],
         })
 
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el alfa de los fondos")

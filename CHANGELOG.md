@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los acentos naranja, rojo y amarillo se distinguen a simple vista.** En CrystalShell y Eleven tenían
+  casi la misma luminosidad y un tono muy próximo, sobre todo en modo claro, y parecían el mismo color.
+  Ahora el naranja es más vivo, el rojo tira a carmesí, el amarillo a dorado claro (oscuro) u oliva
+  (claro) y el marrón es más apagado, con los mismos mínimos de contraste. Un color fijo de carpetas
+  elegido antes conserva su tono anterior: vuelve a elegirlo para usar el nuevo.
 - **Un programa recién instalado muestra su icono sin reiniciar nada.** Inicio, el dock y la barra de
   tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
   arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
