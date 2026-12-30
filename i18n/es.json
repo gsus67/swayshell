@@ -2525,6 +2525,7 @@
   "cli.module_window_help": "preguntar en una ventana Sí/No en lugar de la terminal; solo «Sí» autoriza",
   "cli.module_window_needs_enable": "--window solo se usa junto con --enable",
   "cli.module_trust_more": "y {count} más",
+  "cli.module_trust_cut": "[origen cortado: faltan {count} caracteres]",
   "cli.type_sha256": "64 caracteres hexadecimales",
   "cli.type_hexadecimal_id": "4 dígitos hexadecimales en minúsculas",
   "cli.type_commit": "40 o 64 caracteres hexadecimales",

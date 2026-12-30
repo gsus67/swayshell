@@ -1115,6 +1115,16 @@ def one_line(value, limit):
     return " ".join(plain_text(value, limit).translate(BLANK_GLYPHS).split())
 
 
+def shortened_origin(value, limit=1024):
+    """The origin for the window; one that does not fit says first how many characters are left out."""
+    text = one_line(value, len(value))
+    if len(text) <= limit:
+        return text
+    # No count is longer than the one of the whole text.
+    room = limit - len(t("cli.module_trust_cut", count=len(text))) - 1
+    return f"{t('cli.module_trust_cut', count=len(text) - room)} {text[:room]}"
+
+
 def shortened_list(text, limit=1024):
     """A comma-separated list cut between names to fit in limit, saying how many are left out."""
     if len(text) <= limit:
@@ -1151,7 +1161,7 @@ def ask_trust_window(module, *, origin, commit, sha256):
     request = json.dumps({
         "id": module["id"],
         "name": one_line(module["name"], 80),
-        "origin": one_line(origin, 1024),
+        "origin": shortened_origin(origin),
         "commit": commit,
         "sha256": sha256,
         "network": module["network"],
@@ -1366,6 +1376,11 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         if module["id"] != module_id:
             raise ConfigError(t("cli.module_id_changed", old=module_id, new=module["id"]))
         if previous["commit"] == origin["commit"]:
+            # Installed before the installer kept records: identical content proves where it can be downloaded from.
+            with state_lock(state_dir):
+                reviewed = module_fingerprint(source_root)
+                if read_module_source(target) == previous and module_fingerprint(target) == reviewed:
+                    record_module_origin(state_dir / "module-origin", module_id, origin, reviewed["sha256"])
             print(t("cli.module_up_to_date", id=module_id, commit=origin["commit"][:7]))
             return 0
         module_info(module, origin["url"])

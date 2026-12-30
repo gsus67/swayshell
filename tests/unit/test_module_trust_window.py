@@ -121,6 +121,25 @@ class ModuleTrustWindowTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("BOX 768 true true true true", output)
 
+    def test_what_does_not_fit_has_a_scroll_bar_and_page_keys(self):
+        packages = ", ".join(f"package-{number:03d}" for number in range(80))
+        request = {**REQUEST, "required": packages, "optional": packages}
+        size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
+        # The answer is the exit code: 7 only if every check holds.
+        script = ("const bar = scroll.ScrollBar.vertical; const max = scroll.contentHeight - scroll.height;"
+                  " const shown = bar !== null && bar.visible && details.width <= scroll.width - bar.width;"
+                  " window.scrollPage(1); const moved = scroll.contentY > 0;"
+                  " for (let i = 0; i < 50; i++) window.scrollPage(1);"
+                  " const end = Math.abs(scroll.contentY - max) < 1;"
+                  " for (let i = 0; i < 50; i++) window.scrollPage(-1);"
+                  " Qt.exit(shown && moved && end && scroll.contentY === 0 ? 7 : 8)")
+        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, size, self.probe(500, script)]}
+        code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(request))
+        self.assertEqual(code, 7, output)
+        source = (CORE / "ModuleTrustWindow.qml").read_text(encoding="utf-8")
+        for wired in ("Qt.Key_PageDown", "Qt.Key_PageUp", "window.scrollPage(step)"):
+            self.assertIn(wired, source)
+
     def test_a_wrapped_name_or_path_never_starts_where_the_labels_are(self):
         size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
         script = ("for (const row of Array.from(details.children).filter(item => item.key && item.visible)) {"

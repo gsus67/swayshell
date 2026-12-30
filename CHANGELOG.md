@@ -15,6 +15,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la vista, las listas de paquetes que no caben dicen cuántos faltan y los datos y el SHA-256 salen de la
   misma copia del módulo. En la terminal se sigue escribiendo el ID. La ventana sale en el idioma
   configurado y con el tema aplicado.
+- **Ventana de autorización: todo se puede leer y el origen es completo o lo avisa.** Lo que no cabe tiene
+  barra de desplazamiento y se recorre con Re Pág y Av Pág; un origen demasiado largo dice cuántos
+  caracteres faltan. Actualizar un módulo ya al día anota su origen si el contenido es idéntico al
+  descargado, para que la ventana no muestre la carpeta local. La guía de funciones, la auditoría y la
+  arquitectura describen la autorización actual.
 
 ## v0.1.125
 

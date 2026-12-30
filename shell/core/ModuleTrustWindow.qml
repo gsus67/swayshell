@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Wayland
 import qs.core
@@ -40,12 +41,25 @@ PanelWindow {
             answered(accepted);
     }
 
+    // What does not fit is also reached with the keyboard: the buttons leave Page Up and Page Down alone.
+    function scrollPage(step: int): void {
+        const bottom = Math.max(0, scroll.contentHeight - scroll.height);
+        scroll.contentY = Math.max(0, Math.min(bottom, scroll.contentY + step * scroll.height * 0.8));
+    }
+
     FocusScope {
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: event => {
             window.answer(false);
             event.accepted = true;
+        }
+        Keys.onPressed: event => {
+            const step = event.key === Qt.Key_PageDown ? 1 : event.key === Qt.Key_PageUp ? -1 : 0;
+            if (step !== 0) {
+                window.scrollPage(step);
+                event.accepted = true;
+            }
         }
 
         Rectangle {
@@ -84,8 +98,10 @@ PanelWindow {
                     bottomMargin: Theme.spacing
                 }
                 clip: true
-                contentWidth: width
+                // The room of the bar is always kept: the wrapped height never depends on whether it shows.
+                contentWidth: width - scrollBar.implicitWidth - Theme.menuRowSpacing
                 contentHeight: details.implicitHeight
+                ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
 
                 Column {
                     id: details

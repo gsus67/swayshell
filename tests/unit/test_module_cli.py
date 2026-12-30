@@ -1734,6 +1734,35 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("module", "remove", "--yes", "--", "demo")[0], 0)
         self.assertFalse(record.exists())
 
+    def test_an_update_already_up_to_date_records_the_origin_of_identical_content(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        url = "https://example.invalid/demo"
+        installed = self.modules_dir / "demo"
+        record = self.state_dir / "module-origin/demo.json"
+        with self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+            # A module installed before the installer kept records.
+            record.unlink()
+            self.assertEqual(self.run_cli("module", "update", "--", "demo")[0], 0)
+            self.assertEqual(self.window_origin(), (url, "a" * 40))
+            # Content that is not what the address serves gets no record.
+            record.unlink()
+            (installed / "Widget.qml").write_text("// changed\n", encoding="utf-8")
+            self.assertEqual(self.run_cli("module", "update", "--", "demo")[0], 0)
+        self.assertFalse(record.exists())
+
+    def test_an_origin_too_long_for_the_window_says_how_much_is_left_out(self):
+        url = "https://example.invalid/" + "a" * 1500
+        repo = make_module(self.root / "repo", self.base_manifest())
+        with self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+        shown = self.window_origin()[0]
+        self.assertLessEqual(len(shown), 1024)
+        kept = shown[shown.index("https://"):]
+        self.assertTrue(url.startswith(kept))
+        # The notice goes first, where no cut of the window reaches it.
+        self.assertEqual(shown, f"{t('cli.module_trust_cut', count=len(url) - len(kept))} {kept}")
+
     def test_blanks_in_module_text_cannot_fake_another_line_of_the_window(self):
         fake = "Origen: oficial"
         for blank in ("\u00a0", "\u2003", "\u3000", "\u2800", "\u3164"):

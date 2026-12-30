@@ -34,6 +34,8 @@ Reemplazar un módulo ya instalado pide además su confirmación `[S/n]`, salvo 
 en «No», «Sí» se activa al cabo de un segundo y Esc responde «No». Si no hay
 sesión Wayland, la ventana no se puede abrir o pasan 120 segundos sin respuesta,
 cuenta como «No». `install --window` exige `--enable`; sin él es un error de uso.
+Lo que no cabe se ve con la barra de desplazamiento o con Re Pág y Av Pág; un
+origen de más de 1024 caracteres sale cortado y dice antes cuántos faltan.
 
 `--yes` acepta instalar o actualizar, pero no autoriza ejecutar QML. La excepción
 son los módulos clonados exactamente del repositorio oficial
@@ -307,7 +309,9 @@ Al instalar o actualizar desde una URL, la dirección, el commit, la subcarpeta 
 la hay y el SHA-256 se anotan, con modo 0600, en `module-origin/<id>.json`, junto
 a `module-trust/` y fuera de la carpeta del módulo. La ventana de autorización
 solo muestra ese origen si el SHA-256 coincide con el contenido que revisas.
-Instalar desde una carpeta local o quitar el módulo borra el registro.
+Instalar desde una carpeta local o quitar el módulo borra el registro. Una
+actualización que encuentra el módulo al día lo anota si el contenido instalado es
+idéntico al descargado.
 
 Un cambio de contenido o declaraciones revoca la autorización; restaurar los
 bytes anteriores después de detectar el cambio no restaura la confianza.
