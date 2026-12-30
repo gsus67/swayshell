@@ -141,8 +141,10 @@ for (const [command, action] of Object.entries(ACTIONS)) {
     const pair = keys.startMenuPair(bindings, variables);
     const menuRows = effective => keys.shortcutRows(effective, pair, variables)
         .filter(row => row.action === 'startmenu');
-    assert.equal(menuRows(bindings).length, 1);
-    let [row] = menuRows(bindings);
+    // Two Start rows: the Super pair and Super+Space.
+    const superRow = effective => menuRows(effective).find(item => item.grouped);
+    assert.equal(menuRows(bindings).length, 2);
+    let row = superRow(bindings);
     assert.equal(row.superAlone, true);
 
     const clash = keys.planReassign(bindings, row.binding, 'Mod4+e', pair);
@@ -162,8 +164,8 @@ for (const [command, action] of Object.entries(ACTIONS)) {
     const saved = keys.parseOverrides(rendered);
     const effective = keys.applyOverrides(bindings, saved, pair);
     assert.deepEqual(plain(effective.filter(binding => binding.command.endsWith(' startmenu'))
-        .map(binding => binding.combo)), ['Control+F6']);
-    [row] = menuRows(effective);
+        .map(binding => binding.combo)), ['Mod4+space', 'Control+F6']);
+    row = superRow(effective);
     assert.equal(row.superAlone, false);
     const reset = keys.restoreOverride(saved, row.binding, pair);
     assert.deepEqual(plain(keys.applyOverrides(bindings, reset.overrides, pair)), plain(bindings));

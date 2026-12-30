@@ -1626,6 +1626,20 @@ def link_keys_helper():
             print(t("cli.keys_link_failed", path=keys), file=sys.stderr)
 
 
+def migrate_keybindings(config_dir):
+    """Adapt the shortcuts saved from Settings to the new defaults: an update does not run the installer."""
+    keybindings = config_dir / "keybindings.conf"
+    try:
+        # Only a file with reassignments needs it: every other start spends no second interpreter.
+        if keybindings.is_file() and b"# swayshell-overrides: " in keybindings.read_bytes():
+            subprocess.run(  # noqa: S603 - fixed local Sway integration helper
+                [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--migrate-keybindings"],
+                check=True, timeout=10,
+            )
+    except (OSError, subprocess.SubprocessError):
+        print(t("cli.keybindings_migration_failed", path=keybindings), file=sys.stderr)
+
+
 def execute(args, config_dir):
     if args.action == "exe-icons":
         return exe_icons(args.directory)
@@ -1822,6 +1836,7 @@ def execute(args, config_dir):
     prepare = args.action == "apply" and args.if_missing
     if prepare:
         link_keys_helper()
+        migrate_keybindings(config_dir)
     if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
         try:
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper

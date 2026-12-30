@@ -2,11 +2,11 @@
 
 import importlib.util
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SHORTCUTS = {
@@ -59,7 +59,7 @@ class ShortcutIpcTest(unittest.TestCase):
 
     def press(self, action, **environment):
         command, = bound_commands()[action]
-        return subprocess.run(["/bin/sh", "-c", command], env={**self.environment, **environment},
+        return subprocess.run(["/bin/sh", "-c", command], env={**self.environment, **environment},  # noqa: S603 - repo's own shortcut command
                               capture_output=True, text=True, timeout=30, check=False)
 
     def ipc(self, arguments, shell=ROOT / "shell/shell.qml"):
@@ -99,7 +99,7 @@ class ShortcutIpcTest(unittest.TestCase):
         self.quickshell("exit 1\n")
         for action in SHORTCUTS:
             with self.subTest(action=action):
-                expected = subprocess.run([str(self.local / "swayshellctl"), action], env=self.environment,
+                expected = subprocess.run([str(self.local / "swayshellctl"), action], env=self.environment,  # noqa: S603 - fixed argv
                                           capture_output=True, text=True, timeout=30, check=False)
                 result = self.press(action)
                 self.assertNotEqual(expected.returncode, 0)
@@ -122,7 +122,7 @@ class ShortcutIpcTest(unittest.TestCase):
     def test_apply_at_service_start_creates_the_missing_keys_link(self):
         keys = self.local / "swayshell-keys"
         keys.unlink()
-        subprocess.run([str(self.local / "swayshellctl"), "apply", "--if-missing"], env=self.environment,
+        subprocess.run([str(self.local / "swayshellctl"), "apply", "--if-missing"], env=self.environment,  # noqa: S603 - fixed argv
                        capture_output=True, timeout=60, check=True)
         self.assertEqual(os.readlink(keys), str(ROOT / "scripts/sway-keys.sh"))
 
@@ -131,11 +131,11 @@ class ShortcutIpcTest(unittest.TestCase):
         keys.unlink()
         keys.write_text("mine", encoding="utf-8")
         command = [str(ROOT / "bin/swayshellctl"), "apply", "--if-missing"]
-        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)
+        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)  # noqa: S603 - fixed argv
         self.assertEqual(keys.read_text(encoding="utf-8"), "mine")
         keys.unlink()
         (self.local / "swayshellctl").unlink()
-        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)
+        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)  # noqa: S603 - fixed argv
         self.assertFalse(os.path.lexists(keys))
 
 

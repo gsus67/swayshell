@@ -431,7 +431,8 @@ def scan_bindings(content, source):
             key = combo_key(expand(words[index] if index < len(words) else b""))
             existing.add(key)
             if depth == 0:
-                commands.setdefault(key, []).append(expand(b" ".join(words[index + 1:])))
+                # The options stay with the command: a binding with --locked or --to-code is not the stock one.
+                commands.setdefault(key, []).append(expand(b" ".join(words[1:index] + words[index + 1:])))
     return existing, commands
 
 
@@ -456,6 +457,13 @@ def missing_default_bindings(content, source, keybindings):
     return missing
 
 
+def binds(line, combo):
+    """Whether this line of keybindings.conf binds `combo` in the default mode."""
+    words = line.split()
+    return (line.startswith(b"bindsym ")
+            and next((combo_key(word) for word in words[1:] if not word.startswith(b"--")), None) == combo)
+
+
 def migrated_overrides(content, commands):
     """keybindings.conf adapted to the new defaults, keeping every choice made in Settings.
 
@@ -478,15 +486,29 @@ def migrated_overrides(content, commands):
     item = next((item for item in items if old.items() <= item.items()), None)
     if moved and item is not None and b"unbindsym Mod4+space" in lines:
         index = lines.index(b"unbindsym Mod4+space")
-        if item.get("to") == "Mod4+Control+space":
-            # The user's choice is the default now: nothing is left to override.
-            items.remove(item)
-            del lines[index]
-            if TOGGLE_FOCUS in lines:
-                lines.remove(TOGGLE_FOCUS)
+        position = items.index(item)
+        new = "Mod4+Control+space"
+        # Settings may have bound something else to the new combination before moving the toggle.
+        taken = next((i for i, line in enumerate(lines) if binds(line, TOGGLE_COMBO)), None)
+        if item.get("to") == new:
+            # The user's choice is the default now: neither it nor what it replaced is left to override.
+            items[:position + 1] = [other for other in items[:position] if other.get("to") != new]
+            if TOGGLE_FOCUS in lines and lines.index(TOGGLE_FOCUS) == taken:
+                del lines[taken]
+            lines.remove(b"unbindsym Mod4+space")
         else:
-            item["from"] = "Mod4+Control+space"
-            lines[index] = b"unbindsym Mod4+Control+space"
+            item["from"] = new
+            # Freed ahead of every bindsym of the combination, so that none of them is lost.
+            del lines[index]
+            lines.insert(index if taken is None else min(index, taken), b"unbindsym Mod4+Control+space")
+            first = next((i for i, other in enumerate(items[:position]) if other.get("to") == new), None)
+            if first is not None:
+                # Settings applies the entries in order. Those that free its destination go with it.
+                ahead = [item]
+                for other in reversed(items[first:position]):
+                    if any(other.get("from") == later.get("to") for later in ahead):
+                        ahead.insert(0, other)
+                items[first:position + 1] = ahead + [other for other in items[first:position] if other not in ahead]
         lines[tag] = OVERRIDES_TAG + json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()
 
     # A combination chosen in Settings while it was free is a default now: the choice still
@@ -878,6 +900,23 @@ def write_overrides(path, original, updated):
     return lambda: restore_written(path, target, original, mode, written)
 
 
+def migrate_keybindings(keybindings):
+    """Adapt keybindings.conf to the new defaults after an update, which does not run the installer."""
+    include = b"include " + os.fsencode(shlex.quote(str(keybindings)))
+    # The one Sway reads: ~/.sway/config goes first.
+    config = next((path for path in reversed(default_sway_configs()) if path.is_file()), None)
+    if config is None or not keybindings.is_file():
+        return
+    lines = config.read_bytes().splitlines()
+    if include not in lines:
+        return
+    commands = scan_bindings(b"\n".join(line for line in lines if line != include), config.resolve())[1]
+    previous = keybindings.read_bytes()
+    migrated = migrated_overrides(previous, commands)
+    if migrated != previous:
+        write_overrides(keybindings, previous, migrated)
+
+
 def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None, validate=False):
     original = None
     upgrade = None
@@ -1027,6 +1066,7 @@ def parse_args():
     operation.add_argument("--uninstall", action="store_true")
     operation.add_argument("--colors-only", action="store_true")
     operation.add_argument("--window-rules", action="store_true")
+    operation.add_argument("--migrate-keybindings", action="store_true")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--dry-run", action="store_true")
     preview.add_argument("--check", action="store_true")
@@ -1035,7 +1075,7 @@ def parse_args():
     parser.add_argument("--login-profile", action="store_true")
     parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
-    if args.path is None and not (args.colors_only or args.window_rules):
+    if args.path is None and not (args.colors_only or args.window_rules or args.migrate_keybindings):
         parser.error(t("autostart.path_required"))
     return args
 
@@ -1106,6 +1146,10 @@ def main():
                         else:
                             if foot_status == "kept" and foot_changed:
                                 print(t("cli.foot_user_config"), file=sys.stderr)
+                elif args.migrate_keybindings:
+                    if not preview:
+                        migrate_keybindings(args.keybindings
+                                            or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf")
                 elif args.login_profile:
                     changed = update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
                     # The installer's --dry-run asks whether a refresh would change the block: the path
