@@ -24,6 +24,38 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   servicio. Límite: si reasignas uno de estos atajos desde Ajustes y después vuelves a una versión
   anterior, hay que restaurar ese atajo.
 
+## v0.1.123
+- **«Actualizar swayshell» funciona en una instalación hecha sin datos de Git.** Desde un medio de
+  instalación, `bootstrap.sh --from-file` publica la versión como archivos sueltos, sin `.git`, y la
+  opción quedaba desactivada. Ahora, al pedir la actualización, se descarga del repositorio oficial la
+  etiqueta `v<VERSION>` en una carpeta temporal y se compara con la copia. La aplicación no cambia
+  hasta confirmar, ni si no hay red; al instalar no se descarga nada. Si la copia es idéntica solo
+  recibe `.git`; si tiene cambios se muestran y la carpeta entera se conserva como
+  `swayshell-src.previous.<fecha>`. **Las instalaciones ya hechas con 0.1.122 o anterior ejecutan su
+  propio código antiguo:** necesitan una vez
+  `bash ~/.local/share/swayshell-src/scripts/bootstrap.sh --release <versión con este arreglo>`.
+
+- **El recuadro de selección por arrastre ya no tapa los archivos.** El fondo opaco que el CSS de
+  `scripts/gtk-appearance.py` pone a las vistas alcanzaba también al recuadro (en Thunar, con el tema
+  retro, salía negro). Ahora tiene su propia regla: fondo de acento translúcido y borde de acento.
+- **Las terminales propias de swayshell ya no salen con el icono genérico en la barra de tareas y el
+  dock.** Las ventanas del administrador de tareas, la información del sistema y las de instalar,
+  quitar y actualizar usan un `app_id` propio sin entrada `.desktop` ni icono con ese nombre. Ahora el
+  administrador de tareas muestra el icono de btop, la información del sistema el de fastfetch si el
+  tema lo tiene (y si no, el de foot) y el resto el de foot.
+- **Otros dos iconos genéricos corregidos.** La ventana de `app_id` `ai-team` (una terminal foot que
+  abre un módulo externo) muestra ahora el icono de foot. El acceso directo de la máquina virtual de
+  Windows pide el icono `computer`, que no estaba entre los empaquetados: se añade uno propio
+  (`shell/icons/system/computer.svg`).
+- **La ventana de SELinux y cortafuegos se puede mover.** Se arrastra por su título, sin salirse de la
+  pantalla, y un clic fuera ya no la cierra: se cierra con el botón «×» de la barra de título o con
+  Esc. Mientras está abierta solo recibe el ratón sobre su marco, así que el resto del escritorio se
+  puede seguir usando. Al volver a abrirla aparece centrada. Las demás ventanas y menús no cambian.
+- **Una sola entrada para SELinux y el cortafuegos.** En **Sistema → Seguridad** había dos filas,
+  SELinux y Firewall, que abrían la misma ventana. Ahora hay una, **SELinux y cortafuegos**
+  (*SELinux and firewall*), que abre la ventana en la última sección visitada. La búsqueda la sigue
+  encontrando por «selinux», «firewall» y «cortafuegos», y `open selinux`, `open firewall` y
+  `open security` no cambian. Los avisos de SSH y LocalSend citan la ruta nueva.
 - **El instalador ofrece en Fedora lo que necesita el adaptador Wi-Fi.** Un sistema base sin los grupos
   `hardware-support` y `networkmanager-submodules` queda sin Wi-Fi: el kernel no encuentra el firmware
   (por ejemplo, en un Intel AX211) y NetworkManager no tiene su complemento Wi-Fi. El instalador no lo
