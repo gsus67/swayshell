@@ -22,6 +22,11 @@ Button {
 
     focusPolicy: Qt.StrongFocus
     padding: 8
+    // The arrow gets its own room so that the text never runs under it; on both sides when the text
+    // is centred. Only the sides: the size of the tile does not change.
+    readonly property int arrowSize: 12
+    rightPadding: opens ? Math.max(padding, Theme.spacing + arrowSize + 4) : padding
+    leftPadding: circled ? padding : rightPadding
     implicitHeight: Math.max(circled ? 48 : 72, implicitContentHeight + topPadding + bottomPadding)
     opacity: interactive ? 1 : Theme.disabledControlOpacity
     onClicked: if (interactive) requested()
@@ -53,12 +58,12 @@ Button {
         IconGlyph {
             objectName: "tileArrow"
             visible: tile.opens
-            anchors.top: parent.top
+            anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
-            anchors.margins: 4
+            anchors.rightMargin: Theme.spacing
             text: Icons.glyph("next")
             color: Theme.muted
-            slotSize: 12
+            slotSize: tile.arrowSize
             monochrome: true
         }
     }
