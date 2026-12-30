@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Eliminar un módulo vuelve a funcionar.** El menú respondía «módulo desconocido» al eliminar un
+  módulo que estaba en la barra. Ahora **Eliminar → Módulos** muestra los módulos en el propio menú y
+  pregunta **Sí** o **No** en una ventana, sin terminal. Los módulos instalados, también los externos y
+  los que tienen el manifiesto dañado, se borran (ya no se archivan); los integrados se desactivan. Si
+  falla, o no se puede abrir la ventana, se avisa con una notificación.
+  `swayshellctl module remove --window` hace lo mismo.
 - **Ordenar los iconos sin arrastrar.** El menú del clic derecho de la barra de tareas y del dock añade
   «Mover antes» y «Mover después», que mueven el icono un puesto. Se desactivan en el extremo de la lista
   y con `bar.dragReorder` desactivado.

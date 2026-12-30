@@ -784,6 +784,85 @@ class ModuleCliTests(unittest.TestCase):
                 self.run_cli("module", "remove", bundled_id, answer="s")
             self.assertTrue((ROOT / "shell/modules" / bundled_id).is_dir())
 
+    def test_remove_window_asks_and_removes_an_enabled_external_module(self):
+        source = make_module(self.root / "source",
+                             self.base_manifest(id="thermalright-lcd", name="Thermalright LCD"))
+        self.assertEqual(self.run_cli("module", "install", str(source), answer="")[0], 0)
+        self.assertEqual(self.run_cli("module", "trust", "thermalright-lcd", answer="thermalright-lcd")[0], 0)
+        self.assertEqual(self.run_cli("enable", "thermalright-lcd")[0], 0)
+        target = self.modules_dir / "thermalright-lcd"
+        asked = []
+        for accepted, expected in ((False, 1), (True, 0)):
+            def answer(question, accepted=accepted):
+                asked.append(question)
+                return accepted
+
+            with self.subTest(accepted=accepted), patch.dict(GLOBALS, ask_window=answer):
+                code, _ = self.run_cli("module", "remove", "--window", "--", "thermalright-lcd",
+                                       input_side_effect=AssertionError("asked in the terminal"))
+                self.assertEqual(code, expected)
+                self.assertEqual(target.is_dir(), not accepted)
+        self.assertEqual(asked, [{"action": "remove", "id": "thermalright-lcd", "name": "Thermalright LCD"}] * 2)
+        self.assertNotIn("thermalright-lcd", load_json(self.config_dir / "config.json").get("modules", {}))
+        self.assertNotIn("thermalright-lcd", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_remove_window_disables_a_bundled_module(self):
+        with patch.dict(GLOBALS, ask_window=lambda _question: True), patch("subprocess.run") as run:
+            self.assertEqual(self.run_cli("module", "remove", "--window", "--", "audio")[0], 0)
+        self.assertEqual(run.call_args.args[0][2:], [str(ROOT / "bin/swayshellctl"), "disable", "--", "audio"])
+        self.assertTrue((ROOT / "shell/modules/audio").is_dir())
+
+    def test_remove_window_removes_a_module_with_a_broken_manifest(self):
+        target = make_module(self.modules_dir / "broken", "{")
+        with patch.dict(GLOBALS, ask_window=lambda _question: True):
+            self.assertEqual(self.run_cli("module", "remove", "--window", "--", "broken")[0], 0)
+        self.assertFalse(target.exists())
+
+    def test_remove_window_notifies_a_failure(self):
+        notices = []
+        with patch.dict(GLOBALS, notify=notices.append), self.assertRaises(ConfigError):
+            self.run_cli("module", "remove", "--window", "--", "missing")
+        self.assertEqual(len(notices), 1)
+        self.assertIn("missing", notices[0])
+
+    def test_remove_window_says_disable_when_a_bundled_module_cannot_be_disabled(self):
+        notices, asked = [], []
+
+        def answer(question):
+            asked.append(question)
+            return True
+
+        failure = subprocess.CalledProcessError(1, "disable")
+        with patch.dict(GLOBALS, ask_window=answer, notify=notices.append), \
+                patch("subprocess.run", side_effect=failure), self.assertRaises(subprocess.CalledProcessError):
+            self.run_cli("module", "remove", "--window", "--", "audio")
+        name = asked[0]["name"]
+        self.assertEqual(notices, [GLOBALS["t"]("modules_manager.disable_failed_notice", name=name)])
+        catalog = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+        self.assertNotIn("eliminar", catalog["modules_manager.disable_failed_notice"])
+
+    def test_remove_window_rejects_core_modules(self):
+        def never_ask(_question):
+            raise AssertionError("asked")
+
+        for core_id in sorted(manifest_module.CORE_MODULES):
+            notices = []
+            with self.subTest(core_id=core_id), \
+                    patch.dict(GLOBALS, ask_window=never_ask, notify=notices.append), \
+                    patch("subprocess.run") as run, self.assertRaises(ConfigError):
+                self.run_cli("module", "remove", "--window", "--", core_id)
+            run.assert_not_called()
+            self.assertEqual(len(notices), 1)
+
+    def test_notify_doubles_the_backslashes_of_third_party_text(self):
+        with patch("subprocess.run") as run:
+            GLOBALS["notify"]("a\\nb")
+        self.assertEqual(run.call_args.args[0][-1], "a\\\\nb")
+
+    def test_the_english_title_for_a_bundled_module_says_disable(self):
+        catalog = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
+        self.assertEqual(catalog["modules_manager.disable_title"], "Disable this module?")
+
     def test_remove_local_module_disables_and_deletes_only_that_folder(self):
         alpha = make_module(self.root / "alpha", self.base_manifest(id="alpha", name="Alpha"))
         beta = make_module(self.root / "beta", self.base_manifest(id="beta", name="Beta"))
@@ -1585,9 +1664,13 @@ class ModuleCliTests(unittest.TestCase):
         """Stands in for the Quickshell process of the Yes/No window and keeps what it was asked."""
         self.env["WAYLAND_DISPLAY"] = "wayland-1"
         asked = []
+        self.notified = []
         real_run = subprocess.run
 
         def run(argv, *args, **kwargs):
+            if argv[0] == "/usr/bin/notify-send":
+                self.notified.append(argv[-1])
+                return subprocess.CompletedProcess(argv, 0)
             if argv[0] != "/usr/bin/quickshell":
                 return real_run(argv, *args, timeout=kwargs.pop("timeout", 60), **kwargs)
             asked.append((argv, kwargs))
@@ -1637,11 +1720,15 @@ class ModuleCliTests(unittest.TestCase):
                     code, _ = self.window_install(source, f"--sha256={sha256}")
                 self.assertEqual((code, len(asked)), (1, 1))
                 self.assert_not_installed()
+                # A No and an unanswered window are silent; a window that failed is told apart from a No.
+                silent = answer.get("code") == 0 or isinstance(answer.get("error"), subprocess.TimeoutExpired)
+                self.assertEqual(self.notified, [] if silent else [t("modules_manager.window_failed_notice")])
         window, asked = self.yes_no_window()
         del self.env["WAYLAND_DISPLAY"]
         with window:
             self.assertEqual(self.window_install(source)[0], 1)
         self.assertEqual(asked, [])
+        self.assertEqual(self.notified, [t("modules_manager.window_failed_notice")])
         self.assert_not_installed()
 
     def test_the_window_only_authorizes_the_content_it_showed(self):

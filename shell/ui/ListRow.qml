@@ -6,6 +6,7 @@ Item {
     id: row
 
     property string label: ""
+    property int labelElide: Text.ElideRight
     property string detail: ""
     // What the row shows besides its name (a port, a state), for a screen reader.
     property string accessibleDescription: ""
@@ -137,7 +138,7 @@ Item {
         anchors.verticalCenterOffset: row.contextLabel ? -(context.implicitHeight + Theme.menuDetailGap) / 2 : 0
         text: row.menuStyle ? row.label : Theme.plainText(row.label, 80)
         textFormat: Text.PlainText
-        elide: Text.ElideRight
+        elide: row.labelElide
         color: row.labelColor
         font.family: Theme.fontFamily
         font.pixelSize: row.caption ? Theme.labelFontSize : Theme.bodyFontSize

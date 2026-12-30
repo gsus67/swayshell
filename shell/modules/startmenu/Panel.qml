@@ -423,7 +423,12 @@ FocusScope {
                 item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
                 "windows_vm")] : [])
         ]),
-        "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
+        "remove-modules": removalEntries((removals.modules ?? []).map(entry => ({
+            // With the ID: two modules may have the same name.
+            id: "remove-module-" + entry.id,
+            label: Theme.plainText(entry.name, Theme.menuTextLimit) + " · " + entry.id,
+            glyph: Icons.moduleGlyph(entry.id), removeModule: entry.id
+        }))),
         apps: [
             item("all-apps", "startmenu.all_apps", "apps", "All applications", true),
             appItem("thispc", "startmenu.this_pc", ["thunar.desktop", "org.xfce.thunar.desktop"],
@@ -894,6 +899,24 @@ FocusScope {
     function removalPicker(action, installed, icon, officialIcon = "") {
         return removalEntries(installed ? [Object.assign(appItem("select-" + action, "startmenu.remove_select", [],
             [officialIcon], "Choose what to remove", icon), {removalAction: action})] : []);
+    }
+
+    function removeModule(id: string): void {
+        if (removalRunner.running)
+            return;
+        removalRunner.command = removalRunner.order(id);
+        removalRunner.running = true;
+    }
+
+    // The menu stays open until systemd-run answers, to say here that the removal never began.
+    ModuleRemoval {
+        id: removalRunner
+        onFinished: success => {
+            if (success)
+                panel.close();
+            else
+                panel.localMessage = "startmenu.module_remove_failed";
+        }
     }
 
     function aiEntry(id: string): var {
@@ -1459,6 +1482,8 @@ FocusScope {
             if (entry.displayOnly)
                 return "";
             if (maintenance.loading) return "startmenu.maintenance_loading";
+            // A module is removed without a terminal.
+            if (entry.removeModule) return "";
             if (maintenance.launching) return "settings.working";
             if (!maintenanceData.foot) return "startmenu.foot_missing";
             if (level === "remove-packages" || level === "remove-aur") {
@@ -1720,6 +1745,9 @@ FocusScope {
             appearance.save(entry.dockKey, String(!entry.switchOn));
         } else if (entry.tool) {
             maintenance.run(entry.toolAction, entry.tool);
+        } else if (entry.removeModule) {
+            // Also from the global search, where the level is not the one of the row.
+            removeModule(entry.removeModule);
         } else if (level in removalParents) {
             if (level === "remove-ai" || level === "remove-messaging")
                 maintenance.run(level, entry.id);
@@ -2467,6 +2495,8 @@ FocusScope {
                     height: cell.height - (entry.divider ? panel.dividerHeight : 0)
                     menuStyle: true
                     label: entry.label
+                    // A long name is cut in the middle: the ID at the end stays in sight.
+                    labelElide: entry.removeModule ? Text.ElideMiddle : Text.ElideRight
                     contextLabel: entry.parentLabel || entry.mode
                         || (!entry.current && !entry.displayOnly ? entry.description ?? "" : "")
                     unavailable: !entry.displayOnly && (!!reason && reason !== "startmenu.ai_installed"
