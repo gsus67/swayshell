@@ -202,7 +202,9 @@ class StateTests(unittest.TestCase):
         self.assertIsNone(windows_vm.read_state())
         windows_vm.write_state()
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(windows_vm.read_state(), {"version": 1, "image": DIGEST})
+        # Sin un estado anterior, el tamaño queda anotado como desconocido.
+        self.assertEqual(windows_vm.read_state(),
+                         {"version": 1, "image": DIGEST, "resources": None})
 
     def test_a_damaged_state_still_means_there_is_something_to_remove(self):
         self.path.parent.mkdir(parents=True)
@@ -950,9 +952,52 @@ class RemoveTests(FlowCase):
                     path.write_text(text)
                 result, output = self.repair()
                 self.assertEqual(result, 1)
-                self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown"), output)
+                self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown_absent"), output)
                 self.assertEqual(self.podman.changes, [])
                 self.assertEqual(path.read_text() if path.exists() else None, text)
+
+    def assert_repair_needs_install(self):
+        self.podman.changes.clear()
+        result, output = self.repair()
+        self.assertEqual(result, 1)
+        self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown_absent"), output)
+        self.assertEqual(self.podman.changes, [])
+
+    def test_keeping_the_data_without_container_or_state_does_not_fake_a_size(self):
+        del self.podman.objects["container"]
+        # Sin imagen ni acceso directo anota _remove_data; con imagen, _remove.
+        for name, image in (("data", False), ("image", True)):
+            with self.subTest(written_by=name):
+                windows_vm.state_path().unlink(missing_ok=True)
+                self.desktop.unlink(missing_ok=True)
+                self.podman.image = image
+                self.assertEqual(self.remove(*(("s", "n") if image else ("n",)))[0], 0)
+                self.assert_repair_needs_install()
+
+    def test_removing_an_unreadable_container_does_not_fake_a_size(self):
+        windows_vm.state_path().unlink()
+        self.podman.env = []
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        self.assert_repair_needs_install()
+
+    def test_marking_windows_ready_without_a_state_does_not_fake_a_size(self):
+        del self.podman.objects["container"]
+        for name, text in (("missing", None), ("damaged", "{")):
+            with self.subTest(state=name):
+                path = windows_vm.state_path()
+                path.unlink(missing_ok=True)
+                if text is not None:
+                    path.write_text(text)
+                windows_vm.mark_ready()
+                self.assert_repair_needs_install()
+
+    def test_a_failed_install_over_an_unknown_size_keeps_it_unknown(self):
+        del self.podman.objects["container"]
+        windows_vm.atomic_json(windows_vm.state_path(),
+                               {"version": 1, "disk_used": True, "resources": None})
+        self.podman.fail = "run"
+        self.assertEqual(self.install(resources=("", "", "80"))[0], 125)
+        self.assert_repair_needs_install()
 
     def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
         self.assertIsNone(self.repair("n")[0])

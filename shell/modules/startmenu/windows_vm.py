@@ -527,14 +527,16 @@ def disk_in_use(state):
 
 
 def write_state(path=None, *, complete=False, replaced=False, resources=None, new_disk=False,
-                disk_used=None):
+                disk_used=None, unknown_size=False):
     """complete: la instalación terminó y la contraseña ya se mostró.
 
     La imagen de una versión anterior se conserva en «previous» hasta que la
     reparación ejecuta la nueva sin errores (replaced). Los recursos elegidos se
     conservan aunque no se vuelvan a pasar. «ready» (Windows instalado) y
     «disk_used» (un contenedor ya pudo usar el disco) se conservan mientras el
-    disco sea el mismo.
+    disco sea el mismo. «resources»: null es un tamaño desconocido (unknown_size, o no
+    había un estado legible del que saberlo); un estado sin la clave es de una versión
+    anterior.
     """
     # atomic_json crea el temporal con modo 0600 y reemplaza de forma atómica.
     data = {"version": 1, "image": IMAGE}
@@ -548,8 +550,11 @@ def write_state(path=None, *, complete=False, replaced=False, resources=None, ne
         data["disk_used"] = True
     if not replaced and (previous := _previous_image(path)):
         data["previous"] = previous
-    if resources := resources or saved_resources(read_state(path)):
+    state = read_state(path)
+    if not unknown_size and (resources := resources or saved_resources(state)):
         data["resources"] = resources
+    elif unknown_size or not state or "resources" in state:
+        data["resources"] = None
     atomic_json(path or state_path(), data)
 
 
@@ -557,7 +562,8 @@ def mark_ready():
     """Anota que Windows ya está instalado: su RDP ha respondido."""
     state = read_state() or {}
     if state.get("ready") is not True:
-        atomic_json(state_path(), {**state, "ready": True})
+        # Sin un estado legible no se sabe el tamaño: no debe parecer de una versión anterior.
+        atomic_json(state_path(), {**(state or {"resources": None}), "ready": True})
 
 
 def owned(kind="container", *, runner=None):
@@ -771,6 +777,7 @@ def _install(ensure, language, runner, setup):
         state = read_state() or {}
         keep_disk = found["volume"] != ABSENT and disk_in_use(state)
         complete = keep_disk and bool(state.get("complete"))
+        unknown = keep_disk and "resources" in state and not saved_resources(state)
         limits = resource_limits(saved=saved_resources(state), keep_disk=keep_disk)
         if setup is None:
             if (chosen := ask_resources(limits)) is None:
@@ -811,7 +818,8 @@ def _install(ensure, language, runner, setup):
             if code := _step(runner, pull_argv()):
                 return code
         report("create")
-        previous = {**RESOURCES, **saved_resources(read_state())}
+        # Sin tamaño anterior, lo provisional es lo elegido, no los valores por defecto.
+        previous = {**RESOURCES, **(chosen if unknown else saved_resources(read_state()))}
         # El tamaño se anota antes de «run»: si el proceso muere después, el disco pudo crecer.
         write_state(complete=complete, resources={**previous, "disk": chosen["disk"]}, disk_used=True)
         if code := _step(runner, run_argv(language, chosen)):
@@ -821,7 +829,8 @@ def _install(ensure, language, runner, setup):
                 left = ABSENT
             # Si sigue ahí, «Instalar» lo arrancaría con ese disco: el tamaño no se olvida.
             if left == ABSENT:
-                write_state(complete=complete, resources=previous, disk_used=keep_disk)
+                write_state(complete=complete, resources=previous, disk_used=keep_disk,
+                            unknown_size=unknown)
             return code
         write_state(complete=complete, resources=chosen)
     else:
@@ -1111,7 +1120,9 @@ def _repair(ensure, language, runner):
     # Sin saber lo que usa, se recrearía con los valores por defecto. Sin contenedor hace falta
     # un estado legible: uno sin «resources» es de antes, que usaba esos valores.
     if (not state or damaged) if absent else not resources:
-        print(t("startmenu.windows_vm_size_unknown"))
+        # Sin contenedor, reintentar no sirve: la salida es «Instalar».
+        print(t("startmenu.windows_vm_size_unknown_absent" if absent
+                else "startmenu.windows_vm_size_unknown"))
         return 1
     # La imagen se descarga antes de tocar nada: si falla, todo sigue como estaba.
     if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):

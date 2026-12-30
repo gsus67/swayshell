@@ -1588,6 +1588,7 @@
   "startmenu.windows_vm_window": "La pantalla de Windows se abre en una ventana propia, que entra sola y reintenta mientras Windows se prepara. Dirección del visor: {url}",
   "startmenu.windows_vm_not_created": "La máquina virtual de Windows no está creada.",
   "startmenu.windows_vm_size_unknown": "No se puede saber cuánta memoria, núcleos y disco usa la máquina de Windows, así que no se cambia nada. Vuelve a intentarlo.",
+  "startmenu.windows_vm_size_unknown_absent": "No se puede saber cuánta memoria, núcleos y disco usaba la máquina de Windows, así que no se cambia nada. Usa «Instalar» y elige un disco no menor que el que tenía.",
   "startmenu.windows_vm_stopping": "Deteniendo la máquina virtual de Windows; puede tardar hasta dos minutos.",
   "startmenu.windows_vm_stopped": "Máquina virtual de Windows detenida.",
   "startmenu.windows_vm_still_installing": "Windows sigue instalándose o todavía no responde: la máquina no se detiene. Cuando termine, ciérrala de nuevo o usa «Detener la máquina virtual de Windows».",

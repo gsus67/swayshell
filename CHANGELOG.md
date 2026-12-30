@@ -11,7 +11,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Reparar y cambiar memoria o núcleos de Windows ya no usan valores por defecto a ciegas.** Si no
   se puede saber lo que usa la máquina, no se cambia nada. Sin contenedor, «Reparar» necesita un
-  archivo de estado legible, y el disco se anota antes de crearlo.
+  archivo de estado legible, y el disco se anota antes de crearlo. Un tamaño desconocido queda
+  anotado como tal (no se confunde con el de una versión anterior) y el aviso indica usar «Instalar».
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se
