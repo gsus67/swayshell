@@ -906,6 +906,38 @@ class RemoveTests(FlowCase):
                 self.assertTrue(windows_vm.disk_in_use(state))
                 self.assertEqual(windows_vm.saved_resources(state), chosen)
 
+    def test_an_unknown_size_stops_repair_and_changes(self):
+        windows_vm.state_path().unlink()
+        self.podman.env = []
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            changed = windows_vm.reconfigure(6, 3, language="es", runner=self.podman)
+        for name, (result, printed) in (("reconfigure", (changed, output.getvalue())),
+                                        ("repair", self.repair())):
+            with self.subTest(name=name):
+                self.assertEqual(result, 1)
+                self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown"), printed)
+        self.assertEqual(self.podman.changes, [])
+        self.assertIsNone(windows_vm.read_state())
+
+    def test_repair_without_a_container_records_the_disk_before_run(self):
+        def dies(argv, **kwargs):
+            if "run" in argv:
+                raise KeyboardInterrupt
+            return self.podman(argv, **kwargs)
+
+        del self.podman.objects["container"]
+        windows_vm.atomic_json(windows_vm.state_path(), {})
+        with patch("builtins.input", return_value="s"), \
+                patch("sys.stdout", new_callable=io.StringIO), \
+                self.assertRaises(KeyboardInterrupt):
+            windows_vm.repair(ensure=lambda: 0, language="es", runner=dies)
+        self.assertTrue(windows_vm.read_state()["disk_used"])
+        # Un «run» que falla sin dejar contenedor no usó el disco: no se fija su tamaño.
+        windows_vm.atomic_json(windows_vm.state_path(), {})
+        self.podman.fail = "run"
+        self.assertEqual(self.repair()[0], 125)
+        self.assertNotIn("disk_used", windows_vm.read_state())
+
     def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
         self.assertIsNone(self.repair("n")[0])
         self.podman.image = False

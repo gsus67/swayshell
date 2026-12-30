@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Reparar y cambiar memoria o núcleos de Windows ya no usan valores por defecto a ciegas.** Si no
+  se puede saber lo que usa la máquina, no se cambia nada. Al reparar sin contenedor, el disco se anota
+  antes de crearlo.
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
   pregunta una vez, en una instalación nueva, también en la ventana del instalador; al aceptar se
   instalan los paquetes que falten (bubblewrap, icoutils y tumbler) y se activan. Sin respuesta no se

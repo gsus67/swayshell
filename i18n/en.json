@@ -1587,6 +1587,7 @@
   "startmenu.windows_vm_viewer": "Web viewer: {url}\nIf Windows is still being prepared and the page does not load, reload it in a few seconds.",
   "startmenu.windows_vm_window": "The Windows screen opens in its own window, which logs in by itself and retries while Windows is being prepared. Viewer address: {url}",
   "startmenu.windows_vm_not_created": "The Windows virtual machine has not been created.",
+  "startmenu.windows_vm_size_unknown": "The memory, cores and disk used by the Windows machine cannot be determined, so nothing is changed. Try again.",
   "startmenu.windows_vm_stopping": "Stopping the Windows virtual machine; it can take up to two minutes.",
   "startmenu.windows_vm_stopped": "Windows virtual machine stopped.",
   "startmenu.windows_vm_still_installing": "Windows is still installing or not responding yet: the machine is not stopped. When it finishes, close it again or use “Stop the Windows virtual machine”.",

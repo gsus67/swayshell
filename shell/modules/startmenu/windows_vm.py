@@ -861,7 +861,10 @@ def _reconfigure(values, language, runner, report):
         print(t("startmenu.windows_vm_not_created"))
         return 1
     state = read_state() or {}
-    saved = current_resources(state, runner)
+    # Sin saber lo que usa, se recrearía con los valores por defecto.
+    if not (saved := current_resources(state, runner)):
+        print(t("startmenu.windows_vm_size_unknown"))
+        return 1
     if checked_resources(values, resource_limits(saved=saved, keep_disk=True)) is None:
         return 1
     chosen = {**RESOURCES, **saved, **values}
@@ -1102,19 +1105,26 @@ def _repair(ensure, language, runner):
     state = read_state() or {}
     complete = bool(state.get("complete"))
     previous = _previous_image()
+    absent = found["container"] == ABSENT
+    resources = {} if absent else current_resources(state, runner)
+    # Con contenedor y sin saber lo que usa, se recrearía con los valores por defecto.
+    if not (absent or resources):
+        print(t("startmenu.windows_vm_size_unknown"))
+        return 1
     # La imagen se descarga antes de tocar nada: si falla, todo sigue como estaba.
     if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):
         return code
-    if found["container"] == ABSENT:
-        write_state(complete=complete)
-    else:
-        # Antes de borrarlo: sin sus recursos se podría crear con un disco menor.
-        write_state(complete=complete, resources=current_resources(state, runner), disk_used=True)
+    # Antes de «rm» y de «run»: si el proceso muere después, no se puede pedir un disco menor.
+    write_state(complete=complete, resources=resources, disk_used=True)
+    if not absent:
         # El resultado lo decide «rm», que no borra un contenedor en marcha.
         runner(stop_argv(), check=False)
         if code := _step(runner, rm_argv()):
             return code
     if code := _step(runner, run_argv(language, saved_resources(read_state()))):
+        # Un «run» fallido que no deja contenedor no usó el disco: se anota como estaba.
+        if absent and owned(runner=runner) == ABSENT:
+            write_state(complete=complete, disk_used=state.get("disk_used") is True)
         return code
     write_state(complete=complete, replaced=True, disk_used=True)
     if previous:
