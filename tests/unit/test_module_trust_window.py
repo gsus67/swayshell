@@ -170,7 +170,9 @@ class ModuleTrustWindowTests(unittest.TestCase):
         # An unusable look keeps the default theme and still asks.
         code, output, _ = self.answer(2500, script, {**REQUEST, "lang": "es", "look": {"version": 2}})
         self.assertEqual(code, 0, output)
-        self.assertRegex(output, r"LOOK Sí #\w{6} 100")
+        # The default theme's base has alpha, so Qt prints it with eight digits.
+        base = json.loads((ROOT / "themes/retro-terminal.json").read_text(encoding="utf-8"))["base"]
+        self.assertIn(f"LOOK Sí {base} 100", output)
 
     def test_the_manager_enables_only_after_a_yes(self):
         # The manager's calls go to a script that records them; `list` finds nothing, `trust` answers as wanted.

@@ -303,6 +303,12 @@ nuevo. Al resolver la configuración se validan tanto la instalación como la
 copia y la autorización. El arranque no reutiliza el estado sin comprobar los
 externos, aunque se use `apply --if-missing`.
 
+Al instalar o actualizar desde una URL, la dirección, el commit, la subcarpeta si
+la hay y el SHA-256 se anotan, con modo 0600, en `module-origin/<id>.json`, junto
+a `module-trust/` y fuera de la carpeta del módulo. La ventana de autorización
+solo muestra ese origen si el SHA-256 coincide con el contenido que revisas.
+Instalar desde una carpeta local o quitar el módulo borra el registro.
+
 Un cambio de contenido o declaraciones revoca la autorización; restaurar los
 bytes anteriores después de detectar el cambio no restaura la confianza.
 Actualizar o reemplazar un módulo lo desactiva y publica esa desactivación.

@@ -82,6 +82,15 @@ class DefaultModulesTest(unittest.TestCase):
                     position = found.end()
 
 
+class ModuleRecordsDocTest(unittest.TestCase):
+    def test_the_records_section_names_every_module_state_folder(self):
+        folders = set(re.findall(r'state_dir / "(module-[a-z]+)"', read("bin/swayshellctl")))
+        self.assertIn("module-origin", folders)
+        section = read("docs/MODULOS-EXTERNOS.md").split("## Registro y cambios")[1].split("\n## ")[0]
+        for folder in folders:
+            self.assertIn(f"{folder}/", section)
+
+
 class FontTest(unittest.TestCase):
     def test_default_font_is_not_offered_by_the_installer_and_the_docs_say_so(self):
         installer = read("scripts/install.sh")
