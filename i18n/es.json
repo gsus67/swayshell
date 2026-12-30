@@ -2010,6 +2010,7 @@
   "taskbar.open": "Abrir",
   "taskbar.close": "Cerrar ventana",
   "taskbar.close_all": "Cerrar todas las ventanas",
+  "taskbar.close_named": "Cerrar ventana: {title}",
   "taskbar.move": "Mover al espacio de trabajo",
   "taskbar.move_before": "Mover antes",
   "taskbar.move_after": "Mover después",

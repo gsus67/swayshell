@@ -269,8 +269,14 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_discards_the_frame_when_the_crop_changes(self):
         data = self.probe(THUMBNAIL_CROP_PROBE)
+        # held: after ✕ on another card the frame stays, cut as it was, until the notice closes.
         self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True,
-                                "square": True})
+                                "square": True, "held": True, "released": True, "discarded": True})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_cards_keep_long_titles_readable(self):
+        data = self.probe(THUMBNAIL_LONG_TITLE_PROBE)
+        self.assertEqual(data, {"lines": 2, "cut": False, "level": True, "wide": True, "radius": True})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_of_a_large_group_keeps_the_windows_with_a_preview(self):
@@ -337,7 +343,7 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_close_button_closes_its_window_without_focusing_it(self):
         data = self.probe(NOTICE_CLOSE_PROBE)
-        self.assertEqual(data["names"], ["Close window"] * 2)
+        self.assertEqual(data["names"], ["Close window: Notes", "Close window: Other"])
         # A press and a release on different sides of the button's edge do nothing.
         self.assertEqual(data["across"], [[], True])
         # One card of two: the notice stays and follows the new list.
@@ -1514,9 +1520,11 @@ ShellRoot {
     id: root
     property var result: ({})
     property var first: null
+    property real left: 0
     QtObject {
         id: mock
         property var previews: ({})
+        function dispatch(id, action) {}
     }
     Window {
         visible: true; width: 600; height: 600
@@ -1533,8 +1541,8 @@ ShellRoot {
         return null;
     }
     // Every tree read gives a new object, with the same values or not.
-    function place(x) {
-        mock.previews = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: 100, height: 100}};
+    function place(x, width) {
+        mock.previews = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: width ?? 100, height: 100}};
     }
     Timer {
         interval: 60; running: true; repeat: true
@@ -1542,7 +1550,7 @@ ShellRoot {
         onTriggered: {
             if (step === 0) {
                 root.place(0);
-                tip.entry = {window: {id: 2}, windows: [{id: 2}]};
+                tip.entry = {window: {id: 2}, windows: [{id: 2}, {id: 3}]};
                 tip.pointed = true;
             } else if (step === 1) {
                 root.first = root.find(tip.contentItem).item;
@@ -1559,12 +1567,74 @@ ShellRoot {
                 tip.pointed = false;
             } else if (step === 4) {
                 tip.pointed = true;
+            } else if (step === 5) {
+                root.first = root.find(tip.contentItem).item;
+                root.result.reopened = root.first !== null;
+                root.left = root.first.x;
+                tip.closeWindow("3");
+                root.place(20, 200);
+            } else if (step === 6) {
+                const card = root.find(tip.contentItem, "thumbnail");
+                root.result.held = root.find(tip.contentItem).item === root.first
+                    && root.first.x === root.left && card.imageWidth === card.imageHeight;
+                tip.pointed = false;
+            } else if (step === 7) {
+                tip.pointed = true;
+            } else if (step === 8) {
+                const card = root.find(tip.contentItem, "thumbnail");
+                root.result.released = card.imageWidth > card.imageHeight;
+                root.place(30, 200);
             } else {
-                root.result.reopened = root.find(tip.contentItem).item !== null;
+                root.result.discarded = !root.find(tip.contentItem).active;
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
             step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_LONG_TITLE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    QtObject {
+        id: mock
+        property var previews: ({})
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step++ === 0) {
+                const half = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 950, height: 1040};
+                mock.previews = {2: half, 3: half};
+                const long = {id: 2, title: "Pull request #612 - swayshell - Mozilla Firefox"};
+                tip.entry = {window: long, windows: [long, {id: 3, title: "Other"}]};
+                tip.pointed = true;
+                return;
+            }
+            const title = root.collect(tip.contentItem, "thumbnailTitle", [])[0];
+            const cards = root.collect(tip.contentItem, "thumbnail", []);
+            console.log("TASKBAR " + JSON.stringify({lines: title.lineCount, cut: title.truncated,
+                level: cards[0].implicitHeight === cards[1].implicitHeight,
+                wide: cards.every(card => card.width >= Theme.scaled(272)),
+                radius: cards.every(card => card.radius === Theme.controlRadius)}));
+            Qt.quit();
         }
     }
 }

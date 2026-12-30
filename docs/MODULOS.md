@@ -159,8 +159,11 @@ aplicación pasa a la siguiente en cada clic cuando una de ellas ya tiene el
 foco. Si la aplicación está en el catálogo, el clic central abre otra ventana en
 lugar de cerrarlas; si no, las cierra. Para cerrarlas está el menú. La
 aplicación decide si admite otra ventana. Los anclados se comparten con Inicio y
-persisten en su archivo privado de preferencias. Los títulos se muestran como texto plano
-al pasar el puntero. El indicador distingue ventanas abiertas, activas y urgentes;
+persisten en su archivo privado de preferencias. Al pasar el puntero por un icono,
+un aviso muestra una tarjeta por ventana (hasta cinco): icono, título como texto
+plano en hasta dos líneas, botón ✕ y su imagen, o el icono si no está a la vista.
+Un clic en la tarjeta enfoca la ventana; ✕ la cierra sin enfocarla.
+El indicador distingue ventanas abiertas, activas y urgentes;
 el icono procede de la entrada de aplicación y del tema de iconos, con respaldo
 genérico. La rueda permite recorrer los botones que excedan `max-items`
 (1–20, defecto 8), también en barras verticales.
@@ -439,8 +442,9 @@ Reserva su espacio, así que no tapa las ventanas en mosaico; la pantalla comple
 lo cubre. Las acciones son las de la [barra de tareas](#barra-de-tareas-integrada):
 clic enfoca o lanza, clic central cierra y clic derecho abre el menú, que se
 despliega alejándose del borde. Un grupo de varias ventanas alterna entre ellas
-y abre otra con el clic central, como en la barra de tareas. El título aparece al pasar el puntero, como texto
-plano, y el indicador junto al borde distingue ventanas abiertas, activas y
+y abre otra con el clic central, como en la barra de tareas. Al pasar el puntero aparece el mismo aviso
+de tarjetas que en la barra de tareas (un clic enfoca la ventana y ✕ la cierra),
+y el indicador junto al borde distingue ventanas abiertas, activas y
 urgentes. Si no caben todas, la rueda recorre el resto. Sin ancladas ni ventanas
 abiertas, el Dock no se muestra.
 

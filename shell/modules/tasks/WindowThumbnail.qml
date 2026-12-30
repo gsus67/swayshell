@@ -15,23 +15,26 @@ Rectangle {
     property string title: ""
     // The notice is on screen.
     property bool showing: false
+    // Windows are being closed from the notice: the picture already taken stays.
+    property bool keeping: false
     // Limits of the picture, whose width follows the proportion of the window.
     property int pictureHeight: 120
-    property int minimumWidth: 128
+    property int minimumWidth: 272
     property int maximumWidth: 240
     property int padding: 6
     signal picked()
     signal closeRequested()
 
     // A window with no known size takes a usual proportion.
-    readonly property real ratio: crop && crop.width > 0 && crop.height > 0 ? crop.width / crop.height : 1.6
+    readonly property real ratio: preview.cut && preview.cut.width > 0 && preview.cut.height > 0
+        ? preview.cut.width / preview.cut.height : 1.6
     readonly property int imageWidth: Math.min(maximumWidth, Math.round(pictureHeight * ratio))
     readonly property int imageHeight: Math.round(imageWidth / ratio)
     readonly property int iconSize: Theme.scaled(16)
 
     implicitWidth: Math.max(minimumWidth, imageWidth) + 2 * padding
     implicitHeight: header.height + picture.height + 3 * padding
-    radius: Math.max(Theme.controlRadius, Theme.scaled(8))
+    radius: Theme.controlRadius
     color: hover.hovered ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
         : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
     border.width: hover.hovered ? Math.max(2, Theme.borderWidth) : Math.max(1, Theme.borderWidth)
@@ -84,7 +87,13 @@ Rectangle {
         x: thumbnail.padding
         y: thumbnail.padding
         width: thumbnail.width - 2 * thumbnail.padding
-        height: Math.max(thumbnail.iconSize, label.implicitHeight, closer.height)
+        // Room for two lines whatever the title, so the pictures of a row stay level.
+        height: Math.max(thumbnail.iconSize, closer.height, label.implicitHeight,
+            2 * Math.ceil(metrics.lineSpacing))
+        FontMetrics {
+            id: metrics
+            font: label.font
+        }
         AppIcon {
             id: mark
             anchors.verticalCenter: parent.verticalCenter
@@ -101,7 +110,8 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: thumbnail.title
             textFormat: Text.PlainText
-            maximumLineCount: 1
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            maximumLineCount: 2
             elide: Text.ElideRight
             color: Theme.text
             font.family: Theme.fontFamily
@@ -115,7 +125,10 @@ Rectangle {
             width: Theme.rowHeight
             height: Theme.rowHeight
             label: "✕"
-            description: I18n.t("taskbar.close")
+            description: thumbnail.title
+                ? I18n.t("taskbar.close_named", {title: thumbnail.title}) : I18n.t("taskbar.close")
+            // The end of a long title is what tells two windows apart.
+            accessibleNameLimit: 600
             onClicked: thumbnail.closeRequested()
         }
     }
@@ -176,6 +189,7 @@ Rectangle {
             height: thumbnail.imageHeight
             crop: thumbnail.crop
             showing: thumbnail.showing
+            keeping: thumbnail.keeping
         }
     }
 }

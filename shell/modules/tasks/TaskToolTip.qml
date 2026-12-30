@@ -115,11 +115,15 @@ PlainToolTip {
         chosen = true;
         release();
     }
+    // A window was closed from the notice: Sway moves the others, and their cards keep their picture.
+    property bool holding: false
+    onVisibleChanged: if (!visible) holding = false
     // With no card left the notice goes too: the icon may then stand for another application.
     function closeWindow(windowId: string): void {
         const target = windows.find(candidate => String(candidate.id) === windowId);
         if (!target) return;
         const last = windows.length === 1;
+        holding = true;
         taskbar?.dispatch(target.id, "kill");
         if (!last) return;
         chosen = true;
@@ -154,7 +158,7 @@ PlainToolTip {
                 WindowThumbnail {
                     required property string windowId
                     pictureHeight: tooltip.pictureHeight
-                    minimumWidth: Math.min(tooltip.widestPicture, Theme.scaled(128))
+                    minimumWidth: Math.min(tooltip.widestPicture, Theme.scaled(272))
                     maximumWidth: Math.min(tooltip.widestPicture, 2 * tooltip.pictureHeight)
                     padding: tooltip.cardPadding
                     crop: tooltip.taskbar?.previews?.[windowId] ?? null
@@ -164,6 +168,7 @@ PlainToolTip {
                         window => String(window.id) === windowId)?.title ?? "", 512)
                         || (tooltip.notice.lines[0] ?? "")
                     showing: tooltip.visible
+                    keeping: tooltip.holding
                     onPicked: tooltip.pick(windowId)
                     onCloseRequested: tooltip.closeWindow(windowId)
                 }
