@@ -281,7 +281,7 @@ class StopOnCloseTests(FlowCase):
         self.assertEqual(len(self.notices), 1)
 
     def test_only_a_new_disk_forgets_that_windows_was_installed(self):
-        windows_vm.mark_ready()
+        windows_vm.mark_ready(self.podman)
         windows_vm.write_state(complete=True)
         self.assertIs(windows_vm.read_state()["ready"], True)
         self.podman.objects = {}

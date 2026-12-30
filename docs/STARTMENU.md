@@ -930,7 +930,17 @@ ventana **Windows** (`windows_setup.py`):
 - **Detener** (`stop-windows-vm`): `podman stop` con 120 s de margen para que
   Windows se apague. No actúa mientras otra ventana crea o abre la máquina.
 - **Reparar** (`repair-windows-vm`): tras confirmar, recrea el contenedor con la
-  imagen fijada y el mismo volumen y secreto. Sirve también para actualizar.
+  imagen fijada, el mismo volumen y secreto, y la memoria, los núcleos y el
+  tamaño de disco que ya usaba: los anotados en el archivo de estado o, si no
+  constan, los del contenedor. Sirve también para actualizar. Si no se pueden
+  saber, no cambia nada: con contenedor, vuelve a intentarlo y, si sigue igual,
+  quita la máquina conservando los datos y usa «Instalar»; sin contenedor, usa
+  «Instalar» y elige un disco no menor que el que tenía. Un estado anterior a
+  v0.1.127 se toma por los valores originales (4 GB de memoria, 2 núcleos y
+  disco de 64 GB). Límite conocido: v0.1.127 también podía dejar un estado así,
+  como `{"version": 1}`, aunque hubieras elegido otros valores. Si elegiste un
+  disco mayor y el contenedor no existe o no se puede leer, no uses «Reparar»:
+  usa «Instalar» y elige ese tamaño.
 - **Quitar** (`remove-windows-vm`): Eliminar → Herramientas. La primera
   confirmación borra contenedor, imagen y acceso directo, además del certificado
   que FreeRDP guardó para `127.0.0.1:13389`. La segunda, con «no» por defecto,

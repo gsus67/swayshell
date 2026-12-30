@@ -13,8 +13,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Instalar, reparar, cambiar memoria o núcleos y quitar deciden igual, a partir de si existe el
   disco y de lo que digan el contenedor y el archivo de estado. «Reparar» y cambiar memoria o
   núcleos no tocan nada si no se sabe. «Instalar» pide que escribas los valores (en la ventana, que
-  confirmes el disco) y, si falla, el tamaño sigue constando como desconocido. El disco se anota
-  antes de crearlo.
+  confirmes el disco) y, si falla, el tamaño sigue constando como desconocido. Si la ventana tiene
+  que instalar Podman y entonces aparece un disco así, se detiene sin crear nada; al volver pide la
+  confirmación. El disco se anota antes de crearlo.
+  Un estado de v0.1.127 sin los recursos, pero con el disco usado o Windows instalado, también es de
+  tamaño desconocido si el contenedor no lo dice; alcanza a las máquinas anteriores que v0.1.127
+  llegó a abrir. Límite conocido: un estado sin recursos ni esas marcas, como `{"version": 1}`, no
+  se distingue del de una versión anterior y se toma por los valores originales (disco de 64 GB),
+  aunque v0.1.127 también podía dejarlo tras elegir otros.
 
 ## v0.1.127
 

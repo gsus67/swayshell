@@ -516,8 +516,9 @@ def disk_size(volume, container, state):
         return NO_DISK, saved
     if found := saved or container:
         return KNOWN_SIZE, found
-    # Un estado legible sin «resources» es de una versión anterior, que solo usaba los originales.
-    if state and "resources" not in state:
+    # Un estado legible sin estas claves es anterior a v0.1.127, que solo usaba los originales.
+    # v0.1.127 ya dejaba elegir y, con «disk_used» o «ready», omitía «resources» si no los sabía.
+    if state and not {"resources", "disk_used", "ready"} & state.keys():
         return KNOWN_SIZE, dict(RESOURCES)
     return UNKNOWN_SIZE, {}
 
@@ -587,12 +588,16 @@ def write_state(path=None, *, complete=False, replaced=False, resources=None, ne
     atomic_json(path or state_path(), data)
 
 
-def mark_ready():
+def mark_ready(runner):
     """Anota que Windows ya está instalado: su RDP ha respondido."""
     state = read_state() or {}
-    if state.get("ready") is not True:
-        # Sin un estado legible no se sabe el tamaño: no debe parecer de una versión anterior.
-        atomic_json(state_path(), {**(state or {"resources": None}), "ready": True})
+    if state.get("ready") is True:
+        return
+    if "resources" not in state:
+        # Con «ready» y sin «resources» parecería de v0.1.127: antes se anota lo que usa la máquina.
+        _, resources = disk_size(True, _container_resources(runner), state)
+        state = {**state, "resources": resources or None}
+    atomic_json(state_path(), {**state, "ready": True})
 
 
 def owned(kind="container", *, runner=None):
@@ -791,6 +796,8 @@ def install(*, ensure, language, runner=None, setup=None):
 
 def _install(ensure, language, runner, setup):
     report = setup.report if setup else lambda step: None
+    # Sin Podman, status() no pudo mirar el disco y la ventana no ha podido pedir que se confirme.
+    unseen = setup is not None and not podman_installed()
     if (result := ensure()) != 0:
         return result
     report("check")
@@ -806,6 +813,10 @@ def _install(ensure, language, runner, setup):
         state = read_state() or {}
         size, saved = current_size(found, state, runner)
         unknown = size == UNKNOWN_SIZE
+        if unknown and unseen:
+            # Al volver a la ventana, status() ya ve el disco y pide confirmarlo.
+            print(t("startmenu.windows_vm_size_unknown_install"))
+            return 1
         # Un disco que ya se usó, o del que no se sabe, no admite dar por buenos otros valores.
         kept = unknown or (size == KNOWN_SIZE and disk_in_use(state))
         complete = size != NO_DISK and bool(state.get("complete"))
@@ -869,7 +880,10 @@ def _install(ensure, language, runner, setup):
         report("start")
         if code := _step(runner, start_argv()):
             return code
-        write_state(complete=bool((read_state() or {}).get("complete")), disk_used=True)
+        state = read_state() or {}
+        # Con «disk_used» y sin «resources» parecería de v0.1.127: se anota lo que usa la máquina.
+        _, resources = current_size(found, state, runner)
+        write_state(complete=bool(state.get("complete")), resources=resources, disk_used=True)
     if not (read_state() or {}).get("complete"):
         if setup is None and (code := _show_password(runner)):
             return code
@@ -1005,7 +1019,7 @@ def open_vm(*, runner=None, popen=None):
         if code := _step(runner, start_argv()):
             return code
         if _wait_for_rdp():
-            mark_ready()
+            mark_ready(runner)
             code, password = _password(runner)
             if code:
                 return code
@@ -1109,7 +1123,7 @@ def stop_on_close(*, runner=None):
                 if not rdp_ready():
                     _notify(t("startmenu.windows_vm_still_installing"), runner)
                     return 0
-                mark_ready()
+                mark_ready(runner)
             code = _stop(runner)
         except (OSError, subprocess.SubprocessError):
             code = 1

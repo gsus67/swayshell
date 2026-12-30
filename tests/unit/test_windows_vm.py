@@ -988,7 +988,7 @@ class RemoveTests(FlowCase):
                 path.unlink(missing_ok=True)
                 if text is not None:
                     path.write_text(text)
-                windows_vm.mark_ready()
+                windows_vm.mark_ready(self.podman)
                 self.assert_repair_needs_install()
 
     def test_a_failed_install_over_an_unknown_size_keeps_it_unknown(self):

@@ -28,6 +28,9 @@ STATES = {
     "partial": '{"resources": {"ram": 8}}',
     "legacy": '{"version": 1}',
     "legacy_complete": '{"version": 1, "complete": true}',
+    # v0.1.127 ya dejaba elegir tamaño y omitía «resources» si no lo conocía.
+    "v127_disk_used": '{"version": 1, "disk_used": true}',
+    "v127_ready": '{"version": 1, "ready": true}',
     "saved": json.dumps({"resources": SAVED}),
     "saved_used": json.dumps({"resources": SAVED, "disk_used": True}),
 }
@@ -42,6 +45,7 @@ def expected(volume, container, state):
         return KNOWN, SAVED
     if container == "readable":
         return KNOWN, CONTAINER
+    # «v127_…» no entra aquí: sin recursos ni contenedor no se sabe.
     if state.startswith("legacy"):
         return KNOWN, ORIGINAL
     return UNKNOWN, {}
@@ -203,8 +207,39 @@ class SizeTableTests(FlowCase):
 
     def test_marking_windows_ready_changes_no_size(self):
         for *_, want in self.combinations(volumes=(True,)):
-            windows_vm.mark_ready()
+            windows_vm.mark_ready(self.podman)
             self.assertEqual(self.size(), want)
+
+    def test_starting_the_machine_changes_no_size(self):
+        for *_, want in self.combinations(volumes=(True,), containers=("readable", "unreadable")):
+            result, _ = self.call(windows_vm.install, ensure=lambda: 0, language="es",
+                                  setup=windows_vm.Unattended())
+            self.assertEqual(result, 0)
+            self.assertEqual(self.size(), want)
+
+    def test_the_window_cannot_install_over_a_disk_it_could_not_see(self):
+        warning = windows_vm.t("startmenu.windows_vm_size_unknown_install")
+        for state in ("missing", "null_used"):
+            with self.subTest(state=state):
+                self.facts(True, "absent", state)
+                before = windows_vm.read_state()
+                installed = []
+                with patch.object(windows_vm, "podman_installed", side_effect=lambda: bool(installed)), \
+                        patch.object(windows_setup.maintenance, "component_available", return_value=True):
+                    # Sin Podman la ventana no ve el disco y manda sus valores sin confirmar.
+                    self.assertEqual(windows_setup.status(self.podman)["size_unknown"], "")
+                    result, output = self.call(windows_vm.install,
+                                               ensure=lambda: installed.append(True) or 0,
+                                               language="es", setup=windows_vm.Unattended(ORIGINAL))
+                    self.assertEqual((result, self.podman.changes), (1, []))
+                    self.assertEqual(windows_vm.read_state(), before)
+                    self.assertIn(warning, output)
+                    # Al volver ya lo ve, pide confirmarlo y entonces instala.
+                    self.assertEqual(windows_setup.status(self.podman)["size_unknown"], warning)
+                    result, _ = self.call(windows_vm.install, ensure=lambda: 0, language="es",
+                                          setup=windows_vm.Unattended(CHOSEN))
+                    self.assertEqual(result, 0)
+                    self.assertIn(windows_vm.run_argv("es", CHOSEN), self.podman.argvs)
 
     def test_the_window_asks_before_installing_over_an_unknown_size(self):
         for _, container, _, want in self.combinations():
