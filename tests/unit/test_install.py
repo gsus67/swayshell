@@ -2282,6 +2282,17 @@ class InstallTests(unittest.TestCase):
         log = self.home / "swaymsg.log"
         self.assertNotIn("reload", log.read_text().splitlines() if log.exists() else [])
 
+    def test_a_read_only_sway_config_gets_no_new_shortcuts_without_the_installer(self):
+        self.installed_before_the_new_shortcuts()
+        before = self.sway_config.read_bytes()
+        self.sway_config.chmod(0o444)
+        result = self.cli("apply", "--if-missing")
+        # The service still starts: it only warns.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), before)
+        self.assertEqual(self.sway_config.stat().st_mode & 0o777, 0o444)
+        self.assertIn(str(self.sway_config), result.stderr)
+
     def test_without_a_sway_session_no_reload_is_asked_for(self):
         self.installed_before_the_new_shortcuts()
         self.env.pop("SWAYSOCK", None)

@@ -871,6 +871,9 @@ def add_new_shortcuts(keybindings):
     target = config.resolve()
     if not shortcuts_untouched(content, target, keybindings):
         return
+    # write_file replaces the file, so a read-only one has to be refused here, as the installer does.
+    if not os.access(target, os.W_OK):
+        raise PermissionError(t("autostart.file_writable", target=target))
     index = lines.index(include)
     lines[index:index] = [line + b"\n" for line in new_shortcuts(content, target)]
     write_file(target, b"".join(lines), target.stat().st_mode & 0o777)
