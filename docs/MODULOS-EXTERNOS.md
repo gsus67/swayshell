@@ -287,10 +287,36 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
 
 El ayudante no viene instalado: se instala con `scripts/install.sh --driver-permissions`
 (`scripts/udev_helper_setup.py`, que pide `sudo` y envía a root los bytes ya leídos y
-comprobados por SHA-256) y la desinstalación lo quita junto con las reglas que generó.
-Un proceso que ya se ejecute como el mismo usuario podría invocar `pkexec` con esos
-argumentos, pero Polkit sigue pidiendo la contraseña y solo se puede escribir esa
-regla fija. SELinux, firewalld y Polkit se mantienen activos.
+comprobados por SHA-256) o, si falta o está desactualizado, al instalar o activar desde el gestor
+un módulo con receta, con el botón «Configurar» o con
+`swayshellctl module setup ID` (ver abajo; en esos casos con `pkexec`). Queda instalado de forma
+permanente y la desinstalación lo quita junto con las reglas que generó.
+Un proceso que ya se ejecute como el mismo usuario podría invocar `pkexec` con el ayudante,
+pero Polkit sigue pidiendo la contraseña y el ayudante solo hace lo que lleva fijado: escribir o
+quitar esas reglas y, con `--setup ID`, instalar además los paquetes de Fedora escritos para esa
+receta. SELinux, firewalld y Polkit se mantienen activos.
+
+### Configuración en un paso (`module setup`)
+
+Algunos módulos tienen una receta incluida en swayshell (por ahora, `thermalright-lcd`): el módulo
+no la declara ni la puede cambiar. El gestor muestra lo que se instalará antes de instalarlo o
+activarlo (también en la ventana Sí/No) y, al hacerlo, la configuración se completa sola: no hay un
+segundo botón, solo se pide la contraseña si hay que instalar algo. Si no arrancó o no terminó
+(dispositivo sin conectar, contraseña cancelada, activado desde una terminal), quedan el botón
+«Configurar» («Reintentar» si falló). Desde una terminal:
+
+- `swayshellctl module setup ID`: en Fedora, instala los paquetes de Fedora que falten y el permiso
+  del dispositivo con una sola contraseña (y el ayudante, si falta o está desactualizado); después
+  ejecuta, con tu usuario y desde la copia autorizada, la preparación y el servicio del módulo.
+  Con el dispositivo desconectado y sin su permiso no pide la contraseña ni instala nada.
+  Con el módulo desactivado tampoco hace nada.
+- `swayshellctl module setup ID --check`: dice lo que falta; solo lee archivos.
+- `swayshellctl module setup ID --remove`: detiene el servicio que arrancó la configuración. No
+  desinstala paquetes, ni el permiso, ni el ayudante.
+
+Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio también se detiene, y
+`scripts/install.sh --uninstall` lo detiene al desinstalar swayshell (salvo que la aplicación
+instalada sea de otra copia).
 
 ## Registro y cambios
 
