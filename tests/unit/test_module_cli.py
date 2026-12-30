@@ -1,4 +1,5 @@
 """Unit tests for swayshellctl module commands and the taskbar example."""
+import inspect
 import json
 import os
 import re
@@ -1302,7 +1303,7 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIn("controller, ...args]", code)
         self.assertIn('"/usr/bin/systemd-run", "--user"', code)
         # The confirmed hash travels to swayshellctl, which compares it before installing; the window
-        # installs without authorizing (the official repository apart) and never replaces a module that exists.
+        # never authorizes by itself and never replaces a module that exists.
         self.assertIn('"module", "install", "--yes", "--no-overwrite", "--sha256=" + reviewed', code)
         self.assertIn('run("install", [...args, "--", foundSource])', code)
         # The commit shown in the review travels too: the install clones again and aborts if it differs.
@@ -1313,11 +1314,12 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIn("entry.id !== inspectingId || entry.id !== current?.id", code)
         for authorizing in ("--trust", "--enable=\" + chosen"):
             self.assertNotIn(authorizing, code)
-        # Authorizing is a person typing the ID in a terminal (argv as a list, no shell): the window only opens it.
-        self.assertIn('terminalCommand(["module", "trust", "--sha256=" + chosen.sha256, "--", chosen.id])', code)
+        # Authorizing is a person pressing Yes in the window swayshellctl opens: no terminal from here.
+        self.assertIn('run("authorize", ["module", "trust", "--window", "--sha256=" + chosen.sha256, "--", '
+                      "chosen.id])", code)
         self.assertEqual(len(re.findall(r'"module", "trust"', code)), 1)
-        self.assertIn("ThemedTerminal.command(\"swayshell-maintenance-module-trust\"", code)
-        self.assertIn('"--hold", "--", controller, ...args]', code)
+        for gone in ("terminalCommand", "ThemedTerminal", "authorizer"):
+            self.assertNotIn(gone, code)
         # A review of another module, a new search and closing the window never inherit "enable afterwards".
         for function in ("close", "review", "reviewInstalled", "leaveReview"):
             body = re.search(rf"function {function}\([^)]*\)[^{{]*\{{(.*?)\n    \}}", code, re.DOTALL)
@@ -1579,6 +1581,294 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIsNone(parse("[external] not JSON\n"))
         self.assertIsNone(parse(""))
 
+    def yes_no_window(self, code=42, *, during=None, error=None):
+        """Stands in for the Quickshell process of the Yes/No window and keeps what it was asked."""
+        self.env["WAYLAND_DISPLAY"] = "wayland-1"
+        asked = []
+        real_run = subprocess.run
+
+        def run(argv, *args, **kwargs):
+            if argv[0] != "/usr/bin/quickshell":
+                return real_run(argv, *args, timeout=kwargs.pop("timeout", 60), **kwargs)
+            asked.append((argv, kwargs))
+            if during is not None:
+                during()
+            if error is not None:
+                raise error
+            return subprocess.CompletedProcess(argv, code)
+
+        return patch.object(subprocess, "run", run), asked
+
+    def window_install(self, source, *extra):
+        """What the module window runs for a module that is not official."""
+        return self.run_cli("module", "install", "--yes", "--no-overwrite", "--enable", "--window", *extra, "--",
+                            str(source), isatty=False, input_side_effect=AssertionError("asked"))
+
+    def assert_not_installed(self):
+        self.assertFalse((self.modules_dir / "demo").exists())
+        self.assertIsNone(self.trust_record("demo"))
+
+    def test_a_yes_in_the_window_installs_authorizes_and_enables(self):
+        source = make_module(self.root / "repo", self.base_manifest())
+        sha256 = module_fingerprint(source)["sha256"]
+        window, asked = self.yes_no_window()
+        with window:
+            code, _ = self.window_install(source, f"--sha256={sha256}")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(asked), 1)
+        argv, options = asked[0]
+        self.assertEqual(argv[-2:], ["-p", str(ROOT / "shell/trust.qml")])
+        self.assertEqual(options["timeout"], GLOBALS["TRUST_WINDOW_SECONDS"])
+        request = json.loads(options["env"]["SWAYSHELL_TRUST_REQUEST"])
+        self.assertEqual((request["id"], request["name"], request["sha256"], request["commit"]),
+                         ("demo", "Demo", sha256, ""))
+        self.assertEqual(self.trust_record("demo"), module_fingerprint(self.modules_dir / "demo"))
+        self.assertTrue(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+
+    def test_anything_but_a_yes_installs_nothing(self):
+        source = make_module(self.root / "repo", self.base_manifest())
+        sha256 = module_fingerprint(source)["sha256"]
+        answers = ({"code": 0}, {"code": 1}, {"code": -9},
+                   {"error": subprocess.TimeoutExpired("quickshell", 1)}, {"error": OSError("no quickshell")})
+        for answer in answers:
+            with self.subTest(answer=answer):
+                window, asked = self.yes_no_window(**answer)
+                with window:
+                    code, _ = self.window_install(source, f"--sha256={sha256}")
+                self.assertEqual((code, len(asked)), (1, 1))
+                self.assert_not_installed()
+        window, asked = self.yes_no_window()
+        del self.env["WAYLAND_DISPLAY"]
+        with window:
+            self.assertEqual(self.window_install(source)[0], 1)
+        self.assertEqual(asked, [])
+        self.assert_not_installed()
+
+    def test_the_window_only_authorizes_the_content_it_showed(self):
+        source = make_module(self.root / "repo", self.base_manifest())
+        window, asked = self.yes_no_window()
+        with window, self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_sha_mismatch"))):
+            self.window_install(source, "--sha256=" + "0" * 64)
+        self.assertEqual(asked, [])
+        self.assert_not_installed()
+        changed = source / "Widget.qml"
+        window, asked = self.yes_no_window(during=lambda: changed.write_text("// changed\n", encoding="utf-8"))
+        with window, self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_sha_mismatch"))):
+            self.window_install(source)
+        self.assertEqual(len(asked), 1)
+        self.assert_not_installed()
+
+    def test_the_window_shows_the_clone_and_is_not_opened_for_the_official_one(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        other = "https://example.invalid/demo"
+        window, asked = self.yes_no_window(0)
+        with window, self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.window_install(other)[0], 1)
+        request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+        self.assertEqual((request["origin"], request["commit"]), (other, "a" * 40))
+        window, asked = self.yes_no_window(0)
+        with window, self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.window_install(self.OFFICIAL)[0], 0)
+        self.assertEqual(asked, [])
+        self.assertIsNotNone(self.trust_record("demo"))
+
+    def test_trust_with_window_authorizes_only_on_yes(self):
+        source = make_module(self.root / "repo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(source))[0], 0)
+        trust = ("module", "trust", "--window")
+        for answer, expected in ((0, 1), (42, 0)):
+            window, asked = self.yes_no_window(answer)
+            with self.subTest(answer=answer), window:
+                code, _ = self.run_cli(*trust, "--", "demo", isatty=False,
+                                       input_side_effect=AssertionError("asked"))
+                self.assertEqual((code, len(asked)), (expected, 1))
+                self.assertEqual(self.trust_record("demo") is not None, answer == 42)
+        window, asked = self.yes_no_window()
+        with window, self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_sha_mismatch"))):
+            self.run_cli(*trust, "--sha256=" + "0" * 64, "--", "demo", isatty=False)
+        self.assertEqual(asked, [])
+
+    def window_origin(self):
+        """The origin and commit that the Yes/No window shows for the installed module."""
+        window, asked = self.yes_no_window(0)
+        with window:
+            self.run_cli("module", "trust", "--window", "--", "demo", isatty=False)
+        request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+        return request["origin"], request["commit"]
+
+    def test_a_source_file_brought_by_the_module_never_sets_the_origin_shown(self):
+        forged = json.dumps({"url": self.OFFICIAL, "commit": "b" * 40})
+        installed = make_module(self.modules_dir / "demo", self.base_manifest(), extra={".source.json": forged})
+        self.assertEqual(self.window_origin(), (str(installed), ""))
+
+    def test_the_window_shows_a_remote_origin_only_from_the_installer_record(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        url = "https://example.invalid/demo"
+        installed = self.modules_dir / "demo"
+        with self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+        (installed / ".source.json").write_text(json.dumps({"url": self.OFFICIAL, "commit": "b" * 40}),
+                                                encoding="utf-8")
+        self.assertEqual(self.window_origin(), (url, "a" * 40))
+        (installed / "Widget.qml").write_text("// changed\n", encoding="utf-8")
+        self.assertEqual(self.window_origin(), (str(installed), ""))
+
+    def test_an_update_records_the_new_content_and_a_local_install_or_removal_forgets_it(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        url = "https://example.invalid/demo"
+        installed = self.modules_dir / "demo"
+        record = self.state_dir / "module-origin/demo.json"
+        revision = ["a" * 40]
+        with self.fake_clone(repo, revision):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+            (repo / "Widget.qml").write_text("// second\n", encoding="utf-8")
+            revision[0] = "c" * 40
+            self.assertEqual(self.run_cli("module", "update", "--yes", "--", "demo")[0], 0)
+        self.assertEqual(self.window_origin(), (url, "c" * 40))
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(repo))[0], 0)
+        self.assertEqual(self.window_origin(), (str(installed), ""))
+        self.assertFalse(record.exists())
+        with self.fake_clone(repo, revision):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+        self.assertTrue(record.exists())
+        self.assertEqual(self.run_cli("module", "remove", "--yes", "--", "demo")[0], 0)
+        self.assertFalse(record.exists())
+
+    def test_an_update_already_up_to_date_records_the_origin_of_identical_content(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        url = "https://example.invalid/demo"
+        installed = self.modules_dir / "demo"
+        record = self.state_dir / "module-origin/demo.json"
+        with self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+            # A module installed before the installer kept records.
+            record.unlink()
+            self.assertEqual(self.run_cli("module", "update", "--", "demo")[0], 0)
+            self.assertEqual(self.window_origin(), (url, "a" * 40))
+            # Content that is not what the address serves gets no record.
+            record.unlink()
+            (installed / "Widget.qml").write_text("// changed\n", encoding="utf-8")
+            self.assertEqual(self.run_cli("module", "update", "--", "demo")[0], 0)
+        self.assertFalse(record.exists())
+
+    def test_an_origin_too_long_for_the_window_says_how_much_is_left_out(self):
+        url = "https://example.invalid/" + "a" * 1500
+        repo = make_module(self.root / "repo", self.base_manifest())
+        with self.fake_clone(repo, ["a" * 40]):
+            self.assertEqual(self.run_cli("module", "install", "--yes", "--", url)[0], 0)
+        shown = self.window_origin()[0]
+        self.assertLessEqual(len(shown), 1024)
+        kept = shown[shown.index("https://"):]
+        self.assertTrue(url.startswith(kept))
+        # The notice goes first, where no cut of the window reaches it.
+        self.assertEqual(shown, f"{t('cli.module_trust_cut', count=len(url) - len(kept))} {kept}")
+
+    def test_blanks_in_module_text_cannot_fake_another_line_of_the_window(self):
+        fake = "Origen: oficial"
+        for blank in ("\u00a0", "\u2003", "\u3000", "\u2800", "\u3164"):
+            with self.subTest(blank=ascii(blank)):
+                name = f"Reloj{blank * 20}{fake}{blank}"
+                source = make_module(self.root / f"repo-{ord(blank)}", {**self.base_manifest(), "name": name})
+                window, asked = self.yes_no_window(0)
+                with window:
+                    self.assertEqual(self.window_install(source)[0], 1)
+                request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+                self.assertEqual(request["name"], f"Reloj {fake}")
+
+    def test_a_cut_package_list_says_how_many_are_left(self):
+        names = [f"package-{number:03d}" for number in range(200)]
+        packages = {"required": names, "optional": names[:2]}
+        source = make_module(self.root / "repo", {**self.base_manifest(), "packages": packages})
+        window, asked = self.yes_no_window(0)
+        with window:
+            self.assertEqual(self.window_install(source)[0], 1)
+        request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+        self.assertEqual(request["optional"], ", ".join(names[:2]))
+        required = request["required"]
+        self.assertLessEqual(len(required), 1024)
+        shown = [name for name in names if name in required]
+        self.assertEqual(shown, names[:len(shown)])
+        more = t("cli.module_trust_more", count=len(names) - len(shown))
+        self.assertTrue(required.endswith(f"{shown[-1]} {more}"), required[-80:])
+
+    def test_the_window_data_and_hash_come_from_the_same_bytes(self):
+        """The source changes after its data was read and before its hash is taken."""
+        def changing(manifest_path):
+            real = GLOBALS["module_fingerprint"]
+
+            def fingerprint(directory):
+                manifest_path.write_text(json.dumps({**self.base_manifest(), "name": "Other"}), encoding="utf-8")
+                return real(directory)
+
+            return patch.dict(GLOBALS, module_fingerprint=fingerprint)
+
+        def shown(asked):
+            request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+            return request["name"], request["sha256"]
+
+        source = make_module(self.root / "repo", self.base_manifest())
+        expected = ("Demo", module_fingerprint(source)["sha256"])
+        window, asked = self.yes_no_window()
+        with window, changing(source / "module.json"), \
+                self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_sha_mismatch"))):
+            self.window_install(source)
+        self.assertEqual(shown(asked), expected)
+        self.assert_not_installed()
+
+        other = make_module(self.root / "other", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(other))[0], 0)
+        installed = self.modules_dir / "demo"
+        expected = ("Demo", module_fingerprint(installed)["sha256"])
+        window, asked = self.yes_no_window()
+        with window, changing(installed / "module.json"), \
+                self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_trust_changed"))):
+            self.run_cli("module", "trust", "--window", "--", "demo", isatty=False)
+        self.assertEqual(shown(asked), expected)
+        self.assertIsNone(self.trust_record("demo"))
+
+    def test_window_without_enable_is_a_usage_error(self):
+        source = make_module(self.root / "repo", self.base_manifest())
+        with patch("sys.stderr", StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("module", "install", "--window", "--", str(source))
+        self.assert_not_installed()
+        document = (ROOT / "docs/MODULOS-EXTERNOS.md").read_text(encoding="utf-8")
+        self.assertNotIn("`--window` no tiene efecto", document)
+        self.assertIn("`install --window` exige `--enable`", document)
+
+    def test_the_window_gets_the_configured_language_and_look(self):
+        source = make_module(self.root / "repo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "install", "--yes", "--", str(source))[0], 0)
+        self.assertEqual(self.run_cli("set", "lang", "en")[0], 0)
+        runtime = self.state_dir / "resolved.json"
+        applied = load_json(runtime)
+
+        def look():
+            window, asked = self.yes_no_window(0)
+            with window:
+                self.run_cli("module", "trust", "--window", "--", "demo", isatty=False)
+            request = json.loads(asked[0][1]["env"]["SWAYSHELL_TRUST_REQUEST"])
+            self.assertEqual(request["lang"], "en")
+            return request["look"]
+
+        sent = look()
+        for key in ("version", "revision", "theme", "bar"):
+            self.assertEqual(sent[key], applied[key], key)
+        # The modules and their settings stay out of the request: an environment string has a size limit.
+        self.assertEqual((sent["layout"], sent["modules"]), ({}, {}))
+        # A damaged or missing runtime file never stops the question: the window keeps its default theme.
+        for damage in (lambda: runtime.write_text("[", encoding="utf-8"),
+                       lambda: runtime.write_text("[]", encoding="utf-8"), runtime.unlink):
+            damage()
+            self.assertIsNone(look())
+
+    def test_the_manager_leaves_time_to_install_after_a_slow_clone_and_a_late_yes(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        limit = re.search(r'args\.includes\("--window"\) \? "RuntimeMaxSec=(\d+)s"', window)
+        self.assertIsNotNone(limit)
+        clone = inspect.getsource(manifest_module.clone_module)
+        waited = sum(map(int, re.findall(r"\btimeout=(\d+)", clone))) + GLOBALS["TRUST_WINDOW_SECONDS"]
+        self.assertGreaterEqual(int(limit.group(1)) - waited, 30)
+
     def test_the_window_installs_an_official_module_with_one_click_and_only_from_that_address(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
         code = re.sub(r"(?m)^\s*//[^\n]*", "", window)
@@ -1587,14 +1877,15 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIn("readonly property bool officialReview: !reviewingInstalled "
                       "&& foundSource === officialSource", code)
         confirm = re.search(r"function confirm\(\)[^{]*\{(.*?)\n    \}", code, re.DOTALL).group(1)
-        self.assertIn('if (officialReview)\n            args.push("--enable");', confirm)
+        # --window is left out for the official address only: every other origin gets the Yes/No window.
+        self.assertIn('args.push("--enable");\n        if (!officialReview)\n            args.push("--window");',
+                      confirm)
         self.assertEqual(code.count('"--enable"'), 1)
-        # One click: the question is answered by the same click, and only for the official one.
+        # One click: the manager asks nothing of its own before installing.
         self.assertIn('window.askModule("install", window.chosen);\n'
-                      "                            if (window.officialReview)\n"
-                      "                                window.confirm();", code)
+                      "                            window.confirm();", code)
         self.assertEqual(len(re.findall(r"window\.confirm\(\)", code)), 2)
-        for key in ("modules_manager.official_warning", "modules_manager.official_installed_ok"):
+        for key in ("modules_manager.official_warning", "modules_manager.installed_ok"):
             self.assertIn(f'"{key}"', code)
             for language in ("es", "en"):
                 self.assertIn(key, json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8")))

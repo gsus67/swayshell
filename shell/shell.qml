@@ -47,12 +47,25 @@ ShellRoot {
                                       openModule: (moduleId, output) => root.openModule(moduleId, output),
                                       standsInFor: (buttonId, output) => root.standsInFor(buttonId, output),
                                       openTaskManager: () => root.openTaskManager(),
+                                      launcher: taskbarLoader.item?.applications ?? menuApplications,
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
                                       displayEnabled: root.runtime.modules.display !== undefined,
                                       overflow: root.overflowEntries,
                                       layoutOff: elevenCopy.turnedOff.concat(crystalCopy.turnedOff),
                                       openStartPage: (page, output) => root.openStartPage(page, output)})
     signal panelRequested(string moduleId, string output)
+
+    // The Start menu closes as soon as it asks for an application, so what launches it, and writes the recent
+    // entry, lives in the shell. With the task bar, its service does both.
+    ApplicationService {
+        id: menuApplications
+        autoScan: false
+        // Delayed: every apply sets the theme before it loads or drops the task bar.
+        Binding on preferencesEnabled {
+            delayed: true
+            value: root.loadedRevision !== "" && !taskbarLoader.item && (Theme.eleven || Theme.crystal)
+        }
+    }
 
     // Both run later: they close or replace the panel that is asking.
     function openTaskManager() {

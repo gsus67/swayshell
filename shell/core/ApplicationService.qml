@@ -131,6 +131,14 @@ Scope {
     }
     readonly property bool launchPending: launchDeadline.running || launchResultPending
     signal launchFinished(bool success, var origin)
+    // The Start menu is gone by the time its launch fails: the desktop is told instead.
+    onLaunchFinished: (success, origin) => {
+        if (success || origin !== "startmenu")
+            return;
+        console.warn(I18n.t("startmenu.launch_failed"));
+        Quickshell.execDetached(["/usr/bin/notify-send", "--",
+            I18n.t("startmenu.apps"), I18n.t("startmenu.launch_failed")]);
+    }
 
     // Packaged icons come first for known entries; user applications pass themeFirst so their theme icon wins.
     function appIcon(ids: var, candidates: var, generic: string, themeFirst = false): string {
@@ -140,15 +148,17 @@ Scope {
             {themeFirst: themeFirst, generic: generic});
     }
 
-    function launch(entry: var, origin = null, newWindow = false): void {
+    // True when this request started a launch, whose end launchFinished tells.
+    function launch(entry: var, origin = null, newWindow = false): bool {
         if (launchPending || launcher.running)
-            return;
+            return false;
         launchingEntry = entry;
         launchingOrigin = origin;
         launcher.command = ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/launch.py"),
             entry.path, ...(newWindow ? ["--new-window"] : [])];
         launchDeadline.start();
         launcher.running = true;
+        return true;
     }
 
     Timer {

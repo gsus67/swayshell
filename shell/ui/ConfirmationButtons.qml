@@ -11,6 +11,8 @@ Row {
     property int buttonHeight: Theme.rowHeight
     // What is being confirmed; announced with «Cancel», which takes the keyboard when the prompt opens.
     property string question: ""
+    property string cancelLabel: I18n.t("common.cancel")
+    property string confirmLabel: I18n.t("common.confirm")
     // A control above the buttons that joins the keyboard cycle while it is visible (for example
     // the acknowledgement of a dangerous change): Tab goes Cancel, Confirm, it, Cancel; Shift+Tab
     // the other way and Up reaches it. It points back to these buttons with `cancelItem`/`confirmItem`.
@@ -41,7 +43,7 @@ Row {
 
     ConfirmationButton {
         id: cancelButton
-        label: I18n.t("common.cancel")
+        label: row.cancelLabel
         description: row.question === "" ? "" : label + ". " + row.question
         other: confirmButton
         KeyNavigation.tab: confirmButton
@@ -51,7 +53,7 @@ Row {
 
     ConfirmationButton {
         id: confirmButton
-        label: I18n.t("common.confirm")
+        label: row.confirmLabel
         other: cancelButton
         KeyNavigation.tab: row.stop ? row.stop : cancelButton
         KeyNavigation.backtab: cancelButton

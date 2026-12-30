@@ -18,6 +18,29 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   entero. El orden de los anclados se guarda con los anclados (también cambia en Inicio); el de los demás
   dura mientras sigan abiertos. Con `bar.dragReorder` desactivado no se mueven. Si los iconos ocupan todo
   el módulo, este ya no se arrastra desde ellos, y la lista que no cabe se desplaza con la rueda.
+- **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
+  pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
+  misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.
+- **El menú Inicio se cierra en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
+  terminaba el lanzamiento. El lanzamiento y el guardado de recientes ya no dependen del menú: siguen
+  aunque se abra otro panel o se vuelva a pedir Inicio, que se abre como siempre. Si la aplicación no se
+  puede abrir, lo dice una notificación del escritorio; si no está `notify-send` (`libnotify`), solo
+  queda en el diario. Si se pide una aplicación mientras otra
+  todavía se está abriendo, el menú ya no lo ignora en silencio: lo dice.
+
+## v0.1.128
+
+- **Autorizar un módulo ya no pide una terminal desde la ventana de módulos.** Una ventana aparte muestra
+  el nombre del módulo y el aviso de riesgo, y pregunta Sí o No: solo «Sí» autoriza, el foco empieza en
+  «No» y «Sí» se activa al cabo de un segundo. El ID, el origen, el commit, el SHA-256 y lo que el módulo
+  declara están tras el botón «Detalles», cerrado en cada petición; las listas de paquetes que no caben
+  dicen cuántos faltan y los datos y el SHA-256 salen de la misma copia del módulo. En la terminal se sigue
+  escribiendo el ID. La ventana sale en el idioma configurado y con el tema aplicado.
+- **Ventana de autorización: todo se puede leer y el origen es completo o lo avisa.** Lo que no cabe tiene
+  barra de desplazamiento y se recorre con Re Pág y Av Pág; un origen demasiado largo dice cuántos
+  caracteres faltan. Actualizar un módulo ya al día anota su origen si el contenido es idéntico al
+  descargado, para que la ventana no muestre la carpeta local. La guía de funciones, la auditoría y la
+  arquitectura describen la autorización actual.
 - **La barra de tareas enseña miniaturas de las ventanas.** Al pasar el ratón sobre un icono, en la barra
   y en el dock, el aviso muestra de cada ventana (hasta cinco) la parte de la pantalla que ocupa. Sway
   solo permite capturar pantallas enteras, así que no hay miniatura de las ventanas que no están a la
@@ -33,6 +56,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
   arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
   que se busca cada vez que se relee la lista de aplicaciones.
+- **Ajustes rápidos: las redes Wi-Fi y los dispositivos Bluetooth salen ordenados.** El título de la lista
+  ya no parece un botón, las dos listas van en su tarjeta (tema crystalshell) como el volumen y el
+  micrófono, se ven enteras y solo se desplaza el panel, sin una segunda barra ni filas cortadas. Cuando
+  los mosaicos no llenan la última fila, el último se ensancha y no queda un hueco. Al refrescarse las redes,
+  los dispositivos o las listas de sonido, el panel ya no salta si te habías desplazado lejos de la fila enfocada.
 
 ## v0.1.127
 

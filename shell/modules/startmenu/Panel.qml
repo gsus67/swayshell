@@ -1140,6 +1140,14 @@ FocusScope {
         panel.Window.window?.close();
     }
 
+    // Closed at once: the launcher must outlive the menu, so it is the shell's when there is one.
+    function launchApp(entry: var): void {
+        if ((services?.launcher ?? apps).launch(entry, "startmenu"))
+            close();
+        else
+            localMessage = "startmenu.launch_busy";
+    }
+
     function cleanupSize(value: real): string {
         const units = ["B", "KiB", "MiB", "GiB", "TiB"];
         let unit = 0;
@@ -1339,7 +1347,7 @@ FocusScope {
         // A graphical app with an installed launcher (ChatGPT) starts like any other application, not in a terminal.
         const launcher = catalogLauncher(entry);
         if (launcher) {
-            apps.launch(launcher, panel);
+            launchApp(launcher);
             return;
         }
         if (group === "ai") {
@@ -1622,7 +1630,7 @@ FocusScope {
         } else if (entry.id === "step-dismiss") {
             services.settingsWriter.saveSetting("first-steps", "dismissed");
         } else if (entry.launcher) {
-            apps.launch(entry.launcher, panel);
+            launchApp(entry.launcher);
         } else if (probePending) {
             pendingStep = entry.id;
             probeSystem();
@@ -1760,7 +1768,7 @@ FocusScope {
             if (entry.id === "thispc")
                 maintenance.openComputer();
             else
-                apps.launch(entry, panel);
+                launchApp(entry);
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
         } else if (entry.diskAction) {
@@ -1949,22 +1957,21 @@ FocusScope {
         preferencesEnabled: panel.homeLayout && !panel.services?.taskbar
     }
 
+    // The shell writes the recent entry once the application has opened: this menu may have read its list before.
+    Connections {
+        target: panel.services?.launcher ?? null
+        function onLaunchFinished(success: bool, origin: var): void {
+            if (success && localApps.preferencesEnabled)
+                localApps.preference("list", "");
+        }
+    }
+
     Connections {
         target: panel.apps
         // The list read for a step of the guide ends: the step goes on, if the probe has answered.
         function onLoadingChanged(): void {
             if (!panel.apps.loading && panel.pendingStep && !maintenance.loading)
                 panel.resumeStep();
-        }
-        function onLaunchFinished(success: bool, origin: var): void {
-            if (origin !== panel)
-                return;
-            if (success)
-                panel.close();
-            else {
-                panel.localMessage = "startmenu.launch_failed";
-                console.warn(I18n.t("startmenu.launch_failed"));
-            }
         }
     }
 
