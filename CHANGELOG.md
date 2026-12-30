@@ -16,6 +16,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   fallando, la ventana se cierra en vez de quedarse como trabajando. Mientras la tarea sigue en marcha,
   una frase lo dice. Interrumpir `swayshellctl update` o cerrar su terminal mientras se busca una
   actualización ya no deja carpetas temporales, y tampoco queda una si no se puede preparar la ventana.
+- **La ventana de la máquina de Windows entra en mosaico.** Dos reglas nuevas en el bloque gestionado de
+  sway (`floating disable`, para el cliente de FreeRDP de Wayland y para el de XWayland) la sacan de
+  flotante al abrirse, para que ocupe su hueco como las demás. Las escriben las instalaciones nuevas y
+  las actualizaciones. Puedes hacerla flotante con Super+Mayús+Espacio.
 - **Un programa recién instalado muestra su icono sin reiniciar nada.** Inicio, el dock y la barra de
   tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
   arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
