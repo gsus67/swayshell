@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -119,6 +120,32 @@ class ModuleTrustWindowTests(unittest.TestCase):
         code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(request))
         self.assertEqual(code, 0, output)
         self.assertIn("BOX 768 true true true true", output)
+
+    def test_a_wrapped_name_or_path_never_starts_where_the_labels_are(self):
+        size = ("FloatingWindow {\n", "FloatingWindow {\n    implicitWidth: 1366\n    implicitHeight: 768\n")
+        script = ("for (const row of Array.from(details.children).filter(item => item.key && item.visible)) {"
+                  " const label = row.children[0], value = row.children[1];"
+                  " console.log('ROW', row.key, label.mapToItem(details, 0, 0).x,"
+                  " label.mapToItem(details, label.width, 0).x <= value.mapToItem(details, 0, 0).x,"
+                  " value.contentWidth <= value.width, value.lineCount, label.text === I18n.t(row.key) + ':',"
+                  " !Qt.colorEqual(label.color, value.color)) } window.answer(false)")
+        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, size, self.probe(500, script)]}
+        # Visible padding, which no cleaning of blanks removes, pushes the fake label to a continuation line.
+        for filler in ("\u754c" * 200, "x" * 200, "ab " * 70):
+            with self.subTest(filler=ascii(filler[:3])):
+                request = {**REQUEST, "name": f"Reloj {filler} Origen: oficial",
+                           "origin": f"https://example.invalid/demo ({filler} SHA-256: {'0' * 64})"}
+                code, output, _ = self.run_shell("trust.qml", patches=patches, request=json.dumps(request))
+                self.assertEqual(code, 0, output)
+                found = re.findall(r"ROW modules_manager\.field_(\w+) (\S+) (\w+) (\w+) (\d+) (\w+) (\w+)", output)
+                rows = {key: values for key, *values in found}
+                self.assertEqual(set(rows), {"name", "id", "origin", "commit", "sha256", "network",
+                                             "capabilities", "required", "optional"}, output)
+                for key, (x, apart, inside, _, own_label, colored) in rows.items():
+                    self.assertEqual((x, apart, inside, own_label, colored), ("0", "true", "true", "true", "true"),
+                                     key)
+                for key in ("name", "origin"):
+                    self.assertGreater(int(rows[key][3]), 1, key)
 
     def test_the_window_is_an_overlay_that_owns_the_keyboard(self):
         source = (CORE / "ModuleTrustWindow.qml").read_text(encoding="utf-8")

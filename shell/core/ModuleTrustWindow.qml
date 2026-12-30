@@ -40,11 +40,6 @@ PanelWindow {
             answered(accepted);
     }
 
-    // Plain text of anything that came from a module or its repository.
-    function field(key: string, value: var): string {
-        return I18n.t(key) + ": " + (Theme.plainText(String(value ?? ""), 1024) || I18n.t("modules_manager.none"));
-    }
-
     FocusScope {
         anchors.fill: parent
         focus: true
@@ -101,21 +96,23 @@ PanelWindow {
                         text: I18n.t("modules_manager.trust_title")
                         color: Theme.text
                     }
-                    Line { text: window.field("modules_manager.field_name", window.request?.name) }
-                    Line { text: window.field("modules_manager.field_id", window.request?.id) }
-                    Line { text: window.field("modules_manager.field_origin", window.request?.origin) }
-                    Line {
+                    Field { key: "modules_manager.field_name"; value: window.request?.name }
+                    Field { key: "modules_manager.field_id"; value: window.request?.id }
+                    Field { key: "modules_manager.field_origin"; value: window.request?.origin }
+                    Field {
                         visible: !!window.request?.commit
-                        text: window.field("modules_manager.field_commit", window.request?.commit)
+                        key: "modules_manager.field_commit"
+                        value: window.request?.commit
                     }
-                    Line { text: window.field("modules_manager.field_sha256", window.request?.sha256) }
-                    Line {
-                        text: window.field("modules_manager.field_network", I18n.t(window.request?.network === true
-                            ? "modules_manager.network_yes" : "modules_manager.network_no"))
+                    Field { key: "modules_manager.field_sha256"; value: window.request?.sha256 }
+                    Field {
+                        key: "modules_manager.field_network"
+                        value: I18n.t(window.request?.network === true
+                            ? "modules_manager.network_yes" : "modules_manager.network_no")
                     }
-                    Line { text: window.field("modules_manager.field_capabilities", window.request?.capabilities) }
-                    Line { text: window.field("modules_manager.field_required", window.request?.required) }
-                    Line { text: window.field("modules_manager.field_optional", window.request?.optional) }
+                    Field { key: "modules_manager.field_capabilities"; value: window.request?.capabilities }
+                    Field { key: "modules_manager.field_required"; value: window.request?.required }
+                    Field { key: "modules_manager.field_optional"; value: window.request?.optional }
                 }
             }
 
@@ -158,5 +155,27 @@ PanelWindow {
         wrapMode: Text.Wrap
         font.family: Theme.fontFamily
         font.pixelSize: Theme.bodyFontSize
+    }
+
+    // Label and value have their own column and color: whatever a value wraps to starts in the value column,
+    // so text of a module never passes for another field.
+    component Field: Row {
+        id: row
+        required property string key
+        property var value
+        width: parent.width
+        spacing: Theme.spacing
+
+        Line {
+            id: label
+            width: Math.round(row.width * 0.3)
+            text: I18n.t(row.key) + ":"
+        }
+        Line {
+            width: row.width - label.width - row.spacing
+            // Plain text of anything that came from a module or its repository.
+            text: Theme.plainText(String(row.value ?? ""), 1024) || I18n.t("modules_manager.none")
+            color: Theme.text
+        }
     }
 }
