@@ -14,8 +14,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y
   el tamaño de texto se aplican también a él.
 - **Este equipo aplica los ajustes de Thunar, una sola vez** (vista de iconos, barra de menú oculta, ruta
-  y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Lo que
-  cambies después en Thunar se conserva.
+  y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
+  **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
+  de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
 
 ## v0.1.135
 

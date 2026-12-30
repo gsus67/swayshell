@@ -3969,10 +3969,12 @@ ShellRoot {
                 root.require(panel.menuEntries[0].id === "all-apps" && panel.menuEntries[0].submenu
                     && computer.id === "thispc" && computer.label === "This PC",
                     "All applications must lead Applications, followed by This PC");
-                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {thunar: false});
-                root.require(!panel.interactive(computer) && panel.statusMessage.includes("Thunar")
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {thunar: false, nautilus: false});
+                root.require(!panel.interactive(computer)
+                    && panel.statusMessage.includes("No file manager is installed")
                     && root.findButton(panel, "thispc", "objectName")?.opacity < 1,
-                    "This PC must stay visible and report the missing Thunar");
+                    "This PC must stay visible and report that no file manager is installed");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {thunar: true});
                 host.press(Qt.Key_Return);
                 phase = 43;
