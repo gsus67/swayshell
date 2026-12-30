@@ -3,8 +3,6 @@ import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
-import Quickshell
-import Quickshell.Io
 import qs.core
 import qs.ui
 import "../../core/Resolved.js" as Resolved
@@ -903,37 +901,22 @@ FocusScope {
             [officialIcon], "Choose what to remove", icon), {removalAction: action})] : []);
     }
 
-    // swayshellctl asks Yes or No in its own window and removes the module: no terminal. It runs in a unit of
-    // the user so that the reload of the bar never cuts it short.
     function removeModule(id: string): void {
         if (removalRunner.running)
             return;
-        const environment = ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK"]
-            .map(name => [name, Quickshell.env(name)])
-            .filter(pair => pair[1])
-            .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
-        removalRunner.didStart = false;
-        removalRunner.command = ["/usr/bin/systemd-run", "--user", "--quiet", "--collect",
-            "--expand-environment=no", "-p", "NoNewPrivileges=yes", "-p", "UMask=0077",
-            // The same limit as the --window calls of shell/core/ModuleManagerWindow.qml.
-            "-p", "RuntimeMaxSec=240s", ...environment, "--",
-            Quickshell.shellPath("../bin/swayshellctl"), "module", "remove", "--window", "--", id];
+        removalRunner.command = removalRunner.order(id);
         removalRunner.running = true;
     }
 
     // The menu stays open until systemd-run answers, to say here that the removal never began.
-    Process {
+    ModuleRemoval {
         id: removalRunner
-        property bool didStart: false
-        onStarted: didStart = true
-        onExited: (code, status) => {
-            if (code === 0 && status === 0)
+        onFinished: success => {
+            if (success)
                 panel.close();
             else
                 panel.localMessage = "startmenu.module_remove_failed";
         }
-        // A program that cannot be started never exits.
-        onRunningChanged: if (!running && !didStart) panel.localMessage = "startmenu.module_remove_failed"
     }
 
     function aiEntry(id: string): var {
