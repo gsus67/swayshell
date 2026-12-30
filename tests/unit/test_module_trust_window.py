@@ -1,0 +1,156 @@
+"""The Yes/No window that authorizes an external module, run under offscreen quickshell."""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import run_in_group
+
+QS = shutil.which("quickshell") or shutil.which("qs")
+CORE = ROOT / "shell/core"
+
+# PanelWindow needs a Wayland backend that offscreen Qt does not have: the same content in a FloatingWindow.
+FLOATING = [
+    ("\nPanelWindow {\n", "\nFloatingWindow {\n"),
+    ("    anchors { top: true; bottom: true; left: true; right: true }\n", ""),
+    ("    exclusionMode: ExclusionMode.Ignore\n", ""),
+    ("    WlrLayershell.layer: WlrLayer.Overlay\n", ""),
+    ("    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive\n", ""),
+]
+REQUEST = {"id": "demo", "name": "<b>Demo</b>", "origin": "https://example.invalid/demo", "commit": "a" * 40,
+           "sha256": "b" * 64, "network": False, "capabilities": "", "required": "", "optional": ""}
+
+
+class ModuleTrustWindowTests(unittest.TestCase):
+    def run_shell(self, entry, *, patches, request="", root_qml=None):
+        """Runs `entry` of a temporary copy of the shell; `patches` maps a file to [(old, new)]."""
+        if not QS:
+            # CI installs quickshell (.github/workflows/unit.yml): missing it is a failure, never a skip.
+            self.fail("quickshell is not installed: these runtime tests are mandatory")
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell"
+            (shell / "core").mkdir(parents=True)
+            for source in CORE.iterdir():
+                (shell / "core" / source.name).symlink_to(source)
+            for name in ("ui", "installer"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for name in ("i18n", "themes", "bin", "lib"):
+                (base / name).symlink_to(ROOT / name, target_is_directory=True)
+            shutil.copy(ROOT / "shell/trust.qml", shell / "trust.qml")
+            if root_qml:
+                (shell / entry).write_text(root_qml, encoding="utf-8")
+            for name, replacements in patches.items():
+                path = shell / name
+                text = path.read_text(encoding="utf-8")
+                for old, new in replacements:
+                    self.assertIn(old, text, name)
+                    text = text.replace(old, new)
+                path.unlink()
+                path.write_text(text, encoding="utf-8")
+            env = {
+                **os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                "SWAYSHELL_TRUST_REQUEST": request, "SWAYSHELL_TEST_LOG": str(base / "calls"),
+            }
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group([QS, "-p", str(shell / entry), "--no-color"], env=env, timeout=60)
+            log = base / "calls"
+            calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+            output = result.stdout + result.stderr
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign", "Cannot assign"):
+                self.assertNotIn(error, output)
+            return result.returncode, output, calls
+
+    def probe(self, delay, script):
+        """A timer added to the copy of the window that runs `script` `delay` ms after start."""
+        return ("    property Timer arming: Timer {",
+                (f"    property Timer probe: Timer {{ interval: {delay}; running: true; onTriggered: {{ {script} }} }}\n"
+                 "    property Timer arming: Timer {"))
+
+    def answer(self, delay, script, request=None):
+        patches = {"core/ModuleTrustWindow.qml": [*FLOATING, self.probe(delay, script)]}
+        return self.run_shell("trust.qml", patches=patches, request=json.dumps(request or REQUEST))
+
+    def test_the_focus_starts_on_no_and_yes_is_enabled_one_second_later(self):
+        script = ("console.log('STATE', window.armed, buttons.cancelItem.activeFocus, buttons.confirmItem.interactive,"
+                  " buttons.confirmItem.label); window.answer(false)")
+        code, output, _ = self.answer(400, script)
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r"STATE false true false (Yes|Sí)")
+        code, output, _ = self.answer(2500, script)
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r"STATE true true true (Yes|Sí)")
+
+    def test_only_yes_after_the_delay_exits_with_42(self):
+        code, output, _ = self.answer(2500, "buttons.confirmItem.clicked()")
+        self.assertEqual(code, 42, output)
+        code, output, _ = self.answer(2500, "buttons.cancelItem.clicked()")
+        self.assertEqual(code, 0, output)
+
+    def test_a_yes_before_the_delay_is_ignored(self):
+        code, output, _ = self.answer(300, "window.answer(true); console.log('STILL ASKING'); window.answer(false)")
+        self.assertIn("STILL ASKING", output)
+        self.assertEqual(code, 0, output)
+
+    def test_an_invalid_request_never_answers_yes(self):
+        patches = {"core/ModuleTrustWindow.qml": FLOATING}
+        for request in ("", "not json", json.dumps({**REQUEST, "sha256": "short"})):
+            with self.subTest(request=request):
+                code, output, _ = self.run_shell("trust.qml", patches=patches, request=request)
+                self.assertEqual(code, 1, output)
+
+    def test_the_window_is_an_overlay_that_owns_the_keyboard(self):
+        source = (CORE / "ModuleTrustWindow.qml").read_text(encoding="utf-8")
+        for expected, _ in FLOATING:
+            self.assertIn(expected, source)
+        self.assertIn("interval: 1000", source)
+        self.assertEqual(source.count("textFormat: Text.PlainText"), 1)
+        trust = (ROOT / "shell/trust.qml").read_text(encoding="utf-8")
+        self.assertIn("settings.watchFiles: false", trust)
+        for forbidden in ("Process", "IpcHandler", "FileView", "Socket"):
+            self.assertNotIn(forbidden, source + trust)
+
+    def test_the_manager_enables_only_after_a_yes(self):
+        # The manager's calls go to a script that records them; `list` finds nothing, `trust` answers as wanted.
+        root = """import Quickshell
+import QtQuick
+import qs.core
+ShellRoot {
+    ModuleManagerWindow {
+        id: manager
+        visible: true
+        Component.onCompleted: {
+            reviewingInstalled = true;
+            chosen = {"id": "demo", "sha256": "%s", "name": "Demo"};
+            enableAfter = true;
+        }
+    }
+    Timer { interval: 500; running: true; onTriggered: manager.authorize() }
+    Timer { interval: 2500; running: true; onTriggered: { console.log("NOTICE", manager.notice); Qt.exit(0) } }
+}
+""" % ("b" * 64)
+        for status, expected in ((0, ["apply --enable=demo"]), (1, [])):
+            fake = ('        return ["/usr/bin/bash", "-c", "printf \'%s\\\\n\' \\"$*\\" >> \\"$SWAYSHELL_TEST_LOG\\";'
+                    ' [ \\"$1\\" != list ] || echo {};'
+                    f' [ \\"$2\\" != trust ] || exit {status}", "x", ...args];\n')
+            patches = {"core/ModuleManagerWindow.qml": [("        return unitCommand(args, true);\n", fake)]}
+            with self.subTest(status=status):
+                code, output, calls = self.run_shell("probe.qml", patches=patches, root_qml=root)
+                self.assertEqual(code, 0, output)
+                wanted = [f"module trust --window --sha256={'b' * 64} -- demo", *expected]
+                self.assertEqual([call for call in calls if not call.startswith("list")], wanted, output)
+                self.assertIn("NOTICE modules_manager." + ("enabled_ok" if status == 0 else "authorize_failed"),
+                              output)
+
+
+if __name__ == "__main__":
+    unittest.main()

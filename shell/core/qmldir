@@ -64,6 +64,7 @@ LayoutCopy 1.0 LayoutCopy.qml
 PackageWindow 1.0 PackageWindow.qml
 ExeSavesWindow 1.0 ExeSavesWindow.qml
 ModuleManagerWindow 1.0 ModuleManagerWindow.qml
+ModuleTrustWindow 1.0 ModuleTrustWindow.qml
 KeybindingsService 1.0 KeybindingsService.qml
 SystemInfoService 1.0 SystemInfoService.qml
 WorkspaceService 1.0 WorkspaceService.qml
