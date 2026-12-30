@@ -14,7 +14,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   lanzamiento y el guardado de recientes, sin que un cierre del panel en ese intervalo los interrumpa.
   Si la aplicación no se puede abrir, el menú vuelve a mostrarse con el aviso del fallo.
   Si en ese intervalo se vuelve a pedir Inicio (botón, atajo, búsqueda o primeros pasos), el menú
-  reaparece y se queda abierto, sin perder el lanzamiento.
+  reaparece en su inicio, no en la búsqueda ni en la página anterior, y se queda abierto sin perder el
+  lanzamiento (el atajo de búsqueda sí abre la búsqueda y los primeros pasos, su guía).
+
 ## v0.1.125
 
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el

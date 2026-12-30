@@ -1029,8 +1029,12 @@ ShellRoot {
                 phase = pending.length ? 1 : 3;
             } else if (phase === 3 && root.ready()) {
                 // Asked for again and left open: the end of the launch does not take it away.
+                // Launched from the search palette and another page: Start brings back the normal menu.
+                panelHost.panelItem.openPalette();
+                panelHost.panelItem.setPage("apps");
                 panelHost.panelItem.activate(root.row("ok.desktop"));
                 root.press(Quickshell.screens[0]);
+                root.report.normalMenu = !panelHost.panelItem.searchPalette && panelHost.panelItem.page === "root";
                 phase = 4;
             } else if (phase === 4 && panelHost.panelItem?.awaitingLaunch !== true) {
                 root.report.leftOpen = root.shown();
@@ -1181,7 +1185,8 @@ class CatalogueScanTests(unittest.TestCase):
                 report = json.loads(output.split("REOPEN_REPORT ", 1)[1].splitlines()[0])
                 expected = {"hidden": True, "back": True, "kept": True}
                 doors = ("button", "otherScreen", "toggleStartMenu", "open", "toggleSearch", "firstSteps")
-                self.assertEqual(report, {**dict.fromkeys(doors, expected), "leftOpen": True, "closed": True})
+                self.assertEqual(report, {**dict.fromkeys(doors, expected), "normalMenu": True, "leftOpen": True,
+                                          "closed": True})
                 self.assertEqual(opened, ["/nonexistent/ok"] * (len(doors) + 1))
 
     def scans(self, with_taskbar, windows="complete", listed=()):

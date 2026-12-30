@@ -1140,9 +1140,19 @@ FocusScope {
     }
 
     // Hidden at once, and loaded until the launch and the recents write are done.
+    // In this order: hiding the window closes the host, which must already see the launch under way.
     function launchApp(entry: var): void {
-        if (apps.launch(entry, panel))
-            awaitingLaunch = launchHidden = true;
+        if (apps.launch(entry, panel)) {
+            awaitingLaunch = true;
+            launchHidden = true;
+        }
+    }
+
+    // A menu hidden by a launch and asked for again comes back as a new opening would show it.
+    function reveal(): void {
+        searchPalette = false;
+        setPage("root");
+        launchHidden = false;
     }
 
     function cleanupSize(value: real): string {

@@ -39,7 +39,7 @@ Scope {
             host.edge = edge;
             host.position = position;
             panelItem.screen = screen;
-            panelItem.launchHidden = false;
+            panelItem.reveal();
             return;
         }
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;

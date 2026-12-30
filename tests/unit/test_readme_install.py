@@ -87,6 +87,11 @@ class QuickInstallTest(unittest.TestCase):
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, rf"(?m)^## v{re.escape(project_version())}$")
 
+    def test_every_changelog_section_follows_a_blank_line(self):
+        lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line for before, line in zip(lines, lines[1:])
+                          if line.startswith("## ") and before.strip()], [])
+
 
 class ReadmeTest(unittest.TestCase):
     def test_readme_is_short(self):
