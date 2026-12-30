@@ -321,16 +321,27 @@ FloatingWindow {
                     }
 
                     StatusText {
+                        visible: window.operation === "" && window.info?.state === "new" && text !== ""
+                        text: Theme.plainText(window.info?.size_unknown ?? "", 1024)
+                        color: Theme.warning
+                    }
+
+                    StatusText {
                         visible: window.operation === "" && window.info?.packages === true
                         text: I18n.t("windows_setup.packages_notice")
                     }
 
                     IconButton {
-                        visible: window.operation === "" && window.info?.state === "new"
+                        visible: window.operation === "" && window.info?.state === "new" && !window.confirming
                         enabled: !window.busy
                         label: I18n.t("windows_setup.install")
                         highlighted: true
-                        onClicked: window.start("install", window.values(["ram", "cpu", "disk"]))
+                        onClicked: {
+                            if (window.info.size_unknown)
+                                window.confirming = true;
+                            else
+                                window.start("install", window.values(["ram", "cpu", "disk"]));
+                        }
                     }
 
                     IconButton {
@@ -349,12 +360,20 @@ FloatingWindow {
                         onClicked: window.confirming = true
                     }
 
+                    StatusText {
+                        visible: window.confirming && !window.installed
+                        text: I18n.t("windows_setup.confirm_disk", {disk: window.chosen.disk ?? 0})
+                        color: Theme.warning
+                    }
+
                     ConfirmationButtons {
                         active: window.confirming
                         canConfirm: window.confirming && !window.busy
-                        question: I18n.t("windows_setup.settings_warning")
+                        question: window.installed ? I18n.t("windows_setup.settings_warning")
+                            : I18n.t("windows_setup.confirm_disk", {disk: window.chosen.disk ?? 0})
                         onCanceled: window.confirming = false
-                        onConfirmed: window.start("apply", window.values(["ram", "cpu"]))
+                        onConfirmed: window.start(window.installed ? "apply" : "install",
+                            window.values(window.installed ? ["ram", "cpu"] : ["ram", "cpu", "disk"]))
                     }
 
                     IconButton {

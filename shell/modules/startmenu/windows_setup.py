@@ -36,12 +36,14 @@ def status(runner=subprocess.run):
                 return {"state": "blocked", "message": t("startmenu.windows_vm_foreign", name=name)}
     state = windows_vm.read_state() or {}
     installed = found["container"] is True
-    # Sin archivo de estado, lo que usa la máquina se lee de su contenedor.
-    saved = (windows_vm.current_resources(state, runner) if installed
-             else windows_vm.saved_resources(state))
-    keep_disk = found["volume"] is True and (installed or windows_vm.disk_in_use(state))
+    size, saved = windows_vm.current_size(found, state, runner)
+    # Sobre un disco del que no se sabe el tamaño, la ventana confirma antes de instalar.
+    unknown = not installed and size == windows_vm.UNKNOWN_SIZE
     usual = windows_vm.resource_limits()
-    limits = windows_vm.resource_limits(saved=saved, keep_disk=keep_disk)
+    # Los mismos límites que comprobará install() al recibir los valores.
+    limits = windows_vm.resource_limits(saved=saved,
+                                        keep_disk=windows_vm.disk_kept(size, state, installed),
+                                        deduced=not installed and windows_vm.disk_deduced(state))
     resources = {}
     for name, (have, minimum, maximum, value) in limits.items():
         if installed:
@@ -50,6 +52,7 @@ def status(runner=subprocess.run):
         resources[name] = {"have": have, "min": minimum, "max": maximum, "value": value,
                            "recommended": usual[name][3]}
     return {"state": "installed" if installed else "new", "resources": resources,
+            "size_unknown": t("startmenu.windows_vm_size_unknown_install") if unknown else "",
             "packages": not maintenance.component_available("windows-vm"),
             "notice": t("windows_setup.notice", image=windows_vm.IMAGE)}
 
