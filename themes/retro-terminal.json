@@ -23,10 +23,10 @@
     "critical": "#a01436"
   },
   "namedAccents": {
-    "blue": ["#89b4fa", "#1d4ed8"],
-    "green": ["#a6e3a1", "#166534"],
-    "orange": ["#fab387", "#9a3412"],
-    "pink": ["#f5c2e7", "#9d174d"],
-    "purple": ["#cba6f7", "#6b21a8"]
+    "blue": ["#8bb3f9", "#0f58b8"],
+    "green": ["#a7e3a0", "#156535"],
+    "orange": ["#f9b486", "#a03b08"],
+    "pink": ["#ff85ad", "#9c164c"],
+    "purple": ["#e785ff", "#7109a5"]
   }
 }

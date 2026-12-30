@@ -183,8 +183,8 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
     "blue": ["#4cc2ff", "#0067c0"],
     "green": ["#6ccb5f", "#0f7b0f"],
     "orange": ["#f96f1c", "#b44000"],
-    "pink": ["#f468a2", "#c30052"],
-    "purple": ["#d070e0", "#744da9"]
+    "pink": ["#f76998", "#c30052"],
+    "purple": ["#ca70e1", "#882e9e"]
   }
 }
 ```
