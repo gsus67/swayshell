@@ -16,6 +16,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que estaban a la vista no eran de las cinco primeras. Ahora van delante.
 - **Clic mientras cambia la lista.** En el dock y en la barra de tareas, si la entrada bajo el puntero
   cambia entre pulsar y soltar, el clic (izquierdo, central o derecho) se ignora.
+- **Los colores de acento se distinguen entre sí en todos los temas.** Había parejas que parecían el
+  mismo color (naranja, rojo y amarillo; azul y magenta o morado; cian y verde; marrón y otros), y las
+  carpetas se pintan con ellos. Se han ajustado los colores con nombre de CrystalShell, Eleven, Cielo y
+  Retro Terminal, en oscuro y en claro, para que cualquier pareja quede al menos a 45 de distancia CIELAB
+  (dE76), con los mismos mínimos de contraste. El marrón de CrystalShell oscuro pasa a ser un tostado
+  claro y, en CrystalShell claro, la barra admite como mucho un 8 % de transparencia (antes, 18 %) para
+  seguir siendo legible. Por eso, en CrystalShell claro la barra con cristal automático se ve más opaca:
+  pasa del 16 al 8 % de transparencia, el máximo legible. Un color fijo de carpetas elegido antes
+  conserva su tono anterior y no aparecerá marcada ninguna opción con nombre: vuelve a elegirlo
+  para usar el nuevo. El rojo de CrystalShell oscuro pasa a ser un rojo rosado.
+- **La documentación de temas muestra los acentos actuales.** El ejemplo de `docs/TEMAS.md` usa el rosa
+  y el morado nuevos de Cielo.
 
 ## v0.1.129
 
