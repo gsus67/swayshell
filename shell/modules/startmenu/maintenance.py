@@ -34,7 +34,7 @@ import exe_handler
 import exe_thumbnail
 import windows_vm
 from apps import discover as desktop_applications
-from default_apps import NAUTILUS, RECOMMENDED, set_recommended, xdg_environment
+from default_apps import NAUTILUS, RECOMMENDED, file_manager, set_recommended, xdg_environment
 from swayshell import distro, shell_update, task_progress, vpn
 from swayshell.config import (
     atomic_json,
@@ -673,6 +673,7 @@ def capabilities(*, include_removals=False):
         "lutris": available(LUTRIS),
         "thunar": available(THUNAR),
         "nautilus": available(NAUTILUS),
+        "files_nautilus": file_manager(xdg_environment()) == NAUTILUS,  # the icon of «This PC»
         "files_launch": available(SYSTEMD_RUN),
         "component_install": foot and available(SUDO) and package_context(True) is not None,
         "recommended_apps": {role: {"name": name, "ids": ids} for role, (_, name, ids) in RECOMMENDED.items()

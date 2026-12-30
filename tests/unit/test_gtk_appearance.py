@@ -776,6 +776,15 @@ class GtkAppearanceTests(unittest.TestCase):
             self.assertRegex(css, rf"@define-color {name} @swayshell_\w+;")
         self.assertNotIn("window_bg_color", self.gtk["render_css"](PALETTE, gtk3=True).decode())
 
+    def test_libadwaita_overlays_stay_opaque_below_full_opacity(self):
+        css = self.gtk["render_css"](PALETTE, opacity=0.5).decode()
+        for name in ("sidebar_bg_color", "sidebar_backdrop_color", "dialog_bg_color", "popover_bg_color"):
+            self.assertIn(f"@define-color {name} @swayshell_surface;", css)
+        self.assertIn("@define-color window_bg_color @swayshell_window_bg;", css)
+        opaque = "overlay-split-view > widget.background, dialog sheet {\n  background-color: @swayshell_surface;\n}"
+        self.assertIn(opaque, css)
+        self.assertNotIn("overlay-split-view", self.gtk["render_css"](PALETTE, gtk3=True, opacity=0.5).decode())
+
     def test_translucent_and_solid_css_follow_opacity(self):
         glass = self.gtk["render_css"](PALETTE, gtk3=True, opacity=0.80).decode()
         self.assertIn("@define-color swayshell_window_bg alpha(@swayshell_base, 0.80);", glass)

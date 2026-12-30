@@ -41,9 +41,10 @@ ADWAITA_COLORS = (  # libadwaita color name, shell color
     ("window_bg_color", "window_bg"), ("window_fg_color", "text"),
     ("view_bg_color", "view_bg"), ("view_fg_color", "text"),
     ("headerbar_bg_color", "chrome_bg"), ("headerbar_fg_color", "text"), ("headerbar_backdrop_color", "window_bg"),
-    ("sidebar_bg_color", "chrome_bg"), ("sidebar_fg_color", "text"), ("sidebar_backdrop_color", "chrome_bg"),
-    ("popover_bg_color", "popup_bg"), ("popover_fg_color", "text"),
-    ("dialog_bg_color", "popup_bg"), ("dialog_fg_color", "text"),
+    # These float over other content (a collapsed sidebar, menus, dialogs): opaque at every opacity.
+    ("sidebar_bg_color", "surface"), ("sidebar_fg_color", "text"), ("sidebar_backdrop_color", "surface"),
+    ("popover_bg_color", "surface"), ("popover_fg_color", "text"),
+    ("dialog_bg_color", "surface"), ("dialog_fg_color", "text"),
     ("accent_bg_color", "accent"), ("accent_fg_color", "accent_text"), ("accent_color", "accent"),
 )
 THUNAR_SETTINGS = {
@@ -105,6 +106,12 @@ statusbar label {
 iconview, XfceIconView {
   background-color: @swayshell_view_bg;
   font-family: inherit;
+}
+"""
+# A collapsed libadwaita sidebar may carry `.background`, which RULES makes translucent.
+LIBADWAITA_RULES = """
+overlay-split-view > widget.background, dialog sheet {
+  background-color: @swayshell_surface;
 }
 """
 # GTK 3 paints the drag selection rectangle with the view's own node plus `.rubberband`, so the
@@ -515,7 +522,7 @@ def render_css(palette, *, gtk3=False, opacity=1.0, sway_opacity=False):
     declarations = "".join(lines)
     if not gtk3:  # libadwaita applications (Nautilus) take their colors from these names
         declarations += "".join(f"@define-color {name} @swayshell_{value};\n" for name, value in ADWAITA_COLORS)
-    rules = RULES + THUNAR_RULES if gtk3 else RULES
+    rules = RULES + (THUNAR_RULES if gtk3 else LIBADWAITA_RULES)
     if gtk3 and sway_opacity and level < 1.0:
         rules += THUNAR_SWAY_OPAQUE_RULES
     rules += RUBBERBAND_RULES

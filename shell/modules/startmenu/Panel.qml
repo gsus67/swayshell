@@ -431,8 +431,11 @@ FocusScope {
         }))),
         apps: [
             item("all-apps", "startmenu.all_apps", "apps", "All applications", true),
-            appItem("thispc", "startmenu.this_pc", ["thunar.desktop", "org.xfce.thunar.desktop"],
-                ["org.xfce.thunar", "thunar", "system-file-manager"], "Files This PC Este equipo", "folder"),
+            appItem("thispc", "startmenu.this_pc",
+                maintenanceData.files_nautilus ? ["org.gnome.Nautilus.desktop"]
+                    : ["thunar.desktop", "org.xfce.thunar.desktop"],
+                maintenanceData.files_nautilus ? ["org.gnome.Nautilus", "system-file-manager"]
+                    : ["org.xfce.thunar", "thunar", "system-file-manager"], "Files This PC Este equipo", "folder"),
             ...applicationRows
         ],
         modules: [item("groups", "startmenu.groups", "groups", "Module groups", true),
@@ -2102,6 +2105,8 @@ FocusScope {
         property string target: ""
         script: "modules/startmenu/default_apps.py"
         onExited: code => {
+            if (code === 0 && target === "defaults-files" && defaultsRunner.arguments[0] === "set")
+                maintenance.refresh();
             if (panel.page !== target) {
                 if (panel.page in panel.defaultPages)
                     defaultsLater.start();
