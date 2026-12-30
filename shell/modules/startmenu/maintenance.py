@@ -288,6 +288,8 @@ COMPONENTS = {
     "nautilus": (NAUTILUS, "Nautilus", ("nautilus", "gvfs", "gvfs-smb", "nautilus-python",
                                         "papirus-icon-theme", "xdg-utils")),
 }
+# Nautilus may come from elsewhere without these: one file of nautilus-python and one of gvfs-smb.
+NAUTILUS_ADDONS = ("/usr/lib64/nautilus/extensions-4/libnautilus-python.so", "/usr/share/gvfs/mounts/smb.mount")
 AI_TOOLS = {
     "antigravity": ("agy", "script", "https://antigravity.google/cli/install.sh"),
     "claude": ("claude", "script", "https://claude.ai/install.sh"),
@@ -682,7 +684,11 @@ def capabilities(*, include_removals=False):
         "files_nautilus": file_manager(xdg_environment()) == NAUTILUS,  # the icon of «This PC»
         "files_launch": available(SYSTEMD_RUN),
         "component_install": foot and available(SUDO) and package_context(True) is not None,
-        "recommended_apps": {role: {"name": name, "ids": ids} for role, (_, name, ids) in RECOMMENDED.items()
+        # «incomplete» keeps the install entry of a listed app whose add-ons are missing.
+        "recommended_apps": {role: {"name": name, "ids": ids,
+                                    "incomplete": role == "files" and available(NAUTILUS)
+                                    and not component_available(component)}
+                             for role, (component, name, ids) in RECOMMENDED.items()
                              if role != "files" or system == "fedora"},
         "ai": {name: ai_status(name) for name in AI_TOOLS},
         "web_browser": bool(web_browser()),
@@ -793,6 +799,8 @@ def component_available(component):
     if component == "windows-vm":
         return (available(windows_vm.PODMAN) and available("/usr/bin/xdg-open")
                 and any(map(available, windows_vm.RDP_CLIENTS)) and windows_vm.viewer_ready())
+    if component == "nautilus" and not all(map(os.path.isfile, NAUTILUS_ADDONS)):
+        return False
     binary, _, packages = COMPONENTS[component]
     return available(binary) and ("xdg-utils" not in packages or available("/usr/bin/xdg-mime"))
 

@@ -188,6 +188,23 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(execute("install-component", "nautilus"), 7)
         confirm.assert_called_once()
 
+    def test_installed_nautilus_without_its_addons_can_still_be_completed(self):
+        component_command = self.helper["component_command"]
+        package_command = Mock(return_value=["command"])
+        for present in (False, True):
+            with (
+                self.subTest(present=present),
+                patch.dict(component_command.__globals__, {
+                    "available": lambda _path: True, "package_context": Mock(return_value=("dnf", ())),
+                    "package_command": package_command,
+                }),
+                patch("os.path.isfile", return_value=present),
+            ):
+                self.assertIs(self.helper["component_available"]("nautilus"), present)
+                self.assertEqual(component_command("nautilus"), None if present else ["command"])
+        package_command.assert_called_once()
+        self.assertLessEqual({"nautilus-python", "gvfs-smb"}, set(package_command.call_args.args[2]))
+
     def test_zone_must_be_safe_and_present_in_current_listing(self):
         zones = self.helper["parse_zones"](
             "UTC\nAmerica/Mexico_City\nEtc/GMT+3\nUTC\n--help\n../UTC\nA//B\nUTC;id\n"

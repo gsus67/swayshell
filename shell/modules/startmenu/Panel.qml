@@ -205,7 +205,8 @@ FocusScope {
         const target = "defaults-" + role;
         const recommended = maintenanceData.recommended_apps?.[role];
         all[target] = page !== target ? [] : defaultEntries.concat(recommended && !defaultsRunner.running
-            && !defaultEntries.some(entry => recommended.ids.includes(entry.desktopId)) ? [{
+            && (recommended.incomplete
+                || !defaultEntries.some(entry => recommended.ids.includes(entry.desktopId))) ? [{
                 id: "install-default", role, label: I18n.t("startmenu.default_install", {name: recommended.name}),
                 icon: "download"
             }] : []);

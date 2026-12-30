@@ -22,7 +22,6 @@ XDG_SETTINGS = "/usr/bin/xdg-settings"
 XDG_TERMINAL = "/usr/bin/xdg-terminal-exec"
 THUNAR = "/usr/bin/thunar"
 NAUTILUS = "/usr/bin/nautilus"
-THUNAR_IDS = ("thunar.desktop", "org.xfce.thunar.desktop")
 NAUTILUS_ID = "org.gnome.Nautilus.desktop"
 DESKTOP_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*\.desktop")
 MIME_TYPE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]*/[a-zA-Z0-9][a-zA-Z0-9.+_-]*")
@@ -113,10 +112,6 @@ def current_default(role, env, apps):
         with tempfile.TemporaryDirectory(prefix="swayshell-terminal-") as cache:
             return xdg([XDG_TERMINAL, "--print-id"], {**env, "XDG_CACHE_HOME": cache}).split(":")[0]
     ids = {app["id"] for app in apps}
-    # Thunar stays the default file manager until the person chooses another one.
-    if (role == "files" and not chosen_folder_id(env)
-            and (thunar := next((desktop_id for desktop_id in THUNAR_IDS if desktop_id in ids), ""))):
-        return thunar
     for mime in ROLES[role]:
         desktop_id = xdg([XDG_MIME, "query", "default", mime], env)
         if desktop_id in ids:

@@ -38,6 +38,12 @@ class DefaultAppsTests(unittest.TestCase):
         with patch.object(os, "access", return_value=True):
             self.assertEqual(self.helper["file_manager"](self.env), self.helper["THUNAR"])
 
+    def test_files_marks_the_system_default_when_the_person_never_chose(self):
+        apps = [{"id": "thunar.desktop"}, {"id": self.helper["NAUTILUS_ID"]}]
+        current = self.helper["current_default"]
+        with patch.dict(current.__globals__, {"xdg": Mock(return_value=self.helper["NAUTILUS_ID"])}):
+            self.assertEqual(current("files", self.env, apps), self.helper["NAUTILUS_ID"])
+
     def test_stow_terminal_link_survives_atomic_update(self):
         link = self.config / "sway-xdg-terminals.list"
         destination = self.dotfiles / link.name
