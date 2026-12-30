@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit import test_module_cli as harness
+from tests.unit.probe_process import run_in_group
 
 from swayshell import module_setup, udev_uaccess
 from swayshell.manifest import authorize_module, module_fingerprint
@@ -36,6 +38,7 @@ helper = load_script("module_setup_helper", "scripts/udev_uaccess_helper.py")
 installer = load_script("module_setup_installer", "scripts/udev_helper_setup.py")
 
 MODULE = "thermalright-lcd"
+QS = shutil.which("quickshell")
 FEDORA = {"ID": "fedora", "VERSION_ID": "43"}
 
 
@@ -319,6 +322,13 @@ class UserStepTests(TemporaryCase):
         self.assertEqual(runner.calls[-1][0][3], "service-disable")
         self.assertFalse(module_setup.marked(MODULE, self.state))
 
+    def test_an_unreadable_rule_does_not_leave_a_finished_setup_pending(self):
+        self.rule.return_value = None
+        self.assertTrue(self.status()["permission"])
+        self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=Runner()), "")
+        status = self.status()
+        self.assertEqual((status["permission"], status["root"], status["done"]), (False, False, True))
+
 
 class CliStopTests(TemporaryCase):
     """Every way the command turns the module off or replaces it stops what its setup started."""
@@ -434,6 +444,106 @@ class CliStopTests(TemporaryCase):
             self.run_cli("module", "remove", MODULE, "--yes", isatty=False)
         self.assertTrue(self.installed.is_dir())
         self.assert_started_again()
+
+
+@unittest.skipUnless(QS, "quickshell requerido")
+class WindowDisableTests(TemporaryCase):
+    """The real module window under an offscreen quickshell, with a controller that only records its calls."""
+
+    def disable(self, stop_status):
+        shell = self.root / "shell"
+        shell.mkdir()
+        for name in ("core", "ui", "modules"):
+            (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        for old, new in (('import "ThemedTerminal.js"', 'import qs.core\nimport "core/ThemedTerminal.js"'),
+                         ('return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe"',
+                          'return [controller, ...args];\n        return ["/usr/bin/systemd-run", "--user", '
+                          '"--wait", "--pipe"')):
+            self.assertIn(old, window)
+            window = window.replace(old, new)
+        (shell / "Probe.qml").write_text(window, encoding="utf-8")
+        (self.root / "bin").mkdir()
+        controller = self.root / "bin/swayshellctl"
+        controller.write_text(f'''#!/usr/bin/sh
+echo "$*" >> "{self.root}/calls"
+case "$1 $2" in
+"module setup") echo '{{"error": "x", "message": "no se detuvo"}}'; exit {stop_status};;
+"list --json") echo '[]';;
+esac
+''', encoding="utf-8")
+        controller.chmod(0o700)
+        (shell / "shell.qml").write_text('''import QtQuick
+import Quickshell
+ShellRoot {
+    Probe { id: manager }
+    Component.onCompleted: manager.disableModule("demo")
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: if (manager.notice !== "" && !manager.busy) {
+            console.log("RESULT " + manager.notice + "|" + manager.detail + "|");
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+        directory = str(self.root)
+        env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+               "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+               "XDG_CONFIG_HOME": directory}
+        try:
+            result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=12)
+            output = result.stdout + result.stderr
+        except subprocess.TimeoutExpired as error:
+            output = f"timeout {error}"
+        log = self.root / "calls"
+        calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        found = re.search(r"RESULT ([^|]*)\|([^|]*)\|", output)
+        self.assertIsNotNone(found, f"{output}\n{calls}")
+        return calls, found.group(1), found.group(2)
+
+    def test_the_module_is_disabled_after_its_service_is_stopped(self):
+        calls, notice, detail = self.disable(0)
+        self.assertEqual(calls[:2], ["module setup --remove -- demo", "apply --disable=demo"])
+        self.assertEqual((notice, detail), ("modules_manager.disabled_ok", ""))
+
+    def test_a_failed_stop_is_shown_as_a_warning(self):
+        calls, notice, detail = self.disable(1)
+        self.assertEqual(calls[:2], ["module setup --remove -- demo", "apply --disable=demo"])
+        # A notice that ends in "failed" is drawn in the warning colour.
+        self.assertEqual((notice, detail), ("modules_manager.disabled_stop_failed", "no se detuvo"))
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn(notice, catalog)
+
+
+class DocumentationTests(unittest.TestCase):
+    def read(self, name):
+        return " ".join((ROOT / "docs" / name).read_text(encoding="utf-8").split())
+
+    def test_the_external_modules_guide_says_the_helper_also_installs_packages(self):
+        text = self.read("MODULOS-EXTERNOS.md")
+        self.assertNotIn("solo se puede escribir esa regla fija", text)
+        self.assertIn("`--setup ID`", text)
+        self.assertIn("paquetes de Fedora", text)
+
+    def test_the_external_modules_guide_says_every_way_the_helper_is_installed(self):
+        text = self.read("MODULOS-EXTERNOS.md")
+        self.assertIn("El ayudante no viene instalado", text)
+        paragraph = text[text.index("El ayudante no viene instalado"):][:600]
+        for way in ("scripts/install.sh --driver-permissions", "«Continuar»", "swayshellctl module setup ID"):
+            self.assertIn(way, paragraph)
+
+    def test_the_installation_guide_says_the_helper_also_installs_packages(self):
+        text = self.read("INSTALACION.md")
+        self.assertNotIn("sin esa opción no se instala nada de esto", text)
+        self.assertIn("el instalador no instala nada de esto", text)
+        self.assertIn("paquetes de Fedora de una lista cerrada", text)
+
+    def test_the_documentation_describes_the_module_setup(self):
+        text = self.read("MODULOS-EXTERNOS.md")
+        for part in ("swayshellctl module setup ID --check", "swayshellctl module setup ID --remove", "«Continuar»"):
+            self.assertIn(part, text)
 
 
 class CommandAndTextTests(TemporaryCase):

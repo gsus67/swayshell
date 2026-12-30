@@ -108,16 +108,18 @@ def status(module_id, config_dir, state_dir):
     if entry is None or not fedora():
         return {"id": module_id, "supported": False}
     packages = missing_packages(entry)
-    permission = udev_uaccess.installed_rule(*entry["device"]) is not True
+    rule = udev_uaccess.installed_rule(*entry["device"])
     try:
         connected = bool(udev_uaccess.connected_devices(*entry["device"][1:]))
     except OSError:
         connected = False
     code = trusted_code(module_id, config_dir, state_dir)
+    finished = code is not None and marked(module_id, state_dir) == code[1]
+    # None: this user cannot read the rule. A finished setup means that root has already seen it in place.
+    permission = rule is not True and not (rule is None and finished)
     root = bool(packages) or permission
     return {"id": module_id, "supported": True, "packages": packages, "permission": permission,
-            "connected": connected, "root": root,
-            "done": not root and code is not None and marked(module_id, state_dir) == code[1]}
+            "connected": connected, "root": root, "done": not root and finished}
 
 
 def run_module_action(code, entry, action, runner, *, timeout=USER_TIMEOUT_SECONDS):

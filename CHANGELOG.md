@@ -17,6 +17,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   hayan modificado; si la eliminación, la reinstalación o la actualización falla, se vuelve a activar,
   salvo que sus archivos se hayan modificado. Con el dispositivo desconectado y sin su permiso no se pide
   la contraseña ni se instala nada; solo se instalan los paquetes que falten si el permiso ya está puesto.
+- **Desactivar un módulo configurado avisa si su servicio no se detuvo.** El aviso sale en color de
+  advertencia y la desactivación se lanza cuando ha terminado la orden de parada.
+- Si tu usuario no puede leer la regla del dispositivo, una configuración ya terminada no queda pendiente
+  para siempre.
+- La documentación de módulos externos e instalación describe `module setup`, el botón «Continuar» y que
+  el ayudante de administrador también instala paquetes de Fedora.
 
 ## v0.1.125
 

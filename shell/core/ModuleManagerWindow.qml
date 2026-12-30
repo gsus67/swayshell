@@ -469,8 +469,12 @@ FloatingWindow {
         }
         if (operation === "setup_stop") {
             const failure = ok ? "" : plain(parse(output)?.message ?? "", 240) || lastLine(errors);
-            run("disable", ["apply", "--disable=" + runner.target]);
-            detail = failure;
+            runner.stopFailed = !ok;
+            // Later: the same Process runs it, and this exit is still being handled.
+            Qt.callLater(() => {
+                window.run("disable", ["apply", "--disable=" + runner.target]);
+                window.detail = failure;
+            });
             return;
         }
         if (!ok) {
@@ -507,7 +511,8 @@ FloatingWindow {
         notice = {
             install: officialInstall ? "modules_manager.official_installed_ok" : "modules_manager.installed_ok",
             enable: "modules_manager.enabled_ok",
-            disable: "modules_manager.disabled_ok", remove: "modules_manager.removed_ok"
+            disable: runner.stopFailed ? "modules_manager.disabled_stop_failed" : "modules_manager.disabled_ok",
+            remove: "modules_manager.removed_ok"
         }[operation] ?? "";
         if (operation === "install") {
             found = null;
@@ -565,6 +570,8 @@ FloatingWindow {
         property string permissionFor: ""
         // The module being set up or stopped.
         property string target: ""
+        // Whether the stop that preceded the last disable failed.
+        property bool stopFailed: false
         stdinEnabled: false
         stdout: StdioCollector { id: output }
         stderr: StdioCollector { id: errors }

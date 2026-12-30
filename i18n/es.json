@@ -2575,6 +2575,7 @@
   "modules_manager.authorize_failed": "El módulo no se autorizó.",
   "modules_manager.enabled_ok": "Activado.",
   "modules_manager.disabled_ok": "Desactivado.",
+  "modules_manager.disabled_stop_failed": "Desactivado, pero no se pudo detener su servicio.",
   "modules_manager.removed_ok": "Quitado.",
   "modules_manager.setup_pending": "Falta terminar la configuración de este módulo.",
   "modules_manager.setup_packages": "Se instalarán estos paquetes de Fedora: {packages}.",
