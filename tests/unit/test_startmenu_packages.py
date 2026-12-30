@@ -2763,7 +2763,7 @@ class PackageReaderTerminationTests(unittest.TestCase):
 class WindowActionRoutingTests(unittest.TestCase):
     """Lo que mandan las ventanas llega a su manejador, no a la tabla de órdenes fijas de command()."""
 
-    COMMAND_ACTIONS = {"timezone", "firmware", "system-upgrade", "mesa"}
+    COMMAND_ACTIONS = frozenset({"timezone", "firmware", "system-upgrade", "mesa"})
 
     def setUp(self):
         self.helper = runpy.run_path(str(HELPER))
