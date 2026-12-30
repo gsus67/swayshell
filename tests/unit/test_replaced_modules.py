@@ -546,6 +546,27 @@ ShellRoot {
         self.assertEqual(results["shown"], ["audio"])
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_eleven_and_crystal_group_the_displays_in_the_status_button(self):
+        for theme in ("eleven", "crystalshell"):
+            with self.subTest(theme=theme):
+                results = self.probe(f'''
+                    r => {{ Theme.themeName = "{theme}";
+                           root.services = Object.assign({{}}, root.services, {{displayEnabled: true}}); }},
+                    r => {{ r.covered = root.covered(); r.shown = root.state().shown;
+                           r.opened = root.requested(["display"]);
+                           root.overflow = ["quicksettings"];
+                           root.setLayout({{left: [["display"]], right: [["tray"], ["quicksettings"]]}}); }},
+                    r => {{ r.tray = {{covered: root.covered(), shown: root.state().shown}}; }}
+                ''', layout='{"left": [["display"]], "right": [["quicksettings"]]}', real=True)
+                # Its own button is hidden and its panel still opens, once, from the status button.
+                self.assertEqual(results["covered"], ["audio", "battery", "bluetooth", "display", "network"])
+                self.assertEqual(results["shown"], ["quicksettings"])
+                self.assertEqual(results["opened"], ["display"])
+                # With the status button in the tray, the displays button is back on the bar.
+                self.assertEqual(results["tray"]["covered"], [])
+                self.assertIn("display", results["tray"]["shown"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_without_a_battery_eleven_and_crystal_open_the_profiles_when_its_button_does_not_fit(self):
         # The status button has no battery icon then, so it hides nothing of the battery module; but its
         # panel is the way to the power profiles when the bar has no room for that module's button.

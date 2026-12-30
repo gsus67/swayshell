@@ -122,13 +122,17 @@ Item {
         }
     }
 
-    // Whether the keyboard focus sits on some control of this panel.
-    function focusInside(): bool {
+    // Whether the keyboard focus sits on some control of this panel, or of one part of it.
+    function focusInside(container: Item): bool {
         for (let item = panel.Window.activeFocusItem; item; item = item.parent) {
-            if (item === panel)
+            if (item === container)
                 return true;
         }
         return false;
+    }
+
+    function nodeName(node: var): string {
+        return Theme.plainText(panel.audio?.nodeLabel ? panel.audio.nodeLabel(node) : Levels.deviceLabel(node), 80);
     }
 
     // A refresh that changes a list rebuilds its rows, and a Column only places them when it polishes,
@@ -152,7 +156,7 @@ Item {
             first = first ?? (repeater.controls ? repeater.controls(row)[0] ?? null : row);
         }
         // The focus of a destroyed row may fall back to the list that scrolls it.
-        if (!focused && lost && (!focusInside() || panel.Window.activeFocusItem === scroll)) {
+        if (!focused && lost && (!focusInside(panel) || panel.Window.activeFocusItem === scroll)) {
             focused = first;
             if (focused)
                 focused.forceActiveFocus(reason);
@@ -225,7 +229,7 @@ Item {
                 spacing: Theme.spacing
                 // Service state, not child visibility: that one is effective and would never turn back on.
                 visible: panel.tileLayout && !!(panel.controls.wifiReady || panel.bluetooth?.available
-                    || panel.controls.nightlightReady
+                    || panel.controls.nightlightReady || panel.stoodIn.includes("display")
                     || (panel.audio?.toggleMute && (panel.controls.volumeReady || panel.controls.inputReady)))
 
                 Keys.onPressed: event => {
@@ -257,7 +261,9 @@ Item {
                     interactive: !panel.network?.busy
                     active: panel.network?.wifiEnabled === true
                     text: I18n.t("network.wifi")
-                    status: I18n.t(active ? "common.on" : "common.off")
+                    // The name of the joined network says more than "on".
+                    readonly property var joined: (panel.network?.networks ?? []).find(item => item.active) ?? null
+                    status: active && joined ? Theme.plainText(joined.ssid, 80) : I18n.t(active ? "common.on" : "common.off")
                     glyph: Icons.glyph(active ? "wifi-high" : "wifi-off")
                     onRequested: panel.network.setWifi(!panel.network.wifiEnabled)
                 }
@@ -303,8 +309,208 @@ Item {
                     glyph: panel.audio?.inputIcon || Icons.glyph("microphone")
                     onRequested: panel.audio.toggleMute(panel.audio.source)
                 }
+                // Its bar button is hidden behind this one, so its panel opens from here.
+                ElevenQuickTile {
+                    objectName: "eleven-display"
+                    width: tiles.tileWidth
+                    visible: panel.stoodIn.includes("display")
+                    opens: true
+                    text: I18n.t("quicksettings.displays")
+                    status: I18n.t("quicksettings.display_open")
+                    glyph: Icons.glyph("system")
+                    onRequested: panel.services?.openModule("display", panel.screen?.name ?? "")
+                }
                 // "No molestar" is not here: Eleven and CrystalShell already have its switch in the
                 // notification centre of the clock panel, and two controls for one state would be a duplicate.
+            }
+
+            // Sound, microphone and brightness come before the lists, so their sliders never move down.
+            Card {
+                objectName: "volumeCard"
+                visible: panel.controls.volumeReady || panel.controls.outputs.length > 0
+                    || panel.otherPorts(false).length > 0
+
+                ListRow {
+                    width: parent.width
+                    visible: panel.controls.volumeReady
+                    bare: Theme.crystal
+                    icon: panel.audio?.icon ?? ""
+                    label: I18n.t("quicksettings.volume")
+                    detail: Math.round(volume.value) + "%"
+                }
+                RowLayout {
+                    width: parent.width
+                    visible: panel.controls.volumeReady
+                    spacing: Theme.spacing
+
+                    IconButton {
+                        objectName: "volumeMute"
+                        Layout.alignment: Qt.AlignVCenter
+                        visible: !!panel.audio?.toggleMute
+                        icon: panel.audio?.icon || Icons.glyph("audio-high")
+                        description: I18n.t(panel.audio?.sink?.audio?.muted ? "audio.unmute" : "audio.mute")
+                        highlighted: !!panel.audio?.sink?.audio?.muted
+                        onClicked: panel.audio.toggleMute(panel.audio.sink)
+                    }
+                    LevelSlider {
+                        id: volume
+                        objectName: "volume"
+                        trackColor: Theme.crystal ? Theme.panelOutline : Theme.controlFill(volume)
+                        Layout.fillWidth: true
+                        Accessible.name: I18n.t("audio.output_volume")
+                        value: panel.audio?.percentage ?? 0
+                        onMoved: panel.audio.setVolume(panel.audio.sink, value / 100)
+                    }
+                }
+                DeviceToggle {
+                    id: outputToggle
+                    objectName: "outputToggle"
+                    visible: panel.controls.outputs.length > 0 || panel.otherPorts(false).length > 0
+                    input: false
+                    node: panel.audio?.sink ?? null
+                    list: outputSection
+                }
+                Column {
+                    id: outputSection
+                    width: parent.width
+                    spacing: Math.round(Theme.spacing / 2)
+                    visible: outputToggle.expanded
+
+                    RefocusRepeater {
+                        id: outputRows
+                        model: panel.controls.outputs
+                        onRebuilt: (lost, reason) => panel.settleListFocus(outputRows, outputSection, lost, reason)
+                        DeviceGroup {
+                            required property var modelData
+                            width: outputSection.width
+                            rowName: "output"
+                            node: modelData
+                            active: modelData === panel.audio?.sink
+                            input: false
+                        }
+                    }
+                    OtherPorts {
+                        width: parent.width
+                        input: false
+                    }
+                }
+            }
+
+            Card {
+                objectName: "inputCard"
+                visible: panel.controls.inputReady || panel.controls.inputs.length > 0
+                    || panel.otherPorts(true).length > 0
+
+                ListRow {
+                    width: parent.width
+                    bare: Theme.crystal
+                    icon: panel.audio?.inputIcon ?? ""
+                    label: I18n.t("quicksettings.microphone")
+                    detail: panel.controls.inputReady ? Math.round(inputVolume.value) + "%" : ""
+                }
+                RowLayout {
+                    width: parent.width
+                    visible: panel.controls.inputReady
+                    spacing: Theme.spacing
+
+                    IconButton {
+                        objectName: "inputMute"
+                        Layout.alignment: Qt.AlignVCenter
+                        visible: !!panel.audio?.toggleMute
+                        icon: panel.audio?.inputIcon || Icons.glyph(panel.audio?.source?.audio?.muted ? "microphone-muted" : "microphone")
+                        description: I18n.t(panel.audio?.source?.audio?.muted ? "audio.unmute" : "audio.mute")
+                        highlighted: !!panel.audio?.source?.audio?.muted
+                        onClicked: panel.audio.toggleMute(panel.audio.source)
+                    }
+                    LevelSlider {
+                        id: inputVolume
+                        objectName: "inputVolume"
+                        trackColor: Theme.crystal ? Theme.panelOutline : Theme.controlFill(inputVolume)
+                        Layout.fillWidth: true
+                        Accessible.name: I18n.t("audio.input_volume")
+                        value: panel.audio?.inputPercentage ?? 0
+                        onMoved: panel.audio.setVolume(panel.audio.source, value / 100)
+                    }
+                }
+                DeviceToggle {
+                    id: inputToggle
+                    objectName: "inputToggle"
+                    visible: panel.controls.inputs.length > 0 || panel.otherPorts(true).length > 0
+                    input: true
+                    node: panel.audio?.source ?? null
+                    list: inputSection
+                }
+                Column {
+                    id: inputSection
+                    width: parent.width
+                    spacing: Math.round(Theme.spacing / 2)
+                    visible: inputToggle.expanded
+
+                    RefocusRepeater {
+                        id: inputRows
+                        model: panel.controls.inputs
+                        onRebuilt: (lost, reason) => panel.settleListFocus(inputRows, inputSection, lost, reason)
+                        DeviceGroup {
+                            required property var modelData
+                            width: inputSection.width
+                            rowName: "input"
+                            node: modelData
+                            active: modelData === panel.audio?.source
+                            input: true
+                        }
+                    }
+                    OtherPorts {
+                        width: parent.width
+                        input: true
+                    }
+                }
+            }
+
+            Text {
+                objectName: "audioError"
+                visible: !!panel.audio?.portError
+                width: parent.width
+                text: panel.audio?.portError ? I18n.t(panel.audio.portError) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
+            }
+
+            Card {
+                objectName: "brightnessCard"
+                visible: !!panel.brightness?.available
+
+                ListRow {
+                    width: parent.width
+                    bare: Theme.crystal
+                    icon: Icons.glyph("brightness")
+                    label: I18n.t("module.brightness.name")
+                    detail: Math.round(brightness.position * 100) + "%"
+                }
+                LevelSlider {
+                    id: brightness
+                    objectName: "brightness"
+                    trackColor: Theme.crystal ? Theme.panelOutline : Theme.controlFill(brightness)
+                    width: parent.width
+                    Accessible.name: I18n.t("quicksettings.brightness_accessible")
+                    live: false
+                    enabled: !panel.brightness?.writing
+                    value: panel.brightness?.reading?.percent ?? 0
+
+                    function commit(): void {
+                        panel.brightness?.change(value);
+                    }
+                    // A drag can end at the last preview position without emitting moved again.
+                    onPressedChanged: {
+                        if (panel.brightness)
+                            panel.brightness.dragging = pressed;
+                        if (!pressed)
+                            commit();
+                    }
+                    onMoved: if (!pressed) commit()
+                }
             }
 
             // The switches and tiles only turn the radios on and off: the networks and the paired
@@ -341,7 +547,7 @@ Item {
                         onClicked: panel.network?.refresh(true)
                     }
                 }
-                // A few rows at a time, so the volume and brightness cards stay in view.
+                // A few rows at a time, so what follows the list stays in reach.
                 Flickable {
                     objectName: "wifiScroll"
                     width: parent.width
@@ -429,7 +635,9 @@ Item {
                                 // A network that cannot be joined is plain text, not a button that does nothing.
                                 Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
                                 Accessible.name: label
-                                Accessible.description: contextLabel
+                                Accessible.description: [contextLabel,
+                                    I18n.t("quicksettings.wifi_signal", {value: modelData.signal})]
+                                    .filter(part => part !== "").join(", ")
                                 Accessible.onPressAction: connect()
                                 // Holding the key down does not join again and again.
                                 Keys.onReturnPressed: event => { if (!event.isAutoRepeat) connect(); }
@@ -590,174 +798,6 @@ Item {
                 sourceComponent: BluetoothView { monitor: panel.bluetooth }
             }
 
-            Card {
-                objectName: "volumeCard"
-                visible: panel.controls.volumeReady
-
-                ListRow {
-                    width: parent.width
-                    bare: Theme.crystal
-                    icon: panel.audio?.icon ?? ""
-                    label: I18n.t("quicksettings.volume")
-                    detail: Math.round(volume.value) + "%"
-                }
-                RowLayout {
-                    width: parent.width
-                    spacing: Theme.spacing
-
-                    IconButton {
-                        objectName: "volumeMute"
-                        Layout.alignment: Qt.AlignVCenter
-                        visible: !!panel.audio?.toggleMute
-                        icon: panel.audio?.icon || Icons.glyph("audio-high")
-                        description: I18n.t(panel.audio?.sink?.audio?.muted ? "audio.unmute" : "audio.mute")
-                        highlighted: !!panel.audio?.sink?.audio?.muted
-                        onClicked: panel.audio.toggleMute(panel.audio.sink)
-                    }
-                    LevelSlider {
-                        id: volume
-                        objectName: "volume"
-                        trackColor: Theme.crystal ? Theme.panelOutline : Theme.controlFill(volume)
-                        Layout.fillWidth: true
-                        Accessible.name: I18n.t("audio.output_volume")
-                        value: panel.audio?.percentage ?? 0
-                        onMoved: panel.audio.setVolume(panel.audio.sink, value / 100)
-                    }
-                }
-            }
-
-            Text {
-                objectName: "audioError"
-                visible: !!panel.audio?.portError
-                width: parent.width
-                text: panel.audio?.portError ? I18n.t(panel.audio.portError) : ""
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.warning
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelFontSize
-            }
-
-            Card {
-                objectName: "brightnessCard"
-                visible: !!panel.brightness?.available
-
-                ListRow {
-                    width: parent.width
-                    bare: Theme.crystal
-                    icon: Icons.glyph("brightness")
-                    label: I18n.t("module.brightness.name")
-                    detail: Math.round(brightness.position * 100) + "%"
-                }
-                LevelSlider {
-                    id: brightness
-                    objectName: "brightness"
-                    trackColor: Theme.crystal ? Theme.panelOutline : Theme.controlFill(brightness)
-                    width: parent.width
-                    Accessible.name: I18n.t("quicksettings.brightness_accessible")
-                    live: false
-                    enabled: !panel.brightness?.writing
-                    value: panel.brightness?.reading?.percent ?? 0
-
-                    function commit(): void {
-                        panel.brightness?.change(value);
-                    }
-                    // A drag can end at the last preview position without emitting moved again.
-                    onPressedChanged: {
-                        if (panel.brightness)
-                            panel.brightness.dragging = pressed;
-                        if (!pressed)
-                            commit();
-                    }
-                    onMoved: if (!pressed) commit()
-                }
-            }
-
-            Column {
-                id: outputSection
-                width: parent.width
-                spacing: Math.round(Theme.spacing / 2)
-                visible: panel.controls.outputs.length > 0 || panel.otherPorts(false).length > 0
-
-                ListRow {
-                    width: parent.width
-                    label: I18n.t("quicksettings.audio_output")
-                    caption: true
-                }
-                RefocusRepeater {
-                    id: outputRows
-                    model: panel.controls.outputs
-                    onRebuilt: (lost, reason) => panel.settleListFocus(outputRows, outputSection, lost, reason)
-                    DeviceGroup {
-                        required property var modelData
-                        width: contents.width
-                        rowName: "output"
-                        node: modelData
-                        active: modelData === panel.audio?.sink
-                        input: false
-                    }
-                }
-                OtherPorts {
-                    width: parent.width
-                    input: false
-                }
-            }
-
-            Column {
-                id: inputSection
-                width: parent.width
-                spacing: Math.round(Theme.spacing / 2)
-                visible: panel.controls.inputReady || panel.controls.inputs.length > 0
-                    || panel.otherPorts(true).length > 0
-
-                ListRow {
-                    width: parent.width
-                    label: I18n.t("audio.input")
-                    detail: panel.controls.inputReady ? Math.round(inputVolume.value) + "%" : ""
-                    caption: true
-                }
-                RowLayout {
-                    width: parent.width
-                    visible: panel.controls.inputReady
-                    spacing: Theme.spacing
-
-                    IconButton {
-                        objectName: "inputMute"
-                        Layout.alignment: Qt.AlignVCenter
-                        visible: !!panel.audio?.toggleMute
-                        icon: panel.audio?.inputIcon || Icons.glyph(panel.audio?.source?.audio?.muted ? "microphone-muted" : "microphone")
-                        description: I18n.t(panel.audio?.source?.audio?.muted ? "audio.unmute" : "audio.mute")
-                        highlighted: !!panel.audio?.source?.audio?.muted
-                        onClicked: panel.audio.toggleMute(panel.audio.source)
-                    }
-                    LevelSlider {
-                        id: inputVolume
-                        objectName: "inputVolume"
-                        Layout.fillWidth: true
-                        Accessible.name: I18n.t("audio.input_volume")
-                        value: panel.audio?.inputPercentage ?? 0
-                        onMoved: panel.audio.setVolume(panel.audio.source, value / 100)
-                    }
-                }
-                RefocusRepeater {
-                    id: inputRows
-                    model: panel.controls.inputs
-                    onRebuilt: (lost, reason) => panel.settleListFocus(inputRows, inputSection, lost, reason)
-                    DeviceGroup {
-                        required property var modelData
-                        width: contents.width
-                        rowName: "input"
-                        node: modelData
-                        active: modelData === panel.audio?.source
-                        input: true
-                    }
-                }
-                OtherPorts {
-                    width: parent.width
-                    input: true
-                }
-            }
-
             Column {
                 id: streamSection
                 width: parent.width
@@ -874,7 +914,43 @@ Item {
         unavailable: !switchInteractive
     }
 
-    // Crystal sets volume and brightness on their own cards; elsewhere this is a bare column.
+    // The current device of a sound card; pressing it shows or hides the rest, folded on each opening.
+    component DeviceToggle: ListRow {
+        id: toggle
+
+        required property bool input
+        required property var node
+        required property Item list
+        property bool expanded: false
+
+        function flip(): void {
+            // Folding must not leave the keyboard on a row that is no longer shown.
+            if (expanded && panel.focusInside(list))
+                toggle.forceActiveFocus(Qt.TabFocusReason);
+            expanded = !expanded;
+        }
+
+        width: parent.width
+        bare: Theme.crystal
+        caption: false
+        actionable: true
+        focusHighlight: true
+        activeFocusOnTab: true
+        label: node ? I18n.t(input ? "quicksettings.input_device" : "quicksettings.output_device",
+                             {name: panel.nodeName(node)})
+            : I18n.t(input ? "audio.input" : "quicksettings.audio_output")
+        detailIcon: Icons.glyph(expanded ? "chevron-up" : "chevron-down")
+        accessibleDescription: I18n.t(expanded ? "quicksettings.devices_hide" : "quicksettings.devices_show")
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: flip()
+        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) toggle.flip(); }
+        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) toggle.flip(); }
+        Keys.onSpacePressed: event => { if (!event.isAutoRepeat) toggle.flip(); }
+
+        TapHandler { onTapped: toggle.flip() }
+    }
+
+    // Crystal sets volume, microphone and brightness on their own cards; elsewhere this is a bare column.
     component Card: Rectangle {
         id: card
 
@@ -973,8 +1049,7 @@ Item {
 
         function label(): string {
             if (!port)
-                return Theme.plainText(panel.audio?.nodeLabel
-                    ? panel.audio.nodeLabel(node) : Levels.deviceLabel(node), 80);
+                return panel.nodeName(node);
             const name = Theme.plainText(Levels.portLabel(port), 80);
             return port.available ? name : I18n.t("audio.port_unplugged", {name: name});
         }

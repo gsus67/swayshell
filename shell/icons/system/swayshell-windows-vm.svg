@@ -1,0 +1,10 @@
+<!-- X-Swayshell-WindowsVm -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="4" y="4" width="56" height="56" rx="6" fill="#4d5660"/>
+  <circle cx="12" cy="11" r="2.5" fill="#c4ccd4"/>
+  <circle cx="20" cy="11" r="2.5" fill="#c4ccd4"/>
+  <rect x="9" y="18" width="22" height="17" rx="2" fill="#3daee9"/>
+  <rect x="33" y="18" width="22" height="17" rx="2" fill="#3daee9"/>
+  <rect x="9" y="37" width="22" height="18" rx="2" fill="#2b8fd0"/>
+  <rect x="33" y="37" width="22" height="18" rx="2" fill="#2b8fd0"/>
+</svg>

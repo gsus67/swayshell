@@ -1019,8 +1019,9 @@ configuración y pruebas QML con sysfs sintético corren con unittest.
 
 ### Pantallas y teclado (opcional, `display`)
 
-`display` («Pantallas y teclado») está desactivado por defecto
-(`defaultEnabled: false`, sección derecha, sin red). El widget no consulta
+`display` («Pantallas y teclado») viene activado en la configuración inicial
+(`config/config.default.json`), aunque su manifiesto declare
+`defaultEnabled: false` (sección derecha, sin red). El widget no consulta
 nada: se suscribe a los eventos de Sway y muestra la distribución de teclado en
 el tooltip a partir del primer cambio de distribución (`xkb_layout`) o de mapa
 de teclado (`xkb_keymap`, por ejemplo al recargar la configuración) que Sway

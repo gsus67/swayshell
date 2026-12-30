@@ -2126,6 +2126,7 @@ ShellRoot {
                 configuration.data = Object.assign({}, configuration.data, {dock: dock});
             } else if (key === "panelMode") Theme.panelMode = value;
             else if (key === "accent") Theme.accentChoice = value;
+            else if (key === "folderColor") Theme.folderColorChoice = value;
             else if (key === "panels.background.mode") Theme.panelBackgroundMode = value;
             else if (key === "panels.background.transparency")
                 Theme.panelTransparency = value === "auto" ? value : Number(value);
@@ -3029,8 +3030,8 @@ ShellRoot {
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-theme"));
                 root.require(panel.page === "appearance-theme"
-                    && panel.menuEntries.map(entry => entry.id).join(",") === "themes,accents",
-                    "Theme submenu must only list palette and accent");
+                    && panel.menuEntries.map(entry => entry.id).join(",") === "themes,accents,folder-colors",
+                    "Theme submenu must only list palette, accent and folder color");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "accents"));
                 root.require(panel.page === "accents" && panel.menuEntries.length === 6, "accent list missing");
                 root.require(!panel.statusMessage, "Accent must open without a footer");
@@ -3049,6 +3050,27 @@ ShellRoot {
                 root.require(panel.visibleEntries[0]?.id === "custom", "Accent did not offer the typed hex value");
                 host.press(Qt.Key_Return);
                 root.require(Theme.accentChoice === "#AaBbCc" && !accentInput.text, "Custom accent was not saved");
+                panel.back();
+                // A named color is saved as the hex of the current mode: the page opens on its row and marks it.
+                const tone = Theme.namedAccents.blue[Theme.light ? 1 : 0];
+                Theme.folderColorChoice = tone.toUpperCase();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "folder-colors"));
+                root.require(panel.page === "folder-colors" && panel.menuEntries.length === 6,
+                    "folder color list missing");
+                const named = root.findButton(panel, panel.menuEntries[1].label);
+                root.require(named?.selected && named.detail === "✓", "Saved folder hex must mark its name");
+                Theme.folderColorChoice = "auto";
+                root.require(named.detail === "", "Auto folder color kept a named mark");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "blue"));
+                root.require(appearance.writes.pop() === "folderColor:" + tone && named.detail === "✓",
+                    "A named folder color must save the hex of the current mode");
+                accentInput.text = "#aabbcg";
+                root.require(!panel.customEntries.length, "Folder color accepted an invalid hex value");
+                accentInput.text = "#AaBbCc";
+                root.require(panel.visibleEntries[0]?.id === "custom", "Folder color did not offer the typed value");
+                host.press(Qt.Key_Return);
+                root.require(appearance.writes.pop() === "folderColor:#AaBbCc" && !accentInput.text,
+                    "Typed folder color was not saved as written");
                 panel.back();
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
@@ -3852,8 +3874,8 @@ ShellRoot {
                 panel.testMaintenance.data = Object.assign({}, toolsData,
                     {removals: Object.assign({}, panel.removals, {windows_vm: true})});
                 root.require(panel.pages.tools.map(entry => entry.id).join(",")
-                    === "localsend,bitwarden,rustdesk,windows-vm,stop-windows-vm,repair-windows-vm",
-                    "With something to remove, Tools must offer stopping and repairing");
+                    === "localsend,bitwarden,rustdesk,windows-vm,windows-vm-settings,stop-windows-vm,repair-windows-vm",
+                    "With something to remove, Tools must offer settings, stopping and repairing");
                 root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
                     && panel.pages["remove-tools"].some(entry => entry.id === "remove-windows-vm"
                         && entry.app === "tools:windows_vm"),
@@ -3862,7 +3884,7 @@ ShellRoot {
                 searchVm("remove", ["remove-windows-vm"]);
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {windows_vm_reason: "startmenu.windows_vm_kvm"});
-                for (const id of ["windows-vm", "stop-windows-vm", "repair-windows-vm"]) {
+                for (const id of ["windows-vm", "windows-vm-settings", "stop-windows-vm", "repair-windows-vm"]) {
                     const row = panel.pages.tools.find(entry => entry.id === id);
                     root.require(panel.interactive(row) === (id === "stop-windows-vm")
                         && panel.reasonText(row) === (id === "stop-windows-vm" ? "" : I18n.t("startmenu.windows_vm_kvm")),

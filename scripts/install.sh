@@ -111,6 +111,8 @@ ui_tty=0
 ui_optional=
 ui_enable=
 ui_disable=
+# Answer about the .exe thumbnails, applied once the files are being written.
+exe_choice=
 temporary=
 for argument in "$@"; do
     case $argument in
@@ -191,7 +193,7 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           data / "swayshell/swayshell-run-exe.sh", legacy / "swayshell/swayshell-run-exe.sh",
           legacy / "applications/swayshell-run-exe.desktop",
           config / "mimeapps.list", config / "sway-mimeapps.list",
-          config / "swayshell/exe-handler-opt-out"]
+          config / "swayshell/exe-handler-opt-out", config / "swayshell/exe-thumbnails-opt-out"]
 # zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME,
 # and only an unset one means HOME. An empty one makes zsh read /.zprofile: for a zsh login shell that
 # is outside HOME and stops the install here like ZDOTDIR=/; for another shell nothing reads it. The
@@ -353,6 +355,7 @@ detect_package_manager() {
             [iwlwifi-dvm-firmware]=iwlwifi-dvm-firmware [iwlegacy-firmware]=iwlegacy-firmware
             [realtek-firmware]=realtek-firmware [atheros-firmware]=atheros-firmware [mt7xxx-firmware]=mt7xxx-firmware
             [brcmfmac-firmware]=brcmfmac-firmware [nxpwireless-firmware]=nxpwireless-firmware
+            [iwlbluetooth-firmware]=iwlbluetooth-firmware
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             # Fedora ships bluetoothctl in bluez itself, so both keys name that package.
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [bluez-utils]=bluez [nightlight]=gammastep
@@ -569,6 +572,9 @@ collect_optionals() {
     collect_optional btop btop
     if split_bluez; then
         collect_optional bluez bluez bluez-utils
+    elif has_command dnf; then
+        # Without its own firmware package an Intel adapter is left with no controller.
+        collect_optional bluez bluez iwlbluetooth-firmware
     else
         collect_optional bluez bluez
     fi
@@ -620,6 +626,86 @@ seed_default_app() {
         ! "$translator" -I -B "$root/shell/modules/startmenu/default_apps.py" seed "$seed_language" "$role"; then
         message install.default_app_failed "name=$name" >&2
     fi
+}
+
+# The Fedora packages with firmware for Bluetooth adapters that btusb handles.
+bluetooth_firmware=(iwlbluetooth-firmware realtek-firmware atheros-firmware mt7xxx-firmware)
+bluetooth_firmware_absent=()
+bluez_absent=false
+
+# Called before this run installs any Bluetooth package (the window's own quickshell and python3 may
+# already be in), so ensure_bluetooth can tell what it brought.
+note_bluetooth_packages() {
+    local package
+    bluetooth_firmware_absent=()
+    bluez_absent=false
+    if ! available bluez; then bluez_absent=true; fi
+    has_command dnf || return 0
+    for package in "${bluetooth_firmware[@]}"; do
+        if ! available "$package"; then bluetooth_firmware_absent+=("$package"); fi
+    done
+}
+
+bluetooth_firmware_added() {
+    local package
+    for package in "${bluetooth_firmware_absent[@]}"; do
+        if available "$package"; then return 0; fi
+    done
+    return 1
+}
+
+bluetooth_usb_adapter() {
+    local device
+    for device in /sys/bus/usb/drivers/btusb/*:*; do
+        if [[ -e $device ]]; then return 0; fi
+    done
+    return 1
+}
+
+# BlueZ may take a few seconds to list a controller. bluetoothctl waits for a daemon that is not
+# there, so each attempt has a limit.
+bluetooth_controller() {
+    local attempt list
+    for attempt in 1 2 3 4 5; do
+        list=$(timeout 3 bluetoothctl list 2>/dev/null) || list=
+        if [[ $list == *"Controller "* ]]; then return 0; fi
+        if (( attempt < 5 )); then sleep 1; fi
+    done
+    return 1
+}
+
+# Runs one command as root with the same sudo as the package installation.
+bluetooth_root() {
+    local sudo_bin
+    sudo_bin=$(type -P sudo) || return 1
+    if $gui && ! "$sudo_bin" -n -v 2>/dev/null; then
+        ui_set password 1
+        "$sudo_bin" -v || true
+        if "$sudo_bin" -n -v 2>/dev/null; then ui_set password 0; fi
+    fi
+    "$sudo_bin" "$@"
+}
+
+# Switches on a BlueZ that this run brought: a package installed now is not started until the next
+# boot. One that was already there and is off was turned off on purpose, and stays off. An adapter that
+# had no firmware at boot gets btusb reloaded. Nothing here ends the installation.
+ensure_bluetooth() {
+    available bluez || return 0
+    if $bluez_absent && { ! systemctl is-enabled --quiet bluetooth.service ||
+        { [[ -d /sys/class/bluetooth ]] && ! systemctl is-active --quiet bluetooth.service; }; }; then
+        message install.bluetooth_enabling >&2
+        bluetooth_root /usr/bin/systemctl enable --now bluetooth.service ||
+            message install.bluetooth_service_failed >&2
+    fi
+    if bluetooth_firmware_added && systemctl is-enabled --quiet bluetooth.service &&
+        bluetooth_usb_adapter && ! bluetooth_controller; then
+        message install.bluetooth_reloading >&2
+        if ! { bluetooth_root /usr/sbin/modprobe -r btusb && bluetooth_root /usr/sbin/modprobe btusb &&
+            bluetooth_controller; }; then
+            message install.bluetooth_reboot >&2
+        fi
+    fi
+    return 0
 }
 
 # Installer window (scripts/installer_ui.py). Every failure here leaves the text install as it was.
@@ -695,6 +781,8 @@ collect_required() {
         if ! available "$dependency"; then missing_desktop_extras+=("$dependency"); fi
     done
     missing_icon_tools=()
+    # Only for thumbnails that are already active: otherwise they are asked about first.
+    if ! exists "$(exe_thumbnailer_file)"; then return 0; fi
     for dependency in bwrap icotool wrestool; do
         if ! available "$dependency"; then missing_icon_tools+=("$dependency"); fi
     done
@@ -727,6 +815,54 @@ discard_typed_input() {
 
 exists() {
     [[ -e $1 || -L $1 ]]
+}
+
+exe_thumbnailer_file() {
+    local data=$HOME/.local/share
+    if [[ ${XDG_DATA_HOME:-} == /* ]]; then data=$XDG_DATA_HOME; fi
+    printf '%s\n' "$data/thumbnailers/swayshell-exe.thumbnailer"
+}
+
+# The .exe thumbnails are asked about once: not where they are active or were refused, nor where
+# swayshell is already installed (a removal made by an earlier version left no record).
+exe_thumbnails_unanswered() {
+    local config=$HOME/.config
+    if [[ ${XDG_CONFIG_HOME:-} == /* ]]; then config=$XDG_CONFIG_HOME; fi
+    ! exists "$(exe_thumbnailer_file)" && ! exists "$config/swayshell/app" &&
+        ! exists "$config/swayshell/exe-thumbnails-opt-out"
+}
+
+# Sets exe_choice to install or decline; it stays empty when nobody answered. Accepting also brings
+# the missing packages.
+ask_exe_thumbnails() {
+    local status=0 dependency
+    local -a needed=() unavailable=()
+    if $gui; then
+        exe_choice=decline
+        if [[ " $ui_optional " == *" exe-thumbnails "* ]]; then exe_choice=install; fi
+    elif $dry_run; then
+        message install.exe_thumbnails_offer >&2
+    elif $yes; then
+        exe_choice=install
+    else
+        confirm_default_yes install.exe_thumbnails_prompt || status=$?
+        case $status in
+            0) exe_choice=install ;;
+            1) exe_choice=decline ;;
+        esac
+    fi
+    if [[ $exe_choice != install ]]; then return 0; fi
+    for dependency in bwrap icotool wrestool tumbler; do
+        if ! available "$dependency"; then needed+=("$dependency"); fi
+    done
+    if (( ${#needed[@]} == 0 )); then return 0; fi
+    offer_packages optional "${needed[@]}" || message install.optional_batch_failed "status=$?" >&2
+    for dependency in "${needed[@]}"; do
+        if ! available "$dependency"; then unavailable+=("$dependency"); fi
+    done
+    if (( ${#unavailable[@]} )); then
+        message install.icon_tools_unavailable "dependencies=${unavailable[*]}" >&2
+    fi
 }
 
 # normalize_dir prints a directory path in a form that Path leaves unchanged in the autostart script:
@@ -844,6 +980,10 @@ start_installer_ui() {
     for index in "${!optional_names[@]}"; do
         options+=(--optional "${optional_keys[index]}|${optional_names[index]}|${optional_reasons[index]}")
     done
+    # Not a package of its own: its switch answers the thumbnails question.
+    if exe_thumbnails_unanswered; then
+        options+=(--optional "exe-thumbnails|bubblewrap + icoutils + tumbler (.exe)|install.optional_exe_thumbnails")
+    fi
     # Pressing Install installs the missing required packages: the window lists them before that.
     collect_required
     for dependency in "${missing[@]}" "${missing_desktop_extras[@]}" "${missing_icon_tools[@]}"; do
@@ -954,6 +1094,7 @@ else
         start_installer_ui
         if [[ -n $ui_pid ]]; then ask_installer_ui; fi
     fi
+    if ! $dry_run; then note_bluetooth_packages; fi
     collect_required
     if (( ${#missing[@]} )); then
         missing_labels=()
@@ -1046,10 +1187,12 @@ print(configured_language())
         fi
         if ! $dry_run; then show_optionals install.optional_unavailable; fi
     fi
+    if exe_thumbnails_unanswered; then ask_exe_thumbnails; fi
     if ! $dry_run; then
         seed_default_app mousepad Mousepad editor
         seed_default_app imv imv images
         seed_default_app mpv mpv video
+        ensure_bluetooth
     fi
     ui_step optional "done"
     ui_step files running
@@ -1758,6 +1901,11 @@ if ! exists "$portal_config"; then
 fi
 if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; then
     message install.default_app_failed "name=Proton" >&2
+fi
+# Before the application link: an installation that has it counts as already asked.
+if [[ -n $exe_choice ]] &&
+    ! "$translator" -IB "$root/shell/modules/startmenu/exe_thumbnail.py" "$exe_choice"; then
+    message install.exe_thumbnails_failed >&2
 fi
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 link_commands

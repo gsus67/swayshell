@@ -13,6 +13,7 @@ var FILES = {
     "image-x-generic": "image-x-generic.svg",
     "video-x-generic": "video-x-generic.svg", "multimedia-video-player": "video-x-generic.svg",
     "computer": "computer.svg",
+    "swayshell-windows-vm": "swayshell-windows-vm.svg", "org.swayshell.windowsvm": "swayshell-windows-vm.svg",
     "application-x-executable": "application-x-executable.svg"
 };
 

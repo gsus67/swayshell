@@ -36,7 +36,8 @@ class DefaultModulesTest(unittest.TestCase):
     README_LABELS: ClassVar[dict[str, str]] = {
         "startmenu": "menú de inicio", "workspaces": "espacios de trabajo", "brightness": "brillo",
         "nightlight": "luz nocturna", "clock": "reloj", "cpu": "CPU", "memory": "memoria",
-        "bluetooth": "Bluetooth", "network": "red", "audio": "audio", "battery": "batería"}
+        "display": "pantallas", "bluetooth": "Bluetooth", "network": "red", "audio": "audio",
+        "battery": "batería"}
 
     def test_docs_do_not_ask_to_enable_what_is_already_enabled(self):
         enabled = default_enabled_modules()

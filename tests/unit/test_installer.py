@@ -754,6 +754,22 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
         self.assertEqual(list(self.runtime.iterdir()), [])
 
+    def test_window_asks_for_exe_thumbnails_and_applies_the_answer(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        thumbnailer = self.home / ".local/share/thumbnailers/swayshell-exe.thumbnailer"
+        refusal = self.config / "swayshell/exe-thumbnails-opt-out"
+        for chosen, accepted in ((["exe-thumbnails"], True), ([], False)):
+            with self.subTest(chosen=chosen):
+                shutil.rmtree(self.config, ignore_errors=True)
+                shutil.rmtree(thumbnailer.parent, ignore_errors=True)
+                self.window({"action": "install", "lang": "en", "optional": chosen, "ttyLogin": False})
+                code, output = self.install_in_terminal()
+                self.assertEqual(code, 0, output)
+                offered = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))["optional"]
+                self.assertIn("exe-thumbnails", [item["id"] for item in offered])
+                self.assertEqual(thumbnailer.exists(), accepted)
+                self.assertEqual(refusal.exists(), not accepted)
+
     def test_a_second_install_from_the_window_keeps_the_log_of_the_first(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"
         self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})

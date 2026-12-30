@@ -28,6 +28,7 @@ ShellRoot {
     LayoutCopy { id: empty; name: "empty" }
     LayoutCopy { id: unversioned; name: "unversioned" }
     LayoutCopy { id: future; name: "future" }
+    LayoutCopy { id: marked; name: "marked" }
 
     Timer {
         interval: 600
@@ -36,7 +37,7 @@ ShellRoot {
             console.log("RESULT " + JSON.stringify({
                 applied: applied.turnedOff, kept: kept.turnedOff, missing: missing.turnedOff,
                 broken: broken.turnedOff, shape: shape.turnedOff, empty: empty.turnedOff,
-                unversioned: unversioned.turnedOff, future: future.turnedOff,
+                unversioned: unversioned.turnedOff, future: future.turnedOff, marked: marked.turnedOff,
                 direct: applied.parse('{"version": 1, "modules": {"audio": {}}}'),
                 noVersion: applied.parse('{"modules": {"audio": {}}}'), nonsense: applied.parse("null")}));
             Qt.quit();
@@ -58,6 +59,8 @@ COPIES = {
     # The CLI only keeps and undoes a copy of version 1 (swayshellctl's own check): any other says nothing.
     "unversioned": {"modules": {"network": {}, "audio": {}}},
     "future": {"version": 2, "modules": {"network": {}, "audio": {}}},
+    # The arrangement no longer turns the network off: a marked copy names it only for its place.
+    "marked": {"version": 1, "networkKept": True, "modules": {"network": {"order": 2}, "bluetooth": {}}},
 }
 
 # A copy that appears after the shell started (an arrangement applied from the terminal) and one that undo
@@ -140,6 +143,7 @@ class LayoutCopyTests(unittest.TestCase):
         found = json.loads(payload)
         self.assertEqual(found["applied"], ["bluetooth", "audio", "battery"])
         self.assertEqual(found["kept"], ["network"])
+        self.assertEqual(found["marked"], ["bluetooth"])
         for name in ("missing", "broken", "shape", "empty"):
             self.assertEqual(found[name], [], name)
         for name in ("unversioned", "future"):
