@@ -16,6 +16,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import NamedTuple
 from uuid import uuid4
@@ -32,11 +33,11 @@ from swayshell.config import (
     load_json, load_theme, load_theme_strict, migrate_config, remove_module_references, retire_bar_modules,
     sync_directory, validate_config, validate_layout, valid_theme_name, xdg_dir,
 )
-from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
+from swayshell.i18n import LANGUAGES, argparse_messages, confirm, current_language, t, using_language
 from swayshell.manifest import (
     GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
-    install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_source, read_trust,
-    revoke_trust, scan_modules, setting_value, validate_module_source,
+    install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_origin, read_module_source,
+    read_trust, record_module_origin, review_copy, revoke_trust, scan_modules, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve, unlisted_order
 from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
@@ -56,6 +57,13 @@ FORMER_TILES = ("network",)
 RETIRED_TILES = ("battery", "brightness")
 # Containers an undo copy nests at most: the copy, `bar` or `layout`, its list of islands, an island.
 COPY_MAX_DEPTH = 4
+# The Yes/No authorization window: its own Quickshell process, and the only exit code that means Yes.
+TRUST_QUICKSHELL = "/usr/bin/quickshell"
+TRUST_WINDOW_YES = 42
+# The graphical window gives a --window command 240 s: clone, this wait and there is time left to install.
+TRUST_WINDOW_SECONDS = 120
+# Characters that are drawn as blank without being white space: Hangul fillers and the empty Braille pattern.
+BLANK_GLYPHS = str.maketrans(dict.fromkeys("\u115f\u1160\u2800\u3164\uffa0", " "))
 
 
 class Arrangement(NamedTuple):
@@ -1109,8 +1117,83 @@ def module_info(module, source):
     print(t("cli.module_trust_notice"))
 
 
-def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_sha256=None):
-    """Authorize the installed content after the user types its ID in a terminal.
+def one_line(value, limit):
+    """Module or repository text for the window, with every run of blanks as one space.
+
+    A long run would wrap what follows onto a line of its own, where it passes for another field.
+    """
+    return " ".join(plain_text(value, limit).translate(BLANK_GLYPHS).split())
+
+
+def shortened_origin(value, limit=1024):
+    """The origin for the window; one that does not fit says first how many characters are left out."""
+    text = one_line(value, len(value))
+    if len(text) <= limit:
+        return text
+    # No count is longer than the one of the whole text.
+    room = limit - len(t("cli.module_trust_cut", count=len(text))) - 1
+    return f"{t('cli.module_trust_cut', count=len(text) - room)} {text[:room]}"
+
+
+def shortened_list(text, limit=1024):
+    """A comma-separated list cut between names to fit in limit, saying how many are left out."""
+    if len(text) <= limit:
+        return text
+    # No count is longer than the one of the whole text.
+    room = limit - len(t("cli.module_trust_more", count=len(text))) - 1
+    shown = text[:room].rpartition(", ")[0]
+    return f"{shown} {t('cli.module_trust_more', count=text.count(', ', len(shown)))}"
+
+
+def applied_look():
+    """The theme fields of resolved.json for the Yes/No window, or None to keep its default theme.
+
+    Without the modules and their settings: the request travels in an environment string, which has a size limit.
+    """
+    try:
+        data = load_json(xdg_dir("XDG_STATE_HOME", ".local/state") / "resolved.json")
+    except (OSError, ConfigError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    keys = ("version", "revision", "theme", "themeSource", "themeName", "font", "textScale", "panels", "bar")
+    return {**{key: data[key] for key in keys if key in data}, "layout": {}, "modules": {}}
+
+
+def ask_trust_window(module, *, origin, commit, sha256):
+    """Ask Yes or No in a window of its own process. True only for the exit code of the Yes button.
+
+    No socket, answer file or IPC: a failure, a signal, a timeout, no Quickshell or no Wayland mean No.
+    """
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return False
+    packages = module["packages"]
+    request = json.dumps({
+        "id": module["id"],
+        "name": one_line(module["name"], 80),
+        "origin": shortened_origin(origin),
+        "commit": commit,
+        "sha256": sha256,
+        "network": module["network"],
+        "capabilities": plain_text(", ".join(module["permissions"]), 1024),
+        "required": shortened_list(package_list(packages.get("required", []))),
+        "optional": shortened_list(package_list(packages.get("optional", []))),
+        "lang": current_language(),
+        "look": applied_look(),
+    })
+    try:
+        answer = subprocess.run(  # noqa: S603 - absolute Quickshell and bundled QML, without a shell
+            [TRUST_QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/trust.qml")],
+            env={**os.environ, "SWAYSHELL_TRUST_REQUEST": request}, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TRUST_WINDOW_SECONDS, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return answer.returncode == TRUST_WINDOW_YES
+
+
+def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_sha256=None, window=False):
+    """Authorize the installed content after the user types its ID in a terminal or, with window, presses Yes.
 
     expected_sha256 (the hash the graphical window showed) can only abort: it never replaces the question.
     """
@@ -1121,25 +1204,41 @@ def module_trust(module_id, config_dir, state_dir, *, show_info=True, expected_s
     target = module_target(config_dir / "modules", identifier(module_id))
     if not target.is_dir():
         raise ConfigError(t("cli.module_not_installed", id=module_id))
-    _, module = validate_module_source(target, bundled_root=ROOT / "shell/modules")
-    reviewed = module_fingerprint(target)
+    with tempfile.TemporaryDirectory(prefix="swayshell-review-") as holder:
+        # authorize_module refuses the installed folder if it is no longer what this copy holds.
+        copy = review_copy(target, holder)
+        _, module = validate_module_source(copy, bundled_root=ROOT / "shell/modules")
+        reviewed = module_fingerprint(copy)
     if show_info:
         module_info(module, target)
     print(t("cli.module_info_hash", sha256=reviewed["sha256"]))
     # The window showed this hash: if the content is no longer exactly that one, nothing is asked or authorized.
     if expected_sha256 is not None and reviewed["sha256"] != expected_sha256:
         raise ConfigError(t("cli.module_sha_mismatch"))
-    # Installation's --yes, --sha256 and an empty answer never authorize executable code: a person types the ID.
-    if sys.stdin is None or not sys.stdin.isatty():
-        print(t("cli.module_trust_tty", id=module_id))
-        return 1
-    try:
-        accepted = input(t("cli.module_trust_confirm", id=module_id) + " ").strip()
-    except (EOFError, KeyboardInterrupt):
-        return 1
-    if accepted != module_id:
-        print(t("cli.module_cancelled"))
-        return 1
+    # Installation's --yes, --sha256 and an empty answer never authorize executable code: a person presses Yes
+    # in the window or types the ID.
+    if window:
+        # Never from the module folder: whoever copies it there writes its .source.json too.
+        source = read_module_origin(state_dir / "module-origin", module_id, reviewed["sha256"])
+        origin = str(target)
+        if source is not None:
+            origin = f"{source['url']} ({source['path']})" if source.get("path") else source["url"]
+        if not ask_trust_window(module, origin=origin, commit=source["commit"] if source else "",
+                                sha256=reviewed["sha256"]):
+            print(t("cli.module_cancelled"))
+            return 1
+    else:
+        if sys.stdin is None or not sys.stdin.isatty():
+            print(t("cli.module_trust_tty", id=module_id))
+            return 1
+        try:
+            accepted = input(t("cli.module_trust_confirm", id=module_id) + " ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return 1
+        if accepted != module_id:
+            print(t("cli.module_cancelled"))
+            return 1
+    # Asked outside the lock; authorize_module refuses content that changed meanwhile.
     with state_lock(state_dir):
         authorize_module(target, state_dir / "module-trust", reviewed)
     print(t("cli.module_trusted", id=module_id))
@@ -1184,17 +1283,22 @@ def module_udev_apply(args):
 
 
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False, path=None, sha256=None,
-                   no_overwrite=False, commit=None):
+                   no_overwrite=False, commit=None, window=False):
     if os.geteuid() == 0:
         raise ConfigError(t("cli.module_as_root"))
     modules_dir = config_dir / "modules"
     subpath = clean_subpath(path) if path is not None else None
-    with module_source(source) as (checkout, origin):
+    with module_source(source) as (checkout, origin), \
+            tempfile.TemporaryDirectory(prefix="swayshell-review-") as holder:
         # The scan and this install clone separately: the commit the person reviewed has to be the one installed.
         if commit is not None and (origin is None or origin["commit"] != commit):
             raise ConfigError(t("cli.module_commit_mismatch"))
         directory = module_subdirectory(checkout, subpath)
-        source_root, module = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
+        source_root, _ = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
+        # The data and the SHA-256 come from one private copy; with that hash, install_module_tree and
+        # authorize_module refuse the source if it is no longer the same.
+        reviewed_root, module = validate_module_source(review_copy(source_root, holder),
+                                                       bundled_root=ROOT / "shell/modules")
         module_id = module["id"]
         target = module_target(modules_dir, module_id)
         # The graphical window never replaces a module: it does not depend on its own (possibly failed) list.
@@ -1208,29 +1312,43 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         if origin:
             # What a repository gives is shown before the question: the whole commit and the hash of the content.
             print(t("cli.module_info_commit", commit=origin["commit"]))
-            print(t("cli.module_info_hash", sha256=module_fingerprint(source_root)["sha256"]))
+            print(t("cli.module_info_hash", sha256=module_fingerprint(reviewed_root)["sha256"]))
         if not enable:
             print(t("cli.module_default_enabled" if module["defaultEnabled"] else "cli.module_default_disabled"))
         # With --no-overwrite nothing is replaced, not even a module that appears after the check above:
         # install_module_tree refuses it inside the lock.
         overwrite = False if no_overwrite else target.exists()
         prompt_key = "cli.module_overwrite_confirm" if overwrite else "cli.module_install_confirm"
-        if not yes and not confirm(prompt_key, id=module_id):
+        # Only what was just cloned from the official address is authorized without any further question.
+        official = origin is not None and origin["url"] == OFFICIAL_MODULES_URL
+        ask_window = window and enable and not official
+        # The window is the only question of the install it authorizes; replacing a module is still asked apart.
+        if not yes and (overwrite or not ask_window) and not confirm(prompt_key, id=module_id):
             print(t("cli.module_cancelled"))
             return 1
-        # Only what was just cloned from the official address is authorized without the question in a terminal.
-        official = origin is not None and origin["url"] == OFFICIAL_MODULES_URL
-        reviewed = module_fingerprint(source_root) if official and enable else None
+        reviewed = module_fingerprint(reviewed_root) if enable and (official or ask_window) else None
+        expected = sha256
+        if ask_window:
+            if sha256 is not None and reviewed["sha256"] != sha256:
+                raise ConfigError(t("cli.module_sha_mismatch"))
+            # Nothing is installed unless the person presses Yes, and then only the content that was shown.
+            if not ask_trust_window(module, origin=str(shown), commit=origin["commit"] if origin else "",
+                                    sha256=reviewed["sha256"]):
+                print(t("cli.module_cancelled"))
+                return 1
+            expected = reviewed["sha256"]
         failure = None
         with state_lock(state_dir):
             installed_path = install_module_tree(source_root, modules_dir, module_id,
-                                                 overwrite=overwrite, origin=origin, expected_sha256=sha256)
+                                                 overwrite=overwrite, origin=origin, expected_sha256=expected)
             revoke_trust(state_dir / "module-trust", module_id)
-            if reviewed is not None:
-                try:
+            try:
+                record_module_origin(state_dir / "module-origin", module_id, origin,
+                                     module_fingerprint(reviewed_root)["sha256"] if origin else "")
+                if reviewed is not None:
                     authorize_module(installed_path, state_dir / "module-trust", reviewed)
-                except (ConfigError, OSError) as error:
-                    failure = error
+            except (ConfigError, OSError) as error:
+                failure = error
     if failure is not None:
         # The authorization is already revoked: config and runtime must not keep offering the module.
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
@@ -1239,9 +1357,9 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
     if overwrite:
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
     # The data block was shown above, before the confirmation: only the hash is new. Installing authorizes only
-    # an official module with --enable; any other one goes on to the question in a terminal (the graphical
-    # window passes --enable only for the official repository).
-    if (enable and not official
+    # with --enable: an official module, or one the person accepted with --window. Any other one goes on to the
+    # question in a terminal.
+    if (enable and not official and not ask_window
             and module_trust(module_id, config_dir, state_dir, show_info=False, expected_sha256=sha256) != 0):
         print(t("cli.module_installed_not_enabled", id=module_id), file=sys.stderr)
         return 1
@@ -1268,6 +1386,11 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         if module["id"] != module_id:
             raise ConfigError(t("cli.module_id_changed", old=module_id, new=module["id"]))
         if previous["commit"] == origin["commit"]:
+            # Installed before the installer kept records: identical content proves where it can be downloaded from.
+            with state_lock(state_dir):
+                reviewed = module_fingerprint(source_root)
+                if read_module_source(target) == previous and module_fingerprint(target) == reviewed:
+                    record_module_origin(state_dir / "module-origin", module_id, origin, reviewed["sha256"])
             print(t("cli.module_up_to_date", id=module_id, commit=origin["commit"][:7]))
             return 0
         module_info(module, origin["url"])
@@ -1299,6 +1422,11 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
                     choices = settings.get("modules") if isinstance(settings, dict) else None
                     choice = choices.get(module_id) if isinstance(choices, dict) else None
                     keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
+            try:
+                record_module_origin(state_dir / "module-origin", module_id, origin, reviewed["sha256"])
+            except (ConfigError, OSError) as error:
+                revoke_trust(state_dir / "module-trust", module_id)
+                failure = error
     if failure is not None:
         # The authorization is already revoked: config and runtime must not keep offering the module.
         execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
@@ -1427,6 +1555,7 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
         shutil.rmtree(backup)
         sync_directory(modules_dir)
         revoke_trust(trust_dir, module_id)
+        revoke_trust(state_dir / "module-origin", module_id)
         snapshots = code / module_id
         if snapshots.is_symlink():
             snapshots.unlink()
@@ -1573,6 +1702,7 @@ def parse_args():
     install_cmd.add_argument("--sha256", type=sha256_text, metavar="SHA256", help=t("cli.module_sha256_help"))
     install_cmd.add_argument("--no-overwrite", action="store_true", help=t("cli.module_no_overwrite_help"))
     install_cmd.add_argument("--commit", type=commit_text, metavar="SHA", help=t("cli.module_commit_help"))
+    install_cmd.add_argument("--window", action="store_true", help=t("cli.module_window_help"))
     scan_cmd = module_commands.add_parser("scan", help=t("cli.module_scan_help"))
     scan_cmd.add_argument("source", metavar=t("cli.module_source_argument"))
     update_cmd = module_commands.add_parser("update", help=t("cli.module_update_help"))
@@ -1585,6 +1715,7 @@ def parse_args():
         named.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
         if name == "trust":
             named.add_argument("--sha256", type=sha256_text, metavar="SHA256", help=t("cli.module_trust_sha256_help"))
+            named.add_argument("--window", action="store_true", help=t("cli.module_window_help"))
     remove_cmd = module_commands.add_parser("remove", help=t("cli.module_remove_help"))
     remove_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
     remove_cmd.add_argument("--yes", action="store_true", help=t("cli.module_remove_yes_help"))
@@ -1613,6 +1744,8 @@ def parse_args():
     if args.action == "module" and args.module_action == "udev-apply" and not args.remove and not args.sha256:
         # An installation needs the digest of the rule that was reviewed: without it the rule cannot "have changed".
         udev_apply_cmd.error(t("cli.module_udev_sha256_required"))
+    if args.action == "module" and args.module_action == "install" and args.window and not args.enable:
+        install_cmd.error(t("cli.module_window_needs_enable"))
     if args.action == "appearance" and args.value is None and args.key != "theme":
         appearance.error(t("cli.appearance_value_required", key=args.key))
     return args
@@ -1835,11 +1968,12 @@ def execute(args, config_dir):
         state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
         with termination_guard():
             if args.module_action == "trust":
-                return module_trust(args.id, config_dir, state_dir, expected_sha256=args.sha256)
+                return module_trust(args.id, config_dir, state_dir, expected_sha256=args.sha256,
+                                    window=args.window)
             if args.module_action == "install":
                 return module_install(args.source, config_dir, state_dir, enable=args.enable, yes=args.yes,
                                       path=args.path, sha256=args.sha256, no_overwrite=args.no_overwrite,
-                                      commit=args.commit)
+                                      commit=args.commit, window=args.window)
             if args.module_action == "update":
                 return module_update(args.id, config_dir, state_dir, yes=args.yes)
         return module_remove(args.id, config_dir, state_dir, executable, yes=args.yes)

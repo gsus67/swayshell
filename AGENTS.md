@@ -22,7 +22,8 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), en un directorio
    temporal privado, mostrando el commit y el SHA-256 del contenido antes de
    instalar; nada automático ni al arrancar, y nunca se autoriza su código sin
-   que una persona escriba su ID en una terminal, salvo los módulos clonados
+   que una persona pulse «Sí» en la ventana Sí/No de autorización o escriba su
+   ID en una terminal, salvo los módulos clonados
    exactamente de esa dirección (`OFFICIAL_MODULES_URL`, comparada carácter a
    carácter), que se autorizan cuando la persona pulsa Instalar o usa
    `module install --enable`, y de nuevo al aceptar una actualización; (f) las instalaciones que el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam

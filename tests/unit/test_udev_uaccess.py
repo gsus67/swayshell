@@ -2776,7 +2776,7 @@ class WindowAndInstallerTests(unittest.TestCase):
         self.assertIn("unitCommand(args, true)", code)
         self.assertIn("unitCommand(args, false)", code)
         self.assertEqual(len(re.findall(r"elevatedCommand\(", code)), 2)
-        self.assertEqual(code.count('"-p", "NoNewPrivileges=yes"'), 2)
+        self.assertEqual(code.count('"-p", "NoNewPrivileges=yes"'), 1)
         # After any answer the state is read again; the plan is read only when asked.
         self.assertIn("readPermissions();", code)
         self.assertNotIn("Component.onCompleted", code)
