@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.core
+import "TaskbarModel.js" as Model
 
 // One frame of an output, cut into a small picture of each window, all in memory.
 // Grabbing an item needs a window on screen: this one is a transparent pixel that takes no focus and
@@ -55,12 +56,13 @@ PanelWindow {
             finished();
             return;
         }
+        const size = Model.grabSize(taken.width, taken.height, grabber.devicePixelRatio);
         cut.grabToImage(result => {
             // The capture may have been abandoned, and the window destroyed, meanwhile.
             if (!grabber) return;
             grabber.grabbed(taken.id, result, taken.width, taken.height);
             grabber.index++;
             grabber.take();
-        }, Qt.size(taken.width, taken.height));
+        }, Qt.size(size.width, size.height));
     }
 }

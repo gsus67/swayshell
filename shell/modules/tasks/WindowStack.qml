@@ -15,7 +15,7 @@ Item {
     property bool towardsLeft: false
     property bool downwards: false
     readonly property int layers: Math.max(0, Math.min(2, count - 1))
-    readonly property int side: Math.round(iconSize)
+    readonly property int side: Math.max(0, Math.min(Math.round(iconSize), Math.floor(Math.min(width, height))))
     readonly property int boxX: Math.round((width - side) / 2)
     readonly property int boxY: Math.round((height - side) / 2)
     // Half the free room around the icon, so both cards fit in the button.
@@ -39,8 +39,9 @@ Item {
             id: card
             required property int index
             objectName: "stackLayer"
-            x: stack.boxX + (index + 1) * stack.step
-            y: stack.boxY - (index + 1) * stack.step
+            // An icon that fills the button leaves no room: the cards stay within it.
+            x: Math.min(stack.boxX + (index + 1) * stack.step, Math.floor(stack.width - stack.side))
+            y: Math.max(0, Math.min(stack.boxY - (index + 1) * stack.step, Math.floor(stack.height - stack.side)))
             width: stack.side
             height: stack.side
             opacity: index === 0 ? 0.9 : 0.65

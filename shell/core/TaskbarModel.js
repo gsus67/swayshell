@@ -85,6 +85,11 @@ function captureJobs(crops) {
     return [...outputs.keys()].map(output => ({output, windows: outputs.get(output)}));
 }
 
+// The size to ask grabToImage for: it multiplies it by the pixel ratio of the window.
+function grabSize(width, height, ratio) {
+    return {width: Math.max(1, Math.floor(width / ratio)), height: Math.max(1, Math.floor(height / ratio))};
+}
+
 // The newest pictures of the windows still open.
 function keepFrames(frames, ids) {
     const open = ids.map(String);

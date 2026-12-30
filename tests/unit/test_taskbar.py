@@ -286,6 +286,7 @@ class TaskbarTests(unittest.TestCase):
                     self.assertTrue(seen["ink"], seen)
                     self.assertTrue(seen["names"], seen)
         self.assertEqual(data["magnified"], {"inside": True, "clear": True, "grown": True})
+        self.assertTrue(data["filled"])
 
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
@@ -694,6 +695,28 @@ ShellRoot {
         }
         Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
     }
+    // Buttons that the icon fills, or all but: [side of the button, side of the icon].
+    Repeater {
+        id: tight
+        model: [[32, 32], [34, 32], [35, 32], [32, 40]]
+        Item {
+            required property var modelData
+            width: modelData[0]
+            height: modelData[0]
+            Taskbar.WindowStack { objectName: "tightStack"; count: 3; iconSize: parent.modelData[1] }
+        }
+    }
+    function filled() {
+        return [0, 1, 2, 3].every(index => {
+            const button = tight.itemAt(index);
+            const cards = layers(find(button, "tightStack"));
+            return cards.length === 2 && cards.every(card => {
+                const box = card.mapToItem(button, 0, 0, card.width, card.height);
+                return box.x >= 0 && box.y >= 0
+                    && box.x + box.width <= button.width && box.y + box.height <= button.height;
+            });
+        });
+    }
     function find(parent, name) {
         if (parent.objectName === name) return parent;
         for (const child of parent.children ?? []) {
@@ -762,6 +785,7 @@ ShellRoot {
             const button = find(dock, "dockItem-2");
             const seen = cards(button, "dockStack", "dockIndicator");
             result.magnified = {inside: seen.inside, clear: seen.clear, grown: button.iconScale > 1.3};
+            result.filled = filled();
             console.log("TASKBAR " + JSON.stringify(result));
             Qt.quit();
         }
