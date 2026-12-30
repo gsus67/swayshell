@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.124
+
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había
   forma de llegar a los perfiles de rendimiento. Con batería no cambia; sin ella lleva el icono de
   rendimiento, abre los mismos perfiles (con un aviso si el servicio no está disponible) y no ofrece
