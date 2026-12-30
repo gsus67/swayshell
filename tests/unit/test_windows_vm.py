@@ -128,7 +128,7 @@ class ReasonTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
-    def check(self, *, total=16, available=12, free=200, ports=()):
+    def check(self, *, total=16, available=12, free=200, ports=(), **options):
         with tempfile.TemporaryDirectory() as directory:
             meminfo = Path(directory) / "meminfo"
             meminfo.write_text(f"MemTotal: {int(total * GIB) // 1024} kB\n"
@@ -136,7 +136,7 @@ class PreflightTests(unittest.TestCase):
             usage = type("Usage", (), {"free": int(free * GIB)})()
             with patch("shutil.disk_usage", return_value=usage):
                 return windows_vm.preflight(meminfo=meminfo, storage=Path(directory) / "absent/storage",
-                                            ports=ports)
+                                            ports=ports, **options)
 
     def keys(self, problems):
         return [key for key, _ in problems]
@@ -150,6 +150,14 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(free=free):
                 blockers, warnings = self.check(free=free)
                 self.assertEqual("startmenu.windows_vm_disk_low" in self.keys(blockers), blocked)
+                self.assertEqual("startmenu.windows_vm_disk_tight" in self.keys(warnings), warned)
+
+    def test_little_free_space_only_warns_when_the_disk_is_kept(self):
+        # Ese disco ocupa parte de lo que falta: bloquear dejaría sin salida a quien lo tiene.
+        for free, warned in ((5, True), (39, True), (71, True), (72, False)):
+            with self.subTest(free=free):
+                blockers, warnings = self.check(free=free, keep_disk=True)
+                self.assertEqual(blockers, [])
                 self.assertEqual("startmenu.windows_vm_disk_tight" in self.keys(warnings), warned)
 
     def test_memory_blocks_small_machines_and_warns_when_busy(self):
@@ -203,7 +211,9 @@ class StateTests(unittest.TestCase):
         self.assertIsNone(windows_vm.read_state())
         windows_vm.write_state()
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(windows_vm.read_state(), {"version": 1, "image": DIGEST})
+        # Sin un estado anterior, el tamaño queda anotado como desconocido.
+        self.assertEqual(windows_vm.read_state(),
+                         {"version": 1, "image": DIGEST, "resources": None})
 
     def test_a_damaged_state_still_means_there_is_something_to_remove(self):
         self.path.parent.mkdir(parents=True)
@@ -526,8 +536,8 @@ class FlowTests(FlowCase):
         with self.assertRaises(KeyboardInterrupt):
             self.install(resources=("8", "", "80"))
         saved = windows_vm.saved_resources(windows_vm.read_state())
-        # El disco ya puede medir 80; lo demás no se anota hasta que funciona.
-        self.assertEqual(saved, {"ram": 4, "cpu": 2, "disk": 80})
+        # El contenedor puede existir ya con lo elegido y el disco, medir 80.
+        self.assertEqual(saved, {"ram": 8, "cpu": 2, "disk": 80})
 
     def test_a_failed_password_display_still_remembers_the_disk(self):
         for left_by_run in (False, True):
@@ -919,6 +929,97 @@ class RemoveTests(FlowCase):
                 state = windows_vm.read_state()
                 self.assertTrue(windows_vm.disk_in_use(state))
                 self.assertEqual(windows_vm.saved_resources(state), chosen)
+
+    def test_an_unknown_size_stops_repair_and_changes(self):
+        windows_vm.state_path().unlink()
+        self.podman.env = []
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            changed = windows_vm.reconfigure(6, 3, language="es", runner=self.podman)
+        for name, (result, printed) in (("reconfigure", (changed, output.getvalue())),
+                                        ("repair", self.repair())):
+            with self.subTest(name=name):
+                self.assertEqual(result, 1)
+                self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown"), printed)
+        self.assertEqual(self.podman.changes, [])
+        self.assertIsNone(windows_vm.read_state())
+
+    def test_repair_without_a_container_records_the_disk_before_run(self):
+        def dies(argv, **kwargs):
+            if "run" in argv:
+                raise KeyboardInterrupt
+            return self.podman(argv, **kwargs)
+
+        del self.podman.objects["container"]
+        # Legible y sin «resources», como lo dejaba una versión anterior: se puede reparar.
+        windows_vm.atomic_json(windows_vm.state_path(), {"version": 1})
+        with patch("builtins.input", return_value="s"), \
+                patch("sys.stdout", new_callable=io.StringIO), \
+                self.assertRaises(KeyboardInterrupt):
+            windows_vm.repair(ensure=lambda: 0, language="es", runner=dies)
+        self.assertTrue(windows_vm.read_state()["disk_used"])
+        # Un «run» que falla sin dejar contenedor no usó el disco: no se fija su tamaño.
+        windows_vm.atomic_json(windows_vm.state_path(), {"version": 1})
+        self.podman.fail = "run"
+        self.assertEqual(self.repair()[0], 125)
+        self.assertNotIn("disk_used", windows_vm.read_state())
+
+    def test_repair_without_a_container_needs_a_readable_state(self):
+        del self.podman.objects["container"]
+        path = windows_vm.state_path()
+        partial = json.dumps({"version": 1, "resources": {"ram": 8}})
+        for name, text in (("missing", None), ("damaged", "{"), ("partial", partial)):
+            with self.subTest(state=name):
+                path.unlink(missing_ok=True)
+                if text is not None:
+                    path.write_text(text)
+                result, output = self.repair()
+                self.assertEqual(result, 1)
+                self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown_absent"), output)
+                self.assertEqual(self.podman.changes, [])
+                self.assertEqual(path.read_text() if path.exists() else None, text)
+
+    def assert_repair_needs_install(self):
+        self.podman.changes.clear()
+        result, output = self.repair()
+        self.assertEqual(result, 1)
+        self.assertIn(windows_vm.t("startmenu.windows_vm_size_unknown_absent"), output)
+        self.assertEqual(self.podman.changes, [])
+
+    def test_keeping_the_data_without_container_or_state_does_not_fake_a_size(self):
+        del self.podman.objects["container"]
+        # Sin imagen ni acceso directo anota _remove_data; con imagen, _remove.
+        for name, image in (("data", False), ("image", True)):
+            with self.subTest(written_by=name):
+                windows_vm.state_path().unlink(missing_ok=True)
+                self.desktop.unlink(missing_ok=True)
+                self.podman.image = image
+                self.assertEqual(self.remove(*(("s", "n") if image else ("n",)))[0], 0)
+                self.assert_repair_needs_install()
+
+    def test_removing_an_unreadable_container_does_not_fake_a_size(self):
+        windows_vm.state_path().unlink()
+        self.podman.env = []
+        self.assertEqual(self.remove("s", "n")[0], 0)
+        self.assert_repair_needs_install()
+
+    def test_marking_windows_ready_without_a_state_does_not_fake_a_size(self):
+        del self.podman.objects["container"]
+        for name, text in (("missing", None), ("damaged", "{")):
+            with self.subTest(state=name):
+                path = windows_vm.state_path()
+                path.unlink(missing_ok=True)
+                if text is not None:
+                    path.write_text(text)
+                windows_vm.mark_ready(self.podman)
+                self.assert_repair_needs_install()
+
+    def test_a_failed_install_over_an_unknown_size_keeps_it_unknown(self):
+        del self.podman.objects["container"]
+        windows_vm.atomic_json(windows_vm.state_path(),
+                               {"version": 1, "disk_used": True, "resources": None})
+        self.podman.fail = "run"
+        self.assertEqual(self.install(resources=("8", "4", "80"))[0], 125)
+        self.assert_repair_needs_install()
 
     def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
         self.assertIsNone(self.repair("n")[0])
