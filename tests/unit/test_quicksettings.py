@@ -2183,8 +2183,9 @@ ShellRoot {
                                 "input", "stream", "streamMute", "streamVolume", "battery"])
                 require(find(panel.item, name).visible, "control oculto: " + name);
             require(top(find(panel.item, "volume")) >= top(grid) + grid.height, "volumen sobre la rejilla");
-            const tops = ["volume", "output", "inputVolume", "input", "brightness", "wifiList", "bluetoothList",
-                "stream", "battery"].map(name => top(find(panel.item, name)));
+            // The Bluetooth list is hidden while Bluetooth is off: phase 3 checks its place, with it on.
+            const tops = ["volume", "output", "inputVolume", "input", "brightness", "wifiList", "stream",
+                "battery"].map(name => top(find(panel.item, name)));
             require(tops.every((y, index) => index === 0 || y > tops[index - 1]), "orden del panel: " + tops);
 
             require(wifi.active && wifi.status === I18n.t("common.on"), "estado Wi-Fi");
@@ -2231,6 +2232,11 @@ ShellRoot {
             phase++;
         } else if (phase === 3) {
             if (listStep === 0) {
+                // The lists are now far down: phase 2 left the panel scrolled to the last focused row.
+                panelScroll().contentY = 0;
+                const tops = ["wifiList", "bluetoothList", "stream"].map(name => top(find(panel.item, name)));
+                require(find(panel.item, "bluetoothList").visible && tops[0] < tops[1] && tops[1] < tops[2],
+                    "orden de las listas: " + tops);
                 checkListHeights();
                 checkListFocusScroll("en un tema con mosaicos");
                 require(Qt.colorEqual(statusIcons()[3].color, Theme.critical), "batería crítica");

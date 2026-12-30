@@ -559,7 +559,7 @@ ShellRoot {
                     r => {{ r.tray = {{covered: root.covered(), shown: root.state().shown}}; }}
                 ''', layout='{"left": [["display"]], "right": [["quicksettings"]]}', real=True)
                 # Its own button is hidden and its panel still opens, once, from the status button.
-                self.assertEqual(results["covered"], ["display"])
+                self.assertEqual(results["covered"], ["audio", "battery", "bluetooth", "display", "network"])
                 self.assertEqual(results["shown"], ["quicksettings"])
                 self.assertEqual(results["opened"], ["display"])
                 # With the status button in the tray, the displays button is back on the bar.
