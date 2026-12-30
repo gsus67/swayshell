@@ -164,7 +164,6 @@ Rectangle {
         }
 
         Repeater {
-            id: buttons
             // By number: a new list of the same length, as after a title change, keeps the buttons and their open menu.
             model: dock.shown
             IconButton {
@@ -186,6 +185,12 @@ Rectangle {
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, dock.taskbar?.grouping)
+                // Another entry lands under the pointer: the pressed one no longer hides its notice.
+                // Not when the list changes length: those buttons are about to be rebuilt.
+                onNoticeKeyChanged: {
+                    if (titleTip.pointed && dock.entries.length === dock.shown && dock.dismissed !== noticeKey)
+                        dock.dismissed = "";
+                }
                 // The open menu lists what the entry held when it was opened.
                 readonly property string menuKey: TaskbarModel.menuKey(modelData, dock.taskbar?.grouping)
                 onMenuKeyChanged: if (contextMenu.parent === button) contextMenu.close()
@@ -199,7 +204,7 @@ Rectangle {
                 }
 
                 TapHandler {
-                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                     // Forgotten once the release is handled: the keyboard has no press to compare with.
                     onPressedChanged: {
                         if (pressed) button.pressedKey = button.menuKey;
@@ -217,6 +222,7 @@ Rectangle {
                 TapHandler {
                     acceptedButtons: Qt.RightButton
                     onTapped: {
+                        if (button.moved) return;
                         dock.dismissed = button.noticeKey;
                         dock.showMenu(button);
                     }
@@ -248,6 +254,7 @@ Rectangle {
                 }
                 TaskToolTip {
                     id: titleTip
+                    objectName: "dockToolTip"
                     readonly property var at: dock.popupOffset(button, implicitWidth, implicitHeight, true)
                     x: at.x
                     y: at.y

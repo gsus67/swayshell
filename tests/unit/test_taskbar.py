@@ -257,8 +257,16 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_click_is_ignored_when_the_list_reorders_before_the_release(self):
         data = self.probe(REORDER_CLICK_PROBE)
-        expected = {"left": [], "middle": [], "still_left": ["activate:1"],
-                    "still_middle": ["secondary:1"], "no_press": ["activate:2"], "resized": []}
+        expected = {"left": [], "middle": [], "right": [], "still_left": ["activate:1"],
+                    "still_middle": ["secondary:1"], "still_right": ["menu:1"],
+                    "no_press": ["activate:2"], "resized": []}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_pressed_notice_returns_when_another_entry_lands_under_the_pointer(self):
+        data = self.probe(NOTICE_REORDER_PROBE)
+        # Hidden by the press, also when only a title changes; shown again once the entry changes.
+        expected = {"before": True, "pressed": False, "retitled": False, "other": True, "back": True}
         self.assertEqual(data, {"widget": expected, "dock": expected})
 
     def test_thumbnails_never_reach_the_disk(self):
@@ -1586,27 +1594,43 @@ ShellRoot {
         mouse.mouseRelease(button, button.width / 2, button.height / 2, which);
         return actions;
     }
+    // The window the open context menu is for, if it is open.
+    function menu(surface) {
+        const menu = surface.contextMenu;
+        return menu.visible ? ["menu:" + menu.entry?.window?.id] : [];
+    }
     Timer {
         interval: 100; running: true; repeat: true
         property int step: 0
         onTriggered: {
-            const docked = step >= 3;
+            const docked = step >= 6;
             const surface = docked ? dock : widget;
             const result = root.result[docked ? "dock" : "widget"];
-            if (step === 6) {
+            if (step === 12) {
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
                 return;
             }
-            if (step % 3 === 0) {
+            const phase = step % 6;
+            // The second time, after the shorter list: two buttons again.
+            if (phase === 0 || phase === 3) {
                 mock.items = [root.one, root.two];
+            } else if (phase === 5) {
+                result.still_right = root.menu(surface);
+                surface.contextMenu.close();
             } else {
                 const button = root.find(surface, docked ? "dockItem-0" : "taskbarItem-0");
-                if (step % 3 === 1) {
+                if (phase === 1) {
                     result.still_left = root.click(button, Qt.LeftButton, false);
                     result.still_middle = root.click(button, Qt.MiddleButton, false);
                     result.left = root.click(button, Qt.LeftButton, true);
                     result.middle = root.click(button, Qt.MiddleButton, true);
+                } else if (phase === 4) {
+                    root.click(button, Qt.RightButton, true);
+                    result.right = root.menu(surface);
+                    surface.contextMenu.close();
+                    // Left open: read on the next step.
+                    root.click(button, Qt.RightButton, false);
                 } else {
                     // Activation with no press, as from the keyboard, after the release was handled.
                     root.actions = [];
@@ -1620,6 +1644,92 @@ ShellRoot {
                     mouse.mouseRelease(surface, at.x, at.y, Qt.LeftButton);
                     result.resized = root.actions;
                 }
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+NOTICE_REORDER_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({widget: {}, dock: {}})
+    function entry(id, title) {
+        return {application: null, window: {id: id, title: title}, pinned: false};
+    }
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        function icon(item) { return ""; }
+        function activate(item) {}
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    // The notice of the first button: the pointer stays over that button all along.
+    function tip(docked) {
+        const data = find(docked ? dock : widget, docked ? "dockItem-0" : "taskbarItem-0").data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === (docked ? "dockToolTip" : "taskbarToolTip")) return data[i];
+        return null;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const docked = step >= 7;
+            const result = root.result[docked ? "dock" : "widget"];
+            if (step === 14) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            const phase = step % 7;
+            if (phase === 0) {
+                // A list of another length: new buttons, with nothing pointed or pressed.
+                mock.items = [];
+                mock.items = [root.entry(1, "One"), root.entry(2, "Two")];
+            } else if (phase === 1) {
+                root.tip(docked).delay = 0;
+                root.tip(docked).pointed = true;
+            } else if (phase === 2) {
+                result.before = root.tip(docked).visible;
+                root.find(docked ? dock : widget, docked ? "dockItem-0" : "taskbarItem-0").clicked();
+            } else if (phase === 3) {
+                result.pressed = root.tip(docked).visible;
+                mock.items = [root.entry(1, "Uno"), root.entry(2, "Two")];
+            } else if (phase === 4) {
+                result.retitled = root.tip(docked).visible;
+                mock.items = [root.entry(2, "Two"), root.entry(1, "Uno")];
+            } else if (phase === 5) {
+                result.other = root.tip(docked).visible;
+                mock.items = [root.entry(1, "Uno"), root.entry(2, "Two")];
+            } else {
+                result.back = root.tip(docked).visible;
             }
             step++;
         }

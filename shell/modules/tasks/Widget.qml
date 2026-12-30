@@ -113,7 +113,6 @@ BarModule {
         }
 
         Repeater {
-            id: buttons
             // By number: a new list of the same length, as after a title change, keeps the buttons and their open menu.
             model: widget.shown
             IconButton {
@@ -135,6 +134,12 @@ BarModule {
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, widget.taskbar?.grouping)
+                // Another entry lands under the pointer: the pressed one no longer hides its notice.
+                // Not when the list changes length: those buttons are about to be rebuilt.
+                onNoticeKeyChanged: {
+                    if (titleTip.pointed && widget.entries.length === widget.shown && widget.dismissed !== noticeKey)
+                        widget.dismissed = "";
+                }
                 // The open menu lists what the entry held when it was opened.
                 readonly property string menuKey: TaskbarModel.menuKey(modelData, widget.taskbar?.grouping)
                 onMenuKeyChanged: if (contextMenu.parent === button) contextMenu.close()
@@ -148,7 +153,7 @@ BarModule {
                 }
 
                 TapHandler {
-                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                     // Forgotten once the release is handled: the keyboard has no press to compare with.
                     onPressedChanged: {
                         if (pressed) button.pressedKey = button.menuKey;
@@ -166,6 +171,7 @@ BarModule {
                 TapHandler {
                     acceptedButtons: Qt.RightButton
                     onTapped: {
+                        if (button.moved) return;
                         widget.dismissed = button.noticeKey;
                         widget.showMenu(button);
                     }
@@ -204,6 +210,7 @@ BarModule {
                     onHoveredChanged: if (hovered && widget.dismissed !== button.noticeKey) widget.dismissed = ""
                 }
                 TaskToolTip {
+                    id: titleTip
                     objectName: "taskbarToolTip"
                     readonly property var at: widget.popupOffset(button, implicitWidth, implicitHeight, true)
                     x: at.x

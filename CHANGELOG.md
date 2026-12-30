@@ -15,7 +15,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Miniaturas de grupos grandes.** Un grupo con más de cinco ventanas se quedaba sin miniaturas si las
   que estaban a la vista no eran de las cinco primeras. Ahora van delante.
 - **Clic mientras cambia la lista.** En el dock y en la barra de tareas, si la entrada bajo el puntero
-  cambia entre pulsar y soltar, el clic se ignora.
+  cambia entre pulsar y soltar, el clic (izquierdo, central o derecho) se ignora.
 
 ## v0.1.129
 
