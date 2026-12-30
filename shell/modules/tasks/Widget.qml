@@ -138,11 +138,11 @@ BarModule {
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, widget.taskbar?.grouping)
-                // Another entry lands under the pointer: the pressed one no longer hides its notice.
-                // Not when the list changes length: those buttons are about to be rebuilt.
                 // Rebuild this button belongs to; -1 until it is built.
                 property int built: -1
                 Component.onCompleted: built = widget.generation
+                // Another entry lands under the pointer: the pressed one no longer hides its notice.
+                // Not when the list changes length: those buttons are about to be rebuilt.
                 onNoticeKeyChanged: {
                     if (titleTip.pointed && built === widget.generation && widget.entries.length === widget.shown
                             && widget.dismissed !== noticeKey)

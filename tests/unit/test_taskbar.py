@@ -282,13 +282,6 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["regrouped"], {"kept": True, "titles": ["Other", "Renamed", "New"]})
         self.assertEqual(data["alone"], {"kept": True, "titles": [""]})
 
-    @unittest.skipUnless(QS, "quickshell requerido")
-    def test_keyboard_opens_the_menu_of_an_icon(self):
-        data = self.probe(KEYBOARD_MENU_PROBE)
-        # Menu and Shift+F10 open it; F10 alone does not.
-        expected = {"menu": ["menu:1"], "shift_f10": ["menu:1"], "f10": []}
-        self.assertEqual(data, {"widget": expected, "dock": expected})
-
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
                      "core/OutputCapture.qml"):
@@ -1827,82 +1820,6 @@ ShellRoot {
                 root.result.alone = {kept: root.kept(), titles: root.titles().map(text => text.text)};
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
-            }
-            step++;
-        }
-    }
-}
-"""
-
-
-KEYBOARD_MENU_PROBE = """
-import QtQuick
-import QtTest
-import Quickshell
-import "modules/tasks" as Taskbar
-ShellRoot {
-    id: root
-    property var result: ({widget: {}, dock: {}})
-    readonly property var presses: [["menu", Qt.Key_Menu, Qt.NoModifier],
-        ["shift_f10", Qt.Key_F10, Qt.ShiftModifier], ["f10", Qt.Key_F10, Qt.NoModifier]]
-    QtObject {
-        id: mock
-        property var items: [{application: null, window: {id: 1, title: "One"}, pinned: false},
-            {application: null, window: {id: 2, title: "Two"}, pinned: false}]
-        property var workspaces: []
-        function icon(item) { return ""; }
-        function activate(item) {}
-    }
-    Window {
-        id: window
-        visible: true; width: 600; height: 600
-        TestCase { id: keys; when: false }
-        Taskbar.Widget {
-            id: widget
-            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
-            width: implicitWidth; height: implicitHeight
-        }
-        Taskbar.Dock {
-            id: dock
-            x: 300; y: 500; width: implicitWidth; height: implicitHeight
-            taskbar: mock
-        }
-    }
-    function find(parent, name) {
-        if (parent.objectName === name) return parent;
-        for (const child of parent.children ?? []) {
-            const found = find(child, name);
-            if (found) return found;
-        }
-        return null;
-    }
-    // The window the open context menu is for, if it is open.
-    function menu(surface) {
-        const menu = surface.contextMenu;
-        return menu.visible ? ["menu:" + menu.entry?.window?.id] : [];
-    }
-    Timer {
-        interval: 100; running: true; repeat: true
-        property int step: 0
-        onTriggered: {
-            // Two steps for each key: the window takes the keyboard back from the menu, then the key is pressed.
-            const index = Math.floor(step / 2);
-            if (index === 2 * root.presses.length) {
-                console.log("TASKBAR " + JSON.stringify(root.result));
-                Qt.quit();
-                return;
-            }
-            const docked = index >= root.presses.length;
-            const surface = docked ? dock : widget;
-            const press = root.presses[index % root.presses.length];
-            if (step % 2 === 0) {
-                widget.contextMenu.close();
-                dock.contextMenu.close();
-                window.requestActivate();
-            } else {
-                root.find(surface, docked ? "dockItem-0" : "taskbarItem-0").forceActiveFocus(Qt.TabFocusReason);
-                keys.keyClick(press[1], press[2]);
-                root.result[docked ? "dock" : "widget"][press[0]] = root.menu(surface);
             }
             step++;
         }

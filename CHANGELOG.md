@@ -21,8 +21,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las miniaturas no se rehacen al cambiar un título.** Con el aviso abierto, un título nuevo volvía a
   capturar todas las ventanas, y el propio aviso podía salir dentro. Ahora cada miniatura sigue a su
   ventana y solo cambia el texto.
-- **Menú del icono con el teclado en el dock.** La tecla **Menú** y **Mayús+F10** abren el menú del
-  icono enfocado; la barra de tareas ya lo hacía.
 - **Los colores de acento se distinguen entre sí en todos los temas.** Había parejas que parecían el
   mismo color (naranja, rojo y amarillo; azul y magenta o morado; cian y verde; marrón y otros), y las
   carpetas se pintan con ellos. Se han ajustado los colores con nombre de CrystalShell, Eleven, Cielo y
