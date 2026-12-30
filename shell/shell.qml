@@ -270,6 +270,8 @@ ShellRoot {
         sourceComponent: TaskbarService {
             grouping: root.runtime.bar.taskbarGrouping ?? "combined"
             dragReorder: root.runtime.bar.dragReorder !== false
+            thumbnails: root.runtime.bar.thumbnails !== false
+            remember: true
         }
     }
 

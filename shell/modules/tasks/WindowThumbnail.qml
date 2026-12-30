@@ -4,13 +4,15 @@ import qs.core
 import qs.ui
 
 // One window of the hover notice: a card with a header (icon, title and a button that closes the
-// window) over its part of a capture of its output, or else over its icon. A click elsewhere on the
-// card picks the window.
+// window) over its part of a capture of its output, or else over the last picture taken of it, or
+// else over its icon. A click elsewhere on the card picks the window.
 Rectangle {
     id: thumbnail
     objectName: "thumbnail"
     // {output, x, y, width, height} from TaskbarModel.previews(), or null when it cannot be captured.
     property var crop: null
+    // {source, width, height}: the last picture taken while it was on screen, or null.
+    property var frame: null
     property string iconSource: ""
     property string title: ""
     // The notice is on screen.
@@ -26,8 +28,9 @@ Rectangle {
     signal closeRequested()
 
     // A window with no known size takes a usual proportion.
-    readonly property real ratio: preview.cut && preview.cut.width > 0 && preview.cut.height > 0
-        ? preview.cut.width / preview.cut.height : 1.6
+    readonly property var shape: preview.cut ?? frame
+    readonly property real ratio: shape && shape.width > 0 && shape.height > 0
+        ? shape.width / shape.height : 1.6
     readonly property int imageWidth: Math.min(maximumWidth, Math.round(pictureHeight * ratio))
     readonly property int imageHeight: Math.round(imageWidth / ratio)
     readonly property int iconSize: Theme.scaled(16)
@@ -147,41 +150,31 @@ Rectangle {
             radius: Theme.controlRadius
             color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
         }
-        // Stands in for the picture until there is one.
-        Column {
+        // Stands in for a window never seen: its title is in the header.
+        AppIcon {
+            objectName: "thumbnailFallback"
             anchors.centerIn: parent
-            width: parent.width - 2 * thumbnail.padding
-            spacing: thumbnail.padding
-            visible: !preview.captured
-            AppIcon {
-                anchors.horizontalCenter: parent.horizontalCenter
-                source: thumbnail.iconSource
-                size: Math.min(Theme.scaled(48), Math.round(picture.height * 0.45), picture.width)
-            }
-            Text {
-                objectName: "thumbnailMissing"
-                width: parent.width
-                // Only for a window that cannot be captured, not while its frame arrives.
-                visible: preview.screen === null
-                text: I18n.t("taskbar.no_preview")
-                textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelFontSize
-            }
+            source: thumbnail.iconSource
+            size: Math.min(Theme.scaled(48), Math.round(picture.height * 0.45), picture.width)
+            visible: !preview.captured && !remembered.visible
         }
-        // Around the capture, never over it.
+        // Around the picture, never over it.
         Rectangle {
             anchors.fill: preview
             anchors.margins: -Theme.borderWidth
             color: Theme.clear
             border.width: Theme.borderWidth
             border.color: Theme.panelOutline
-            visible: preview.captured
+            visible: preview.captured || remembered.visible
+        }
+        // The last picture, for a window off screen. The source lives in the image cache only.
+        Image {
+            id: remembered
+            objectName: "thumbnailRemembered"
+            anchors.fill: preview
+            source: thumbnail.frame?.source ?? ""
+            fillMode: Image.PreserveAspectFit
+            visible: !preview.captured && status === Image.Ready
         }
         OutputCapture {
             id: preview

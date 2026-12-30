@@ -254,12 +254,14 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_shows_a_thumbnail_or_the_icon_of_each_window(self):
         data = self.probe(THUMBNAIL_PROBE)
-        missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
         self.assertEqual(data["group"]["titles"], ["<b>Notes</b>", "Other"])
-        self.assertEqual(data["group"]["missing"], [missing] * 2)
-        self.assertEqual(data["single"], {"titles": ["<b>Notes</b>"], "missing": [missing]})
+        # The window seen before shows its last picture; the one never seen, its icon.
+        self.assertEqual((data["group"]["remembered"], data["group"]["fallback"]), (1, 1))
+        self.assertEqual(data["single"], {"titles": ["<b>Notes</b>"], "remembered": 1, "fallback": 0})
         # A pinned application with no window has nothing to show.
-        self.assertEqual(data["closed"], {"titles": [], "missing": []})
+        self.assertEqual(data["closed"], {"titles": [], "remembered": 0, "fallback": 0})
+        # No picture is taken for later while the notice is shown.
+        self.assertEqual(data["notices"], 1)
         # The cards name their windows: no header and no help text around them.
         self.assertEqual(data["lines"], {"group": [], "closed": ["Viewer"]})
         # Hovering asks for the current geometry.
@@ -377,11 +379,25 @@ class TaskbarTests(unittest.TestCase):
 
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
-                     "core/OutputCapture.qml"):
+                     "core/OutputCapture.qml", "core/ThumbnailCache.qml", "core/ThumbnailGrabber.qml"):
             with self.subTest(name=name):
                 source = (ROOT / "shell" / name).read_text(encoding="utf-8")
-                for forbidden in ("grabToImage", "saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
+                for forbidden in ("saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
                     self.assertNotIn(forbidden, source)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_last_pictures_follow_events_and_stay_bounded_to_open_windows(self):
+        data = self.probe(THUMBNAIL_CACHE_PROBE)
+        self.assertEqual(data["shown"], {"shots": 1, "frames": ["2"], "size": [480, 360]})
+        # The same geometry again takes nothing.
+        self.assertEqual(data["same"]["shots"], 1)
+        # Off screen: the picture stays.
+        self.assertEqual((data["hidden"]["shots"], data["hidden"]["frames"]), (1, ["2"]))
+        self.assertEqual(data["paused"]["shots"], 1)
+        self.assertEqual((data["resumed"]["shots"], data["resumed"]["frames"]), (2, ["2", "3"]))
+        self.assertEqual(data["closed"]["frames"], ["3"])
+        # Thumbnails off: nothing kept and nothing taken.
+        self.assertEqual((data["off"]["shots"], data["off"]["frames"]), (2, []))
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
@@ -1482,6 +1498,8 @@ ShellRoot {
     QtObject {
         id: mock
         property var previews: ({})
+        property var frames: ({2: {source: String(Qt.resolvedUrl("../probe.svg")), width: 48, height: 48}})
+        property int notices: 0
         function refreshTree() { root.refreshed++; }
     }
     Window {
@@ -1495,8 +1513,9 @@ ShellRoot {
     }
     function read() {
         const titles = collect(tip.contentItem, "thumbnailTitle", []);
-        const missing = collect(tip.contentItem, "thumbnailMissing", []).filter(text => text.visible);
-        return {titles: titles.map(text => text.text), missing: missing.map(text => text.text)};
+        const shown = name => collect(tip.contentItem, name, []).filter(item => item.visible).length;
+        return {titles: titles.map(text => text.text), remembered: shown("thumbnailRemembered"),
+            fallback: shown("thumbnailFallback")};
     }
     function lines() {
         return Array.from(tip.contentItem.children).filter(child => child.textFormat !== undefined)
@@ -1514,6 +1533,7 @@ ShellRoot {
                 root.result.group = root.read();
                 root.result.lines = {group: root.lines()};
                 root.result.refreshed = root.refreshed;
+                root.result.notices = mock.notices;
                 root.result.plain = root.collect(tip.contentItem, "thumbnailTitle", [])
                     .every(text => text.textFormat === Text.PlainText);
                 tip.entry = {window: notes, windows: [notes]};
@@ -1523,6 +1543,83 @@ ShellRoot {
             } else {
                 root.result.closed = root.read();
                 root.result.lines.closed = root.lines();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_CACHE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var result: ({})
+    property int shots: 0
+    // Stands in for the capture of an output: there is no compositor here.
+    Component {
+        id: fake
+        Item {
+            id: shot
+            property var screen: null
+            property var cuts: []
+            signal grabbed(int windowId, var result, int width, int height)
+            signal finished()
+            Component.onCompleted: root.shots++
+            Timer {
+                interval: 1; running: true
+                onTriggered: {
+                    for (const cut of shot.cuts)
+                        shot.grabbed(cut.id, {url: "shot:" + cut.id}, cut.width, cut.height);
+                    shot.finished();
+                }
+            }
+        }
+    }
+    ThumbnailCache { id: cache; grabber: fake; settleTime: 10; enabled: true; ids: [2, 3] }
+    function show(id) {
+        const crops = {};
+        crops[id] = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 960, height: 720};
+        cache.focused = id;
+        cache.crops = crops;
+    }
+    function read() { return {shots: root.shots, frames: Object.keys(cache.frames)}; }
+    Timer {
+        interval: 80; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.show(2);
+            } else if (step === 1) {
+                root.result.shown = root.read();
+                const frame = cache.frames[2];
+                root.result.shown.size = frame ? [frame.width, frame.height] : null;
+                root.show(2);
+            } else if (step === 2) {
+                root.result.same = root.read();
+                cache.focused = 0;
+                cache.crops = {};
+            } else if (step === 3) {
+                root.result.hidden = root.read();
+                cache.paused = true;
+                root.show(3);
+            } else if (step === 4) {
+                root.result.paused = root.read();
+                cache.paused = false;
+            } else if (step === 5) {
+                root.result.resumed = root.read();
+                cache.ids = [3];
+                root.result.closed = root.read();
+                cache.enabled = false;
+                root.show(2);
+            } else {
+                root.result.off = root.read();
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

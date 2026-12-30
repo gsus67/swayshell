@@ -15,7 +15,8 @@ PlainToolTip {
     readonly property var allWindows: entry?.windows?.length ? entry.windows
         : entry?.window ? [entry.window] : []
     // Ids with a preview, as text: a tree read that changes none does not rebuild the thumbnails.
-    readonly property string previewed: allWindows.filter(window => taskbar?.previews?.[window.id])
+    readonly property string previewed: allWindows
+        .filter(window => taskbar?.previews?.[window.id] || taskbar?.frames?.[window.id])
         .map(window => window.id).join(" ")
     // With more than five windows, those with a preview go first, so they are not left out.
     readonly property var ordered: {
@@ -125,7 +126,18 @@ PlainToolTip {
     }
     // A window was closed from the notice: Sway moves the others, and their cards keep their picture.
     property bool holding: false
-    onVisibleChanged: if (!visible) holding = false
+    onVisibleChanged: {
+        if (!visible) holding = false;
+        count(visible);
+    }
+    // While it is on screen no picture is taken for later: it would be in it.
+    property bool counted: false
+    function count(shown: bool): void {
+        if (shown === counted || typeof taskbar?.notices !== "number") return;
+        counted = shown;
+        taskbar.notices += shown ? 1 : -1;
+    }
+    Component.onDestruction: count(false)
     // Meanwhile the notice does not shrink: placed again, it could slip from under the pointer.
     property real heldWidth: 0
     property real heldHeight: 0
@@ -179,6 +191,7 @@ PlainToolTip {
                     maximumWidth: Math.min(tooltip.widestPicture, 2 * tooltip.pictureHeight)
                     padding: tooltip.cardPadding
                     crop: tooltip.taskbar?.previews?.[windowId] ?? null
+                    frame: tooltip.taskbar?.frames?.[windowId] ?? null
                     iconSource: tooltip.iconSource
                     // Read from the current list: a new title changes the text and nothing else.
                     title: Theme.plainText(tooltip.windows.find(

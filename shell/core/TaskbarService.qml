@@ -9,6 +9,17 @@ Scope {
     property var values: []
     // Window id → part of its output that shows it. Apart from `values`: geometry never rebuilds the task list.
     property var previews: ({})
+    // bar.thumbnails: off, no window is captured.
+    property bool thumbnails: true
+    // Keeps the last picture of each window for when it is off screen: only for the hover notices.
+    property bool remember: false
+    readonly property var frames: cache.frames
+    // Hover notices on screen.
+    property int notices: 0
+    onThumbnailsChanged: {
+        if (!thumbnails) previews = {};
+        refresh.restart();
+    }
     property string grouping: "combined"
     readonly property var workspaces: I3.workspaces.values.filter(workspace => workspace.name)
         .map(workspace => ({number: workspace.number, name: workspace.name}))
@@ -100,6 +111,15 @@ Scope {
             Model.iconNames(item.window?.appId), "application-x-executable", true);
     }
 
+    ThumbnailCache {
+        id: cache
+        enabled: service.remember && service.thumbnails
+        crops: service.previews
+        ids: service.values.map(window => window.id)
+        focused: service.values.find(window => window.active)?.id ?? 0
+        paused: service.notices > 0
+    }
+
     I3IpcListener {
         subscriptions: ["window", "workspace", "output"]
         onIpcEvent: refresh.start()
@@ -127,7 +147,7 @@ Scope {
                 const tree = JSON.parse(data);
                 const next = Model.windows(tree);
                 if (next !== null) {
-                    service.previews = Model.previews(tree);
+                    service.previews = service.thumbnails ? Model.previews(tree) : {};
                     // A new list may rebuild the buttons under the pointer, which would ask again.
                     if (JSON.stringify(next) === JSON.stringify(service.values)) return;
                     if (next.some(window => !service.values.some(previous => previous.id === window.id)))
