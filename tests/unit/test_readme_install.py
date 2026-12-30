@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +87,24 @@ class QuickInstallTest(unittest.TestCase):
     def test_the_changelog_has_a_section_for_the_project_version(self):
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, rf"(?m)^## v{re.escape(project_version())}$")
+
+    def test_every_changelog_section_follows_a_blank_line(self):
+        lines = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line for before, line in pairwise(lines)
+                          if line.startswith("## ") and before.strip()], [])
+
+    def test_the_changelog_does_not_announce_a_fix_for_a_double_read_never_released(self):
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertNotIn("ya no se leen dos veces", " ".join(changelog.split()))
+
+    def test_the_start_menu_guide_says_where_a_failed_launch_is_told(self):
+        guide = " ".join((ROOT / "docs/STARTMENU.md").read_text(encoding="utf-8").split())
+        self.assertIn("error de lanzamiento llega como notificación del escritorio, no en el menú", guide)
+
+    def test_the_failed_launch_notice_is_not_promised_without_notify_send(self):
+        for name in ("docs/STARTMENU.md", "CHANGELOG.md"):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            self.assertIn("si no está `notify-send` (`libnotify`), solo queda en el diario", text, name)
 
 
 class ReadmeTest(unittest.TestCase):

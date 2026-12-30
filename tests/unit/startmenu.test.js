@@ -298,7 +298,8 @@ assert.ok(panel.includes("[maintenanceData.corsair_hub_id]"));
 assert.ok(panel.includes('catalogEntry("tools", appItem(id, "startmenu.rustdesk"'));
 // ChatGPT is graphical: it starts from its launcher and never from the terminal runner.
 assert.ok(panel.includes('id === "chatgpt" ? ["chatgpt.desktop"]'));
-assert.ok(/const launcher = catalogLauncher\(entry\);\s+if \(launcher\) \{\s+apps\.launch\(launcher, panel\);\s+return;\s+\}\s+if \(group === "ai"\)/.test(panel));
+assert.ok(/const launcher = catalogLauncher\(entry\);\s+if \(launcher\) \{\s+launchApp\(launcher\);\s+return;\s+\}\s+if \(group === "ai"\)/.test(panel));
+assert.ok(/function launchApp\(entry: var\): void \{\s+if \(\(services\?\.launcher \?\? apps\)\.launch\(entry, "startmenu"\)\)\s+close\(\);/.test(panel));
 assert.ok(panel.includes('"startmenu.ai_remove_manual"'));
 // Games only under Install; Remove lists what has content; switches keep the menu open.
 assert.ok(!panel.includes('item("gaming"') && panel.includes('item("install-gaming"'));

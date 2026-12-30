@@ -979,6 +979,7 @@
   "resolve.unknown_modules": "unknown module: {ids}",
   "resolve.unknown_setting": "{module_id}: unknown setting",
   "shell.invalid_runtime": "swayshell: invalid resolved.json",
+  "startmenu.launch_busy": "Another application is still opening.",
   "startmenu.launch_failed": "Could not open the application.",
   "startmenu.launch_fallback": "Warning: systemd-run is unavailable or lacks --expand-environment=no. Menu applications will launch with GIO inside the swayshell unit.",
   "startmenu.empty": "No applications found.",

@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El menú Inicio se cierra en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
+  terminaba el lanzamiento. El lanzamiento y el guardado de recientes ya no dependen del menú: siguen
+  aunque se abra otro panel o se vuelva a pedir Inicio, que se abre como siempre. Si la aplicación no se
+  puede abrir, lo dice una notificación del escritorio; si no está `notify-send` (`libnotify`), solo
+  queda en el diario. Si se pide una aplicación mientras otra
+  todavía se está abriendo, el menú ya no lo ignora en silencio: lo dice.
+
 ## v0.1.128
 
 - **Autorizar un módulo ya no pide una terminal desde la ventana de módulos.** Una ventana aparte muestra
