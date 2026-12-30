@@ -1214,7 +1214,7 @@ class SettingsTests(unittest.TestCase):
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
             left="startmenu systemmenu power workspaces tasks",
-            right="cpu memory gpu temperature nightlight vpn bluetooth display keyboard brightness"
+            right="cpu memory gpu temperature nightlight vpn bluetooth display keyboard brightness "
                   "audio battery network tray quicksettings clock"))
 
         def members(layout):
