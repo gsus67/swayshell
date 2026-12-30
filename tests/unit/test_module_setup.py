@@ -530,6 +530,33 @@ class CliStopTests(TemporaryCase):
         self.assertEqual(self.actions, [("service-disable", self.old), ("build", new), ("service-enable", new)])
         self.assertEqual(module_setup.marked(MODULE, self.state), new)
 
+    def assert_restarted_after_an_interrupted_tail(self, replaced):
+        with patch.dict(harness.GLOBALS, replaced), self.assertRaises(KeyboardInterrupt):
+            self.update(harness.ModuleCliTests.OFFICIAL)
+        new = module_fingerprint(self.installed)["sha256"]
+        self.assertEqual(self.actions, [("service-disable", self.old), ("build", new), ("service-enable", new)])
+        self.assertEqual(module_setup.marked(MODULE, self.state), new)
+
+    def test_interrupting_the_update_notice_starts_the_service_again(self):
+        notice = harness.GLOBALS["t"]("cli.module_updated", id=MODULE)
+
+        def interrupted_print(*args, **kwargs):
+            if args and args[0] == notice:
+                raise KeyboardInterrupt
+
+        self.assert_restarted_after_an_interrupted_tail({"print": interrupted_print})
+
+    def test_interrupting_the_clone_removal_starts_the_service_again(self):
+        remove = tempfile.TemporaryDirectory.__exit__
+
+        def interrupted_removal(temporary, *args):
+            remove(temporary, *args)
+            if Path(temporary.name).name.startswith("swayshell-module-"):
+                raise KeyboardInterrupt
+
+        with patch.object(tempfile.TemporaryDirectory, "__exit__", interrupted_removal):
+            self.assert_restarted_after_an_interrupted_tail({})
+
     def test_a_modified_module_is_not_started_again_after_a_failed_update(self):
         def refuse(*args, **kwargs):
             raise harness.ConfigError("boom")

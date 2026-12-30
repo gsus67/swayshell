@@ -1308,6 +1308,19 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
     return 0
 
 
+@contextmanager
+def restarted_if_cut_short(module_id, config_dir, state_dir):
+    """Yield a list that is not empty while a stopped service has to be started again if the change fails or
+    is interrupted."""
+    pending = []
+    try:
+        yield pending
+    except (Exception, KeyboardInterrupt):
+        if pending:
+            finish_module_setup(module_id, config_dir, state_dir)
+        raise
+
+
 def update_git_module(module_id, modules_dir, state_dir, *, yes):
     target = module_target(modules_dir, identifier(module_id))
     if not target.is_dir():
@@ -1316,7 +1329,9 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
     previous = read_module_source(target)
     if previous is None:
         raise ConfigError(t("cli.module_no_source", id=module_id))
-    with clone_module(previous["url"]) as (checkout, origin):
+    # Everything up to the end stays inside: an interrupt while the clone is deleted starts the service too.
+    with restarted_if_cut_short(module_id, modules_dir.parent, state_dir) as pending, \
+            clone_module(previous["url"]) as (checkout, origin):
         # A module installed from a subfolder is updated from that same subfolder.
         subpath = previous.get("path")
         directory = module_subdirectory(checkout, subpath)
@@ -1341,52 +1356,46 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         failure = None
         # Only the installed and authorized code can stop what its setup started: before it is replaced.
         set_up = reviewed != previous_fingerprint and bool(module_setup.marked(module_id, state_dir))
-        stopped = set_up and module_setup_finished(module_id, state_dir)
-        try:
-            if set_up:
-                stop_module_setup(module_id, modules_dir.parent, state_dir)
-            with state_lock(state_dir):
-                target = module_target(modules_dir, module_id)
-                if read_module_source(target) != previous:
-                    raise ConfigError(t("cli.module_update_conflict", id=module_id))
-                was_trusted = read_trust(state_dir / "module-trust", module_id) == previous_fingerprint
-                install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
-                if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
-                    revoke_trust(state_dir / "module-trust", module_id)
-                    if official and was_trusted:
-                        # An authorized official module is authorized again and stays enabled or disabled, as it was.
-                        try:
-                            authorize_module(modules_dir / module_id, state_dir / "module-trust", reviewed)
-                        except (ConfigError, OSError) as error:
-                            failure = error
-                        settings = read_optional(modules_dir.parent / "config.json", {})
-                        choices = settings.get("modules") if isinstance(settings, dict) else None
-                        choice = choices.get(module_id) if isinstance(choices, dict) else None
-                        keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
-        except (Exception, KeyboardInterrupt):
-            # The module stays as it was, so what was stopped is started again.
-            if stopped:
-                finish_module_setup(module_id, modules_dir.parent, state_dir)
-            raise
-    if failure is not None:
-        # The authorization is already revoked: config and runtime must not keep offering the module.
-        execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
-        raise failure
-    print(t("cli.module_updated", id=module_id))
-    if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
-        action = "enable" if keep_enabled else "disable"
-        try:
+        # While the module stays as it was, what is stopped here is started again.
+        if set_up and module_setup_finished(module_id, state_dir):
+            pending.append(module_id)
+        if set_up:
+            stop_module_setup(module_id, modules_dir.parent, state_dir)
+        with state_lock(state_dir):
+            target = module_target(modules_dir, module_id)
+            if read_module_source(target) != previous:
+                raise ConfigError(t("cli.module_update_conflict", id=module_id))
+            was_trusted = read_trust(state_dir / "module-trust", module_id) == previous_fingerprint
+            install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
+            if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
+                revoke_trust(state_dir / "module-trust", module_id)
+                if official and was_trusted:
+                    # An authorized official module is authorized again and stays enabled or disabled, as it was.
+                    try:
+                        authorize_module(modules_dir / module_id, state_dir / "module-trust", reviewed)
+                    except (ConfigError, OSError) as error:
+                        failure = error
+                    settings = read_optional(modules_dir.parent / "config.json", {})
+                    choices = settings.get("modules") if isinstance(settings, dict) else None
+                    choice = choices.get(module_id) if isinstance(choices, dict) else None
+                    keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
+        # The update is done: only an authorized module that stays enabled is started again.
+        if failure is not None or not keep_enabled:
+            pending.clear()
+        if failure is not None:
+            # The authorization is already revoked: config and runtime must not keep offering the module.
+            execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
+            raise failure
+        print(t("cli.module_updated", id=module_id))
+        if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
+            action = "enable" if keep_enabled else "disable"
             status = execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
-        except (Exception, KeyboardInterrupt):
-            # The update is done and the module stays enabled: what was running is started again all the same.
-            if keep_enabled and stopped:
+            if status == 0 and keep_enabled and set_up:
+                # The new code repeats the user step; a failure leaves it pending, the update is done.
+                pending.clear()
                 finish_module_setup(module_id, modules_dir.parent, state_dir)
-            raise
-        if status == 0 and keep_enabled and set_up:
-            # The new code repeats the user step; a failure leaves it pending, the update is done.
-            finish_module_setup(module_id, modules_dir.parent, state_dir)
-        return status
-    return 0
+            return status
+        return 0
 
 
 def module_update(module_id, config_dir, state_dir, *, yes=False):
