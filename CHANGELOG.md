@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Bluetooth queda listo al instalar.** En Fedora, junto a BlueZ se ofrece `iwlbluetooth-firmware`, sin el
+  que un adaptador Intel se queda sin controlador. Si la propia instalación trae BlueZ, activa e inicia
+  `bluetooth.service`; si ya estaba instalado y lo tienes desactivado, no lo toca. Cuando trae firmware
+  nuevo, el servicio está activado y aún no hay controlador, recarga `btusb` o, si no basta, pide
+  reiniciar. Antes de usar `sudo` para esto dice para qué puede pedir la contraseña.
+
 ## v0.1.124
 
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había

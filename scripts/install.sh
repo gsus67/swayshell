@@ -629,11 +629,15 @@ seed_default_app() {
 # The Fedora packages with firmware for Bluetooth adapters that btusb handles.
 bluetooth_firmware=(iwlbluetooth-firmware realtek-firmware atheros-firmware mt7xxx-firmware)
 bluetooth_firmware_absent=()
+bluez_absent=false
 
-# Called before any package is installed, so bluetooth_firmware_added can tell what this run brought.
-note_bluetooth_firmware() {
+# Called before this run installs any Bluetooth package (the window's own quickshell and python3 may
+# already be in), so ensure_bluetooth can tell what it brought.
+note_bluetooth_packages() {
     local package
     bluetooth_firmware_absent=()
+    bluez_absent=false
+    if ! available bluez; then bluez_absent=true; fi
     has_command dnf || return 0
     for package in "${bluetooth_firmware[@]}"; do
         if ! available "$package"; then bluetooth_firmware_absent+=("$package"); fi
@@ -680,17 +684,20 @@ bluetooth_root() {
     "$sudo_bin" "$@"
 }
 
-# Leaves bluetooth.service enabled and, on a machine with an adapter, running: a package installed now
-# is not started until the next boot. An adapter that had no firmware at boot gets btusb reloaded.
-# Nothing here ends the installation.
+# Switches on a BlueZ that this run brought: a package installed now is not started until the next
+# boot. One that was already there and is off was turned off on purpose, and stays off. An adapter that
+# had no firmware at boot gets btusb reloaded. Nothing here ends the installation.
 ensure_bluetooth() {
     available bluez || return 0
-    if ! systemctl is-enabled --quiet bluetooth.service ||
-        { [[ -d /sys/class/bluetooth ]] && ! systemctl is-active --quiet bluetooth.service; }; then
+    if $bluez_absent && { ! systemctl is-enabled --quiet bluetooth.service ||
+        { [[ -d /sys/class/bluetooth ]] && ! systemctl is-active --quiet bluetooth.service; }; }; then
+        message install.bluetooth_enabling >&2
         bluetooth_root /usr/bin/systemctl enable --now bluetooth.service ||
             message install.bluetooth_service_failed >&2
     fi
-    if bluetooth_firmware_added && bluetooth_usb_adapter && ! bluetooth_controller; then
+    if bluetooth_firmware_added && systemctl is-enabled --quiet bluetooth.service &&
+        bluetooth_usb_adapter && ! bluetooth_controller; then
+        message install.bluetooth_reloading >&2
         if ! { bluetooth_root /usr/sbin/modprobe -r btusb && bluetooth_root /usr/sbin/modprobe btusb &&
             bluetooth_controller; }; then
             message install.bluetooth_reboot >&2
@@ -1031,7 +1038,7 @@ else
         start_installer_ui
         if [[ -n $ui_pid ]]; then ask_installer_ui; fi
     fi
-    if ! $dry_run; then note_bluetooth_firmware; fi
+    if ! $dry_run; then note_bluetooth_packages; fi
     collect_required
     if (( ${#missing[@]} )); then
         missing_labels=()
