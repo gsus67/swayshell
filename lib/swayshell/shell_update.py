@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from swayshell import units
+from swayshell import task_progress, units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
 from swayshell.units import recovery_guard
@@ -637,6 +637,13 @@ def print_header(channel):
     progress("startmenu.shell_update_checking")
 
 
+def nothing_to_apply(message):
+    """Say why nothing changes, also as the last sentence of the progress window."""
+    print(message)
+    task_progress.note(message)
+    return 0
+
+
 def preview_update(path, repo, state, adoption, *, directory, assume_yes, channel):
     """Show what would arrive and, once confirmed, apply it; `adoption` is set for a published copy."""
     current = adoption.commit if adoption else state[2]
@@ -670,9 +677,8 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
             latest = commit(preview_args, "refs/remotes/origin/main")
         if latest == current:
             version = installed_version(preview_args, current)
-            print(t("startmenu.shell_update_current_version", version=version) if version
-                  else t("startmenu.shell_update_current"))
-            return 0
+            return nothing_to_apply(t("startmenu.shell_update_current_version", version=version) if version
+                                    else t("startmenu.shell_update_current"))
         alternates = preview / "objects"
         ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, latest),
                            accepted=(0, 1), alternates=alternates)
@@ -689,8 +695,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
                     output = (*git_output_lines(reverse), exit_line(reverse.returncode))
                     raise UpdateError("startmenu.shell_update_git_failed", command_lines(command, output))
                 if not reverse.returncode:
-                    print(t("startmenu.shell_update_ahead_stable"))
-                    return 0
+                    return nothing_to_apply(t("startmenu.shell_update_ahead_stable"))
             raise UpdateError("startmenu.shell_update_diverged")
         # The preview holds the full history of latest, so current is there too.
         installed, incoming = (installed_version(preview_args, name) for name in (current, latest))

@@ -15,10 +15,13 @@ from collections import deque
 from pathlib import Path
 
 from swayshell.config import ConfigError, atomic_json, load_json
+from swayshell.i18n import t
 
 TASK_ENV = "SWAYSHELL_TASK_DIR"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
 LINES, LINE_LENGTH, TEXT_LENGTH = 200, 200, 20000
+# Bytes kept of a line still arriving: enough for its first LINE_LENGTH characters despite colour codes.
+PARTIAL_BYTES = 65536
 
 
 def create(title, runtime=None):
@@ -89,6 +92,18 @@ def _answer(path, identifier, kind, options):
     return value if kind == "text" or value in options else None
 
 
+def _review(text):
+    """The text shown with a question; one that does not fit says so first, where it is seen."""
+    if len(text) <= TEXT_LENGTH:
+        return text
+
+    def warning(count):
+        return t("task.truncated", count=count) + "\n"
+
+    room = TEXT_LENGTH - len(warning(len(text)))
+    return warning(text[room:].rstrip("\n").count("\n") + 1) + text[:room]
+
+
 def ask(kind, prompt, *, options=(), text="", directory=None, timeout=None):
     """Ask in the window ("yesno", "list" or "text"); None when nobody can or will answer.
 
@@ -103,7 +118,7 @@ def ask(kind, prompt, *, options=(), text="", directory=None, timeout=None):
         state = read(directory)
         identifier = state["asked"] + 1
         answers.unlink(missing_ok=True)
-        question = {"id": identifier, "kind": kind, "prompt": prompt, "text": text[:TEXT_LENGTH],
+        question = {"id": identifier, "kind": kind, "prompt": prompt, "text": _review(text),
                     "options": options}
         atomic_json(directory / "state.json", {**state, "asked": identifier, "question": question})
     deadline = None if timeout is None else time.monotonic() + timeout
@@ -136,7 +151,7 @@ class Output:
 
     def feed(self, chunk):
         lines = (self.partial + chunk).replace(b"\r", b"\n").split(b"\n")
-        self.partial = lines.pop()[-LINE_LENGTH:]
+        self.partial = lines.pop()[:PARTIAL_BYTES]
         self.lines.extend(filter(None, map(self.clean, lines)))
 
     @staticmethod

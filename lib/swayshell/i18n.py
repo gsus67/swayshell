@@ -76,7 +76,8 @@ def window_prompt(key, **args):
 
 
 def confirm(key, **args):
-    from swayshell import task_progress  # here: task_progress imports config, which imports this module
+    # Imported here: task_progress imports config, which imports this module.
+    from swayshell import task_progress
 
     if task_progress.active() is not None:
         return task_progress.ask("yesno", window_prompt(key, **args)) is True

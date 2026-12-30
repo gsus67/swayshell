@@ -1,3 +1,5 @@
+import errno
+import io
 import json
 import os
 import shutil
@@ -22,6 +24,7 @@ from tests.unit.probe_process import run_in_group
 
 import task_runner
 from swayshell import task_progress
+from swayshell.config import ConfigError
 from swayshell.i18n import confirm, t, using_language
 
 QS = shutil.which("quickshell") or shutil.which("qs")
@@ -68,10 +71,12 @@ if mode == "sleep":
 if not task_progress.ask("yesno", "Continue?", text="one file"):
     sys.exit(1)
 time.sleep(0.3)
+if mode == "noisy":  # more than a pipe holds: it breaks or blocks here if nobody keeps reading
+    print("x" * 200000, flush=True)
 marker.write_text("done")
 if mode == "summary":
     task_progress.note("Freed 1 MiB")
-sys.exit({"ok": 0, "summary": 0, "fail": 1, "auth": 126}[mode])
+sys.exit({"ok": 0, "noisy": 0, "summary": 0, "fail": 1, "auth": 126}[mode])
 '''
 
 
@@ -138,6 +143,32 @@ class TaskStateTest(unittest.TestCase):
                 self.answer_later(True)
                 self.assertIsNone(self.ask("yesno", "Continue?"))
                 (self.directory / name).unlink()
+
+    def test_a_cut_list_says_so_before_it_can_be_accepted(self):
+        text = "".join(f"  file-{number:05}\n" for number in range(5000))
+        written = []
+        real = task_progress.atomic_json
+        (self.directory / "closed").write_text("1")
+        with using_language("en"), patch.object(
+                task_progress, "atomic_json", lambda path, data: written.append(data) or real(path, data)):
+            self.ask("yesno", "Continue?", text=text)
+            shown = written[0]["question"]["text"]
+            warning, kept = shown.split("\n", 1)
+            self.assertTrue(text.startswith(kept))
+            self.assertEqual(warning, t("task.truncated", count=text[len(kept):].rstrip("\n").count("\n") + 1))
+        self.assertLessEqual(len(shown), task_progress.TEXT_LENGTH)
+
+    def test_a_long_line_reads_the_same_however_it_arrives(self):
+        for line in (b"A" * 250 + b"B" * 250, b"\x1b[31m" * 100 + b"A" * 250 + b"B" * 250,
+                     "ñ".encode() * 300 + b"end"):
+            for size in (1, 7, 64, 201, len(line) + 1):
+                with self.subTest(line=line[:12], size=size):
+                    output = task_progress.Output()
+                    data = line + b"\n"
+                    for start in range(0, len(data), size):
+                        output.feed(data[start:start + size])
+                    self.assertEqual(output.text(), task_progress.Output.clean(line))
+                    self.assertEqual(len(output.text()), task_progress.LINE_LENGTH)
 
     def test_only_an_own_absolute_folder_counts_as_a_task(self):
         for value in (None, "", "relative", self.runtime + "/missing"):
@@ -229,6 +260,16 @@ class TaskRunnerTest(unittest.TestCase):
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.leftovers(), [])
 
+    def test_a_state_that_cannot_be_written_never_cuts_the_engine_short(self):
+        for name, error in (("update", OSError(errno.ENOSPC, "full")), ("read", ConfigError("state.json"))):
+            with self.subTest(name):
+                self.marker.unlink(missing_ok=True)
+                with patch.object(task_progress, name, side_effect=error), patch("sys.stderr", new=io.StringIO()):
+                    # True: the caller must not send the same action to a terminal.
+                    self.assertTrue(self.run_task("noisy", action="close-after-answer"))
+                self.assertTrue(self.marker.exists())
+                self.assertEqual(self.leftovers(), [])
+
     def test_a_window_that_does_not_start_runs_nothing(self):
         for window in ([str(self.root / "missing")], [sys.executable, "-I", "-c", "raise SystemExit(1)"]):
             with self.subTest(window=window):
@@ -310,6 +351,22 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(args, ("yesno", "Proceed with cleanup?"))
         self.assertIn("2.0 KiB", options["text"])
         self.assertIn("old.log", options["text"])
+
+    def test_cleanup_warns_of_what_it_skips_before_the_list(self):
+        import cleanup
+
+        asked = []
+        planned = {f"old-{number}.log": cleanup.Node(f"old-{number}.log", None) for number in range(3)}
+        plan = cleanup.LocalPlan(Path("/tmp"), (), planned=planned,  # noqa: S108 - nothing is read or deleted
+                                 skipped=["in-use.sock"])
+        with patch.object(task_progress, "ask", lambda *_args, **options: asked.append(options["text"])), \
+                patch.object(cleanup, "local_plan", lambda *_args: plan), \
+                patch.object(cleanup, "open_targets", lambda _proc: set()), \
+                patch.object(cleanup, "allocated", lambda _infos: 2048), \
+                patch("builtins.print"):
+            self.assertEqual(cleanup.terminal("tmp"), 0)
+        text, = asked
+        self.assertLess(text.index("in-use.sock"), text.index("old-0.log"))
 
     def test_cleanup_ends_with_the_space_it_freed(self):
         import cleanup

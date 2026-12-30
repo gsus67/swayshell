@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
 
-from swayshell import shell_update, units
+from swayshell import shell_update, task_progress, units
 from swayshell.config import ConfigError
 from swayshell.i18n import using_language
 
@@ -1590,6 +1590,21 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("You are up to date.\n", output)
         prompt.assert_not_called()
+
+    def window_summary(self):
+        """What the progress window would end with after an update in Spanish that applies nothing."""
+        directory = task_progress.create("Update", str(self.root))
+        with patch.dict(os.environ, {task_progress.TASK_ENV: str(directory)}):
+            status, output, _ = self.run_update(language="es")
+        self.assertEqual(status, 0, output)
+        return task_progress.read(directory)["summary"]
+
+    def test_progress_window_says_it_was_already_up_to_date(self):
+        self.assertEqual(self.window_summary(), "Ya estás al día · v0.0.1")
+
+    def test_progress_window_says_it_is_ahead_of_the_stable_release(self):
+        self.add_commit(self.clone, "local", "ahead")
+        self.assertIn("por delante del último release estable", self.window_summary())
 
     def test_grouped_change_list_keeps_the_total_cap(self):
         total = shell_update.SUBJECT_LIMIT + 3

@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 """Run a declared menu action behind the progress window; anything else keeps its terminal.
 
 task_runner.py ENGINE LANGUAGE ACTION VALUE -- TERMINAL_COMMAND...
@@ -59,7 +58,11 @@ def stop(directory, engine):
 
 
 def follow(directory, command, environment, window):
-    """Run the engine, keep its output in the state and record how it ended."""
+    """Run the engine, keep its output in the state and record how it ended.
+
+    Once the engine runs, a state that cannot be written is no reason to leave it: closing its pipe would
+    cut the action half way, and raising would send the same action to a terminal again.
+    """
     output = task_progress.Output()
     try:
         engine = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL,  # noqa: S603 - fixed engine
@@ -83,27 +86,35 @@ def follow(directory, command, environment, window):
             elif running and not reading:
                 time.sleep(0.2)
             if dirty and time.monotonic() - published > 0.2:
-                task_progress.update(directory, log=output.text())
-                published, dirty = time.monotonic(), False
+                published = time.monotonic()
+                with contextlib.suppress(OSError, ConfigError):
+                    task_progress.update(directory, log=output.text())
+                    dirty = False
             if running and not stopped:
                 closed = window.poll() is not None
                 if closed:
-                    (directory / "closed").touch()
+                    with contextlib.suppress(OSError):
+                        (directory / "closed").touch()
                 if closed or (directory / "cancel").exists():
-                    stopped = stop(directory, engine)
+                    # Unreadable state: it may no longer be cancellable, so the engine goes on.
+                    with contextlib.suppress(OSError, ConfigError):
+                        stopped = stop(directory, engine)
             if not running and not chunk:
                 break
-    state = task_progress.read(directory)
     code = engine.returncode
     percent = -1
-    if stopped or state["declined"] or code == 126:  # 126: the password dialog was dismissed
-        phase, status = "cancelled", t("startmenu.terminal_cancelled")
-    elif code == 0:
-        phase, status, percent = "done", state["summary"] or t("task.done"), 100
-    else:
-        phase, status = "error", state["summary"] or t("task.failed")
-    task_progress.update(directory, phase=phase, status=status, percent=percent, question=None,
-                         cancellable=False, log=output.text())
+    try:
+        state = task_progress.read(directory)
+        if stopped or state["declined"] or code == 126:  # 126: the password dialog was dismissed
+            phase, status = "cancelled", t("startmenu.terminal_cancelled")
+        elif code == 0:
+            phase, status, percent = "done", state["summary"] or t("task.done"), 100
+        else:
+            phase, status = "error", state["summary"] or t("task.failed")
+        task_progress.update(directory, phase=phase, status=status, percent=percent, question=None,
+                             cancellable=False, log=output.text())
+    except (OSError, ConfigError) as error:
+        print(error, file=sys.stderr)
 
 
 def run_task(title, engine, window, *, ready_timeout=15):

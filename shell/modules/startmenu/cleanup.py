@@ -752,17 +752,19 @@ def terminal(action):
     count = len(plan.planned) if is_local else plan.count
     names = plan.planned if is_local else plan.names
     # What the person accepts: printed here and shown with the question in the window.
-    review = [t(f"cleanup.about_{title}"), t("cleanup.preview", count=count, size=format_size(plan.size)),
-              *("  " + display_name(name) for name in names)]
+    head = [t(f"cleanup.about_{title}"), t("cleanup.preview", count=count, size=format_size(plan.size))]
+    listed = ["  " + display_name(name) for name in names]
+    skipped = []
     if is_local and plan.skipped:
-        review.append(t("cleanup.skipped", names=", ".join(map(display_name, plan.skipped))))
-    print("\n".join(review))
+        skipped = [t("cleanup.skipped", names=", ".join(map(display_name, plan.skipped)))]
+    print("\n".join([*head, *listed, *skipped]))
     if not count:
         report(Result(skipped=plan.skipped))
         return 0
     if not is_local:
         print(t("startmenu.terminal_command", command=shlex.join(map(str, (PKEXEC, *plan.command)))))
-    if not confirmed("\n".join(review)):
+    # The window starts at the top and may cut a long list: what is skipped goes before it.
+    if not confirmed("\n".join([*head, *skipped, *listed])):
         print(t("startmenu.terminal_cancelled"))
         return 0
     if is_local:
