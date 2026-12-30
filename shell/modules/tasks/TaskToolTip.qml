@@ -55,7 +55,9 @@ PlainToolTip {
     readonly property int pictureHeight: Math.min(
         Theme.scaled(windows.length === 1 ? 180 : windows.length === 2 ? 144 : 120),
         Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
-    contentWidth: windows.length > 0 ? cards.implicitWidth : Math.min(naturalTextWidth, maximumTextWidth)
+    contentWidth: windows.length > 0 ? Math.max(cards.implicitWidth, holding ? heldWidth : 0)
+        : Math.min(naturalTextWidth, maximumTextWidth)
+    contentHeight: Math.max(implicitContentHeight, holding ? heldHeight : 0)
     leftPadding: windows.length > 0 ? topPadding : Theme.spacing
     rightPadding: leftPadding
     background: Rectangle {
@@ -122,11 +124,16 @@ PlainToolTip {
     // A window was closed from the notice: Sway moves the others, and their cards keep their picture.
     property bool holding: false
     onVisibleChanged: if (!visible) holding = false
+    // Meanwhile the notice does not shrink: placed again, it could slip from under the pointer.
+    property real heldWidth: 0
+    property real heldHeight: 0
     // With no card left the notice goes too: the icon may then stand for another application.
     function closeWindow(windowId: string): void {
         const target = windows.find(candidate => String(candidate.id) === windowId);
         if (!target) return;
         const last = windows.length === 1;
+        heldWidth = contentWidth;
+        heldHeight = contentHeight;
         holding = true;
         taskbar?.dispatch(target.id, "kill");
         if (!last) return;

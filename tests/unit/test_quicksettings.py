@@ -2548,6 +2548,12 @@ ShellRoot {
                 && displays.Accessible.role === Accessible.Button && !displays.Accessible.checkable
                 && !displays.Accessible.checked && find(displays, "tileArrow").visible
                 && !find(tile("wifi"), "tileArrow").visible, "mosaico de pantallas");
+            // Centred on the right edge, with the margin of the row arrows and clear of the text.
+            const arrow = find(displays, "tileArrow");
+            const at = arrow.mapToItem(displays, 0, 0);
+            require(Math.abs(at.y + arrow.height / 2 - displays.height / 2) <= 1
+                && Math.abs(displays.width - at.x - arrow.width - Theme.spacing) <= 1
+                && displays.width - displays.rightPadding <= at.x, "flecha del mosaico de pantallas");
             opened = [];
             displays.forceActiveFocus(Qt.TabFocusReason);
             require(press(Qt.Key_Return) === 0 && JSON.stringify(opened) === '["display"]',

@@ -20,7 +20,7 @@ Rectangle {
     // Limits of the picture, whose width follows the proportion of the window.
     property int pictureHeight: 120
     property int minimumWidth: 272
-    property int maximumWidth: 240
+    property int maximumWidth: 272
     property int padding: 6
     signal picked()
     signal closeRequested()

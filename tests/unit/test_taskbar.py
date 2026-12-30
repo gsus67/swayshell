@@ -282,6 +282,11 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["reopened"], dict.fromkeys(("w3", "w4", "w5", "w6", "w7"), True))
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_does_not_shrink_while_windows_are_closed_from_it(self):
+        data = self.probe(NOTICE_SIZE_PROBE)
+        self.assertEqual(data, dict.fromkeys(("oneRow", "twoCards", "released", "limits"), True))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_fades_in_only_with_panel_animations(self):
         data = self.probe(NOTICE_FADE_PROBE)
         self.assertEqual(data, {"off": {"full": True, "faded": False},
@@ -1653,6 +1658,69 @@ ShellRoot {
                 wide: cards.every(card => card.width >= Theme.scaled(272)),
                 radius: cards.every(card => card.radius === Theme.controlRadius)}));
             Qt.quit();
+        }
+    }
+}
+"""
+
+
+# Four windows in two rows: closing two of them shrinks neither side of the notice while it is shown.
+NOTICE_SIZE_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var size: []
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function dispatch(id, action) {}
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+        // With its own limits, which the notice replaces.
+        Taskbar.WindowThumbnail { id: bare; visible: false }
+    }
+    function show(ids) {
+        const windows = ids.map(id => ({id: id, title: "w" + id}));
+        tip.entry = {window: windows[0], windows: windows};
+    }
+    function current() { return [tip.implicitWidth, tip.implicitHeight]; }
+    function kept() { return current().every((side, index) => side === root.size[index]); }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.show([2, 3, 4, 5]);
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
+                tip.pointed = true;
+            } else if (step === 1) {
+                root.size = root.current();
+                tip.closeWindow("5");
+                root.show([2, 3, 4]);
+            } else if (step === 2) {
+                root.result.oneRow = root.kept();
+                tip.closeWindow("4");
+                root.show([2, 3]);
+            } else if (step === 3) {
+                root.result.twoCards = root.kept();
+                tip.pointed = false;
+            } else if (step === 4) {
+                tip.pointed = true;
+            } else {
+                // Opened again, it takes the size of what it shows.
+                const now = root.current();
+                root.result.released = now[0] < root.size[0] && now[1] < root.size[1];
+                root.result.limits = bare.minimumWidth <= bare.maximumWidth;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
         }
     }
 }
