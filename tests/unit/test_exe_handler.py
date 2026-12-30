@@ -154,7 +154,7 @@ class ExeHandlerTests(unittest.TestCase):
                                                  "cache", str(target)])
         self.assertLessEqual(run.call_args.kwargs["timeout"], 10)
 
-    def test_install_preserves_other_defaults_and_registers_recommended_app_and_thumbnailer(self):
+    def test_install_preserves_other_defaults_and_registers_recommended_app_only(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
         defaults[exe_handler.MIME_TYPES[0]] = "chosen.desktop"
         config = self.root / "config/mimeapps.list"
@@ -174,7 +174,8 @@ class ExeHandlerTests(unittest.TestCase):
         with patch.object(exe_handler, "current_defaults", return_value=defaults), \
                 patch.object(exe_handler, "xdg", side_effect=xdg):
             exe_handler.install()
-            self.assertTrue(exe_thumbnail.registered())
+            # The thumbnails are the person's choice: installing or updating never switches them on.
+            self.assertFalse(exe_thumbnail.registered())
             self.assertIn(previous.strip(), config.read_text())
             entries = discover(self.env, associations=True)
             handler = next(entry for entry in entries if entry["id"] == exe_handler.DESKTOP_ID)
@@ -457,7 +458,7 @@ class ExeHandlerTests(unittest.TestCase):
                 patch.object(exe_thumbnail, "setup") as setup:
             exe_handler.install()
 
-        setup.assert_called_once_with(True)
+        setup.assert_not_called()
         self.assertTrue(exe_handler.registered())
         self.assertFalse(os.path.lexists(old))
         self.assertFalse(os.path.lexists(desktop))

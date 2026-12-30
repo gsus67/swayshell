@@ -275,7 +275,7 @@ COMPONENTS = {
     "npm": (NPM, "npm", ("npm",)),
     "curl": (CURL, "curl", ("curl",)),
     "yay": (AUR_HELPERS[1], "yay", ("yay",)),
-    "windows-vm": (windows_vm.PODMAN, "Podman + FreeRDP", ("podman", "freerdp", "xdg-utils")),
+    "windows-vm": (windows_vm.PODMAN, "Podman + FreeRDP", ("podman", "freerdp", "xdg-utils", "webkitgtk6.0")),
     **{binary: (f"/usr/bin/{binary}", name, (binary, "xdg-utils"))
        for binary, name, _ in RECOMMENDED.values()},
 }
@@ -741,6 +741,8 @@ def component_command(component):
     if not component_available(component) and available(SUDO) and (context := package_context(True)):
         if context[0] == PACMAN and component == "thunar":
             packages = ("thunar", *packages[1:])
+        if context[0] == PACMAN and component == "windows-vm":
+            packages = (*packages[:-1], "webkitgtk-6.0")
         if component == "wireguard" and not vpn.wireguard_supported():
             packages += ("networkmanager" if context[0] == PACMAN else "NetworkManager",)
         return package_command(context, True, packages, packages, assume_yes=True)
@@ -762,7 +764,7 @@ def component_available(component):
         return available(vpn.WG) and vpn.wireguard_supported()
     if component == "windows-vm":
         return (available(windows_vm.PODMAN) and available("/usr/bin/xdg-open")
-                and any(map(available, windows_vm.RDP_CLIENTS)))
+                and any(map(available, windows_vm.RDP_CLIENTS)) and windows_vm.viewer_ready())
     binary, _, packages = COMPONENTS[component]
     return available(binary) and ("xdg-utils" not in packages or available("/usr/bin/xdg-mime"))
 
@@ -3180,7 +3182,8 @@ def execute(action, value):
             return 2
 
         def ensure_exe_icon_tools():
-            if not component_available("icoutils") and ensure_component("icoutils") != 0:
+            if (exe_thumbnail.registered() and not component_available("icoutils")
+                    and ensure_component("icoutils") != 0):
                 raise shell_update.UpdateError("startmenu.shell_update_icon_tools_failed")
 
         return shell_update.update(installed_checkout(), on_success=ensure_exe_icon_tools,

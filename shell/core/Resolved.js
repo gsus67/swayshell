@@ -331,6 +331,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     const iconFont = own(bar, "iconFont") ? bar.iconFont : "";
     const panelMode = own(bar, "panelMode") ? bar.panelMode : "dark";
     const accent = own(bar, "accent") ? bar.accent : "auto";
+    const folderColor = own(bar, "folderColor") ? bar.folderColor : "auto";
     const hasThemeSource = own(candidate, "themeSource");
     const source = hasThemeSource ? candidate.themeSource : "swayshell";
     const hasThemeName = own(candidate, "themeName");
@@ -361,7 +362,9 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     const accentValid = typeof accent === "string" && (accent === "auto"
         || own(themeAccents, accent) || own(namedAccents, accent) || rgbColor(accent));
     if (!modeValid) warn("config.panel_mode_fallback");
+    const folderColorValid = folderColor === "auto" || rgbColor(folderColor);
     if (!accentValid) warn("config.accent_fallback");
+    if (!folderColorValid) warn("config.folder_color_fallback");
     if (!textScaleValid) warn("config.text_scale_fallback");
     if (!barPositions().includes(bar.position)
         || typeof look !== "string"
@@ -442,6 +445,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
             iconFont: iconFont,
             panelMode: modeValid ? panelMode : "dark",
             accent: accentValid ? accent : "auto",
+            folderColor: folderColorValid ? folderColor : "auto",
             dragReorder: own(bar, "dragReorder") ? flag(bar.dragReorder) : true,
             opacity: own(bar, "opacity") ? opacity(bar.opacity) : 1,
             panelOpacity: own(bar, "panelOpacity") ? opacity(bar.panelOpacity) : 1,

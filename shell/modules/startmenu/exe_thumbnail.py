@@ -1,5 +1,6 @@
 """Register a user thumbnailer and extract Windows icons in a sandbox."""
 
+import contextlib
 import hashlib
 import os
 import resource
@@ -16,6 +17,8 @@ from urllib.parse import quote
 BWRAP = "/usr/bin/bwrap"
 WRESTOOL = "/usr/bin/wrestool"
 ICOTOOL = "/usr/bin/icotool"
+# Where the kernel says which SELinux context this process runs in.
+SELINUX_CONTEXT = "/proc/self/attr/current"
 REGISTRATION = "swayshell-exe.thumbnailer"
 MAX_INPUT = 256 << 20
 MAX_IMAGE = 4 << 20
@@ -34,7 +37,7 @@ KEPT_CHUNKS = (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND")
 # Exit status of the sandboxed extractor when the program has no usable icon.
 NO_ICON = 3
 # Where a freedesktop file manager looks for "this program has no thumbnail" notes.
-FAILED_FOLDER = ("fail", "swayshell-exe")
+FAILED_FOLDER = ("fail", "swayshell-exe-2")
 # Text chunks sit before the pixels; read enough for the longest escaped path.
 TAG_WINDOW = 32768
 
@@ -140,6 +143,19 @@ def setup(enable):
             atomic_write(parent, REGISTRATION, registration())
 
 
+def refusal_marker():
+    """The record that the user refused or removed the thumbnails: the installer does not ask again."""
+    return user_path("XDG_CONFIG_HOME", ".config") / "swayshell" / "exe-thumbnails-opt-out"
+
+
+def record_refusal():
+    """Create the marker; one that is already there, even a link, is left as it is."""
+    marker = refusal_marker()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+
+
 def png_size(data):
     if len(data) < 33 or data[:16] != PNG + b"\x00\x00\x00\x0dIHDR":
         return 0
@@ -205,6 +221,47 @@ def read_frames(folder):
     return images
 
 
+def rebuild_icon(work, icon):
+    """Write the .ico from the raw resources of the first icon group; leave it empty if there is none.
+
+    wrestool cannot assemble a group whose images are stored under another language.
+    """
+    raw = work / "resource.bin"
+
+    def read_resource(*selection, check):
+        with raw.open("wb") as output:
+            subprocess.run(  # noqa: S603 - fixed command in the sandbox
+                [WRESTOOL, "--extract", "--raw", *selection, "--", "/input.exe"], stdout=output,
+                stderr=subprocess.DEVNULL, check=check, timeout=3,
+            )
+        with raw.open("rb") as source:
+            return source.read(MAX_IMAGE)
+
+    # Every group and language come one after another: the header bounds the first one.
+    group = read_resource("--type=14", check=True)
+    if len(group) < 6:
+        return
+    reserved, kind, count = struct.unpack_from("<HHH", group)
+    if reserved or kind != 1 or not 1 <= count <= 64 or len(group) < 6 + 14 * count:
+        return
+    frames, total = [], 0
+    for index in range(count):
+        description, size, name = struct.unpack_from("<8sIH", group, 6 + 14 * index)
+        image = read_resource("--type=3", f"--name={name}", check=False)[:size]
+        if image and total + len(image) <= MAX_IMAGE - 6 - 16 * count:
+            frames.append((description, image))
+            total += len(image)
+    if not frames:
+        return
+    offset = 6 + 16 * len(frames)
+    entries = []
+    for description, image in frames:
+        entries.append(struct.pack("<8sII", description, len(image), offset))
+        offset += len(image)
+    icon.write_bytes(struct.pack("<HHH", 0, 1, len(frames)) + b"".join(entries)
+                     + b"".join(image for _, image in frames))
+
+
 def extract_icon(*, cache=False):
     """Run inside a namespace with no writable host paths."""
     work = WORK
@@ -215,6 +272,8 @@ def extract_icon(*, cache=False):
                 [WRESTOOL, "--extract", "--type=-14", "--", "/input.exe"], stdout=output,
                 stderr=subprocess.DEVNULL, check=True, timeout=3,
             )
+        if not icon.stat().st_size:
+            rebuild_icon(work, icon)
         with icon.open("rb") as source:
             header = source.read(6)
         if len(header) != 6:
@@ -266,6 +325,14 @@ def write_output(destination, image, cache):
             output.write(image)
 
 
+def selinux_context():
+    """The SELinux context of this process, or None if it cannot be read."""
+    try:
+        return Path(SELINUX_CONTEXT).read_bytes()
+    except OSError:
+        return None
+
+
 def render(source, mode):
     """Run the parsers on a private copy inside the sandbox; return their bounded output."""
     from local_files import absolute_directory, regular_file, require_private
@@ -301,6 +368,10 @@ def render(source, mode):
                    "--ro-bind", str(snapshot.resolve(strict=True)), "/input.exe",
                    "--ro-bind", str(Path(__file__).resolve()), "/worker.py",
                    "--remount-ro", "/", "--", "/usr/bin/python3", "-IB", "/worker.py", *mode]
+        # tumbler runs us as thumb_t, which SELinux does not let write max_user_namespaces.
+        context = selinux_context()
+        if context is not None and b"thumb_t" in context:
+            command.remove("--disable-userns")
         with tempfile.TemporaryFile(dir=work) as rendered:
             try:
                 subprocess.run(  # noqa: S603 - fixed sandbox argv and private input
@@ -471,8 +542,16 @@ def main(args):
             return 1
         if args in (["extract"], ["extract", "cache"]):
             return extract_icon(cache=len(args) == 2)
-        if args in (["install"], ["remove"]):
-            setup(args == ["install"])
+        if args == ["install"]:
+            setup(True)
+            refusal_marker().unlink(missing_ok=True)
+            return 0
+        if args == ["remove"]:
+            record_refusal()
+            setup(False)
+            return 0
+        if args == ["decline"]:
+            record_refusal()
             return 0
         if len(args) == 2 and args[0] == "cache":
             return cache_thumbnail(Path(args[1]))

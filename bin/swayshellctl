@@ -48,7 +48,9 @@ FIRST_STEPS_ATTEMPTS = 30
 # What a bar arrangement replaces.
 LAYOUT_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
 # Modules the quicksettings panel already shows as tiles; the arrangements turn the loose ones off.
-QUICKSETTINGS_TILES = ("network", "bluetooth", "nightlight", "audio")
+QUICKSETTINGS_TILES = ("bluetooth", "nightlight", "audio")
+# Older versions also turned these off: their undo copy keeps the switch, and `undo` returns it.
+FORMER_TILES = ("network",)
 # Loose modules an unpublished intermediate version also treated as tiles; a copy it wrote may still
 # carry their old `enabled` switch, which is dropped when the copy is read.
 RETIRED_TILES = ("battery", "brightness")
@@ -755,6 +757,9 @@ def arrangement_snapshot(preset, raw):
         kept = {key: entry[key] for key in arrangement_module_keys(preset, module_id) if key in entry}
         if kept:
             saved["modules"][module_id] = kept
+            if module_id in FORMER_TILES:
+                # Named only for its place: without this the copy would read as an older one.
+                saved["networkKept"] = True
     toggled = (*preset.enabled, *preset.disabled)
     for module_id in QUICKSETTINGS_TILES:
         # An empty entry says the tile had no switch: `tiles` then knows that a later `enabled: false`
@@ -865,18 +870,21 @@ def read_arrangement_snapshot(preset, path, missing=None):
         raise ConfigError(t(preset.invalid)) from error
     if isinstance(saved, dict) and isinstance(saved.get("modules"), dict):
         saved = discard_retired_tile_switches(saved)
-    top_keys = {"version", "bar", "layout", "modules"} | ({"dock"} if preset.dock else set())
+    top_keys = {"version", "bar", "layout", "modules", "networkKept"} | ({"dock"} if preset.dock else set())
     if not (isinstance(saved, dict) and set(saved) <= top_keys
             # A deeper copy would pass the checks below and exhaust the stack when it is copied.
             and not nested_deeper(saved, COPY_MAX_DEPTH)
             and type(saved.get("version")) is int and saved["version"] == 1
             and isinstance(saved.get("modules"), dict)
+            and saved.get("networkKept", True) is True
             and isinstance(saved.get("layout", {}), dict)
             and isinstance(saved.get("bar", {}), dict)
             and set(saved.get("bar", {})) <= set(LAYOUT_BAR_KEYS)
             and isinstance(saved.get("dock", {}), dict)
             and set(saved.get("dock", {})) <= set(preset.dock)
-            and all(isinstance(entry, dict) and set(entry) <= set(arrangement_module_keys(preset, module_id))
+            and all(isinstance(entry, dict) and set(entry) <= {
+                        *arrangement_module_keys(preset, module_id),
+                        *(("enabled",) if module_id in FORMER_TILES else ())}
                     for module_id, entry in saved["modules"].items())):
         raise ConfigError(t(preset.invalid))
     return saved
@@ -911,7 +919,9 @@ def restore_arrangement(preset, raw, saved, known):
         else:
             changed.pop("dock", None)
     modules = changed.get("modules", {})
-    for module_id in (*preset.enabled, *preset.disabled):
+    # A former tile is only touched when an older copy names it.
+    former = () if saved.get("networkKept") else tuple(key for key in FORMER_TILES if key in saved["modules"])
+    for module_id in (*preset.enabled, *preset.disabled, *former):
         modules.get(module_id, {}).pop("enabled", None)
     for module_id, entry in saved["modules"].items():
         modules.setdefault(module_id, {}).update(entry)
