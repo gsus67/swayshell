@@ -9,6 +9,9 @@ const load = file => {
     return context;
 };
 const keys = load('SwayKeys.js');
+// QML's engine lacks these two, which node has: they would only fail inside the shell.
+assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../../shell/core/SwayKeys.js'), 'utf8'),
+    /\.flat(Map)?\(/);
 const parse = text => JSON.parse(JSON.stringify(keys.parseConfig(text)));
 const combos = text => parse(text).bindings.map(binding => binding.combo);
 // Los resultados de keys.* son del realm del vm; deepStrictEqual exige el mismo prototipo, así que se normalizan.
@@ -133,16 +136,23 @@ for (const [command, action] of Object.entries(ACTIONS)) {
     }
 }
 
+// What a new install gets: the base and, after it, the new shortcuts of the managed block.
+const newInstall = fs.readFileSync(path.join(__dirname, '../../config/sway-base.conf'), 'utf8')
+    + '\nbindsym --no-warn Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu'
+    + '\nbindsym Mod4+Control+space focus mode_toggle\nbindsym Mod1+F4 kill\n';
+
 // The packaged Super shortcuts are one editable row, with a single release
 // binding at the new destination and both originals recovered on restore.
 {
-    const config = fs.readFileSync(path.join(__dirname, '../../config/sway-base.conf'), 'utf8');
+    const config = newInstall;
     const {bindings, variables} = keys.parseConfig(config);
     const pair = keys.startMenuPair(bindings, variables);
     const menuRows = effective => keys.shortcutRows(effective, pair, variables)
         .filter(row => row.action === 'startmenu');
-    assert.equal(menuRows(bindings).length, 1);
-    let [row] = menuRows(bindings);
+    // Two Start rows: the Super pair and Super+Space.
+    const superRow = effective => menuRows(effective).find(item => item.grouped);
+    assert.equal(menuRows(bindings).length, 2);
+    let row = superRow(bindings);
     assert.equal(row.superAlone, true);
 
     const clash = keys.planReassign(bindings, row.binding, 'Mod4+e', pair);
@@ -162,8 +172,8 @@ for (const [command, action] of Object.entries(ACTIONS)) {
     const saved = keys.parseOverrides(rendered);
     const effective = keys.applyOverrides(bindings, saved, pair);
     assert.deepEqual(plain(effective.filter(binding => binding.command.endsWith(' startmenu'))
-        .map(binding => binding.combo)), ['Control+F6']);
-    [row] = menuRows(effective);
+        .map(binding => binding.combo)), ['Mod4+space', 'Control+F6']);
+    row = superRow(effective);
     assert.equal(row.superAlone, false);
     const reset = keys.restoreOverride(saved, row.binding, pair);
     assert.deepEqual(plain(keys.applyOverrides(bindings, reset.overrides, pair)), plain(bindings));
@@ -205,6 +215,17 @@ for (const [command, action] of Object.entries(ACTIONS)) {
 
     const customized = keys.parseConfig(config.replace('Super_R exec --no-startup-id', 'Super_R exec custom'));
     assert.equal(keys.startMenuPair(customized.bindings, customized.variables).length, 0);
+}
+// Shipped defaults: Start on Super (alone) and Super+Space, Alt+F4 closes beside Super+Shift+Q.
+{
+    const shipped = keys.parseConfig(newInstall);
+    const pair = keys.startMenuPair(shipped.bindings, shipped.variables);
+    assert.equal(pair.length, 2);
+    const rows = keys.shortcutRows(shipped.bindings, pair, shipped.variables);
+    const combos = action => plain(rows.filter(row => row.action === action).map(row => row.binding.combo));
+    assert.deepEqual(combos('startmenu'), ['Super_L', 'Mod4+space']);
+    assert.deepEqual(combos('kill'), ['Mod4+Shift+q', 'Mod1+F4']);
+    assert.deepEqual(combos('focus_mode_toggle'), ['Mod4+Control+space']);
 }
 assert.equal(keys.typedCombo(' Shift + Super + T '), 'Mod4+Shift+t');
 assert.equal(keys.typedCombo('Super+Return'), 'Mod4+Return');
@@ -358,3 +379,9 @@ for (const mode of ['', 'resize"\nexec a', 'resize\\name', 'resize;exec a', 'res
 assert.deepEqual(plain(keys.parseOverrides('# swayshell-overrides: ' +
     JSON.stringify([{...plan, mode: 'Cambiar tamaño'}]))).map(item => item.mode), ['Cambiar tamaño']);
 assert.equal(keys.canonicalCombo('x\nexec a'), null);
+
+// Removing a new shortcut leaves a binding to remove for a version that does not bind it.
+const closeBase = keys.parseConfig('bindsym Mod1+F4 kill').bindings;
+const closeText = keys.renderOverrides(closeBase,
+    [{mode: 'default', from: 'Mod1+F4', to: 'Mod4+y', command: 'kill', flags: []}]);
+assert.match(closeText, /^bindsym --no-warn Mod1\+F4 nop\nunbindsym Mod1\+F4$/m);

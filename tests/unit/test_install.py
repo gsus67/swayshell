@@ -2208,6 +2208,157 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(generated, self.sway_config.read_bytes())
 
+    NEW_SHORTCUTS = (
+        b"# swayshell new shortcuts",
+        b"bindsym --no-warn Mod4+space exec --no-startup-id ~/.local/bin/swayshell-keys startmenu",
+        b"bindsym Mod4+Control+space focus mode_toggle",
+        b"bindsym Mod1+F4 kill",
+    )
+
+    def install_twice(self):
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return self.sway_config.read_bytes()
+
+    def installed_before_the_new_shortcuts(self):
+        lines = self.install_twice().splitlines(keepends=True)
+        self.sway_config.write_bytes(b"".join(
+            line for line in lines if line.rstrip(b"\n") not in self.NEW_SHORTCUTS))
+
+    def add_own_lines(self, *own):
+        lines = self.sway_config.read_bytes().splitlines(keepends=True)
+        index = next(i for i, line in enumerate(lines) if b"sway-base.conf" in line)
+        lines[index + 1:index + 1] = [line + b"\n" for line in own]
+        self.sway_config.write_bytes(b"".join(lines))
+
+    def settings_file(self, *lines):
+        keybindings = self.config_home / "swayshell/keybindings.conf"
+        keybindings.parent.mkdir(parents=True, exist_ok=True)
+        keybindings.write_bytes(b"".join(line + b"\n" for line in (b"# generated", *lines)))
+        return keybindings
+
+    def update_without_installer(self):
+        for _ in range(2):
+            result = self.cli("apply", "--if-missing")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return self.sway_config.read_bytes()
+
+    def assert_new_shortcuts(self, content, count):
+        lines = content.splitlines()
+        for line in self.NEW_SHORTCUTS:
+            self.assertEqual(lines.count(line), count, line)
+
+    def test_a_new_install_gets_the_new_shortcuts_once(self):
+        self.assert_new_shortcuts(self.install_twice(), 1)
+
+    def test_an_untouched_installation_gets_the_new_shortcuts_from_the_installer(self):
+        for saved in ((), (b"# swayshell-overrides: []",)):
+            with self.subTest(saved=saved):
+                self.installed_before_the_new_shortcuts()
+                self.settings_file(*saved)
+                self.assert_new_shortcuts(self.install_twice(), 1)
+
+    def test_an_untouched_installation_gets_the_new_shortcuts_without_the_installer(self):
+        self.installed_before_the_new_shortcuts()
+        version = json.dumps({"loaded_config_file_name": str(self.sway_config)})
+        self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n'
+                                   f"[ \"$1\" = reload ] || printf '%s' {shlex.quote(version)}\n")
+        self.env["SWAYSOCK"] = str(self.home / "sway.sock")
+        content = self.update_without_installer()
+        self.assert_new_shortcuts(content, 1)
+        # Ahead of the Settings file, which keeps the last word.
+        self.assertLess(content.index(self.NEW_SHORTCUTS[0]), content.index(b"keybindings.conf"))
+        self.assertEqual((self.home / "swaymsg.log").read_text().splitlines().count("reload"), 1)
+
+    def test_the_installer_adds_the_new_shortcuts_without_reloading_when_asked_not_to(self):
+        self.installed_before_the_new_shortcuts()
+        self.set_sway_session()
+        self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
+        (self.home / "active").unlink(missing_ok=True)  # The service is stopped.
+        result = self.install("--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_new_shortcuts(self.sway_config.read_bytes(), 1)
+        log = self.home / "swaymsg.log"
+        self.assertNotIn("reload", log.read_text().splitlines() if log.exists() else [])
+
+    def test_a_read_only_sway_config_gets_no_new_shortcuts_without_the_installer(self):
+        self.installed_before_the_new_shortcuts()
+        before = self.sway_config.read_bytes()
+        self.sway_config.chmod(0o444)
+        result = self.cli("apply", "--if-missing")
+        # The service still starts: it only warns.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), before)
+        self.assertEqual(self.sway_config.stat().st_mode & 0o777, 0o444)
+        self.assertIn(str(self.sway_config), result.stderr)
+
+    def test_without_a_sway_session_no_reload_is_asked_for(self):
+        self.installed_before_the_new_shortcuts()
+        self.env.pop("SWAYSOCK", None)
+        result = self.cli("apply", "--if-missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_new_shortcuts(self.sway_config.read_bytes(), 1)
+        self.assertNotIn("swaymsg reload", result.stderr)
+
+    def test_a_shortcut_changed_in_settings_leaves_every_key_as_it_was(self):
+        changed = (
+            (b'# swayshell-overrides: [{"mode":"default","from":"Mod4+space","to":"Mod4+t",'
+             b'"command":"focus mode_toggle","flags":[]}]'),
+            b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
+        for update in (self.install_twice, self.update_without_installer):
+            with self.subTest(update=update.__name__):
+                self.installed_before_the_new_shortcuts()
+                keybindings = self.settings_file(*changed)
+                saved = keybindings.read_bytes()
+                self.assert_new_shortcuts(update(), 0)
+                self.assertEqual(keybindings.read_bytes(), saved)
+
+    def test_an_own_sway_shortcut_leaves_every_key_as_it_was(self):
+        included = self.sway_config.parent / "mine"
+        for own in (
+            (b"bindsym Mod4+b exec mine",),
+            (b"unbindsym Mod4+Shift+q",),
+            (b"bindcode Mod4+56 exec mine",),
+            (b"bindsym {", b"    Mod4+b exec mine", b"}"),
+            (b'mode "mine" {', b"    bindsym b exec mine", b"}"),
+            (b"include " + os.fsencode(shlex.quote(str(included))),),
+        ):
+            for update in (self.install_twice, self.update_without_installer):
+                with self.subTest(own=own, update=update.__name__):
+                    self.sway_config.unlink(missing_ok=True)
+                    self.installed_before_the_new_shortcuts()
+                    included.write_bytes(b"bindsym Mod4+b exec mine\n")
+                    self.add_own_lines(*own)
+                    before = self.sway_config.read_bytes()
+                    after = update()
+                    self.assert_new_shortcuts(after, 0)
+                    self.assertEqual(after, before)
+
+    def test_an_own_config_without_the_base_gets_no_new_shortcuts(self):
+        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+        self.sway_config.write_bytes(b"set $mod Mod4\nbindsym $mod+space focus mode_toggle\n")
+        self.assert_new_shortcuts(self.install_twice(), 0)
+
+    def test_new_shortcuts_already_given_stay_when_others_change_later(self):
+        self.install_twice()
+        self.add_own_lines(b"bindsym Mod4+b exec mine", b'mode "mine" {', b"    bindsym Mod4+space exec mine", b"}",
+                           b"bindsym --locked {", b"    Mod1+F4 exec mine", b"}")
+        self.settings_file(b"# swayshell-overrides: [{}]")
+        lines = self.install_twice().splitlines()
+        self.assertEqual(lines.count(self.NEW_SHORTCUTS[1]), 1)
+        self.assertEqual(lines.count(self.NEW_SHORTCUTS[2]), 1)
+        # The combination the user took is left alone.
+        self.assertNotIn(self.NEW_SHORTCUTS[3], lines)
+
+    def test_own_shortcuts_written_with_the_base_variables_keep_their_keys(self):
+        self.install_twice()
+        self.add_own_lines(b"bindsym $mod+space exec mine", b"bindsym $mod+Control+space exec other")
+        lines = self.install_twice().splitlines()
+        self.assertNotIn(self.NEW_SHORTCUTS[1], lines)
+        self.assertNotIn(self.NEW_SHORTCUTS[2], lines)
+        self.assertEqual(lines.count(self.NEW_SHORTCUTS[3]), 1)
+
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
         shortcut_file = self.sway_config.parent / "shortcuts"
@@ -4750,7 +4901,10 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(commands[2], "~/.local/bin/swayshellctl first-steps")
         script = self.home / "autostart"
         # Only the service commands: First steps would wait here for a shell that never answers.
-        script.write_text("#!/bin/sh\n" + "\n".join(commands[:2]) + "\n", encoding="utf-8")
+        # The installer writes try-restart where the host has the session file of sway-systemd (that
+        # choice has its own test): run the restart variant everywhere.
+        start = commands[0].replace(" try-restart ", " restart ")
+        script.write_text(f"#!/bin/sh\n{start}\n{commands[1]}\n", encoding="utf-8")
         script.chmod(0o700)
         (self.home / "reset-fails").touch()
         self.env.update(WAYLAND_DISPLAY="wayland-test", SWAYSOCK="/fake/sway.sock")
