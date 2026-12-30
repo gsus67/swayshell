@@ -350,6 +350,12 @@ class TaskbarTests(unittest.TestCase):
                     (shell / name / "startmenu/launch.py").write_text(
                         'import sys\nsys.exit(0 if sys.argv[1] == "/success.desktop" else 1)\n',
                         encoding="utf-8")
+                elif name == "core" and fake_launcher:
+                    shutil.copytree(ROOT / "shell/core", shell / name)
+                    service = shell / name / "ApplicationService.qml"
+                    # A probe does not send the failure notices to the desktop.
+                    service.write_text(service.read_text(encoding="utf-8").replace(
+                        "Quickshell.execDetached(", 'console.log("NOTICE " + '), encoding="utf-8")
                 else:
                     (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             for name in ("themes", "i18n", "bin", "lib", "scripts"):
@@ -953,7 +959,8 @@ ShellRoot {
                 panel.activate(root.entry(false));
                 root.phase++;
             } else if (root.phase === 3 && root.completed === 3) {
-                root.check(panel.localMessage === "startmenu.launch_failed" && !panel.closing);
+                root.check(panel.localMessage === "" && panel.closing);
+                panel.closing = false;
                 panel.activate(root.entry(true));
                 root.phase++;
             } else if (root.phase === 4 && root.completed === 4) {
@@ -966,7 +973,8 @@ ShellRoot {
                 panel.activate(root.entry(false));
                 root.phase++;
             } else if (root.phase === 6 && root.completed === 5) {
-                root.check(panel.localMessage === "startmenu.launch_failed" && !panel.closing);
+                root.check(panel.localMessage === "" && panel.closing);
+                panel.closing = false;
                 panel.activate(root.entry(true));
                 root.phase++;
             } else if (root.phase === 7 && root.completed === 6) {

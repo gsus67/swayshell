@@ -1331,7 +1331,7 @@ class PackageMenuTests(unittest.TestCase):
         with patch.dict(favicon.__globals__, {"download": fetch}):
             self.assertEqual(favicon("/usr/bin/curl", page, self.functions["valid_web_url"]), (".png", png))
         self.assertEqual([call.args[1:] for call in fetch.call_args_list],
-                         [(page, 512 * 1024, None), ("https://example.org/real.png", 256 * 1024, None)])
+                         [(page, 2 * 1024 * 1024, None), ("https://example.org/real.png", 256 * 1024, None)])
 
     def test_favicon_rejects_localhost_private_loopback_and_link_local_addresses(self):
         valid_favicon = self.functions["valid_favicon_url"]
@@ -1725,9 +1725,23 @@ class PackageMenuTests(unittest.TestCase):
     def test_web_app_reports_name_url_and_duplicate_errors_in_each_language(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
             "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium",
+            "launcher_icon": lambda page: (".png", b"icon") if page == "https://example.org/" else ("", b""),
         }):
-            url = "https://example.org/"
-            self.assertEqual(self.helper["web_app_mutation"](["create", "--", "Editor", url, "/usr/bin/chromium"]), 0)
+            url, bare = "https://example.org/", "https://bare.example/"
+            for page in (url, bare):
+                create = ["create", "--", "Editor", page, "/usr/bin/chromium"]
+                self.assertEqual(self.helper["web_app_mutation"](create), 0)
+            # Left without icon it is not a duplicate yet: it is offered again and says why nothing changed.
+            self.assertIsNotNone(self.helper["web_app_command"](True, "Editor", bare))
+            with patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["web_app_mutation"](create), 1)
+            message = self.functions["t"]("startmenu.web_app_icon_missing")
+            self.assertNotEqual(message, "startmenu.web_app_icon_missing")
+            self.assertEqual(output.getvalue(), message + "\n")
+            # The same message covers local and network failures, so it must not blame the site.
+            for language, blamed in (("es", "sitio"), ("en", "site")):
+                catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                self.assertNotIn(blamed, catalog["startmenu.web_app_icon_missing"].lower())
             for inputs, spanish, english in (
                 (["Editor /"], "nombre del acceso no es válido", "shortcut name is invalid"),
                 (["Editor", "http://example.org/"], "URL HTTPS no es válida", "HTTPS URL is invalid"),
@@ -1738,6 +1752,27 @@ class PackageMenuTests(unittest.TestCase):
                             patch("sys.stdout", new=io.StringIO()) as output:
                         self.assertEqual(self.helper["main"](["run", language, "install-web-apps", ""]), 1)
                         self.assertIn(message, output.getvalue())
+
+    def test_web_app_retry_keeps_the_shortcut_when_its_icon_path_cannot_be_written(self):
+        url = "https://example.org/"
+        create = ["create", "--", "Editor", url, "/usr/bin/chromium"]
+        for folder in ("back\\slash", "control\x01char"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as directory:
+                applications = Path(directory, folder)
+                icon = Mock(side_effect=[("", b""), (".png", b"icon")])
+                with patch.dict(self.functions, {
+                    "web_app_directory": Mock(return_value=applications), "available": lambda _path: True,
+                    "launcher_icon": icon,
+                }):
+                    self.assertEqual(self.helper["web_app_mutation"](create), 0)
+                    entry = applications / self.helper["web_app_id"](url)
+                    before = entry.read_bytes()
+                    with patch("sys.stdout", new=io.StringIO()) as output:
+                        self.assertEqual(self.helper["web_app_mutation"](
+                            ["create", "--", "Renamed", url, "/usr/bin/chromium"]), 1)
+                    self.assertEqual(output.getvalue(), self.functions["t"]("startmenu.web_app_icon_missing") + "\n")
+                    self.assertEqual(entry.read_bytes(), before)
+                    self.assertEqual(list(applications.iterdir()), [entry])
 
     def test_web_app_operations_run_only_after_terminal_confirmation(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {

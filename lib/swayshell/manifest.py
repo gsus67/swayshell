@@ -273,6 +273,18 @@ def _process_module_tree(root, target=None, *, skip_metadata=True):
     visit(root, target, 0)
 
 
+def review_copy(directory, holder):
+    """Copy a module folder into holder, a private temporary folder.
+
+    What is shown before an authorization and its SHA-256 are both read from this copy, so they describe
+    the same bytes even if the folder changes meanwhile.
+    """
+    staging = Path(holder) / "module"
+    staging.mkdir(mode=0o700)
+    _process_module_tree(directory.resolve(strict=True), staging)
+    return staging
+
+
 def module_fingerprint(directory):
     """Hash installed code and relative names, excluding installer metadata."""
     if directory.is_symlink() or not directory.is_dir():
@@ -332,6 +344,30 @@ def revoke_trust(trust_dir, module_id):
     if (trust_dir is not None and not trust_dir.is_symlink()
             and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", module_id)):
         (trust_dir / (module_id + ".json")).unlink(missing_ok=True)
+
+
+def record_module_origin(record_dir, module_id, origin, sha256):
+    """Keep, outside the module folder, where the installer downloaded this exact content from.
+
+    Without an origin (a local folder) the previous record is removed.
+    """
+    revoke_trust(record_dir, module_id)
+    if origin is None:
+        return
+    if record_dir.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(record_dir, 0o700)
+    atomic_json(record_dir / (identifier(module_id) + ".json"), {**origin, "sha256": sha256})
+
+
+def read_module_origin(record_dir, module_id, sha256):
+    """The installer's record for this content, or None. It never reads the module folder."""
+    # Same file checks as a trust record: a private regular file, not a link.
+    record = read_trust(record_dir, module_id)
+    if not isinstance(record, dict) or record.get("sha256") != sha256:
+        return None
+    return record
 
 
 def authorize_module(directory, trust_dir, expected):
