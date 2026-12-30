@@ -55,6 +55,11 @@ class PackagedIconsTests(unittest.TestCase):
         self.assertIn("themeFirst: true", panel)
         self.assertIn("entry.themeFirst === true", panel)
 
+    def test_the_windows_vm_shortcut_icon_is_packaged(self):
+        source = (SHELL / "modules/startmenu/windows_vm.py").read_text(encoding="utf-8")
+        name = re.search(r"Icon=([\w.-]+)", source).group(1)
+        self.assertIn(name, packaged_map(), "the shortcut would show the generic icon")
+
     def test_only_the_singleton_asks_the_theme_for_icons(self):
         offenders = []
         for path in sorted(SHELL.rglob("*.qml")) + sorted(SHELL.rglob("*.js")):
