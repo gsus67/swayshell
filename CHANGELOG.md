@@ -17,7 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   claro y, en CrystalShell claro, la barra admite como mucho un 8 % de transparencia (antes, 18 %) para
   seguir siendo legible. Por eso, en CrystalShell claro la barra con cristal automático se ve más opaca:
   pasa del 16 al 8 % de transparencia, el máximo legible. Un color fijo de carpetas elegido antes
-  conserva su tono anterior: vuelve a elegirlo para usar el nuevo.
+  conserva su tono anterior y no aparecerá marcada ninguna opción con nombre: vuelve a elegirlo
+  para usar el nuevo. El rojo de CrystalShell oscuro pasa a ser un rojo rosado.
 - **La documentación de temas muestra los acentos actuales.** El ejemplo de `docs/TEMAS.md` usa el rosa
   y el morado nuevos de Cielo.
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
