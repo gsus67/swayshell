@@ -190,6 +190,105 @@ class GtkAppearanceTests(unittest.TestCase):
                 for path in settings:
                     self.assertIn(f"gtk-icon-theme-name={expected}\n", path.read_text())
 
+    def test_a_provisional_papirus_name_is_not_taken_as_the_user_choice(self):
+        # Without the blue template no theme can be generated: the plain name is only a stopgap.
+        for mode, base in (("dark", "Papirus-Dark"), ("light", "Papirus"), ("dark", "Papirus-Dark")):
+            with patch("subprocess.run"):
+                self.gtk["configure_gtk"](PALETTE, mode)
+            self.assert_icon_theme(base)
+        self.colored_papirus()
+        name = "SwayShell-Papirus-Dark-abcdef"
+        with patch("os.access", return_value=True), patch("subprocess.run") as run:
+            self.gtk["configure_gtk"](PALETTE, "dark")
+        self.assert_icon_theme(name)
+        self.assertEqual(run.call_args_list[-1].args[0][-2:], ["icon-theme", name])
+        self.assertNotIn("provisional", (self.root / "gtk-3.0/settings.ini").read_text())
+
+    def test_another_theme_chosen_after_a_provisional_name_is_respected(self):
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        settings = [self.root / f"gtk-{version}.0/settings.ini" for version in (3, 4)]
+        for path in settings:
+            path.write_text(path.read_text().replace("name=Papirus-Dark\n", "name=Personal\n"))
+        self.colored_papirus()
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        self.assert_icon_theme("Personal")
+        self.assertNotIn("provisional", settings[0].read_text())
+
+    def test_a_generated_theme_is_rebuilt_only_when_papirus_changes(self):
+        self.colored_papirus()
+        theme = self.root / "data/icons/SwayShell-Papirus-Dark-abcdef"
+        places = self.root / "data/icons/Papirus-Dark/48x48/places"
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+            inode = theme.stat().st_ino
+            self.gtk["configure_gtk"](PALETTE)
+            self.assertEqual(theme.stat().st_ino, inode)
+            (places / "folder-blue-music.svg").write_text('<svg><path fill="#2020cc"/></svg>')
+            self.gtk["configure_gtk"](PALETTE)
+            self.assertIn("#abcdef", (theme / "48x48/places/folder-music.svg").read_text())
+            (places / "folder-blue.svg").write_text('<svg><rect/><path fill="#2020cc"/></svg>')
+            self.gtk["configure_gtk"](PALETTE)
+        self.assertIn("<rect/>", (theme / "48x48/places/folder.svg").read_text())
+        self.assert_icon_theme(theme.name)
+        self.assertFalse(list(theme.parent.glob(".swayshell-icons-*")))
+
+    def test_a_theme_the_user_touched_is_neither_rebuilt_nor_removed(self):
+        self.colored_papirus()
+        theme = self.root / "data/icons/SwayShell-Papirus-Dark-abcdef"
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+            (theme / "personal.txt").write_text("mine")
+            (self.root / "data/icons/Papirus-Dark/48x48/places/folder-blue-music.svg").touch()
+            self.gtk["configure_gtk"](PALETTE)
+            self.assertFalse((theme / "48x48/places/folder-music.svg").exists())
+            self.assert_icon_theme(theme.name)
+            self.gtk["configure_gtk"]({**PALETTE, "accent": "#123456"})
+        self.assertEqual((theme / "personal.txt").read_text(), "mine")
+
+    def old_theme(self, name, header=None):
+        """A theme in the shape of the earlier generated ones: links to the Papirus icons."""
+        theme = self.root / "data/icons" / name
+        (theme / "48x48/places").mkdir(parents=True)
+        (theme / "index.theme").write_text(
+            header or f"[Icon Theme]\nName={name}\nInherits=Papirus-Dark\nDirectories=48x48/places\n")
+        (theme / "48x48/places/folder.svg").symlink_to(
+            self.root / "data/icons/Papirus-Dark/48x48/places/folder-blue.svg")
+        return theme
+
+    def test_only_old_generated_themes_are_removed(self):
+        self.colored_papirus()
+        icons = self.root / "data/icons"
+        old = self.old_theme("SwayShell-Papirus-Dark-orange")
+        kept = [self.old_theme("SwayShell-Papirus-Dark-teal", header="[Icon Theme]\nName=Mine\n"),
+                self.old_theme("SwayShell-Papirus-Dark-red"),
+                self.old_theme("Personal-Dark")]
+        (kept[1] / "48x48/places/extra.txt").write_text("mine")
+        linked = self.old_theme("SwayShell-Papirus-Dark-pink")
+        outside = self.root / "outside"
+        linked.rename(outside)
+        linked.symlink_to(outside)
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+            self.assertFalse(old.exists())
+            self.gtk["configure_gtk"]({**PALETTE, "accent": "#123456"})
+        self.assertFalse((icons / "SwayShell-Papirus-Dark-abcdef").exists())
+        self.assertTrue((icons / "SwayShell-Papirus-Dark-123456").is_dir())
+        for path in (*kept, linked, outside / "index.theme", icons / "Papirus-Dark/index.theme",
+                     icons / "Papirus-Dark/48x48/places/folder-blue.svg"):
+            self.assertTrue(path.exists(), path)
+
+    def test_old_themes_stay_while_the_user_keeps_another_icon_theme(self):
+        self.colored_papirus()
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        for version in (3, 4):
+            (self.root / f"gtk-{version}.0/settings.ini").write_text("[Settings]\ngtk-icon-theme-name=Personal\n")
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"]({**PALETTE, "accent": "#123456"})
+        self.assertTrue((self.root / "data/icons/SwayShell-Papirus-Dark-abcdef").is_dir())
+
     def test_invalid_palette_leaves_user_files_intact(self):
         with self.assertRaises(ValueError):
             self.gtk["configure_gtk"]({**PALETTE, "base": "#101010; something else"})
@@ -355,6 +454,7 @@ class GtkAppearanceTests(unittest.TestCase):
                                      b"# user settings\r\n  [Settings]\r\ngtk-font-name=Sans 11\r\n"
                                      b"[Other]\r\ngtk-application-prefer-dark-theme=leave me\r\n[Settings]\r\n"
                                      b"gtk-application-prefer-dark-theme=" + flag + b"\r\n"
+                                     b"# swayshell-provisional-icons=" + icons + b"\r\n"
                                      b"gtk-icon-theme-name=" + icons + b"\r\ngtk-theme-name=Adwaita\r\n")
                     self.assertEqual(path.with_suffix(".ini.swayshell.bak").read_bytes(), ini)
 

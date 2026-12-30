@@ -14,8 +14,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   escrito en el buscador (`bar.folderColor`; también `swayshellctl appearance folderColor`). Antes se usaba
   la variante de Papirus más parecida al acento; ahora se repintan las carpetas azules de Papirus con el
   color exacto en un tema propio de `~/.local/share/icons` que hereda del original, sin descargas y sin
-  escribir a través de enlaces. Límites: solo con Papirus (si elegiste otro tema de iconos se respeta) y
-  cada color usado deja su tema generado.
+  escribir a través de enlaces. El tema se vuelve a generar si Papirus cambió. Al aplicar uno nuevo se
+  borran los generados antes, solo los propios (sin enlaces ni archivos añadidos). Si no se puede generar,
+  se usa Papirus sin colorear de forma provisional, anotado en `settings.ini` para no confundirlo con un
+  tema elegido por ti. Límites: solo con Papirus (si elegiste otro tema de iconos se respeta y entonces no
+  se borra ningún tema generado).
 
 - **El recuadro de selección por arrastre ya no tapa los archivos.** El fondo opaco que el CSS de
   `scripts/gtk-appearance.py` pone a las vistas alcanzaba también al recuadro (en Thunar, con el tema
