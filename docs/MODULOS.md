@@ -561,7 +561,8 @@ swayshellctl appearance panels.background.transparency auto
 
 `panels.animation` (`true` por defecto) activa la
 [entrada y salida de paneles y Dock](TEMAS.md#entrada-y-salida-de-paneles-y-dock)
-de los temas `eleven` y `crystalshell`.
+de los temas `eleven` y `crystalshell`, y, en todos los temas, el fundido del
+aviso de miniaturas de la barra de tareas y el Dock.
 
 Al cambiar de modo se conserva el porcentaje guardado y se aplica el límite
 del nuevo modo. Los ajustes antiguos de `bar.panelOpacity` siguen sirviendo

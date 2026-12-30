@@ -123,7 +123,7 @@ Rectangle {
                 AppIcon {
                     anchors.horizontalCenter: parent.horizontalCenter
                     source: thumbnail.iconSource
-                    size: Math.min(Theme.scaled(48), Math.round(thumbnail.imageHeight * 0.45))
+                    size: Math.min(Theme.scaled(48), Math.round(thumbnail.imageHeight * 0.45), thumbnail.imageWidth)
                 }
                 Text {
                     objectName: "thumbnailMissing"
