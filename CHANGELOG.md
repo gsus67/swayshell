@@ -18,7 +18,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio se detiene, aunque sus archivos se
   hayan modificado; si la eliminación, la reinstalación o la actualización falla o se interrumpe con
   Ctrl+C (también mientras se detiene el servicio), se vuelve a activar, salvo que sus archivos se hayan
-  modificado. Una parada interrumpida deja la configuración como pendiente. Con el dispositivo
+  modificado. `scripts/install.sh --uninstall` también lo detiene. Una parada interrumpida deja la configuración como pendiente. Con el dispositivo
   desconectado y sin su permiso no se pide la contraseña ni se instala nada; solo se instalan los paquetes
   que falten si el permiso ya está puesto.
 - **Desactivar un módulo configurado avisa si su servicio no se detuvo.** El aviso sale en color de
@@ -31,9 +31,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   clic y que el ayudante de administrador también instala paquetes de Fedora.
 - La instalación de paquetes de un módulo ya no excluye `kernel-headers`, que el compilador necesita; el
   núcleo sigue excluido.
-- `swayshellctl module setup ID` no arranca el servicio de un módulo desactivado.
-- El mensaje de instalación rechazada nombra la clave de firma de Fedora y ya no asegura que no se cambió
-  nada.
+- `swayshellctl module setup ID` no arranca el servicio de un módulo desactivado; si se desactiva mientras
+  se configura, no lo activa o lo vuelve a detener.
+- El mensaje de paquetes no instalados por falta de Fedora o de su clave nombra la clave de firma; ni ese
+  ni el de petición rechazada aseguran ya que no se cambió nada.
 - Si al desactivar un módulo falla la primera parada de su servicio y el reintento funciona, la ventana ya
   no avisa del fallo.
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no

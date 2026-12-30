@@ -319,6 +319,34 @@ class UserStepTests(TemporaryCase):
                          [[sys.executable, "-B", str(module_setup.SETUP_PROGRAM), "setup", MODULE]])
         self.assertFalse(self.status()["done"])
 
+    def test_a_module_disabled_during_the_root_part_is_not_started(self):
+        self.rule.return_value = False
+        calls = []
+
+        def disable_meanwhile(argv, **kwargs):
+            calls.append(argv)
+            self.enable(False)
+            return subprocess.CompletedProcess(argv, 0)
+
+        self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=disable_meanwhile),
+                         "module_setup.disabled")
+        self.assertEqual(calls, [[sys.executable, "-B", str(module_setup.SETUP_PROGRAM), "setup", MODULE]])
+        self.assertEqual(module_setup.marked(MODULE, self.state), "")
+
+    def test_a_module_disabled_while_its_service_is_enabled_is_stopped_again(self):
+        actions = []
+
+        def disable_meanwhile(argv, **kwargs):
+            actions.append(argv[3])
+            if argv[3] == "service-enable":
+                self.enable(False)
+            return subprocess.CompletedProcess(argv, 0)
+
+        self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=disable_meanwhile),
+                         "module_setup.disabled")
+        self.assertEqual(actions, ["build", "service-enable", "service-disable"])
+        self.assertEqual(module_setup.marked(MODULE, self.state), "")
+
     def test_code_that_is_not_the_authorized_one_asks_for_nothing(self):
         self.rule.return_value = False
         (self.module / "bin/thermalright_lcd.py").write_text("changed\n")
@@ -421,6 +449,21 @@ class CliStopTests(TemporaryCase):
     def test_apply_disable_stops_the_service(self):
         self.assertEqual(self.run_cli("apply", "--disable", MODULE)[0], 0)
         self.assert_stopped_once_with_the_old_code()
+
+    def test_disabling_a_modified_module_still_stops_the_service(self):
+        # The command revokes the authorization of the changed files before it stops the service.
+        for command in (("disable", MODULE), ("apply", "--disable", MODULE)):
+            with self.subTest(command=command):
+                self.actions.clear()
+                authorize_module(self.installed, self.state / "module-trust", module_fingerprint(self.installed))
+                self.assertEqual(self.run_cli("enable", MODULE)[0], 0)
+                old = module_fingerprint(self.installed)["sha256"]
+                module_setup.atomic_bytes(module_setup.marker(MODULE, self.state), old.encode())
+                (self.installed / "bin/thermalright_lcd.py").write_text(f"# changed for {command[0]}\n")
+                self.assertEqual(self.run_cli(*command)[0], 0)
+                self.assertFalse((self.state / "module-trust" / f"{MODULE}.json").exists())
+                self.assertEqual(self.actions, [("service-disable", old)])
+                self.assertEqual(module_setup.marked(MODULE, self.state), "")
 
     def test_installing_over_the_module_stops_the_service(self):
         source = self.make(self.root / "new", "new")
@@ -589,7 +632,7 @@ class WindowDisableTests(TemporaryCase):
         for name in ("core", "ui", "modules"):
             (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
-        for old, new in (('import "ThemedTerminal.js"', 'import qs.core\nimport "core/ThemedTerminal.js"'),
+        for old, new in (('import qs.ui\n', 'import qs.core\nimport qs.ui\n'),
                          ('return ["/usr/bin/systemd-run", "--user", "--wait", "--pipe"',
                           ('return [controller, ...args];\n        return ["/usr/bin/systemd-run", "--user", '
                            '"--wait", "--pipe"')),
@@ -729,13 +772,14 @@ class CommandAndTextTests(TemporaryCase):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertEqual(sorted(keys - set(catalog)), [], language)
 
-    def test_the_not_fedora_text_names_the_key_and_does_not_promise_that_nothing_changed(self):
+    def test_the_refusal_texts_do_not_promise_that_nothing_changed(self):
         # The same status is a missing signing key, and the helper may already have been installed.
         for language, key, promise in (("es", "clave de firma", "No se cambió nada"),
                                        ("en", "signing key", "Nothing was changed")):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertIn(key, catalog["module_setup.not_fedora"])
             self.assertNotIn(promise, catalog["module_setup.not_fedora"])
+            self.assertNotIn(promise, catalog["module_setup.rejected"])
 
     def test_the_texts_shown_before_elevating_say_what_root_installs(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
@@ -774,7 +818,7 @@ class CommandAndTextTests(TemporaryCase):
         self.assertLess(module_setup.STOP_TIMEOUT_SECONDS, limit)
         runner = Runner()
         with patch.object(module_setup, "marked", return_value="x"), \
-                patch.object(module_setup, "authorized_copy", return_value=(self.root, "x")), \
+                patch.object(module_setup, "setup_copy", return_value=self.root), \
                 patch.object(module_setup, "marker", return_value=self.root / "marker"):
             self.assertEqual(module_setup.stop(MODULE, self.root, self.root, runner=runner), "")
         self.assertEqual(runner.calls[0][1]["timeout"], module_setup.STOP_TIMEOUT_SECONDS)

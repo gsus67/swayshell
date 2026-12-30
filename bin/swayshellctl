@@ -1314,7 +1314,7 @@ def module_setup_command(args, config_dir, state_dir):
 
 def module_setup_finished(module_id, state_dir):
     """True when there is something to start again if a change fails: ask before stopping it."""
-    return module_setup.marked(module_id, state_dir) not in ("", "unfinished")
+    return module_setup.marked(module_id, state_dir).split(" ")[0] not in ("", "unfinished")
 
 
 def stop_module_setup(module_id, config_dir, state_dir):

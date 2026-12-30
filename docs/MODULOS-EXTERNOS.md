@@ -314,7 +314,9 @@ segundo botón, solo se pide la contraseña si hay que instalar algo. Si no arra
 - `swayshellctl module setup ID --remove`: detiene el servicio que arrancó la configuración. No
   desinstala paquetes, ni el permiso, ni el ayudante.
 
-Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio también se detiene.
+Al desactivar, quitar, reinstalar o actualizar el módulo, su servicio también se detiene, y
+`scripts/install.sh --uninstall` lo detiene al desinstalar swayshell (salvo que la aplicación
+instalada sea de otra copia).
 
 ## Registro y cambios
 

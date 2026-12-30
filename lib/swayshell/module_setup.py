@@ -8,6 +8,7 @@ starts: it is called after the person installs or enables the module, or asks to
 
 import os
 import platform
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -99,7 +100,7 @@ def trusted_code(module_id, config_dir, state_dir):
 
 
 def marker(module_id, state_dir):
-    """The file that records which code finished its setup."""
+    """The file that records which code finished its setup, or "unfinished" and the code that started one."""
     return state_dir / "module-setup" / module_id
 
 
@@ -108,6 +109,28 @@ def marked(module_id, state_dir):
         return marker(module_id, state_dir).read_text(encoding="ascii").strip()
     except (OSError, UnicodeDecodeError):
         return ""
+
+
+def setup_copy(module_id, state_dir):
+    """The copy whose setup the marker records, or None.
+
+    It is checked against its name, not against the trust record: a command run after the module's files
+    changed revokes that record, and what the copy started still has to be stopped.
+    """
+    sha256 = marked(module_id, state_dir).split(" ")[-1]
+    code = state_dir / "module-trust" / "code"
+    snapshot = code / module_id / sha256
+    try:
+        if (not re.fullmatch("[0-9a-f]{64}", sha256) or code.is_symlink() or snapshot.parent.is_symlink()
+                or module_fingerprint(snapshot)["sha256"] != sha256):
+            return None
+    except (ConfigError, OSError):
+        return None
+    return snapshot
+
+
+def mark_unfinished(module_id, state_dir, sha256):
+    atomic_bytes(marker(module_id, state_dir), f"unfinished {sha256}".encode("ascii"))
 
 
 def status(module_id, config_dir, state_dir):
@@ -155,7 +178,7 @@ def finish(module_id, config_dir, state_dir, *, runner=subprocess.run):
     if code is None:
         return "module_setup.untrusted"
     # Written before the actions: a setup that fails halfway may have started something, so it is stopped too.
-    atomic_bytes(marker(module_id, state_dir), b"unfinished")
+    mark_unfinished(module_id, state_dir, code[1])
     if not all(run_module_action(code[0], entry, action, runner) for action in entry["apply"]):
         return "module_setup.unfinished"
     atomic_bytes(marker(module_id, state_dir), code[1].encode("ascii"))
@@ -185,7 +208,14 @@ def apply(module_id, config_dir, state_dir, *, runner=subprocess.run):
             return "module_setup.root_failed"
         if result.returncode != 0:
             return ROOT_ERRORS.get(result.returncode, "module_setup.root_failed")
-    return finish(module_id, config_dir, state_dir, runner=runner)
+        # It may have been turned off while the password or the packages were being waited for.
+        if not enabled(module_id, config_dir):
+            return "module_setup.disabled"
+    key = finish(module_id, config_dir, state_dir, runner=runner)
+    # Turned off while it was being prepared or enabled: that command may have found nothing to stop yet.
+    if not enabled(module_id, config_dir):
+        return stop(module_id, config_dir, state_dir, runner=runner) or "module_setup.disabled"
+    return key
 
 
 def stop(module_id, config_dir, state_dir, *, runner=subprocess.run):
@@ -194,11 +224,11 @@ def stop(module_id, config_dir, state_dir, *, runner=subprocess.run):
     if entry is None or not marked(module_id, state_dir):
         return ""
     # The installed tree may have been changed; what stops the service is the authorized copy, still intact.
-    code = authorized_copy(module_id, state_dir)
+    code = setup_copy(module_id, state_dir)
     # Written before the actions: a stop that fails or is interrupted leaves it marked, so it is stopped again
     # later, but no longer done: the setup has to be repeated.
-    atomic_bytes(marker(module_id, state_dir), b"unfinished")
-    if code is None or not all(run_module_action(code[0], entry, action, runner, timeout=STOP_TIMEOUT_SECONDS)
+    mark_unfinished(module_id, state_dir, marked(module_id, state_dir).split(" ")[-1])
+    if code is None or not all(run_module_action(code, entry, action, runner, timeout=STOP_TIMEOUT_SECONDS)
                                for action in entry["remove"]):
         return "module_setup.stop_failed"
     marker(module_id, state_dir).unlink(missing_ok=True)
