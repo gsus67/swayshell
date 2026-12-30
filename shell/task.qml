@@ -50,31 +50,90 @@ ShellRoot {
         answerFile.setText(JSON.stringify({id: id, value: value}));
     }
 
-    Component.onCompleted: readyFile.setText("1")
+    Component.onCompleted: {
+        readyFile.setText("1");
+        decorate();
+    }
 
     // A theme with rounded panels draws the frame of the window itself; a square one keeps the plain window.
     readonly property bool framed: Theme.panelRadius > 0
-    // Sway has put the window on screen: only then can a command reach it.
-    readonly property bool mapped: scroll.Window.active
+    // The border the window had before going without it, in the words of the command; empty while it has it.
+    property string plain: ""
 
-    property bool undecorated: false
-
-    // The border and title bar of Sway are square: a framed window goes without them, and gets them back if
-    // the theme changes to a square one.
+    // The border and title bar of Sway are square: a framed window goes without them, and gets back the ones
+    // it had if the theme changes to a square one. The tree says what it has once it is on screen, with or
+    // without the focus.
     function decorate(): void {
-        if (!mapped || (!framed && !undecorated))
-            return;
-        undecorated = framed;
-        I3.dispatch("[pid=" + Quickshell.processId + "] border " + (framed ? "none" : "normal"));
+        if (framed) {
+            if (plain === "")
+                treeRead.start();
+        } else if (plain !== "") {
+            setBorder(plain);
+            plain = "";
+        }
+    }
+
+    function setBorder(border: string): void {
+        I3.dispatch("[pid=" + Quickshell.processId + "] border " + border);
+    }
+
+    function ownNode(node: var): var {
+        if (node.pid === Quickshell.processId)
+            return node;
+        for (const child of (node.nodes ?? []).concat(node.floating_nodes ?? [])) {
+            const found = ownNode(child);
+            if (found)
+                return found;
+        }
+        return null;
     }
 
     onFramedChanged: decorate()
-    onMappedChanged: decorate()
 
     Connections {
         target: I3
         function onConnected(): void {
             root.decorate();
+        }
+    }
+
+    // Not on screen yet when the tree was read: its own window event asks again.
+    I3IpcListener {
+        subscriptions: ["window"]
+        onIpcEvent: root.decorate()
+    }
+
+    Timer {
+        id: treeRead
+        interval: 75
+        onTriggered: {
+            if (treeReader.busy)
+                restart();
+            else
+                treeReader.run(["--raw", "--type", "get_tree"]);
+        }
+    }
+
+    LocalRunner {
+        id: treeReader
+        executable: "/usr/bin/swaymsg"
+        outputLimit: 4 * 1024 * 1024
+        // swaymsg ships with Sway: it is declared, so nothing is probed.
+        declared: true
+        onFinished: (code, data) => {
+            if (code !== 0 || !root.framed || root.plain !== "")
+                return;
+            let node = null;
+            try {
+                node = root.ownNode(JSON.parse(data));
+            } catch (error) {
+                return;
+            }
+            if (!node)
+                return;
+            root.plain = node.border === "normal" || node.border === "pixel"
+                ? node.border + " " + node.current_border_width : node.border;
+            root.setBorder("none");
         }
     }
 

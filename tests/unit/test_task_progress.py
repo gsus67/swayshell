@@ -887,6 +887,50 @@ CHANGE_PROBE = """
     }
 """
 
+# Another window takes the focus, then the theme changes to a rounded one and back to a square one. The
+# commands for Sway are kept instead of sent.
+BORDER_PROBE = """
+    property var sent: []
+    Window {
+        id: other
+        width: 10
+        height: 10
+        visible: true
+    }
+    FileView {
+        id: nextLook
+        path: Quickshell.env("XDG_STATE_HOME") + "/swayshell/resolved.json"
+        preload: false
+        atomicWrites: true
+        blockWrites: true
+    }
+    Timer {
+        interval: 300
+        running: true
+        onTriggered: other.requestActivate()
+    }
+    Timer {
+        interval: 800
+        running: true
+        onTriggered: nextLook.setText(Quickshell.env("SWAYSHELL_TEST_NEXT"))
+    }
+    Timer {
+        interval: 1800
+        running: true
+        onTriggered: nextLook.setText(Quickshell.env("SWAYSHELL_TEST_BACK"))
+    }
+    Timer {
+        interval: 2800
+        running: true
+        onTriggered: {
+            const own = "[pid=" + Quickshell.processId + "] ";
+            console.info("RESULT " + JSON.stringify({active: scroll.Window.active,
+                sent: root.sent.map(command => command.replace(own, ""))}));
+            Qt.quit();
+        }
+    }
+"""
+
 
 @unittest.skipUnless(QS, "quickshell is not installed")
 class TaskWindowLookTest(unittest.TestCase):
@@ -899,7 +943,7 @@ class TaskWindowLookTest(unittest.TestCase):
                     "background": {"mode": "auto", "color": "auto", "transparency": "auto"}},
         })
 
-    def look(self, theme, *, mode="dark", probe=LOOK_PROBE, then=None):
+    def look(self, theme, *, mode="dark", probe=LOOK_PROBE, then=None, border=None):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             shell = base / "shell"
@@ -909,6 +953,14 @@ class TaskWindowLookTest(unittest.TestCase):
             for name in ("core", "ui"):
                 (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
+            if border:
+                # Stands for swaymsg: a tree with the window of the caller, its parent process.
+                swaymsg = base / "swaymsg"
+                swaymsg.write_text(
+                    "#!/bin/sh\nprintf '{\"floating_nodes\":[{\"pid\":%s,\"border\":\"" + border[0]
+                    + f"\",\"current_border_width\":{border[1]}}}]}}' \"$PPID\"\n", encoding="utf-8")
+                swaymsg.chmod(0o700)
+                qml = qml.replace("/usr/bin/swaymsg", str(swaymsg)).replace("I3.dispatch(", "root.sent.push(")
             (shell / "task.qml").write_text(qml.rstrip().removesuffix("}") + probe + "}\n",
                                             encoding="utf-8")
             (base / "swayshell").mkdir()
@@ -919,6 +971,8 @@ class TaskWindowLookTest(unittest.TestCase):
             env.pop("I3SOCK", None)
             if then:
                 env["SWAYSHELL_TEST_NEXT"] = self.runtime(then)
+            if border:
+                env["SWAYSHELL_TEST_BACK"] = self.runtime("retro-terminal")
             result = run_in_group([QS, "-p", str(shell / "task.qml"), "--no-color"], env=env, timeout=30)
         output = result.stdout + result.stderr
         for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
@@ -960,6 +1014,13 @@ class TaskWindowLookTest(unittest.TestCase):
                          {"framed": True, "radius": 16, "glass": True})
         self.assertEqual(self.look("crystalshell", probe=CHANGE_PROBE, then="retro-terminal"),
                          {"framed": False, "radius": 0, "glass": False})
+
+    def test_the_border_follows_the_theme_without_focus_and_comes_back_as_it_was(self):
+        for opened in ("retro-terminal", "cielo"):
+            for border, restored in ((("pixel", 3), "border pixel 3"), (("none", 0), "border none")):
+                with self.subTest(opened=opened, border=border):
+                    seen = self.look(opened, probe=BORDER_PROBE, then="cielo", border=border)
+                    self.assertEqual(seen, {"active": False, "sent": ["border none", restored]})
 
 
 class TaskWiringTest(unittest.TestCase):
