@@ -15,6 +15,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   puede abrir, lo dice una notificación del escritorio; si no está `notify-send` (`libnotify`), solo
   queda en el diario. Si se pide una aplicación mientras otra
   todavía se está abriendo, el menú ya no lo ignora en silencio: lo dice.
+- **La ventana de la máquina de Windows entra en mosaico.** Dos reglas nuevas en el bloque gestionado de
+  sway (`floating disable`, para el cliente de FreeRDP de Wayland y para el de XWayland) la sacan de
+  flotante al abrirse, para que ocupe su hueco como las demás. Las escriben las instalaciones nuevas y
+  las actualizaciones. Puedes hacerla flotante con Super+Mayús+Espacio.
 - **Un programa recién instalado muestra su icono sin reiniciar nada.** Inicio, el dock y la barra de
   tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
   arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
