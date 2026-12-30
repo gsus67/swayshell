@@ -15,6 +15,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Si la aplicación no se puede abrir, el menú vuelve a mostrarse con el aviso del fallo.
   Si en ese intervalo se vuelve a pedir Inicio (botón, atajo, búsqueda o primeros pasos), el menú
   reaparece y se queda abierto, sin perder el lanzamiento.
+## v0.1.125
+
 - **El aviso y el menú de la barra de tareas caben en la pantalla.** En la barra, el aviso al pasar el
   ratón sobre un icono se dibujaba dentro de la superficie del panel y salía cortado: ahora tiene
   ventana propia y se abre hacia fuera de la barra en los cuatro bordes, sin tapar los iconos. En la
