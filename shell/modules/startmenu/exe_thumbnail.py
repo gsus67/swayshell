@@ -372,22 +372,15 @@ def render(source, mode):
         context = selinux_context()
         if context is not None and b"thumb_t" in context:
             command.remove("--disable-userns")
-        with tempfile.TemporaryFile(dir=work) as rendered, tempfile.TemporaryFile(dir=work) as errors:
-            while True:
-                try:
-                    subprocess.run(  # noqa: S603 - fixed sandbox argv and private input
-                        command, stdin=subprocess.DEVNULL, stdout=rendered,
-                        stderr=errors if context is None else subprocess.DEVNULL, timeout=8, check=True,
-                    )
-                    break
-                except subprocess.CalledProcessError as error:
-                    if error.returncode == NO_ICON:
-                        raise NoIcon from error
-                    # Unknown context: retry once, only if bwrap says it could not disable user namespaces.
-                    errors.seek(0)
-                    if "--disable-userns" not in command or b"max_user_namespaces" not in errors.read(4096):
-                        raise
-                    command.remove("--disable-userns")
+        with tempfile.TemporaryFile(dir=work) as rendered:
+            try:
+                subprocess.run(  # noqa: S603 - fixed sandbox argv and private input
+                    command, stdin=subprocess.DEVNULL, stdout=rendered, stderr=subprocess.DEVNULL, timeout=8, check=True,
+                )
+            except subprocess.CalledProcessError as error:
+                if error.returncode == NO_ICON:
+                    raise NoIcon from error
+                raise
             rendered.seek(0)
             output = rendered.read(MAX_IMAGE + 1)
     return output if len(output) <= MAX_IMAGE else None

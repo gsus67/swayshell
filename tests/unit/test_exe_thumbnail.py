@@ -554,19 +554,17 @@ class ExeThumbnailTests(unittest.TestCase):
         confined = b"system_u:system_r:thumb_t:s0-s0:c0.c1023\0"
         unconfined = b"unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\0"
         refused = (1, b"bwrap: sysctl user.max_user_namespaces = 1: Permission denied\n")
-        other = (1, b"bwrap: Can't mount tmpfs\n")
         no_icon = (exe_thumbnail.NO_ICON, b"")
         # Context (None: unreadable), failed runs, whether each run disabled user namespaces, outcome.
+        # The sandboxed parsers share stderr, so nothing written there may relax a later run.
         cases = (
             (confined, (), [False], None),
             (confined, (refused,), [False], subprocess.CalledProcessError),
             (unconfined, (), [True], None),
             (unconfined, (refused,), [True], subprocess.CalledProcessError),
             (None, (), [True], None),
-            (None, (refused,), [True, False], None),
-            (None, (other,), [True], subprocess.CalledProcessError),
-            (None, (refused, refused), [True, False], subprocess.CalledProcessError),
-            (None, (refused, no_icon), [True, False], exe_thumbnail.NoIcon),
+            (None, (refused,), [True], subprocess.CalledProcessError),
+            (None, (no_icon,), [True], exe_thumbnail.NoIcon),
         )
         for context, failures, disabled, error in cases:
             attribute.unlink(missing_ok=True)
