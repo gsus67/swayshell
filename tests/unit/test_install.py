@@ -2273,8 +2273,8 @@ class InstallTests(unittest.TestCase):
 
     def test_a_shortcut_changed_in_settings_leaves_every_key_as_it_was(self):
         changed = (
-            b'# swayshell-overrides: [{"mode":"default","from":"Mod4+space","to":"Mod4+t",'
-            b'"command":"focus mode_toggle","flags":[]}]',
+            (b'# swayshell-overrides: [{"mode":"default","from":"Mod4+space","to":"Mod4+t",'
+             b'"command":"focus mode_toggle","flags":[]}]'),
             b"unbindsym Mod4+space", b"bindsym Mod4+t focus mode_toggle")
         for update in (self.install_twice, self.update_without_installer):
             with self.subTest(update=update.__name__):

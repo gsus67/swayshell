@@ -867,7 +867,9 @@ def add_new_shortcuts(keybindings):
     if not shortcuts_untouched(content, target, keybindings):
         return
     index = lines.index(include)
-    lines[index:index] = [line + b"\n" for line in new_shortcuts(content, target)]
+    # The base's own bindings do not take a combination: the new shortcuts replace them.
+    own = b"\n".join(line for line in content.splitlines() if line != BASE_INCLUDE)
+    lines[index:index] = [line + b"\n" for line in new_shortcuts(own, target)]
     write_file(target, b"".join(lines), target.stat().st_mode & 0o777)
     # Sway already loaded the previous text, and without the installer nothing else reloads it.
     if not in_session() or blocks(reload_config()):
