@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Un programa recién instalado muestra su icono sin reiniciar nada.** Inicio, el dock y la barra de
+  tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
+  arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
+  que se busca cada vez que se relee la lista de aplicaciones.
+
 ## v0.1.127
 
 - **El instalador pregunta si quieres las miniaturas de programas .exe.** Ya no se activan solas. Se
