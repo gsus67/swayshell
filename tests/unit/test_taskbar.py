@@ -245,6 +245,14 @@ class TaskbarTests(unittest.TestCase):
         expected = {"opened": True, "open": True, "kept": True, "updated": True}
         self.assertEqual(data, {"widget": expected, "dock": expected})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_menu_closes_when_its_entry_or_windows_change(self):
+        data = self.probe(MENU_CHANGE_PROBE)
+        # [open before the change, open after it]
+        expected = {"reordered": [True, False], "gained": [True, False], "lost": [True, False],
+                    "shuffled": [True, True]}
+        self.assertEqual(data, {"widget": expected, "dock": expected})
+
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
                      "core/OutputCapture.qml"):
@@ -1104,6 +1112,8 @@ ShellRoot {
         if (extra === 0) {
             widget.barPosition = "bottom";
             widget.vertical = false;
+            // A list of another length rebuilds the button: its notice gets `visible` bound again.
+            mock.items = [];
             mock.items = [mock.entry(2)];
         } else if (extra === 1) {
             widget.showMenu(button());
@@ -1122,6 +1132,7 @@ ShellRoot {
             result.pressed = {before: popup.visible};
             button().clicked();
             result.pressed.after = popup.visible;
+            mock.items = [];
             mock.items = [mock.entry(30)];
         } else if (extra === 5) {
             const popup = tip();
@@ -1428,6 +1439,84 @@ ShellRoot {
             } else {
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+MENU_CHANGE_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({widget: {}, dock: {}})
+    function entry(name, ids) {
+        const windows = ids.map(id => ({id: id, title: "Window " + id}));
+        return {application: {id: name + ".desktop", name: name}, window: windows[0],
+            windows: windows, pinned: false};
+    }
+    // [name, list the menu opens on, list that replaces it]
+    readonly property var cases: [
+        ["reordered", [entry("a", [1]), entry("b", [2])], [entry("b", [2]), entry("a", [1])]],
+        ["gained", [entry("a", [1, 2])], [entry("a", [1, 2, 3])]],
+        ["lost", [entry("a", [1, 2])], [entry("a", [1])]],
+        ["shuffled", [entry("a", [1, 2])], [entry("a", [2, 1])]]
+    ]
+    QtObject {
+        id: mock
+        property string grouping: "combined"
+        property var items: []
+        property var workspaces: []
+        function icon(item) { return ""; }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 300; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const index = Math.floor(step / 3);
+            if (index >= 2 * root.cases.length) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            const docked = index >= root.cases.length;
+            const surface = docked ? dock : widget;
+            const key = docked ? "dock" : "widget";
+            const [name, before, after] = root.cases[index % root.cases.length];
+            if (step % 3 === 0) {
+                mock.items = before;
+            } else if (step % 3 === 1) {
+                surface.showMenu(root.find(surface, docked ? "dockItem-0" : "taskbarItem-0"));
+                root.result[key][name] = [surface.contextMenu.visible];
+                mock.items = after;
+            } else {
+                root.result[key][name].push(surface.contextMenu.visible);
+                surface.contextMenu.close();
             }
             step++;
         }

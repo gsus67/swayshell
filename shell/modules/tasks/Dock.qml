@@ -176,6 +176,9 @@ Rectangle {
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, dock.taskbar?.grouping)
+                // The open menu lists what the entry held when it was opened.
+                readonly property string menuKey: TaskbarModel.menuKey(modelData, dock.taskbar?.grouping)
+                onMenuKeyChanged: if (contextMenu.parent === button) contextMenu.close()
                 onClicked: {
                     dock.dismissed = noticeKey;
                     dock.taskbar?.activate(modelData);
