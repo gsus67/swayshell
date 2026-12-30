@@ -155,4 +155,27 @@ assert.deepEqual(clean(model.workspaceGroups(spaced).map(group => [group.name, g
     group.windows.map(window => window.id)])),
 [['2', false, [14]], ['10', false, [12]], ['web', false, [13]], ['__i3_scratch', true, [11]]]);
 assert.deepEqual(clean(model.workspaceGroups([])), []);
+
+// swayshell's own terminals have a private app_id and no desktop entry: none may show the generic icon,
+// even when the icon theme knows none of them.
+const load = file => {
+    const context = vm.createContext({});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../shell/core', file), 'utf8')
+        .replace(/^\.pragma library\n/, ''), context);
+    return context;
+};
+const terminals = load('ThemedTerminal.js');
+const icons = load('SystemIcons.js');
+const packaged = appId => icons.resolve(model.iconNames(appId),
+    {base: 'file:///icons/', theme: () => '', themeFirst: true, generic: 'application-x-executable'});
+assert.equal(packaged('swayshell-task-manager'), 'file:///icons/btop.svg');
+assert.equal(packaged('swayshell-system-information'), 'file:///icons/foot.svg');
+assert.deepEqual(clean(model.iconNames('swayshell-system-information')), ['fastfetch', 'foot']);
+// 'swayshell-maintenance' without a suffix is the one scripts/install.sh and bootstrap.sh open.
+const actions = vm.runInContext('Object.keys(maintenanceTitles)', terminals);
+for (const appId of ['swayshell-maintenance', ...actions.map(action => 'swayshell-maintenance-' + action)])
+    assert.equal(packaged(appId), 'file:///icons/foot.svg', appId);
+// An external module opens its foot window with app_id ai-team: it has no icon of its own either.
+assert.equal(packaged('ai-team'), 'file:///icons/foot.svg');
+assert.deepEqual(clean(model.iconNames('swayshell-other')), ['swayshell-other', 'swayshell-other']);
 console.log('taskbar model: ok');

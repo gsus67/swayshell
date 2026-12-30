@@ -38,8 +38,8 @@ Scope {
     // The Firewall page is reading or working, or the terminal is asking for the password: while
     // the window is open the page must not change to another one, so that the operation in
     // progress (or the authorization/polkit notice) is not lost from sight. Once the window is
-    // closed nothing is on screen to protect: `open selinux` then shows SELinux at once (a click
-    // outside closes the window while the firewall works; only the password prompt blocks it).
+    // closed nothing is on screen to protect: `open selinux` then shows SELinux at once (the close
+    // button closes the window while the firewall works).
     readonly property bool firewallWorking: Boolean(firewall && (firewall.busy || firewall.terminalRunning))
     // The same holds for the booleans page while a change is applied or its terminal is open.
     readonly property bool selinuxWorking: Boolean(selinux && (selinux.applying || selinux.terminalRunning
@@ -63,7 +63,7 @@ Scope {
     // One authorization prompt at a time across the window's services, one criterion for every control
     // that can open one (a change, a read with authorization, a terminal that asks for the sudo
     // password): it waits while ANOTHER service of the window holds a prompt, whatever page is on
-    // screen (a click outside closes the window while a service works, and `open ...` then shows
+    // screen (the window can be closed while a service works, and `open ...` then shows
     // another page). The holders are: the SELinux service (a boolean, a fix or the return to Enforcing,
     // its terminal, and the read of the permissive domains with the process of a dropped read, which
     // outlives the window that closed and ends by itself: `permissiveBusy`), the contexts service, the
@@ -96,8 +96,8 @@ Scope {
     readonly property bool keyboardReleased: Boolean(firewallAuthorizing || (page === "firewall" && firewallWorking)
         || selinuxWorking || contextsWorking || summaryWorking || permissiveBusy)
     // The surface is hidden while the terminal asks for the sudo password, whatever the page: the
-    // full-screen Overlay layer must never cover that terminal (a click outside is ignored then,
-    // so only Esc would close it). The state is kept and the window reappears when it ends.
+    // frame on the Overlay layer must never cover that terminal. The state is kept and the window
+    // reappears when it ends.
     readonly property bool surfaceVisible: open && !Boolean(firewall && firewall.terminalRunning)
         && !Boolean(selinux && selinux.terminalRunning) && !Boolean(contexts && contexts.terminalRunning)
         && !Boolean(packageTerminal && packageTerminal.running)
@@ -277,8 +277,12 @@ Scope {
                     ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
                 surfaceFormat.opaque: false
                 color: Theme.clear
+                // The surface covers the screen so the frame can move over it, but it takes the pointer
+                // only over the frame: the rest of the desktop stays usable.
+                mask: Region { item: windowBody.frameItem }
 
                 SecurityWindowBody {
+                    id: windowBody
                     anchors.fill: parent
                     controller: overlay
                 }

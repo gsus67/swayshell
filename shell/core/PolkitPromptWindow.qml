@@ -7,8 +7,8 @@ import qs.ui
 
 // Overlay window of the native polkit agent. While it is open it owns the
 // keyboard exclusively and sits in the overlay layer: it never ends up under
-// other windows and, unlike the firewall dialog, a click outside does not close
-// nor blur it. Only the buttons and Esc finish the request.
+// other windows and a click outside does not close nor blur it. Only the
+// buttons and Esc finish the request.
 Scope {
     id: overlay
 
