@@ -34,9 +34,9 @@ from swayshell.config import (
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
-    GIT_COMMIT, MODULE_SOURCE_FILE, authorize_module, clean_subpath, clone_module, discover, install_module_tree,
-    plain_text, module_fingerprint, module_subdirectory, read_module_source, revoke_trust, scan_modules,
-    setting_value, validate_module_source,
+    GIT_COMMIT, MODULE_SOURCE_FILE, OFFICIAL_MODULES_URL, authorize_module, clean_subpath, clone_module, discover,
+    install_module_tree, plain_text, module_fingerprint, module_subdirectory, read_module_source, read_trust,
+    revoke_trust, scan_modules, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve, unlisted_order
 from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
@@ -1208,16 +1208,31 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         if not yes and not confirm(prompt_key, id=module_id):
             print(t("cli.module_cancelled"))
             return 1
+        # Only what was just cloned from the official address is authorized without the question in a terminal.
+        official = origin is not None and origin["url"] == OFFICIAL_MODULES_URL
+        reviewed = module_fingerprint(source_root) if official and enable else None
+        failure = None
         with state_lock(state_dir):
             installed_path = install_module_tree(source_root, modules_dir, module_id,
                                                  overwrite=overwrite, origin=origin, expected_sha256=sha256)
             revoke_trust(state_dir / "module-trust", module_id)
+            if reviewed is not None:
+                try:
+                    authorize_module(installed_path, state_dir / "module-trust", reviewed)
+                except (ConfigError, OSError) as error:
+                    failure = error
+    if failure is not None:
+        # The authorization is already revoked: config and runtime must not keep offering the module.
+        execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
+        raise failure
     print(t("cli.module_installed", id=module_id, path=installed_path))
     if overwrite:
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
-    # The data block was shown above, before the confirmation: only the hash is new. Installing never
-    # authorizes: only --enable goes on to the question in a terminal (the graphical window never passes it).
-    if enable and module_trust(module_id, config_dir, state_dir, show_info=False, expected_sha256=sha256) != 0:
+    # The data block was shown above, before the confirmation: only the hash is new. Installing authorizes only
+    # an official module with --enable; any other one goes on to the question in a terminal (the graphical
+    # window passes --enable only for the official repository).
+    if (enable and not official
+            and module_trust(module_id, config_dir, state_dir, show_info=False, expected_sha256=sha256) != 0):
         print(t("cli.module_installed_not_enabled", id=module_id), file=sys.stderr)
         return 1
     if enable:
@@ -1252,16 +1267,36 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         if not yes and not confirm("cli.module_update_confirm", id=module_id):
             print(t("cli.module_cancelled"))
             return 1
+        official = origin["url"] == OFFICIAL_MODULES_URL
+        reviewed = module_fingerprint(source_root)
+        keep_enabled = False
+        failure = None
         with state_lock(state_dir):
             target = module_target(modules_dir, module_id)
             if read_module_source(target) != previous:
                 raise ConfigError(t("cli.module_update_conflict", id=module_id))
+            was_trusted = read_trust(state_dir / "module-trust", module_id) == previous_fingerprint
             install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
             if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
                 revoke_trust(state_dir / "module-trust", module_id)
+                if official and was_trusted:
+                    # An authorized official module is authorized again and stays enabled or disabled, as it was.
+                    try:
+                        authorize_module(modules_dir / module_id, state_dir / "module-trust", reviewed)
+                    except (ConfigError, OSError) as error:
+                        failure = error
+                    settings = read_optional(modules_dir.parent / "config.json", {})
+                    choices = settings.get("modules") if isinstance(settings, dict) else None
+                    choice = choices.get(module_id) if isinstance(choices, dict) else None
+                    keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
+    if failure is not None:
+        # The authorization is already revoked: config and runtime must not keep offering the module.
+        execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
+        raise failure
     print(t("cli.module_updated", id=module_id))
     if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
-        return execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
+        action = "enable" if keep_enabled else "disable"
+        return execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
     return 0
 
 
@@ -1611,19 +1646,25 @@ def exe_icons(directory):
     return 0 if done else 1
 
 
-def link_keys_helper():
-    """Add the swayshell-keys link to an installation of this copy that predates it.
+def link_keys_helper(config_dir):
+    """Add the swayshell-keys link to an installation of this copy that predates it, or say why not.
 
     The base Sway bindings open the panels through it and an update does not run the installer again.
     """
     directory = Path.home() / ".local/bin"
     cli, keys = directory / "swayshellctl", directory / "swayshell-keys"
+    helper = ROOT / "scripts/sway-keys.sh"
     if cli.is_symlink() and cli.resolve() == ROOT / "bin/swayshellctl" and not os.path.lexists(keys):
         try:
-            keys.symlink_to(ROOT / "scripts/sway-keys.sh")
+            keys.symlink_to(helper)
         except OSError:
             # The service must still start: the user only has to know the shortcuts will not work.
             print(t("cli.keys_link_failed", path=keys), file=sys.stderr)
+            return
+    # Only the installed copy warns. Whatever is in the way is the user's and is never replaced;
+    # realpath, unlike samefile, does not raise for a broken link or a loop.
+    if os.path.realpath(config_dir / "app") == str(ROOT) and os.path.realpath(keys) != str(helper):
+        print(t("cli.keys_link_unusable", path=keys), file=sys.stderr)
 
 
 def migrate_keybindings(config_dir):
@@ -1835,7 +1876,7 @@ def execute(args, config_dir):
 
     prepare = args.action == "apply" and args.if_missing
     if prepare:
-        link_keys_helper()
+        link_keys_helper(config_dir)
         migrate_keybindings(config_dir)
     if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
         try:

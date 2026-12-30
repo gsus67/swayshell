@@ -43,6 +43,8 @@ SCAN_MAX_MODULES = 50
 SCAN_PATH_LIMIT = 240
 MODULE_SOURCE_FILE = ".source.json"
 MODULE_GIT_PROTOCOLS = ("https",)
+# The repository of swayshell's own modules. Only an address that is exactly this one is treated as official.
+OFFICIAL_MODULES_URL = "https://github.com/gsus67/swayshell-modulos"
 GIT = "/usr/bin/git"
 GIT_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 

@@ -54,7 +54,7 @@ def shell_functions(*names):
 # PAM, bash), so they need no package of their own.
 BASE_SYSTEM = {
     "bash", "busctl", "env", "find", "flock", "id", "install", "journalctl", "rm", "stat", "systemctl",
-    "swayshellctl", "systemd-run", "test", "timedatectl", "top", "unix_chkpwd", "uptime",
+    "swayshellctl", "systemd-escape", "systemd-run", "test", "timedatectl", "top", "unix_chkpwd", "uptime",
 }
 # Executables owned by the start menu catalogs (distribution package manager, mise, npm), by the
 # user's own choice, or by drivers. swayshell detects them and hides what needs them when absent,
@@ -68,6 +68,7 @@ CATALOG_MANAGED = {
 }
 # Executable name -> key of the installer package maps when they differ.
 PACKAGE_KEY = {
+    "ntfs-3g.probe": "ntfs-3g", "mount.ntfs": "ntfs-3g",
     "bluetoothctl": "bluez", "wlsunset": "nightlight", "gammastep": "nightlight", "swaymsg": "sway",
     "xdg-settings": "xdg-mime",
 }
@@ -5033,6 +5034,18 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(keys.read_text(), "user helper\n")
 
+    def test_reinstall_with_missing_command_links_does_not_warn(self):
+        keys = self.home / ".local/bin/swayshell-keys"
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.cli_link.unlink()
+        keys.unlink()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("cli.keys_link_unusable", result.stderr, path=keys), result.stderr)
+        self.assertTrue(self.cli_link.is_symlink())
+        self.assertEqual(keys.resolve(), ROOT / "scripts/sway-keys.sh")
+
     def test_missing_dependencies_abort_before_writing(self):
         (self.tools / "sway").unlink()
         (self.tools / "quickshell").unlink()
@@ -5175,7 +5188,7 @@ class InstallTests(unittest.TestCase):
     def test_disk_tools_have_correct_packages_on_both_distributions(self):
         expected = {"cp": "coreutils", "mkdir": "coreutils", "mv": "coreutils", "rmdir": "coreutils",
                     "findmnt": "util-linux", "lsblk": "util-linux", "mount": "util-linux",
-                    "udisksctl": "udisks2", "xdg-open": "xdg-utils", "pkexec": "polkit"}
+                    "udisksctl": "udisks2", "xdg-open": "xdg-utils", "pkexec": "polkit", "ntfs-3g": "ntfs-3g"}
         for package_map in self.package_maps():
             for tool, package in expected.items():
                 with self.subTest(tool=tool, package=package):

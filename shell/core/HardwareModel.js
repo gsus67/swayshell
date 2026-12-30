@@ -15,10 +15,14 @@ function deviceName(name) {
     return typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(name)
         && !name.includes("..");
 }
-function battery(values, name) {
+// A battery of the computer itself, whether or not its level can be read.
+function systemBattery(values, name) {
     const type = String(values.type || "").trim();
-    if (type ? type !== "Battery" : name !== undefined && !/^BAT[0-9]+$/.test(name)) return null;
-    if (String(values.present || "").trim() === "0" || String(values.scope || "").trim() === "Device") return null;
+    if (type ? type !== "Battery" : name !== undefined && !/^BAT[0-9]+$/.test(name)) return false;
+    return String(values.present || "").trim() !== "0" && String(values.scope || "").trim() !== "Device";
+}
+function battery(values, name) {
+    if (!systemBattery(values, name)) return null;
     let percent = integer(values.capacity, 100);
     const charge = integer(values.charge_now, Number.MAX_SAFE_INTEGER);
     const chargeFull = integer(values.charge_full, Number.MAX_SAFE_INTEGER);

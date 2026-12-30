@@ -831,9 +831,10 @@ explícita del usuario con aviso; (b) umu-launcher, solo por instalación fácil
 iniciada por el usuario, con SHA256 fijado, nunca automática; (c) el test de
 velocidad, solo al pulsarlo el usuario; (d) código futuro de Arch, solo
 protegido por la detección de distribución (regla 8); (e) los orígenes de
-módulos externos, solo cuando la persona escribe la URL y pide buscar, listar,
-instalar o actualizar (`module scan URL` y el botón «Buscar módulos» también
-clonan; al actualizar, la URL es la que la persona escribió al instalar,
+módulos externos, solo cuando la persona escribe la URL, o usa la del repositorio
+oficial ya escrita en la ventana (`https://github.com/gsus67/swayshell-modulos`),
+y pide buscar, listar, instalar o actualizar (`module scan URL` y el botón
+«Buscar módulos» también clonan; al actualizar, la URL es la usada al instalar,
 guardada en `.source.json`): `git clone --depth 1` únicamente por `https`
 (`GIT_ALLOW_PROTOCOL`),
 sin redirecciones (`http.followRedirects=false`), sin plantillas
@@ -841,7 +842,10 @@ sin redirecciones (`http.followRedirects=false`), sin plantillas
 (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), en un directorio
 temporal privado, mostrando el commit y el SHA-256 del contenido antes de
 instalar; nada automático ni al arrancar, y nunca se autoriza su código sin
-una persona; (f) las instalaciones que el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
+que una persona escriba su ID en una terminal, salvo los módulos clonados
+exactamente de esa dirección (`OFFICIAL_MODULES_URL`, comparada carácter a
+carácter), que se autorizan cuando la persona pulsa Instalar o usa
+`module install --enable`, y de nuevo al aceptar una actualización; (f) las instalaciones que el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
 (`.flatpakref` construido con la constante `FLATHUB`), Proton-GE, la imagen de
 la máquina virtual de Windows (`podman pull …@sha256:…`, fijada por digest en
 `shell/modules/startmenu/windows_vm.py`) y las herramientas de IA de la lista
@@ -965,11 +969,11 @@ APPROVED_PROGRAM_PATHS = frozenset(
         btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
         fwupdmgr fzf gcc gdbus getenforce getsebool gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
-        make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm nvim obs paccache pacman pacman-conf pactl paru
-        pip3 pkexec podman python3 restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 sealert semanage sestatus setenforce setsebool ss stat sudo sudoedit swaymsg systemctl systemd-run
+        make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm ntfs-3g.probe nvim obs paccache pacman pacman-conf pactl paru
+        pip3 pkexec podman python3 restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 sealert semanage sestatus setenforce setsebool ss stat sudo sudoedit swaymsg systemctl systemd-escape systemd-run
         thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database wg wrestool xdg-mime xdg-open
         xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]  # noqa: SIM905
-    + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool", "ss", "sshd", "ufw")]
+    + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "mount.ntfs", "restorecon", "semanage", "sestatus", "setenforce", "setsebool", "ss", "sshd", "ufw")]
     # sh: the login block of scripts/sway-autostart.py needs the system's own shell.
     + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "sh", "systemctl", "ufw")]
     + [f"/sbin/{name}" for name in ("firewall-cmd", "ufw")]

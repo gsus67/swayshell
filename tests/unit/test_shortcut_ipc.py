@@ -62,7 +62,7 @@ class ShortcutIpcTest(unittest.TestCase):
 
     def press(self, action, **environment):
         command, = bound_commands()[action]
-        return subprocess.run(["/bin/sh", "-c", command], env={**self.environment, **environment},  # noqa: S603 - repo's own shortcut command
+        return subprocess.run(["/bin/sh", "-c", command], env={**self.environment, **environment},  # noqa: S603 - fixed shell, repository binding
                               capture_output=True, text=True, timeout=30, check=False)
 
     def ipc(self, arguments, shell=ROOT / "shell/shell.qml"):
@@ -102,7 +102,7 @@ class ShortcutIpcTest(unittest.TestCase):
         self.quickshell("exit 1\n")
         for action in SHORTCUTS:
             with self.subTest(action=action):
-                expected = subprocess.run([str(self.local / "swayshellctl"), action], env=self.environment,  # noqa: S603 - fixed argv
+                expected = subprocess.run([str(self.local / "swayshellctl"), action], env=self.environment,  # noqa: S603 - repository CLI, fixed actions
                                           capture_output=True, text=True, timeout=30, check=False)
                 result = self.press(action)
                 self.assertNotEqual(expected.returncode, 0)
@@ -125,7 +125,7 @@ class ShortcutIpcTest(unittest.TestCase):
     def test_apply_at_service_start_creates_the_missing_keys_link(self):
         keys = self.local / "swayshell-keys"
         keys.unlink()
-        subprocess.run([str(self.local / "swayshellctl"), "apply", "--if-missing"], env=self.environment,  # noqa: S603 - fixed argv
+        subprocess.run([str(self.local / "swayshellctl"), "apply", "--if-missing"], env=self.environment,  # noqa: S603 - repository CLI, fixed arguments
                        capture_output=True, timeout=60, check=True)
         self.assertEqual(os.readlink(keys), str(ROOT / "scripts/sway-keys.sh"))
 
@@ -134,12 +134,48 @@ class ShortcutIpcTest(unittest.TestCase):
         keys.unlink()
         keys.write_text("mine", encoding="utf-8")
         command = [str(ROOT / "bin/swayshellctl"), "apply", "--if-missing"]
-        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)  # noqa: S603 - fixed argv
+        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)  # noqa: S603 - repository CLI, fixed arguments
         self.assertEqual(keys.read_text(encoding="utf-8"), "mine")
         keys.unlink()
         (self.local / "swayshellctl").unlink()
-        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)  # noqa: S603 - fixed argv
+        subprocess.run(command, env=self.environment, capture_output=True, timeout=60, check=True)  # noqa: S603 - repository CLI, fixed arguments
         self.assertFalse(os.path.lexists(keys))
+
+    def test_apply_warns_when_the_keys_link_cannot_answer_and_replaces_nothing(self):
+        app = self.home / ".config/swayshell/app"
+        app.parent.mkdir(parents=True)
+        app.symlink_to(ROOT)
+        cli, keys = self.local / "swayshellctl", self.local / "swayshell-keys"
+        other = self.home / "other"
+        other.write_text("#!/bin/sh\n", encoding="utf-8")
+        command = [str(ROOT / "bin/swayshellctl"), "apply", "--if-missing"]
+
+        def apply():
+            return subprocess.run(command, env=self.environment, capture_output=True, text=True,  # noqa: S603 - repository CLI, fixed arguments
+                                  timeout=60, check=True).stderr
+
+        self.assertNotIn(str(keys), apply())
+        for name, target in (("broken", self.home / "gone"), ("another copy", other), ("plain file", None),
+                             ("loop", keys)):
+            with self.subTest(keys=name):
+                keys.unlink()
+                if target is None:
+                    keys.write_text("mine", encoding="utf-8")
+                else:
+                    keys.symlink_to(target)
+                self.assertIn(str(keys), apply())
+                if target is None:
+                    self.assertEqual(keys.read_text(encoding="utf-8"), "mine")
+                else:
+                    self.assertEqual(os.readlink(keys), str(target))
+        keys.unlink()
+        for name, target in (("another copy", other), ("broken", self.home / "gone"), ("missing", None)):
+            with self.subTest(cli=name):
+                cli.unlink(missing_ok=True)
+                if target is not None:
+                    cli.symlink_to(target)
+                self.assertIn(str(keys), apply())
+                self.assertFalse(os.path.lexists(keys))
 
 
 if __name__ == "__main__":
