@@ -14,6 +14,9 @@ Rectangle {
     readonly property alias contextMenu: contextMenu
     readonly property bool menuOpen: contextMenu.visible
     readonly property alias dragging: reorder.dragging
+    // The last notice shown: an autohidden dock stays while a window is picked in it.
+    property var openNotice: null
+    readonly property bool noticeOpen: openNotice?.visible === true
     readonly property var entries: taskbar?.items ?? []
     readonly property int count: entries.length
     readonly property bool vertical: BarGeometry.vertical(position)
@@ -307,6 +310,7 @@ Rectangle {
                     iconSource: button.iconSource
                     pointed: titleHover.hovered
                     suppressed: contextMenu.visible || reorder.dragging || dock.dismissed === button.noticeKey
+                    onVisibleChanged: if (visible) dock.openNotice = titleTip
                 }
             }
         }
