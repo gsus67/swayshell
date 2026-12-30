@@ -242,8 +242,10 @@ FloatingWindow {
             lines.push(I18n.t("modules_manager.setup_packages", {packages: joined(setup.packages)}));
         if (setup.permission === true)
             lines.push(I18n.t("modules_manager.setup_permission"));
-        if (setup.root === true)
+        if (setup.root === true) {
+            lines.push(I18n.t("modules_manager.setup_helper"));
             lines.push(I18n.t("modules_manager.setup_password"));
+        }
         lines.push(I18n.t("modules_manager.setup_service"));
         if (setup.connected !== true)
             lines.push(I18n.t("modules_manager.setup_disconnected"));

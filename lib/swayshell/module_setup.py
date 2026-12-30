@@ -63,20 +63,31 @@ def missing_packages(entry):
     return [name for name, path in entry["packages"].items() if not os.path.exists(path)]
 
 
-def trusted_code(module_id, config_dir, state_dir):
-    """(snapshot, sha256) of the authorized code of the installed module, or None. Never the installed tree."""
+def authorized_copy(module_id, state_dir):
+    """(snapshot, sha256) of the authorized copy, checked against its own record only, or None."""
     trust_dir = state_dir / "module-trust"
     try:
-        record = module_fingerprint(config_dir / "modules" / module_id)
-        if read_trust(trust_dir, module_id) != record:
+        record = read_trust(trust_dir, module_id)
+        if not isinstance(record, dict):
             return None
         snapshot = trust_dir / "code" / module_id / record["sha256"]
         if ((trust_dir / "code").is_symlink() or snapshot.parent.is_symlink()
                 or module_fingerprint(snapshot) != record):
             return None
-    except (ConfigError, OSError):
+    except (ConfigError, OSError, KeyError, TypeError):
         return None
     return snapshot, record["sha256"]
+
+
+def trusted_code(module_id, config_dir, state_dir):
+    """The authorized copy, only while the installed module is still the code that was authorized, or None."""
+    code = authorized_copy(module_id, state_dir)
+    try:
+        if code is None or module_fingerprint(config_dir / "modules" / module_id)["sha256"] != code[1]:
+            return None
+    except (ConfigError, OSError):
+        return None
+    return code
 
 
 def marker(module_id, state_dir):
@@ -148,7 +159,11 @@ def apply(module_id, config_dir, state_dir, *, runner=subprocess.run):
     # Before asking for the password: without authorized code the setup could not be finished.
     if trusted_code(module_id, config_dir, state_dir) is None:
         return "module_setup.untrusted"
-    if status(module_id, config_dir, state_dir)["root"]:
+    current = status(module_id, config_dir, state_dir)
+    if current["root"]:
+        # The root side would refuse the rule: said before the password is asked.
+        if current["permission"] and not current["connected"]:
+            return udev_uaccess.HELPER_REFUSALS[udev_uaccess.HELPER_NOT_CONNECTED]
         try:
             result = runner([sys.executable, "-B", str(SETUP_PROGRAM), "setup", module_id], stdout=2,
                             check=False, timeout=ROOT_TIMEOUT_SECONDS)
@@ -164,7 +179,8 @@ def stop(module_id, config_dir, state_dir, *, runner=subprocess.run):
     entry = recipe(module_id)
     if entry is None or not marked(module_id, state_dir):
         return ""
-    code = trusted_code(module_id, config_dir, state_dir)
+    # The installed tree may have been changed; what stops the service is the authorized copy, still intact.
+    code = authorized_copy(module_id, state_dir)
     if code is None or not all(run_module_action(code[0], entry, action, runner, timeout=STOP_TIMEOUT_SECONDS)
                                for action in entry["remove"]):
         # Still marked, so it is stopped again later, but no longer done: the setup has to be repeated.

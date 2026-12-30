@@ -62,6 +62,8 @@ class RootRecipeTests(TemporaryCase):
         (self.root / "RPM-GPG-KEY-fedora-43-x86_64").write_text("key\n")
         self.rules = self.root / "rules.d"
         self.rules.mkdir()
+        device = {"storage": False, "hub": False, "keyboard": False, "wireless": False, "foreign_hid": False}
+        self.devices = self.enterContext(patch.object(helper, "usb_devices", return_value=[device]))
 
     def setup_recipe(self, runner, *, release=FEDORA, present=False, **kwargs):
         return helper.setup([MODULE], runner=runner, release=release, machine="x86_64",
@@ -117,6 +119,14 @@ class RootRecipeTests(TemporaryCase):
         self.assertEqual(caught.exception.status, helper.EXIT_PACKAGES)
         self.assertEqual(len(runner.calls), 1)
         self.assertEqual(list(self.rules.iterdir()), [])
+
+    def test_nothing_is_installed_for_a_device_that_is_not_connected(self):
+        self.devices.return_value = []
+        runner = Runner()
+        with self.assertRaises(helper.Refused) as caught:
+            self.setup_recipe(runner)
+        self.assertEqual(caught.exception.status, helper.EXIT_NOT_CONNECTED)
+        self.assertEqual(runner.calls, [])
 
     def test_with_the_packages_and_the_rule_in_place_nothing_runs(self):
         device = ("usb", "0416", "5302")
@@ -269,6 +279,24 @@ class UserStepTests(TemporaryCase):
                          "module_setup.untrusted")
         self.assertEqual(runner.calls, [])
 
+    def test_a_module_changed_after_its_setup_is_still_stopped_with_the_authorized_copy(self):
+        self.assertEqual(module_setup.finish(MODULE, self.config, self.state, runner=Runner()), "")
+        (self.module / "bin/thermalright_lcd.py").write_text("changed\n")
+        runner = Runner()
+        self.assertEqual(module_setup.stop(MODULE, self.config, self.state, runner=runner), "")
+        argv = runner.calls[0][0]
+        self.assertEqual(argv[3], "service-disable")
+        self.assertTrue(Path(argv[2]).is_relative_to(self.state / "module-trust" / "code"))
+        self.assertEqual(Path(argv[2]).read_text(), "raise SystemExit(0)\n")
+
+    def test_without_the_device_no_password_is_asked_for_its_permission(self):
+        self.rule.return_value = False
+        runner = Runner()
+        with patch.object(udev_uaccess, "connected_devices", return_value=[]):
+            self.assertEqual(module_setup.apply(MODULE, self.config, self.state, runner=runner),
+                             udev_uaccess.HELPER_REFUSALS[udev_uaccess.HELPER_NOT_CONNECTED])
+        self.assertEqual(runner.calls, [])
+
     def test_stopping_runs_only_after_a_setup_and_forgets_it(self):
         runner = Runner()
         self.assertEqual(module_setup.stop(MODULE, self.config, self.state, runner=runner), "")
@@ -356,6 +384,26 @@ class CliStopTests(TemporaryCase):
         self.assertEqual(self.actions, [("service-disable", self.old), ("build", new), ("service-enable", new)])
         self.assertEqual(module_setup.marked(MODULE, self.state), new)
 
+    def assert_started_again(self):
+        self.assertEqual(self.actions, [("service-disable", self.old), ("build", self.old),
+                                        ("service-enable", self.old)])
+        self.assertEqual(module_setup.marked(MODULE, self.state), self.old)
+
+    def test_a_failed_install_or_update_starts_the_service_again(self):
+        def refuse(*args, **kwargs):
+            raise harness.ConfigError("boom")
+
+        # The names the script already imported.
+        failure = patch.dict(harness.GLOBALS, install_module_tree=refuse)
+        source = self.make(self.root / "new", "new")
+        with self.subTest("install"), failure, self.assertRaises(harness.ConfigError):
+            self.run_cli("module", "install", str(source), "--yes", isatty=False)
+        self.assert_started_again()
+        self.actions.clear()
+        with self.subTest("update"), failure, self.assertRaises(harness.ConfigError):
+            self.update(self.url)
+        self.assert_started_again()
+
 
 class CommandAndTextTests(TemporaryCase):
     def run_ctl(self, *arguments):
@@ -379,6 +427,23 @@ class CommandAndTextTests(TemporaryCase):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertEqual(sorted(keys - set(catalog)), [], language)
 
+    def test_the_texts_shown_before_elevating_say_what_root_installs(self):
+        window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
+        self.assertRegex(window, r'if \(setup\.root === true\) \{\s*'
+                                 r'lines\.push\(I18n\.t\("modules_manager\.setup_helper"')
+        for language, packages, permanent in (("es", "paquetes de Fedora", "permanente"),
+                                              ("en", "Fedora packages", "permanently")):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest("review", language=language):
+                self.assertIn(packages, catalog["udev_helper.review"])
+                self.assertIn("dnf", catalog["udev_helper.review"])
+            with self.subTest("window", language=language):
+                self.assertIn(permanent, catalog.get("modules_manager.setup_helper", ""))
+                self.assertIn("Polkit", catalog.get("modules_manager.setup_helper", ""))
+
+    def test_the_changelog_separates_the_unreleased_section_from_the_last_release(self):
+        self.assertIn("\n\n## v0.1.125\n", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+
     def test_the_window_waits_longer_than_the_module_script_may_take(self):
         window = (ROOT / "shell/core/ModuleManagerWindow.qml").read_text(encoding="utf-8")
         setup_limit, limit = map(int, re.search(r'\? "(\d+)s" : "(\d+)s";', window).groups())
@@ -388,7 +453,7 @@ class CommandAndTextTests(TemporaryCase):
         self.assertLess(module_setup.STOP_TIMEOUT_SECONDS, limit)
         runner = Runner()
         with patch.object(module_setup, "marked", return_value="x"), \
-                patch.object(module_setup, "trusted_code", return_value=(self.root, "x")), \
+                patch.object(module_setup, "authorized_copy", return_value=(self.root, "x")), \
                 patch.object(module_setup, "marker", return_value=self.root / "marker"):
             self.assertEqual(module_setup.stop(MODULE, self.root, self.root, runner=runner), "")
         self.assertEqual(runner.calls[0][1]["timeout"], module_setup.STOP_TIMEOUT_SECONDS)

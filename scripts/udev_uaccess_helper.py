@@ -646,14 +646,18 @@ def setup(arguments, *, runner=subprocess.run, release=None, machine=None, gpg_d
         raise UsageError("setup")
     packages, (subsystem, vendor, product) = SETUPS[arguments[0]]
     names = [name for name, path in packages if not exists(path)]
+    rule = rule_text(subsystem, vendor, product).encode("ascii")
+    in_place = read_rule(os.path.join(directory, rule_name(subsystem, vendor, product))) == rule
     if names:
         argv = package_command(names, operating_system() if release is None else release,
                                os.uname().machine if machine is None else machine, gpg_directories)
+        # Nothing is installed for a device whose rule is going to be refused.
+        if not in_place:
+            check_devices(usb_devices(vendor, product, sysfs), subsystem)
         result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=PACKAGE_SECONDS)
         if result.returncode != 0:
             raise Refused(EXIT_PACKAGES, "the packages could not be installed")
-    rule = rule_text(subsystem, vendor, product).encode("ascii")
-    if read_rule(os.path.join(directory, rule_name(subsystem, vendor, product))) == rule:
+    if in_place:
         return 0
     request = {"remove": False, "subsystem": subsystem, "vendor": vendor, "product": product,
                "sha256": rule_digest(subsystem, vendor, product)}

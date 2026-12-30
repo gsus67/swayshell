@@ -1188,8 +1188,20 @@ def module_setup_command(args, config_dir, state_dir):
 
 
 def stop_module_setup(module_id, config_dir, state_dir):
-    """Stop what the setup of a module started; a failure is said and does not block the change."""
+    """Stop what the setup of a module started; a failure is said and does not block the change.
+
+    True when the setup was finished: what has to be started again if the change then fails.
+    """
+    finished = module_setup.marked(module_id, state_dir) not in ("", "unfinished")
     key = module_setup.stop(module_id, config_dir, state_dir)
+    if key:
+        print(module_setup.message(key), file=sys.stderr)
+    return finished
+
+
+def finish_module_setup(module_id, config_dir, state_dir):
+    """Run the user step again; a failure leaves it pending and is said."""
+    key = module_setup.finish(module_id, config_dir, state_dir)
     if key:
         print(module_setup.message(key), file=sys.stderr)
 
@@ -1234,17 +1246,23 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         reviewed = module_fingerprint(source_root) if official and enable else None
         failure = None
         # Before the authorized code is replaced, and only if the hash is not going to refuse the install.
-        if overwrite and (sha256 is None or module_fingerprint(source_root)["sha256"] == sha256):
-            stop_module_setup(module_id, config_dir, state_dir)
-        with state_lock(state_dir):
-            installed_path = install_module_tree(source_root, modules_dir, module_id,
-                                                 overwrite=overwrite, origin=origin, expected_sha256=sha256)
-            revoke_trust(state_dir / "module-trust", module_id)
-            if reviewed is not None:
-                try:
-                    authorize_module(installed_path, state_dir / "module-trust", reviewed)
-                except (ConfigError, OSError) as error:
-                    failure = error
+        stopped = (overwrite and (sha256 is None or module_fingerprint(source_root)["sha256"] == sha256)
+                   and stop_module_setup(module_id, config_dir, state_dir))
+        try:
+            with state_lock(state_dir):
+                installed_path = install_module_tree(source_root, modules_dir, module_id,
+                                                     overwrite=overwrite, origin=origin, expected_sha256=sha256)
+                revoke_trust(state_dir / "module-trust", module_id)
+                if reviewed is not None:
+                    try:
+                        authorize_module(installed_path, state_dir / "module-trust", reviewed)
+                    except (ConfigError, OSError) as error:
+                        failure = error
+        except Exception:
+            # The module stays as it was, so what was stopped is started again.
+            if stopped:
+                finish_module_setup(module_id, config_dir, state_dir)
+            raise
     if failure is not None:
         # The authorization is already revoked: config and runtime must not keep offering the module.
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
@@ -1297,26 +1315,31 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         failure = None
         # Only the installed and authorized code can stop what its setup started: before it is replaced.
         set_up = reviewed != previous_fingerprint and bool(module_setup.marked(module_id, state_dir))
-        if set_up:
-            stop_module_setup(module_id, modules_dir.parent, state_dir)
-        with state_lock(state_dir):
-            target = module_target(modules_dir, module_id)
-            if read_module_source(target) != previous:
-                raise ConfigError(t("cli.module_update_conflict", id=module_id))
-            was_trusted = read_trust(state_dir / "module-trust", module_id) == previous_fingerprint
-            install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
-            if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
-                revoke_trust(state_dir / "module-trust", module_id)
-                if official and was_trusted:
-                    # An authorized official module is authorized again and stays enabled or disabled, as it was.
-                    try:
-                        authorize_module(modules_dir / module_id, state_dir / "module-trust", reviewed)
-                    except (ConfigError, OSError) as error:
-                        failure = error
-                    settings = read_optional(modules_dir.parent / "config.json", {})
-                    choices = settings.get("modules") if isinstance(settings, dict) else None
-                    choice = choices.get(module_id) if isinstance(choices, dict) else None
-                    keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
+        stopped = set_up and stop_module_setup(module_id, modules_dir.parent, state_dir)
+        try:
+            with state_lock(state_dir):
+                target = module_target(modules_dir, module_id)
+                if read_module_source(target) != previous:
+                    raise ConfigError(t("cli.module_update_conflict", id=module_id))
+                was_trusted = read_trust(state_dir / "module-trust", module_id) == previous_fingerprint
+                install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
+                if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
+                    revoke_trust(state_dir / "module-trust", module_id)
+                    if official and was_trusted:
+                        # An authorized official module is authorized again and stays enabled or disabled, as it was.
+                        try:
+                            authorize_module(modules_dir / module_id, state_dir / "module-trust", reviewed)
+                        except (ConfigError, OSError) as error:
+                            failure = error
+                        settings = read_optional(modules_dir.parent / "config.json", {})
+                        choices = settings.get("modules") if isinstance(settings, dict) else None
+                        choice = choices.get(module_id) if isinstance(choices, dict) else None
+                        keep_enabled = isinstance(choice, dict) and choice.get("enabled") is True
+        except Exception:
+            # The module stays as it was, so what was stopped is started again.
+            if stopped:
+                finish_module_setup(module_id, modules_dir.parent, state_dir)
+            raise
     if failure is not None:
         # The authorization is already revoked: config and runtime must not keep offering the module.
         execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
@@ -1327,9 +1350,7 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
         status = execute(argparse.Namespace(action=action, id=[module_id]), modules_dir.parent)
         if status == 0 and keep_enabled and set_up:
             # The new code repeats the user step; a failure leaves it pending, the update is done.
-            key = module_setup.finish(module_id, modules_dir.parent, state_dir)
-            if key:
-                print(module_setup.message(key), file=sys.stderr)
+            finish_module_setup(module_id, modules_dir.parent, state_dir)
         return status
     return 0
 
