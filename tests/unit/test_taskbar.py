@@ -243,13 +243,6 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(MIDDLE_PROBE, fake_launcher=True)
         self.assertEqual(data, {"single": "", "unknown": "", "group": "editor.desktop"})
 
-    def test_task_surfaces_explain_the_group_clicks(self):
-        source = (ROOT / "shell/modules/tasks/TaskToolTip.qml").read_text(encoding="utf-8")
-        self.assertIn('TaskbarModel.opensWindow(entry) ? "taskbar.group_hint" : "taskbar.menu_hint"', source)
-        for language in ("es", "en"):
-            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
-            self.assertIn("taskbar.group_hint", messages)
-
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
             with self.subTest(name=name):
@@ -264,9 +257,11 @@ class TaskbarTests(unittest.TestCase):
         missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
         self.assertEqual(data["group"]["titles"], ["<b>Notes</b>", "Other"])
         self.assertEqual(data["group"]["missing"], [missing] * 2)
-        self.assertEqual(data["single"], {"titles": [""], "missing": [missing]})
+        self.assertEqual(data["single"], {"titles": ["<b>Notes</b>"], "missing": [missing]})
         # A pinned application with no window has nothing to show.
         self.assertEqual(data["closed"], {"titles": [], "missing": []})
+        # The cards name their windows: no header and no help text around them.
+        self.assertEqual(data["lines"], {"group": [], "closed": ["Viewer"]})
         # Hovering asks for the current geometry.
         self.assertEqual(data["refreshed"], 1)
         self.assertTrue(data["plain"])
@@ -274,7 +269,8 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_discards_the_frame_when_the_crop_changes(self):
         data = self.probe(THUMBNAIL_CROP_PROBE)
-        self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True})
+        self.assertEqual(data, {"open": True, "kept": True, "moved": False, "reopened": True,
+                                "square": True})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_of_a_large_group_keeps_the_windows_with_a_preview(self):
@@ -329,7 +325,7 @@ class TaskbarTests(unittest.TestCase):
                                             "titles": ["Renamed", "Other"]})
         # The thumbnail of a window that stays follows it by id, whatever its place.
         self.assertEqual(data["regrouped"], {"kept": True, "titles": ["Other", "Renamed", "New"]})
-        self.assertEqual(data["alone"], {"kept": True, "titles": [""]})
+        self.assertEqual(data["alone"], {"kept": True, "titles": ["Renamed"]})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_stays_on_the_way_to_it_and_a_thumbnail_focuses_its_window(self):
@@ -1319,6 +1315,11 @@ ShellRoot {
     function noticeLines() {
         return Array.from(tip().contentItem.children).filter(child => child.textFormat !== undefined);
     }
+    function cardTitles(parent, found) {
+        if (parent.objectName === "thumbnailTitle") found.push(parent);
+        for (const child of parent.children ?? []) cardTitles(child, found);
+        return found;
+    }
     // Whether a popup at that offset stays clear of the bar the button sits in.
     function clear(at, width, height) {
         const item = button();
@@ -1401,14 +1402,15 @@ ShellRoot {
                 root.tip().visible = true;
             } else if (step === 1) {
                 const popup = root.tip();
-                const lines = root.noticeLines();
+                const lines = root.noticeLines().concat(root.cardTitles(popup.contentItem, []));
                 const text = lines.map(line => line.text).join("\\n");
                 root.result[key] = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
-                    text: ["Editor", root.longTitle, root.unbroken,
+                    text: [root.longTitle, root.unbroken,
                         I18n.t("taskbar.more_windows", {count: 25})].every(line => text.includes(line))
                         && !text.includes("6 <b>"),
                     plain: lines.length > 0 && lines.every(line => line.textFormat === Text.PlainText),
-                    bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight,
+                    bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight
+                        && popup.implicitWidth <= widget.Screen.width,
                     clear: root.clear(popup.at, popup.implicitWidth, popup.implicitHeight)};
                 popup.visible = false;
                 widget.showMenu(root.button());
@@ -1455,6 +1457,10 @@ ShellRoot {
         const missing = collect(tip.contentItem, "thumbnailMissing", []).filter(text => text.visible);
         return {titles: titles.map(text => text.text), missing: missing.map(text => text.text)};
     }
+    function lines() {
+        return Array.from(tip.contentItem.children).filter(child => child.textFormat !== undefined)
+            .map(text => text.text);
+    }
     Timer {
         interval: 60; running: true; repeat: true
         property int step: 0
@@ -1465,6 +1471,7 @@ ShellRoot {
                 tip.pointed = true;
             } else if (step === 1) {
                 root.result.group = root.read();
+                root.result.lines = {group: root.lines()};
                 root.result.refreshed = root.refreshed;
                 root.result.plain = root.collect(tip.contentItem, "thumbnailTitle", [])
                     .every(text => text.textFormat === Text.PlainText);
@@ -1474,6 +1481,7 @@ ShellRoot {
                 tip.entry = {application: {id: "viewer.desktop", name: "Viewer"}, window: null, windows: []};
             } else {
                 root.result.closed = root.read();
+                root.result.lines.closed = root.lines();
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
@@ -1501,10 +1509,11 @@ ShellRoot {
         // Closed well before the next step.
         Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
     }
-    function find(parent) {
-        if (parent.objectName === "thumbnailCapture") return parent;
+    // The capture, unless another name is given.
+    function find(parent, name) {
+        if (parent.objectName === (name ?? "thumbnailCapture")) return parent;
         for (const child of parent.children ?? []) {
-            const found = find(child);
+            const found = find(child, name);
             if (found) return found;
         }
         return null;
@@ -1524,6 +1533,9 @@ ShellRoot {
             } else if (step === 1) {
                 root.first = root.find(tip.contentItem).item;
                 root.result.open = root.first !== null;
+                // The picture keeps the proportion of its window.
+                const card = root.find(tip.contentItem, "thumbnail");
+                root.result.square = card.imageWidth > 0 && card.imageWidth === card.imageHeight;
                 root.place(0);
             } else if (step === 2) {
                 root.result.kept = root.find(tip.contentItem).item === root.first;
@@ -2099,8 +2111,7 @@ ShellRoot {
                 root.result.left = [popup.visible, dock.noticeOpen];
                 popup.pointed = true;
             } else if (step === 6) {
-                // The title of a thumbnail is a child of it.
-                root.find(popup.contentItem, "thumbnailTitle", [])[1].parent.picked();
+                root.find(popup.contentItem, "thumbnail", [])[1].picked();
                 root.result.picked = [root.dispatched, popup.visible, dock.noticeOpen];
                 popup.pointed = false;
                 // Over the icon for less than the delay: the notice never shows.
