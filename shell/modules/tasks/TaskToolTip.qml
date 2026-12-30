@@ -26,6 +26,24 @@ PlainToolTip {
     }
     // The same windows the notice names.
     readonly property var windows: ordered.slice(0, 5)
+    // Their ids, as text: a tree read or a new title gives new objects for the same windows.
+    readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
+    // One row for each id. Kept in step by hand: a thumbnail built while the notice is shown would
+    // capture the notice itself, so those of the windows that stay are never rebuilt.
+    readonly property ListModel thumbnails: ListModel {}
+    onWindowIdsChanged: syncThumbnails()
+    Component.onCompleted: syncThumbnails()
+    function syncThumbnails(): void {
+        const ids = windowIds ? windowIds.split(" ") : [];
+        for (let row = thumbnails.count - 1; row >= 0; --row)
+            if (!ids.includes(thumbnails.get(row).windowId)) thumbnails.remove(row);
+        ids.forEach((id, index) => {
+            let row = index;
+            while (row < thumbnails.count && thumbnails.get(row).windowId !== id) ++row;
+            if (row === thumbnails.count) thumbnails.insert(index, {windowId: id});
+            else if (row !== index) thumbnails.move(row, index, 1);
+        });
+    }
     readonly property int thumbnailWidth: windows.length === 1 ? 200 : windows.length === 2 ? 158 : 104
     readonly property int columns: Math.min(windows.length, 3)
     // The thumbnails can need more room than the text.
@@ -54,13 +72,15 @@ PlainToolTip {
             spacing: 4
             visible: tooltip.windows.length > 0
             Repeater {
-                model: tooltip.windows
+                model: tooltip.thumbnails
                 WindowThumbnail {
-                    required property var modelData
+                    required property string windowId
                     width: tooltip.thumbnailWidth
-                    crop: tooltip.taskbar?.previews?.[modelData.id] ?? null
+                    crop: tooltip.taskbar?.previews?.[windowId] ?? null
                     iconSource: tooltip.iconSource
-                    title: tooltip.windows.length > 1 ? Theme.plainText(modelData.title ?? "", 512) : ""
+                    // Read from the current list: a new title changes the text and nothing else.
+                    title: tooltip.windows.length > 1 ? Theme.plainText(
+                        tooltip.windows.find(window => String(window.id) === windowId)?.title ?? "", 512) : ""
                     showing: tooltip.visible
                 }
             }

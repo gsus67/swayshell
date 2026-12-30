@@ -53,10 +53,14 @@ Rectangle {
 
     // Buttons built. Set by hand, to close the menu before a list of another length rebuilds them.
     property int shown: 0
+    // Counts the rebuilds: a button reads it once built, so one about to be destroyed is told apart
+    // after `shown` already holds the new length.
+    property int generation: 0
     Component.onCompleted: shown = entries.length
     onEntriesChanged: {
         if (entries.length === shown) return;
         contextMenu.close();
+        generation++;
         shown = entries.length;
     }
 
@@ -187,8 +191,12 @@ Rectangle {
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, dock.taskbar?.grouping)
                 // Another entry lands under the pointer: the pressed one no longer hides its notice.
                 // Not when the list changes length: those buttons are about to be rebuilt.
+                // Rebuild this button belongs to; -1 until it is built.
+                property int built: -1
+                Component.onCompleted: built = dock.generation
                 onNoticeKeyChanged: {
-                    if (titleTip.pointed && dock.entries.length === dock.shown && dock.dismissed !== noticeKey)
+                    if (titleTip.pointed && built === dock.generation && dock.entries.length === dock.shown
+                            && dock.dismissed !== noticeKey)
                         dock.dismissed = "";
                 }
                 // The open menu lists what the entry held when it was opened.
@@ -225,6 +233,13 @@ Rectangle {
                         if (button.moved) return;
                         dock.dismissed = button.noticeKey;
                         dock.showMenu(button);
+                    }
+                }
+                Keys.onMenuPressed: dock.showMenu(button)
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                        dock.showMenu(button);
+                        event.accepted = true;
                     }
                 }
                 Rectangle {

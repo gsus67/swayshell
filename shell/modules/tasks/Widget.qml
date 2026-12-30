@@ -26,10 +26,14 @@ BarModule {
 
     // Buttons built. Set by hand, to close the menu before a list of another length rebuilds them.
     property int shown: 0
+    // Counts the rebuilds: a button reads it once built, so one about to be destroyed is told apart
+    // after `shown` already holds the new length.
+    property int generation: 0
     Component.onCompleted: shown = entries.length
     onEntriesChanged: {
         if (entries.length === shown) return;
         contextMenu.close();
+        generation++;
         shown = entries.length;
     }
 
@@ -136,8 +140,12 @@ BarModule {
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, widget.taskbar?.grouping)
                 // Another entry lands under the pointer: the pressed one no longer hides its notice.
                 // Not when the list changes length: those buttons are about to be rebuilt.
+                // Rebuild this button belongs to; -1 until it is built.
+                property int built: -1
+                Component.onCompleted: built = widget.generation
                 onNoticeKeyChanged: {
-                    if (titleTip.pointed && widget.entries.length === widget.shown && widget.dismissed !== noticeKey)
+                    if (titleTip.pointed && built === widget.generation && widget.entries.length === widget.shown
+                            && widget.dismissed !== noticeKey)
                         widget.dismissed = "";
                 }
                 // The open menu lists what the entry held when it was opened.
