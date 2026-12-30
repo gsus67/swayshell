@@ -141,7 +141,7 @@ Rectangle {
         contentHeight: dock.vertical ? dock.count * dock.slotSize : height
         flickableDirection: dock.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
-        // A drag moves the icon, not the list: the wheel scrolls, also while dragging.
+        // A drag moves the icon, not the list: wheel and touchpad scroll, also while dragging.
         interactive: !reorder.allowed
 
         IconReorder {
@@ -159,14 +159,9 @@ Rectangle {
         }
 
         WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: event => {
-                const delta = (event.angleDelta.y || event.angleDelta.x) / 120;
-                if (dock.vertical)
-                    viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
-                        viewport.contentY - delta * dock.slotSize));
-                else
-                    viewport.contentX = Math.max(0, Math.min(viewport.contentWidth - viewport.width,
-                        viewport.contentX - delta * dock.slotSize));
+                reorder.scroll(event.angleDelta);
                 event.accepted = true;
             }
         }

@@ -51,6 +51,16 @@ DragHandler {
         return (index + shift) * slot;
     }
 
+    // Wheel or touchpad. A wheel notch moves one icon and a finer delta its share of one, which adds up
+    // in the list's offset. Either axis counts: the larger one wins over the jitter of the other.
+    function scroll(angle: point): void {
+        const step = (Math.abs(angle.x) > Math.abs(angle.y) ? angle.x : angle.y) / 120 * slot;
+        if (vertical)
+            view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, view.contentY - step));
+        else
+            view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, view.contentX - step));
+    }
+
     onActiveChanged: {
         if (!active) return;
         const press = along(centroid.scenePressPosition) + scrolled;

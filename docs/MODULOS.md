@@ -331,7 +331,9 @@ su lista.
   verticales.
 - El icono solo se mueve dentro de la parte visible de su lista: si lo sueltas
   fuera, queda en el extremo más cercano. La lista que no cabe se desplaza con
-  la rueda, no arrastrándola.
+  la rueda o el touchpad, no arrastrándola.
+- Sin arrastrar: en el menú del clic derecho, **Mover antes** y **Mover
+  después** mueven el icono un puesto.
 - El orden de los anclados se guarda con los anclados, así que también cambia
   en Inicio. El de los demás iconos dura mientras sigan abiertos y
   `swayshell.service` siga en marcha.

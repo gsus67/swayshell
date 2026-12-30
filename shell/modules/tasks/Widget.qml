@@ -91,7 +91,7 @@ BarModule {
         contentHeight: widget.vertical ? widget.entries.length * Theme.controlHeight : height
         flickableDirection: widget.vertical ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
-        // A drag moves the icon, not the list: the wheel scrolls, also while dragging.
+        // A drag moves the icon, not the list: wheel and touchpad scroll, also while dragging.
         interactive: !reorder.allowed
 
         IconReorder {
@@ -109,14 +109,9 @@ BarModule {
         }
 
         WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: event => {
-                const delta = (event.angleDelta.y || event.angleDelta.x) / 120;
-                if (widget.vertical)
-                    viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
-                        viewport.contentY - delta * Theme.controlHeight));
-                else
-                    viewport.contentX = Math.max(0, Math.min(viewport.contentWidth - viewport.width,
-                        viewport.contentX - delta * widget.slotWidth));
+                reorder.scroll(event.angleDelta);
                 event.accepted = true;
             }
         }

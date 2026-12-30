@@ -200,6 +200,7 @@ class TaskbarTests(unittest.TestCase):
         self.assertTrue(data["urgent"])
         self.assertTrue(data["plain"])
         self.assertTrue(data["scroll"])
+        self.assertEqual(data["wheel"], [0.25, 0.5, 0.75, 0])
         self.assertTrue(data["vertical"])
         self.assertEqual(data["columns"], [[44, 0, 0], [40, 4, 4], [44, 2, 2]])
         self.assertEqual(data["row"], [0, 0])
@@ -370,7 +371,14 @@ class TaskbarTests(unittest.TestCase):
             with self.subTest(position=position):
                 self.assertEqual(data["positions"][position], [True, True, True])
         self.assertTrue(data["overflow"], data)
+        self.assertEqual(data["wheel"], [0.25, 0.5, 0])
         self.assertEqual(data["window"], [True] * 4)
+
+    def test_task_lists_accept_the_wheel_and_the_touchpad(self):
+        for name in ("Widget.qml", "Dock.qml"):
+            with self.subTest(name=name):
+                source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
+                self.assertIn("acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad", source)
 
     def test_shell_passes_the_bar_position_to_modules(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
@@ -508,6 +516,12 @@ ShellRoot {
                 plain: first.description === "<b>Notes</b>" && tooltip.contentItem.text === first.description
                     && tooltip.contentItem.textFormat === Text.PlainText,
                 scroll: find(widget, "taskbarViewport").contentWidth > widget.width};
+            // A quarter of a notch, one sideways, one sideways with jitter, and past the start.
+            const viewport = find(widget, "taskbarViewport");
+            result.wheel = [[0, -30], [-30, 0], [-30, 8], [0, 1200]].map(angle => {
+                mouse.mouseWheel(widget, widget.width / 2, widget.height / 2, angle[0], angle[1]);
+                return Math.round(viewport.contentX / widget.slotWidth * 100) / 100;
+            });
             widget.vertical = true;
             result.vertical = widget.height === 2 * Theme.controlHeight
                 && find(widget, "taskbarViewport").contentHeight > widget.height;
@@ -633,6 +647,11 @@ ShellRoot {
             dock.width = 100;
             const viewport = find(dock, "dockViewport");
             result.overflow = viewport.contentWidth > viewport.width;
+            // Fine deltas along either axis add up; a swipe's larger axis wins.
+            result.wheel = [[-30, 0], [0, -30], [60, 8]].map(angle => {
+                mouse.mouseWheel(dock, 50, dock.height / 2, angle[0], angle[1]);
+                return Math.round(viewport.contentX / dock.slotSize * 100) / 100;
+            });
 
             const short = floating.visible && floating.implicitWidth === dock.length
                 && floating.implicitHeight === dock.thickness;
@@ -1234,8 +1253,8 @@ ShellRoot {
     }
     function menuBounded() {
         const menu = widget.contextMenu;
-        // Open, pin, move, close all and one entry for each window: more than fit, so it scrolls.
-        if (menu.count !== 34) return false;
+        // Open, pin, the three moves, close all and each window: more than fit, so it scrolls.
+        if (menu.count !== 36) return false;
         for (let i = 0; i < menu.count; ++i)
             if (!fits(menu.itemAt(i).contentItem)) return false;
         return menu.height <= widget.Screen.height - Theme.barHeight
@@ -1667,6 +1686,10 @@ ShellRoot {
     QtObject {
         id: mock
         property var workspaces: [{number: 2, name: "<b>Second</b>"}]
+        property var items: []
+        property bool dragReorder: true
+        property var reordered: []
+        function reorder(key, index) { reordered = reordered.concat([[key, index]]); }
         function close(item) { root.closed = item.windows.map(window => window.id); }
         function move(item, number) { root.moved = [number, ...item.windows.map(window => window.id)]; }
         function activate(item) { root.activated = [item.window.id]; }
@@ -1690,27 +1713,43 @@ ShellRoot {
             menu.entry = actual.items[1];
             menu.popup();
             const popup = menu.popupType === Popup.Window && menu.height > 26;
-            const submenu = menu.itemAt(4).subMenu;
-            const grouped = menu.count === 6 && menu.itemAt(3).text === I18n.t("taskbar.close_all");
-            const plain = menu.itemAt(4).contentItem.textFormat === Text.PlainText
-                && menu.itemAt(4).text === "<b>Notes</b>";
+            const submenu = menu.itemAt(6).subMenu;
+            const grouped = menu.count === 8 && menu.itemAt(5).text === I18n.t("taskbar.close_all");
+            const plain = menu.itemAt(6).contentItem.textFormat === Text.PlainText
+                && menu.itemAt(6).text === "<b>Notes</b>";
             submenu.itemAt(0).triggered();
             submenu.itemAt(1).subMenu.itemAt(0).triggered();
             const singleMove = JSON.stringify(root.moved) === JSON.stringify(["<b>Second</b>", 2]);
             submenu.itemAt(2).triggered();
             const single = JSON.stringify(root.closed) === "[2]" && root.activated[0] === 2;
             menu.itemAt(2).subMenu.itemAt(0).triggered();
-            menu.itemAt(3).triggered();
+            menu.itemAt(5).triggered();
             const multiple = JSON.stringify(root.closed) === "[2,3]"
                 && JSON.stringify(root.moved) === JSON.stringify(["<b>Second</b>", 2, 3]);
             menu.close();
             menu.entry = actual.items[0];
-            const pinned = menu.count === 4 && menu.itemAt(0).enabled && menu.itemAt(1).enabled
-                && !menu.itemAt(2).enabled && !menu.itemAt(3).enabled;
+            const pinned = menu.count === 6 && menu.itemAt(0).enabled && menu.itemAt(1).enabled
+                && !menu.itemAt(2).enabled && !menu.itemAt(5).enabled;
+            // One place earlier or later; off at that end of the list and with reordering off.
+            const before = menu.itemAt(3), after = menu.itemAt(4);
+            const unknown = !before.enabled && !after.enabled;
+            mock.items = actual.items;
+            const first = !before.enabled && after.enabled
+                && before.text === I18n.t("taskbar.move_before") && before.text !== "taskbar.move_before"
+                && after.text === I18n.t("taskbar.move_after") && after.text !== "taskbar.move_after";
+            after.triggered();
+            menu.entry = actual.items[1];
+            const last = before.enabled && !after.enabled;
+            before.triggered();
+            const reordered = unknown && first && last && JSON.stringify(mock.reordered)
+                === JSON.stringify([[actual.items[0].key, 1], [actual.items[1].key, 0]]);
+            mock.dragReorder = false;
+            const locked = !before.enabled && !after.enabled;
             actual.grouping = "independent";
             const independent = actual.items.length === 3 && actual.items[1].windows.length === 1
                 && actual.items[2].windows.length === 1;
-            console.log("TASKBAR " + JSON.stringify({combined, grouped, plain, singleMove, single, multiple, pinned, independent, popup}));
+            console.log("TASKBAR " + JSON.stringify({combined, grouped, plain, singleMove, single, multiple, pinned, reordered,
+                locked, independent, popup}));
             Qt.quit();
         }
     }

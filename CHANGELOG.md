@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ordenar los iconos sin arrastrar.** El menú del clic derecho de la barra de tareas y del dock añade
+  «Mover antes» y «Mover después», que mueven el icono un puesto. Se desactivan en el extremo de la lista
+  y con `bar.dragReorder` desactivado.
+- **El touchpad desplaza la lista de iconos que no cabe.** En la barra de tareas y en el dock valía solo la
+  rueda del ratón; ahora también los desplazamientos finos y horizontales del touchpad.
 - **El menú del clic derecho de la barra de tareas y del dock pide el teclado.** La barra y el dock lo
   solicitan solo mientras el menú está abierto, para manejarlo con las flechas, `Intro` y `Escape`.
 - **La documentación de módulos explica cómo ordenar los iconos.** «Reordenar con el ratón» describe el
