@@ -363,7 +363,9 @@ ShellRoot {
                 sessionMaintenance.openTaskManager();
                 return;
             }
-            if (!panelHost.isOpen || panelHost.entry.id !== moduleId || panelHost.targetScreen !== screen)
+            // A concealed panel is loaded but not shown: asking for it again brings it back.
+            if (!panelHost.isOpen || panelHost.concealed || panelHost.entry.id !== moduleId
+                    || panelHost.targetScreen !== screen)
                 root.panelRequested(moduleId, screen.name);
         }
 
@@ -374,7 +376,7 @@ ShellRoot {
         function toggleStartMenu(): void {
             if (sessionLockScreen.locked)
                 return;
-            if (panelHost.isOpen && panelHost.entry?.id === "startmenu")
+            if (panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu")
                 panelHost.close();
             else
                 open("startmenu");
@@ -400,11 +402,12 @@ ShellRoot {
         function toggleSearch(): void {
             if (sessionLockScreen.locked || !Theme.crystal)
                 return;
-            if (panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem.searchPalette) {
+            if (panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"
+                    && panelHost.panelItem.searchPalette) {
                 panelHost.close();
                 return;
             }
-            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu"))
+            if (!(panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"))
                 open("startmenu");
             if (panelHost.isOpen && panelHost.entry?.id === "startmenu")
                 panelHost.panelItem.openPalette();
@@ -414,9 +417,10 @@ ShellRoot {
         function firstSteps(): bool {
             if (sessionLockScreen.locked || Quickshell.screens.length === 0)
                 return false;
-            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu"))
+            if (!(panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"))
                 open("startmenu");
-            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem))
+            if (!(panelHost.isOpen && !panelHost.concealed && panelHost.entry?.id === "startmenu"
+                    && panelHost.panelItem))
                 return false;
             panelHost.panelItem.setPage("first-steps");
             return true;

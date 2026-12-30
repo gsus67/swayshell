@@ -939,6 +939,113 @@ ShellRoot {
 """, "LAUNCH")
 
 
+# Start asked for again while a launch is under way, by each of its doors: every request shows the menu and
+# none of them, nor closing it again, drops the launch. HANDLER is the IpcHandler of shell.qml.
+REOPEN_PROBE = with_probe_clock("""
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    id: root
+    property string loadedRevision: ""
+    signal panelRequested(string moduleId, string output)
+    onPanelRequested: (moduleId, output) => root.press(Quickshell.screens[0])
+    readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    readonly property var doors: ({
+        button: () => root.press(Quickshell.screens[0]),
+        otherScreen: () => root.press(null),
+        toggleStartMenu: () => ipc.toggleStartMenu(),
+        open: () => ipc.open("startmenu"),
+        toggleSearch: () => ipc.toggleSearch(),
+        firstSteps: () => ipc.firstSteps()
+    })
+    property var report: ({})
+    Loader {
+        id: taskbar
+        active: root.shared
+        sourceComponent: ApplicationService { preferencesEnabled: true }
+    }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function cancel() {}
+    }
+    QtObject { id: securityWindow }
+    QtObject { id: workspaceService; property string focusedOutput: "" }
+    QtObject { id: sessionLockScreen; property bool locked: false }
+    HANDLER
+    ProbeHost {
+        id: panelHost
+        services: root.shared ? {power: power, taskbar: {applications: taskbar.item}} : {power: power}
+    }
+    function press(screen) {
+        panelHost.toggle({id: "startmenu", panel: PANEL_URL, settings: {}}, screen, 40, 60, "top");
+    }
+    function row(id) { return panelHost.panelItem.visibleEntries.find(entry => entry.id === id); }
+    function shown() { return panelHost.backdropArea.Window.window?.visible === true; }
+    function ready() {
+        if (panelHost.panelItem === null || panelHost.panelItem.applications.loading)
+            return false;
+        panelHost.panelItem.searchPalette = false;
+        panelHost.panelItem.setPage("apps");
+        return row("ok.desktop") !== undefined;
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property var pending: ["button", "otherScreen", "toggleStartMenu", "open", "toggleSearch", "firstSteps"]
+        // PROBE_CLOCK
+        onTriggered: {
+            if (clockMissing())
+                return;
+            if (Date.now() - launchedAt > limit) {
+                console.error("REOPEN_TIMEOUT", phase, pending[0], "after", Date.now() - launchedAt, "ms");
+                Qt.exit(1);
+                return;
+            }
+            if (phase === 0) {
+                Theme.themeName = "crystalshell";
+                root.press(Quickshell.screens[0]);
+                phase = 1;
+            } else if (phase === 1 && root.ready()) {
+                panelHost.panelItem.activate(root.row("ok.desktop"));
+                const hidden = !root.shown();
+                root.doors[pending[0]]();
+                const back = root.shown();
+                // Closed again with the launch still under way: out of sight, and still loaded.
+                panelHost.close();
+                const kept = !root.shown() && panelHost.panelItem !== null;
+                root.report[pending[0]] = {hidden: hidden, back: back, kept: kept};
+                phase = 2;
+            } else if (phase === 2 && panelHost.panelItem === null) {
+                pending.shift();
+                root.press(Quickshell.screens[0]);
+                phase = pending.length ? 1 : 3;
+            } else if (phase === 3 && root.ready()) {
+                // Asked for again and left open: the end of the launch does not take it away.
+                panelHost.panelItem.activate(root.row("ok.desktop"));
+                root.press(Quickshell.screens[0]);
+                phase = 4;
+            } else if (phase === 4 && panelHost.panelItem?.awaitingLaunch !== true) {
+                root.report.leftOpen = root.shown();
+                panelHost.close();
+                root.report.closed = panelHost.entry === null;
+                stop();
+                console.log("REOPEN_REPORT " + JSON.stringify(root.report));
+                Qt.quit();
+            }
+        }
+    }
+}
+""", "REOPEN")
+
+
 @unittest.skipUnless(QS, "Quickshell requerido")
 class CatalogueScanTests(unittest.TestCase):
     """Runs of apps.py per opening of the Start menu, hosted by PanelHost (hidden until the panel loads)."""
@@ -1061,6 +1168,21 @@ class CatalogueScanTests(unittest.TestCase):
                 self.assertEqual(report, {"failing": expected, "failureShown": True, "working": expected,
                                           "recent": ["ok.desktop"]})
                 self.assertEqual(opened, ["/nonexistent", "/nonexistent/ok"])
+
+    def test_start_asked_for_during_a_launch_shows_the_menu_without_dropping_it(self):
+        source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        handler = source[source.index("    IpcHandler {"):source.index("    PanelHost {")]
+        handler = handler.replace("    IpcHandler {", "    IpcHandler {\n        id: ipc", 1)
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                output, _, opened = self.session(
+                    REOPEN_PROBE.replace("HANDLER", handler), with_taskbar, "absent",
+                    (("ok.desktop", "/nonexistent/ok"),))
+                report = json.loads(output.split("REOPEN_REPORT ", 1)[1].splitlines()[0])
+                expected = {"hidden": True, "back": True, "kept": True}
+                doors = ("button", "otherScreen", "toggleStartMenu", "open", "toggleSearch", "firstSteps")
+                self.assertEqual(report, {**dict.fromkeys(doors, expected), "leftOpen": True, "closed": True})
+                self.assertEqual(opened, ["/nonexistent/ok"] * (len(doors) + 1))
 
     def scans(self, with_taskbar, windows="complete", listed=()):
         output, shortcut, opened = self.session(CATALOGUE_PROBE, with_taskbar, windows, listed)

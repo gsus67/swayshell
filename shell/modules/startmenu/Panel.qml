@@ -701,7 +701,9 @@ FocusScope {
     property string page: "root"
     property string localMessage: ""
     property bool closing: false
-    // Read by PanelHost: an application is starting and the menu is no longer shown.
+    // Read by PanelHost: an application asked for here is still starting, and the menu is not shown meanwhile
+    // unless it is asked for again.
+    property bool awaitingLaunch: false
     property bool launchHidden: false
     signal closeRequested()
     // Set by PanelHost while the closed panel animates out; Settings, embedded below, is told so that it stops
@@ -1125,6 +1127,10 @@ FocusScope {
 
     function close(): void {
         armedLayout = "";
+        if (awaitingLaunch) {
+            launchHidden = true;
+            return;
+        }
         closing = true;
         // A hidden window reports no close of its own.
         if (launchHidden)
@@ -1136,7 +1142,7 @@ FocusScope {
     // Hidden at once, and loaded until the launch and the recents write are done.
     function launchApp(entry: var): void {
         if (apps.launch(entry, panel))
-            launchHidden = true;
+            awaitingLaunch = launchHidden = true;
     }
 
     function cleanupSize(value: real): string {
@@ -1945,9 +1951,12 @@ FocusScope {
         function onLaunchFinished(success: bool, origin: var): void {
             if (origin !== panel)
                 return;
-            if (success)
-                panel.close();
-            else {
+            panel.awaitingLaunch = false;
+            if (success) {
+                // Asked for again while the application was starting: it stays open.
+                if (panel.launchHidden)
+                    panel.close();
+            } else {
                 panel.launchHidden = false;
                 panel.localMessage = "startmenu.launch_failed";
                 console.warn(I18n.t("startmenu.launch_failed"));

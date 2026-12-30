@@ -32,6 +32,16 @@ Scope {
         // External QML has the full authority of this process after authorization.
         if (module.external === true && module.trusted !== true)
             return;
+        // A concealed panel asked for again comes back, on the asking screen, with its launch still under way.
+        if (concealed && entry?.id === module.id) {
+            targetScreen = screen;
+            host.along = along;
+            host.edge = edge;
+            host.position = position;
+            panelItem.screen = screen;
+            panelItem.launchHidden = false;
+            return;
+        }
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;
         if (wasOpen) {
             close();
@@ -65,9 +75,13 @@ Scope {
     // Closes for the shell at once. On Eleven and CrystalShell the panel is
     // unloaded after its exit animation.
     function close(): void {
-        // A concealed panel closes itself: unloading it now would drop its launch.
-        if (closing || concealed && !panelItem.closing)
+        if (closing)
             return;
+        // Unloading a panel with a launch under way would drop it: it only goes out of sight.
+        if (panelItem?.awaitingLaunch === true) {
+            panelItem.launchHidden = true;
+            return;
+        }
         if (!isOpen || !Theme.entryAnimation || !backdrop.visible) {
             unload();
             return;
