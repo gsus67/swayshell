@@ -1130,6 +1130,8 @@ FocusScope {
     function launchApp(entry: var): void {
         if ((services?.launcher ?? apps).launch(entry, "startmenu"))
             close();
+        else
+            localMessage = "startmenu.launch_busy";
     }
 
     function cleanupSize(value: real): string {

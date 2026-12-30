@@ -58,7 +58,8 @@ ShellRoot {
     ApplicationService {
         id: menuApplications
         autoScan: false
-        preferencesEnabled: !taskbarLoader.item && (Theme.eleven || Theme.crystal)
+        // Not before the first read is applied whole: the theme is set before the task bar is loaded.
+        preferencesEnabled: root.loadedRevision !== "" && !taskbarLoader.item && (Theme.eleven || Theme.crystal)
     }
 
     // Both run later: they close or replace the panel that is asking.

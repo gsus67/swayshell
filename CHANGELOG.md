@@ -12,7 +12,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **El menú Inicio se cierra en cuanto se abre una aplicación.** Antes seguía a la vista hasta que
   terminaba el lanzamiento. El lanzamiento y el guardado de recientes ya no dependen del menú: siguen
   aunque se abra otro panel o se vuelva a pedir Inicio, que se abre como siempre. Si la aplicación no se
-  puede abrir, lo dice una notificación del escritorio.
+  puede abrir, lo dice una notificación del escritorio. Si se pide una aplicación mientras otra
+  todavía se está abriendo, el menú ya no lo ignora en silencio: lo dice.
+- **Con Eleven o Crystal y barra de tareas, las preferencias de Inicio ya no se leen dos veces al
+  arrancar.**
 
 ## v0.1.125
 

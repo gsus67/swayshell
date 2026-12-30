@@ -873,6 +873,8 @@ import qs.core
 ShellRoot {
     id: root
     readonly property bool shared: Quickshell.env("WITH_TASKBAR") === "1"
+    // shell.qml's: resolved.json has been read.
+    property string loadedRevision: "1"
     property var report: ({})
     Loader {
         id: taskbarLoader
@@ -956,8 +958,13 @@ ShellRoot {
                 root.press("startmenu");
                 phase = 5;
             } else if (phase === 5 && root.ready()) {
-                // Asked for again during a launch: a new opening, whose confirmation dies with it.
+                // Another launch is under way: the request is refused, and the menu stays and says why.
+                root.launching.launch(root.row("ok.desktop"));
                 root.launch("ok.desktop");
+                root.report.busy = [root.shown(),
+                    host.panelItem.statusMessage === I18n.t("startmenu.launch_busy")];
+                host.panelItem.close();
+                // Asked for again during a launch: a new opening, whose confirmation dies with it.
                 root.press("startmenu");
                 root.report.reopened = root.shown() && host.panelItem.page === "root";
                 power.armedAction = "poweroff";
@@ -1117,6 +1124,13 @@ class CatalogueScanTests(unittest.TestCase):
             with self.subTest(with_taskbar=with_taskbar):
                 report, _, _ = self.launching(with_taskbar)
                 self.assertEqual([report[key] for key in ("reopened", "disarmed", "confirming")], [True, True, False])
+
+    def test_a_request_during_a_launch_is_not_ignored_in_silence(self):
+        for with_taskbar in (False, True):
+            with self.subTest(with_taskbar=with_taskbar):
+                report, _, opened = self.launching(with_taskbar)
+                self.assertEqual(report["busy"], [True, True])
+                self.assertEqual(opened, ["/nonexistent", "/nonexistent/ok", "/nonexistent/ok"])
 
     def scans(self, with_taskbar, windows="complete", listed=()):
         output, shortcut, opened = self.session(CATALOGUE_PROBE, with_taskbar, windows, listed)
@@ -3035,7 +3049,7 @@ ShellRoot {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,update,appearance,modules,system,first-steps,energy", "wrong English root order");
-                root.require(power.hibernateChecks === 2 && panel.powerActions.some(entry => entry.id === "hibernate"),
+                root.require(power.hibernateChecks === 3 && panel.powerActions.some(entry => entry.id === "hibernate"),
                     "reopening did not refresh or expose supported hibernation");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
                 root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
