@@ -2005,6 +2005,8 @@
   "taskbar.close": "Cerrar ventana",
   "taskbar.close_all": "Cerrar todas las ventanas",
   "taskbar.move": "Mover al espacio de trabajo",
+  "taskbar.move_before": "Mover antes",
+  "taskbar.move_after": "Mover después",
   "taskbar.activate": "Activar ventana",
   "taskbar.grouping": "Agrupar ventanas de la barra",
   "startmenu.opt_combined": "Combinado",

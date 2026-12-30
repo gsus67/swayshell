@@ -14,8 +14,8 @@ PanelWindow {
     property int barMargin: 0
     // Apart from held so tests can drive it: offscreen, hover is unreliable.
     property bool pointerInside: hover.hovered
-    // The pointer or an open menu keeps an autohidden dock on screen.
-    readonly property bool held: pointerInside || dock.menuOpen
+    // The pointer, an open menu or an icon being dragged keeps an autohidden dock on screen.
+    readonly property bool held: pointerInside || dock.menuOpen || dock.dragging
     property bool revealed: false
     readonly property bool shown: !autohide || revealed
     // Autohidden, the window reaches the screen edge and holds the gap itself,
@@ -76,7 +76,8 @@ PanelWindow {
     }
     exclusiveZone: dockWindow.autohide ? 0 : dock.thickness
     WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // Keyboard focus only while the menu is open, for its arrows, Enter and Escape.
+    WlrLayershell.keyboardFocus: dock.menuOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     implicitWidth: dock.vertical ? thickness : length
     implicitHeight: dock.vertical ? length : thickness
     surfaceFormat.opaque: false

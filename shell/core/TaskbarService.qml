@@ -13,7 +13,12 @@ Scope {
     readonly property var workspaces: I3.workspaces.values.filter(workspace => workspace.name)
         .map(workspace => ({number: workspace.number, name: workspace.name}))
     readonly property alias applications: applications
-    readonly property var items: Model.items(values, applications.entries, applications.pinnedIds, grouping)
+    // Keys in the order the user dragged the icons to; empty until then. It lasts while the shell runs and
+    // forgets what is closed. The order of the pins is also saved with them.
+    property var order: []
+    property bool dragReorder: true
+    readonly property var items: Model.arrange(
+        Model.items(values, applications.entries, applications.pinnedIds, grouping), order)
 
     ApplicationService {
         id: applications
@@ -59,7 +64,35 @@ Scope {
     }
 
     function togglePinned(item: var): void {
-        if (item.application) applications.togglePinned(item.application);
+        if (!item.application) return;
+        // Once the icons have been ordered, a new pin stays where it is: save its place among the pins.
+        // The pinned entry takes the application's first window, so that window's place is the one that counts.
+        const first = values.find(window =>
+            Model.application(window, applications.entries)?.id === item.application.id);
+        const pins = !item.pinned && order.length
+            ? items.filter(entry => entry.slot || entry.windows.some(window => window.id === first?.id))
+                .map(entry => entry.application.id) : null;
+        applications.togglePinned(item.application);
+        if (pins) applications.reorderPinned(pins);
+    }
+
+    // A drag in the taskbar or the dock: the icon takes the place at `index`.
+    function reorder(key: string, index: int): void {
+        if (!dragReorder) return;
+        const result = Model.reorder(items, key, index);
+        if (!result) return;
+        const pins = Model.pinnedOrder(result);
+        const changed = pins.join("\n") !== Model.pinnedOrder(items).join("\n");
+        order = Model.orderKeys(result);
+        if (changed) applications.reorderPinned(pins);
+    }
+
+    // A new window snapshot; what it closed leaves the remembered order.
+    function update(next: var): void {
+        const kept = Model.pruneOrder(order,
+            Model.items(next, applications.entries, applications.pinnedIds, grouping));
+        if (kept.length !== order.length) order = kept;
+        values = next;
     }
 
     function icon(item: var): string {
@@ -99,10 +132,11 @@ Scope {
                     if (JSON.stringify(next) === JSON.stringify(service.values)) return;
                     if (next.some(window => !service.values.some(previous => previous.id === window.id)))
                         applications.refresh();
-                    service.values = next;
+                    service.update(next);
                 }
             } catch (error) {
-                // Retain the last complete snapshot on a failed IPC response.
+                // Retain the last complete snapshot, and say why this one was dropped.
+                console.warn("swayshell: taskbar: " + error);
             }
         }
     }
