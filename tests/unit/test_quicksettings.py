@@ -540,6 +540,11 @@ ShellRoot {
             require(settings.gammaRequested, "con los controles abiertos se comprueba el gamma");
             require(!find(panel.item, "wifi").visible, "Wi-Fi sin adaptador");
             wifiHardware = true;
+            // The devices are folded on opening.
+            for (const name of ["outputToggle", "inputToggle"]) {
+                require(!find(panel.item, name).expanded, "dispositivos desplegados al abrir: " + name);
+                find(panel.item, name).flip();
+            }
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
                                 "inputVolume", "input", "stream", "brightness", "battery"])
                 require(find(panel.item, name).visible, "control disponible oculto: " + name);
@@ -1230,7 +1235,7 @@ ShellRoot {
 
     function tile(name) { return find(panel.item, "eleven-" + name); }
     function shownTiles() {
-        return ["wifi", "bluetooth", "nightlight", "sound", "microphone"]
+        return ["wifi", "bluetooth", "nightlight", "sound", "microphone", "display"]
             .filter(name => tile(name).visible);
     }
     function top(item) { return item.mapToItem(panel.item, 0, 0).y; }
@@ -1275,10 +1280,12 @@ ShellRoot {
         require(rows[0].height === Theme.menuDetailHeight && rows[1].height === Theme.menuDetailHeight
             && rows[2].height === rows[2].implicitHeight && rows[0].height > rows[2].height,
             "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height + " " + rows[2].height);
+        const signal = value => I18n.t("quicksettings.wifi_signal", {value: value});
         require(rows[1].contextLabel === I18n.t("network.join_unsupported")
-            && rows[1].Accessible.description === I18n.t("network.join_unsupported")
-            && rows[0].Accessible.description === I18n.t("common.connected")
-            && rows[2].Accessible.description === "", "motivo de las filas Wi-Fi: " + rows[1].Accessible.description);
+            && rows[1].Accessible.description === I18n.t("network.join_unsupported") + ", " + signal(60)
+            && rows[0].Accessible.description === I18n.t("common.connected") + ", " + signal(80)
+            && rows[2].Accessible.description === signal(50),
+            "motivo y señal de las filas Wi-Fi: " + rows[1].Accessible.description);
         // Only a row that can be joined is announced as a button.
         require(rows[2].Accessible.role === Accessible.Button && rows[1].Accessible.role === Accessible.StaticText
             && rows[0].Accessible.role === Accessible.StaticText, "rol de las filas Wi-Fi");
@@ -1394,7 +1401,8 @@ ShellRoot {
         keys.keyClick(Qt.Key_Return);
         require(calls.length === before + 1 && calls[before] === "join:Hotel", "no conecta la red nueva: " + calls);
         require(row.contextLabel === I18n.t("network.join_connecting")
-            && row.Accessible.description === I18n.t("network.join_connecting"), "sin aviso de conexión");
+            && row.Accessible.description === I18n.t("network.join_connecting") + ", "
+                + I18n.t("quicksettings.wifi_signal", {value: 40}), "sin aviso de conexión");
         keys.keyClick(Qt.Key_Escape);
         network.joiningSsid = "";
         calls.splice(before, 1);
@@ -1461,8 +1469,9 @@ ShellRoot {
             relayout(find(panel.item, name));
         const wifi = find(panel.item, "wifiScroll");
         require(wifi.contentHeight > wifi.height, "la lista Wi-Fi no desplaza");
-        require(top(find(panel.item, "volume")) > top(find(panel.item, "wifiList")) + wifi.height,
-            "el volumen queda sobre la lista");
+        // The sliders come before the lists, so a long list never pushes them out of view.
+        for (const name of ["volume", "inputVolume", "brightness"])
+            require(top(find(panel.item, name)) < top(find(panel.item, "wifiList")), "bajo la lista: " + name);
     }
     // A row past the third one, reached with the keyboard, is scrolled into view in its own list and
     // in the panel: Enter would otherwise act on a row nobody can see.
@@ -1731,7 +1740,8 @@ ShellRoot {
         panelScroll().contentY = 0;
     }
     function statusIcons() {
-        return ["statusNetwork", "statusBluetooth", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
+        return ["statusNetwork", "statusBluetooth", "statusVolume", "statusDisplay", "statusBattery"]
+            .map(name => find(bar.item, name))
             .filter(icon => icon && icon.visible);
     }
     // Each icon once and in the order of the bar's modules; the button stands in for exactly those.
@@ -2081,6 +2091,33 @@ ShellRoot {
         return false;
     }
 
+    // The output and input devices are folded on opening; the row naming the current one unfolds them.
+    function checkDeviceToggles() {
+        for (const [name, row, device, key, opener] of [
+                ["outputToggle", "output", "USB", "quicksettings.output_device", Qt.Key_Return],
+                ["inputToggle", "input", "Mic USB", "quicksettings.input_device", Qt.Key_Space]]) {
+            const toggle = find(panel.item, name);
+            require(toggle.visible && !toggle.expanded && !find(panel.item, row).visible,
+                "los dispositivos no salen plegados: " + name);
+            require(toggle.label === I18n.t(key, {name: device}) && toggle.activeFocusOnTab
+                && toggle.Accessible.role === Accessible.Button
+                && toggle.Accessible.description === I18n.t("quicksettings.devices_show"),
+                "fila del dispositivo actual: " + toggle.label);
+            toggle.forceActiveFocus(Qt.TabFocusReason);
+            require(press(opener) === 0 && toggle.expanded && find(panel.item, row).visible
+                && toggle.Accessible.description === I18n.t("quicksettings.devices_hide"),
+                "no despliega con el teclado: " + name);
+            // Folding with the focus on a row hands it to the row that folded them.
+            find(panel.item, row).forceActiveFocus(Qt.TabFocusReason);
+            require(find(panel.item, row).activeFocus, "el dispositivo no toma el foco: " + row);
+            toggle.flip();
+            require(!toggle.expanded && toggle.activeFocus, "el foco se pierde al plegar: " + name);
+            toggle.Accessible.pressAction();
+            require(toggle.expanded, "la acción accesible no despliega: " + name);
+        }
+        panel.item.forceActiveFocus();
+    }
+
     function verifyFull() {
         if (phase === 0) {
             if (ready())
@@ -2097,10 +2134,14 @@ ShellRoot {
             // Opening the panel read the brightness: its card appears once that read has ended.
             if (!bar.item.quickSettings.brightness.available)
                 return false;
+            if (!find(panel.item, "outputToggle").expanded) {
+                checkDeviceToggles();
+                return false;
+            }
             // The column may not have placed the card that just appeared: wait until no position changes
             // for four consecutive ticks (the timer's tick limit still applies). The requires below judge them.
-            const positions = JSON.stringify(["volume", "brightness", "output", "inputVolume", "stream",
-                "battery"].map(name => top(find(panel.item, name))));
+            const positions = JSON.stringify(["volume", "brightness", "output", "inputVolume", "input",
+                "wifiList", "bluetoothList", "stream", "battery"].map(name => top(find(panel.item, name))));
             if (positions !== placed) {
                 placed = positions;
                 placedTicks = 0;
@@ -2142,10 +2183,9 @@ ShellRoot {
                                 "input", "stream", "streamMute", "streamVolume", "battery"])
                 require(find(panel.item, name).visible, "control oculto: " + name);
             require(top(find(panel.item, "volume")) >= top(grid) + grid.height, "volumen sobre la rejilla");
-            require(top(find(panel.item, "brightness")) > top(find(panel.item, "volume")), "orden de deslizadores");
-            for (const name of ["output", "inputVolume", "stream", "battery"])
-                require(top(find(panel.item, name)) > top(find(panel.item, "brightness")),
-                    "sección sobre los deslizadores: " + name);
+            const tops = ["volume", "output", "inputVolume", "input", "brightness", "wifiList", "bluetoothList",
+                "stream", "battery"].map(name => top(find(panel.item, name)));
+            require(tops.every((y, index) => index === 0 || y > tops[index - 1]), "orden del panel: " + tops);
 
             require(wifi.active && wifi.status === I18n.t("common.on"), "estado Wi-Fi");
             require(!bt.active && bt.status === I18n.t("common.off"), "estado Bluetooth");
@@ -2153,6 +2193,12 @@ ShellRoot {
             require(mic.active && mic.status === I18n.t("common.on"), "estado del micrófono");
             requireIcons(["statusNetwork", "statusBluetooth", "statusVolume", "statusBattery"],
                 ["network", "bluetooth", "audio", "battery"], "completos");
+            // The displays module, when on, is one more icon after the volume.
+            bar.item.services = Object.assign({}, root.services, {displayEnabled: true});
+            requireIcons(["statusNetwork", "statusBluetooth", "statusVolume", "statusDisplay", "statusBattery"],
+                ["network", "bluetooth", "audio", "display", "battery"], "con pantallas");
+            require(bar.item.tooltip.includes(I18n.t("quicksettings.displays")), "descripción sin pantallas");
+            bar.item.services = root.services;
             checkVolumeGestures();
             // The power profiles are only in the battery panel: the row opens it.
             const batteryLink = find(panel.item, "battery");
@@ -2178,6 +2224,8 @@ ShellRoot {
             checkKeyboard();
             checkScroll();
             checkLists();
+            // Connected: the tile names the network.
+            require(tile("wifi").status === "Casa", "red en el mosaico: " + tile("wifi").status);
             battery.percent = 10;
             battery.entries = [{charging: false, status: "Discharging"}];
             phase++;
@@ -2352,6 +2400,21 @@ ShellRoot {
             require(!find(panel.item, "bluetoothList").visible && find(panel.item, "bluetoothDevice") === null,
                 "Bluetooth duplicado con su botón en la barra");
             require(!find(panel.item, "battery").actionable, "acceso a la batería con su botón en la barra");
+            // Its button is on the bar (or the module is off): no tile for the displays.
+            require(!tile("display").visible, "mosaico de pantallas con su botón en la barra");
+            stoodIn = ["audio", "display"];
+            const displays = tile("display");
+            require(displays.visible && displays.text === I18n.t("quicksettings.displays")
+                && displays.Accessible.role === Accessible.Button && !displays.Accessible.checkable
+                && !displays.Accessible.checked && find(displays, "tileArrow").visible
+                && !find(tile("wifi"), "tileArrow").visible, "mosaico de pantallas");
+            opened = [];
+            displays.forceActiveFocus(Qt.TabFocusReason);
+            require(press(Qt.Key_Return) === 0 && JSON.stringify(opened) === '["display"]',
+                "no abre Pantallas: " + opened);
+            displays.Accessible.toggleAction();
+            require(opened.length === 1, "Pantallas se anuncia como interruptor");
+            panel.item.forceActiveFocus();
             stoodIn = null;
             // Off again, with the same tiled theme: the lists come back.
             panel.item.services = panelServices(false);

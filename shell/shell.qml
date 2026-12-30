@@ -47,6 +47,7 @@ ShellRoot {
                                       standsInFor: (buttonId, output) => root.standsInFor(buttonId, output),
                                       openTaskManager: () => root.openTaskManager(),
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
+                                      displayEnabled: root.runtime.modules.display !== undefined,
                                       overflow: root.overflowEntries,
                                       layoutOff: elevenCopy.turnedOff.concat(crystalCopy.turnedOff),
                                       openStartPage: (page, output) => root.openStartPage(page, output)})

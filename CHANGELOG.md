@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas en el botón de ajustes rápidos (Eleven y CrystalShell).** Con el módulo de pantallas
+  activo, su botón suelto se agrupa con red, Bluetooth, volumen y batería: un icono más y un mosaico
+  **Pantallas** que abre su panel. Si el botón de ajustes rápidos queda en la bandeja o no cabe, el de
+  pantallas vuelve a la barra. En los temas clásicos sigue como estaba.
+- **Panel de ajustes rápidos más cómodo.** Nuevo orden, también en los temas clásicos: mosaicos,
+  sonido, micrófono, brillo, Wi-Fi, Bluetooth, aplicaciones y accesos. La salida y la entrada se ven
+  como una fila con el dispositivo en uso, que despliega las demás y sus puertos. El mosaico Wi-Fi
+  muestra el nombre de la red conectada y cada red de la lista anuncia su señal.
+- **Las disposiciones Eleven y CrystalShell ya no apagan el módulo de red.** `undo` sigue devolviendo
+  su interruptor desde una copia guardada por una versión anterior. Quien ya la tenga aplicada no
+  cambia solo: basta una vez `swayshellctl enable network`.
+
 ## v0.1.124
 
 - **El botón de energía se muestra también sin batería.** Antes se ocultaba en esos equipos y no había
