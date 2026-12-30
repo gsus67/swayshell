@@ -1,6 +1,7 @@
 import base64
 import contextlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -96,6 +97,8 @@ class WebIconsTests(unittest.TestCase):
             "entry = responses.get(url)\n"
             "if entry is None:\n"
             "    sys.exit(22)\n"
+            "if '--write-out' in args:\n"
+            "    sys.stderr.write(entry.get('redirect', ''))\n"
             "code = entry.get('code', 0)\n"
             "body = base64.b64decode(entry.get('body', ''))\n"
             "if body:\n"
@@ -108,11 +111,14 @@ class WebIconsTests(unittest.TestCase):
     def write_responses(self, mapping):
         encoded = {}
         for url, value in mapping.items():
-            if isinstance(value, tuple):
+            redirect = ""
+            if isinstance(value, str):
+                code, body, redirect = 0, b"", value
+            elif isinstance(value, tuple):
                 code, body = value
             else:
                 code, body = 0, value
-            encoded[url] = {"code": code, "body": base64.b64encode(body).decode("ascii")}
+            encoded[url] = {"code": code, "body": base64.b64encode(body).decode("ascii"), "redirect": redirect}
         self.responses_file.write_text(json.dumps(encoded), encoding="utf-8")
 
     def bundle_script(self):
@@ -645,6 +651,144 @@ class WebIconsTests(unittest.TestCase):
                     body = self.webicons["download"](curl, f"https://{name}:{port}/icon.png", 1024, resolve)
                     self.assertEqual(body, png)
                     self.assertEqual(asked, [(name.lower().rstrip("."), port)])
+
+    def test_only_private_addresses_and_local_names_are_local(self):
+        local = self.maintenance["local_addresses"]
+
+        def addrinfo(*addresses):
+            return [(2, 1, 0, "", (address, 443)) for address in addresses]
+
+        with patch("socket.getaddrinfo") as resolve:
+            for host in ("10.0.0.7", "172.16.0.1", "172.31.255.254", "192.168.1.1", "fd00::1"):
+                with self.subTest(host=host):
+                    self.assertEqual(local(host, 9443), (host,))
+            # Public, loopback, link-local (cloud metadata) and shared addresses; names of any other kind.
+            for host in ("93.184.216.34", "172.32.0.1", "127.0.0.1", "::1", "169.254.169.254", "fe80::1",
+                         "0.0.0.0", "100.64.0.1", "localhost", "nas", "example.org", "nas.lan.example.org"):
+                with self.subTest(host=host):
+                    self.assertEqual(local(host, 443), ())
+            resolve.assert_not_called()
+        for name, answers, expected in (
+            ("nas.local", ("192.168.1.5",), ("192.168.1.5",)),
+            ("NAS.Lan.", ("10.0.0.7", "fe80::1%eth0", "fd00::7"), ("10.0.0.7", "fd00::7")),
+            ("nas.lan", ("93.184.216.34",), ()),
+            ("nas.lan", ("10.0.0.7", "93.184.216.34"), ()),
+            ("nas.local", ("127.0.0.1",), ()),
+            ("nas.local", ("169.254.169.254",), ()),
+        ):
+            with self.subTest(name=name, answers=answers), \
+                    patch("socket.getaddrinfo", return_value=addrinfo(*answers)):
+                self.assertEqual(local(name, 443), expected)
+
+    def test_only_the_local_server_typed_accepts_an_unverified_certificate(self):
+        pinned, site = self.webicons["_pinned"], self.webicons["LocalSite"]("NAS.lan.", 9443, ("10.0.0.7",))
+        options = pinned("https://nas.lan:9443/", site)[1]
+        self.assertIn("--insecure", options)
+        self.assertEqual(options[options.index("--resolve") + 1], "nas.lan:9443:10.0.0.7")
+        for other in ("https://nas.lan/", "https://other.lan:9443/", "https://10.0.0.7:9443/",
+                      "https://example.org:9443/"):
+            with self.subTest(other=other):
+                self.assertEqual(pinned(other, site), ("", []))
+        public = pinned("https://nas.lan:9443/", lambda _host, _port: ("93.184.216.34",))[1]
+        for option in ("--insecure", "--write-out"):
+            self.assertNotIn(option, public)
+
+    def test_a_local_page_follows_redirects_only_inside_its_origin(self):
+        png, origin = make_png(), "https://10.0.0.7:9443"
+        site = self.webicons["LocalSite"]("10.0.0.7", 9443, ("10.0.0.7",))
+        favicon, valid_url = self.webicons["favicon"], self.maintenance["valid_web_url"]
+        self.write_responses({
+            origin + "/": origin + "/desktop/?os=ugospro#top",
+            origin + "/desktop/?os=ugospro": b'<link rel="icon" href="./favicon.ico">',
+            origin + "/desktop/favicon.ico": png,
+        })
+        self.assertEqual(favicon(str(self.fake_curl), origin + "/", valid_url, site), (".png", png))
+        self.assertEqual([call[-1] for call in self.curl_calls()],
+                         [origin + "/", origin + "/desktop/?os=ugospro", origin + "/desktop/favicon.ico"])
+        for target in ("https://example.org/", "https://10.0.0.8:9443/", "https://10.0.0.7/",
+                       "http://10.0.0.7:9443/", "https://user@10.0.0.7:9443/x"):
+            with self.subTest(target=target):
+                self.log.unlink()
+                self.write_responses({origin + "/": target, target: b'<link rel="icon" href="/a.png">'})
+                self.assertEqual(favicon(str(self.fake_curl), origin + "/", valid_url, site), ("", b""))
+                self.assertEqual([call[-1] for call in self.curl_calls()], [origin + "/", origin + "/favicon.ico"])
+        # A loop ends.
+        self.log.unlink()
+        self.write_responses({origin + "/": origin + "/"})
+        self.assertEqual(favicon(str(self.fake_curl), origin + "/", valid_url, site), ("", b""))
+        self.assertEqual(len(self.curl_calls()), self.webicons["MAX_REDIRECTS"] + 2)
+
+    def test_a_local_server_with_a_self_signed_certificate_gives_its_icon_to_the_web_app(self):
+        openssl = shutil.which("openssl")
+        if (openssl is None or not os.access(self.webicons["CURL"], os.X_OK)) \
+                and os.environ.get("GITHUB_ACTIONS") != "true":
+            self.skipTest("curl and openssl are needed")
+        certificate, key = self.root / "nas.pem", self.root / "nas.key"
+        # Self-signed and for another name, as a NAS ships it.
+        subprocess.run(  # noqa: S603 - fixed arguments, private temporary files
+            [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+             "-keyout", str(key), "-out", str(certificate), "-days", "1", "-subj", "/CN=nas.invalid"],
+            check=True, capture_output=True, timeout=30)
+        png, requests = make_png(64, 64), []
+        pages = {
+            "/desktop/?os=ugospro": b'<link rel="icon" href="./favicon.ico">',
+            "/desktop/favicon.ico": png,
+        }
+
+        class Nas(BaseHTTPRequestHandler):
+            timeout = 10
+
+            def do_GET(self):
+                requests.append((self.path, self.headers.get("Cookie"), self.headers.get("Authorization")))
+                body = pages.get(self.path)
+                if self.path == "/":
+                    self.send_response(302)
+                    self.send_header("Location", "/desktop/?os=ugospro")
+                    self.send_header("Set-Cookie", "session=1")
+                    body = b""
+                elif body is None:
+                    self.send_error(404)
+                    return
+                else:
+                    self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Nas)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(certificate, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 30)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        page = f"https://127.0.0.1:{server.server_address[1]}/"
+        mutation = self.maintenance["web_app_mutation"]
+        app_id = self.maintenance["web_app_id"](page)
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(mutation.__globals__, {
+            "web_app_directory": lambda: Path(temporary) / "applications",
+            "available": lambda path: path in {"/usr/bin/chromium", self.webicons["CURL"]},
+        }), patch.dict(os.environ, {"XDG_DATA_HOME": temporary, "XDG_DATA_DIRS": temporary + "/none"}):
+            directory = Path(temporary) / "applications"
+            create = ["create", "--", "NAS", page, "/usr/bin/chromium"]
+            # Loopback is not a local network server: generic icon and not one request.
+            self.assertEqual(mutation(create), 0)
+            self.assertIn("Icon=web-browser\n", (directory / app_id).read_text(encoding="utf-8"))
+            self.assertEqual(requests, [])
+            # Taken as one, so the test server stands for the NAS: creating again updates the icon.
+            with patch.dict(mutation.__globals__, {"LOCAL_NETWORKS": (ipaddress.ip_network("127.0.0.0/8"),)}):
+                self.assertEqual(mutation(create), 0)
+            icon = directory / f".{app_id}.png"
+            self.assertEqual(icon.read_bytes(), png)
+            self.assertIn(f"Icon={icon}\n", (directory / app_id).read_text(encoding="utf-8"))
+        self.assertEqual(requests, [(path, None, None) for path in
+                                    ("/", "/desktop/?os=ugospro", "/desktop/favicon.ico")])
 
     def test_size_limits_and_invalid_images_are_rejected_silently(self):
         valid_url = self.maintenance["valid_web_url"]

@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Icono de las aplicaciones web de la red local.** Un acceso a un equipo de tu red (una IP privada o un
+  nombre `.local` o `.lan`, como un NAS) ya guarda su icono, también con certificado autofirmado y cuando la
+  portada redirige a otra ruta del mismo servidor. Esa excepción vale solo para el nombre y el puerto que
+  escribes; los sitios públicos se comprueban como antes. Si el acceso quedó con el icono genérico, créalo
+  otra vez con la misma URL.
 - **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
   **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con

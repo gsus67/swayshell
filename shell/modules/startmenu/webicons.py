@@ -112,6 +112,7 @@ XML_ENCODINGS = ("utf-8", "us-ascii", "iso-8859-1")
 
 APPLE_ICON_RELS = ("apple-touch-icon", "apple-touch-icon-precomposed")
 PAGE_ICON_LIMIT = 4
+MAX_REDIRECTS = 5
 
 
 def _declared_edge(sizes):
@@ -141,6 +142,18 @@ class IconLinks(HTMLParser):
             self.manifest = href
 
 
+class LocalSite:
+    """Resolver of the one local network server a person typed: its checked private addresses for that
+    host and port, and none for any other. Only there curl accepts a certificate it cannot verify."""
+
+    def __init__(self, host, port, addresses):
+        self.server = (host.rstrip(".").lower(), port)
+        self.addresses = tuple(addresses)
+
+    def __call__(self, host, port):
+        return self.addresses if (host, port) == self.server else ()
+
+
 def _pinned(url, resolve):
     """The URL and the curl options that make it connect only to the addresses resolve(host, port) checked.
 
@@ -158,6 +171,9 @@ def _pinned(url, resolve):
         netloc += f":{parts.port}"
     # A proxy would resolve the name itself, so the connection is always direct.
     options = ["--noproxy", "*"]
+    if isinstance(resolve, LocalSite):
+        # A self-signed certificate is the norm there. The redirect is reported, never followed by curl.
+        options += ["--insecure", "--write-out", "%{stderr}%{redirect_url}"]
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -166,13 +182,13 @@ def _pinned(url, resolve):
     return parts._replace(netloc=netloc).geturl(), options
 
 
-def download(curl, url, limit, resolve=None):
-    """The body of an HTTPS URL, or b"". With resolve, curl connects only to the addresses it returns."""
+def _request(curl, url, limit, resolve):
+    """(body, redirect target) of one HTTPS request; the target is only reported for a LocalSite."""
     options = []
     if resolve:
         url, options = _pinned(url, resolve)
         if not url:
-            return b""
+            return b"", ""
     try:
         response = subprocess.run(  # noqa: S603 - fixed curl, validated HTTPS URL after option delimiter
             [curl, "-q", "-fgsS", "--proto", "=https", "--max-time", "5",
@@ -180,8 +196,16 @@ def download(curl, url, limit, resolve=None):
             capture_output=True, timeout=6, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return b""
-    return response.stdout if response.returncode == 0 and len(response.stdout) <= limit else b""
+        return b"", ""
+    if response.returncode != 0 or len(response.stdout) > limit:
+        return b"", ""
+    redirect = response.stderr.decode("utf-8", errors="replace") if isinstance(resolve, LocalSite) else ""
+    return response.stdout, redirect
+
+
+def download(curl, url, limit, resolve=None):
+    """The body of an HTTPS URL, or b"". With resolve, curl connects only to the addresses it returns."""
+    return _request(curl, url, limit, resolve)[0]
 
 
 def _require(condition):
@@ -489,6 +513,21 @@ def _page_links(curl, page, valid_url, links, resolve):
     return None
 
 
+def _fetch_page(curl, page, valid_url, resolve):
+    """(final URL, body) of a page. Redirects are followed only for a LocalSite, inside the same origin."""
+    if not isinstance(resolve, LocalSite):
+        return page, download(curl, page, PAGE_MAX_BYTES, resolve)
+    for _ in range(MAX_REDIRECTS + 1):
+        body, redirect = _request(curl, page, PAGE_MAX_BYTES, resolve)
+        if not redirect:
+            return page, body
+        target = _same_origin_url(page, redirect, valid_url)
+        if not target:
+            break
+        page = target
+    return page, b""
+
+
 def _discover_icons(curl, url, valid_url, resolve):
     if not url.startswith("https://") or not valid_url(url):
         return None
@@ -496,9 +535,10 @@ def _discover_icons(curl, url, valid_url, resolve):
     page = urlunsplit(("https", parsed.netloc, parsed.path or "/", "", ""))
     if _direct_icon_url(parsed):
         return _get_image(curl, page, resolve) if valid_url(page) else None
+    page, body = _fetch_page(curl, page, valid_url, resolve)
     links = IconLinks()
     try:
-        links.feed(download(curl, page, PAGE_MAX_BYTES, resolve).decode("utf-8", errors="replace"))
+        links.feed(body.decode("utf-8", errors="replace"))
         links.close()
     except (ValueError, AssertionError):
         pass  # A malformed page (huge character reference) keeps the links read and the fallback.
