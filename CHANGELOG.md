@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
+  progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
+  tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.
+  El aviso que pide la clave de administrador toma también el tema y el idioma elegidos.
+
 ## v0.1.135
 
 - **Pantallas: flecha y botón Atrás.** La flecha de la ficha **Pantallas** queda centrada a la derecha, sin

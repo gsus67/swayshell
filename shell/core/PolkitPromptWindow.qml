@@ -18,6 +18,9 @@ Scope {
 
     signal cancelled()
 
+    // The agent runs in a process of its own and takes the look and language of the shell from here.
+    ResolvedLook { live: true }
+
     readonly property var targetScreen: {
         const screens = Quickshell.screens;
         if (screens.length === 0)

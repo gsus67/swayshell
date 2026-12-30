@@ -1,11 +1,10 @@
-import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import Quickshell
+import Quickshell.I3
 import Quickshell.Io
 import qs.core
 import qs.ui
-import "core/Resolved.js" as Resolved
 
 // Window of one long task, in its own process so that it survives a restart of the shell. It only talks
 // to core/task_runner.py through the files of SWAYSHELL_TASK_DIR: state.json in; ready, answers.json and
@@ -27,25 +26,6 @@ ShellRoot {
         (least, screen) => Math.min(least, screen.width), 1 << 30)
     readonly property int smallestHeight: Quickshell.screens.reduce(
         (least, screen) => Math.min(least, screen.height), 1 << 30)
-
-    // The language and theme the shell is using, as it last resolved them.
-    function adopt(text: string): void {
-        let candidate = null;
-        try {
-            candidate = Resolved.sanitize(JSON.parse(text), () => {}, Theme.namedAccents);
-        } catch (error) {
-            return;
-        }
-        if (candidate === null)
-            return;
-        I18n.language = candidate.lang;
-        Theme.palette = candidate.theme;
-        Theme.source = candidate.themeSource !== undefined ? candidate.themeSource : "swayshell";
-        Theme.themeName = candidate.themeName !== undefined ? candidate.themeName : "retro-terminal";
-        Theme.configuredFont = candidate.font;
-        Theme.textScale = candidate.textScale ?? 100;
-        Theme.accentChoice = candidate.bar.accent;
-    }
 
     function receive(text: string): void {
         if (text === received)
@@ -70,21 +50,30 @@ ShellRoot {
         answerFile.setText(JSON.stringify({id: id, value: value}));
     }
 
-    Component.onCompleted: {
-        adopt(runtimeFile.text());
-        readyFile.setText("1");
+    Component.onCompleted: readyFile.setText("1")
+
+    // A theme with rounded panels draws the frame of the window itself; a square one keeps the plain window.
+    readonly property bool framed: Theme.panelRadius > 0
+    // Sway has put the window on screen: only then can a command reach it.
+    readonly property bool mapped: scroll.Window.active
+
+    // The border and title bar of Sway are square: a framed window goes without them.
+    function undecorate(): void {
+        if (framed && mapped)
+            I3.dispatch("[pid=" + Quickshell.processId + "] border none");
     }
 
-    FileView {
-        id: runtimeFile
-        path: {
-            const state = Quickshell.env("XDG_STATE_HOME") || "";
-            const home = Quickshell.env("HOME") || StandardPaths.writableLocation(StandardPaths.HomeLocation);
-            return (state.startsWith("/") ? state : home + "/.local/state") + "/swayshell/resolved.json";
+    onFramedChanged: undecorate()
+    onMappedChanged: undecorate()
+
+    Connections {
+        target: I3
+        function onConnected(): void {
+            root.undecorate();
         }
-        blockLoading: true
-        printErrors: false
     }
+
+    ResolvedLook {}
 
     FileView {
         id: stateFile
@@ -138,18 +127,33 @@ ShellRoot {
     }
 
     FloatingWindow {
+        id: window
         // Equal minimum and maximum sizes make Sway float it.
         title: root.task.title || ""
         implicitWidth: Math.min(Theme.scaled(560), root.smallestWidth - 32)
         implicitHeight: Math.min(Theme.scaled(460), root.smallestHeight - 32)
         minimumSize: Qt.size(implicitWidth, implicitHeight)
         maximumSize: Qt.size(implicitWidth, implicitHeight)
-        color: Theme.base
+        // The corners of a framed window show what is behind it.
+        surfaceFormat.opaque: false
+        color: root.framed ? Theme.clear : Theme.base
         onVisibleChanged: if (!visible) Qt.quit()
+
+        Rectangle {
+            id: frame
+            anchors.fill: parent
+            visible: root.framed
+            radius: Theme.panelRadius
+            color: Theme.panelBackground
+            border.width: Theme.borderWidth
+            border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent
+        }
 
         Flickable {
             id: scroll
             anchors.fill: parent
+            // Kept clear of the rounded corners.
+            anchors.margins: Math.ceil(Theme.panelRadius / 2)
             clip: true
             // The room of the bar is always kept: the wrapped height never depends on whether it shows.
             contentWidth: width - scrollBar.implicitWidth - Theme.menuRowSpacing

@@ -71,7 +71,7 @@ Item {
         property bool newest: false
         property string fontFamily: Theme.fontFamily
         radius: Theme.controlRadius
-        color: Theme.surface
+        color: Theme.panelInsetSurface
         border.width: Theme.borderWidth
         border.color: scroll.activeFocus ? Theme.accent : Theme.clear
         onNewestChanged: scroll.follow()

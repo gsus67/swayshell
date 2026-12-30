@@ -819,7 +819,83 @@ class TaskWindowTest(unittest.TestCase):
             self.assertTrue((task / "ready").is_file())
 
 
+# Added to a copy of the window: what it looks like once the runtime file of the shell is applied.
+LOOK_PROBE = """
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            console.info("RESULT " + JSON.stringify({
+                framed: root.framed, frame: frame.visible, radius: frame.radius, inset: scroll.x,
+                clear: Qt.colorEqual(window.color, Theme.clear), base: Qt.colorEqual(window.color, Theme.base),
+                fill: Qt.colorEqual(frame.color, Theme.panelBackground), glass: frame.color.a < 1,
+                light: Theme.light, language: I18n.language
+            }));
+            Qt.quit();
+        }
+    }
+"""
+
+
+@unittest.skipUnless(QS, "quickshell is not installed")
+class TaskWindowLookTest(unittest.TestCase):
+    def look(self, theme, *, mode="dark"):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell"
+            shell.mkdir()
+            for name in ("i18n", "themes"):
+                (base / name).symlink_to(ROOT / name, target_is_directory=True)
+            for name in ("core", "ui"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
+            (shell / "task.qml").write_text(qml.rstrip().removesuffix("}") + LOOK_PROBE + "}\n",
+                                            encoding="utf-8")
+            (base / "swayshell").mkdir()
+            palette = json.loads((ROOT / "themes" / f"{theme}.json").read_text(encoding="utf-8"))
+            (base / "swayshell/resolved.json").write_text(json.dumps({
+                "version": 1, "revision": "test", "theme": palette, "themeSource": "builtin",
+                "themeName": theme, "lang": "en", "layout": {}, "modules": {},
+                "bar": {"position": "top", "height": 26, "margin": 0, "panelMode": mode},
+            }), encoding="utf-8")
+            env = {**environment(directory),
+                   task_progress.TASK_ENV: str(task_progress.create("Title", directory))}
+            env.pop("SWAYSOCK", None)
+            env.pop("I3SOCK", None)
+            result = run_in_group([QS, "-p", str(shell / "task.qml"), "--no-color"], env=env, timeout=30)
+        output = result.stdout + result.stderr
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+            self.assertNotIn(error, output)
+        line = next((line for line in output.splitlines() if "RESULT " in line), None)
+        self.assertIsNotNone(line, output[-2500:])
+        return json.loads(line.split("RESULT ", 1)[1])
+
+    def test_the_retro_theme_keeps_the_square_window(self):
+        seen = self.look("retro-terminal")
+        self.assertEqual(
+            {key: seen[key] for key in ("framed", "frame", "radius", "inset", "base", "language")},
+            {"framed": False, "frame": False, "radius": 0, "inset": 0, "base": True, "language": "en"})
+
+    def test_the_other_themes_draw_their_own_rounded_frame(self):
+        for theme, radius in (("cielo", 8), ("eleven", 8), ("crystalshell", 16)):
+            with self.subTest(theme=theme):
+                seen = self.look(theme)
+                self.assertEqual(
+                    {key: seen[key] for key in ("framed", "frame", "radius", "inset", "clear", "fill")},
+                    {"framed": True, "frame": True, "radius": radius, "inset": radius / 2, "clear": True,
+                     "fill": True})
+
+    def test_the_window_takes_the_panel_mode_and_the_glass_of_the_theme(self):
+        self.assertTrue(self.look("cielo", mode="light")["light"])
+        self.assertTrue(self.look("crystalshell")["glass"])
+        self.assertFalse(self.look("cielo")["glass"])
+
+
 class TaskWiringTest(unittest.TestCase):
+    def test_the_polkit_prompt_follows_the_look_of_the_shell(self):
+        qml = (ROOT / "shell/core/PolkitPromptWindow.qml").read_text(encoding="utf-8")
+        self.assertIn("ResolvedLook { live: true }", qml)
+
     def test_the_window_tests_only_enable_qml_debug_logging(self):
         # "*.debug=true" floods the output and the RESULT line is sometimes lost.
         self.assertEqual(environment("/nonexistent")["QT_LOGGING_RULES"], "qml.debug=true")
