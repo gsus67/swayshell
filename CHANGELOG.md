@@ -14,6 +14,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la lista, al abrirse o cerrarse una ventana de su grupo o al cambiar de sitio su icono.
 - **Miniaturas de grupos grandes.** Un grupo con más de cinco ventanas se quedaba sin miniaturas si las
   que estaban a la vista no eran de las cinco primeras. Ahora van delante.
+- **Clic mientras cambia la lista.** En el dock y en la barra de tareas, si la entrada bajo el puntero
+  cambia entre pulsar y soltar, el clic se ignora.
+- **Teclado en el dock y la barra de tareas.** Al reordenarse la lista, el foco sigue a la misma
+  aplicación. El dock abre su menú con la tecla Menú y con Mayús+F10, como la barra.
+
+## v0.1.129
+
 - **Icono de las aplicaciones web.** Las páginas grandes (más de 512 KiB, ahora hasta 2 MiB) ya no
   pierden el icono que declaran. Una aplicación creada sin icono lo recupera al crearla otra vez con la
   misma dirección; si sigue sin poder obtenerse o usarse un icono válido, se avisa. Los sitios que redirigen a otra dirección siguen sin icono: no se siguen redirecciones.

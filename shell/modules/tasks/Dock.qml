@@ -51,6 +51,32 @@ Rectangle {
         viewport.contentY = 0;
     }
 
+    // Buttons are slots: the keyboard focus goes along with its application when the list is reordered.
+    property Item focusedButton: null
+    property string focusedKey: ""
+    // Buttons built. Set by hand, to read the focus before a list of another length rebuilds them.
+    property int shown: 0
+    Component.onCompleted: shown = entries.length
+    onEntriesChanged: {
+        const key = focusedButton?.focus ? focusedKey : "";
+        if (entries.length !== shown) {
+            contextMenu.close();
+            shown = entries.length;
+        }
+        if (key) followFocus(key);
+    }
+
+    function followFocus(key: string): void {
+        const index = entries.findIndex(item => TaskbarModel.noticeKey(item, taskbar?.grouping) === key);
+        const target = buttons.itemAt(index);
+        if (target) {
+            if (target !== focusedButton) target.forceActiveFocus();
+        } else if (focusedButton?.focus) {
+            // Its application is gone: the focus stays in the slot, which now holds another one.
+            focusedKey = TaskbarModel.noticeKey(entries[focusedButton.index] ?? ({}), taskbar?.grouping);
+        }
+    }
+
     // Icon whose notice was hidden by pressing it. Kept here: the buttons are rebuilt when the list changes length.
     property string dismissed: ""
     HoverHandler { onHoveredChanged: if (!hovered) dock.dismissed = "" }
@@ -155,8 +181,9 @@ Rectangle {
         }
 
         Repeater {
+            id: buttons
             // By number: a new list of the same length, as after a title change, keeps the buttons and their open menu.
-            model: dock.count
+            model: dock.shown
             IconButton {
                 id: button
                 required property int index
@@ -179,6 +206,11 @@ Rectangle {
                 // The open menu lists what the entry held when it was opened.
                 readonly property string menuKey: TaskbarModel.menuKey(modelData, dock.taskbar?.grouping)
                 onMenuKeyChanged: if (contextMenu.parent === button) contextMenu.close()
+                onFocusChanged: {
+                    if (!focus) return;
+                    dock.focusedButton = button;
+                    dock.focusedKey = noticeKey;
+                }
                 // A list reordered between press and release puts another entry under the pointer.
                 property string pressedKey: ""
                 readonly property bool moved: pressedKey !== "" && pressedKey !== menuKey
@@ -209,6 +241,13 @@ Rectangle {
                     onTapped: {
                         dock.dismissed = button.noticeKey;
                         dock.showMenu(button);
+                    }
+                }
+                Keys.onMenuPressed: dock.showMenu(button)
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                        dock.showMenu(button);
+                        event.accepted = true;
                     }
                 }
                 Rectangle {
