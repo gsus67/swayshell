@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.128
+
 - **La ventana de la máquina de Windows entra en mosaico.** Dos reglas nuevas en el bloque gestionado de
   sway (`floating disable`, para el cliente de FreeRDP de Wayland y para el de XWayland) la sacan de
   flotante al abrirse, para que ocupe su hueco como las demás. Las escriben las instalaciones nuevas y
