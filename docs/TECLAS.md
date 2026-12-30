@@ -12,6 +12,9 @@ La configuración base de Sway incluye estos atajos:
 | Shift+Print | Selecciona una región con slurp y la captura con grim |
 | Ctrl+Print | Copia la pantalla completa al portapapeles con grim y wl-copy |
 | Super | Abre o cierra Inicio |
+| Super+Espacio | Abre o cierra Inicio |
+| Super+Ctrl+Espacio | Alterna el foco entre ventanas flotantes y en mosaico (antes en Super+Espacio) |
+| Alt+F4 | Cierra la ventana enfocada |
 | Alt+Tab / Alt+Shift+Tab | Recorre las ventanas del layout actual, hacia delante o hacia atrás |
 | Super+Tab | Abre o cierra la vista de tareas (solo `eleven` y `crystalshell`) |
 | Super+E | Abre la pantalla de inicio de Archivos (`swayshellctl files`) |
