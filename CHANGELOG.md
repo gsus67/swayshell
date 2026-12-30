@@ -14,7 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   solo permite capturar pantallas enteras, así que no hay miniatura de las ventanas que no están a la
   vista, de las que puede tapar una flotante ni de las de una pantalla girada: en su lugar aparecen el
   icono y «No está a la vista». Se captura un fotograma cada vez que se abre el aviso; se queda en
-  memoria y no se escribe en disco.
+  memoria y no se escribe en disco. Si una notificación, un panel o el dock tapan
+  la ventana en ese momento, pueden salir dentro de la miniatura.
 - **Un programa recién instalado muestra su icono sin reiniciar nada.** Inicio, el dock y la barra de
   tareas lo dejaban con el icono genérico, porque el shell no vuelve a leer el tema de iconos después de
   arrancar. Ahora, si el tema no lo da, se usa el archivo que instaló el paquete (`hicolor` o `pixmaps`),
