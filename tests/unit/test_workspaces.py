@@ -393,6 +393,50 @@ ShellRoot {
                 self.assertTrue(in_use["inUseLine"])
                 self.assertEqual(in_use["lines"], [])
 
+    def test_in_use_line_spans_a_long_workspace_name(self):
+        result = self._probe("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    Item {
+        Workspaces.Widget {
+            id: bar
+            width: implicitWidth
+            height: Theme.controlHeight
+            settings: ({count: 1})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: [[1, "1"], [6, "6: gpq"]].map(([number, name]) => ({
+                number, name, monitor: {name: "TEST"}, active: false, urgent: false, occupied: true}))}})
+        }
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        onTriggered: {
+            const buttons = bar.children[1].children.filter(item => item.workspaceIndicator);
+            console.log("RESULT " + JSON.stringify({least: Math.round(10 * Theme.barScale),
+                buttons: Array.from(buttons).map(button => {
+                    const line = button.children.find(item => item.objectName === "occupiedMark");
+                    return {visible: line.visible, line: line.width, caption: button.children[1].width,
+                        button: button.width};
+                })}));
+            Qt.quit();
+        }
+    }
+}
+""")
+        digit, named = result["buttons"]
+        self.assertTrue(digit["visible"])
+        self.assertTrue(named["visible"])
+        self.assertEqual(digit["line"], max(result["least"], digit["caption"]))
+        self.assertGreater(named["caption"], result["least"])
+        self.assertEqual(named["line"], named["caption"])
+        self.assertLessEqual(named["line"], named["button"])
+
     def _probe(self, qml):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

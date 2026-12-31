@@ -274,7 +274,8 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height) / 2 - height) / 2))
-        width: Math.round(10 * Theme.barScale)
+        // Never shorter than under a single digit, and as wide as a long name.
+        width: Math.max(Math.round(10 * Theme.barScale), captionRow.width)
         height: Math.max(2, Theme.scaled(2))
         color: caption.color
         visible: button.workspaceIndicator && button.occupied && !button.highlighted && !button.urgent
