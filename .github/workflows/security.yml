@@ -251,22 +251,30 @@ jobs:
           # barra invertida en una expresion regular extendida.
           speed_re="re\.fullmatch\(r\"https://speed[\][.]${cf}[\][.]com/__down[\][?]bytes=[\]d[+]\","
           speed_test="${speed_up}|${speed_down0}:|\[${speed_up}\]:|self\.assertEqual\(lat\.count\(${speed_down0}\),|self\.assertEqual\(first\.count\(${speed_down0}\),|self\.assertEqual\(down\.count\(${speed_down100k}\),|self\.assertEqual\(final_down\.count\(${speed_down50m}\),|arg\.startswith\(\"${speed_base}/\"\)\]|urls\[0\]\.startswith\(\"${speed_base}/__down\?bytes=\"\):|${speed_re}"
+          # Navegadores: cada token del navegador de Goo[g]le, exacto y con su puntuacion. Donde el
+          # token es la palabra suelta, la linea completa se exige en allowed_line.
+          chrome_id="com\.${g}\.Chrome"
+          chrome_ref="\"app/${chrome_id}//stable\""
+          chrome_desktop="\[\"${chrome_id}\.desktop\",|\"${g}-chrome\.desktop\"\]\],"
+          chrome_doc="^\| Goo[g]le Chrome \| Flathub ${bt}com\.goo[g]le\.Chrome${bt} \(sin verificar\) \| Flathub \(sin verificar\) \|\$"
+          agy_doc="^(  tu usuario: )?${bt}${agy_cli}${bt},\$"
           declare -A allowed=(
             ['./.github/workflows/osv.yml']="${g}/osv-scanner-action/\.github/workflows/osv-scanner-reusable\.yml@[0-9a-f]{40}"
             ['./AGENTS.md']="${bt}${agy_cli}${bt}"
             ['./docs/INSTALACION.md']="${bt}${fonts}${bt}"
             ['./docs/MODULOS.md']="$fonts"
-            ['./docs/STARTMENU.md']="${bt}${agy_cli}${bt},"
-            ['./i18n/en.json']="$dns_i18n"
-            ['./i18n/es.json']="$dns_i18n"
+            ['./docs/STARTMENU.md']="${bt}${agy_cli}${bt},|Goo[g]le|${bt}${chrome_id}${bt}"
+            ['./i18n/en.json']="${dns_i18n}|\"Goo[g]le"
+            ['./i18n/es.json']="${dns_i18n}|\"Goo[g]le"
             ['./scripts/install.sh']="${chrome}|\[${g}-noto-color-emoji-fonts\]=${g}-noto-color-emoji-fonts|\[symbols-font\]=${g}-noto-sans-symbols-2-fonts|'${g}-noto-color-emoji-fonts:Noto|sway-systemd[|]xdg-desktop-portal[|]xdg-desktop-portal-wlr[|]xdg-desktop-portal-gtk[|]gnome-keyring[|]libsecret[|]${g}-noto-color-emoji-fonts\)"
             ['./shell/icons/CREDITS']="$agy_root"
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='Goo[g]le'
             ['./shell/core/SpeedModel.js']="$speed_js"
             ['./shell/core/SwayKeys.js']="\"${g}-chrome-stable\":"
             ['./shell/modules/network/Panel.qml']="${dns_cf}\},|${dns_g}\},"
+            ['./shell/modules/startmenu/Panel.qml']="$chrome_desktop"
             ['./shell/modules/startmenu/cleanup.py']="\"${g}-chrome\":"
-            ['./shell/modules/startmenu/maintenance.py']="\"${agy_cli}\"\),|\"${agy_root}\",|\"/usr/bin/${chrome}\","
+            ['./shell/modules/startmenu/maintenance.py']="\"${agy_cli}\"\),|\"${agy_root}\",|\"/usr/bin/${chrome}\",|\(\(\"/usr/bin/${g}-chrome-stable\",|\"/usr/bin/${g}-chrome\"\),|${chrome_ref},"
             ['./tests/unit/test_docs_match_code.py']="\"${g}-noto-sans-symbols-2-fonts\",|\"${g}-noto-color-emoji-fonts\"\}\)"
             ['./tests/unit/test_install.py']="\"${chrome}\","
             ['./tests/unit/test_install_packages.py']="<${g}-noto-sans-symbols-2-fonts>\",|${g}-noto-sans-symbols-2-fonts\)"
@@ -274,6 +282,7 @@ jobs:
             ['./tests/unit/test_shell_ui.py']="\[${dns_cf},|${dns_g}\]\.map\(key"
             ['./tests/unit/test_speed_test.py']="$speed_test"
             ['./tests/unit/test_startmenu_maintenance.py']="\"${agy_cli}\","
+            ['./tests/unit/test_startmenu_tools.py']="\(${chrome_ref},"
             ['./tests/unit/test_startmenu_packages.py']="\"/usr/bin/${g}-chrome\",|\"/usr/bin/${g}-chrome\"\},|\(\"/usr/bin/${g}-chrome-stable\","
           )
 
@@ -284,7 +293,9 @@ jobs:
           # its"), no en un aviso de copyright ni en otra frase. En i18n, la clave y su valor solo
           # valen juntos, en su propia linea: un "Goo[g]le" suelto en otra clave falla.
           i18n_line="^  ${dns_cf}: \"Cloud[f]lare\",\$|^  ${dns_g}: \"Goo[g]le\",\$"
+          i18n_line+="|^  \"startmenu\.tool_chrome\": \"Goo[g]le Chrome\",\$"
           declare -A allowed_line=(
+            ['./docs/STARTMENU.md']="${chrome_doc}|${agy_doc}"
             ['./i18n/en.json']="$i18n_line"
             ['./i18n/es.json']="$i18n_line"
             ['./shell/icons/licenses/BSD-3-Clause-chromium.txt']='^//    \* Neither the name of Goo[g]le LLC nor the names of its$'

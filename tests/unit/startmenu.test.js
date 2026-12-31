@@ -50,6 +50,8 @@ assert.equal(Requirements.actionReason("tool-gimp", {...ready, foot: false}), "s
 assert.equal(Requirements.actionReason("task-manager", ready), null);
 for (const [removals, state] of [[{}, "missing"], [{creation: ["gimp"]}, "present"]])
     assert.equal(Search.catalogState({app: "creation:gimp"}, {removals, launcher: () => null}), state);
+for (const [removals, state] of [[{}, "missing"], [{browsers: ["brave"]}, "present"]])
+    assert.equal(Search.catalogState({app: "browsers:brave"}, {removals, launcher: () => null}), state);
 assert.equal(Requirements.actionReason("ssh-server", Object.assign({}, ready, {terminal: false})),
     "startmenu.terminal_missing");
 assert.equal(Requirements.actionReason("localsend", Object.assign({}, ready, {terminal: false})), "");
