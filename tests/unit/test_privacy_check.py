@@ -58,7 +58,9 @@ class ScanTest(unittest.TestCase):
                      PERSON.replace(AT, "&#64;"), PERSON.replace(AT, "&#x40;"), PERSON.replace(AT, "&commat;"),
                      PERSON.replace(AT, "%26%2364%3B"), '"persona falsa"' + AT + "correo-real.es",
                      "&quot;persona&quot;" + AT + "correo-real.es", "noreply" + AT + "correo-real.es",
-                     "no-reply" + AT + "correo-real.es"):
+                     "no-reply" + AT + "correo-real.es", PERSON.replace(AT, "%2540"),
+                     PERSON.replace(AT, "\\u0040"), PERSON.replace(AT, "\\\\u0040"),
+                     PERSON.replace(AT, "%5Cu0040")):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan(text))
 
@@ -153,6 +155,7 @@ class ImageTest(unittest.TestCase):
             "tras el zlib": png((b"zTXt", b"Author\0\0" + zlib.compress(b"limpio") + value)),
             "iTXt": png((b"iTXt", b"Author\0\0\0\0\0" + value)),
             "iTXt comprimido": png((b"iTXt", b"Author\0\x01\0es\0Autor\0" + packed)),
+            "iCCP": png((b"iCCP", b"perfil\0\0" + packed)),
             "eXIf": png((b"IDAT", b"x"), (b"eXIf", value)),
             "tras IEND": png((b"IEND", b""), tail=value),
             "PNG cortado": png(tail=value),
@@ -176,6 +179,8 @@ class ImageTest(unittest.TestCase):
             "iTXt sin final": png((b"iTXt", b"k\0\x01\0\0\0" + packed[:-4])),
             "suma errónea": png((b"zTXt", b"k\0\0" + packed[:-1] + bytes([packed[-1] ^ 1]))),
             "bloque cortado": png((b"zTXt", b"k\0\0" + packed))[:-8],
+            "iCCP sin final": png((b"iCCP", b"k\0\0" + packed[:-4])),
+            "iCCP cortado": png((b"iCCP", b"k\0\0" + packed))[:-8],
         }
         for name, data in samples.items():
             with self.subTest(name=name), self.assertRaises((ValueError, zlib.error)):

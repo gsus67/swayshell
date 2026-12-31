@@ -86,6 +86,9 @@ SESSIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r"\.claude/projects/\S{0,200}?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
 ))
 
+# Arroba escrita como escape (`\u0040`, con una o más barras). Solo empieza en la primera barra: tiempo lineal.
+ESCAPED_AT = re.compile(r"(?<!\\)\\+u0040")
+
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Tope al descomprimir un texto de un PNG: uno mayor no se revisa y el control falla.
 MAX_TEXT = 4 * 1024 * 1024
@@ -94,7 +97,7 @@ JPEG_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
 
 
 def inflate(data: bytes) -> bytes:
-    """Abre un texto comprimido de un PNG, con lo que lo siga; si está dañado o cortado, el control falla."""
+    """Abre un texto o perfil comprimido de un PNG, con lo que lo siga; si está dañado o cortado, el control falla."""
     decompressor = zlib.decompressobj()
     text = decompressor.decompress(data, MAX_TEXT)
     if len(text) >= MAX_TEXT:
@@ -110,14 +113,14 @@ def png_parts(data: bytes) -> Iterator[bytes]:
     while position + 12 <= len(data):
         end = position + 12 + int.from_bytes(data[position:position + 4], "big")
         if end > len(data):
-            if data[position + 4:position + 8] in {b"zTXt", b"iTXt"}:
-                raise ValueError("bloque de texto PNG cortado")
+            if data[position + 4:position + 8] in {b"zTXt", b"iTXt", b"iCCP"}:
+                raise ValueError("bloque comprimido PNG cortado")
             break
         kind, body = data[position + 4:position + 8], data[position + 8:end - 4]
         position = end
         if kind in {b"IDAT", b"fdAT"}:
             continue
-        if kind == b"zTXt":
+        if kind in {b"zTXt", b"iCCP"}:  # nombre, método y datos comprimidos
             keyword, _, rest = body.partition(b"\0")
             body = keyword + b"\n" + inflate(rest[1:])
         elif kind == b"iTXt":
@@ -199,13 +202,15 @@ def email_allowed(path: str | None, local: str, domain: str) -> bool:
 def scan(text: str, path: str | None = None) -> list[tuple[int, str]]:
     """Devuelve (línea, motivo) de cada hallazgo, sin el valor.
 
-    Mira también el texto sin NUL, sin `%XX` y sin entidades HTML.
+    Mira también el texto sin NUL, sin `%XX` (una o dos veces), sin entidades HTML y con `\\u0040` como arroba.
     """
     found = set()
     variants = [text, text.replace("\0", "")] if "\0" in text else [text]
     for variant in variants:
         for number, line in enumerate(variant.split("\n"), 1):
-            for candidate in {line, unquote(line), html.unescape(unquote(line))}:
+            once = unquote(line)
+            decoded = {line, once, html.unescape(once), html.unescape(unquote(once))}
+            for candidate in decoded | {ESCAPED_AT.sub("@", item) for item in decoded}:
                 if "@" in candidate and any(
                         not email_allowed(path, *match.groups()) for match in EMAIL.finditer(candidate)):
                     found.add((number, "correo electrónico"))

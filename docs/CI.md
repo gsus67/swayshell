@@ -121,7 +121,8 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   `noreply` admitidas son las de la lista exacta del script y las de
   `users.noreply.github.com`. En las
   imágenes PNG, JPEG y WEBP revisa los metadatos, no los píxeles comprimidos; un
-  texto comprimido de un PNG dañado o cortado también lo hace fallar. La
+  texto o perfil de color comprimido de un PNG dañado o cortado también lo hace
+  fallar. La
   lógica y las excepciones explícitas están en `tests/privacy_check.py` y las
   comprueba `tests/unit/test_privacy_check.py`. Solo detecta las formas de
   enlace y de identificador de sesión que enumera el script; otras no se ven.
