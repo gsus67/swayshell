@@ -24,6 +24,14 @@ assert.equal(JSON.stringify(tree), original);
 assert.equal(model.windows(null), null);
 assert.equal(model.windows({type: 'workspace'}), null);
 assert.deepEqual(clean(model.windows({type: 'root'})), []);
+// Workspaces for "move to" come from the tree (#641): numbered in order, then named, no scratchpad.
+const area = (name, num) => ({type: 'workspace', name, num});
+assert.deepEqual(clean(model.workspaces({type: 'root', nodes: [
+    {type: 'output', name: '__i3', nodes: [area('__i3_scratch', -1)]},
+    {type: 'output', name: 'DP-1', nodes: [area('chat', -1), area('9', 9)]},
+    {type: 'output', name: 'DP-2', nodes: [area('2: web', 2)]},
+]})), [{number: 2, name: '2: web'}, {number: 9, name: '9'}, {number: -1, name: 'chat'}]);
+assert.deepEqual(clean(model.workspaces(null)), []);
 const editor = {id: 'editor.desktop', name: 'Editor', icon: 'editor'};
 const legacy = {id: 'old-editor.desktop', startupClass: 'LegacyEditor'};
 const pinned = {id: 'org.example.Viewer.desktop', name: 'Viewer'};
@@ -132,10 +140,23 @@ for (const bad of [0, -1, '2', '2; kill', NaN, Infinity, 1.5]) {
     if (typeof bad !== 'string') assert.equal(model.moveCommand(2, bad), '');
 }
 assert.equal(model.moveCommand(2, 'Notes'), '[con_id=2] move container to workspace "Notes"');
-assert.equal(model.moveCommand(2, 'Notes "draft"\\archive'),
-    '[con_id=2] move container to workspace "Notes \\"draft\\"\\\\archive"');
-assert.equal(model.moveCommand(2, 'a"; kill; "b'), '[con_id=2] move container to workspace ' + JSON.stringify('a"; kill; "b'));
+// Sway keeps backslashes and only strips quotes: nothing is escaped.
+for (const [name, quoted] of [
+    ['a\\b', '"a\\b"'], ['a\\\\b', '"a\\\\b"'], ['a\\', '"a"\\'], ['a\\\\', '"a\\\\"'], ['\\', '""\\'],
+    ['a\\"b', '"a\\"b"'], ["a\\'b", '"a\\\'b"'], ["a'b", '"a\'b"'],
+    ['Notes "draft"\\archive', '"Notes "\'"draft"\\archive\''],
+    ['a"; kill; "b', '"a"\'"; kill; "b\''],
+    ['a"\'b', '"a"\'"\'"\'b"'],
+]) assert.equal(model.moveCommand(2, name), '[con_id=2] move container to workspace ' + quoted);
 for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
+// Sway reads '\;' as part of the name: an odd run of backslashes at the end gets one command per window.
+const group = name => clean(model.groupCommands([2, 3].map(id => model.moveCommand(id, name))));
+const sent = quoted => [2, 3].map(id => `[con_id=${id}] move container to workspace ${quoted}`);
+for (const [name, quoted] of [['a\\', '"a"\\'], ['a\\\\\\', '"a\\\\"\\'], ['\\', '""\\']])
+    assert.deepEqual(group(name), sent(quoted));
+for (const [name, quoted] of [['a\\\\', '"a\\\\"'], ['Notes', '"Notes"']])
+    assert.deepEqual(group(name), [sent(quoted).join('; ')]);
+assert.deepEqual(clean(model.groupCommands([])), []);
 assert.equal(JSON.stringify([windows, catalog]), before);
 // A click asks which window only when the entry holds several, focused or not.
 assert.equal(model.asksWindow({windows: [{id: 7, active: true}, {id: 8}]}), true);

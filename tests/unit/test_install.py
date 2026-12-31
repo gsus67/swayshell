@@ -175,8 +175,8 @@ class InstallTests(unittest.TestCase):
             "systemctl",
             # Bluetooth is left out of the log: these tests are about the shell's own units.
             'case "$*" in *" bluetooth.service") exit 0 ;; esac\n'
-            # Left out of the log too, and active unless a test says otherwise: whether the installer asks
-            # depends on the host having the session script of sway-systemd.
+            # Left out of the log too, and active unless a test says otherwise: the installer then never
+            # looks for the session script of sway-systemd on this computer.
             'if [ "$*" = "--user is-active --quiet sway-session.target" ]; then '
             '[ ! -f "$HOME/target-inactive" ]; exit $?; fi\n'
             'printf "%s\\n" "$*" >> "$HOME/systemctl.log"\n'
@@ -4987,6 +4987,14 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("--user stop swayshell.service swayshell-polkit.service", calls)
                 # Without the script running, the installer starts them itself.
                 self.assertEqual([call for call in calls if call in direct], direct if swaymsg_fails else [])
+
+    def test_install_with_an_active_session_target_does_not_read_the_session_script_of_the_computer(self):
+        self.set_sway_session()
+        # The trace of Bash shows every file test, whether or not this computer has the script.
+        result = self.run_command(shutil.which("bash", path=os.defpath), "-x", str(ROOT / "scripts/install.sh"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("systemctl --user is-active --quiet sway-session.target", result.stderr)
+        self.assertNotIn("-x /usr/libexec/sway-systemd/session.sh ]]", result.stderr)
 
     def test_an_install_without_a_login_block_leaves_the_profiles_alone(self):
         profile = self.home / ".profile"

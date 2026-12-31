@@ -617,13 +617,16 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_lock_screen_holds_the_pictures_and_a_failed_read_is_retried_twice(self):
-        # The unreadable tree of the probe is reported by the service: that warning is expected.
-        data = self.probe(THUMBNAIL_SERVICE_PROBE, expected=("swayshell: taskbar: SyntaxError: JSON.parse",))
+        # The trees of the probe that fail are reported by the service: those warnings are expected.
+        data = self.probe(THUMBNAIL_SERVICE_PROBE, expected=("swayshell: taskbar: SyntaxError: JSON.parse",
+                                                             "swayshell: taskbar: TypeError"))
         # Unlocked, locked, a notice without the lock, neither.
         self.assertEqual(data["paused"], [False, True, True, False])
         # A failed command, an unreadable tree, a third failure: no third retry.
         self.assertEqual(data["failed"], [[1, True], [2, True], [2, False]])
         self.assertEqual(data["read"], 0)
+        # A tree that cannot be applied does not restart the count.
+        self.assertEqual(data["unapplied"], [1, 2, 2])
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         self.assertIn("locked: sessionLockScreen.locked || sessionLockScreen.lockPending", shell)
 
@@ -635,7 +638,26 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
-        data = self.probe(NOTICE_PROBE)
+        self.assert_notice_and_menu(NOTICE_PROBE)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_the_mark_of_the_taskbar_needs_no_frame_before_it_is_measured(self):
+        # Each theme is measured in the turn that sets it: Qt cannot lay anything out in between (#644).
+        probe = STACK_PROBE.replace(
+            "onTriggered: { root.step(); root.phase++; }",
+            "onTriggered: { const changed = root.phase < 15 && root.phase % 5 === 0; root.step(); root.phase++; "
+            "if (changed) { root.step(); root.phase++; } }")
+        self.assertNotEqual(probe, STACK_PROBE)
+        data = self.probe(probe, files={"probe.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
+        for theme, tail in (("retro-terminal", 0.99), ("eleven", 1.99), ("crystalshell", 0.99)):
+            for surface in ("taskbar", "pictured"):
+                with self.subTest(theme=theme, surface=surface):
+                    self.assertGreaterEqual(data[theme][surface]["gap"], 1.99, data[theme])
+                    self.assertGreaterEqual(data[theme][surface]["tail"], tail, data[theme])
+
+    def assert_notice_and_menu(self, source):
+        data = self.probe(source)
         expected = dict.fromkeys(("window", "shown", "text", "plain", "bounded", "clear",
                                   "menuShown", "menuBounded", "menuClear"), True)
         for theme in ("retro-terminal", "cielo", "crystalshell", "eleven"):
@@ -913,6 +935,8 @@ ShellRoot {
         const mark = find(button, markName);
         // What the icon paints: the glyph's slot is wider than its ink.
         const row = find(button, "captionRow");
+        // A Row places its items before a frame, which may not have come since the theme changed.
+        row.forceLayout();
         const glyph = find(button, "glyph");
         const icon = glyph.visible
             ? glyph.mapToItem(button, (glyph.width - glyph.inkSize) / 2, 0, glyph.inkSize, glyph.height)
@@ -977,10 +1001,11 @@ ShellRoot {
             const button = find(widget, "taskbarItem-" + index);
             const stack = find(button, "taskbarStack");
             const row = find(button, "captionRow");
+            // First: it lays the row out.
+            const fit = cards(button, "taskbarStack", "taskbarIndicator");
             const icon = row.mapToItem(button, 0, 0, row.width, row.height);
             const sides = (stack.visible ? marks(stack) : []).map(mark =>
                 mark.mapToItem(button, 0, 0, mark.width, mark.height).x < icon.x ? "left" : "right");
-            const fit = cards(button, "taskbarStack", "taskbarIndicator");
             return {sides: sides, icon: JSON.stringify([button.width, icon.x, icon.y, icon.width, icon.height]),
                 fits: fit.inside && fit.clear && fit.apart};
         });
@@ -1882,6 +1907,19 @@ ShellRoot {
             && menu.contentItem.contentHeight > menu.height && menu.contentItem.interactive;
     }
     property int extra: 0
+    property double since: 0
+    property bool broken: false
+    // Qt lays out before a frame, and a busy machine runs the next tick without one: what does not hold
+    // yet is read again. What stays wrong for three seconds is reported, and nothing is awaited after it.
+    function settled(values) {
+        if (broken || Object.values(values).every(value => value === true)) {
+            since = 0;
+            return true;
+        }
+        if (since === 0) since = Date.now();
+        broken = Date.now() - since > 3000;
+        return broken;
+    }
     // After every theme and edge: a menu that grows while open, and a pressed icon.
     function finish() {
         if (extra === 0) {
@@ -1897,10 +1935,13 @@ ShellRoot {
             widget.contextMenu.entry = mock.entry(12);
         } else if (extra === 3) {
             const menu = widget.contextMenu;
-            result.grown = {taller: menu.height > result.grown.small,
+            const grown = {taller: menu.height > result.grown.small,
                 clear: clear(widget.lastMenuOffset, menu.width, menu.height)};
+            if (!settled(grown)) return;
+            result.grown = grown;
             menu.close();
         } else if (extra === 4) {
+            if (!settled({closed: !widget.menuOpen})) return;
             const popup = tip();
             popup.delay = 0;
             popup.pointed = true;
@@ -1933,7 +1974,6 @@ ShellRoot {
                 root.finish();
                 return;
             }
-            root.phase++;
             const theme = root.themes[Math.floor(index / root.edges.length)];
             const edge = root.edges[index % root.edges.length];
             const key = theme + " " + edge;
@@ -1947,7 +1987,7 @@ ShellRoot {
                 const popup = root.tip();
                 const lines = root.noticeLines().concat(root.cardTitles(popup.contentItem, []));
                 const text = lines.map(line => line.text).join("\\n");
-                root.result[key] = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
+                const seen = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
                     text: [root.longTitle, root.unbroken,
                         I18n.t("taskbar.more_windows", {count: 25})].every(line => text.includes(line))
                         && !text.includes("6 <b>"),
@@ -1955,15 +1995,19 @@ ShellRoot {
                     bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight
                         && popup.implicitWidth <= widget.Screen.width,
                     clear: root.clear(popup.at, popup.implicitWidth, popup.implicitHeight)};
+                if (!root.settled(seen)) return;
+                root.result[key] = seen;
                 popup.visible = false;
                 widget.showMenu(root.button());
             } else {
                 const menu = widget.contextMenu;
-                root.result[key].menuShown = menu.visible;
-                root.result[key].menuBounded = root.menuBounded();
-                root.result[key].menuClear = root.clear(widget.lastMenuOffset, menu.width, menu.height);
+                const seen = {menuShown: menu.visible, menuBounded: root.menuBounded(),
+                    menuClear: root.clear(widget.lastMenuOffset, menu.width, menu.height)};
+                if (!root.settled(seen)) return;
+                Object.assign(root.result[key], seen);
                 menu.close();
             }
+            root.phase++;
         }
     }
 }
@@ -2087,7 +2131,7 @@ import Quickshell
 import qs.core
 ShellRoot {
     id: root
-    property var result: ({paused: [], failed: []})
+    property var result: ({paused: [], failed: [], unapplied: []})
     TaskbarService { id: taskbar }
     // Longer than the wait before a read: there is no Sway here, so none is started.
     Timer {
@@ -2107,9 +2151,15 @@ ShellRoot {
             if (step < 3) {
                 taskbar.treeReader.finished(step === 1 ? 0 : 1, "not json");
                 root.result.failed.push([taskbar.retries, taskbar.reading]);
-            } else {
+            } else if (step === 3) {
                 taskbar.treeReader.finished(0, JSON.stringify({id: 1, type: "root", nodes: []}));
                 root.result.read = taskbar.retries;
+            } else if (step < 7) {
+                // Its windows are read, but it cannot be applied: an app_id that is not text.
+                taskbar.treeReader.finished(0, JSON.stringify(
+                    {id: 1, type: "root", nodes: [{id: 2, type: "con", app_id: 5}]}));
+                root.result.unapplied.push(taskbar.retries);
+            } else {
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

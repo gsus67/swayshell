@@ -2056,8 +2056,8 @@ if in_sway; then
     # XDG_SESSION_TYPE=wayland and ends by itself when the target is already active.
     session_pending=false
     if ! $no_reload; then
-        if [[ -x /usr/libexec/sway-systemd/session.sh ]] &&
-            ! systemctl --user is-active --quiet sway-session.target; then
+        if ! systemctl --user is-active --quiet sway-session.target &&
+            [[ -x /usr/libexec/sway-systemd/session.sh ]]; then
             # The script runs asynchronously and the target it starts brings both units up, in order.
             # One left running is stopped first: no restart pulls the portal in before the target (#522).
             systemctl --user stop "$unit" "$polkit_unit"

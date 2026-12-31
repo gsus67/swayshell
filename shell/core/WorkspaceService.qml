@@ -1,37 +1,69 @@
 import QtQuick
 import Quickshell
 import Quickshell.I3
+import "TaskbarModel.js" as Model
 
 // Publish plain workspace data and keep Sway IPC operations inside the service.
 Scope {
     id: service
 
+    property var listed: [] // {id, number, name, output, urgent}, from the tree
     property var occupiedNames: new Set()
-    // Quickshell keeps the focus of a removed output, so the focused workspace is followed here.
     property var followedWorkspace: null // {id, output}: a rename keeps the id
     property int focusEvents: 0
     property int focusEventsAtRead: 0
-    readonly property string focusedOutput: followedWorkspace?.output ?? "" // never I3.focusedMonitor, dangling too
+    readonly property string focusedOutput: followedWorkspace?.output ?? ""
     // Id of the workspace each output shows, by output name: the first of its "focus" list in the
-    // tree, then the "focus" events. Quickshell's own flag reads the monitor it keeps for the workspace.
+    // tree, then the "focus" events.
     property var shown: ({})
     property var shownDuringRead: ({}) // from the events a tree being read may not include yet
-    readonly property var values: I3.workspaces.values.map(workspace => {
-        const output = workspace.lastIpcObject?.output ?? "";
-        const focused = followedWorkspace !== null ? workspace.lastIpcObject?.id === followedWorkspace.id : workspace.focused;
-        return {
-            number: workspace.number,
-            name: workspace.name,
-            // Never workspace.monitor: Quickshell can keep it dangling after its output is removed.
-            monitor: output ? {name: output} : null,
-            focused: focused,
-            // Until the tree or an event names the one of its output, the listed "visible" tells.
-            active: shown[output] !== undefined ? shown[output] === workspace.lastIpcObject.id
-                : focused || workspace.lastIpcObject?.visible === true,
-            urgent: workspace.urgent,
-            occupied: occupiedNames.has(workspace.name)
-        };
-    })
+    property var listedDuringRead: ({}) // by id, the areas of those events
+    // Reads again after a failed one, so far.
+    property int retries: 0
+    // Never Quickshell's I3.workspaces: see SwayIpc (#641).
+    readonly property var values: listed.map(workspace => ({
+        number: workspace.number,
+        name: workspace.name,
+        monitor: {name: workspace.output},
+        focused: followedWorkspace?.id === workspace.id,
+        active: shown[workspace.output] === workspace.id,
+        urgent: workspace.urgent,
+        occupied: occupiedNames.has(workspace.name)
+    }))
+
+    // A tree node or the "current" of an event.
+    function workspaceEntry(node, output): var {
+        return {id: node.id, number: node.num, name: node.name, output: output, urgent: node.urgent === true};
+    }
+
+    // The area of an event is listed at once: until the next tree, none would be marked as the current one.
+    function publishWorkspace(current): void {
+        const entry = workspaceEntry(current, current.output);
+        const known = service.listed.some(workspace => workspace.id === entry.id);
+        service.listed = known ? service.listed.map(workspace => workspace.id === entry.id ? entry : workspace)
+            : service.listed.concat([entry]);
+        service.listedDuringRead = Object.assign({}, service.listedDuringRead, {[entry.id]: entry});
+    }
+
+    // A failed read would leave the areas as they were until the next event: read again, but only twice.
+    function retry(): void {
+        if (retries >= 2) return;
+        retries++;
+        refresh.start();
+    }
+
+    function listedWorkspaces(tree): var {
+        const result = [];
+        for (const output of tree.nodes ?? []) {
+            if (output.name === "__i3")
+                continue;
+            for (const node of output.nodes ?? []) {
+                if (node.type === "workspace")
+                    result.push(workspaceEntry(node, output.name));
+            }
+        }
+        return result;
+    }
 
     function occupiedWorkspaceNames(tree): var {
         const names = new Set();
@@ -81,9 +113,15 @@ Scope {
     }
 
     function applyTree(tree): void {
+        const listed = listedWorkspaces(tree);
         const occupied = occupiedWorkspaceNames(tree);
         const visible = shownWorkspaces(tree);
         const focused = focusedWorkspace(tree);
+        for (const entry of Object.values(service.listedDuringRead)) {
+            if (!listed.some(workspace => workspace.id === entry.id))
+                listed.push(entry);
+        }
+        service.listed = listed;
         service.occupiedNames = occupied;
         // A focus event received during the read is newer than this tree.
         service.shown = Object.assign(visible, service.shownDuringRead);
@@ -100,48 +138,45 @@ Scope {
             } catch (error) {
                 return;
             }
-            if (event.type === "workspace" && change === "focus") {
+            if (event.type === "workspace" && ["init", "focus", "empty"].includes(change)) {
                 let current;
                 try {
                     current = JSON.parse(event.data).current;
                 } catch (error) {
                     return;
                 }
-                if (current?.id && current.output) {
-                    const entry = {[current.output]: current.id};
-                    service.followedWorkspace = {id: current.id, output: current.output};
-                    service.focusEvents++;
-                    service.shown = Object.assign({}, service.shown, entry);
-                    service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
+                if (change === "empty") {
+                    // Closed during a read: the tree that does not have it is right.
+                    delete service.listedDuringRead[current?.id];
+                } else if (current?.id && current.output) {
+                    service.publishWorkspace(current);
+                    if (change === "focus") {
+                        const entry = {[current.output]: current.id};
+                        service.followedWorkspace = {id: current.id, output: current.output};
+                        service.focusEvents++;
+                        service.shown = Object.assign({}, service.shown, entry);
+                        service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
+                    }
                 }
             }
-            // Quickshell drops the "move" of a workspace it does not know, as when an output returns,
-            // and keeps the old name after a "rename": both need the workspaces listed again.
-            if (event.type === "workspace" && ["move", "rename"].includes(change))
-                refresh.relist = true;
-            if (["new", "close", "move", "floating", "init", "empty", "rename", "reload"].includes(change))
+            if (["new", "close", "move", "floating", "init", "empty", "rename", "reload", "urgent"].includes(change)) {
+                service.retries = 0;
                 refresh.start();
+            }
         }
     }
 
     Timer {
         id: refresh
 
-        property bool relist: false
-
         interval: 75
         onTriggered: {
-            if (relist) {
-                relist = false;
-                // Only the workspaces: listing the monitors again makes Quickshell read the workspace
-                // each one showed, which it may have deleted already (an empty one that a move closed).
-                I3.refreshWorkspaces();
-            }
             if (treeReader.busy)
                 restart();
-            else if (I3.socketPath) {
+            else if (SwayIpc.socketPath) {
                 service.focusEventsAtRead = service.focusEvents;
                 service.shownDuringRead = {};
+                service.listedDuringRead = {};
                 treeReader.run(["--raw", "--type", "get_tree"]);
             }
         }
@@ -156,26 +191,34 @@ Scope {
         declared: true
         Component.onCompleted: refresh.start()
         onFinished: (code, data) => {
-            if (code !== 0)
+            if (code !== 0) {
+                service.retry();
                 return;
+            }
             try {
                 const tree = JSON.parse(data);
-                if (tree?.type === "root")
-                    service.applyTree(tree);
+                if (tree?.type !== "root")
+                    return service.retry();
+                service.applyTree(tree);
+                // Only after it: a tree that cannot be applied must not restart the count.
+                service.retries = 0;
             } catch (error) {
                 // Keep the previous snapshot if the response is incomplete.
+                service.retry();
             }
         }
     }
 
     function activate(entry: var, output: var): void {
         if (entry.workspace !== null) {
-            I3.workspaces.values.find(workspace => workspace.name === entry.workspace.name
-                && workspace.lastIpcObject?.output === output)?.activate();
+            const found = service.listed.find(workspace => workspace.name === entry.workspace.name
+                && workspace.output === output);
+            if (found)
+                SwayIpc.dispatch("workspace " + Model.quoteName(found.name));
         } else if (typeof output === "string" && /^[A-Za-z0-9._-]+$/.test(output)
                    && Number.isInteger(entry.number) && entry.number > 0) {
-            I3.dispatch("focus output " + output);
-            I3.dispatch("workspace number " + entry.number);
+            // One command: two swaymsg processes could run out of order.
+            SwayIpc.dispatch("focus output " + output + "; workspace number " + entry.number);
         }
     }
 }

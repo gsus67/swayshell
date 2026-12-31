@@ -446,7 +446,9 @@ class InstallScriptWindowTests(unittest.TestCase):
         for name in ("sway", "swaybg", "foot", "swaymsg"):
             self.executable(name, "exit 0\n")
         # No running swayshell unit; a display manager is active, so no console login question.
-        self.executable("systemctl", 'case "$*" in "--user is-active"*) exit 3 ;; esac\n')
+        # An active session target: the installer then never looks for the session script of this computer.
+        self.executable("systemctl", 'case "$*" in "--user is-active --quiet sway-session.target") exit 0 ;; '
+                                     '"--user is-active"*) exit 3 ;; esac\n')
         self.executable("pgrep", "exit 1\n")
         self.executable("fc-list", 'printf "Cascadia Mono NF\\nNoto Sans Symbols 2\\n"\n')
         # Never reach the real sudo from a test.

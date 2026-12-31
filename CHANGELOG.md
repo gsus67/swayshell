@@ -15,6 +15,44 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   SourceForge (excepción a la regla 1, solo al pulsar). Al quitarlas, la ventana avisa si conserva los datos o
   si falla la simulación del borrado. Sin probar todavía en un equipo real.
 
+## v0.1.146
+
+- **Desconectar la pantalla enfocada no debe cerrar la barra** (#641). Con Sway 1.12, Quickshell
+  0.2.1 se cerraba al procesar un evento de áreas de trabajo después de quitar esa salida.
+  swayshell ya no crea la parte de Quickshell que los procesa: lee las áreas del árbol de
+  `swaymsg`, que ya consultaba, y envía las órdenes con `swaymsg`.
+- **El área nueva sale como actual al momento y una lectura fallida se repite** (#641). Al ir a un
+  área nueva ya no queda ninguna sin marcar mientras se lee el árbol, y si `get_tree` falla se
+  vuelve a pedir hasta dos veces.
+- **Un área con barra invertida o comillas en el nombre ya no crea otra al pulsarla** (#641). El
+  nombre se cita como lo lee Sway, sin escapes, al ir al área y al mover allí una ventana.
+- **Mover un grupo de ventanas a otra área mantiene su orden** (#641). Se envía una sola orden con
+  todas las ventanas en lugar de una por ventana, salvo si el nombre del área acaba en un número
+  impar de barras invertidas: Sway no separaría las órdenes unidas, así que entonces se envía una por
+  ventana y el orden no está garantizado. Además, ni la barra de tareas ni las áreas de trabajo
+  vuelven a pedir sin límite un árbol que no se puede aplicar.
+- **Pruebas de la barra de tareas estables y documentación de `pidwait`** (#644). Dos pruebas medían
+  avisos, menús e iconos tras un tiempo fijo, aunque Qt no los recoloca hasta el siguiente fotograma:
+  ahora ordenan la fila antes de medirla o vuelven a leer hasta que la medida se cumple. La
+  documentación de módulos explica para qué se usa `pidwait`. El shell no cambia.
+- **Las pruebas del instalador no miran el guion de sesión del equipo** (#644). El instalador
+  pregunta primero si el destino de la sesión está activo y solo si no lo está comprueba el guion de
+  `sway-systemd`; lo que hace con la sesión no cambia.
+- **Ajustes abre el panel de Pantallas** (#214). **Inicio → Sistema → Ajustes → Pantalla** tiene el
+  botón **Abrir Pantallas**, con una línea que dice que allí están la disposición, la resolución y el
+  brillo de cada monitor. Solo aparece con el módulo `display` activado. La búsqueda del menú Inicio
+  encuentra **Ajustes** también por pantallas, monitor, resolución y brillo, en español e inglés,
+  solo con ese módulo activado.
+- **Abrir Pantallas funciona aunque su botón no quepa en la barra** (#214). Un panel pedido desde
+  otra parte del escritorio se abre al final de la barra cuando en ella no hay un botón visible que
+  pueda abrirlo: porque no cabe, porque no está colocado, porque su módulo está oculto (sin nada que
+  mostrar) o porque su botón no se pudo cargar y solo muestra el aviso. Esto incluye los paneles de
+  los módulos ocultos, también con sus atajos y órdenes.
+- **La página Pantalla de Ajustes se desplaza** (#214) cuando no cabe, con el texto grande o en una
+  pantalla baja: la vista sigue al foco del teclado, deja también a la vista, si cabe, la línea que
+  describe el control, y Re Pág y Av Pág la mueven desde cualquier punto de Ajustes, pestañas
+  incluidas.
+
 ## v0.1.145
 
 - **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen

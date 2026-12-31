@@ -49,8 +49,7 @@ Scope {
         refresh.restart();
     }
     property string grouping: "combined"
-    readonly property var workspaces: I3.workspaces.values.filter(workspace => workspace.name)
-        .map(workspace => ({number: workspace.number, name: workspace.name}))
+    property var workspaces: [] // {number, name}, from the tree
     readonly property alias applications: applications
     // Keys in the order the user dragged the icons to; empty until then. It lasts while the shell runs and
     // forgets what is closed. The order of the pins is also saved with them.
@@ -89,16 +88,17 @@ Scope {
 
     function move(item: var, workspace: var): void {
         if (!workspaces.some(entry => entry.name === workspace)) return;
-        for (const window of item.windows ?? (item.window ? [item.window] : [])) {
-            const command = Model.moveCommand(window.id, workspace);
-            if (command && values.some(value => value.id === window.id)) I3.dispatch(command);
-        }
+        const commands = (item.windows ?? (item.window ? [item.window] : []))
+            .filter(window => values.some(value => value.id === window.id))
+            .map(window => Model.moveCommand(window.id, workspace))
+            .filter(command => command);
+        for (const command of Model.groupCommands(commands)) SwayIpc.dispatch(command);
     }
 
     function dispatch(id: var, action: string): void {
         // Only address containers still present in the latest snapshot.
         const command = Model.command(id, action);
-        if (command && values.some(window => window.id === id)) I3.dispatch(command);
+        if (command && values.some(window => window.id === id)) SwayIpc.dispatch(command);
     }
 
     function togglePinned(item: var): void {
@@ -165,7 +165,7 @@ Scope {
         interval: 75
         onTriggered: {
             if (reader.busy) restart();
-            else if (I3.socketPath) {
+            else if (SwayIpc.socketPath) {
                 service.moved = false;
                 reader.run(["--raw", "--type", "get_tree"]);
             }
@@ -190,7 +190,9 @@ Scope {
                 if (next === null) {
                     service.retry();
                 } else {
-                    service.retries = 0;
+                    const workspaces = Model.workspaces(tree);
+                    if (JSON.stringify(workspaces) !== JSON.stringify(service.workspaces))
+                        service.workspaces = workspaces;
                     service.previews = service.thumbnails ? Model.previews(tree) : {};
                     // A new list may rebuild the buttons under the pointer, which would ask again.
                     if (JSON.stringify(next) !== JSON.stringify(service.values)) {
@@ -201,6 +203,8 @@ Scope {
                     // Only a move during the read is missing from this tree: titles that never stop
                     // changing keep another read pending and must not hold the captures.
                     if (!service.moved) cache.outdated = false;
+                    // Only after it: a tree that cannot be applied must not restart the count.
+                    service.retries = 0;
                 }
             } catch (error) {
                 // Retain the last complete snapshot, and say why this one was dropped.

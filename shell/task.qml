@@ -74,7 +74,7 @@ ShellRoot {
     }
 
     function setBorder(border: string): void {
-        I3.dispatch("[pid=" + Quickshell.processId + "] border " + border);
+        SwayIpc.dispatch("[pid=" + Quickshell.processId + "] border " + border);
     }
 
     function ownNode(node: var): var {
@@ -89,13 +89,6 @@ ShellRoot {
     }
 
     onFramedChanged: decorate()
-
-    Connections {
-        target: I3
-        function onConnected(): void {
-            root.decorate();
-        }
-    }
 
     // Not on screen yet when the tree was read: its own window event asks again.
     I3IpcListener {
