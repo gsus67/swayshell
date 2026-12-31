@@ -47,6 +47,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pendiente se toma cuando termina) ni con un aviso o el menú de un icono abiertos. Otros avisos, paneles o
   el dock que estén sobre la ventana al tomar la imagen pueden salir en ella, y en una pantalla girada no
   hay miniaturas. Se pueden desactivar con `"bar": {"thumbnails": false}`.
+- **La máquina Windows vuelve a resolver nombres.** Una imagen descargada con una máscara de
+  permisos restrictiva (077) queda con la raíz del contenedor en 0500 y el servidor de nombres no puede entrar
+  en ella: hay red, pero no se abre ninguna dirección. La descarga y la creación usan ahora la máscara 022. En una
+  máquina creada antes, swayshell corrige la raíz del contenedor y hace releer el servidor de nombres
+  cada vez que la instala, la abre, la repara o le cambia los recursos, también si ya estaba encendida;
+  la corrección no necesita volver a descargar la imagen ni toca el disco de Windows.
 - **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
   progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
   tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.
