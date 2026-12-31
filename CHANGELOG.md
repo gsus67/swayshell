@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La máquina Windows vuelve a resolver nombres.** La imagen se descargaba con los permisos restringidos
+  del servicio y, dentro del contenedor, el servidor de nombres no podía entrar en la raíz: había red, pero
+  no se abría ninguna dirección. La descarga y la creación usan ahora los permisos normales, y lo ya
+  descargado se corrige solo en cada arranque, sin volver a descargar ni tocar el disco de Windows.
 - **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
   «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
   confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se
