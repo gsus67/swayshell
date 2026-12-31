@@ -132,6 +132,9 @@ Controls.Popup {
     }
     contentItem: Flickable {
         id: view
+        // A popup takes no accessible name: its content carries the one of the icon that opened it.
+        Accessible.role: Accessible.Pane
+        Accessible.name: picker.parent?.Accessible.name ?? ""
         implicitWidth: grid.full.width + picker.gutter
         implicitHeight: picker.maximumHeight > 0
             ? Math.min(grid.full.height, picker.maximumHeight - 2 * picker.padding) : grid.full.height

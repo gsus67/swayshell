@@ -3409,7 +3409,8 @@ ShellRoot {
                     const icon = root.button(surface, 0);
                     const popup = test.kind === "picker" ? surface.picker : root.notice(surface);
                     const record = () => {
-                        root.sent = {x: popup.x, y: popup.y,
+                        // The calculated place: with Popup.Window on Qt 6.12, x and y are still the previous ones.
+                        root.sent = {x: popup.at.x, y: popup.at.y,
                             width: popup.implicitWidth, height: popup.implicitHeight};
                         popup.aboutToShow.disconnect(record);
                     };
