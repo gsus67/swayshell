@@ -131,8 +131,19 @@ Rectangle {
     Row {
         id: captionRow
         objectName: "captionRow"
-        anchors.centerIn: parent
-        anchors.alignWhenCentered: !button.exactGlyphCenter || button.hasImage
+        // centerIn rounds to a whole pixel, so the exact centre is bound by hand.
+        readonly property bool exactCenter: button.exactGlyphCenter && !button.hasImage
+        anchors.centerIn: exactCenter ? undefined : parent
+        Binding on x {
+            when: captionRow.exactCenter
+            value: (button.width - captionRow.width) / 2
+            restoreMode: Binding.RestoreNone
+        }
+        Binding on y {
+            when: captionRow.exactCenter
+            value: (button.height - captionRow.height) / 2
+            restoreMode: Binding.RestoreNone
+        }
         scale: button.iconScale
         spacing: button.hasIcon && button.label ? (button.compact ? Theme.barPadding / 2 : Theme.spacing / 2) : 0
 
