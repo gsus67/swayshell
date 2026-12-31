@@ -18,7 +18,6 @@ FocusScope {
     required property var screen
     required property var services
 
-    // The close button is in the header row, so the panel host adds no strip for one.
     readonly property bool elevenLayout: Theme.eleven
     // Eleven and Crystal replace the root list with their own home view.
     readonly property bool homeLayout: Theme.eleven || Theme.crystal

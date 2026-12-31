@@ -320,7 +320,6 @@ ShellRoot {
     }
 
     function report() {
-        open();
         const content = host.panelItem.mapToItem(host.panelContainer, 0, 0);
         const found = {
             button: Array.from(host.panelContainer.children).some(child => child.objectName === "panelClose"),
@@ -335,10 +334,11 @@ ShellRoot {
         return found;
     }
 
+    // Open in one turn and type in the next: a key sent in the turn that opens the panel is lost.
     // Every path ends the process: a failure is reported, never left running.
     Timer {
-        interval: 500
-        running: true
+        id: typing
+        interval: 100
         onTriggered: {
             try {
                 console.log("CLOSE " + JSON.stringify(root.report()));
@@ -346,6 +346,20 @@ ShellRoot {
                 console.log("CLOSE_ERROR " + error);
             }
             Qt.quit();
+        }
+    }
+
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            try {
+                root.open();
+                typing.start();
+            } catch (error) {
+                console.log("CLOSE_ERROR " + error);
+                Qt.quit();
+            }
         }
     }
 }
@@ -411,9 +425,12 @@ ShellRoot {
         return null;
     }
 
-    function report() {
+    function open() {
         host.toggle({id: "taskview", panel: Qt.resolvedUrl("core/TaskViewPanel.qml"), settings: {}},
                     Quickshell.screens[0], 100, 30, "top");
+    }
+
+    function report() {
         const view = host.panelItem;
         const lit = () => [5, 7].filter(id => find(view, "taskViewWindow-" + id).selected);
         const found = [lit()];
@@ -425,10 +442,11 @@ ShellRoot {
             open: host.isOpen};
     }
 
+    // Open in one turn and type in the next: a key sent in the turn that opens the panel is lost.
     // Every path ends the process: a failure is reported, never left running.
     Timer {
-        interval: 500
-        running: true
+        id: typing
+        interval: 100
         onTriggered: {
             try {
                 console.log("ARROWS " + JSON.stringify(root.report()));
@@ -436,6 +454,20 @@ ShellRoot {
                 console.log("ARROWS_ERROR " + error);
             }
             Qt.quit();
+        }
+    }
+
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            try {
+                root.open();
+                typing.start();
+            } catch (error) {
+                console.log("ARROWS_ERROR " + error);
+                Qt.quit();
+            }
         }
     }
 }
@@ -1304,7 +1336,7 @@ ShellRoot {{
                     host.click(host.panelContainer, 10, 10);
                     root.require(host.isOpen, "clicking inside panel must not close it");
                     host.panelItem.dynamicHeight = 260;
-                    root.require(host.panelContainer.height === 260 &&host.panelContainer.visible && host.isOpen,
+                    root.require(host.panelContainer.height === 260 && host.panelContainer.visible && host.isOpen,
                                  "panel did not resize dynamically");
                     host.click(host.backdropArea, 5, 5);
                     phase = 2;
