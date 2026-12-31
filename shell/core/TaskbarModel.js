@@ -84,7 +84,24 @@ function workspaceGroups(values) {
         || a.name.localeCompare(b.name));
 }
 
+// Under XWayland a web shortcut's window has the browser's class and, as instance, the middle of
+// the chrome-<name>-<profile> name the entry declares, without its leading and trailing underscores.
+function webApplication(window, catalog) {
+    const instance = (window.instance ?? "").toLowerCase().replace(/^_+|_+$/g, "");
+    const browser = /^(chromium|google-chrome|brave)/i.exec(window.appId ?? "");
+    if (!instance || !browser) return null;
+    const prefix = browser[1].toLowerCase() === "brave" ? "brave" : "chrome";
+    const matches = catalog.filter(app => {
+        const parts = /^(chrome|brave)-(.+)-[^-]+$/.exec((app.startupClass ?? "").toLowerCase());
+        return parts?.[1] === prefix && parts[2].replace(/^_+|_+$/g, "") === instance;
+    });
+    return matches.length === 1 ? matches[0] : null;
+}
+
 function application(window, catalog) {
+    // Before the exact and class matches: those give the browser's own entry.
+    const web = webApplication(window, catalog);
+    if (web) return web;
     const identities = [window.appId, window.instance].filter(Boolean).map(id => id.toLowerCase());
     const exact = catalog.filter(app => identities.includes(app.id.replace(/\.desktop$/, "").toLowerCase()));
     if (exact.length === 1) return exact[0];
