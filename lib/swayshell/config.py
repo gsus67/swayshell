@@ -704,6 +704,26 @@ def remove_module_references(data, module_ids):
     return data if cleaned == data else cleaned
 
 
+def referenced_module_ids(data):
+    """The module ids that remove_module_references can drop from `data`."""
+    if not isinstance(data, dict):
+        return set()
+    modules, layout, bar = (data.get(key) for key in ("modules", "layout", "bar"))
+    found = set(modules) if isinstance(modules, dict) else set()
+    sections = list(layout.values()) if isinstance(layout, dict) else []
+    groups = []
+    if isinstance(bar, dict):
+        sections += [bar.get(key) for key in (*SECTIONS, "groups")]
+        groups.append(bar.get("overflow"))
+    for section in sections:
+        if isinstance(section, list):
+            groups += section
+    for group in groups:
+        if isinstance(group, list):
+            found.update(item for item in group if isinstance(item, str))
+    return found
+
+
 def retire_bar_modules(data):
     """Remove retired module overrides and placements while preserving unrelated settings."""
     return remove_module_references(data, RETIRED_MODULES)

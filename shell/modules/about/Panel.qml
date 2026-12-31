@@ -13,6 +13,10 @@ FocusScope {
     required property var screen
     required property var services
     property bool embedded: false
+    // The close button is in the header, so the panel host adds no strip for one. The system menu turns it off:
+    // the host's button of that menu is already there.
+    property bool ownsCloseButton: true
+    signal closeRequested()
     signal backRequested()
     signal menuSearchRequested(string text)
 
@@ -216,7 +220,8 @@ FocusScope {
         id: header
         objectName: "informationHeader"
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: Theme.menuPadding }
-        height: Math.max(Theme.menuHeaderHeight, headerTitle.implicitHeight + Theme.spacing)
+        height: Math.max(Theme.menuHeaderHeight, headerTitle.implicitHeight + Theme.spacing,
+                         closeButton.visible ? closeButton.implicitHeight : 0)
         radius: Theme.controlRadius
         color: Theme.panelInsetSurface
         border.color: Theme.accent
@@ -234,7 +239,7 @@ FocusScope {
 
         Text {
             id: headerTitle
-            anchors { top: parent.top; bottom: parent.bottom; left: backButton.right; right: parent.right }
+            anchors { top: parent.top; bottom: parent.bottom; left: backButton.right; right: closeButton.left }
             anchors.leftMargin: backButton.visible ? 0 : Theme.menuRowInset
             anchors.rightMargin: Theme.menuRowInset
             verticalAlignment: Text.AlignVCenter
@@ -247,6 +252,15 @@ FocusScope {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
             Accessible.role: Accessible.Heading
+        }
+
+        CloseButton {
+            id: closeButton
+            objectName: "informationClose"
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            width: visible ? implicitWidth : 0
+            visible: panel.ownsCloseButton
+            onClicked: panel.closeRequested()
         }
     }
 

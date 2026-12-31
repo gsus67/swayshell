@@ -157,6 +157,14 @@ class WindowRulesTests(unittest.TestCase):
         self.assertNotIn("get_version", calls[0])
         self.assertIn(b"border csd", self.config.read_bytes())
 
+    def test_floating_windows_keep_a_title_bar_for_the_middle_click(self):
+        self.assertEqual(self.window_rules().returncode, 0)
+        written = self.config.read_bytes() + (ROOT / "config/sway-base.conf").read_bytes()
+        # The click acts on title bars, so floating windows must keep the one Sway gives them by default.
+        self.assertRegex(written, rb"(?m)^bindsym button2 kill$")
+        self.assertNotRegex(written, rb"(?m)^\s*default_(floating_)?border\b")
+        self.assertNotRegex(written, rb"--exclude-titlebar|\bborder (none|pixel)\b")
+
     def test_a_middle_click_of_the_user_replaces_ours(self):
         ours = b"bindsym button2 kill\n"
         self.assertEqual(self.window_rules().returncode, 0)

@@ -1561,6 +1561,36 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
 
+    def test_window_stack_cards_keep_3_to_1_in_every_theme_and_mode(self):
+        # The cards behind a grouped icon take the ink of the button at less than full opacity: what is
+        # seen is that ink blended with what is under it.
+        source = (ROOT / "shell/modules/tasks/WindowStack.qml").read_text(encoding="utf-8")
+        self.assertIn("enabled: Theme.panelAnimation", source)
+        opacities = re.search(r"opacity: stack\.lifted \? ([\d.]+) : index === 0 \? ([\d.]+) : ([\d.]+)", source)
+        self.assertIsNotNone(opacities)
+        lifted, front, back = map(float, opacities.groups())
+        resting = min(front, back)
+        self.assertGreaterEqual(resting, 0.75)
+        for name in self.bundled_theme_names():
+            for mode, palette, accents in self.theme_palettes(name):
+                base, text = self.channels(palette["base"]), self.channels(palette["text"])
+                # Under the pointer: the outline of the dock (16 %), a bit darker than the bar hover (15 %).
+                hover = self.blend(text, 0.16, base)
+                # The quiet fill of the active button of the Eleven taskbar.
+                soft = self.blend(text, 0.09, base)
+                cases = [("ink", text, base, resting), ("ink under the pointer", text, hover, lifted)]
+                for accent, value in accents.items():
+                    color = self.channels(value)
+                    cases += [(f"{accent} active", color, base, resting),
+                              (f"{accent} under the pointer", color, hover, lifted),
+                              (f"{accent} fill", self.ink_on(color), color, resting)]
+                    if name == "eleven":
+                        cases.append((f"{accent} soft fill", color, soft, resting))
+                for case, ink, under, opacity in cases:
+                    with self.subTest(theme=name, mode=mode, case=case):
+                        seen = self.blend(ink, opacity, under)
+                        self.assertGreaterEqual(self.channels_contrast(seen, under), self.NON_TEXT_CONTRAST)
+
     # Smallest CIELAB distance (dE76) between two named accents of a theme: folders are painted with them too,
     # so every pair has to look like two colors, not two shades of one.
     ACCENT_DISTANCE = 45
@@ -1575,6 +1605,125 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         x, y, z = (value ** (1 / 3) if value > 216 / 24389 else (24389 / 27 * value + 16) / 116
                    for value in ratios)
         return 116 * y - 16, 500 * (x - y), 200 * (y - z)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar la tinta de las tarjetas")
+    def test_window_stack_cards_keep_3_to_1_on_a_translucent_bar_and_dock(self):
+        # Neither the bar nor the dock has blur: at every level the interface allows, a black or a white
+        # desktop shows through. The cards of the active application take the accent; under the pointer or
+        # the focus Theme.markInk replaces it where it would drop under 3:1 on the hover fill.
+        for path, call in (
+                ("Widget.qml", (r"Theme\.markInk\(Theme\.barAccent, Theme\.barForeground,\s*"
+                                r"Theme\.barTint, Theme\.barAlpha, Theme\.barHover\)")),
+                ("Dock.qml", (r"Theme\.markInk\(Theme\.accent, Theme\.text, Theme\.base, "
+                              r"Theme\.panelAlpha, Theme\.panelOutline\)"))):
+            self.assertRegex((ROOT / "shell/modules/tasks" / path).read_text(encoding="utf-8"), call)
+        cases = []
+        for name in self.bundled_theme_names():
+            for mode, palette, accents in self.theme_palettes(name):
+                status = {token: self.channels(self.status_pick(inks, self.solid_rgb(palette["surface"])))
+                          for token, inks in self.status_inks().items()}
+                panel_limit = 0
+                while panel_limit < 32 and not self.glass_failures(palette, accents, status, panel_limit + 1):
+                    panel_limit += 1
+                bar_limit = self.bar_limit_percent(palette, accents)
+                for accent, value in accents.items():
+                    cases.append({"label": f"{name} {mode} {accent}", "theme": name,
+                                  "base": self.channels(palette["base"]), "text": self.channels(palette["text"]),
+                                  "accent": self.channels(value),
+                                  "levels": {"bar": list(range(bar_limit + 1)),
+                                             "dock": list(range(panel_limit + 1))}})
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        functions = "\n".join(self.qml_function(theme, name) for name in (
+            "luminance", "contrast", "mixOver", "markInk"))
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {functions, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const color = ([r, g, b], a = 1) => ({r, g, b, a});
+                console.log(JSON.stringify(cases.map(item => {
+                    const ctx = vm.createContext({
+                        Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
+                    });
+                    vm.runInContext(functions, ctx);
+                    const inks = (percents, fillAlpha) => percents.map(percent => {
+                        const alpha = 1 - percent / 100;
+                        const kept = ctx.markInk(color(item.accent), color(item.text), color(item.base), alpha,
+                            color(item.text, fillAlpha(alpha)));
+                        return [kept.r, kept.g, kept.b];
+                    });
+                    // The alpha of Theme.barHover and of Theme.panelOutline.
+                    return {bar: inks(item.levels.bar, alpha => 0.15 * alpha),
+                            dock: inks(item.levels.dock, () => 0.16)};
+                })));
+            """],
+            input=json.dumps({"functions": functions, "cases": cases}),
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        evaluated = json.loads(result.stdout)
+        self.assertEqual(len(evaluated), len(cases))
+        source = (ROOT / "shell/modules/tasks/WindowStack.qml").read_text(encoding="utf-8")
+        resting = min(map(float, re.search(r"index === 0 \? ([\d.]+) : ([\d.]+)", source).groups()))
+        replaced = set()
+        for case, kept in zip(cases, evaluated):
+            text, accent = case["text"], case["accent"]
+            for surface in ("bar", "dock"):
+                for percent, lifted in zip(case["levels"][surface], kept[surface]):
+                    alpha = 1 - percent / 100
+                    if lifted != accent:
+                        replaced.add(surface)
+                    for behind in (0.0, 1.0):
+                        under = self.blend(case["base"], alpha, [behind] * 3)
+                        hover = self.blend(text, 0.15 * alpha if surface == "bar" else 0.16, under)
+                        seen = [("under the pointer", lifted, hover, 1), ("active", accent, under, resting),
+                                ("ink", text, under, resting)]
+                        # The quiet fill of the active button of the Eleven taskbar.
+                        if surface == "bar" and case["theme"] == "eleven":
+                            seen.append(("soft fill", accent, self.blend(text, 0.09 * alpha, under), resting))
+                        for state, ink, background, opacity in seen:
+                            with self.subTest(case=case["label"], surface=surface, percent=percent,
+                                              desktop=behind, state=state):
+                                shown = self.blend(ink, opacity, background)
+                                self.assertGreaterEqual(self.channels_contrast(shown, background),
+                                                        self.NON_TEXT_CONTRAST)
+        # The accent alone would not do: both surfaces need the replacement somewhere.
+        self.assertEqual(replaced, {"bar", "dock"})
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar la tinta de las tarjetas")
+    def test_window_stack_accent_at_rest_gives_way_on_a_custom_bar_color_where_it_would_not_be_seen(self):
+        for path, call in (
+                ("Widget.qml", (r"!lifted \? Theme\.fadedMarkInk\(Theme\.barAccent, Theme\.barForeground, "
+                                r"Theme\.barTint,\s*Theme\.barAlpha, "
+                                r"Theme\.eleven \? Theme\.barSoftFill : Theme\.clear, 0\.8\)")),
+                ("Dock.qml", (r"!lifted \? Theme\.fadedMarkInk\(Theme\.accent, Theme\.text, Theme\.base, "
+                              r"Theme\.panelAlpha,\s*Theme\.clear, 0\.8\)"))):
+            self.assertRegex((ROOT / "shell/modules/tasks" / path).read_text(encoding="utf-8"), call)
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        functions = "\n".join(self.qml_function(theme, name) for name in (
+            "luminance", "contrast", "mixOver", "fadedMarkInk"))
+        # A grey accent on a white bar, on a bar of nearly the same grey, and on a black one, where it
+        # keeps 3:1 (3.9) only while fully opaque: blended at 0.8 it falls to 2.9.
+        accent, text = [0.42, 0.42, 0.42], [1.0, 1.0, 1.0]
+        tints = [[1.0, 1.0, 1.0], [0.4, 0.4, 0.4], [0.0, 0.0, 0.0]]
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {functions, accent, text, tints} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const color = ([r, g, b], a = 1) => ({r, g, b, a});
+                const ctx = vm.createContext({
+                    Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
+                });
+                vm.runInContext(functions, ctx);
+                console.log(JSON.stringify(tints.map(tint => [1, 0.8].map(opacity => {
+                    const ink = ctx.fadedMarkInk(color(accent), color(text), color(tint), 1, color(text, 0), opacity);
+                    return [ink.r, ink.g, ink.b];
+                }))));
+            """],
+            input=json.dumps({"functions": functions, "accent": accent, "text": text, "tints": tints}),
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        self.assertEqual(json.loads(result.stdout), [[accent, accent], [text, text], [accent, text]])
 
     def test_named_accents_are_told_apart_in_every_theme_and_mode(self):
         # The accent is painted as the theme writes it, in glass and solid alike, so the table of each

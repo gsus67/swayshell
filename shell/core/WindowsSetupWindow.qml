@@ -238,8 +238,7 @@ FloatingWindow {
                     }
                 }
 
-                IconButton {
-                    label: "×"
+                CloseButton {
                     description: I18n.t("common.close_window")
                     onClicked: window.close()
                 }
