@@ -794,11 +794,13 @@ def effective_colors(colors, before, after, source):
     return [rule for rule in colors if rule.split(b" ", 1)[0] not in redefined]
 
 
-def update_client_colors(path, colors=None, *, preview=False, wallpaper=None):
+def update_client_colors(path, colors=None, *, preview=False, wallpaper=None, title_close=False):
     """Refresh appearance rules in an existing managed block.
 
     Return the color rules still in effect after the user's own lines, or None without a block.
     A theme wallpaper line that changes what is shown is returned with them.
+    The middle click is added or removed only with `title_close`: whoever asks for it must also
+    bring the running session up to date.
     """
     if not path.exists():
         return None
@@ -818,11 +820,13 @@ def update_client_colors(path, colors=None, *, preview=False, wallpaper=None):
     if wallpaper is not None and set_theme_wallpaper(lines, begin, end, target, wallpaper):
         effective = [*effective, wallpaper]
     seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER, *LEGACY_PANEL_EFFECTS}
-    own = [line for line in lines[begin + 1:end]
-           if line.rstrip(b"\r\n") != TITLE_CLOSE and not line.startswith(b"include ")]
-    close = title_close_binding(b"".join([*lines[:begin], *own, *lines[end + 1:]]), target)
-    if not close:
-        seen.add(TITLE_CLOSE)  # A binding of the user replaces ours.
+    close = []
+    if title_close:
+        own = [line for line in lines[begin + 1:end]
+               if line.rstrip(b"\r\n") != TITLE_CLOSE and not line.startswith(b"include ")]
+        close = title_close_binding(b"".join([*lines[:begin], *own, *lines[end + 1:]]), target)
+        if not close:
+            seen.add(TITLE_CLOSE)  # A binding of the user replaces ours.
     rules = (*WINDOW_RULES, *close)
     commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors or ())
     fresh = [line + b"\n" for line in colors or ()]
@@ -919,7 +923,7 @@ def apply_window_rules(path):
         active = active_sway_config() if path is None else path
         for config in default_sway_configs() if path is None else (path,):
             had = has_line(config, TITLE_CLOSE)
-            update_client_colors(config)
+            update_client_colors(config, title_close=True)
             has = has_line(config, TITLE_CLOSE)
             # Only the file Sway reads changes the session, and a later binding there is the one
             # in force: the session's button is left alone.

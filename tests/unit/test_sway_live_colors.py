@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell import sway_reload
+from swayshell import sway_reload, units
 from swayshell.sway_config import BEGIN, END
 
 
@@ -202,6 +202,46 @@ class WindowRulesTests(unittest.TestCase):
         cli = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")
         seconds = re.search(r'"--window-rules"\],\s+check=True, timeout=(\d+)', cli)
         self.assertGreater(int(seconds[1]), longest)
+
+    def colors_only(self):
+        env = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root),
+               "XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"),
+               "PATH": f"{self.root / 'bin'}:{os.environ.get('PATH', '')}", "SWAYSOCK": "/run/test/sway.sock"}
+        result = subprocess.run(  # noqa: S603 - fixed local test script and arguments
+            [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--colors-only"],
+            env=env, capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_colors_only_leaves_the_new_middle_click_for_window_rules_to_send(self):
+        # The order of an update: `apply` (--colors-only) and then the restart (--window-rules).
+        self.colors_only()
+        self.assertNotIn(b"button2", self.config.read_bytes())
+        self.assertNotIn("button2", self.log.read_text())
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertIn(b"bindsym button2 kill\n", self.config.read_bytes())
+        self.assertIn("-q bindsym button2 kill", self.log.read_text().splitlines())
+
+    def test_colors_only_leaves_the_replaced_middle_click_for_window_rules_to_reload(self):
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.config.write_bytes(b"bindsym button2 floating toggle\n" + self.config.read_bytes())
+        self.colors_only()
+        self.assertIn(b"bindsym button2 kill\n", self.config.read_bytes())
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertNotIn(b"bindsym button2 kill", self.config.read_bytes())
+        self.assertIn("reload", self.log.read_text().splitlines())
+
+    def test_the_unit_waits_for_both_sway_steps_of_its_start(self):
+        cli = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")
+        steps = [int(re.search(rf'"{option}"\],\s+check=True, timeout=(\d+)', cli)[1])
+                 for option in ("--new-shortcuts", "--window-rules")]
+        unit = (ROOT / "systemd/swayshell.service").read_text(encoding="utf-8")
+        start = int(re.search(r"(?m)^TimeoutStartSec=(\d+)$", unit)[1])
+        self.assertGreater(start, sum(steps))
+        # `systemctl restart` waits for the start: it must not give up before systemd does.
+        self.assertGreater(units.RESTART_TIMEOUT, start)
+        self.assertTrue(units.shipped("swayshell.service", ROOT / "systemd/swayshell.service"))
 
     def test_a_middle_click_of_the_bar_or_of_another_mode_leaves_ours(self):
         ours = b"bindsym button2 kill\n"

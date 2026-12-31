@@ -23,7 +23,7 @@ LEGACY_UNIT = "sway-bar.service"
 # The agent goes first: the main unit starts after it.
 UNITS = ("swayshell-polkit.service", MAIN_UNIT)
 SYSTEMCTL_TIMEOUT = 30
-RESTART_TIMEOUT = 60
+RESTART_TIMEOUT = 90  # above TimeoutStartSec of the main unit: systemd gives up first
 # The slowest restart: ask whether the agent runs, reload and try-restart it, restart the main unit
 # and, when that fails, reload, reset-failed and restart the agent again. The updater waits longer.
 RESTART_BUDGET = RESTART_TIMEOUT + 6 * SYSTEMCTL_TIMEOUT
@@ -44,6 +44,7 @@ SHIPPED = {
         "5aba269c2eee749bf0c395189e77a48a9d47482886612eff57b5cdccf83463a2",
         "759bbd72c490898b8b0a3cf5df8ab9e22d172192642bca6fad8ac8c39a9f53c3",
         "8833627d193330d613295823d3c6d622998b1ebe8704acba2880b1df22f8167e",
+        "5d0ea5d1727d7129414b591ab708add551f6e62c004a766d542b53f0836ef29f",
     }),
     LEGACY_UNIT: frozenset({
         "a66fd35cf038e9ca1baed52e531e0db7e8bf5a773af8b7571dd2cb88ba6f1c12",
