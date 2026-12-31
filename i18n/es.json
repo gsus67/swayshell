@@ -2777,6 +2777,7 @@
   "modules_manager.permission_identity": "Dispositivo conectado (leído del sistema)",
   "modules_manager.permission_failed": "No se pudo leer el paso de permisos del driver.",
   "udev.too_long": "{file}: tiene demasiadas líneas.",
+  "udev.line_too_long": "{file}: tiene una línea demasiado larga.",
   "udev.forbidden_key": "{file}, línea {line}: usa {key}, que no se admite. El paso solo da acceso al dispositivo: no ejecuta nada ni cambia propietario, grupo o entorno.",
   "udev.mode_invalid": "{file}, línea {line}: MODE no es un número octal válido.",
   "udev.mode_permissive": "{file}, línea {line}: MODE {mode} es más permisivo que 0660.",
