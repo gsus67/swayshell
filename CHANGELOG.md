@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
+  progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
+  tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.
+  El aviso que pide la clave de administrador toma también el tema y el idioma elegidos. Las dos ventanas
+  siguen además los cambios de tema mientras están abiertas. Con la pregunta y los detalles a la vista, los
+  cuadros de texto se ajustan al alto de la ventana para que solo ellos se desplacen.
 - **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
   «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
   confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se
