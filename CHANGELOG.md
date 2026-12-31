@@ -11,7 +11,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Las aplicaciones web ya no aparecen como el navegador en la barra de tareas y el dock** cuando este
   se ejecuta con XWayland: tienen su propio icono, nombre, agrupación y anclado. Sirve para los accesos
-  ya creados.
+  ya creados desde v0.1.121; los anteriores hay que eliminarlos y volver a crearlos.
 - **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
   **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
   **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y

@@ -818,7 +818,9 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   (`--profile-directory=Default`). Los accesos creados antes no declaran la
   clase: para que la tengan, elimínalos y vuelve a crearlos. El nombre sale del
   servidor y la ruta, así que no se crea un segundo acceso que solo cambie el
-  puerto, la consulta, el fragmento o las mayúsculas respecto a otro. Al crear
+  puerto, la consulta, el fragmento o las mayúsculas respecto a otro. Con
+  XWayland, dos accesos que solo se diferencian en la barra final (`/a` y `/a/`)
+  no se pueden distinguir, y sus ventanas salen como el navegador. Al crear
   se consulta además el catálogo de aplicaciones de escritorio, y tampoco se
   crea si otra aplicación, ajena a swayshell, ya declara esa clase. Como el
   navegador reescribe algunas direcciones antes de nombrar la ventana, al crear
