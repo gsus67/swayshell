@@ -14,6 +14,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   brillo de cada monitor. Solo aparece con el módulo `display` activado. La búsqueda del menú Inicio
   encuentra **Ajustes** también por pantallas, monitor, resolución y brillo, en español e inglés,
   solo con ese módulo activado.
+- **Abrir Pantallas funciona aunque su botón no quepa en la barra** (#214). Un panel pedido desde
+  otra parte del escritorio se abre al final de la barra cuando en ella no hay un botón visible que
+  pueda abrirlo, porque no cabe o porque no está colocado.
 - **La página Pantalla de Ajustes se desplaza** (#214) cuando no cabe, con el texto grande o en una
   pantalla baja: la vista sigue al foco del teclado, deja también a la vista, si cabe, la línea que
   describe el control, y Re Pág y Av Pág la mueven desde cualquier punto de Ajustes, pestañas
