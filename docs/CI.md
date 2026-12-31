@@ -36,11 +36,14 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   `test_display`) se reparten prueba a prueba (`módulo.Clase.test_x`, leídas del código con `ast`)
   y también entran solas las clases y pruebas nuevas; `test_ci_shards` exige que
   la unión de los ocho shards sea exactamente el conjunto de pruebas de
-  `tests/unit`, sin repeticiones; además exige que ningún shard pase de 18 min
-  en CI (el 60 % del límite de 30), calculados con el peso local de cada unidad
-  por 1,45 (en general, medido en #500) o por 2,5 (pruebas de `test_install`,
-  partido o entero: elección prudente por encima de lo medido, 2,1 veces en el
-  paso de pruebas y un intento cancelado a los 30 min). El equilibrio depende de
+  `tests/unit`, sin repeticiones; además exige que ningún shard pase de 15 min
+  en CI (la mitad del límite de 30), calculados con el peso local de cada unidad
+  por 2,1 (en general) o por 3,6 (pruebas de `test_install`, partido o entero,
+  que en CI es bastante más lento que el resto). Los factores están calibrados
+  con el run 52865974623: con 4 shards el más lento tardó 22,35 min con unos
+  9 min locales de carga, y los anteriores (1,45 y 2,5) preveían unos 16 min,
+  así que la prueba no avisó. Con 8 shards la estimación del más lento ronda los
+  12 min; con 4 pasa de 22 min y la prueba falla. El equilibrio depende de
   los tiempos de `WEIGHTS`, medidos en local en #500. Un shard sin unidades
   falla. El trabajo `unit` espera a los ocho y falla si alguno no termina en éxito,
   también si se cancela o se omite (`if: always()` impide que un shard fallido
