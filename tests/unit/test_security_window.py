@@ -9716,7 +9716,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # checked, and each needs an entry here, so none can be added without checking where it points.
         selinux = "lib/swayshell/selinux.py"
         expected = {
-            (selinux, "269-272"): ("env=dict(COMMAND_ENV if env is None else env)",
+            (selinux, "270-273"): ("env=dict(COMMAND_ENV if env is None else env)",
                                    "preexec_fn=die_with_parent()",
                                    ("shell=False", "close_fds=True")),
         }

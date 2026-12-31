@@ -1755,15 +1755,6 @@ class PureContextTests(NoIOTestCase):
             with self.subTest(pattern=pattern):
                 self.reject("selinux.path_invalid", se.fcontext_regex, pattern)
 
-    def test_a_rule_is_only_created_when_its_escaped_expression_can_be_read_back(self):
-        stem = "/srv/a" + ".b" * 100 + "/"
-        self.assertEqual(len(se.fcontext_regex(stem + "x" * 205)), 512)
-        se.validate_file_context(stem + "x" * 205, HTTPD)
-        self.reject("selinux.path_too_long", se.validate_file_context, stem + "x" * 206, HTTPD)
-        for language in ("es", "en"):
-            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
-            self.assertIn("512", catalog["selinux.path_too_long"])
-
     def test_a_path_for_restorecon_never_has_the_suffix(self):
         for path in ("/srv/web(/.*)?", "/srv", "/srv/", "/srv/web/", "/srv/web/..", "/srv/we*b", "", None, 5,
                      "/srv/.+", "/srv/a.+", "/srv/..+"):
@@ -1936,6 +1927,21 @@ class PureContextTests(NoIOTestCase):
         biggest = "[" + ",".join([one] * se.MAX_LOCAL_PORTS) + "]"
         self.assertLessEqual(len(biggest), se.LOCAL_PORTS_ARGUMENT_LIMIT)
         self.assertEqual(len(se.decode_local_ports(biggest)), se.MAX_LOCAL_PORTS)
+
+
+class FileRuleLengthTests(unittest.TestCase):
+    """Outside `PureContextTests`: the catalogs are read from disk."""
+
+    def test_a_rule_is_only_created_when_its_escaped_expression_can_be_read_back(self):
+        stem = "/srv/a" + ".b" * 100 + "/"
+        self.assertEqual(len(se.fcontext_regex(stem + "x" * 205)), 512)
+        se.validate_file_context(stem + "x" * 205, HTTPD)
+        with self.assertRaisesRegex(se.SelinuxError, r"^selinux\.path_too_long$"):
+            se.validate_file_context(stem + "x" * 206, HTTPD)
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            self.assertIn("512", catalog["selinux.path_too_long"])
+            self.assertIn("512", catalog["selinux.alert.reason_path_too_long"])
 
 
 class AccountHomeTests(unittest.TestCase):

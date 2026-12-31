@@ -96,13 +96,21 @@ class UnitTests(unittest.TestCase):
         return {name: (self.unit_dir / name).read_bytes() for name in units.UNITS}
 
     def test_the_undo_waits_for_the_main_unit_as_long_as_a_restart(self):
-        with self.assertRaises(ConfigError):
-            self.run_refresh(ConfigError("restart failed"))
-        for call, timeout in zip(self.calls, self.timeouts, strict=True):
-            with self.subTest(call=call):
-                expected = units.RESTART_TIMEOUT if call == f"restart {MAIN}" else units.SYSTEMCTL_TIMEOUT
-                self.assertEqual(timeout, expected)
-        self.assertIn(f"restart {MAIN}", self.calls)
+        # A main unit that was running is restarted; one that was not gets try-restart.
+        for verb, failing in (("restart", None), ("try-restart", f"is-active --quiet {MAIN}")):
+            with self.subTest(verb=verb):
+                for name in units.UNITS:
+                    (self.unit_dir / name).write_bytes(OLD[name])
+                self.calls.clear()
+                self.timeouts.clear()
+                self.failing = failing
+                with self.assertRaises(ConfigError):
+                    self.run_refresh(ConfigError("restart failed"))
+                for call, timeout in zip(self.calls, self.timeouts, strict=True):
+                    with self.subTest(call=call):
+                        slow = call == f"{verb} {MAIN}"
+                        self.assertEqual(timeout, units.RESTART_TIMEOUT if slow else units.SYSTEMCTL_TIMEOUT)
+                self.assertIn(f"{verb} {MAIN}", self.calls)
 
     def test_outdated_units_are_replaced_reloaded_and_the_agent_restarted(self):
         self.run_refresh()

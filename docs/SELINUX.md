@@ -214,7 +214,7 @@ Tres detalles de ejecución:
   puente (la interfaz lo mata al vencer su plazo, que es más largo, o se cierra el shell),
   nadie pide la parada y solo queda `RuntimeMaxSec` como tope de la unidad; además el cliente
   `systemd-run` envuelto no se ata al puente (lleva el entorno propio, sin `die_with_parent`,
-  `lib/swayshell/selinux.py:269-272`) y sobrevive a su muerte. Si la parada falla, la unidad y
+  `lib/swayshell/selinux.py:270-273`) y sobrevive a su muerte. Si la parada falla, la unidad y
   el motivo quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
   la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
   pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
@@ -1182,7 +1182,8 @@ hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `adva
 además no copiable. Una regla sobre una carpeta personal entera
 o sobre algo oculto en ella, con cualquier tipo (ver **Carpetas personales**), da `reason_home`;
 si no se pudieron comprobar las carpetas que hay debajo (ilegibles, desaparecidas o demasiadas),
-da `reason_home_scan` (`selinux.home_scan_refused`).
+da `reason_home_scan` (`selinux.home_scan_refused`). Una regla cuya expresión pase de 512
+caracteres da `reason_path_too_long` (`selinux.path_too_long`).
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
 `on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,

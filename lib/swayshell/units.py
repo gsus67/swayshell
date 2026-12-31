@@ -169,7 +169,8 @@ def systemctl(*args):
     if executable is None:
         raise SystemctlError(t("cli.systemctl_unavailable"))
     # Restarting the main unit (to undo a failed refresh) takes as long as any other restart of it.
-    timeout = RESTART_TIMEOUT if args == ("restart", MAIN_UNIT) else SYSTEMCTL_TIMEOUT
+    restarts = (("restart", MAIN_UNIT), ("try-restart", MAIN_UNIT))
+    timeout = RESTART_TIMEOUT if args in restarts else SYSTEMCTL_TIMEOUT
     try:
         result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed actions and unit names
             [executable, "--user", *args], check=False, stdin=subprocess.DEVNULL,
