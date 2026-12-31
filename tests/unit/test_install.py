@@ -1752,6 +1752,29 @@ class InstallTests(unittest.TestCase):
                          "application/x-msdownload=mine.desktop;\ntext/plain=editor.desktop;\n")
         self.assertTrue(opt_out.exists())
 
+    def test_uninstall_announces_and_removes_the_apk_handler_and_only_its_entries(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher = self.home / ".local/share/applications/swayshell-apk.desktop"
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_bytes(b"[Desktop Entry]\nX-Swayshell-Apk=true\nType=Application\n")
+        associations = self.config_home / "mimeapps.list"
+        associations.write_text(
+            "[Default Applications]\n"
+            "application/vnd.android.package-archive=swayshell-apk.desktop;mine.desktop;\n"
+            "text/plain=editor.desktop;\n")
+        before = [launcher.read_bytes(), associations.read_bytes()]
+        dry = self.install("--uninstall", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(self.said("install.dry_uninstall_apk", dry.stdout), dry.stdout)
+        self.assertEqual([launcher.read_bytes(), associations.read_bytes()], before)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.android_handler_remove_failed", result.stderr), result.stderr)
+        self.assertFalse(launcher.exists())
+        self.assertEqual(associations.read_text(), "[Default Applications]\n"
+                         "application/vnd.android.package-archive=mine.desktop;\ntext/plain=editor.desktop;\n")
+
     def test_uninstall_keeps_the_windows_program_files_the_user_changed(self):
         self.write_sway_config(b"# Sway config\n")
         self.assertEqual(self.install().returncode, 0)
