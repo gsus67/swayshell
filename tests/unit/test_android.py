@@ -278,6 +278,40 @@ class VariantTest(AndroidTest):
         self.download.assert_not_called()
         self.assertIn(android.t("startmenu.android_variant_unknown"), printed)
 
+    def test_an_unparsable_configuration_is_downloaded_anew_and_said(self):
+        stale = [str(image) for image in self.images]
+        for content in (b"system_ota = x\n", b"\xff\xfe", b"[waydroid]\n[waydroid]\n"):
+            with self.subTest(content):
+                (self.state / "waydroid.cfg").write_bytes(content)
+                self.elevated.reset_mock()
+                self.download.reset_mock()
+                commands, printed = self.install("")
+                self.assertEqual(commands, [android.prepare_command(stale)])
+                self.download.assert_called_once()
+                self.assertIn(android.t("startmenu.android_config_broken"), printed)
+
+    def test_the_root_program_writes_again_an_unparsable_configuration(self):
+        path = self.state / "waydroid.cfg"
+        for content in (b"system_ota = x\n", b"\xff\xfe", b"[waydroid]\n[waydroid]\n"):
+            with self.subTest(content):
+                path.write_bytes(content)
+                subprocess.run(  # noqa: S603
+                    [sys.executable, "-I", "-c", android.PREPARE_SCRIPT, str(path)], check=True, timeout=10)
+                self.assertTrue(android.updater_disabled())
+
+    def test_an_update_says_whether_something_new_was_downloaded(self):
+        self.patch(android, "installed", return_value=True)
+        note = self.patch(android.task_progress, "note")
+        for dates, key in ((("5", "5"), "startmenu.android_up_to_date"),
+                           (("6", "5"), "startmenu.android_updated")):
+            with self.subTest(key):
+                self.store("GAPPS")
+                self.download.side_effect = (
+                    lambda host, command, dates=dates: self.store("GAPPS", dates=dates) or 0)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(android.update(self.host()), 0)
+                self.assertEqual(note.call_args.args[0], android.t(key))
+
     def test_the_root_program_drops_old_images_and_turns_off_the_updater(self):
         path = self.state / "waydroid.cfg"
         path.write_text("[waydroid]\nsystem_datetime = 5\n[properties]\nro.kept = 1\n", encoding="utf-8")
@@ -371,6 +405,15 @@ class TextTest(unittest.TestCase):
                 with self.subTest(f"{language} {key}"):
                     self.assertTrue(texts[f"startmenu.android_{key}"].endswith("…"))
 
+    def test_the_update_row_has_a_description(self):
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        rows = panel[panel.index("function androidRows()"):panel.index("function removalEntries(")]
+        self.assertIn('I18n.t("startmenu.android_update_description")', rows)
+        for language in ("es", "en"):
+            texts = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest(language):
+                self.assertTrue(texts.get("startmenu.android_update_description"))
+
 
 class BlockerTest(AndroidTest):
     def computer(self, filesystems, flags):
@@ -456,6 +499,37 @@ class ApkTest(AndroidTest):
                       self.apk(name="app.zip"), self.apk(package="bad name", name="name.apk")):
             with self.subTest(value):
                 self.assertEqual(self.rejected(value), "startmenu.android_apk_invalid")
+
+
+class OpenFailureTest(AndroidTest):
+    """The double click: what the notification blames."""
+
+    def setUp(self):
+        super().setUp()
+        self.notify = self.patch(android_handler, "xdg")
+        self.patch(android_handler, "configured_language", return_value="es")
+
+    def body(self, key):
+        with android_handler.using_language("es"):
+            return android_handler.t(key)
+
+    def test_a_launch_that_fails_is_not_blamed_on_the_file(self):
+        value = self.apk()
+        failures = ({"return_value": subprocess.CompletedProcess([], 1)},
+                    {"side_effect": subprocess.TimeoutExpired("systemd-run", 10)},
+                    {"side_effect": OSError()})
+        for failure in failures:
+            with self.subTest(failure), patch.object(android_handler.subprocess, "run", **failure):
+                self.notify.reset_mock()
+                self.assertEqual(android_handler.main(["open", value]), 1)
+                self.assertEqual(self.notify.call_args.args[0][-1],
+                                 self.body("startmenu.android_apk_open_failed"))
+
+    def test_a_file_that_is_not_an_apk_is_still_said(self):
+        with patch.object(android_handler.subprocess, "run") as run:
+            self.assertEqual(android_handler.main(["open", "relative.apk"]), 1)
+        run.assert_not_called()
+        self.assertEqual(self.notify.call_args.args[0][-1], self.body("startmenu.android_apk_invalid"))
 
 
 class ApkResultTest(AndroidTest):

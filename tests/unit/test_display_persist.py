@@ -163,6 +163,14 @@ class SaveTests(unittest.TestCase):
         self.assertTrue(content.startswith(f"# mine\n{BEGIN}\n"))
         self.assertTrue(content.endswith(f"{END}\nset $mine 1\n"))
 
+    def test_saving_keeps_a_disconnected_screen_with_adaptive_sync(self):
+        away = [f'output "Acme Projector {state}" enable mode 1280x720@60Hz scale 1 transform normal '
+                f"position 0 0 adaptive_sync {state}" for state in ("on", "off")]
+        self.put(*away)
+        self.assertEqual(self.save(OUTPUTS[:2])[0], 0)
+        for entry in away:
+            self.assertIn(entry, self.entries())
+
     def test_lines_by_connector_go_before_the_ones_by_identifier(self):
         # Al recargar, Sway deja que una línea posterior por conector sustituya a la de «marca modelo serie».
         away = 'output "Dell X 1" enable scale 2'

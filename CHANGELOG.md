@@ -9,16 +9,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Un `mimeapps.list` enlazado ya no deja a medias la retirada de Android** (#679). Ese enlace no se sigue: se
-  limpian las demás listas, se borra el lanzador de `.apk`, se pregunta por los datos y se avisa de que la
-  asociación no se pudo quitar del todo.
-- **Al quitar las aplicaciones Android se avisa de los datos que se conservan tras un enlace** (#679). Si la
-  carpeta de datos de Android es un enlace simbólico, no se sigue como administrador ni se borra: en vez de
-  «Android quitado» se dice la ruta y adónde apunta, aunque sea lo único que quede.
-- **Al quitar las aplicaciones Android, Android se para antes de borrar nada** (#679). La sesión y el
-  contenedor (`waydroid-container.service`) se paran como paso propio, con el comando a la vista antes del
-  «Sí», sin contar con que lo haga el paquete; si el contenedor no se puede parar, no se quita ni se borra
-  nada.
 - **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** ofrece **Aplicaciones
   Android** (sin Play Store) y, aparte, **Aplicaciones Android con Play Store**. Un solo «Sí» instala el
   paquete de Fedora, descarga Android con la barra de porcentaje y lo arranca; cada aplicación sale en el
@@ -31,8 +21,57 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que ya estaba, no se afirma que se haya actualizado. Antes de descargar (y de borrar imágenes), al
   instalar y al actualizar, se comprueba que haya espacio; un `swayshell-apk.desktop` ajeno detiene la
   instalación al empezar, con su motivo; y antes del «Sí» se muestra el paso que edita `waydroid.cfg` o
-  borra imágenes como administrador. Los avisos de trabajo en curso acaban en «…» y, al quitarlo en una
-  terminal, también se dice que Android está quitado. Sin probar todavía en un equipo real.
+  borra imágenes como administrador. Si `waydroid.cfg` no se puede interpretar, al instalar se escribe de
+  nuevo y Android se vuelve a descargar. Si al actualizar no había imágenes nuevas, se dice así. Si el doble
+  clic no consigue abrir el instalador, se avisa de que no se pudo abrir, sin culpar al `.apk`. Al quitarlo,
+  la sesión y el contenedor (`waydroid-container.service`) se paran antes de borrar nada, con el comando a la
+  vista antes del «Sí»; si el contenedor no se puede parar, no se quita ni se borra nada. Una carpeta de datos
+  enlazada no se sigue como administrador ni se borra (se dice la ruta y adónde apunta), y un
+  `mimeapps.list` enlazado tampoco se sigue: se limpia lo demás y se avisa. Los avisos de trabajo en curso
+  acaban en «…» y, al quitarlo en una terminal, también se dice que Android está quitado. Sin probar todavía
+  en un equipo real.
+
+## v0.1.141
+
+- **Instalador: avisos de Bluetooth** (#557). Con un adaptador PCIe o UART que sigue sin controlador tras
+  instalar su firmware, avisa de que hay que reiniciar. Si el adaptador está bloqueado por rfkill, lo dice e
+  indica cómo desbloquearlo; no lo desbloquea.
+- **Escritorio, correcciones de una auditoría.** Al guardar las pantallas se conservan las
+  desconectadas con sincronización adaptativa. El bloqueo por inactividad se vuelve a lanzar si el
+  archivo ya está al día pero no está en marcha, no espera sin límite a otro escritor y solo detiene
+  sus propios procesos. Un enlace roto en `~/.sway/config` ya no tapa la configuración que carga Sway, y
+  los `include` con variables compuestas o con guion, o a través de carpetas enlazadas, se leen bien.
+  El monitor de recursos borra su perfil temporal al cerrar la ventana. El tema de la terminal y la
+  carpeta de las tareas largas validan lo que reciben, y la información del sistema tolera datos
+  dañados.
+- **Enlace roto en `~/.sway/config` al instalar y desinstalar** (#695). El instalador ya no lo toma
+  por la configuración de Sway: usa la de `~/.config/sway/config` y deja el enlace como está. Las
+  pruebas de fondos ya no dependen del `swayidle` del equipo.
+- **El cuadrado del área de trabajo actual sigue las esquinas del tema (#687).** Tenía las esquinas rectas
+  también en los temas redondeados: ahora usa el radio de los controles del tema, sin pasar de la mitad del
+  cuadrado.
+- **El puntero y el foco se ven en el área de trabajo actual (#687).** Su cuadrado de acento tapaba casi todo
+  el relleno que los señala, y en las barras con relleno el área actual no cambiaba: ahora, en los dos casos,
+  gana un borde con la tinta que contrasta con el acento.
+- **El área de trabajo actual vuelve a mostrar su número (#687).** En el aspecto `swayshell`, el
+  predeterminado, se pintaba como un cuadrado de acento en lugar del número. Ahora el número se lee sobre ese
+  cuadrado, con la tinta que contrasta con el acento, en todos los temas, en claro y en oscuro.
+- **Las áreas urgentes se distinguen mejor (#687).** Una urgente con ventanas que no es la actual se
+  diferenciaba de una «en uso» solo por el color: ahora lleva una línea doble. Y en las barras con relleno,
+  el área actual no mostraba que era urgente: ahora toma la tinta de aviso y cambia el relleno por un borde
+  de acento, que se ve también con un tema sin bordes (`borderWidth: 0`).
+- **La barra vuelve a distinguir las áreas en uso (#687).** Las áreas con ventanas y las vacías solo se
+  diferenciaban por el tono del número, casi igual en algunos temas. Ahora las que tienen ventanas llevan
+  además una línea bajo el número (bajo todo el nombre, si es más ancho), en todos los temas, con barra
+  sólida o de cristal y en cada pantalla. El área actual va sobre un cuadrado de acento (o un relleno) y no
+  lleva línea. Una urgente con ventanas que no es la actual lleva siempre la línea doble; con el puntero o
+  el foco encima, si la tinta de aviso no se lee, la muestra también el área actual urgente, para no
+  confundirla con la de «en uso».
+- **El lector de pantalla dice qué área es la actual y cuáles están en uso (#687).** Antes solo se veía:
+  el cuadrado de acento y la línea no tenían texto. Ahora cada área se describe como actual o en uso, y
+  además como urgente cuando lo es; una vacía sin más no dice nada.
+- **La documentación de los espacios de trabajo, corregida (#687).** La de módulos ya no afirma que cada
+  barra muestre los de todas las pantallas: muestra solo los de la suya.
 
 ## v0.1.140
 

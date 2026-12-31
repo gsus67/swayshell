@@ -32,10 +32,13 @@ def package_installed(name):
     executable = shutil.which(tool)
     if executable is None:
         return False
-    return subprocess.run(  # noqa: S603 - tool resolved on PATH, validated package name after --
-        [executable, query, "--", *local_package_names(name)], stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, timeout=5, check=False,
-    ).returncode == 0
+    try:
+        return subprocess.run(  # noqa: S603 - tool resolved on PATH, validated package name after --
+            [executable, query, "--", *local_package_names(name)], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=5, check=False,
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def command_output(args):
@@ -63,10 +66,13 @@ def format_date_time(moment):
 def latest_update(distribution):
     if distribution == "fedora":
         times = command_output(["/usr/bin/rpm", "-qa", "--qf", "%{INSTALLTIME}\n"])
-        timestamp = max((int(value) for value in times.splitlines() if value.isascii() and value.isdecimal()),
-                        default=0)
-        if timestamp:
-            return format_date_time(datetime.fromtimestamp(timestamp))
+        try:
+            timestamp = max((int(value) for value in times.splitlines() if value.isascii() and value.isdecimal()),
+                            default=0)
+            if timestamp:
+                return format_date_time(datetime.fromtimestamp(timestamp))
+        except (OverflowError, ValueError, OSError):
+            pass  # a damaged install time: unknown
     elif distribution == "arch":
         try:
             with Path("/var/log/pacman.log").open("rb") as log:
@@ -82,10 +88,13 @@ def latest_update(distribution):
 
 def system_age():
     stamp = command_output(["/usr/bin/stat", "--format=%W", "/"])
-    if stamp.isdecimal() and int(stamp):
-        days = (datetime.now(UTC) - datetime.fromtimestamp(int(stamp), UTC)).days
-        if days >= 0:
-            return t("startmenu.info_days", days=days)
+    try:
+        if stamp.isdecimal() and int(stamp):
+            days = (datetime.now(UTC) - datetime.fromtimestamp(int(stamp), UTC)).days
+            if days >= 0:
+                return t("startmenu.info_days", days=days)
+    except (OverflowError, ValueError, OSError):
+        pass  # a damaged creation time: unknown
     return t("startmenu.info_unknown")
 
 
@@ -130,9 +139,11 @@ def fastfetch_config(palette, age, updated):
 
 
 def show_system_information(binary, value, distribution):
+    if len(value) > 512:
+        return 2
     try:
         palette = json.loads(value)
-    except ValueError:
+    except (ValueError, TypeError, RecursionError):
         return 2
     if (not isinstance(palette, dict) or palette.keys() != {"accent", "text", "muted"}
             or not all(isinstance(color, str) and PALETTE.fullmatch(color) for color in palette.values())):

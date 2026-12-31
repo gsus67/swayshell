@@ -21,6 +21,7 @@ include line of the fragment.
 """
 
 import os
+import re
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -36,12 +37,20 @@ FOOT_FILE_MODE = 0o644
 FONT_SIZE = 14
 DEFAULT_FONT = "JetBrainsMono Nerd Font"
 DEFAULT_SPACING = 8
+MAX_SPACING = 64
+COLOR = re.compile(r"#?[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 ANSI_BASES = ("base", "critical", "accent", "warning", "accent", "accent", "accent", "text")
 
 
 def rgb(color):
-    """Return the six-digit RGB digits of a palette color, without alpha."""
-    return str(color)[-6:].lower()
+    """Return the six-digit RGB digits of a palette color, without alpha.
+
+    ValueError for anything else: foot reports a broken color as a configuration error.
+    """
+    text = str(color)
+    if not COLOR.fullmatch(text):
+        raise ValueError("color")
+    return text[-6:].lower()
 
 
 def ink(accent):
@@ -95,6 +104,11 @@ def theme_ini(palette):
         # A terminal needs fixed width: a theme's proportional family does not apply.
         font = DEFAULT_FONT
     spacing = palette.get("spacing") or DEFAULT_SPACING
+    # A line break would add settings to the fragment and `:` options to the font.
+    if not isinstance(font, str) or not font.isprintable() or ":" in font:
+        raise ValueError("font")
+    if type(spacing) is not int or not 0 <= spacing <= MAX_SPACING:
+        raise ValueError("spacing")
     lines = [HEADER.decode(),
              "# To override these, add your settings to ~/.config/foot/foot.ini below its include line.",
              "",

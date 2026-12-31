@@ -56,7 +56,10 @@ PREPARE_SCRIPT = """
 import configparser, os, sys, tempfile
 path, stale = sys.argv[1], sys.argv[2:]
 config = configparser.ConfigParser(interpolation=None)
-config.read(path, encoding="utf-8")
+try:
+    config.read(path, encoding="utf-8")
+except (configparser.Error, UnicodeError):
+    config = configparser.ConfigParser(interpolation=None)  # It cannot be parsed: written again.
 if stale:
     config.remove_section("waydroid")
     for image in stale:
@@ -199,6 +202,13 @@ def stored_type():
         return ""
     name = channels()[0].rsplit("/", 1)[-1].removesuffix(".json")
     return name if name in SYSTEM_TYPES.values() else ""
+
+
+def image_dates():
+    """The dates Waydroid noted of the two images; a download changes them."""
+    parser = configuration()
+    keys = ("system_datetime", "vendor_datetime")
+    return tuple(parser.get("waydroid", key, fallback="") for key in keys) if parser else ()
 
 
 def updater_disabled():
@@ -352,9 +362,11 @@ def install(variant, host):
     configured = (STATE / "waydroid.cfg").is_file()
     kind = stored_type()
     other = bool(kind) and kind != SYSTEM_TYPES[variant]
+    # A waydroid.cfg that cannot be parsed is of no use to Waydroid either: Android is downloaded anew.
+    broken = configured and configuration() is None and os.access(STATE / "waydroid.cfg", os.R_OK)
     # Images of the other variant are replaced. So is what a cut download left, even with both files
     # there: with the dates it noted, Waydroid would download nothing.
-    replace = other or (configured and (not present or download_cut()))
+    replace = other or broken or (configured and (not present or download_cut()))
     download_needed = replace or not present or not configured
     # Before anything is deleted: without room for the new images, the old ones stay.
     if download_needed and shutil.disk_usage("/var/lib").free < FREE_BYTES_NEEDED:
@@ -369,6 +381,8 @@ def install(variant, host):
             print(t("startmenu.android_variant_gapps" if variant else "startmenu.android_variant_vanilla"))
         elif not kind:
             print(t("startmenu.android_variant_unknown"))
+        if broken:
+            print(t("startmenu.android_config_broken"))
         if other and present:
             print(t("startmenu.android_replace"))
         if prepare:
@@ -429,6 +443,7 @@ def update(host):
         print(t("startmenu.terminal_command", command=" ".join(command)))
     if not confirm("startmenu.android_update_confirm", review=shown.getvalue()):
         return None
+    before = image_dates()
     stop_session()
     if not updater_disabled() and (result := run_elevated(host, prepare_command())):
         return result
@@ -437,8 +452,9 @@ def update(host):
     if not images():
         host.say("startmenu.android_no_images")
         return 1
-    task_progress.note(t("startmenu.android_updated"))
-    print(t("startmenu.android_updated"))
+    key = "startmenu.android_up_to_date" if image_dates() == before else "startmenu.android_updated"
+    task_progress.note(t(key))
+    print(t(key))
     return 0
 
 

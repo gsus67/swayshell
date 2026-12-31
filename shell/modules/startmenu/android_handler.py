@@ -241,9 +241,9 @@ def open_command(path, language):
             "maintenance", language, "install-apk", str(path), "--", *terminal]
 
 
-def notify_failure():
+def notify_failure(key):
     with using_language(configured_language()):
-        body = t("startmenu.android_apk_invalid")
+        body = t(key)
     xdg(["/usr/bin/notify-send", "--", "swayshell · Android", body], os.environ)
 
 
@@ -263,11 +263,14 @@ def main(args):
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=10, check=False).returncode
         if result:
-            notify_failure()
+            notify_failure("startmenu.android_apk_open_failed")
         return result
-    except (ApkError, OSError, ValueError, subprocess.SubprocessError):
+    except ApkError as error:  # Only apk_path() raises it here: the file itself is at fault.
+        notify_failure(error.key)
+        return 1
+    except (OSError, ValueError, subprocess.SubprocessError):
         if args[:1] == ["open"]:
-            notify_failure()
+            notify_failure("startmenu.android_apk_open_failed")
         return 1
 
 

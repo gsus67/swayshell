@@ -941,7 +941,8 @@ FocusScope {
 
     function androidRows(): var {
         if (maintenanceData.android?.installed)
-            return [androidEntry("update-android", "startmenu.android_update")];
+            return [Object.assign(androidEntry("update-android", "startmenu.android_update"),
+                {description: I18n.t("startmenu.android_update_description")})];
         return [
             Object.assign(androidEntry("install-android", "startmenu.android"),
                 {description: I18n.t("startmenu.android_description")}),

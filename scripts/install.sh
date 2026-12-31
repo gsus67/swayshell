@@ -634,7 +634,7 @@ seed_default_app() {
     fi
 }
 
-# The Fedora packages with firmware for Bluetooth adapters that btusb handles.
+# The Fedora packages with firmware for Bluetooth adapters.
 bluetooth_firmware=(iwlbluetooth-firmware realtek-firmware atheros-firmware mt7xxx-firmware)
 bluetooth_firmware_absent=()
 bluez_absent=false
@@ -668,6 +668,27 @@ bluetooth_usb_adapter() {
     return 1
 }
 
+# A PCIe or UART adapter: bound to one of its drivers, or already registered by the kernel.
+bluetooth_fixed_adapter() {
+    local device
+    for device in /sys/class/bluetooth/hci* /sys/bus/pci/drivers/btintel_pcie/*:* \
+        /sys/bus/serial/drivers/{hci_uart_*,btmtkuart,btnxpuart}/serial*; do
+        if [[ -e $device ]]; then return 0; fi
+    done
+    return 1
+}
+
+# A Bluetooth rfkill switch is set, by software or by hardware.
+bluetooth_blocked() {
+    local entry kind soft hard
+    for entry in /sys/class/rfkill/rfkill*; do
+        { read -r kind < "$entry/type" && read -r soft < "$entry/soft" &&
+            read -r hard < "$entry/hard"; } 2>/dev/null || continue
+        if [[ $kind == bluetooth && ($soft == 1 || $hard == 1) ]]; then return 0; fi
+    done
+    return 1
+}
+
 # BlueZ may take a few seconds to list a controller. bluetoothctl waits for a daemon that is not
 # there, so each attempt has a limit.
 bluetooth_controller() {
@@ -694,7 +715,8 @@ bluetooth_root() {
 
 # Switches on a BlueZ that this run brought: a package installed now is not started until the next
 # boot. One that was already there and is off was turned off on purpose, and stays off. An adapter that
-# had no firmware at boot gets btusb reloaded. Nothing here ends the installation.
+# had no firmware at boot gets btusb reloaded; a PCIe or UART one needs a restart. A blocked adapter is
+# only reported, never unblocked. Nothing here ends the installation.
 ensure_bluetooth() {
     available bluez || return 0
     if $bluez_absent && { ! systemctl is-enabled --quiet bluetooth.service ||
@@ -703,14 +725,20 @@ ensure_bluetooth() {
         bluetooth_root /usr/bin/systemctl enable --now bluetooth.service ||
             message install.bluetooth_service_failed >&2
     fi
-    if bluetooth_firmware_added && systemctl is-enabled --quiet bluetooth.service &&
-        bluetooth_usb_adapter && ! bluetooth_controller; then
-        message install.bluetooth_reloading >&2
-        if ! { bluetooth_root /usr/sbin/modprobe -r btusb && bluetooth_root /usr/sbin/modprobe btusb &&
-            bluetooth_controller; }; then
+    if bluetooth_firmware_added && systemctl is-enabled --quiet bluetooth.service; then
+        if bluetooth_usb_adapter; then
+            if ! bluetooth_controller; then
+                message install.bluetooth_reloading >&2
+                if ! { bluetooth_root /usr/sbin/modprobe -r btusb && bluetooth_root /usr/sbin/modprobe btusb &&
+                    bluetooth_controller; }; then
+                    message install.bluetooth_reboot >&2
+                fi
+            fi
+        elif bluetooth_fixed_adapter && ! bluetooth_controller; then
             message install.bluetooth_reboot >&2
         fi
     fi
+    if bluetooth_blocked; then message install.bluetooth_blocked >&2; fi
     return 0
 }
 
@@ -1533,7 +1561,9 @@ if $uninstall; then
     fi
     # The active config may have changed since installation.
     sway_configs=("$sway_config")
-    if [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
+    # A broken link holds no block and cannot be edited.
+    if { [[ -f $legacy_sway_config ]] || ! exists "$legacy_sway_config"; } &&
+        [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
         sway_configs+=("$legacy_sway_config")
     fi
     # The autostart and login blocks start the app behind the link, call the swayshellctl and
@@ -1746,7 +1776,8 @@ if $uninstall; then
     exit 0
 fi
 
-if exists "$legacy_sway_config"; then
+# As Sway does: a broken link must not hide the configuration it loads.
+if [[ -f $legacy_sway_config ]]; then
     sway_config=$legacy_sway_config
 fi
 for link in "$app" "$cli" "$keys"; do

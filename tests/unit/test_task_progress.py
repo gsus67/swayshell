@@ -148,6 +148,19 @@ class TaskStateTest(unittest.TestCase):
     def ask(self, *args, **options):
         return task_progress.ask(*args, directory=self.directory, timeout=2, **options)
 
+    def test_a_runtime_directory_that_is_not_private_is_refused(self):
+        link = Path(self.runtime) / "link"
+        link.symlink_to(self.runtime, target_is_directory=True)
+        with self.assertRaises(OSError):
+            task_progress.create("Title", str(link))
+        shared = Path(self.runtime) / "shared"
+        shared.mkdir()
+        for mode in (0o720, 0o702):
+            shared.chmod(mode)
+            with self.subTest(mode=mode), self.assertRaises(OSError):
+                task_progress.create("Title", str(shared))
+        self.assertEqual(list(shared.iterdir()), [])
+
     def test_a_running_task_says_so_until_it_has_something_else_to_say(self):
         self.assertEqual(task_progress.read(self.directory)["status"], t("task.running"))
         self.assertNotEqual(t("task.running"), "task.running")

@@ -4842,6 +4842,23 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.sway_config.read_bytes(), original)
 
+    def test_a_dangling_legacy_sway_config_does_not_hide_the_one_sway_loads(self):
+        legacy = self.home / ".sway/config"
+        legacy.parent.mkdir()
+        legacy.symlink_to(self.home / "gone")
+        original = b"bar {\n    swaybar_command waybar\n}\n"
+        self.sway_config.parent.mkdir(parents=True)
+        self.sway_config.write_bytes(original)
+
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"BEGIN swayshell", self.sway_config.read_bytes())
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertTrue(legacy.is_symlink())
+        self.assertFalse(legacy.exists())
+
     def test_install_and_uninstall_preserve_symlinked_sway_config(self):
         sway_config = self.home / ".sway/config"
         sway_config.parent.mkdir()

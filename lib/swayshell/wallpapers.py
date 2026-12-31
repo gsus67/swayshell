@@ -38,6 +38,7 @@ from swayshell.sway_config import (
 )
 from swayshell.sway_reload import (
     INTERRUPTED,
+    LOCK_TIMEOUT,
     START_FAILED,
     blocks,
     candidate_file,
@@ -792,8 +793,10 @@ def process_command(pid, proc=Path("/proc")):
         raw = (proc / str(pid) / "cmdline").read_bytes()
     except OSError:
         return None
-    arguments = [os.fsdecode(part) for part in raw.split(b"\0") if part]
-    return arguments or None
+    if not raw:
+        return None
+    # Only the final terminator goes: an empty argument is part of the command line.
+    return [os.fsdecode(part) for part in raw.removesuffix(b"\0").split(b"\0")]
 
 
 def process_owner(pid, proc=Path("/proc")):
@@ -811,6 +814,14 @@ def process_owner(pid, proc=Path("/proc")):
     return None
 
 
+def is_managed_listener(pid, wanted, proc=Path("/proc")):
+    """Whether `pid` is, right now, a process of this user running one of the `wanted` argvs."""
+    if process_owner(pid, proc) != os.geteuid():
+        return False
+    arguments = process_command(pid, proc)
+    return arguments is not None and tuple(arguments) in wanted
+
+
 def managed_listener_pids(variants, proc=Path("/proc")):
     """PIDs of the running processes whose exact command line is a managed listener."""
     wanted = {tuple(arguments) for arguments in variants}
@@ -819,33 +830,44 @@ def managed_listener_pids(variants, proc=Path("/proc")):
         if not entry.name.isdecimal():
             continue
         pid = int(entry.name)
-        if process_owner(pid, proc) != os.geteuid():
-            continue
-        arguments = process_command(pid, proc)
-        if arguments and tuple(arguments) in wanted:
+        if is_managed_listener(pid, wanted, proc):
             found.append(pid)
     return sorted(found)
 
 
 def stop_managed_listener(variants, proc=Path("/proc")):
     """Stop only swayshell's own swayidle listeners, one PID at a time."""
+    wanted = {tuple(arguments) for arguments in variants}
     stopped = []
     for pid in managed_listener_pids(variants, proc):
+        # Checked again before every signal: the PID may belong to another process by now.
+        if not is_managed_listener(pid, wanted, proc):
+            continue
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
             continue
         stopped.append(pid)
         for _ in range(20):
-            if process_command(pid, proc) is None:
+            if not is_managed_listener(pid, wanted, proc):
                 break
             time.sleep(0.05)
         else:
+            if not is_managed_listener(pid, wanted, proc):
+                continue
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 continue
     return stopped
+
+
+def listener_needs_relaunch(content, managed, variants):
+    """Whether `content` declares `managed` but it is not running, or an older one still is."""
+    if foreign_lock_listeners(content, variants) or listener_directive(managed) not in idle_directives(content):
+        return False
+    current = managed_listener_pids([managed])
+    return not current or current != managed_listener_pids(variants)
 
 
 def refresh_listener(screen_off, *, home=None):
@@ -871,7 +893,7 @@ def refresh_listener(screen_off, *, home=None):
                                                                      screen_off=minutes, swaymsg=swaymsg)])
 
     # The lock covers the reload too: nobody else writes between the check and it.
-    with config_lock(), deferred_stop() as stopped:
+    with config_lock(LOCK_TIMEOUT), deferred_stop() as stopped:
         edit = ConfigEdit.prepare(target, transform)
         # Without a session nothing is reloaded: the file is saved for the next one.
         reloading = edit.updated != edit.original and in_session()
@@ -879,7 +901,14 @@ def refresh_listener(screen_off, *, home=None):
             check_candidate(edit)
         apply_edits([edit])
         if not reloading:
-            return False
+            if not (in_session() and listener_needs_relaunch(edit.original, managed, variants)):
+                return False
+            # The file is already current but its listener is not: an earlier relaunch failed, or it
+            # was saved without a session.
+            stop_managed_listener(variants)
+            if not apply_live(["exec", shlex.join(managed)]):
+                raise WallpaperError("sway.listener_failed")
+            return True
         notice = check_applied([edit], target, stopped)
         if notice:
             print(t(notice), file=sys.stderr)
@@ -909,7 +938,11 @@ def turn_screen_off():
 def sway_config_path(home=None):
     home = Path.home() if home is None else home
     legacy = home / ".sway/config"
-    return legacy if os.path.lexists(legacy) else xdg_dir("XDG_CONFIG_HOME", ".config").parent / "sway/config"
+    # A dangling link must not hide the configuration Sway does load.
+    if legacy.is_file():
+        return legacy
+    configured = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    return (configured if configured.is_absolute() else home / ".config") / "sway/config"
 
 
 def desktop_arguments(mode, color, image):
@@ -993,25 +1026,29 @@ class ConfigEdit:
         if private and path.is_symlink():
             raise WallpaperError("wallpaper.lock_config_symlink")
         existed = os.path.lexists(path)
-        target = path.resolve(strict=existed)
-        if private and target != path:
-            raise WallpaperError("wallpaper.lock_config_symlink")
-        if target.is_relative_to("/etc"):
-            raise WallpaperError("wallpaper.invalid_config")
         version = None
-        if existed:
-            descriptor = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(descriptor, "rb") as config:
-                metadata = os.fstat(config.fileno())
-                if not stat.S_ISREG(metadata.st_mode):
-                    raise WallpaperError("wallpaper.invalid_config")
-                version = file_version(metadata)
-                original = config.read()
-                if file_version(os.fstat(config.fileno())) != version:
-                    raise WallpaperError("wallpaper.config_changed")
-            mode = stat.S_IMODE(metadata.st_mode)
-        else:
-            original, mode = b"", 0o600
+        # A dangling or looping link, or a file that cannot be read, is reported like any invalid one.
+        try:
+            target = path.resolve(strict=existed)
+            if private and target != path:
+                raise WallpaperError("wallpaper.lock_config_symlink")
+            if target.is_relative_to("/etc"):
+                raise WallpaperError("wallpaper.invalid_config")
+            if existed:
+                descriptor = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(descriptor, "rb") as config:
+                    metadata = os.fstat(config.fileno())
+                    if not stat.S_ISREG(metadata.st_mode):
+                        raise WallpaperError("wallpaper.invalid_config")
+                    version = file_version(metadata)
+                    original = config.read()
+                    if file_version(os.fstat(config.fileno())) != version:
+                        raise WallpaperError("wallpaper.config_changed")
+                mode = stat.S_IMODE(metadata.st_mode)
+            else:
+                original, mode = b"", 0o600
+        except (OSError, RuntimeError) as error:
+            raise WallpaperError("wallpaper.invalid_config") from error
         return cls(path, target, original, mode, version, transform(original), private)
 
     def verify(self, expected):

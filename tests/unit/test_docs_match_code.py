@@ -282,6 +282,14 @@ class IconReorderDocTest(unittest.TestCase):
             self.assertIn(claim, section)
 
 
+class WorkspacesDocTest(unittest.TestCase):
+    def test_each_bar_only_promises_the_workspaces_of_its_screen(self):
+        self.assertIn("workspace.monitor?.name === screenName", read("shell/modules/workspaces/WorkspaceModel.js"))
+        section = flat("docs/MODULOS.md").partition("## Espacios de trabajo")[2].partition(" ## ")[0]
+        self.assertNotIn("de todas las pantallas", section)
+        self.assertIn("solo los workspaces de su pantalla", section)
+
+
 class StartupDocTest(unittest.TestCase):
     def test_modules_doc_states_that_startup_may_add_the_new_shortcuts(self):
         self.assertIn('"--new-shortcuts"', read("bin/swayshellctl"))

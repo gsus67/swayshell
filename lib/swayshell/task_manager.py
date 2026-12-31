@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 from pathlib import Path
@@ -13,6 +14,8 @@ from .sway_config import write_file
 
 PALETTE_KEYS = ("base", "surface", "text", "muted", "accent", "accentText", "warning", "critical")
 RGB = re.compile(r"#[0-9a-fA-F]{6}")
+# Closing the window sends these; the temporary profile must be removed before ending.
+STOP_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
 CONFIG = b'''color_theme = "swayshell.theme"
 theme_background = false
 force_tty = false
@@ -96,20 +99,34 @@ def profile_parent():
 
 
 def run_btop(binary, palette):
-    with TemporaryDirectory(prefix="swayshell-btop-", dir=profile_parent()) as temporary:
-        config = Path(temporary) / "btop" / "btop.conf"
-        themes = config.parent / "themes"
-        config.parent.mkdir(mode=0o700)
-        themes.mkdir(mode=0o700)
-        write_file(config, CONFIG, 0o600)
-        write_file(themes / "swayshell.theme", theme_bytes(palette), 0o600)
-        env = {**os.environ, "XDG_CONFIG_HOME": temporary, "XDG_STATE_HOME": temporary}
-        help_output = subprocess.run(  # noqa: S603 - caller validates the executable
-            [binary, "--help"], env=env, capture_output=True, text=True, errors="replace", timeout=2, check=False,
-        ).stdout
-        command = [binary]
-        if re.search(r"(?<!\S)--config(?=\s|$)", help_output):
-            command.extend(("--config", str(config)))
-        if re.search(r"(?<!\S)--themes-dir(?=\s|$)", help_output):
-            command.extend(("--themes-dir", str(themes)))
-        return subprocess.run(command, env=env, check=False).returncode  # noqa: S603 - validated executable and argv
+    previous = {}
+
+    def stop(number, _frame):
+        for signum in previous:
+            signal.signal(signum, signal.SIG_IGN)  # a second one must not interrupt the cleanup
+        raise SystemExit(128 + number)
+
+    try:
+        for number in STOP_SIGNALS:
+            if signal.getsignal(number) != signal.SIG_IGN:
+                previous[number] = signal.signal(number, stop)
+        with TemporaryDirectory(prefix="swayshell-btop-", dir=profile_parent()) as temporary:
+            config = Path(temporary) / "btop" / "btop.conf"
+            themes = config.parent / "themes"
+            config.parent.mkdir(mode=0o700)
+            themes.mkdir(mode=0o700)
+            write_file(config, CONFIG, 0o600)
+            write_file(themes / "swayshell.theme", theme_bytes(palette), 0o600)
+            env = {**os.environ, "XDG_CONFIG_HOME": temporary, "XDG_STATE_HOME": temporary}
+            help_output = subprocess.run(  # noqa: S603 - caller validates the executable
+                [binary, "--help"], env=env, capture_output=True, text=True, errors="replace", timeout=2, check=False,
+            ).stdout
+            command = [binary]
+            if re.search(r"(?<!\S)--config(?=\s|$)", help_output):
+                command.extend(("--config", str(config)))
+            if re.search(r"(?<!\S)--themes-dir(?=\s|$)", help_output):
+                command.extend(("--themes-dir", str(themes)))
+            return subprocess.run(command, env=env, check=False).returncode  # noqa: S603 - validated executable and argv
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)

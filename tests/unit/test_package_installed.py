@@ -80,6 +80,30 @@ class PackageInstalledTest(unittest.TestCase):
                 "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 5, "check": False,
             })
 
+    def test_a_query_that_cannot_run_counts_as_not_installed(self):
+        for error in (OSError("gone"), subprocess.TimeoutExpired("rpm", 5)):
+            with self.subTest(error=error), \
+                    patch.object(system_information, "is_arch", return_value=False), \
+                    patch.object(system_information.shutil, "which", return_value="/usr/bin/rpm"), \
+                    patch.object(system_information.subprocess, "run", side_effect=error):
+                self.assertIs(system_information.package_installed("glib2"), False)
+
+    def test_a_damaged_time_is_reported_as_unknown(self):
+        unknown = system_information.t("startmenu.info_unknown")
+        for value in ("9" * 30, "9" * 5000):
+            with self.subTest(length=len(value)), \
+                    patch.object(system_information, "command_output", return_value=value):
+                self.assertEqual(system_information.latest_update("fedora"), unknown)
+                self.assertEqual(system_information.system_age(), unknown)
+
+    def test_an_oversized_report_palette_is_refused(self):
+        palette = '{"accent": "#102030", "text": "#ffffff", "muted": "#808080"}'
+        with patch.object(system_information.subprocess, "run") as run:
+            for value in (palette + " " * 512, "[" * 100000):
+                with self.subTest(length=len(value)):
+                    self.assertEqual(system_information.show_system_information("fastfetch", value, "fedora"), 2)
+        run.assert_not_called()
+
     def cli_output(self, arch, call):
         cli = runpy.run_path(str(ROOT / "bin/swayshellctl"), run_name="swayshellctl_under_test")
         output = StringIO()
