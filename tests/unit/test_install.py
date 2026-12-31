@@ -2392,6 +2392,10 @@ class InstallTests(unittest.TestCase):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         (self.sway_config.parent / "mine.conf").write_bytes(b"bindsym button2 floating toggle\n")
         (self.sway_config.parent / "directory.conf").mkdir()
+        # Without a Sway session the start of the shell leaves the block as it is.
+        socket_path = self.home / "sway.sock"
+        os.mknod(socket_path, stat.S_IFSOCK | 0o600)
+        session = {"SWAYSOCK": str(socket_path), "WAYLAND_DISPLAY": "wayland-test"}
         for include in (b"include $(orden)", b"include directory.conf"):
             with self.subTest(include=include):
                 self.sway_config.write_bytes(include + b"\ninclude mine.conf\n")
@@ -2405,7 +2409,8 @@ class InstallTests(unittest.TestCase):
                 installed = self.sway_config.read_bytes()
                 self.assertIn(generated, installed.splitlines())
                 self.sway_config.write_bytes(include + b"\n" + installed)
-                result = self.cli("apply", "--if-missing")
+                with patch.dict(self.env, session):
+                    result = self.cli("apply", "--if-missing")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn(generated, self.sway_config.read_bytes())
 

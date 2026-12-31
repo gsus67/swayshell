@@ -184,7 +184,7 @@ class WindowRulesTests(unittest.TestCase):
         keybindings = self.root / "keybindings.conf"
         include = b"include " + os.fsencode(str(keybindings)) + b"\n"
         for assignment in (b"unbindsym button2\nbindsym button2 floating toggle\n",
-                           b"unbindsym button2\n"):
+                           b"unbindsym button2\n", b"unbindsym {\n    button2\n}\n"):
             with self.subTest(assignment=assignment):
                 keybindings.write_bytes(assignment)
                 self.config.write_bytes(BEGIN + b"\n" + include + END + b"\n")
@@ -192,6 +192,23 @@ class WindowRulesTests(unittest.TestCase):
                 self.assertEqual(self.window_rules().returncode, 0)
                 self.assertIn(b"bindsym button2 kill\n", self.config.read_bytes())
                 self.assertNotIn("button2", self.log.read_text())
+
+    def test_only_the_file_sway_reads_changes_the_session_button(self):
+        own = b"bindsym button2 floating toggle\n"
+        ours = b"bindsym button2 kill\n"
+        legacy = self.root / ".sway/config"
+        legacy.parent.mkdir()
+        legacy.write_bytes(own + BEGIN + b"\n" + END + b"\n")
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertIn(ours, self.config.read_bytes())
+        self.assertNotIn(ours, legacy.read_bytes())
+        self.assertNotIn("button2", self.log.read_text())
+        # Nor does a line removed from the other file reload the session.
+        self.config.write_bytes(own + self.config.read_bytes())
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertNotIn(ours, self.config.read_bytes())
+        self.assertNotIn("reload", self.log.read_text())
 
     def test_a_file_that_already_has_the_rules_is_not_written_again(self):
         self.assertEqual(self.window_rules().returncode, 0)

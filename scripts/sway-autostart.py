@@ -450,7 +450,8 @@ def bound_combos(content, source, *, unbinds=False):
             words = open_blocks[-1] + words
         previous = words
         if words[-1].endswith(b"{"):
-            header = words[0].lower() in (b"bindsym", b"bindcode") and words[-1] == b"{"
+            binding = words[0].lower() in (b"bindsym", b"bindcode", b"unbindsym", b"unbindcode")
+            header = binding and words[-1] == b"{"
             open_blocks.append(words[:-1] if header else None)
             continue
         directive = words[0].lower()
@@ -879,6 +880,11 @@ def default_sway_configs():
     return (xdg_dir("XDG_CONFIG_HOME", ".config").with_name("sway") / "config", Path.home() / ".sway/config")
 
 
+def active_sway_config():
+    """The one of those files that Sway reads, or None: ~/.sway/config goes first."""
+    return next((path for path in reversed(default_sway_configs()) if path.is_file()), None)
+
+
 def has_line(path, line):
     return path.is_file() and line in path.read_bytes().splitlines()
 
@@ -906,14 +912,15 @@ def apply_window_rules(path):
     # that already has the rules is not written again.
     added = removed = False
     with config_lock():
+        active = active_sway_config() if path is None else path
         for config in default_sway_configs() if path is None else (path,):
             had = has_line(config, TITLE_CLOSE)
             update_client_colors(config)
             has = has_line(config, TITLE_CLOSE)
-            # A later binding is the one in force: the session's button is left alone.
-            if had != has and not title_close_rebound(config):
-                added = added or has
-                removed = removed or had
+            # Only the file Sway reads changes the session, and a later binding there is the one
+            # in force: the session's button is left alone.
+            if config == active and had != has and not title_close_rebound(config):
+                added, removed = has, had
     if removed:
         # Gone from the block: a binding of the user ahead of it was overridden by ours when Sway
         # read the file, and only reading it again brings it back.
@@ -977,8 +984,7 @@ def restore_written(path, target, original, mode, written):
 
 def add_new_shortcuts(keybindings):
     """Give the new shortcuts after an update, which does not run the installer, if none was touched."""
-    # The one Sway reads: ~/.sway/config goes first.
-    config = next((path for path in reversed(default_sway_configs()) if path.is_file()), None)
+    config = active_sway_config()
     if config is None:
         return
     original = config.read_bytes()
