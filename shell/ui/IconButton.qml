@@ -54,7 +54,10 @@ Rectangle {
     property bool exactGlyphCenter: false
     // Optional second line under the label.
     property string detail: ""
+    // An urgent workspace takes no accent fill, which would hide its warning ink: the current one is told by
+    // the border its owner sets.
     readonly property bool accentFilled: highlighted && !flatControl && !externalSurface
+        && !(workspaceIndicator && urgent)
     readonly property int textSize: detail === "" ? labelFontSize
         : Math.min(labelFontSize, Math.floor(Theme.controlHeight * 0.4))
     readonly property bool hovered: hover.hovered
@@ -224,7 +227,9 @@ Rectangle {
         }
     }
 
-    // The state mark under the caption while the state ink gives way to the foreground (stateMarked).
+    // The state mark under the caption while the state ink gives way to the foreground (stateMarked), and
+    // on an urgent workspace with windows that is not the current one, where its double line takes the place
+    // of the line for one in use so the two differ by more than color. It takes the ink of the caption.
     // It stays after captionRow: the workspace marker is child 0 and the caption row child 1 for the probes.
     Item {
         id: stateMark
@@ -242,12 +247,13 @@ Rectangle {
         width: button.stateShape === "dot" ? 2 * line + 1 : captionRow.width * button.iconScale
         height: 2 * line + 1
         visible: button.stateMarked
+            || button.workspaceIndicator && button.urgent && button.occupied && !button.highlighted
 
         Rectangle {
             objectName: "markUpper"
             width: parent.width
             height: button.stateShape === "dot" ? parent.height : stateMark.line
-            color: Theme.barForeground
+            color: caption.color
             visible: button.stateShape !== "single"
         }
         Rectangle {
@@ -255,14 +261,14 @@ Rectangle {
             y: parent.height - height
             width: parent.width
             height: stateMark.line
-            color: Theme.barForeground
+            color: caption.color
             visible: button.stateShape === "single" || button.stateShape === "double"
         }
     }
 
     // The muted ink of an empty workspace is too close to the foreground in some themes to tell it from one
-    // in use, so this line does. The current one needs none: it has its own marker or fill. The state mark
-    // takes this place while it shows.
+    // in use, so this line does. The current one needs none: it has its own marker, border or fill. The state
+    // mark takes this place while it shows, always on an urgent one.
     Rectangle {
         objectName: "occupiedMark"
         anchors.horizontalCenter: parent.horizontalCenter
@@ -271,7 +277,8 @@ Rectangle {
         width: Math.round(10 * Theme.barScale)
         height: Math.max(2, Theme.scaled(2))
         color: caption.color
-        visible: button.workspaceIndicator && button.occupied && !button.highlighted && !button.stateMarked
+        visible: button.workspaceIndicator && button.occupied && !button.highlighted && !button.urgent
+            && !button.stateMarked
     }
 
     HoverHandler {

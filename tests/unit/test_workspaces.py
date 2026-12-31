@@ -304,6 +304,88 @@ ShellRoot {
                 if sample["urgent"]["marked"]:
                     self.assertEqual(sample["urgent"], {"marked": True, "inUseLine": False, "lines": 2})
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_urgent_workspaces_differ_by_form_and_show_when_current_in_every_look(self):
+        samples = self._probe("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    id: root
+
+    Item {
+        Workspaces.Widget {
+            id: bar
+            width: implicitWidth
+            height: Theme.controlHeight
+            settings: ({count: 3})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: [1, 2, 3].map(number => ({
+                number, name: String(number), monitor: {name: "TEST"}, active: number === 1,
+                urgent: number !== 3, occupied: true}))}})
+        }
+    }
+
+    function drawn(button) {
+        const items = Array.from(button.children);
+        const state = items.find(item => item.objectName === "stateMark");
+        const inUse = items.find(item => item.objectName === "occupiedMark");
+        let caption = null;
+        for (const child of button.children[1].children) {
+            for (const line of child.children) {
+                if (line.objectName === "caption")
+                    caption = line;
+            }
+        }
+        const lines = state.visible ? Array.from(state.children).filter(item => item.visible) : [];
+        return {ink: caption.color.toString(), fill: button.color.a, border: button.border.width,
+            borderInk: button.border.color.toString(), marker: button.showWorkspaceMarker,
+            inUseLine: inUse.visible, lines: lines.map(item => item.color.toString())};
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        onTriggered: {
+            const samples = [];
+            for (const theme of ["cielo", "crystalshell", "eleven", "retro-terminal"]) {
+                Theme.themeName = theme;
+                for (const panelMode of ["dark", "light"]) {
+                    Theme.panelMode = panelMode;
+                    for (const look of ["swayshell", "catppuccin"]) {
+                        Theme.barLook = look;
+                        const buttons = bar.children[1].children.filter(item => item.workspaceIndicator);
+                        samples.push({theme, panelMode, look, warning: Theme.warning.toString(),
+                            accent: Theme.barAccent.toString(), buttons: Array.from(buttons).map(root.drawn)});
+                    }
+                }
+            }
+            console.log("RESULT " + JSON.stringify(samples));
+            Qt.quit();
+        }
+    }
+}
+""")
+        self.assertEqual(len(samples), 16)
+        for sample in samples:
+            with self.subTest(theme=sample["theme"], light=sample["panelMode"], look=sample["look"]):
+                current, urgent, in_use = sample["buttons"]
+                # The current one shows its urgency: warning ink on no fill, inside an accent border.
+                self.assertEqual(current["ink"], sample["warning"])
+                self.assertEqual(current["fill"], 0)
+                self.assertGreater(current["border"], 0)
+                self.assertEqual(current["borderInk"], sample["accent"])
+                self.assertFalse(current["marker"])
+                self.assertFalse(current["inUseLine"])
+                self.assertEqual(current["lines"], [])
+                # Not current: a double line, not only another color than the line of one in use.
+                self.assertFalse(urgent["inUseLine"])
+                self.assertEqual(urgent["lines"], [sample["warning"]] * 2)
+                self.assertTrue(in_use["inUseLine"])
+                self.assertEqual(in_use["lines"], [])
+
     def _probe(self, qml):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

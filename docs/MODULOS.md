@@ -440,9 +440,11 @@ Cada barra muestra solo los workspaces de su pantalla: el rango fijo y, después
 los existentes fuera del rango (incluidos los que solo tienen nombre).
 Las áreas en uso (con ventanas) llevan el número con la tinta normal de la barra y
 una línea debajo; las vacías, existan o no, el número atenuado. El área actual se
-resalta con un cuadrado de acento o un relleno y no lleva esa línea, y una urgente
-toma la tinta de aviso. El lector de pantalla describe cada área como actual o en
-uso y añade que es urgente cuando lo es; de una vacía sin más no dice nada.
+resalta con un cuadrado de acento o un relleno y no lleva esa línea. Una urgente
+toma la tinta de aviso: si tiene ventanas y no es la actual, cambia la línea por
+una doble; si es la actual, cambia el cuadrado o el relleno por un borde de acento.
+El lector de pantalla describe cada área como actual o en uso y añade que es
+urgente cuando lo es; de una vacía sin más no dice nada.
 Los workspaces con nombre como `2: web` ocupan el botón fijo de su número.
 El clic activa el workspace existente o crea el número ausente mediante el
 IPC de I3/Quickshell, sin ejecutar comandos de shell.

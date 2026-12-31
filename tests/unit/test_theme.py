@@ -2110,10 +2110,11 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         self.assertRegex(source, r"button\.onBarHover \? Theme\.barHoverInk\(button\.stateInk\)\s*:\s*button\.stateInk")
         self.assertRegex(source, r"stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== \"\"\s*"
                                  r"&& !Theme\.barHoverFits\(stateInk\)")
-        # The mark is the foreground, the one ink the bar keeps at 4.5:1 over barHover (3:1 is enough for a line),
+        # The mark takes the ink of the caption, which under the pointer is the foreground when stateMarked (the
+        # one ink the bar keeps at 4.5:1 over barHover; 3:1 is enough for a line),
         # and its form (double, single, dot; none for muted) tells the state without color.
         self.assertRegex(source, r'objectName: "stateMark"[\s\S]*?visible: button\.stateMarked[\s\S]*?'
-                                 r'color: Theme\.barForeground')
+                                 r'color: caption\.color')
         # Each module hands its state ink and its kind to the button (BarModule passes them on to IconButton,
         # whose stateInk the caption follows and whose stateKind gives the form of the mark); the offscreen probe
         # in test_bar_modules_theme loads temperature, battery, vpn and both menus and checks what is drawn.

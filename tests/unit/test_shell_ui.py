@@ -398,7 +398,7 @@ class ShellSourceTests(unittest.TestCase):
             widget = strip_qml_comments((ROOT / f"shell/modules/{module}/Widget.qml").read_text(encoding="utf-8"))
             self.assertNotIn("stateKind", widget)
         self.assertRegex(button, r'objectName: "stateMark"[^\n]*(?:\n[^\n]*)*?visible: button\.stateMarked')
-        self.assertEqual(button.count("color: Theme.barForeground\n            visible: button.stateShape"), 2)
+        self.assertEqual(button.count("color: caption.color\n            visible: button.stateShape"), 2)
         self.assertRegex(button, r'border\.color:\s*focusRing')
         self.assertRegex(button, r'property color focusRing:\s*Theme\.accent')
         workspaces = strip_qml_comments((ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8"))
