@@ -473,7 +473,8 @@ FocusScope {
                 Object.assign(rustdeskEntry("remove-rustdesk"), {removalAction: "remove-rustdesk"})
             ] : []),
             ...(removals.windows_vm ? [catalogEntry("tools",
-                item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
+                Object.assign(item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm",
+                    "Windows virtual machine VM Podman"), {iconName: "swayshell-windows-vm"}),
                 "windows_vm")] : [])
         ]),
         "remove-modules": removalEntries((removals.modules ?? []).map(entry => ({

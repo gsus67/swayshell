@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import runpy
 import shutil
 import struct
@@ -107,6 +108,17 @@ class BundledIconsTests(unittest.TestCase):
                 self.assertIn(destination, (f"shell/icons/web/{entry_id}.svg", f"shell/icons/web/{entry_id}.png"))
                 self.assertEqual(url, urls[entry_id])
                 self.assertTrue(licence.strip())
+
+    def test_pending_icons_keep_the_words_the_security_workflow_rejects_out(self):
+        for row in pending_icons():
+            with self.subTest(entry=row[0]):
+                self.assertNotRegex("\t".join(row), r"(?i)goo[g]le|cloud[f]lare")
+
+    def test_toolchain_and_module_icons_do_not_share_shapes(self):
+        shapes = [set(re.findall(r'M[^Mz"]+z', (BUNDLE / f"{name}.svg").read_text(encoding="utf-8")))
+                  for name in ("toolchain", "menu-modules")]
+        self.assertTrue(all(shapes))
+        self.assertFalse(shapes[0] & shapes[1])
 
     def test_signal_icon_is_a_sharp_full_colour_raster(self):
         data = (BUNDLE / "signal.png").read_bytes()

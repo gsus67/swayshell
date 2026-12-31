@@ -396,7 +396,7 @@ ALL_WEB_ICON_URLS = {
     "brave": "https://brave.com/",
     "librewolf": "https://librewolf.net/",
     "zen": "https://zen-browser.app/",
-    "chrome": "https://www.google.com/chrome/",
+    "chrome": "https://www.chrome.com/",
     "vivaldi": "https://vivaldi.com/",
     "edge": "https://www.microsoft.com/edge",
     "nmap": "https://nmap.org/",
