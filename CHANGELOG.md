@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas de la barra de tareas estables y documentación de `pidwait`** (#644). Dos pruebas medían
+  avisos, menús e iconos tras un tiempo fijo, aunque Qt no los recoloca hasta el siguiente fotograma:
+  ahora ordenan la fila antes de medirla o vuelven a leer hasta que la medida se cumple. La
+  documentación de módulos explica para qué se usa `pidwait`. El shell no cambia.
+
 ## v0.1.144
 
 - **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas

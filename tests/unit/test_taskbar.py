@@ -635,7 +635,26 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
-        data = self.probe(NOTICE_PROBE)
+        self.assert_notice_and_menu(NOTICE_PROBE)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_notice_and_menu_need_no_frame_between_two_reads(self):
+        # As on a busy machine: the next tick runs before Qt has laid anything out (#644).
+        self.assert_notice_and_menu(NOTICE_PROBE.replace("interval: 60;", "interval: 0;"))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_the_mark_of_the_taskbar_needs_no_frame_before_it_is_measured(self):
+        probe = STACK_PROBE.replace("interval: 200;", "interval: 0;")
+        data = self.probe(probe, files={"probe.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
+        for theme, tail in (("retro-terminal", 0.99), ("eleven", 1.99), ("crystalshell", 0.99)):
+            for surface in ("taskbar", "pictured"):
+                with self.subTest(theme=theme, surface=surface):
+                    self.assertGreaterEqual(data[theme][surface]["gap"], 1.99, data[theme])
+                    self.assertGreaterEqual(data[theme][surface]["tail"], tail, data[theme])
+
+    def assert_notice_and_menu(self, source):
+        data = self.probe(source)
         expected = dict.fromkeys(("window", "shown", "text", "plain", "bounded", "clear",
                                   "menuShown", "menuBounded", "menuClear"), True)
         for theme in ("retro-terminal", "cielo", "crystalshell", "eleven"):
@@ -913,6 +932,8 @@ ShellRoot {
         const mark = find(button, markName);
         // What the icon paints: the glyph's slot is wider than its ink.
         const row = find(button, "captionRow");
+        // A Row places its items before a frame, which may not have come since the theme changed.
+        row.forceLayout();
         const glyph = find(button, "glyph");
         const icon = glyph.visible
             ? glyph.mapToItem(button, (glyph.width - glyph.inkSize) / 2, 0, glyph.inkSize, glyph.height)
@@ -977,10 +998,11 @@ ShellRoot {
             const button = find(widget, "taskbarItem-" + index);
             const stack = find(button, "taskbarStack");
             const row = find(button, "captionRow");
+            // First: it lays the row out.
+            const fit = cards(button, "taskbarStack", "taskbarIndicator");
             const icon = row.mapToItem(button, 0, 0, row.width, row.height);
             const sides = (stack.visible ? marks(stack) : []).map(mark =>
                 mark.mapToItem(button, 0, 0, mark.width, mark.height).x < icon.x ? "left" : "right");
-            const fit = cards(button, "taskbarStack", "taskbarIndicator");
             return {sides: sides, icon: JSON.stringify([button.width, icon.x, icon.y, icon.width, icon.height]),
                 fits: fit.inside && fit.clear && fit.apart};
         });
@@ -1882,6 +1904,19 @@ ShellRoot {
             && menu.contentItem.contentHeight > menu.height && menu.contentItem.interactive;
     }
     property int extra: 0
+    property double since: 0
+    property bool broken: false
+    // Qt lays out before a frame, and a busy machine runs the next tick without one: what does not hold
+    // yet is read again. What stays wrong for three seconds is reported, and nothing is awaited after it.
+    function settled(values) {
+        if (broken || Object.values(values).every(value => value === true)) {
+            since = 0;
+            return true;
+        }
+        if (since === 0) since = Date.now();
+        broken = Date.now() - since > 3000;
+        return broken;
+    }
     // After every theme and edge: a menu that grows while open, and a pressed icon.
     function finish() {
         if (extra === 0) {
@@ -1897,10 +1932,13 @@ ShellRoot {
             widget.contextMenu.entry = mock.entry(12);
         } else if (extra === 3) {
             const menu = widget.contextMenu;
-            result.grown = {taller: menu.height > result.grown.small,
+            const grown = {taller: menu.height > result.grown.small,
                 clear: clear(widget.lastMenuOffset, menu.width, menu.height)};
+            if (!settled(grown)) return;
+            result.grown = grown;
             menu.close();
         } else if (extra === 4) {
+            if (!settled({closed: !widget.menuOpen})) return;
             const popup = tip();
             popup.delay = 0;
             popup.pointed = true;
@@ -1933,7 +1971,6 @@ ShellRoot {
                 root.finish();
                 return;
             }
-            root.phase++;
             const theme = root.themes[Math.floor(index / root.edges.length)];
             const edge = root.edges[index % root.edges.length];
             const key = theme + " " + edge;
@@ -1947,7 +1984,7 @@ ShellRoot {
                 const popup = root.tip();
                 const lines = root.noticeLines().concat(root.cardTitles(popup.contentItem, []));
                 const text = lines.map(line => line.text).join("\\n");
-                root.result[key] = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
+                const seen = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
                     text: [root.longTitle, root.unbroken,
                         I18n.t("taskbar.more_windows", {count: 25})].every(line => text.includes(line))
                         && !text.includes("6 <b>"),
@@ -1955,15 +1992,19 @@ ShellRoot {
                     bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight
                         && popup.implicitWidth <= widget.Screen.width,
                     clear: root.clear(popup.at, popup.implicitWidth, popup.implicitHeight)};
+                if (!root.settled(seen)) return;
+                root.result[key] = seen;
                 popup.visible = false;
                 widget.showMenu(root.button());
             } else {
                 const menu = widget.contextMenu;
-                root.result[key].menuShown = menu.visible;
-                root.result[key].menuBounded = root.menuBounded();
-                root.result[key].menuClear = root.clear(widget.lastMenuOffset, menu.width, menu.height);
+                const seen = {menuShown: menu.visible, menuBounded: root.menuBounded(),
+                    menuClear: root.clear(widget.lastMenuOffset, menu.width, menu.height)};
+                if (!root.settled(seen)) return;
+                Object.assign(root.result[key], seen);
                 menu.close();
             }
+            root.phase++;
         }
     }
 }
