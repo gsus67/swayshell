@@ -132,7 +132,7 @@ class UnitTests(unittest.TestCase):
         self.run_refresh()
         self.assertEqual((self.unit_dir / AGENT).read_bytes(), b"")
         self.assertIn(f"{self.unit_dir / AGENT} unchanged: it is a link or a masked unit", self.errors)
-        self.assertEqual(self.calls, ["daemon-reload"])
+        self.assertEqual(self.calls, [f"is-active --quiet {MAIN}", "daemon-reload"])
 
     def test_an_edited_or_linked_agent_is_kept_and_restarted(self):
         edited = OLD[AGENT] + b"Environment=MINE=1\n"
@@ -143,16 +143,17 @@ class UnitTests(unittest.TestCase):
                     (self.root / "mine.service").write_bytes(edited)
                     (self.unit_dir / AGENT).unlink()
                     (self.unit_dir / AGENT).symlink_to(self.root / "mine.service")
+                (self.unit_dir / MAIN).write_bytes(OLD[MAIN])
                 self.calls.clear()
                 self.run_refresh()
                 self.assertEqual((self.unit_dir / AGENT).read_bytes(), edited)
-                self.assertEqual(self.calls, ["daemon-reload", f"try-restart {AGENT}"])
+                self.assertEqual(self.calls, [f"is-active --quiet {MAIN}", "daemon-reload", f"try-restart {AGENT}"])
 
     def test_missing_units_are_not_installed(self):
         (self.unit_dir / AGENT).unlink()
         self.run_refresh()
         self.assertFalse((self.unit_dir / AGENT).exists())
-        self.assertEqual(self.calls, ["daemon-reload"])
+        self.assertEqual(self.calls, [f"is-active --quiet {MAIN}", "daemon-reload"])
         (self.unit_dir / MAIN).unlink()
         self.calls.clear()
         self.run_refresh()

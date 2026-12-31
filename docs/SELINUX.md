@@ -442,7 +442,8 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
 - **Raíces permitidas**, comparadas por componentes: `/srv`, `/mnt`, `/media`,
   `/var/www` y `/home`. La ruta debe quedar estrictamente dentro (una raíz sola, `/srvx`
   o `/var/wwwx` se rechazan). Cada componente usa `[A-Za-z0-9._@+-]` (1 a 255
-  caracteres), la ruta tiene como mucho 4096 y no se admiten `..`, `//`, `/` final,
+  caracteres), la ruta tiene como mucho 4096 (y, al crear la regla, la expresión que
+  recibe `semanage`, con cada `.` escapado, como mucho 512) y no se admiten `..`, `//`, `/` final,
   espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
   también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
   normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
@@ -626,7 +627,8 @@ lanza es `getenforce`:
   empieza por un cuantificador (`*`, `?`, `{`), también antes del nombre anterior: el
   cuantificador actúa sobre la `/` previa y puede quitarla, así que `/srv/web/*x` casa
   también con `/srv/webx`; si no queda ningún nombre, choca con todo) y una
-  base igual o bajo el **origen** de una equivalencia de `subs`/`subs_dist`; el destino se
+  base igual o bajo el **origen** de una equivalencia de `subs`/`subs_dist` (con el sufijo
+  `(/.*)?`, también un origen que quede debajo de la base); el destino se
   ignora, como hace `semanage`.
 - **Reglas de puertos:** decisión: `semanage port -l` y `-l -C` fallan sin privilegios
   porque el almacén de la política (`/var/lib/selinux`) es de root, así que el preflight
@@ -658,7 +660,8 @@ lanza es `getenforce`:
   con `-R`.
 - `selinux.preflight.conflict`: ya hay una regla local con el mismo patrón, con un
   ascendiente con sufijo `(/.*)?` que ya cubre la ruta o por debajo de ella (la nueva la
-  ocultaría), la base es igual o está bajo el origen de una equivalencia, o el puerto o
+  ocultaría), la base es igual o está bajo el origen de una equivalencia (con el sufijo
+  `(/.*)?`, también si el origen está debajo de la base), o el puerto o
   rango choca con una regla local o de la política (ver «Reglas de puertos»).
 - `selinux.preflight.ports_not_loaded`: falta la lista de reglas de puertos que la
   comprobación necesita.
