@@ -16,6 +16,9 @@ Scope {
     // tree, then the "focus" events.
     property var shown: ({})
     property var shownDuringRead: ({}) // from the events a tree being read may not include yet
+    property var listedDuringRead: ({}) // by id, the areas of those events
+    // Reads again after a failed one, so far.
+    property int retries: 0
     // Never Quickshell's I3.workspaces: see SwayIpc (#641).
     readonly property var values: listed.map(workspace => ({
         number: workspace.number,
@@ -27,6 +30,27 @@ Scope {
         occupied: occupiedNames.has(workspace.name)
     }))
 
+    // A tree node or the "current" of an event.
+    function workspaceEntry(node, output): var {
+        return {id: node.id, number: node.num, name: node.name, output: output, urgent: node.urgent === true};
+    }
+
+    // The area of an event is listed at once: until the next tree, none would be marked as the current one.
+    function publishWorkspace(current): void {
+        const entry = workspaceEntry(current, current.output);
+        const known = service.listed.some(workspace => workspace.id === entry.id);
+        service.listed = known ? service.listed.map(workspace => workspace.id === entry.id ? entry : workspace)
+            : service.listed.concat([entry]);
+        service.listedDuringRead = Object.assign({}, service.listedDuringRead, {[entry.id]: entry});
+    }
+
+    // A failed read would leave the areas as they were until the next event: read again, but only twice.
+    function retry(): void {
+        if (retries >= 2) return;
+        retries++;
+        refresh.start();
+    }
+
     function listedWorkspaces(tree): var {
         const result = [];
         for (const output of tree.nodes ?? []) {
@@ -34,8 +58,7 @@ Scope {
                 continue;
             for (const node of output.nodes ?? []) {
                 if (node.type === "workspace")
-                    result.push({id: node.id, number: node.num, name: node.name, output: output.name,
-                        urgent: node.urgent === true});
+                    result.push(workspaceEntry(node, output.name));
             }
         }
         return result;
@@ -93,6 +116,10 @@ Scope {
         const occupied = occupiedWorkspaceNames(tree);
         const visible = shownWorkspaces(tree);
         const focused = focusedWorkspace(tree);
+        for (const entry of Object.values(service.listedDuringRead)) {
+            if (!listed.some(workspace => workspace.id === entry.id))
+                listed.push(entry);
+        }
         service.listed = listed;
         service.occupiedNames = occupied;
         // A focus event received during the read is newer than this tree.
@@ -110,23 +137,31 @@ Scope {
             } catch (error) {
                 return;
             }
-            if (event.type === "workspace" && change === "focus") {
+            if (event.type === "workspace" && ["init", "focus", "empty"].includes(change)) {
                 let current;
                 try {
                     current = JSON.parse(event.data).current;
                 } catch (error) {
                     return;
                 }
-                if (current?.id && current.output) {
-                    const entry = {[current.output]: current.id};
-                    service.followedWorkspace = {id: current.id, output: current.output};
-                    service.focusEvents++;
-                    service.shown = Object.assign({}, service.shown, entry);
-                    service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
+                if (change === "empty") {
+                    // Closed during a read: the tree that does not have it is right.
+                    delete service.listedDuringRead[current?.id];
+                } else if (current?.id && current.output) {
+                    service.publishWorkspace(current);
+                    if (change === "focus") {
+                        const entry = {[current.output]: current.id};
+                        service.followedWorkspace = {id: current.id, output: current.output};
+                        service.focusEvents++;
+                        service.shown = Object.assign({}, service.shown, entry);
+                        service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
+                    }
                 }
             }
-            if (["new", "close", "move", "floating", "init", "empty", "rename", "reload", "urgent"].includes(change))
+            if (["new", "close", "move", "floating", "init", "empty", "rename", "reload", "urgent"].includes(change)) {
+                service.retries = 0;
                 refresh.start();
+            }
         }
     }
 
@@ -140,6 +175,7 @@ Scope {
             else if (SwayIpc.socketPath) {
                 service.focusEventsAtRead = service.focusEvents;
                 service.shownDuringRead = {};
+                service.listedDuringRead = {};
                 treeReader.run(["--raw", "--type", "get_tree"]);
             }
         }
@@ -154,14 +190,21 @@ Scope {
         declared: true
         Component.onCompleted: refresh.start()
         onFinished: (code, data) => {
-            if (code !== 0)
+            if (code !== 0) {
+                service.retry();
                 return;
+            }
             try {
                 const tree = JSON.parse(data);
-                if (tree?.type === "root")
+                if (tree?.type === "root") {
+                    service.retries = 0;
                     service.applyTree(tree);
+                } else {
+                    service.retry();
+                }
             } catch (error) {
                 // Keep the previous snapshot if the response is incomplete.
+                service.retry();
             }
         }
     }

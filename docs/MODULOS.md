@@ -446,8 +446,8 @@ una doble; si es la actual, cambia el cuadrado o el relleno por un borde de acen
 El lector de pantalla describe cada área como actual o en uso y añade que es
 urgente cuando lo es; de una vacía sin más no dice nada.
 Los workspaces con nombre como `2: web` ocupan el botón fijo de su número.
-El clic activa el workspace existente o crea el número ausente mediante el
-IPC de I3/Quickshell, sin ejecutar comandos de shell.
+El clic activa el workspace existente o crea el número ausente ejecutando
+`/usr/bin/swaymsg`, sin pasar por un shell.
 
 ## Dock
 

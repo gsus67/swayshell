@@ -13,6 +13,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   0.2.1 se cerraba al procesar un evento de áreas de trabajo después de quitar esa salida.
   swayshell ya no crea la parte de Quickshell que los procesa: lee las áreas del árbol de
   `swaymsg`, que ya consultaba, y envía las órdenes con `swaymsg`.
+- **El área nueva sale como actual al momento y una lectura fallida se repite** (#641). Al ir a un
+  área nueva ya no queda ninguna sin marcar mientras se lee el árbol, y si `get_tree` falla se
+  vuelve a pedir hasta dos veces.
 
 ## v0.1.144
 

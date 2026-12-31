@@ -867,6 +867,8 @@ class LateOutputIpc:
         self.names = {}  # número de área -> nombre, si se renombró
         self.panel = False  # un panel tiene el foco de teclado: ningún nodo del árbol está «focused»
         self.subscribers = []  # (conexión, temas) de cada suscripción
+        self.failures = []  # respuestas erróneas para los próximos GET_TREE
+        self.held = None  # lista: los GET_TREE quedan sin responder, con el árbol del momento de pedirlos
         self._lock = threading.Lock()
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(str(path))
@@ -940,7 +942,12 @@ class LateOutputIpc:
                         elif kind == self.GET_OUTPUTS:
                             self._send(client, kind, self._outputs())
                         elif kind == self.GET_TREE:
-                            self._send(client, kind, self._tree())
+                            if self.failures:
+                                self._send(client, kind, self.failures.pop(0))
+                            elif self.held is not None:
+                                self.held.append((client, self._tree()))
+                            else:
+                                self._send(client, kind, self._tree())
                         else:
                             self._send(client, kind, [{"success": True}])
         except OSError:
@@ -985,6 +992,23 @@ class LateOutputIpc:
             current = {**self._workspace(number), "type": "workspace"}
             self._emit("workspace", self.EVENT_WORKSPACE,
                        {"change": "focus", "current": current, "old": old})
+
+    def create(self, number, changes):
+        """Un área nueva en «TEST»: al ir a ella, Sway anuncia «init» y después «focus»."""
+        with self._lock:
+            old = {**self._workspace(self.focused), "type": "workspace"}
+            self.layout[number] = "TEST"
+            for change in changes:
+                if change == "focus":
+                    self.focused = self.shown["TEST"] = number
+                current = {**self._workspace(number), "type": "workspace"}
+                self._emit("workspace", self.EVENT_WORKSPACE,
+                           {"change": change, "current": current, "old": old if change == "focus" else None})
+
+    def answer_held_tree(self):
+        with self._lock:
+            client, tree = self.held[0]
+            self._send(client, self.GET_TREE, tree)
 
     def rename(self, number, name):
         with self._lock:
@@ -1137,6 +1161,56 @@ class WorkspaceRelistTests(unittest.TestCase):
         focused = [(value["number"], value["name"]) for value in states[-1][1] if value["focused"]]
         self.assertEqual(focused, [(3, "3:web")], output)
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_events_list_a_new_workspace_before_its_tree_is_read(self):
+        for changes, current in ((("init", "focus"), 7), (("focus",), 7), (("init",), 3)):
+            with self.subTest(changes=changes):
+
+                def create(sway, changes=changes):
+                    sway.held = []  # ningún árbol posterior responde: solo cuentan los eventos
+                    sway.create(7, changes)
+
+                _, states, output = self.run_service([lambda sway: sway.move(self.LAYOUT, 3), create])
+                values = states[-1][1]
+                self.assertIn({"number": 7, "name": "7", "monitor": {"name": "TEST"},
+                               "focused": current == 7, "active": current == 7,
+                               "urgent": False, "occupied": False}, values, output)
+                self.assertEqual(self.marks(values, "focused"), [("TEST", current)], output)
+                self.assertEqual(self.marks(values, "active"), [("TEST", current)], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_a_tree_older_than_the_event_keeps_the_new_workspace(self):
+        def read(sway):
+            sway.held = []
+            sway.move_window()
+
+        _, states, output = self.run_service([
+            lambda sway: sway.move(self.LAYOUT, 3),
+            read,
+            lambda sway: sway.create(7, ("init", "focus")),
+            lambda sway: sway.answer_held_tree(),  # la lectura siguiente queda sin responder
+        ])
+        self.assertEqual(self.marks(states[-1][1], "focused"), [("TEST", 7)], output)
+        self.assertEqual(self.marks(states[-1][1], "active"), [("TEST", 7)], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_a_failed_tree_read_is_retried_twice(self):
+        # None: swaymsg falla; {}: responde algo que no es el árbol.
+        for reply, failures, name in ((None, 2, "3:web"), ({}, 2, "3:web"), (None, 3, "3")):
+            with self.subTest(reply=reply, failures=failures):
+                baseline = []
+
+                def fail(sway, reply=reply, failures=failures, baseline=baseline):
+                    baseline.append(sway.count(sway.GET_TREE))
+                    sway.failures = [reply] * failures
+                    sway.names[3] = "3:web"
+                    sway.move_window()
+
+                sway, states, output = self.run_service([lambda sway: sway.move(self.LAYOUT, 3), fail])
+                self.assertEqual([value["name"] for value in states[-1][1] if value["number"] == 3],
+                                 [name], output)
+                self.assertEqual(sway.count(sway.GET_TREE) - baseline[0], 3, output)
+
     def run_service(self, steps):
         """Ejecuta el servicio, aplica cada paso y devuelve el servidor, los estados leídos y la salida."""
         with tempfile.TemporaryDirectory() as directory:
@@ -1155,7 +1229,9 @@ connection.connect(os.environ["SWAYSOCK"])
 connection.sendall(struct.pack("=6sII", b"i3-ipc", 0, {LateOutputIpc.GET_TREE}))
 reader = connection.makefile("rb")
 length = struct.unpack("=6sII", reader.read(14))[1]
-sys.stdout.buffer.write(reader.read(length))
+data = reader.read(length)
+sys.stdout.buffer.write(data)
+sys.exit(data == b"null")
 """, encoding="utf-8")
             swaymsg.chmod(0o700)
             service = shell / "core/WorkspaceService.qml"
