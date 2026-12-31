@@ -356,7 +356,7 @@ def analyse_script(text, source):
         # Wherever it sits in the line (inside quotes of an `echo`, for example), a MODE is checked.
         for mode in MODE_ASSIGNMENT.finditer(line):
             check_mode(mode.group(1), mode.group(2), {"file": plain_text(source, 80), "line": number})
-        tokens =[(match.group(1), match.group(2), match.group(3), match.group(4))
+        tokens = [(match.group(1), match.group(2), match.group(3), match.group(4))
                   for match in SCRIPT_TOKEN.finditer(line)]
         if not tokens:
             raise Rejected(t("udev.unrecognised", file=plain_text(source, 80), line=number))
@@ -459,8 +459,8 @@ def interface_classes(directory, device_name):
         children = sorted(entry for entry in os.listdir(directory) if entry.startswith(device_name + ":"))
     except OSError:
         return classes | {UNREADABLE_CLASS}, keyboard
-    if "00" in classes and not children:
-        # Class 00 means "see the interfaces", and an unauthorized or unconfigured device has none: unread.
+    if not children:
+        # An unauthorized or unconfigured device has no interfaces, whatever its class: unread.
         return classes | {UNREADABLE_CLASS}, keyboard
     if len(children) > MAX_SYSFS_ENTRIES:
         return classes | {UNREADABLE_CLASS}, keyboard

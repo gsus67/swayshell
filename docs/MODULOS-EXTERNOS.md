@@ -159,8 +159,9 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   comprobación**, el almacenamiento masivo (clase 08), un concentrador (clase 09, el
   dispositivo o una interfaz) y cualquier interfaz de teclado HID (clase 03, protocolo 01,
   con un mensaje claro), también si el dispositivo es compuesto y también si una clase o
-  el protocolo de una interfaz HID no se puede leer. Un dispositivo de clase `00` (la clase
-  la dicen sus interfaces) sin ninguna interfaz cuenta como ilegible y se rechaza. Esto vale para las tres reglas (`usb`,
+  el protocolo de una interfaz HID no se puede leer. Un dispositivo sin ninguna interfaz
+  (sin autorizar o sin configurar, sea cual sea su clase) cuenta como ilegible y se rechaza.
+  Esto vale para las tres reglas (`usb`,
   `hidraw` y `tty`), porque un teclado deja a cualquier proceso del usuario leer las teclas
   en crudo, la contraseña de Polkit o de `sudo` incluida. Rechaza también, para las tres
   reglas, un controlador inalámbrico (clase `e0`, el dispositivo o una interfaz: un

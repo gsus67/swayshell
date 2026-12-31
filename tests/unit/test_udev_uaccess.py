@@ -1640,13 +1640,15 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(self.execute(self.request()), 0)
         self.assertNotIn(helper.RESTORECON, [item[0][0] for item in self.commands])
 
-    def test_a_class_00_device_without_interfaces_is_refused_on_both_sides(self):
-        usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
-        usb.add(classes=())
-        self.assertTrue(udev_uaccess.connected_devices("1a86", "5722", str(usb.sysfs))[0]["storage"])
-        with self.assertRaises(helper.Refused) as raised:
-            self.execute(self.request(), sysfs=str(usb.sysfs), prefix=usb.prefix)
-        self.assertEqual(raised.exception.status, helper.EXIT_STORAGE)
+    def test_a_device_without_interfaces_is_refused_on_both_sides_whatever_its_class(self):
+        for device_class in ("00", "02", "ef", "ff"):
+            with self.subTest(device_class=device_class):
+                usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+                usb.add(classes=(), device_class=device_class)
+                self.assertTrue(udev_uaccess.connected_devices("1a86", "5722", str(usb.sysfs))[0]["storage"])
+                with self.assertRaises(helper.Refused) as raised:
+                    self.execute(self.request(), sysfs=str(usb.sysfs), prefix=usb.prefix)
+                self.assertEqual(raised.exception.status, helper.EXIT_STORAGE)
 
     def test_going_over_the_limit_of_devices_is_a_refusal_and_not_a_cut(self):
         # Two devices; the interfaces are listed in sysfs too, but they do not count against the limit.
@@ -2481,7 +2483,7 @@ class SetupTests(unittest.TestCase):
             try:
                 raise subprocess.TimeoutExpired("x", 1)
             except subprocess.TimeoutExpired:
-                raise PermissionError("kill")  # noqa: B904 - the context that subprocess.run leaves
+                raise PermissionError("kill") from None  # `__context__` stays set, as subprocess.run leaves it
 
         cases = ((lambda: answer(0), 0),
                  (self.failing(subprocess.TimeoutExpired("x", 1)), udev_uaccess.HELPER_INCOMPLETE),

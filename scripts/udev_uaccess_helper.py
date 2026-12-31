@@ -354,8 +354,8 @@ def interface_classes(directory, device_name):
         children = sorted(entry for entry in os.listdir(directory) if entry.startswith(device_name + ":"))
     except OSError:
         return classes | {UNREADABLE_CLASS}, keyboard
-    if "00" in classes and not children:
-        # Class 00 means "see the interfaces", and an unauthorized or unconfigured device has none: unread.
+    if not children:
+        # An unauthorized or unconfigured device has no interfaces, whatever its class: unread.
         return classes | {UNREADABLE_CLASS}, keyboard
     if len(children) > MAX_SYSFS_ENTRIES:
         return classes | {UNREADABLE_CLASS}, keyboard

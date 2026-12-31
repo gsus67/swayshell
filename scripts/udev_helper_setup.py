@@ -276,7 +276,10 @@ def installed_paths(rules_directory=RULES_DIRECTORY):
 
 
 def elevate(arguments, payload=b""):
-    """Run the fixed program as root with sudo; the payload goes on its standard input."""
+    """Run the fixed program as root with sudo; the payload goes on its standard input.
+
+    `SUDO_SECONDS` is not a hard limit: when the kill of a child that already runs as root is refused,
+    `subprocess.run` waits without limit until it ends, and only then this returns 1."""
     try:
         return subprocess.run(  # noqa: S603 - fixed argv, without a shell
             [SUDO, "--", PYTHON, "-I", "-c", ROOT_PROGRAM, *arguments], input=payload, check=False,
@@ -339,8 +342,11 @@ def setup(module_id):
 
     With a terminal `pkexec` is a direct child, killed on a timeout or an interruption: a user unit has no
     terminal, so its text agent could not ask for the password there. Without one it goes in a named user
-    unit, which is what is stopped, so that no password dialog is left behind. The user is refused the kill
-    of a child that already runs as root: what it did is then unknown."""
+    unit, which is what is stopped, so that no password dialog is left behind.
+
+    The user is refused the kill of a child that already runs as root. Then neither `SETUP_SECONDS` nor
+    `END_SIGNALS` cut the wait: `subprocess.run` waits without limit until the root process ends (only the
+    limits that the root program puts on its own commands apply), and what it did is then unknown."""
     try:
         helper = read_regular(HELPER_SOURCE)
         policy = read_regular(POLICY_SOURCE)

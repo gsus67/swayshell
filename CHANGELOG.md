@@ -15,7 +15,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `.rules` con líneas enormes ya no bloquea la revisión: se rechazan las de más de 4096 caracteres. Al
   preparar un módulo sin terminal, `pkexec` va en una unidad de usuario que se detiene si se agota el tiempo
   o se interrumpe (también con SIGTERM o SIGHUP); desde una terminal se ejecuta directamente, para que pueda
-  pedir la clave ahí. Un dispositivo USB de clase 00 sin interfaces se rechaza.
+  pedir la clave ahí; si ya corre como root no se puede cortar y se espera a que acabe. Un dispositivo USB
+  sin ninguna interfaz se rechaza, sea cual sea su clase.
 
 ## v0.1.138
 
