@@ -581,12 +581,19 @@ class FileContextAddTests(unittest.TestCase):
                 reject(self, "selinux.preflight.conflict", self.conflict, pattern, subs_dist=line + "\n")
 
     def test_the_destination_and_what_is_inside_the_path_never_conflict(self):
-        # The destination is ignored by semanage (equal, an ancestor, inside, or even `/`), and a
-        # source inside the new path is not a path that starts with `source/` of the new one.
-        for line in ("/srv/x /srv/web", "/srv/x /srv", "/srv/x /srv/web/sub", "/srv/x /", "/srv/web/sub /srv/y",
+        # The destination is ignored by semanage (equal, an ancestor, inside, or even `/`).
+        for line in ("/srv/x /srv/web", "/srv/x /srv", "/srv/x /srv/web/sub", "/srv/x /",
                      "/srv/webx /srv/y", "/srv/x /srv/we", "/var/www /var/y", "/srv/other /srv/target"):
             with self.subTest(line=line):
                 self.conflict(PATTERN, subs=line + "\n", subs_dist=line + "\n")
+        # Without the suffix, the rule does not reach a source inside the path.
+        self.conflict("/srv/web", subs="/srv/web/sub /srv/y\n", subs_dist="/srv/web/sub /srv/y\n")
+
+    def test_a_source_inside_the_folder_blocks_the_rule_for_its_contents(self):
+        for name in ("subs", "subs_dist"):
+            with self.subTest(name=name):
+                reject(self, "selinux.preflight.conflict", self.conflict, PATTERN,
+                       **{name: "/srv/web/sub /srv/y\n"})
 
     # What Fedora ships in file_contexts.subs_dist (home and mounts under /var, the extensions with
     # a pattern source and `/` as destination).

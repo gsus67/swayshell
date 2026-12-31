@@ -1755,6 +1755,12 @@ class PureContextTests(NoIOTestCase):
             with self.subTest(pattern=pattern):
                 self.reject("selinux.path_invalid", se.fcontext_regex, pattern)
 
+    def test_a_rule_is_only_created_when_its_escaped_expression_can_be_read_back(self):
+        stem = "/srv/a" + ".b" * 100 + "/"
+        self.assertEqual(len(se.fcontext_regex(stem + "x" * 205)), 512)
+        se.validate_file_context(stem + "x" * 205, HTTPD)
+        self.reject("selinux.path_invalid", se.validate_file_context, stem + "x" * 206, HTTPD)
+
     def test_a_path_for_restorecon_never_has_the_suffix(self):
         for path in ("/srv/web(/.*)?", "/srv", "/srv/", "/srv/web/", "/srv/web/..", "/srv/we*b", "", None, 5,
                      "/srv/.+", "/srv/a.+", "/srv/..+"):
@@ -2207,6 +2213,24 @@ class AccountHomeTests(unittest.TestCase):
                              tuple(os.path.join(base, "nada", "aun").strip("/").split("/")))
             self.assertIsNone(accounts.resolve("/"))
 
+    def test_a_base_inside_a_home_the_database_does_not_list_is_found_by_its_hidden_folders(self):
+        class Entry:
+            def __init__(self, uid, home):
+                self.pw_uid, self.pw_dir = uid, home
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = os.path.realpath(directory)
+            home = os.path.join(root, "chroot")
+            os.makedirs(os.path.join(home, ".ssh"))
+            os.makedirs(os.path.join(home, "web", "img"))
+            fake = types.SimpleNamespace(getpwuid=lambda value: Entry(value, home))
+            with patch.object(se, "pwd", fake):
+                accounts = se.SystemAccounts()
+                # The base is the home itself: nothing below it is a home, and what is hidden is in it.
+                self.assertEqual(accounts.homes_below(home), [tuple(home.strip("/").split("/"))])
+                # A visible folder of the home stays open.
+                self.assertEqual(accounts.homes_below(os.path.join(home, "web")), [])
+
     def test_the_walk_fails_closed_when_it_cannot_read_or_the_tree_is_over_the_limits(self):
         with tempfile.TemporaryDirectory() as directory:
             base = os.path.realpath(directory)
@@ -2498,6 +2522,15 @@ class ContextBackendTests(unittest.TestCase):
         with self.assertRaises(se.SelinuxError) as raised:
             self.plan(se.set_context, pattern, HTTPD, readers=readers(files=files))
         self.assertEqual(str(raised.exception), "selinux.preflight.conflict")
+
+    def test_a_rule_too_long_to_be_created_is_removed_without_offering_a_reversion(self):
+        pattern = "/srv/a" + ".b" * 100 + "/" + "x" * 206
+        regex = se.fcontext_regex(pattern)
+        files = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
+                 FILE_RULES[POLICY_FILES + "file_contexts.local"] + f"{regex}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        preview, _ = self.plan(se.preview_remove_context, pattern, readers=readers(files=files))
+        self.assertEqual(preview["commands"][0], shlex.join([PKEXEC, SEMANAGE, "fcontext", "-d", regex]))
+        self.assertIsNone(preview["revert"])
 
     def test_a_plus_in_a_pattern_stops_every_plan_before_the_system_is_read(self):
         for function, args in ((se.set_context, ("/srv/c++", HTTPD)), (se.preview_context, ("/srv/c++(/.*)?", HTTPD)),

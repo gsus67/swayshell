@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -98,7 +98,8 @@ class UnitTests(unittest.TestCase):
     def test_outdated_units_are_replaced_reloaded_and_the_agent_restarted(self):
         self.run_refresh()
         self.assertEqual(self.installed(), NEW)
-        self.assertEqual(self.calls, [f"is-active --quiet {AGENT}", "daemon-reload", f"try-restart {AGENT}"])
+        self.assertEqual(self.calls, [f"is-active --quiet {AGENT}", f"is-active --quiet {MAIN}", "daemon-reload",
+                                      f"try-restart {AGENT}"])
         for name in units.UNITS:
             self.assertEqual((self.unit_dir / name).stat().st_mode & 0o777, 0o644)
             self.assertIn(f"User unit updated: {name}", self.output)
@@ -169,8 +170,9 @@ class UnitTests(unittest.TestCase):
                     self.app.symlink_to(self.checkout)
 
     def test_a_failure_puts_the_previous_units_back(self):
-        do = [f"is-active --quiet {AGENT}", "daemon-reload", f"try-restart {AGENT}"]
-        undo = ["daemon-reload", f"reset-failed {AGENT}", f"restart {AGENT}"]
+        do = [f"is-active --quiet {AGENT}", f"is-active --quiet {MAIN}", "daemon-reload", f"try-restart {AGENT}"]
+        undo = ["daemon-reload", f"reset-failed {AGENT}", f"restart {AGENT}",
+                f"reset-failed {MAIN}", f"restart {MAIN}"]
         for failure in (ConfigError("restart failed"), KeyboardInterrupt()):
             with self.subTest(failure=failure):
                 self.calls.clear()
@@ -200,14 +202,16 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(self.errors.count("systemctl --user daemon-reload failed. no bus"), 2)
         self.assertIn(f"systemctl --user restart {AGENT} failed. no bus", self.errors)
         # A failed reload of the undo does not leave the agent stopped.
-        self.assertEqual(self.calls[-3:], ["daemon-reload", f"reset-failed {AGENT}", f"restart {AGENT}"])
+        self.assertEqual(self.calls[-5:], ["daemon-reload", f"reset-failed {AGENT}", f"restart {AGENT}",
+                                           f"reset-failed {MAIN}", f"restart {MAIN}"])
         self.assertEqual(self.installed(), OLD)
 
     def test_an_interrupted_systemctl_step_does_not_go_on_to_the_main_unit(self):
         class Interrupted(ConfigError):
             pass
 
-        for step in (f"is-active --quiet {AGENT}", "daemon-reload", f"try-restart {AGENT}"):
+        for step in (f"is-active --quiet {AGENT}", f"is-active --quiet {MAIN}", "daemon-reload",
+                     f"try-restart {AGENT}"):
             with self.subTest(step=step):
                 pending = [step]
 
@@ -230,6 +234,8 @@ class UnitTests(unittest.TestCase):
 
                 def systemd(args, *, state=state, **options):
                     action = args[2]
+                    if args[-1] == MAIN:
+                        return subprocess.CompletedProcess(args, 0, "", "")
                     if action == "is-active":
                         return subprocess.CompletedProcess(args, 0 if state[0] == "active" else 3, "", "")
                     if action == "reset-failed":
@@ -243,6 +249,70 @@ class UnitTests(unittest.TestCase):
                 with patch("subprocess.run", side_effect=systemd), self.assertRaises(ConfigError):
                     self.run_refresh(ConfigError("restart failed"))
                 self.assertEqual(state[0], before)
+
+    def fake_units(self, states):
+        """A systemd where the new version of the units named in states["broken"] fails to start."""
+        def systemd(args, **options):
+            action, name, code = args[2], args[-1], 0
+            if action == "is-active":
+                code = 0 if states[name] == "active" else 3
+            elif action == "is-failed":
+                code = 0 if states[name] == "failed" else 1
+            elif action == "reset-failed":
+                states[name] = "inactive" if states[name] == "failed" else states[name]
+            elif action == "restart" or (action == "try-restart" and states[name] == "active"):
+                states["ran"][name] = (self.unit_dir / name).read_bytes()
+                broken = name in states["broken"] and states["ran"][name] == NEW[name]
+                states[name] = "failed" if broken else "active"
+                code = 1 if broken else 0
+            return subprocess.CompletedProcess(args, code, "", "")
+
+        return patch("subprocess.run", side_effect=systemd)
+
+    def test_a_shell_that_was_running_runs_the_previous_unit_after_the_undo(self):
+        # The new unit fails to start, or it starts and something else fails: either way it goes back.
+        for before, broken, after in (("active", (MAIN,), "active"), ("active", (), "active"),
+                                      ("inactive", (), "inactive")):
+            with self.subTest(before=before, broken=broken):
+                for name in units.UNITS:
+                    (self.unit_dir / name).write_bytes(OLD[name])
+                states = {AGENT: "active", MAIN: before, "broken": broken, "ran": {}}
+                with self.fake_units(states), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), \
+                        self.assertRaisesRegex(ConfigError, "restart failed"), units.refreshed(self.checkout):
+                    if before == "active":
+                        # What the caller does, which fails with a broken unit.
+                        with suppress(ConfigError):
+                            units.systemctl("restart", MAIN)
+                    raise ConfigError("restart failed")
+                self.assertEqual(states[MAIN], after)
+                if before == "active":
+                    self.assertEqual(states["ran"][MAIN], OLD[MAIN])
+                self.assertEqual(self.installed(), OLD)
+
+    def test_restore_starts_a_failed_agent_and_leaves_a_stopped_one_alone(self):
+        for before, after in (("failed", "active"), ("active", "active"), ("inactive", "inactive")):
+            with self.subTest(before=before):
+                abandoned = self.abandon()
+                states = {AGENT: before, MAIN: "failed", "broken": (), "ran": {}}
+                with self.fake_units(states):
+                    self.run_restore(abandoned)
+                self.assertEqual(states[AGENT], after)
+
+    def test_the_undo_keeps_the_mode_the_unit_had_before_it_was_replaced(self):
+        with self.assertRaises(ConfigError), redirect_stderr(io.StringIO()), units.refreshed(self.checkout):
+            (self.unit_dir / MAIN).chmod(0o600)
+            raise ConfigError("restart failed")
+        self.assertEqual((self.unit_dir / MAIN).stat().st_mode & 0o777, 0o644)
+
+    def test_a_linked_unit_of_the_checkout_is_not_installed(self):
+        # source_hashes() skips it, so a later restore could not tell it from an edit of the user.
+        other = self.root / "other.service"
+        other.write_bytes(NEW[AGENT])
+        source = self.checkout / "systemd" / AGENT
+        source.unlink()
+        source.symlink_to(other)
+        self.run_refresh()
+        self.assertEqual(self.installed(), {AGENT: OLD[AGENT], MAIN: NEW[MAIN]})
 
     def test_a_signal_while_the_undo_guard_goes_up_does_not_skip_the_undo(self):
         class Interrupted(ConfigError):
@@ -306,7 +376,7 @@ class UnitTests(unittest.TestCase):
                 self.run_refresh(ConfigError("restart failed"))
             self.assertEqual(received, [])
             self.assertEqual(self.installed(), OLD)
-            self.assertEqual(self.calls[-1], f"restart {AGENT}")
+            self.assertEqual(self.calls[-1], f"restart {MAIN}")
             for signum in SIGNALS:
                 self.assertIs(signal.getsignal(signum), unexpected)
         finally:
@@ -321,8 +391,8 @@ class UnitTests(unittest.TestCase):
         self.run_restore(abandoned)
         self.assertEqual(self.installed(), NEW)
         # The main unit too: its start limit could refuse the restart that follows.
-        self.assertEqual(self.calls, ["daemon-reload", f"reset-failed {AGENT}", f"try-restart {AGENT}",
-                                      f"reset-failed {MAIN}"])
+        self.assertEqual(self.calls, ["daemon-reload", f"is-active --quiet {AGENT}", f"reset-failed {AGENT}",
+                                      f"restart {AGENT}", f"reset-failed {MAIN}"])
         for name in units.UNITS:
             self.assertIn(f"User unit updated: {name}", self.output)
 
@@ -339,8 +409,8 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(self.errors.count(f"Left {self.unit_dir / MAIN} unchanged"), 1)
 
     def test_a_systemctl_failure_while_restoring_keeps_the_restored_units(self):
-        for self.failing in ("daemon-reload", f"try-restart {AGENT}",
-                             ("daemon-reload", f"try-restart {AGENT}")):
+        for self.failing in ("daemon-reload", f"restart {AGENT}",
+                             ("daemon-reload", f"restart {AGENT}")):
             with self.subTest(failing=self.failing):
                 abandoned = self.abandon()
                 self.calls.clear()
@@ -348,8 +418,8 @@ class UnitTests(unittest.TestCase):
                     self.run_restore(abandoned)
                 self.assertEqual(self.installed(), NEW)
                 # Every step is still tried and each failure reaches the message.
-                self.assertEqual(self.calls, ["daemon-reload", f"reset-failed {AGENT}", f"try-restart {AGENT}",
-                                              f"reset-failed {MAIN}"])
+                self.assertEqual(self.calls, ["daemon-reload", f"is-active --quiet {AGENT}",
+                                              f"reset-failed {AGENT}", f"restart {AGENT}", f"reset-failed {MAIN}"])
                 for call in self.failing if isinstance(self.failing, tuple) else (self.failing,):
                     self.assertIn(f"systemctl --user {call} failed.", str(caught.exception))
 

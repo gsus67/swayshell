@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas
+  revisan mejor las carpetas personales y las equivalencias antes de crearse, solo se crean si después
+  se pueden volver a leer, y la lista de valores locales admite descripciones con tabuladores.
+- **Correcciones de una auditoría en la actualización de las unidades de usuario** (#689). Deshacer
+  una actualización recupera las unidades anteriores con sus permisos y vuelve a arrancar las que
+  estaban en marcha, y una unidad enlazada en la copia del código no se instala.
+
 ## v0.1.142
 
 - **Correcciones de una auditoría en los scripts de sesión, apariencia y atajos** (#694). La
