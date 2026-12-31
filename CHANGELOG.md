@@ -17,6 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   también a los discos ya configurados, salvo que otra aplicación sea la predeterminada para `.exe`.
   Las demás aplicaciones de programas de Windows dejan de sugerirse solas en «Abrir con» para los `.exe`.
   Los `.msi` de tipo `application/vnd.ms-msi` se abren también con Proton.
+  Si después vuelves a una versión anterior, quedan archivos que ella no reconoce: cómo quitarlos está en
+  [Actualizaciones](docs/ACTUALIZACIONES.md#volver-a-una-versión-sin-el-tipo-propio-de-exe).
 
 ## v0.1.138
 

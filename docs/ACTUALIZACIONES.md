@@ -146,3 +146,27 @@ restauración, incluidos salud y reinicio, handlers temporales ignoran SIGTERM,
 SIGHUP y SIGINT; se restauran los handlers previos al terminar, incluso ante error.
 La salud comprueba código, configuración y manifests, no una sesión gráfica completa.
 La copia conserva una sola versión anterior y está vinculada a la ruta del checkout.
+
+### Volver a una versión sin el tipo propio de `.exe`
+
+Restaurar (con `update --rollback`, desde el menú o automáticamente, si falla el
+reinicio) una versión anterior al tipo `application/x-swayshell-exe` no deshace lo
+que la nueva escribió en tus carpetas de usuario: el tipo
+(`mime/packages/swayshell-run-exe.xml`), su línea en la lista de aplicaciones
+predeterminadas y, si tenías las miniaturas activadas, el generador con ese tipo.
+El doble clic sigue abriendo los `.exe` con Proton y las miniaturas siguen
+saliendo, pero la versión restaurada no reconoce el generador como suyo: muestra
+las miniaturas como desactivadas y no lo quita, y su desinstalación deja además el
+tipo y esa línea. Si actualizas de nuevo, todo vuelve a reconocerse. Para quedarte
+en la versión anterior sin restos (con `XDG_DATA_HOME` o `XDG_CONFIG_HOME`
+definidas, usa esas carpetas):
+
+```sh
+rm -f ~/.local/share/mime/packages/swayshell-run-exe.xml
+update-mime-database ~/.local/share/mime
+rm -f ~/.local/share/thumbnailers/swayshell-exe.thumbnailer
+```
+
+Borra también la línea `application/x-swayshell-exe=…` de
+`~/.config/mimeapps.list` y, si quieres miniaturas, actívalas otra vez desde el
+menú.

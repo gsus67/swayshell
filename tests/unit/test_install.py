@@ -117,7 +117,18 @@ class InstallTests(unittest.TestCase):
         pacman = self.package_db / "pacman"
         pacman.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         pacman.chmod(0o700)
-        self.env["PATH"] = os.pathsep.join((str(self.tools), str(self.package_db), os.defpath))
+        # The helper of the driver permissions is looked up in real system folders: answer "not installed"
+        # (3 to --check) whatever the host has, and run everything else with the system python3. Kept
+        # apart from tools, where some tests put their own python3.
+        python_shim = self.home / "python-shim"
+        python_shim.mkdir()
+        python3 = python_shim / "python3"
+        python3.write_text(
+            '#!/bin/sh\ncase "${2-} ${3-}" in\n'
+            '  */scripts/udev_helper_setup.py" remove") [ "${4-}" = --check ] && exit 3; exit 0 ;;\n'
+            f'esac\nexec {shlex.quote(shutil.which("python3", path=os.defpath))} "$@"\n', encoding="utf-8")
+        python3.chmod(0o700)
+        self.env["PATH"] = os.pathsep.join((str(self.tools), str(python_shim), str(self.package_db), os.defpath))
         self.executable("quickshell", "exit 1\n")
         self.executable("sway", "exit 0\n")
         self.executable("swaybg", "exit 0\n")

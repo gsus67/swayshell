@@ -210,8 +210,7 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertFalse(handler["terminal"])
             self.assertNotIn(exe_handler.DESKTOP_ID, {entry["id"] for entry in discover(self.env)})
             exe_handler.configure(False, self.env)
-        # The choice inherited for our type stays, like any other application's entry.
-        self.assertEqual(config.read_text(), f"{previous}{exe_handler.EXE_TYPE}=chosen.desktop;\n")
+        self.assertEqual(config.read_text(), previous)
         self.assertFalse(exe_handler.desktop_path().exists())
 
     def test_exe_type_is_added_on_install_and_removed_with_the_handler(self):
