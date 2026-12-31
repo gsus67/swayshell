@@ -21,7 +21,7 @@ SWAY = shutil.which("sway")
 SWAYMSG = shutil.which("swaymsg")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import popen_in_group, run_in_group
 
 
 class WorkspaceAppearanceTests(unittest.TestCase):
@@ -1197,8 +1197,10 @@ class WorkspaceRelistTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_a_failed_tree_read_is_retried_twice(self):
-        # None: swaymsg falla; {}: responde algo que no es el árbol.
-        for reply, failures, name in ((None, 2, "3:web"), ({}, 2, "3:web"), (None, 3, "3")):
+        # None: swaymsg falla; {}: responde algo que no es el árbol; broken: un árbol que no se puede
+        # aplicar, que tampoco debe reiniciar la cuenta de intentos.
+        broken = {"type": "root", "nodes": [None]}
+        for reply, failures, name in ((None, 2, "3:web"), ({}, 2, "3:web"), (None, 3, "3"), (broken, 3, "3")):
             with self.subTest(reply=reply, failures=failures):
                 baseline = []
 
@@ -1337,14 +1339,13 @@ class SwayWorkspaceNameTests(unittest.TestCase):
             def message(*arguments):
                 return subprocess.run(  # noqa: S603 - resolved swaymsg, private socket
                     [SWAYMSG, "-s", sock, *arguments], env=env, capture_output=True, text=True, timeout=5,
+                    check=False,
                 )
 
             log = root / "sway.log"
-            with log.open("wb") as output:
-                sway = subprocess.Popen(  # noqa: S603 - resolved sway, private headless instance
-                    [SWAY, "-c", str(root / "config")], env=env, stdout=output, stderr=output,
-                )
-            try:
+            with log.open("wb") as output, popen_in_group(
+                [SWAY, "-c", str(root / "config")], env=env, stdout=output, stderr=output,
+            ) as sway:
                 deadline = time.monotonic() + 10
                 while message("-t", "get_version").returncode != 0:
                     self.assertTrue(sway.poll() is None and time.monotonic() < deadline,
@@ -1356,13 +1357,6 @@ class SwayWorkspaceNameTests(unittest.TestCase):
                         self.assertEqual(reply.returncode, 0, reply.stdout + reply.stderr)
                         listed = json.loads(message("-t", "get_workspaces").stdout)
                         self.assertEqual([item["name"] for item in listed if item["focused"]], [name])
-            finally:
-                sway.terminate()
-                try:
-                    sway.wait(5)
-                except subprocess.TimeoutExpired:
-                    sway.kill()
-                    sway.wait(5)
 
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el modelo usado por QML")
@@ -1416,6 +1410,37 @@ class WorkspaceTests(unittest.TestCase):
         extras = self.buttons(workspaces)[5:]
         self.assertEqual([b["number"] for b in extras], [-1, 6, 9, 9, 12])
         self.assertEqual([b["label"] for b in extras], ["chat", "6", "9", "9: web", "12"])
+
+    def test_moving_a_group_sends_one_command(self):
+        source = (ROOT / "shell/core/TaskbarService.qml").read_text(encoding="utf-8")
+        handler = re.search(r"function move\([^\n]+\{(.*?)^    \}", source, re.DOTALL | re.MULTILINE)
+        self.assertIsNotNone(handler)
+        result = subprocess.run(  # noqa: S603 - resolved node, local QML handler in isolated context
+            [NODE, "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const handler = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const model = vm.createContext({});
+                vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), model);
+                const run = ids => {
+                    const calls = [];
+                    vm.runInNewContext('(function () {' + handler + '})()', {
+                        item: {windows: ids.map(id => ({id}))},
+                        workspace: 3,
+                        workspaces: [{name: 3}],
+                        values: [{id: 7}, {id: 8}, {id: 9}],
+                        SwayIpc: {dispatch: command => calls.push(command)},
+                        Model: model,
+                    }, {timeout: 1000});
+                    return calls;
+                };
+                // 5 is no longer in the latest snapshot.
+                console.log(JSON.stringify([run([9, 5, 7, 8]), run([5]), run([])]));
+            """, str(ROOT / "shell/core/TaskbarModel.js")],
+            input=json.dumps(handler.group(1)), text=True, capture_output=True, check=True, timeout=5,
+        )
+        command = "; ".join(f"[con_id={number}] move container to workspace number 3" for number in (9, 7, 8))
+        self.assertEqual(json.loads(result.stdout), [[command], [], []])
 
     def click(self, screen, existing=False, name="3: web"):
         source = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")

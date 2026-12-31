@@ -199,8 +199,9 @@ Scope {
                 const tree = JSON.parse(data);
                 if (tree?.type !== "root")
                     return service.retry();
-                service.retries = 0;
                 service.applyTree(tree);
+                // Only after it: a tree that cannot be applied must not restart the count.
+                service.retries = 0;
             } catch (error) {
                 // Keep the previous snapshot if the response is incomplete.
                 service.retry();

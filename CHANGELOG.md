@@ -18,6 +18,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vuelve a pedir hasta dos veces.
 - **Un área con barra invertida o comillas en el nombre ya no crea otra al pulsarla** (#641). El
   nombre se cita como lo lee Sway, sin escapes, al ir al área y al mover allí una ventana.
+- **Mover un grupo de ventanas a otra área mantiene su orden** (#641). Se envía una sola orden con
+  todas las ventanas en lugar de una por ventana. Además, un árbol que no se puede aplicar ya no se
+  vuelve a pedir sin límite.
 
 ## v0.1.144
 

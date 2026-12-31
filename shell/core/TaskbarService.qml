@@ -88,10 +88,12 @@ Scope {
 
     function move(item: var, workspace: var): void {
         if (!workspaces.some(entry => entry.name === workspace)) return;
-        for (const window of item.windows ?? (item.window ? [item.window] : [])) {
-            const command = Model.moveCommand(window.id, workspace);
-            if (command && values.some(value => value.id === window.id)) SwayIpc.dispatch(command);
-        }
+        // One command: a swaymsg per window could run out of order and rearrange the group.
+        const commands = (item.windows ?? (item.window ? [item.window] : []))
+            .filter(window => values.some(value => value.id === window.id))
+            .map(window => Model.moveCommand(window.id, workspace))
+            .filter(command => command);
+        if (commands.length) SwayIpc.dispatch(commands.join("; "));
     }
 
     function dispatch(id: var, action: string): void {
