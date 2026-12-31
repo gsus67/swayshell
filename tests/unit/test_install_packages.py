@@ -50,7 +50,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.btintel_pcie = self.home / "sys/bus/pci/drivers/btintel_pcie"
         self.serdev = self.home / "sys/bus/serial/drivers"
         self.sys_rfkill = self.home / "sys/class/rfkill"
-        self.stub("rpm",'if [[ $* == "-E %fedora" ]]; then printf "45\\n"; fi\n')
+        self.stub("rpm", 'if [[ $* == "-E %fedora" ]]; then printf "45\\n"; fi\n')
         self.stub("uname", '[[ $1 == -m ]] && printf "x86_64\\n"\n')
         # Keep the production lookup fixed to system directories and redirect only the test copies.
         checkout = self.home / "checkout"
