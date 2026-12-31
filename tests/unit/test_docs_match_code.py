@@ -300,6 +300,15 @@ class WorkspacesDocTest(unittest.TestCase):
         self.assertIn("solo los workspaces de su pantalla", section)
 
 
+class ThumbnailDocTest(unittest.TestCase):
+    def test_modules_doc_names_the_programs_that_watch_swaylock_for_the_thumbnails(self):
+        source = read("shell/core/ThumbnailCache.qml")
+        text = flat("docs/MODULOS.md")
+        for program in ("pgrep", "pidwait"):
+            self.assertIn(f"/usr/bin/{program}", source)
+            self.assertIn(f"`{program}`", text)
+
+
 class StartupDocTest(unittest.TestCase):
     def test_modules_doc_states_that_startup_may_add_the_new_shortcuts(self):
         self.assertIn('"--new-shortcuts"', read("bin/swayshellctl"))

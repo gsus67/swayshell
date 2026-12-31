@@ -16,6 +16,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `shell/icons/CREDITS`. Las demás entradas pendientes siguen con glifo porque su web no dio un icono
   propio. El de jq va sin su fondo blanco y toma el color del texto del tema, para que no se vea como un
   cuadrado blanco en tema oscuro.
+- **Pruebas de la barra de tareas estables y documentación de `pidwait`** (#644). Dos pruebas medían
+  avisos, menús e iconos tras un tiempo fijo, aunque Qt no los recoloca hasta el siguiente fotograma:
+  ahora ordenan la fila antes de medirla o vuelven a leer hasta que la medida se cumple. La
+  documentación de módulos explica para qué se usa `pidwait`. El shell no cambia.
+- **Las pruebas del instalador no miran el guion de sesión del equipo** (#644). El instalador
+  pregunta primero si el destino de la sesión está activo y solo si no lo está comprueba el guion de
+  `sway-systemd`; lo que hace con la sesión no cambia.
 
 ## v0.1.144
 

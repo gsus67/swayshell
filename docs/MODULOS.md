@@ -176,7 +176,9 @@ mientras lo estaba (solo en memoria, tras un cambio de foco o de disposición;
 nunca con la sesión bloqueada ni con un aviso o el menú de un icono abiertos),
 marcada con un pequeño reloj, o el icono si nunca la vio. Antes y después de
 cada captura, `pgrep` comprueba que `swaylock` no esté en marcha: sin `pgrep`, o
-si no responde, no se guardan miniaturas. `"bar": {"thumbnails": false}`
+si no responde, no se guardan miniaturas. Si está en marcha, `pidwait` espera a
+que termine para volver a intentarlo; sin `pidwait`, se reintenta con el
+siguiente cambio de foco o de disposición. `"bar": {"thumbnails": false}`
 desactiva las imágenes.
 Un clic en la tarjeta enfoca la ventana; ✕ la cierra sin enfocarla.
 El indicador distingue ventanas abiertas, activas y urgentes;
