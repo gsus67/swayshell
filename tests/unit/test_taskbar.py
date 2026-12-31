@@ -288,8 +288,16 @@ class TaskbarTests(unittest.TestCase):
                     self.assertTrue(seen["names"], seen)
                     self.assertTrue(seen["tiered"], seen)
                     self.assertTrue(seen["active"], seen)
-        self.assertEqual(data["magnified"],
-                         dict.fromkeys(("inside", "clear", "apart", "grown", "same"), True))
+        magnified = data["magnified"]
+        self.assertEqual([seen["size"] for seen in magnified], [44, 42, 38, 34] * 2)
+        # Magnified, the number of cards still tells the number of windows, at every size.
+        self.assertEqual([seen["count"] for seen in magnified], [1] * 4 + [2] * 4)
+        for seen in magnified:
+            with self.subTest(magnified=seen):
+                self.assertTrue(seen["inside"])
+                self.assertTrue(seen["clear"])
+                # The cards tread on the edge of the icon at most this far.
+                self.assertLessEqual(seen["overlap"], 4.01)
         self.assertTrue(data["filled"])
 
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
@@ -763,8 +771,13 @@ ShellRoot {
         for (const card of shown)
             for (const strip of Array.from(card.children).filter(child => child.clip))
                 boxes.push(strip.mapToItem(button, 0, 0, strip.width, strip.height));
+        // How far a painted edge reaches into the icon.
+        let overlap = 0;
+        for (const box of boxes)
+            overlap = Math.max(overlap, Math.min(icon.x + icon.width - box.x, box.x + box.width - icon.x));
         return {
             count: shown.length,
+            overlap: overlap,
             inside: boxes.every(box => box.x >= back.x && box.y >= back.y
                 && box.x + box.width <= back.x + back.width && box.y + box.height <= back.y + back.height),
             apart: boxes.every(box => box.x >= icon.x + icon.width - 0.01
@@ -814,15 +827,18 @@ ShellRoot {
         } else if (phase === 15) {
             dock.position = "bottom";
             dock.pointing = true;
-            dock.pointerAt = 2.5 * dock.slotSize;
         } else {
-            const button = find(dock, "dockItem-2");
-            const seen = cards(button, "dockStack", "dockIndicator");
-            // A group grows less than a lone icon, which reaches 44/32.
-            result.magnified = {inside: seen.inside, clear: seen.clear, apart: seen.apart,
-                grown: button.iconScale > 1.15,
-                // As much as a lone icon at that place.
-                same: Math.abs(button.iconScale - dock.magnification(button.x / dock.slotSize)) < 0.001};
+            // The icons of two and of four windows, from full size (44) down as the pointer moves away.
+            result.magnified = [];
+            for (const index of [1, 2]) {
+                for (const slots of [0, 0.5, 1, 1.5]) {
+                    dock.pointerAt = (index + 0.5 + slots) * dock.slotSize;
+                    const button = find(dock, "dockItem-" + index);
+                    const seen = cards(button, "dockStack", "dockIndicator");
+                    result.magnified.push({size: Math.round(dock.iconSize * button.iconScale),
+                        count: seen.count, inside: seen.inside, clear: seen.clear, overlap: seen.overlap});
+                }
+            }
             result.filled = filled();
             console.log("TASKBAR " + JSON.stringify(result));
             Qt.quit();

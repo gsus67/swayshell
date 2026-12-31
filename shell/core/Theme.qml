@@ -171,6 +171,16 @@ Singleton {
                        alpha * front.b + (1 - alpha) * back.b, 1);
     }
 
+    // The ink of a non-text mark under the pointer or the focus (the cards of a grouped icon): `ink` where it
+    // keeps 3:1 over `fill` laid on `tint` at `alpha`, on a black and on a white desktop; `fallback` where not.
+    function markInk(ink: color, fallback: color, tint: color, alpha: real, fill: color): color {
+        for (const desktop of [black, white]) {
+            if (contrast(ink, mixOver(fill, fill.a, mixOver(tint, alpha, desktop))) < 3)
+                return fallback;
+        }
+        return ink;
+    }
+
     function glassFits(percent: int): bool {
         const alpha = 1 - percent / 100;
         const insetAlpha = Math.pow(alpha, 4);

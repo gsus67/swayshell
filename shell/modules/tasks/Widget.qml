@@ -249,7 +249,10 @@ BarModule {
                     count: button.windowCount
                     iconSize: widget.iconSize > 0 ? widget.iconSize : Theme.barIconInk
                     ink: button.accentFilled ? Theme.accentText
-                        : button.highlighted ? Theme.barAccent : Theme.barForeground
+                        : !button.highlighted ? Theme.barForeground
+                        : !lifted ? Theme.barAccent
+                        : Theme.markInk(Theme.barAccent, Theme.barForeground,
+                            Theme.barTint, Theme.barAlpha, Theme.barHover)
                     lifted: button.hovered || button.activeFocus
                 }
                 Rectangle {

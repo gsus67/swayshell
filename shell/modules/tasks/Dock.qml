@@ -293,8 +293,11 @@ Rectangle {
                     anchors.margins: 2
                     count: button.windowCount
                     iconSize: dock.iconSize * button.iconScale
-                    ink: button.highlighted ? Theme.accent : Theme.text
+                    ink: !button.highlighted ? Theme.text
+                        : !lifted ? Theme.accent
+                        : Theme.markInk(Theme.accent, Theme.text, Theme.base, Theme.panelAlpha, Theme.panelOutline)
                     lifted: button.hovered || button.activeFocus
+                    keepCount: dock.magnify
                     towardsLeft: dock.position === "right"
                 }
                 // Sits on the side of the button that faces the screen edge.

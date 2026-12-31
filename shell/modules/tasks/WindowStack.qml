@@ -5,7 +5,8 @@ import qs.core
 // The windows behind an icon that stands for several: beside it, the side edge of one more card
 // (two windows) or of two (three or more), each one shorter than the one before. Paint only: it
 // takes no room and no input and stays inside its own box, which the owner fits to the button's
-// background. It paints only the edges that fit beside the icon, which is never made smaller.
+// background. It paints only the edges that fit beside the icon, which is never made smaller, unless
+// the owner asks to keep every card (keepCount).
 Item {
     id: stack
     property int count: 0
@@ -16,6 +17,9 @@ Item {
     property bool lifted: false
     // The cards peek to the right; turned away from an indicator on that side.
     property bool towardsLeft: false
+    // Every card stays even where it has to tread on the icon's edge: a magnified icon leaves no room
+    // beside it, and the cards must neither vanish nor tell another number of windows as it grows.
+    property bool keepCount: false
     readonly property int layers: Math.max(0, Math.min(capacity, count - 1))
     readonly property int side: Math.max(0, Math.min(Math.round(iconSize), Math.floor(Math.min(width, height))))
     readonly property int boxX: Math.round((width - side) / 2)
@@ -25,7 +29,7 @@ Item {
     // Room each card shows: a painted edge and a one pixel gap before it. Narrow buttons get down
     // to a one pixel edge, and then to a single card or none.
     readonly property int step: Math.max(2, Math.min(Theme.scaled(4), Math.floor(room / 2)))
-    readonly property int capacity: Math.min(2, Math.floor(room / step))
+    readonly property int capacity: keepCount ? 2 : Math.min(2, Math.floor(room / step))
     readonly property int line: step - 1
     // Where the card in front ends: the edges are centered in the free room beside the icon.
     readonly property int front: Math.min(Math.floor(width) - capacity * step,
