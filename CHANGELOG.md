@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El menú Inicio y los paneles ya no tienen botón ×** (#684). Los paneles que se abren desde la
+  barra se cierran con Escape o al pulsar fuera, así que pierden la franja superior que ocupaba el
+  botón. Solo lo conservan las ventanas, como el catálogo de paquetes o el gestor de módulos.
+
 ## v0.1.139
 
 - **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de
