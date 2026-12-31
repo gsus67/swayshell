@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El doble clic en un `.exe` de un disco NTFS lo abre con Proton.** El gestor de archivos intentaba
+  ejecutarlo como programa de Linux, porque en esos discos todos los archivos tienen permiso de
+  ejecución. Ahora los `.exe` tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
+  los juegos nativos y las bibliotecas de Steam del disco siguen igual. Se aplica solo al actualizar,
+  también a los discos ya configurados, salvo que otra aplicación sea la predeterminada para `.exe`.
+  Las demás aplicaciones de programas de Windows dejan de sugerirse solas en «Abrir con» para los `.exe`.
+  Los `.msi` de tipo `application/vnd.ms-msi` se abren también con Proton.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y

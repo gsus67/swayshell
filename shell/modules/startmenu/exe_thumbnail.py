@@ -79,7 +79,14 @@ def registration():
             f"TryExec={WRESTOOL}\n"
             f"Exec=/usr/bin/python3 -IB {argument} %i %o\n"
             "MimeType=application/x-msdownload;application/x-ms-dos-executable;"
-            "application/vnd.microsoft.portable-executable;application/x-msdos-program;\n").encode()
+            "application/vnd.microsoft.portable-executable;application/x-msdos-program;"
+            "application/x-swayshell-exe;\n").encode()
+
+
+def is_our_registration(content):
+    """Today's registration, or the one written before our .exe type existed."""
+    expected = registration()
+    return content in (expected, expected.replace(b"application/x-swayshell-exe;", b""))
 
 
 def registered():
@@ -87,7 +94,7 @@ def registered():
 
     try:
         with absolute_directory(registration_directory()) as parent, regular_file(parent, REGISTRATION) as source:
-            return source.read(4096) == registration()
+            return is_our_registration(source.read(4096))
     except (OSError, ValueError):
         return False
 
@@ -104,7 +111,7 @@ def ours(parent):
         if not stat.S_ISREG(os.stat(REGISTRATION, dir_fd=parent, follow_symlinks=False).st_mode):
             raise Conflict("Conflicting thumbnailer")
         with regular_file(parent, REGISTRATION) as source:
-            if source.read(4096) != registration():
+            if not is_our_registration(source.read(4096)):
                 raise Conflict("Conflicting thumbnailer")
     except FileNotFoundError:
         return False
@@ -136,11 +143,11 @@ def setup(enable):
     from local_files import absolute_directory, atomic_write
 
     with absolute_directory(registration_directory(), create=enable) as parent:
-        if ours(parent):
-            if not enable:
-                os.unlink(REGISTRATION, dir_fd=parent)
-        elif enable:
-            atomic_write(parent, REGISTRATION, registration())
+        present = ours(parent)
+        if enable:
+            atomic_write(parent, REGISTRATION, registration())  # Also updates an older one of ours.
+        elif present:
+            os.unlink(REGISTRATION, dir_fd=parent)
 
 
 def refusal_marker():

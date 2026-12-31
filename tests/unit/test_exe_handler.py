@@ -186,6 +186,61 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertEqual(config.read_text(), previous)
         self.assertFalse(exe_handler.desktop_path().exists())
 
+    def test_exe_type_is_added_on_install_and_removed_with_the_handler(self):
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        package = exe_handler.mime_package_path()
+        # Thumbnails switched on before the type existed are brought up to date.
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        thumbnailer.parent.mkdir(parents=True)
+        thumbnailer.write_bytes(exe_thumbnail.registration().replace(b"application/x-swayshell-exe;", b""))
+        self.assertTrue(exe_thumbnail.registered())
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg) as call, \
+                patch.object(exe_handler, "current_defaults", return_value=defaults):
+            exe_handler.install()
+            self.assertEqual(package.read_bytes(), exe_handler.MIME_PACKAGE)
+            self.assertIn(exe_handler.commands(exe_handler.desktop_path())[2], [c.args[0] for c in call.call_args_list])
+            self.assertEqual(thumbnailer.read_bytes(), exe_thumbnail.registration())
+            self.assertTrue(exe_handler.removable(exe_handler.xdg_environment()))
+            exe_handler.configure(False, self.env)
+            self.assertFalse(package.exists())
+            exe_handler.configure(True, self.env, expected=defaults)
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+            self.assertFalse(package.exists())
+
+    def test_another_application_chosen_for_exe_keeps_the_system_type(self):
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        for mime in exe_handler.PE_TYPES:
+            defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+            defaults[mime] = "chosen.desktop"
+            with self.subTest(mime=mime), patch.object(exe_handler, "xdg", side_effect=xdg), \
+                    patch.object(exe_handler, "current_defaults", return_value=defaults):
+                exe_handler.install()
+                self.assertFalse(exe_handler.mime_package_path().exists())
+
+    @unittest.skipUnless(os.access(exe_handler.UPDATE_MIME, os.X_OK) and os.access("/usr/bin/gio", os.X_OK),
+                         "needs update-mime-database and gio")
+    def test_exe_with_execute_permission_gets_our_type(self):
+        env = {**self.env, "XDG_DATA_DIRS": "/usr/share"}
+        exe_handler.set_mime_override(True, env)
+        target = self.root / "GAME.EXE"
+        target.write_bytes(b"MZ" + bytes(126))
+        target.chmod(0o755)
+        output = subprocess.run(["/usr/bin/gio", "info", "-a", "standard::content-type", str(target)],
+                                env=env, capture_output=True, text=True, check=True, timeout=10).stdout
+        self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", output)
+
     def test_no_script_copy_is_installed_and_the_one_left_by_earlier_versions_is_removed(self):
         copy = self.root / "data/swayshell/swayshell-run-exe.sh"
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
@@ -386,7 +441,8 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(desktop))
         self.assertFalse(os.path.lexists(old))
         # The old folder is refreshed too, without making the change depend on it.
-        self.assertEqual(refreshed, [(new_refresh, True), (old_refresh, False)])
+        mime_refresh = exe_handler.commands(exe_handler.desktop_path())[2]
+        self.assertEqual(refreshed, [(new_refresh, True), (mime_refresh, True), (old_refresh, False)])
 
     def test_copy_in_the_old_fixed_location_is_removed_with_a_custom_data_home(self):
         # Up to v0.1.26 the copy was in ~/.local/share even with XDG_DATA_HOME set.

@@ -26,13 +26,28 @@ from swayshell.i18n import t, using_language
 
 RUN_EXE = Path(__file__).resolve().with_name("run-exe.sh")
 DESKTOP_ID = "swayshell-run-exe.desktop"
-MIME_TYPES = (
+PE_TYPES = (
     "application/x-ms-dos-executable",
     "application/vnd.microsoft.portable-executable",
     "application/x-msdownload",
-    "application/x-msi",
-    "application/x-ms-installer",
 )
+# Our own type for *.exe, outside application/x-executable: a file manager runs a file of the
+# types above itself when it has the execute bit, as every file on an NTFS disk does.
+EXE_TYPE = "application/x-swayshell-exe"
+MIME_TYPES = (*PE_TYPES, "application/x-msi", "application/x-ms-installer", "application/vnd.ms-msi", EXE_TYPE)
+UPDATE_MIME = "/usr/bin/update-mime-database"
+MIME_MARKER = b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- swayshell run-exe -->\n'
+# The magic outranks the system one, so that sniffing the content cannot bring the system type back.
+MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="{EXE_TYPE}">
+    <comment>Programa de Windows</comment>
+    <comment xml:lang="en">Windows program</comment>
+    <generic-icon name="application-x-executable"/>
+    <glob pattern="*.exe" weight="90"/>
+    <magic priority="90"><match type="string" offset="0" value="MZ"/></magic>
+  </mime-type>
+</mime-info>
+""".encode()
 UPDATE_DATABASE = "/usr/bin/update-desktop-database"
 SCRIPT_MARKER = b"#!/usr/bin/bash\n# swayshell run-exe launcher\n"
 DESKTOP_MARKER = b"[Desktop Entry]\nX-Swayshell-RunExe=true\n"
@@ -138,8 +153,31 @@ def registered():
         return False
 
 
+def mime_package_path():
+    return user_path("XDG_DATA_HOME", ".local/share") / "mime/packages/swayshell-run-exe.xml"
+
+
 def commands(desktop):
-    return ([XDG_MIME, "default", DESKTOP_ID, *MIME_TYPES], [UPDATE_DATABASE, str(desktop.parent)])
+    return ([XDG_MIME, "default", DESKTOP_ID, *MIME_TYPES], [UPDATE_DATABASE, str(desktop.parent)],
+            [UPDATE_MIME, str(mime_package_path().parent.parent)])
+
+
+def set_mime_override(enable, env):
+    """Add or remove our *.exe type; FileExistsError for a package that is not ours."""
+    package = mime_package_path()
+    present = managed_file(package, MIME_MARKER)
+    if enable:
+        write_file(package, MIME_PACKAGE, 0o644, replace=present)
+    elif present:
+        package.unlink()
+    else:
+        return
+    try:
+        xdg(commands(desktop_path())[2], env, required=True)
+    except (OSError, subprocess.SubprocessError):
+        if not enable:
+            write_file(package, MIME_PACKAGE, 0o644, replace=False)  # A retry must refresh again.
+        raise
 
 
 def current_defaults(env):
@@ -232,15 +270,18 @@ def configure(enable, env, *, expected=None, preserve_other=False):
             return
         desktop = desktop_path()
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
+        managed_file(mime_package_path(), MIME_MARKER)  # A foreign one stops here, before any change.
         associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
         has_associations = os.path.lexists(associations)
         previous = existing_config(associations)
-        set_default, refresh = commands(desktop)
+        set_default, refresh, _ = commands(desktop)
         if enable:
             if current_defaults(env) != expected:
                 raise OSError("Default applications changed during confirmation")
             types = tuple(mime for mime in MIME_TYPES if not preserve_other or not expected[mime]
                           or expected[mime] == DESKTOP_ID)
+            # Another application chosen for .exe stays in charge of those files.
+            override = set(PE_TYPES) <= set(types)
             with tempfile.TemporaryDirectory(dir=directory, prefix=".swayshell-run-exe-") as staging:
                 if types:
                     xdg([*set_default[:3], *types], {**env, "XDG_CONFIG_HOME": staging,
@@ -265,11 +306,15 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                     xdg(refresh, env)
                 raise
             opt_out.unlink(missing_ok=True)
+            set_mime_override(override, env)
+            if override:
+                update_thumbnailer()
         else:
             write_file(opt_out, b"", 0o600, replace=True)
             updated = update_defaults(previous)
             if updated != previous:
                 write_file(associations, updated, 0o600, replace=True)
+            set_mime_override(False, env)  # Before the launcher: after a failure the menu can retry.
             if has_desktop:
                 desktop.unlink()
                 try:
@@ -281,6 +326,18 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         remove_legacy_files(env)
     finally:
         os.close(fd)
+
+
+def update_thumbnailer():
+    """Bring thumbnails the person already switched on up to the .exe type; never switches them on."""
+    from exe_thumbnail import removable as thumbnailer_ours
+    from exe_thumbnail import setup
+
+    try:
+        if thumbnailer_ours():
+            setup(True)
+    except (OSError, ValueError):
+        pass  # Optional: an unusable thumbnail folder never blocks the launcher.
 
 
 def unregister(env):
@@ -321,6 +378,10 @@ def unregister(env):
                 failure = failure or error  # The other lists are still cleaned.
         if failure:
             raise failure
+        try:
+            set_mime_override(False, env)
+        except FileExistsError:
+            pass  # Not ours: it stays.
         if has_desktop:
             desktop.unlink()
             try:
@@ -386,7 +447,7 @@ def removable(env):
                 previous = existing_config(associations)
                 if update_defaults(previous) != previous:
                     return True
-            return any(legacy_copies(env))
+            return any(legacy_copies(env)) or managed_file(mime_package_path(), MIME_MARKER)
         except FileExistsError:
             return False  # A launcher that is not ours: unregister() stops there.
     finally:

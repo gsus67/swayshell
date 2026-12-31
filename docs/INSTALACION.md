@@ -865,7 +865,8 @@ retira y la desinstalación termina después con error. La excepción es que
 (véase arriba, sobre desinstalar desde otra copia).
 
 En la carpeta de datos (`XDG_DATA_HOME` si es una ruta absoluta; si no,
-`~/.local/share`) quita el lanzador `applications/swayshell-run-exe.desktop` y
+`~/.local/share`) quita el lanzador `applications/swayshell-run-exe.desktop`,
+el tipo de archivo propio para `.exe` (`mime/packages/swayshell-run-exe.xml`) y
 el generador de miniaturas `thumbnailers/swayshell-exe.thumbnailer`. De la lista
 de aplicaciones predeterminadas quita solo la entrada
 `swayshell-run-exe.desktop` de los tipos `.exe` y `.msi`: las demás aplicaciones

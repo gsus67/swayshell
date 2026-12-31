@@ -3869,6 +3869,7 @@ class ExeHandlerTests(unittest.TestCase):
         types = (
             "application/x-ms-dos-executable", "application/vnd.microsoft.portable-executable",
             "application/x-msdownload", "application/x-msi", "application/x-ms-installer",
+            "application/vnd.ms-msi", "application/x-swayshell-exe",
         )
         self.assertEqual(self.handler.MIME_TYPES, types)
         config = Path(self.env["XDG_CONFIG_HOME"]) / "sway-mimeapps.list"
@@ -3887,6 +3888,8 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertTrue(required)
             if args[0] == "/usr/bin/update-desktop-database":
                 self.assertEqual(args[1:], [str(self.desktop.parent)])
+                return ""
+            if args[0] == "/usr/bin/update-mime-database":
                 return ""
             self.assertEqual(args, ["/usr/bin/xdg-mime", "default", "swayshell-run-exe.desktop", *types])
             staging = Path(env["XDG_CONFIG_HOME"])
