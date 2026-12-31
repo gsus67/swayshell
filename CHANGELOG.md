@@ -14,7 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   o más). En la aplicación activa toman el color de acento o, si su botón va relleno, la tinta de contraste.
   Al pasar el puntero o con el foco del teclado se ven del todo opacos y, si el acento no se distingue del
   fondo, toman el color del texto. El icono no se mueve ni cambia de tamaño: es el mismo que con una sola
-  ventana. En los botones estrechos los cantos son más finos (de un píxel) y, si solo cabe uno, se ve uno.
+  ventana. En los botones estrechos los cantos son más finos (de un píxel) y, si a un lado solo cabe uno,
+  con tres ventanas o más el segundo asoma por el otro lado.
   Con la ampliación del dock se ven siempre los que corresponden, aunque pisen un poco el borde del icono.
 
 ## v0.1.138

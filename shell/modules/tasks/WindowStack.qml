@@ -6,7 +6,8 @@ import qs.core
 // (two windows) or of two (three or more), each one shorter than the one before. Paint only: it
 // takes no room and no input and stays inside its own box, which the owner fits to the button's
 // background. It paints only the edges that fit beside the icon, which is never made smaller, unless
-// the owner asks to keep every card (keepCount).
+// the owner asks to keep every card (keepCount). Where only one fits, the second goes to the other side
+// of the icon, so two windows and three or more never look the same.
 Item {
     id: stack
     property int count: 0
@@ -27,13 +28,15 @@ Item {
     // Free pixels beside the icon, on the side the cards peek from.
     readonly property int room: Math.max(0, Math.floor(width) - boxX - side)
     // Room each card shows: a painted edge and a one pixel gap before it. Narrow buttons get down
-    // to a one pixel edge, and then to a single card or none.
+    // to a one pixel edge, and then to one card on each side or none.
     readonly property int step: Math.max(2, Math.min(Theme.scaled(4), Math.floor(room / 2)))
-    readonly property int capacity: keepCount ? 2 : Math.min(2, Math.floor(room / step))
+    // Edges that fit one after the other on the side the cards peek from.
+    readonly property int beside: keepCount ? 2 : Math.min(2, Math.floor(room / step))
+    readonly property int capacity: beside === 1 ? 2 : beside
     readonly property int line: step - 1
     // Where the card in front ends: the edges are centered in the free room beside the icon.
-    readonly property int front: Math.min(Math.floor(width) - capacity * step,
-        boxX + side + Math.max(0, Math.floor((room - capacity * step) / 2)))
+    readonly property int front: Math.min(Math.floor(width) - beside * step,
+        boxX + side + Math.max(0, Math.floor((room - beside * step) / 2)))
     // Height of the card in front: a step above and below the icon.
     readonly property int tileY: Math.max(0, boxY - step)
     readonly property int tileHeight: Math.min(side + 2 * step, Math.floor(height) - tileY)
@@ -52,18 +55,26 @@ Item {
         Item {
             id: card
             required property int index
+            // Mirrored around the icon: it has no room behind the card in front.
+            readonly property bool opposite: index >= stack.beside
+            // Steps out from the icon.
+            readonly property int depth: opposite ? 1 : index + 1
             // The card at the back keeps air to the border of the box: where it would reach it, its
             // edge is a pixel thinner.
             readonly property int trim: stack.line > 1
-                && stack.front + (index + 1) * stack.step >= Math.floor(stack.width) ? 1 : 0
+                && stack.front + depth * stack.step >= Math.floor(stack.width) ? 1 : 0
             readonly property int line: stack.line - trim
             // Outer side of what this card shows.
-            readonly property int edge: stack.front + (index + 1) * stack.step - trim
+            readonly property int edge: stack.front + depth * stack.step - trim
             objectName: "stackLayer"
             x: Math.max(0, edge - stack.side)
             y: stack.tileY + (index + 1) * stack.step
             width: edge - x
             height: Math.max(stack.line, stack.tileHeight - 2 * (index + 1) * stack.step)
+            transform: Scale {
+                origin.x: stack.boxX + stack.side / 2 - card.x
+                xScale: card.opposite ? -1 : 1
+            }
             // The ink must keep 3:1 (tests/unit/test_theme.py), so no card goes under 0.8.
             opacity: stack.lifted ? 1 : index === 0 ? 0.9 : 0.8
             Behavior on opacity {
