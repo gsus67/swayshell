@@ -2777,6 +2777,7 @@
   "modules_manager.permission_identity": "Connected device (read from the system)",
   "modules_manager.permission_failed": "The permission step of the driver could not be read.",
   "udev.too_long": "{file}: it has too many lines.",
+  "udev.line_too_long": "{file}: it has a line that is too long.",
   "udev.forbidden_key": "{file}, line {line}: it uses {key}, which is not accepted. The step only gives access to the device: it runs nothing and changes no owner, group or environment.",
   "udev.mode_invalid": "{file}, line {line}: MODE is not a valid octal number.",
   "udev.mode_permissive": "{file}, line {line}: MODE {mode} is more permissive than 0660.",

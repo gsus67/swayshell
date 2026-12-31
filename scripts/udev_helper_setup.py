@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
+from swayshell import privileged_unit  # noqa: E402
 from swayshell.config import configured_language  # noqa: E402
 from swayshell.i18n import confirm, t, using_language  # noqa: E402
 
@@ -43,6 +44,8 @@ MAX_BYTES = 128 * 1024
 SUDO_SECONDS = 600
 # The authentication and the package installation of `setup`.
 SETUP_SECONDS = 2000
+# `udev_uaccess.HELPER_INCOMPLETE`: what was done as root is not known.
+UNCERTAIN = 10
 MODULE_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
 # The names the helper generates (the same pattern as the program that runs as root).
 GENERATED_RULE = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?[0-9a-f]{4}-[0-9a-f]{4}\.rules")
@@ -64,6 +67,7 @@ HELPER = "/usr/libexec/swayshell/udev-uaccess"
 POLICY = "/usr/share/polkit-1/actions/org.swayshell.udev-uaccess.policy"
 RULES = "/etc/udev/rules.d"
 RESTORECON = "/usr/sbin/restorecon"
+SELINUX_ENFORCE = "/sys/fs/selinux/enforce"
 UDEVADM = "/usr/bin/udevadm"
 ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"}
 GENERATED = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?([0-9a-f]{4})-([0-9a-f]{4})\.rules")
@@ -78,6 +82,10 @@ def run(argv):
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=60)
     if result.returncode != 0:
         raise OSError(argv[0] + " failed")
+
+
+def uses_selinux():
+    return os.path.exists(SELINUX_ENFORCE) and os.path.exists(RESTORECON)
 
 
 def publish(path, data, mode):
@@ -97,7 +105,8 @@ def publish(path, data, mode):
         except FileNotFoundError:
             pass
         raise
-    run([RESTORECON, "--", path])
+    if uses_selinux():
+        run([RESTORECON, "--", path])
 
 
 def install(helper_digest, policy_digest):
@@ -119,8 +128,18 @@ def install(helper_digest, policy_digest):
         raise ValueError("content")
     os.makedirs(os.path.dirname(HELPER), mode=0o755, exist_ok=True)
     os.chmod(os.path.dirname(HELPER), 0o755)
-    publish(HELPER, helper, 0o755)
+    # The action first: without it, pkexec would run the helper under the generic action, which keeps the
+    # authorization for a while.
     publish(POLICY, policy, 0o644)
+    try:
+        publish(HELPER, helper, 0o755)
+    except (OSError, subprocess.SubprocessError):
+        # Also a failure after the rename (the relabelling): no half-installed helper is left.
+        try:
+            os.unlink(HELPER)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def attribute(directory, name):
@@ -246,9 +265,14 @@ def installed_paths(rules_directory=RULES_DIRECTORY):
 
 def elevate(arguments, payload=b""):
     """Run the fixed program as root with sudo; the payload goes on its standard input."""
-    return subprocess.run(  # noqa: S603 - fixed argv, without a shell
-        [SUDO, "--", PYTHON, "-I", "-c", ROOT_PROGRAM, *arguments], input=payload, check=False,
-        timeout=SUDO_SECONDS).returncode
+    try:
+        return subprocess.run(  # noqa: S603 - fixed argv, without a shell
+            [SUDO, "--", PYTHON, "-I", "-c", ROOT_PROGRAM, *arguments], input=payload, check=False,
+            timeout=SUDO_SECONDS).returncode
+    except (OSError, subprocess.SubprocessError) as error:
+        # Also a timeout whose kill is refused because the child already runs as root.
+        print("udev helper setup failed: " + str(error), file=sys.stderr)
+        return 1
 
 
 def is_current(path, data):
@@ -260,7 +284,10 @@ def is_current(path, data):
 
 
 def setup(module_id):
-    """Run the recipe `module_id` as root with one authentication; returns the status of pkexec."""
+    """Run the recipe `module_id` as root with one authentication; returns the status of pkexec.
+
+    `pkexec` goes in a named user unit, which is what is stopped on a timeout or an interruption, so that no
+    password dialog is left behind; the user is also refused the kill of a child that already runs as root."""
     try:
         helper = read_regular(HELPER_SOURCE)
         policy = read_regular(POLICY_SOURCE)
@@ -273,8 +300,37 @@ def setup(module_id):
         argv = [PKEXEC, PYTHON, "-I", "-c", ROOT_PROGRAM, "setup", sha256(helper).hexdigest(),
                 sha256(policy).hexdigest(), module_id]
         payload = b"%d %d\n" % (len(helper), len(policy)) + helper + policy
-    return subprocess.run(  # noqa: S603 - fixed argv, without a shell
-        argv, input=payload, check=False, timeout=SETUP_SECONDS).returncode
+    wrapped = [privileged_unit.SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect",
+               "--expand-environment=no", "--service-type=exec", *privileged_unit.unit_flags(SETUP_SECONDS),
+               "--", *argv]
+    try:
+        return subprocess.run(  # noqa: S603 - fixed argv, without a shell
+            wrapped, input=payload, check=False, timeout=SETUP_SECONDS).returncode
+    except subprocess.TimeoutExpired as error:
+        stop_unit(wrapped)
+        print("udev helper setup failed: " + str(error), file=sys.stderr)
+        return UNCERTAIN
+    except (OSError, subprocess.SubprocessError) as error:
+        stop_unit(wrapped)
+        print("udev helper setup failed: " + str(error), file=sys.stderr)
+        return 1
+    except BaseException:  # reraises - stop the unit and let the interruption go on.
+        stop_unit(wrapped)
+        raise
+
+
+def stop_unit(wrapped):
+    """Stop the unit of `wrapped`; a failure is only reported."""
+    stop = privileged_unit.stop_argv(wrapped)
+    try:
+        stopped = subprocess.run(  # noqa: S603 - fixed argv, without a shell
+            stop, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=False, timeout=privileged_unit.STOP_CLIENT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as error:
+        privileged_unit.report_stop_failure(stop[-1], type(error).__name__)
+        return
+    if stopped.returncode not in privileged_unit.STOP_DONE:
+        privileged_unit.report_stop_failure(stop[-1], "exit status " + str(stopped.returncode))
 
 
 def install(*, yes=False):

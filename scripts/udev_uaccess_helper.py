@@ -101,6 +101,8 @@ import tempfile
 
 RULES_DIRECTORY = "/etc/udev/rules.d"
 RESTORECON = "/usr/sbin/restorecon"
+# Only there when SELinux is enabled.
+SELINUX_ENFORCE = "/sys/fs/selinux/enforce"
 UDEVADM = "/usr/bin/udevadm"
 SYSFS_USB = "/sys/bus/usb/devices"
 SYSFS_DEVICES = "/sys/devices/"
@@ -297,6 +299,16 @@ def write_atomically(directory, name, data, placed=None):
         os.close(folder)
 
 
+def uses_selinux():
+    return os.path.exists(SELINUX_ENFORCE) and os.path.exists(RESTORECON)
+
+
+def relabel(runner, path):
+    """`restorecon` on what was just written, only where SELinux and that program are there."""
+    if uses_selinux():
+        run_command(runner, [RESTORECON, "--", path])
+
+
 def run_command(runner, argv):
     result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=COMMAND_SECONDS)
     if result.returncode != 0:
@@ -341,6 +353,9 @@ def interface_classes(directory, device_name):
     try:
         children = sorted(entry for entry in os.listdir(directory) if entry.startswith(device_name + ":"))
     except OSError:
+        return classes | {UNREADABLE_CLASS}, keyboard
+    if "00" in classes and not children:
+        # Class 00 means "see the interfaces", and an unauthorized or unconfigured device has none: unread.
         return classes | {UNREADABLE_CLASS}, keyboard
     if len(children) > MAX_SYSFS_ENTRIES:
         return classes | {UNREADABLE_CLASS}, keyboard
@@ -542,7 +557,7 @@ def restore_rule(runner, directory, name, previous):
         failed.append("the sync of the rules directory")
     if previous is not None:
         try:
-            run_command(runner, [RESTORECON, "--", path])
+            relabel(runner, path)
         except (OSError, subprocess.SubprocessError):
             failed.append("restorecon")
     try:
@@ -585,7 +600,7 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
     done, placed = [], []
     try:
         write_atomically(directory, name, rule_text(subsystem, vendor, product).encode("ascii"), placed)
-        run_command(runner, [RESTORECON, "--", path])
+        relabel(runner, path)
         reload_udev(runner)
         trigger_changes(runner, vendor, product, sysfs, prefix, done)
     except (OSError, subprocess.SubprocessError) as error:

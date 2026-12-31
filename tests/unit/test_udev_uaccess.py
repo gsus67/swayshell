@@ -50,6 +50,7 @@ SUBSYSTEMS_UNDER_TEST = ("usb", "hidraw", "tty")
 REAL_ALLOWED = udev_uaccess.ALLOWED_DEVICES
 REAL_HELPER_ALLOWED = helper.ALLOWED_DEVICES
 REAL_HELPER_MISSING = udev_uaccess.helper_missing
+REAL_USES_SELINUX = helper.uses_selinux
 THE_DEVICES_OF_THE_LIST = frozenset({("usb", "0416", "5302"), ("hidraw", "5131", "2007")})
 LISTED_RULE = 'SUBSYSTEMS=="usb", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="5302", MODE="0660", TAG+="uaccess"\n'
 
@@ -69,6 +70,10 @@ _PATCHES = []
 
 
 def setUpModule():
+    # The commands are checked as on a system with SELinux, whatever the one that runs the tests has.
+    patcher = patch.object(helper, "uses_selinux", return_value=True)
+    patcher.start()
+    _PATCHES.append(patcher)
     for module in (udev_uaccess, helper):
         patcher = patch.object(module, "ALLOWED_DEVICES", EveryDevice())
         patcher.start()
@@ -913,6 +918,25 @@ class AnalysisTests(Folder):
         self.assertTrue(self.plan()["rejected"])
 
 
+class LongLineTests(unittest.TestCase):
+    def test_a_line_longer_than_the_limit_is_rejected_in_the_script_and_in_the_rules(self):
+        line = " " * udev_uaccess.MAX_LINE_CHARS + "idVendor"
+        joined = ("x" * 3000 + "\\\n") * 2 + "idVendor"
+        for analyse in (udev_uaccess.analyse_script, udev_uaccess.analyse_rules):
+            for text in (line, joined):
+                with self.subTest(analyse=analyse.__name__), using_language("en"), \
+                        self.assertRaisesRegex(udev_uaccess.Rejected, "too long"):
+                    analyse(text, "file")
+
+    def test_the_search_in_a_script_line_does_not_start_on_spaces_or_inside_a_word(self):
+        # What made the search quadratic: an attempt on every space or letter of a long run.
+        self.assertIsNone(udev_uaccess.SCRIPT_TOKEN.match(' MODE="0660"'))
+        self.assertIsNone(udev_uaccess.SCRIPT_TOKEN.match('MODE="0660"', 1))
+        line = 'echo SUBSYSTEM=="usb", ATTRS{idVendor}=="0416", MODE="0660"'
+        self.assertEqual([match.group(1) for match in udev_uaccess.SCRIPT_TOKEN.finditer(line)],
+                         ["SUBSYSTEM", "ATTRS", "MODE"])
+
+
 class ApplyTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(using_language("en"))
@@ -1611,6 +1635,19 @@ class HelperTests(unittest.TestCase):
                     self.execute(self.request(remove=True, sha256=""), runner=self.failing(word))
                 self.assertFalse(path.exists())
 
+    def test_without_selinux_the_rule_is_installed_and_restorecon_is_not_run(self):
+        with patch.object(helper, "uses_selinux", return_value=False):
+            self.assertEqual(self.execute(self.request()), 0)
+        self.assertNotIn(helper.RESTORECON, [item[0][0] for item in self.commands])
+
+    def test_a_class_00_device_without_interfaces_is_refused_on_both_sides(self):
+        usb = FakeUsb(self.enterContext(tempfile.TemporaryDirectory()))
+        usb.add(classes=())
+        self.assertTrue(udev_uaccess.connected_devices("1a86", "5722", str(usb.sysfs))[0]["storage"])
+        with self.assertRaises(helper.Refused) as raised:
+            self.execute(self.request(), sysfs=str(usb.sysfs), prefix=usb.prefix)
+        self.assertEqual(raised.exception.status, helper.EXIT_STORAGE)
+
     def test_going_over_the_limit_of_devices_is_a_refusal_and_not_a_cut(self):
         # Two devices; the interfaces are listed in sysfs too, but they do not count against the limit.
         with patch.object(helper, "MAX_SYSFS_ENTRIES", 2):
@@ -1806,7 +1843,7 @@ class HelperTests(unittest.TestCase):
                  ({"classes": ("03", "08")}, (True, False, False, False, False)),
                  ({"classes": ("03",), "device_class": "08"}, (True, False, False, False, False)),
                  ({"classes": ("03", "03"), "unreadable": (1,)}, (True, False, False, False, False)),
-                 ({"classes": ()}, (False, False, False, False, False)),
+                 ({"classes": ()}, (True, False, False, False, False)),
                  ({"classes": ("00",), "device_class": "09"}, (False, True, False, False, False)),
                  ({"classes": ("09",)}, (False, True, False, False, False)),
                  ({"classes": ("03", "09")}, (False, True, False, False, False)),
@@ -2309,7 +2346,8 @@ class SetupTests(unittest.TestCase):
         space.update(HELPER=str(self.root / "libexec/swayshell/udev-uaccess"),
                      POLICY=str(self.root / "actions/org.swayshell.udev-uaccess.policy"),
                      RULES=str(self.root / "rules.d"), run=lambda argv: self.ran.append(list(argv)),
-                     SYSFS_USB=str(self.root / "no-sysfs"), SYSFS_DEVICES=str(self.root / "no-devices") + os.sep)
+                     SYSFS_USB=str(self.root / "no-sysfs"), SYSFS_DEVICES=str(self.root / "no-devices") + os.sep,
+                     uses_selinux=lambda: True)
         self.ran = []
         (self.root / "actions").mkdir(exist_ok=True)
         (self.root / "rules.d").mkdir(exist_ok=True)
@@ -2335,6 +2373,72 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(Path(space["POLICY"]).read_bytes(), self.policy)
         self.assertEqual(Path(space["POLICY"]).stat().st_mode & 0o7777, 0o644)
         self.assertEqual([item[0] for item in self.ran], ["/usr/sbin/restorecon"] * 2)
+
+    def test_the_action_is_published_before_the_helper_and_a_helper_that_fails_then_is_removed(self):
+        space = self.program()
+
+        def run(argv):
+            self.ran.append(argv[-1])
+            if argv[-1] == space["HELPER"]:
+                raise OSError("restorecon failed")
+
+        space["run"] = run
+        with self.assertRaises(OSError):
+            self.run_install(space, self.payload())
+        self.assertEqual(self.ran, [space["POLICY"], space["HELPER"]])
+        self.assertFalse(os.path.exists(space["HELPER"]))
+        self.assertTrue(os.path.exists(space["POLICY"]))
+
+    def test_without_selinux_the_files_are_installed_and_restorecon_is_not_run(self):
+        space = self.program()
+        space["uses_selinux"] = lambda: False
+        self.run_install(space, self.payload())
+        self.assertEqual(self.ran, [])
+        self.assertTrue(os.path.exists(space["HELPER"]))
+        self.assertTrue(os.path.exists(space["POLICY"]))
+
+    def test_restorecon_needs_selinux_and_the_program_on_both_sides(self):
+        present, absent = str(self.root), str(self.root / "absent")
+        space = {"__name__": "root_program"}
+        source = setup.ROOT_PROGRAM.rsplit("sys.exit(main(", 1)[0]
+        exec(compile(source, "root_program", "exec"), space)  # noqa: S102 - the repository's own literal
+        for enforce, program, expected in ((present, present, True), (absent, present, False),
+                                           (present, absent, False)):
+            with self.subTest(enforce=enforce, program=program):
+                space.update(SELINUX_ENFORCE=enforce, RESTORECON=program)
+                self.assertIs(space["uses_selinux"](), expected)
+                with patch.object(helper, "SELINUX_ENFORCE", enforce), patch.object(helper, "RESTORECON", program):
+                    self.assertIs(REAL_USES_SELINUX(), expected)
+
+    def test_a_setup_that_times_out_or_is_interrupted_stops_its_unit(self):
+        cases = ((subprocess.TimeoutExpired("x", 1), udev_uaccess.HELPER_INCOMPLETE),
+                 (PermissionError("kill"), 1), (KeyboardInterrupt(), None))
+        for raised, expected in cases:
+            calls = []
+
+            def fake_run(argv, **kwargs):
+                calls.append(argv)
+                if len(calls) == 1:
+                    raise raised
+                return answer(0)
+
+            with self.subTest(raised=type(raised).__name__), patch.object(setup.subprocess, "run", fake_run), \
+                    patch.object(setup, "is_current", return_value=False), redirect_stderr(io.StringIO()):
+                if expected is None:
+                    with self.assertRaises(KeyboardInterrupt):
+                        setup.setup("thermalright-lcd")
+                else:
+                    self.assertEqual(setup.setup("thermalright-lcd"), expected)
+                self.assertEqual(calls[0][0], "/usr/bin/systemd-run")
+                self.assertEqual(calls[1:], [privileged_unit.stop_argv(calls[0])])
+                self.assertTrue(calls[1])
+
+    def test_a_sudo_that_times_out_is_a_failure_and_not_a_traceback(self):
+        for raised in (subprocess.TimeoutExpired("x", 1), PermissionError("kill")):
+            with self.subTest(raised=type(raised).__name__), \
+                    patch.object(setup.subprocess, "run", side_effect=raised), \
+                    redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                self.assertEqual(setup.install(yes=True), 1)
 
     def test_a_digest_a_size_or_a_content_that_does_not_match_installs_nothing(self):
         space = self.program()

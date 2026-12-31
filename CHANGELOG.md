@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Permisos de dispositivos (udev), correcciones de una auditoría.** La acción de Polkit se instala antes
+  que el ayudante, y si este falla a medias se retira. `restorecon` solo se ejecuta donde hay SELinux. Un
+  `instalar-permisos.sh` o un `.rules` con líneas enormes ya no bloquea la revisión: se rechazan las de más
+  de 4096 caracteres. Al preparar un módulo, `pkexec` va en una unidad de usuario que se detiene si se agota
+  el tiempo o se interrumpe. Un dispositivo USB de clase 00 sin interfaces se rechaza.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y

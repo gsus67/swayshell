@@ -167,7 +167,9 @@ class ElevationTests(TemporaryCase):
                 patch.object(installer.subprocess, "run", runner):
             self.assertEqual(installer.setup(MODULE), 0)
         self.assertEqual(len(runner.calls), 1)
-        return str(target), runner.calls[0]
+        argv, kwargs = runner.calls[0]
+        self.assertEqual(argv[0], "/usr/bin/systemd-run")
+        return str(target), (argv[argv.index("--") + 1:], kwargs)
 
     def test_a_current_helper_is_asked_once_and_receives_only_the_id(self):
         target, (argv, kwargs) = self.run_setup(self.helper)
