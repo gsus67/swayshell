@@ -194,21 +194,30 @@ def removable(env):
 
 
 def uninstall(env=None):
-    """Remove our launcher and only our id from the default applications."""
+    """Remove our launcher and only our id from the default applications.
+
+    A list that cannot be edited does not stop the others or the launcher: its error is raised at the end.
+    """
     env = env or xdg_environment()
     desktop = desktop_path()
     try:
         ours = managed_file(desktop, DESKTOP_MARKER)
     except FileExistsError:
         return  # The person replaced it: it is theirs.
+    failure = None
     if Path(env["XDG_CONFIG_HOME"]).is_dir():
         for associations in association_lists(Path(env["XDG_CONFIG_HOME"]), env):
-            previous = existing_config(associations)
-            if (updated := cleaned(previous)) != previous:
-                write_file(associations, updated, 0o600, replace=True)
+            try:
+                previous = existing_config(associations)
+                if (updated := cleaned(previous)) != previous:
+                    write_file(associations, updated, 0o600, replace=True)
+            except OSError as error:
+                failure = failure or error
     if ours:
         desktop.unlink()
         xdg([UPDATE_DATABASE, str(desktop.parent)], env, required=True)
+    if failure:
+        raise failure
 
 
 def session_settings(*extra):

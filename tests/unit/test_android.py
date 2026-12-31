@@ -319,6 +319,50 @@ class RemoveMessageTest(AndroidTest):
         self.assertIn(android.t("startmenu.android_removed"), printed.getvalue())
 
 
+class LinkedAssociationsTest(AndroidTest):
+    """A list of default applications that is a link: it is not followed, and the rest goes on."""
+
+    def setUp(self):
+        super().setUp()
+        config = self.directory / "config"
+        config.mkdir()
+        environment = patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config), "XDG_CURRENT_DESKTOP": "sway"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.patch(android_handler, "xdg")
+        entry = f"[Default Applications]\n{android_handler.MIME_TYPE}={android_handler.DESKTOP_ID};\n"
+        self.target = self.directory / "dotfiles-list"
+        self.target.write_text(entry, encoding="utf-8")
+        # The list of the desktop is read first: the link must not stop the one after it.
+        (config / "sway-mimeapps.list").symlink_to(self.target)
+        self.plain = config / "mimeapps.list"
+        self.plain.write_text(entry, encoding="utf-8")
+        self.launcher = android_handler.desktop_path()
+        self.launcher.parent.mkdir(parents=True)
+        self.launcher.write_bytes(android_handler.desktop_entry())
+
+    def assert_cleaned_around_the_link(self):
+        self.assertFalse(self.launcher.exists())
+        self.assertNotIn(android_handler.DESKTOP_ID, self.plain.read_text(encoding="utf-8"))
+        self.assertIn(android_handler.DESKTOP_ID, self.target.read_text(encoding="utf-8"))
+
+    def test_uninstall_removes_the_rest_and_then_reports_the_link(self):
+        with self.assertRaises(OSError):
+            android_handler.uninstall()
+        self.assert_cleaned_around_the_link()
+
+    def test_removing_android_still_asks_about_the_data(self):
+        self.patch(android, "WAYDROID", str(self.waydroid))
+        self.patch(android, "confirm", return_value=True)
+        self.patch(android, "stop_session")
+        self.patch(android, "run_elevated", return_value=0)
+        asked = self.patch(android, "delete_data_accepted", return_value=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(android.remove(self.host()), 0)
+        asked.assert_called_once_with()
+        self.assert_cleaned_around_the_link()
+
+
 class TextTest(unittest.TestCase):
     def test_texts_of_work_in_progress_end_with_an_ellipsis(self):
         for language in ("es", "en"):
@@ -574,6 +618,17 @@ class RemoveTest(AndroidTest):
         self.waydroid.unlink()
         self.assert_link_reported(target)
         self.elevated.assert_not_called()
+
+    def test_associations_that_cannot_be_cleaned_do_not_stop_the_removal(self):
+        warning = android.t("install.android_handler_remove_failed")
+        for failure in (OSError("a link"), subprocess.CalledProcessError(1, "update-desktop-database")):
+            with self.subTest(type(failure).__name__):
+                self.elevated.reset_mock()
+                self.patch(android.android_handler, "uninstall", side_effect=failure)
+                output, note = self.removal_output()
+                self.assertEqual(self.elevated.call_args.args[1], self.delete_data())
+                self.assertIn(warning, output)
+                note.assert_any_call(warning, keep=True)
 
     def test_the_session_stops_before_the_container_and_the_data(self):
         done = []

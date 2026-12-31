@@ -549,7 +549,12 @@ def remove(host):
     if package and (result := run_elevated(host, package)):
         return result
     remove_launchers()
-    android_handler.uninstall()
+    try:
+        android_handler.uninstall()
+    except (OSError, subprocess.SubprocessError):
+        warning = t("install.android_handler_remove_failed")
+        print(warning)
+        task_progress.note(warning, keep=True)  # The removal goes on: the data is still to be asked about.
     if (command := data_command()) is not None and delete_data_accepted():
         if result := run_elevated(host, command):
             return result

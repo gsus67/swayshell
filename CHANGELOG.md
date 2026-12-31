@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Un `mimeapps.list` enlazado ya no deja a medias la retirada de Android** (#679). Ese enlace no se sigue: se
+  limpian las demás listas, se borra el lanzador de `.apk`, se pregunta por los datos y se avisa de que la
+  asociación no se pudo quitar del todo.
 - **Al quitar las aplicaciones Android se avisa de los datos que se conservan tras un enlace** (#679). Si la
   carpeta de datos de Android es un enlace simbólico, no se sigue como administrador ni se borra: en vez de
   «Android quitado» se dice la ruta y adónde apunta, aunque sea lo único que quede.
