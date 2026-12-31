@@ -9,10 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Los iconos con varias ventanas se distinguen de un vistazo.** En la barra y en el dock, detrás del botón
+- **Los iconos con varias ventanas se distinguen de un vistazo.** En la barra y en el dock, junto al icono
   asoma por un lado el canto de una tarjeta (dos ventanas) o de dos, cada una más corta que la anterior (tres
-  o más). Toman el color de acento en la aplicación activa y se realzan al pasar el puntero o con el foco del
-  teclado. El icono no se mueve.
+  o más). En la aplicación activa toman el color de acento o, si su botón va relleno, la tinta de contraste.
+  Al pasar el puntero o con el foco del teclado se ven del todo opacos. El icono no se mueve; si el botón no
+  deja sitio a su lado (por ejemplo, con la ampliación del dock), el de un grupo se pinta más pequeño.
 
 ## v0.1.138
 

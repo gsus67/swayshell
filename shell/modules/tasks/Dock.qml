@@ -210,7 +210,9 @@ Rectangle {
                 externalSurface: true
                 iconSize: dock.iconSize
                 // By the place the button is at now, which a drag changes.
-                iconScale: dock.magnification((dock.vertical ? y : x) / dock.slotSize)
+                // A group's icon grows only as far as it leaves its stack free.
+                iconScale: Math.min(dock.magnification((dock.vertical ? y : x) / dock.slotSize),
+                    windowCount > 1 ? windowStack.iconRoom / dock.iconSize : Infinity)
                 iconDetail: dock.magnify ? dock.magnifiedIconSize / dock.iconSize : 1
                 icon: Icons.glyph("application")
                 iconSource: dock.taskbar?.icon(modelData) ?? ""
@@ -287,6 +289,7 @@ Rectangle {
                     color: button.hovered || button.activeFocus ? Theme.panelOutline : Theme.clear
                 }
                 WindowStack {
+                    id: windowStack
                     objectName: "dockStack"
                     count: button.windowCount
                     iconSize: dock.iconSize * button.iconScale

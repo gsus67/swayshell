@@ -282,12 +282,13 @@ class TaskbarTests(unittest.TestCase):
                     self.assertEqual(seen["layers"], [0, 1, 2])
                     self.assertTrue(seen["inside"], seen)
                     self.assertTrue(seen["clear"], seen)
+                    self.assertTrue(seen["apart"], seen)
                     self.assertTrue(seen["still"], seen)
                     self.assertTrue(seen["ink"], seen)
                     self.assertTrue(seen["names"], seen)
                     self.assertTrue(seen["tiered"], seen)
                     self.assertTrue(seen["active"], seen)
-        self.assertEqual(data["magnified"], {"inside": True, "clear": True, "grown": True})
+        self.assertEqual(data["magnified"], dict.fromkeys(("inside", "clear", "apart", "grown"), True))
         self.assertTrue(data["filled"])
 
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
@@ -700,22 +701,30 @@ ShellRoot {
         // Buttons that the icon fills, or all but: [side of the button, side of the icon].
         Repeater {
             id: tight
-            model: [[32, 32], [34, 32], [35, 32], [32, 40]]
+            model: [[32, 32], [34, 32], [35, 32], [32, 40], [48, 44], [28, 24]]
             Item {
                 required property var modelData
                 width: modelData[0]
                 height: modelData[0]
-                Taskbar.WindowStack { objectName: "tightStack"; count: 3; iconSize: parent.modelData[1] }
+                Taskbar.WindowStack {
+                    objectName: "tightStack"
+                    count: 3
+                    iconSize: Math.min(parent.modelData[1], iconRoom)
+                }
             }
         }
     }
     function filled() {
-        return [0, 1, 2, 3].every(index => {
+        return [0, 1, 2, 3, 4, 5].every(index => {
             const button = tight.itemAt(index);
-            const cards = layers(find(button, "tightStack"));
-            return cards.length === 2 && cards.every(card => {
+            const stack = find(button, "tightStack");
+            const cards = layers(stack);
+            const iconRight = (button.width + stack.iconSize) / 2;
+            return stack.iconSize > 0 && cards.length === 2 && cards.every(card => {
                 const box = card.mapToItem(button, 0, 0, card.width, card.height);
-                return box.x >= 0 && box.y >= 0
+                const strip = Array.from(card.children).find(child => child.clip);
+                const painted = strip.mapToItem(button, 0, 0, strip.width, strip.height);
+                return box.x >= 0 && box.y >= 0 && painted.x >= iconRight
                     && box.x + box.width <= button.width && box.y + box.height <= button.height;
             });
         });
@@ -731,10 +740,13 @@ ShellRoot {
     function layers(stack) {
         return Array.from(stack.children).filter(child => child.objectName === "stackLayer");
     }
-    // What each card paints stays in its button and clear of the mark of an open or focused window.
+    // What each card paints stays in its button, out of the icon's box and clear of the mark of an
+    // open or focused window.
     function cards(button, stackName, markName) {
         const stack = find(button, stackName);
         const mark = find(button, markName);
+        const row = find(button, "captionRow");
+        const icon = row.mapToItem(button, 0, 0, row.width, row.height);
         const shown = stack.visible ? layers(stack) : [];
         const boxes = [];
         for (const card of shown)
@@ -744,6 +756,8 @@ ShellRoot {
             count: shown.length,
             inside: boxes.every(box => box.x >= 0 && box.y >= 0
                 && box.x + box.width <= button.width && box.y + box.height <= button.height),
+            apart: boxes.every(box => box.x >= icon.x + icon.width - 0.01
+                || box.x + box.width <= icon.x + 0.01),
             clear: boxes.every(box => box.x + box.width <= mark.x || box.x >= mark.x + mark.width
                 || box.y + box.height <= mark.y || box.y >= mark.y + mark.height)
         };
@@ -762,6 +776,7 @@ ShellRoot {
             layers: seen.map(item => item.count),
             inside: seen.every(item => item.inside),
             clear: seen.every(item => item.clear),
+            apart: seen.every(item => item.apart),
             still: rows.every(row => row.x === rows[0].x && row.y === rows[0].y && row.width === rows[0].width
                 && row.scale === rows[0].scale) && buttons.every(button => button.width === buttons[0].width),
             ink: Qt.colorEqual(border.border.color, ink) && border.radius <= Theme.controlRadius,
@@ -792,7 +807,9 @@ ShellRoot {
         } else {
             const button = find(dock, "dockItem-2");
             const seen = cards(button, "dockStack", "dockIndicator");
-            result.magnified = {inside: seen.inside, clear: seen.clear, grown: button.iconScale > 1.3};
+            // A group grows less than a lone icon, which reaches 44/32.
+            result.magnified = {inside: seen.inside, clear: seen.clear, apart: seen.apart,
+                grown: button.iconScale > 1.15};
             result.filled = filled();
             console.log("TASKBAR " + JSON.stringify(result));
             Qt.quit();

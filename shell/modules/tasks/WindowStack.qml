@@ -2,21 +2,23 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 
-// The windows behind an icon that stands for several: the side edge of one more card (two
-// windows) or of two (three or more) peeking out from behind the button, each one shorter than
-// the one in front. Paint only: it takes no room and no input, leaves the icon where it is and
-// stays inside the button.
+// The windows behind an icon that stands for several: beside it, the side edge of one more card
+// (two windows) or of two (three or more), each one shorter than the one before. Paint only: it
+// takes no room and no input and stays inside the button. The edges stay out of the icon's box as
+// long as the owner paints that icon no wider than iconRoom.
 Item {
     id: stack
     property int count: 0
     // Side of the icon as painted.
     property real iconSize: 0
     property color ink: Theme.text
-    // Under the pointer or the focus the cards come forward.
+    // Under the pointer or the focus the edges turn fully opaque.
     property bool lifted: false
     // The cards peek to the right; turned away from an indicator on that side.
     property bool towardsLeft: false
     readonly property int layers: Math.max(0, Math.min(2, count - 1))
+    // Widest icon that leaves two edges and their gaps free beside it: 5 pixels on each side.
+    readonly property int iconRoom: Math.max(0, Math.floor(width) - 10)
     readonly property int side: Math.max(0, Math.min(Math.round(iconSize), Math.floor(Math.min(width, height))))
     readonly property int boxX: Math.round((width - side) / 2)
     readonly property int boxY: Math.round((height - side) / 2)
@@ -25,8 +27,7 @@ Item {
     readonly property int step: Math.max(3, Math.min(Theme.scaled(4),
         Math.floor((Math.min(width, height) - side) / 4)))
     readonly property int line: step - 1
-    // Where the card in front ends: centered in the free room beside the icon, which an icon
-    // that fills the button does not leave.
+    // Where the card in front ends: the edges are centered in the free room beside the icon.
     readonly property int front: Math.min(Math.floor(width) - 2 * step,
         boxX + side + Math.max(0, Math.floor((Math.floor(width) - boxX - side - 2 * step) / 2)))
     // Height of the card in front: a step above and below the icon.
@@ -60,7 +61,7 @@ Item {
                 NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
             }
 
-            // Only the edge that peeks out: the rest of the card is behind the button.
+            // Only the side edge is painted: the rest of the card is clipped away.
             Item {
                 id: strip
                 x: card.width - stack.line
