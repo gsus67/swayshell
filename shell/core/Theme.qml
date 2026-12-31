@@ -181,6 +181,18 @@ Singleton {
         return ink;
     }
 
+    // markInk for a mark painted at `opacity`: what has to keep 3:1 is the ink as blended with what is
+    // under it.
+    function fadedMarkInk(ink: color, fallback: color, tint: color, alpha: real, fill: color,
+                          opacity: real): color {
+        for (const desktop of [black, white]) {
+            const under = mixOver(fill, fill.a, mixOver(tint, alpha, desktop));
+            if (contrast(mixOver(ink, opacity, under), under) < 3)
+                return fallback;
+        }
+        return ink;
+    }
+
     function glassFits(percent: int): bool {
         const alpha = 1 - percent / 100;
         const insetAlpha = Math.pow(alpha, 4);

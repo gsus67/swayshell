@@ -1689,6 +1689,42 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         # The accent alone would not do: both surfaces need the replacement somewhere.
         self.assertEqual(replaced, {"bar", "dock"})
 
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar la tinta de las tarjetas")
+    def test_window_stack_accent_at_rest_gives_way_on_a_custom_bar_color_where_it_would_not_be_seen(self):
+        for path, call in (
+                ("Widget.qml", r"!lifted \? Theme\.fadedMarkInk\(Theme\.barAccent, Theme\.barForeground, "
+                               r"Theme\.barTint,\s*Theme\.barAlpha, "
+                               r"Theme\.eleven \? Theme\.barSoftFill : Theme\.clear, 0\.8\)"),
+                ("Dock.qml", r"!lifted \? Theme\.fadedMarkInk\(Theme\.accent, Theme\.text, Theme\.base, "
+                             r"Theme\.panelAlpha,\s*Theme\.clear, 0\.8\)")):
+            self.assertRegex((ROOT / "shell/modules/tasks" / path).read_text(encoding="utf-8"), call)
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        functions = "\n".join(self.qml_function(theme, name) for name in (
+            "luminance", "contrast", "mixOver", "fadedMarkInk"))
+        # A grey accent on a white bar, on a bar of nearly the same grey, and on a black one, where it
+        # keeps 3:1 (3.9) only while fully opaque: blended at 0.8 it falls to 2.9.
+        accent, text = [0.42, 0.42, 0.42], [1.0, 1.0, 1.0]
+        tints = [[1.0, 1.0, 1.0], [0.4, 0.4, 0.4], [0.0, 0.0, 0.0]]
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {functions, accent, text, tints} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const color = ([r, g, b], a = 1) => ({r, g, b, a});
+                const ctx = vm.createContext({
+                    Qt: {rgba: (r, g, b, a) => ({r, g, b, a})}, black: color([0, 0, 0]), white: color([1, 1, 1]),
+                });
+                vm.runInContext(functions, ctx);
+                console.log(JSON.stringify(tints.map(tint => [1, 0.8].map(opacity => {
+                    const ink = ctx.fadedMarkInk(color(accent), color(text), color(tint), 1, color(text, 0), opacity);
+                    return [ink.r, ink.g, ink.b];
+                }))));
+            """],
+            input=json.dumps({"functions": functions, "accent": accent, "text": text, "tints": tints}),
+            text=True, capture_output=True, check=True, timeout=60,
+        )
+        self.assertEqual(json.loads(result.stdout), [[accent, accent], [text, text], [accent, text]])
+
     def test_named_accents_are_told_apart_in_every_theme_and_mode(self):
         # The accent is painted as the theme writes it, in glass and solid alike, so the table of each
         # theme is what has to be told apart. Contrast is checked by the test above and the glass limits.

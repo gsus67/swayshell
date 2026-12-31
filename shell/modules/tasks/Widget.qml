@@ -15,7 +15,7 @@ BarModule {
         ? Math.max(1, Math.min(20, settings["max-items"])) : 8
     readonly property int iconSize: Theme.eleven ? Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8))) : 0
     readonly property real naturalSlotWidth: Math.max(
-        Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + Theme.scaled(16) : 0)
+        Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + Theme.scaled(20) : 0)
     // A vertical bar is Theme.barHeight wide: a wider slot would clip the Eleven surface.
     readonly property real slotWidth: Theme.eleven && vertical
         ? Math.min(naturalSlotWidth, Theme.barHeight) : naturalSlotWidth
@@ -250,7 +250,9 @@ BarModule {
                     iconSize: widget.iconSize > 0 ? widget.iconSize : Theme.barIconInk
                     ink: button.accentFilled ? Theme.accentText
                         : !button.highlighted ? Theme.barForeground
-                        : !lifted ? Theme.barAccent
+                        // 0.8: the opacity of the faintest card at rest.
+                        : !lifted ? Theme.fadedMarkInk(Theme.barAccent, Theme.barForeground, Theme.barTint,
+                            Theme.barAlpha, Theme.eleven ? Theme.barSoftFill : Theme.clear, 0.8)
                         : Theme.markInk(Theme.barAccent, Theme.barForeground,
                             Theme.barTint, Theme.barAlpha, Theme.barHover)
                     lifted: button.hovered || button.activeFocus

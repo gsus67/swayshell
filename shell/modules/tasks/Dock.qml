@@ -294,7 +294,9 @@ Rectangle {
                     count: button.windowCount
                     iconSize: dock.iconSize * button.iconScale
                     ink: !button.highlighted ? Theme.text
-                        : !lifted ? Theme.accent
+                        // 0.8: the opacity of the faintest card at rest.
+                        : !lifted ? Theme.fadedMarkInk(Theme.accent, Theme.text, Theme.base, Theme.panelAlpha,
+                            Theme.clear, 0.8)
                         : Theme.markInk(Theme.accent, Theme.text, Theme.base, Theme.panelAlpha, Theme.panelOutline)
                     lifted: button.hovered || button.activeFocus
                     keepCount: dock.magnify

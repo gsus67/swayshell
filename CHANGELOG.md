@@ -49,7 +49,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Iconos con varias ventanas apilados.** En la barra de tareas y en el dock, cuando un icono agrupa dos o
   más ventanas asoman detrás los bordes de una tarjeta (dos ventanas) o de dos (tres o más), con los colores y
   las esquinas del tema. Con una sola ventana no aparece, no mueve ni agranda el icono y se distingue de la
-  marca de ventana abierta o enfocada. El nombre accesible del icono dice cuántas ventanas tiene.
+  marca de ventana abierta o enfocada. El nombre accesible del icono dice cuántas ventanas tiene. Para que
+  los bordes respiren, cada botón de la barra de tareas de Eleven es 4 px más ancho.
 - **Miniaturas de ventanas que no están a la vista.** El aviso de la barra de tareas y del dock solo podía
   recortar miniaturas de lo que se ve en pantalla. Ahora guarda en memoria, nunca en disco, la última imagen de
   cada ventana mientras estaba a la vista y la enseña si está en otro espacio de trabajo, en el scratchpad o

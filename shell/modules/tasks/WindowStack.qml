@@ -27,22 +27,24 @@ Item {
     readonly property int boxY: Math.round((height - side) / 2)
     // Free pixels beside the icon, on the side the cards peek from.
     readonly property int room: Math.max(0, Math.floor(width) - boxX - side)
-    // Room each card shows: a painted edge and a one pixel gap before it. Narrow buttons get down
-    // to a one pixel edge, and then to one card on each side or none.
-    readonly property int step: Math.max(2, Math.min(Theme.scaled(4), Math.floor(room / 2)))
+    // Room each card shows: a painted edge and a one pixel gap before it. One more pixel is kept
+    // free so the first edge stands off the icon. Narrow buttons get down to a one pixel edge, and
+    // then to one card on each side or none.
+    readonly property int step: Math.max(2, Math.min(Theme.scaled(4), Math.floor((room - 1) / 2)))
     // Edges that fit one after the other on the side the cards peek from.
     readonly property int beside: keepCount ? 2 : Math.min(2, Math.floor(room / step))
     readonly property int capacity: beside === 1 ? 2 : beside
     readonly property int line: step - 1
-    // Where the card in front ends: the edges are centered in the free room beside the icon.
+    // Where the card in front ends: the edges are centered in the free room beside the icon. An odd
+    // pixel goes next to the icon where the card at the back can give it back by being thinner.
     readonly property int front: Math.min(Math.floor(width) - beside * step,
-        boxX + side + Math.max(0, Math.floor((room - beside * step) / 2)))
+        boxX + side + Math.max(0, Math.floor((room - beside * step + (line > 1 ? 1 : 0)) / 2)))
     // Height of the card in front: a step above and below the icon.
     readonly property int tileY: Math.max(0, boxY - step)
     readonly property int tileHeight: Math.min(side + 2 * step, Math.floor(height) - tileY)
-    // Square themes keep square cards; a corner never turns further than two steps (one for the
-    // thinnest edge, which a wider corner would hide).
-    readonly property int radius: Math.min(Theme.controlRadius, step > 2 ? 2 * step : step)
+    // Square themes keep square cards. Rounded ones turn further than the buttons do: only a few
+    // pixels of each corner show, and a small radius would leave a straight bar.
+    readonly property int radius: Theme.controlRadius > 0 ? 3 * step : 0
     anchors.fill: parent
     visible: layers > 0
     transform: Scale {
@@ -59,10 +61,10 @@ Item {
             readonly property bool opposite: index >= stack.beside
             // Steps out from the icon.
             readonly property int depth: opposite ? 1 : index + 1
-            // The card at the back keeps air to the border of the box: where it would reach it, its
-            // edge is a pixel thinner.
+            // The card at the back keeps two pixels of air to the border of the box: where it would
+            // come closer, its edge is a pixel thinner.
             readonly property int trim: stack.line > 1
-                && stack.front + depth * stack.step >= Math.floor(stack.width) ? 1 : 0
+                && stack.front + depth * stack.step >= Math.floor(stack.width) - 1 ? 1 : 0
             readonly property int line: stack.line - trim
             // Outer side of what this card shows.
             readonly property int edge: stack.front + depth * stack.step - trim
@@ -94,7 +96,7 @@ Item {
                     width: card.width
                     height: card.height
                     // A short edge turns less, or it reads as a bump instead of a card.
-                    radius: Math.min(stack.radius, Math.floor(card.height / 4))
+                    radius: Math.min(stack.radius, Math.floor(card.height * 2 / 5))
                     color: Theme.clear
                     border.width: card.line
                     border.color: stack.ink

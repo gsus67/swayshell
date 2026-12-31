@@ -230,7 +230,7 @@ class TaskbarTests(unittest.TestCase):
         self.assertTrue(data["scroll"])
         self.assertEqual(data["wheel"], [0.25, 0.5, 0.75, 0])
         self.assertTrue(data["vertical"])
-        self.assertEqual(data["columns"], [[44, 0, 0], [40, 4, 4], [44, 2, 2]])
+        self.assertEqual(data["columns"], [[44, 0, 0], [44, 2, 2], [44, 2, 2]])
         self.assertEqual(data["row"], [0, 0])
         self.assertEqual(data["serviceItems"], 1)
         self.assertTrue(data["empty"])
@@ -261,7 +261,7 @@ class TaskbarTests(unittest.TestCase):
         # A vertical Eleven bar narrower than the wide slot clips nothing.
         fitted = {"width": 26, "inside": True, "menus": [True, True]}
         self.assertEqual(data["narrow"], [fitted, fitted])
-        self.assertEqual(data["wide"], 40)
+        self.assertEqual(data["wide"], 44)
         # The clock stacks from a 30px button on.
         self.assertEqual(data["below"], ["14:05", ""])
         self.assertEqual(data["threshold"], {"lines": ["14:05", "09/03/2026"], "fits": True})
@@ -288,6 +288,13 @@ class TaskbarTests(unittest.TestCase):
                     self.assertTrue(seen["names"], seen)
                     self.assertTrue(seen["tiered"], seen)
                     self.assertTrue(seen["active"], seen)
+                    # Rounded themes show a bend of a pixel at least; square ones none.
+                    self.assertTrue(seen["curved"], seen)
+        # Eleven's taskbar, icon active: two pixels from the icon and from the border of its background.
+        self.assertGreaterEqual(data["eleven"]["taskbar"]["gap"], 1.99)
+        self.assertGreaterEqual(data["eleven"]["taskbar"]["tail"], 1.99)
+        # [gap after the icon, air after the last edge] with 6, 7 and 8 free pixels beside the icon.
+        self.assertEqual(data["spaced"], [[2, 1], [2, 1], [2, 2]])
         magnified = data["magnified"]
         self.assertEqual([seen["size"] for seen in magnified], [44, 42, 38, 34] * 2)
         # Magnified, the number of cards still tells the number of windows, at every size.
@@ -733,6 +740,33 @@ ShellRoot {
                 }
             }
         }
+        // [side of the button, side of the icon] leaving 6, 7 and 8 free pixels beside the icon.
+        Repeater {
+            id: spaced
+            model: [[30, 18], [27, 13], [34, 18]]
+            Item {
+                required property var modelData
+                width: modelData[0]
+                height: modelData[0]
+                Taskbar.WindowStack {
+                    objectName: "spacedStack"
+                    count: 3
+                    iconSize: parent.modelData[1]
+                }
+            }
+        }
+    }
+    function air() {
+        return [0, 1, 2].map(index => {
+            const button = spaced.itemAt(index);
+            const stack = find(button, "spacedStack");
+            const painted = layers(stack).map(card => {
+                const strip = Array.from(card.children).find(child => child.clip);
+                return strip.mapToItem(button, 0, 0, strip.width, strip.height);
+            });
+            return [Math.min(...painted.map(box => box.x)) - (button.width + stack.iconSize) / 2,
+                button.width - Math.max(...painted.map(box => box.x + box.width))];
+        });
     }
     function filled() {
         return [0, 1, 2, 3, 4, 5, 6].every(index => {
@@ -791,6 +825,9 @@ ShellRoot {
         return {
             count: shown.length,
             overlap: overlap,
+            // Air between the icon and the nearest edge, and between the furthest one and the background.
+            gap: Math.min(...boxes.map(box => box.x - icon.x - icon.width)),
+            tail: back.x + back.width - Math.max(...boxes.map(box => box.x + box.width)),
             inside: boxes.every(box => box.x >= back.x && box.y >= back.y
                 && box.x + box.width <= back.x + back.width && box.y + box.height <= back.y + back.height),
             apart: boxes.every(box => box.x >= icon.x + icon.width - 0.01
@@ -806,7 +843,14 @@ ShellRoot {
         const border = layers(find(buttons[1], prefix + "Stack"))[0].children[0].children[0];
         const deep = layers(find(buttons[2], prefix + "Stack"));
         const lit = deep[0].children[0].children[0].border.color;
+        // How far the corner bends within the painted edge.
+        const bend = border.radius - Math.sqrt(Math.max(0,
+            border.radius ** 2 - (border.radius - border.border.width) ** 2));
         return {
+            curved: Theme.controlRadius > 0 ? bend >= 0.99 : border.radius === 0,
+            // Of the active button, the last one.
+            gap: seen[2].gap,
+            tail: seen[2].tail,
             // Each card further back shows further out and shorter; the active application's take the accent.
             tiered: deep[1].height < deep[0].height && deep[1].x + deep[1].width > deep[0].x + deep[0].width,
             active: Qt.colorEqual(lit, buttons[2].accentFilled ? Theme.accentText : accent),
@@ -816,7 +860,7 @@ ShellRoot {
             apart: seen.every(item => item.apart),
             still: rows.every(row => row.x === rows[0].x && row.y === rows[0].y && row.width === rows[0].width
                 && row.scale === rows[0].scale) && buttons.every(button => button.width === buttons[0].width),
-            ink: Qt.colorEqual(border.border.color, ink) && border.radius <= Theme.controlRadius,
+            ink: Qt.colorEqual(border.border.color, ink),
             names: buttons[0].Accessible.name === "Notes"
                 && [[1, 2], [2, 4]].every(pair => buttons[pair[0]].Accessible.name
                     === I18n.t("taskbar.window_count", {name: "Notes", count: pair[1]}))
@@ -873,6 +917,7 @@ ShellRoot {
                 }
             }
             result.filled = filled();
+            result.spaced = air();
             result.narrow = [];
             Theme.themeName = "eleven";
             widget.vertical = true;
