@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.probe_process import popen_in_group, read_line
 
 HELPER = ROOT / "scripts/sway-keys.sh"
 
@@ -181,11 +182,21 @@ class SwayKeysTests(unittest.TestCase):
         self.assertEqual(len(self.captures()), 1)
         self.assertFalse(self.clipboard.exists())
 
-    def test_failed_copy_keeps_the_file_and_does_not_announce_a_copy(self):
+    def test_failed_copy_keeps_the_file_and_says_it_was_not_copied(self):
         self.stub("wl-copy", "cat >/dev/null\nexit 4\n")
-        self.assertNotEqual(self.run_helper("full").returncode, 0)
-        self.assertEqual(len(self.captures()), 1)
-        self.assertIn("notify <Captura guardada>\n", self.log.read_text())
+        saved = 0
+        for python in (True, False):
+            if not python:
+                self.stub("python3", "exit 1\n")
+            for locale, title in (("en_US.UTF-8", "Screenshot saved; it could not be copied"),
+                                  ("es_ES.UTF-8", "Captura guardada; no se pudo copiar")):
+                with self.subTest(python=python, locale=locale):
+                    self.env.update(LC_MESSAGES=locale, LANG=locale)
+                    self.log.unlink(missing_ok=True)
+                    self.assertNotEqual(self.run_helper("full").returncode, 0)
+                    saved += 1
+                    self.assertEqual(len(self.captures()), saved)
+                    self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
     def test_a_second_press_while_selecting_opens_no_other_selector(self):
         with (self.runtime / "swayshell-capture.lock").open("a") as lock:
@@ -207,13 +218,46 @@ class SwayKeysTests(unittest.TestCase):
         self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n')
         (self.bin / "slurp").unlink()
         (self.bin / "wl-copy").unlink()
-        self.env["PATH"] = str(self.bin)
+        self.env.update(PATH=str(self.bin), LC_ALL="es_ES.UTF-8")
         result = self.run_helper("full")
         self.assertEqual(result.returncode, 0, result.stderr)
-        words = ("--hold", "--", "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install",
-                 "slurp", "wl-clipboard")
-        self.assertEqual(self.log.read_text(), "".join(f"foot <{word}>\n" for word in words))
+        self.assertEqual(self.log.read_text(), self.install_offer("slurp", "wl-clipboard"))
         self.assertEqual(self.captures(), [])
+
+    def install_offer(self, *packages):
+        """What the foot stub logs for the Spanish offer of these packages."""
+        notice = ("Se van a instalar estos paquetes porque las capturas de pantalla los necesitan: "
+                  + " ".join(packages))
+        words = ("--hold", "-T", "Instalar · swayshell", "-o", "locked-title=yes",
+                 "-a", "swayshell-maintenance", "--",
+                 "/usr/bin/sh", "-c", 'printf "%s\\n\\n" "$1"; shift; exec "$@"', "sh", notice,
+                 "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install", *packages)
+        return "".join(f"foot <{word}>\n" for word in words)
+
+    def test_the_install_terminal_says_what_is_installed_and_why(self):
+        # The stub runs the terminal's command with echo in place of sudo and dnf5.
+        self.stub("dnf5", "exit 99\n")
+        self.stub("foot", 'printf "title <%s>\\n" "$3"\n'
+                  'while [ "$1" != -- ]; do shift; done\nshift\n'
+                  'exec "$1" "$2" "$3" "$4" "$5" /usr/bin/echo ran\n')
+        (self.bin / "slurp").unlink()
+        self.env["PATH"] = str(self.bin)
+        python = self.bin / "python3"
+        for with_python in (True, False):
+            if with_python:
+                python.symlink_to("/usr/bin/python3")
+            else:
+                python.unlink()
+            for lang, locale in (("en", "en_US.UTF-8"), ("es", "es_ES.UTF-8")):
+                with self.subTest(python=with_python, lang=lang):
+                    strings = json.loads((ROOT / f"i18n/{lang}.json").read_text())
+                    self.env.update(LC_MESSAGES=locale, LANG=locale)
+                    result = self.run_helper("full")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    notice = strings["screenshot.install_notice"].replace("{packages}", "slurp")
+                    self.assertEqual(result.stdout,
+                                     f"title <{strings['install.package_terminal_title']}>\n"
+                                     f"{notice}\n\nran\n")
 
     def test_a_missing_notify_send_alone_is_offered_too(self):
         # The capture happens anyway; clip never notifies, so it offers nothing.
@@ -223,9 +267,8 @@ class SwayKeysTests(unittest.TestCase):
         (self.bin / "notify-send").unlink()
         for tool in ("cat", "date", "mkdir", "mktemp", "rm"):
             (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
-        self.env["PATH"] = str(self.bin)
-        words = ("--hold", "--", "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install", "libnotify")
-        offer = "".join(f"foot <{word}>\n" for word in words)
+        self.env.update(PATH=str(self.bin), LC_ALL="es_ES.UTF-8")
+        offer = self.install_offer("libnotify")
         for action, saved, expected in (("full", 1, "grim\n" + offer),
                                         ("region", 2, "grim\n" + offer),
                                         ("clip", 2, "grim\n")):
@@ -244,11 +287,11 @@ class SwayKeysTests(unittest.TestCase):
         for tool in ("cat", "date", "flock", "mkdir", "mktemp", "rm"):
             (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
         self.env["PATH"] = str(self.bin)
-        terminal = subprocess.Popen(  # noqa: S603 - repository helper with a test action
+        # Entered after the temporary directory was created, so it ends before that is removed.
+        terminal = self.enterContext(popen_in_group(
             [str(HELPER), action], env={**self.env, "HOLD": "1"}, cwd=str(self.home),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        self.addCleanup(terminal.communicate, timeout=60)
-        self.assertEqual(terminal.stdout.readline(), "ready\n")
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+        self.assertEqual(read_line(terminal.stdout, timeout=60), b"ready\n")
         return terminal
 
     def test_print_works_again_while_the_install_terminal_is_still_open(self):
@@ -502,6 +545,7 @@ class SwayKeysTests(unittest.TestCase):
             strings = json.loads((ROOT / f"i18n/{lang}.json").read_text())
             self.assertTrue(strings["screenshot.saved"])
             self.assertTrue(strings["screenshot.copied"])
+            self.assertTrue(strings["screenshot.copy_failed"])
 
 
 if __name__ == "__main__":

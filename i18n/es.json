@@ -728,6 +728,8 @@
   "install.optional_desktop_integration": "Permite registrar aplicaciones predeterminadas, lanzar aplicaciones, ajustar la apariencia, gestionar programas de Windows y arrancar los objetivos de sesión de los que dependen los portales del escritorio.",
   "screenshot.saved": "Captura guardada",
   "screenshot.copied": "Captura copiada",
+  "screenshot.copy_failed": "Captura guardada; no se pudo copiar",
+  "screenshot.install_notice": "Se van a instalar estos paquetes porque las capturas de pantalla los necesitan: {packages}",
   "install.uninstalled": "Autoarranque y archivos de instalación retirados. Se conservan la configuración y el estado.",
   "install.dry_uninstall_module": "Se detendría el servicio que activó la configuración del módulo {module}.",
   "install.module_stop_failed": "No se pudo detener el servicio que activó la configuración del módulo {module}. Si sigue activo, búscalo con «systemctl --user list-units --type=service» y detenlo con «systemctl --user disable --now NOMBRE».",

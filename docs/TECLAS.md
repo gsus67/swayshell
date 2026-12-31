@@ -53,7 +53,7 @@ Las capturas solo funcionan con la sesión desbloqueada. Print abre la selecció
 de área con `slurp`, guarda la captura de `grim` y la copia como `image/png` con
 `wl-copy` (paquete `wl-clipboard`), lista para pegarla aunque el selector ya se
 haya cerrado, y avisa con «Captura copiada». Si la copia falla, el archivo se
-conserva y el aviso es «Captura guardada». Escape cancela: no se crea ningún
+conserva y el aviso es «Captura guardada; no se pudo copiar». Escape cancela: no se crea ningún
 archivo ni cambia el portapapeles. Mientras hay una selección abierta, volver a
 pulsar Print no abre otra. Shift+Print no abre selector: guarda la pantalla
 completa sin tocar el portapapeles.
@@ -74,7 +74,8 @@ wl-copy fallan termina con error en lugar de copiar datos vacíos.
 `grim`, `slurp`, `wl-clipboard` y `libnotify` vienen con la instalación base.
 Actualizar swayshell no instala paquetes: si al pulsar una de estas teclas falta
 `grim`, `slurp` o `wl-clipboard` (los que use esa tecla) en Fedora, se abre foot con
-`sudo dnf5 install`, que pide la clave y confirmación; tras instalar hay que volver a
+`sudo dnf5 install`, que dice qué se va a instalar y por qué y pide la clave y
+confirmación; tras instalar hay que volver a
 pulsar la tecla, aunque esa terminal siga abierta. Mientras siga abierta, ninguna de
 estas teclas abre una segunda. Si solo falta `libnotify`, la captura se hace sin aviso
 y después Print y Shift+Print ofrecen instalarlo. Los atajos no cambian,

@@ -93,6 +93,36 @@ for tool in $tools; do
         *) packages="$packages $tool" ;;
     esac
 done
+# The configured language, else the installer's rule for the system language (scripts/install.sh).
+# $1 is the message key and $2 the package list of the install notice; without Python the
+# same texts as in i18n/ are written here.
+message() {
+    python3 -I -B -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[1] / "lib"))
+from swayshell.config import configured_language
+from swayshell.i18n import t, using_language
+with using_language(configured_language()):
+    print(t(sys.argv[2], packages=sys.argv[3]))
+' "$0" "$1" "${2:-}" 2>/dev/null && return 0
+    case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) case $1 in
+            install.package_terminal_title) echo 'Install · swayshell' ;;
+            screenshot.install_notice) printf '%s\n' "These packages will be installed because screenshots need them: $2" ;;
+            screenshot.copied) echo 'Screenshot copied' ;;
+            screenshot.copy_failed) echo 'Screenshot saved; it could not be copied' ;;
+            *) echo 'Screenshot saved' ;;
+        esac ;;
+        *) case $1 in
+            install.package_terminal_title) echo 'Instalar · swayshell' ;;
+            screenshot.install_notice) printf '%s\n' "Se van a instalar estos paquetes porque las capturas de pantalla los necesitan: $2" ;;
+            screenshot.copied) echo 'Captura copiada' ;;
+            screenshot.copy_failed) echo 'Captura guardada; no se pudo copiar' ;;
+            *) echo 'Captura guardada' ;;
+        esac ;;
+    esac
+}
 # Replaces this process with the installer terminal; returns when it cannot or must not.
 offer_packages() {
     if ! command -v dnf5 >/dev/null 2>&1 || ! terminal=$(command -v foot); then return 0; fi
@@ -101,9 +131,14 @@ offer_packages() {
         exec 8>>"$runtime/swayshell-capture-install.lock"
         flock -n 8 || return 0
     fi
-    # --hold keeps a dnf5 error readable. The list only holds the fixed names above.
-    # shellcheck disable=SC2086
-    exec "$terminal" --hold -- /usr/bin/sudo -- /usr/bin/dnf5 install $packages
+    title=$(message install.package_terminal_title)
+    notice=$(message screenshot.install_notice "${packages# }")
+    # --hold keeps a dnf5 error readable. The list only holds the fixed names above; the
+    # notice is printed first, passed as an argument and never read as shell code.
+    # shellcheck disable=SC2016,SC2086
+    exec "$terminal" --hold -T "$title" -o locked-title=yes -a swayshell-maintenance -- \
+        /usr/bin/sh -c 'printf "%s\n\n" "$1"; shift; exec "$@"' sh "$notice" \
+        /usr/bin/sudo -- /usr/bin/dnf5 install $packages
 }
 # A missing notification never blocks a capture: libnotify alone is offered at the end.
 if [ -n "$packages" ] && [ "$packages" != ' libnotify' ]; then
@@ -190,25 +225,15 @@ saved=true
 key=screenshot.saved
 status=0
 if [ "$1" = full ]; then
-    if wl-copy --type image/png <"$file"; then key=screenshot.copied; else status=1; fi
+    if wl-copy --type image/png <"$file"; then
+        key=screenshot.copied
+    else
+        key=screenshot.copy_failed
+        status=1
+    fi
 fi
 if command -v notify-send >/dev/null 2>&1; then
-    # The configured language, else the installer's rule for the system language (scripts/install.sh).
-    title=$(python3 -I -B -c '
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[1] / "lib"))
-from swayshell.config import configured_language
-from swayshell.i18n import t, using_language
-with using_language(configured_language()):
-    print(t(sys.argv[2]))
-' "$0" "$key" 2>/dev/null) || case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-        en|en[_-]*|en.*|en@*) title="Screenshot ${key#screenshot.}" ;;
-        *) case $key in
-            *.copied) title='Captura copiada' ;;
-            *) title='Captura guardada' ;;
-        esac ;;
-    esac
+    title=$(message "$key")
     # notify-send interprets backslash escapes (\n, \\) in the body; double each
     # backslash so a path that contains one is shown as written.
     bs=\\
