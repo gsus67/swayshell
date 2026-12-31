@@ -316,8 +316,8 @@ COMPONENTS = {
     "fwupd": (FWUPDMGR, "fwupd", ("fwupd",)),
     "wireguard": (vpn.WG, "WireGuard", ("wireguard-tools",)),
     "umu": (UMU, "umu-launcher", ("umu-launcher",)),
-    "exe-desktop": (exe_handler.UPDATE_DATABASE, "desktop-file-utils + xdg-utils",
-                    ("desktop-file-utils", "xdg-utils")),
+    "exe-desktop": (exe_handler.UPDATE_DATABASE, "desktop-file-utils + shared-mime-info + xdg-utils",
+                    ("desktop-file-utils", "shared-mime-info", "xdg-utils")),
     "icoutils": (exe_thumbnail.WRESTOOL, "icoutils + bubblewrap", ("icoutils", "bubblewrap")),
     "npm": (NPM, "npm", ("npm",)),
     "curl": (CURL, "curl", ("curl",)),
@@ -867,6 +867,8 @@ def component_available(component):
     if component == "windows-vm":
         return (available(windows_vm.PODMAN) and available("/usr/bin/xdg-open")
                 and any(map(available, windows_vm.RDP_CLIENTS)) and windows_vm.viewer_ready())
+    if component == "exe-desktop" and not available(exe_handler.UPDATE_MIME):
+        return False
     if component == "nautilus" and not all(map(os.path.isfile, NAUTILUS_ADDONS)):
         return False
     binary, _, packages = COMPONENTS[component]

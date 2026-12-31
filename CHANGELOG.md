@@ -9,6 +9,27 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El doble clic en un `.exe` de un disco NTFS lo abre con Proton** (#669). El gestor de archivos intentaba
+  ejecutarlo como programa de Linux, porque en esos discos todos los archivos tienen permiso de
+  ejecución. Ahora los `.exe` tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
+  los juegos nativos y las bibliotecas de Steam del disco siguen igual. Las DLL y los controladores
+  con la cabecera en un múltiplo de 4 entre los bytes 64 y 1024 conservan el tipo del sistema. Límite:
+  cualquier otro archivo cuyo nombre no dé un tipo, que empiece por `MZ` y tenga un byte nulo en sus
+  primeros bytes recibe también el tipo nuevo, aunque no sea de Windows; así, un programa
+  APE/Cosmopolitan sin extensión deja de ejecutarse con doble clic (Proton lo rechaza con un aviso).
+  Se aplica solo al actualizar,
+  también a los discos ya configurados, salvo que otra aplicación sea la predeterminada para `.exe`.
+  Las demás aplicaciones de programas de Windows dejan de sugerirse solas en «Abrir con» para los `.exe`.
+  Los `.msi` de tipo `application/vnd.ms-msi` se abren también con Proton.
+  Al quitar la asociación o desinstalar se borra entera la línea del tipo propio, en todas las listas
+  (`mimeapps.list` y `<escritorio>-mimeapps.list`), para que al reinstalar valga la aplicación de
+  `.exe` que tengas entonces.
+  Si después vuelves a una versión anterior, quedan archivos que ella no reconoce: cómo quitarlos está en
+  [Actualizaciones](docs/ACTUALIZACIONES.md#volver-a-una-versión-sin-el-tipo-propio-de-exe).
+- **Quitar la asociación de los `.exe` ya no se queda a medias por una lista que no se puede editar** (#669).
+  Si una lista secundaria de aplicaciones predeterminadas es un enlace o no se puede leer, se retiran
+  igualmente el tipo propio, el lanzador y las líneas de las demás listas; el error se avisa al final.
+
 ## v0.1.139
 
 - **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de
