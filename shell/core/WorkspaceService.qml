@@ -8,17 +8,17 @@ Scope {
 
     property var occupiedNames: new Set()
     // Quickshell keeps the focus of a removed output, so the focused workspace is followed here.
-    property var focus: null // {id, output}: a rename keeps the id
+    property var followedWorkspace: null // {id, output}: a rename keeps the id
     property int focusEvents: 0
     property int focusEventsAtRead: 0
-    readonly property string focusedOutput: focus?.output ?? "" // never I3.focusedMonitor, dangling too
+    readonly property string focusedOutput: followedWorkspace?.output ?? "" // never I3.focusedMonitor, dangling too
     // Id of the workspace each output shows, by output name: the first of its "focus" list in the
     // tree, then the "focus" events. Quickshell's own flag reads the monitor it keeps for the workspace.
     property var shown: ({})
     property var shownDuringRead: ({}) // from the events a tree being read may not include yet
     readonly property var values: I3.workspaces.values.map(workspace => {
         const output = workspace.lastIpcObject?.output ?? "";
-        const focused = focus !== null ? workspace.lastIpcObject?.id === focus.id : workspace.focused;
+        const focused = followedWorkspace !== null ? workspace.lastIpcObject?.id === followedWorkspace.id : workspace.focused;
         return {
             number: workspace.number,
             name: workspace.name,
@@ -88,7 +88,7 @@ Scope {
         // A focus event received during the read is newer than this tree.
         service.shown = Object.assign(visible, service.shownDuringRead);
         if (service.focusEvents === service.focusEventsAtRead)
-            service.focus = focused ?? service.focus;
+            service.followedWorkspace = focused ?? service.followedWorkspace;
     }
 
     I3IpcListener {
@@ -109,7 +109,7 @@ Scope {
                 }
                 if (current?.id && current.output) {
                     const entry = {[current.output]: current.id};
-                    service.focus = {id: current.id, output: current.output};
+                    service.followedWorkspace = {id: current.id, output: current.output};
                     service.focusEvents++;
                     service.shown = Object.assign({}, service.shown, entry);
                     service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);

@@ -14,8 +14,12 @@ compartición de pantalla; GTK proporciona Settings y FileChooser;
 Secret usa gnome-keyring.
 
 Al iniciar Sway se importa el entorno de Wayland a D-Bus y systemd de
-usuario con `XDG_CURRENT_DESKTOP=sway`. Cierra y abre la sesión después
-de instalar para que los servicios activados reciban el entorno nuevo.
+usuario con `XDG_CURRENT_DESKTOP=sway` y `XDG_SESSION_TYPE=wayland` (sin esta, los
+programas Electron eligen X11). Cierra y abre la sesión después
+de instalar o actualizar para que todo lo que se lanza reciba el entorno nuevo.
+Sway no ejecuta los `exec` al recargar: por eso, al instalar desde una sesión de Sway
+(salvo con `--no-reload`) el instalador lanza además el script de sesión de
+`sway-systemd`, que termina solo si `sway-session.target` ya está activo.
 `sway-systemd` aporta `/etc/sway/config.d/10-systemd-session.conf`, que arranca
 `sway-session.target` y con él `graphical-session.target`; los portales dependen
 de ese objetivo y sin él fallan con «Dependency failed». El bloque que swayshell
@@ -63,9 +67,10 @@ con `;`, `|`, `&`, `<`, `>`, comillas invertidas o paréntesis, no declara nada.
 arranca el objetivo y la barra no arrancaría nunca con `try-restart`. **Tras instalar o quitar
 `sway-systemd` hay que volver a ejecutar `scripts/install.sh`.** Si se quita el paquete sin hacerlo, la
 línea sigue siendo `try-restart`, nada arranca el objetivo y la barra no arranca; si se instala sin
-hacerlo, la línea sigue siendo `restart` y el portal puede fallar con «Dependency failed». swayshell no
-arranca `sway-session.target` por su cuenta: el script de sesión de `sway-systemd` termina si el objetivo
-ya está activo.
+hacerlo, la línea sigue siendo `restart` y el portal puede fallar con «Dependency failed». El bloque no
+arranca `sway-session.target`: lo arranca el script de sesión de `sway-systemd`, que termina si el objetivo
+ya está activo. Cuando el instalador lanza ese script y el objetivo aún no está activo, detiene antes la
+barra y el agente polkit y deja que el objetivo los arranque en orden.
 
 El desbloqueo automático del llavero por PAM depende de la configuración
 del gestor de inicio de sesión. Este proyecto **no modifica `/etc/pam.d`**.
