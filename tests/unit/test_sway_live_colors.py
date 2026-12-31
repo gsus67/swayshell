@@ -156,7 +156,8 @@ class WindowRulesTests(unittest.TestCase):
         self.assertEqual(self.window_rules().returncode, 0)
         self.assertNotIn(ours, self.config.read_bytes())
         self.assertIn(own, self.config.read_bytes())
-        self.assertNotIn("bindsym button2", self.log.read_text())
+        # "unbindsym button2" may be sent; binding the button again may not.
+        self.assertNotIn("-q bindsym button2", self.log.read_text())
 
     def test_removing_our_middle_click_tells_the_session(self):
         self.assertEqual(self.window_rules().returncode, 0)
