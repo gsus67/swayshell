@@ -12,9 +12,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Print captura un área y la deja en el portapapeles.** Se selecciona con el ratón, la
   imagen queda copiada como `image/png` para pegarla y además se guarda en `Screenshots`;
   un aviso dice «Captura copiada». Escape no crea archivos ni cambia el portapapeles, y
-  pulsar otra vez durante la selección no abre un segundo selector. Shift+Print sigue
-  guardando un área sin copiarla y Ctrl+Print copiando la pantalla completa; la pantalla
-  completa a archivo deja de tener tecla. `grim`, `slurp`, `wl-clipboard` y `libnotify`
+  pulsar otra vez durante la selección no abre un segundo selector. Shift+Print pasa a
+  guardar la pantalla completa en un archivo, sin copiarla, y Ctrl+Print sigue copiando
+  la pantalla completa. `grim`, `slurp`, `wl-clipboard` y `libnotify`
   pasan a la instalación base; si faltan al pulsar una de estas teclas (por ejemplo, tras
   actualizar), en Fedora se abre una terminal para instalarlos, que pide clave y
   confirmación.

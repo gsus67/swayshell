@@ -728,7 +728,7 @@
   "install.optional_desktop_integration": "Enables setting default applications, launching applications, changing appearance settings, managing Windows programs, and starting the session targets the desktop portals depend on.",
   "screenshot.saved": "Screenshot saved",
   "screenshot.copied": "Screenshot copied",
-  "install.uninstalled":"Removed autostart and installation files. Configuration and state are preserved.",
+  "install.uninstalled": "Removed autostart and installation files. Configuration and state are preserved.",
   "install.dry_uninstall_module": "Would stop the service that the setup of the module {module} enabled.",
   "install.module_stop_failed": "The service that the setup of the module {module} enabled could not be stopped. If it is still active, find it with 'systemctl --user list-units --type=service' and stop it with 'systemctl --user disable --now NAME'.",
   "install.windows_vm_kept": "Notice: the Windows virtual machine and its data stay in Podman. Better remove it first from Start › Remove › Tools; if swayshell is already uninstalled, install it again to remove it from there.",

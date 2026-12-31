@@ -70,11 +70,12 @@ if [ -n "$method" ]; then
     exit 0
 fi
 
-# Print sends `full`: the name stays so that bindings already loaded get the area
-# selection without a Sway reload. It saves and copies; `region` only saves.
+# Print sends `full` and Shift+Print `region`: the names stay so that bindings already
+# loaded work without a Sway reload. `full` selects an area, saves it and copies it;
+# `region` saves the whole screen.
 # One selector at a time: another press does nothing while one is open.
 runtime=${XDG_RUNTIME_DIR:-}
-if [ "$1" != clip ] && [ -d "$runtime" ] && [ -w "$runtime" ] && command -v flock >/dev/null 2>&1; then
+if [ "$1" = full ] &&[ -d "$runtime" ] && [ -w "$runtime" ] && command -v flock >/dev/null 2>&1; then
     exec 9>>"$runtime/swayshell-capture.lock"
     flock -n 9 || exit 0
 fi
@@ -82,25 +83,27 @@ fi
 # An update does not run the installer, so the key itself offers what is missing,
 # in a terminal where sudo and dnf ask before doing anything.
 case $1 in
-    full) tools='grim slurp wl-copy' ;;
-    region) tools='grim slurp' ;;
-    clip) tools='grim wl-copy' ;;
+    full) tools='grim slurp wl-copy notify-send' ;;
+    region) tools='grim notify-send' ;;
+    clip) tools='grim wl-copy notify-send' ;;
 esac
 packages=
 for tool in $tools; do
     command -v "$tool" >/dev/null 2>&1 && continue
     case $tool in
         wl-copy) packages="$packages wl-clipboard" ;;
+        notify-send) packages="$packages libnotify" ;;
         *) packages="$packages $tool" ;;
     esac
 done
 if [ -n "$packages" ]; then
-    command -v dnf5 >/dev/null 2>&1 || exit 0
-    terminal=$(command -v foot) || exit 0
-    command -v notify-send >/dev/null 2>&1 || packages="$packages libnotify"
-    # The list only holds the fixed package names above.
-    # shellcheck disable=SC2086
-    exec "$terminal" -- /usr/bin/sudo -- /usr/bin/dnf5 install $packages
+    if command -v dnf5 >/dev/null 2>&1 && terminal=$(command -v foot); then
+        # --hold keeps a dnf5 error readable. The list only holds the fixed names above.
+        # shellcheck disable=SC2086
+        exec "$terminal" --hold -- /usr/bin/sudo -- /usr/bin/dnf5 install $packages
+    fi
+    # Without a way to install them, only a missing notification can be skipped.
+    [ "$packages" = ' libnotify' ] || exit 0
 fi
 
 if [ "$1" = clip ]; then
@@ -116,9 +119,11 @@ if [ "$1" = clip ]; then
     wl-copy --type image/png <"$clip"
     exit
 fi
-geometry=$(slurp) || exit 0
-[ -n "$geometry" ] || exit 0
-exec 9>&-
+if [ "$1" = full ]; then
+    geometry=$(slurp) || exit 0
+    [ -n "$geometry" ] || exit 0
+    exec 9>&-
+fi
 
 # The pictures folder comes from XDG_PICTURES_DIR. The file is data: it is parsed
 # line by line, never executed or sourced, and only "$HOME/..." or an absolute path
@@ -165,7 +170,11 @@ file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
 saved=false
 trap 'if [ "$saved" = false ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
-grim -g "$geometry" "$file"
+if [ "$1" = full ]; then
+    grim -g "$geometry" "$file"
+else
+    grim "$file"
+fi
 saved=true
 # The file stays even if the clipboard fails; "copied" is only announced when it worked.
 key=screenshot.saved

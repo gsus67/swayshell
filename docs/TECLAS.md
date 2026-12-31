@@ -9,7 +9,7 @@ SwayShell configura estos atajos en Sway:
 | Subir/bajar brillo | Pasos de 5 % con brightnessctl, si está disponible |
 | Reproducir / pausa / siguiente / anterior | Control MPRIS mediante busctl |
 | Print | Selecciona un área con el ratón, la guarda y la copia al portapapeles |
-| Shift+Print | Selecciona un área y solo la guarda |
+| Shift+Print | Guarda la pantalla completa, sin copiarla |
 | Ctrl+Print | Copia la pantalla completa al portapapeles con grim y wl-copy |
 | Super | Abre o cierra Inicio |
 | Super+Espacio | Abre o cierra Inicio ([atajo nuevo](#atajos-nuevos)) |
@@ -55,7 +55,8 @@ de área con `slurp`, guarda la captura de `grim` y la copia como `image/png` co
 haya cerrado, y avisa con «Captura copiada». Si la copia falla, el archivo se
 conserva y el aviso es «Captura guardada». Escape cancela: no se crea ningún
 archivo ni cambia el portapapeles. Mientras hay una selección abierta, volver a
-pulsar Print o Shift+Print no abre otra.
+pulsar Print no abre otra. Shift+Print no abre selector: guarda la pantalla
+completa sin tocar el portapapeles.
 
 Print y Shift+Print guardan en la
 subcarpeta `Screenshots` de la carpeta de imágenes del usuario

@@ -80,10 +80,12 @@ class SwayKeysTests(unittest.TestCase):
         self.assertIn(f"grim <{file}>\n", self.log.read_text())
         self.assertIn("notify <" + str(file).replace("\\", "\\\\") + ">\n", self.log.read_text())
 
-    def test_region_passes_geometry_as_one_argument(self):
+    def test_shift_print_saves_the_whole_screen_without_a_selector(self):
+        self.env["CANCEL"] = "1"  # A call to slurp would cancel the capture.
         result = self.run_helper("region")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("grim <-g>\ngrim <10,20 300x200>\n", self.log.read_text())
+        file, = self.captures()
+        self.assertTrue(self.log.read_text().startswith(f"grim <{file}>\nnotify <"))
 
     def test_notification_uses_configured_language_before_locale(self):
         config = self.home / ".config/swayshell/config.json"
@@ -187,10 +189,9 @@ class SwayKeysTests(unittest.TestCase):
 
     def test_a_second_press_while_selecting_opens_no_other_selector(self):
         with (self.runtime / "swayshell-capture.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            for action in ("full", "region"):
-                result = self.run_helper(action)
-                self.assertEqual((result.returncode, result.stderr), (0, ""))
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_helper("full")
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertFalse(self.log.exists())
         self.assertFalse(self.clipboard.exists())
         self.assertEqual(self.captures(), [])
@@ -209,9 +210,33 @@ class SwayKeysTests(unittest.TestCase):
         self.env["PATH"] = str(self.bin)
         result = self.run_helper("full")
         self.assertEqual(result.returncode, 0, result.stderr)
-        words = ("--", "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install", "slurp", "wl-clipboard")
+        words = ("--hold", "--", "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install",
+                 "slurp", "wl-clipboard")
         self.assertEqual(self.log.read_text(), "".join(f"foot <{word}>\n" for word in words))
         self.assertEqual(self.captures(), [])
+
+    def test_a_missing_notify_send_alone_is_offered_too(self):
+        self.stub("dnf5", "exit 99\n")
+        self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n')
+        (self.bin / "notify-send").unlink()
+        self.env["PATH"] = str(self.bin)
+        words = ("--hold", "--", "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install", "libnotify")
+        for action in ("full", "region", "clip"):
+            with self.subTest(action=action):
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper(action)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log.read_text(), "".join(f"foot <{word}>\n" for word in words))
+        self.assertEqual(self.captures(), [])
+
+    def test_without_an_installer_a_missing_notify_send_does_not_block_the_capture(self):
+        (self.bin / "notify-send").unlink()
+        for tool in ("date", "mkdir", "mktemp", "rm"):
+            (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
+        self.env["PATH"] = str(self.bin)
+        result = self.run_helper("region")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.captures()), 1)
 
     def test_clip_copies_full_screen_png_without_file_or_notification(self):
         # wl-copy reads a temporary file after grim finishes, but each stub keeps its own log.
@@ -321,8 +346,7 @@ class SwayKeysTests(unittest.TestCase):
 
     def test_cancel_creates_no_file_and_sends_no_notification(self):
         self.env["CANCEL"] = "1"
-        for action in ("full", "region"):
-            self.assertEqual(self.run_helper(action).returncode, 0)
+        self.assertEqual(self.run_helper("full").returncode, 0)
         self.assertEqual(self.captures(), [])
         self.assertFalse(self.log.exists())
         self.assertFalse(self.clipboard.exists())
@@ -333,9 +357,11 @@ class SwayKeysTests(unittest.TestCase):
         (self.bin / "grim").unlink()
         result = self.run_helper("full")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
+        result = self.run_helper("region")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.stub("grim", "exit 99\n")
         (self.bin / "slurp").unlink()
-        result = self.run_helper("region")
+        result = self.run_helper("full")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(self.captures(), [])
         self.assertFalse(self.log.exists())
