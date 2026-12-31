@@ -240,7 +240,8 @@ invertidos (`NOT`, `invert`), un protocolo entero (`tcp`, `udp`, etc.; solo limi
 `gre`, `icmp`, `icmpv6`, `igmp` e `ipv6-icmp`), un `source-port`, un nombre vacío o un puerto o
 rango de más de 1024 puertos. Basta con que una condición limite. Además, los puertos que abren las
 reglas `accept` limitadas solo por puerto se suman entre todas, por puerto y protocolo (el mismo en
-TCP y en UDP cuenta dos veces): si pasan de 1024, la zona se trata como abierta. También se suman las direcciones: si las reglas `accept` limitadas solo por dirección
+TCP y en UDP cuenta dos veces): si pasan de 1024, la zona se trata como abierta. También se
+suman las direcciones: si las reglas `accept` limitadas solo por dirección
 cubren juntas todo IPv4 o todo IPv6, la zona se trata como abierta; y si las direcciones de las
 reglas `accept` con puerto lo cubren juntas, sus puertos cuentan en aquella suma como abiertos a
 cualquiera.
