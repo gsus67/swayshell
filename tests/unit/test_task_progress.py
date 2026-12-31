@@ -819,7 +819,215 @@ class TaskWindowTest(unittest.TestCase):
             self.assertTrue((task / "ready").is_file())
 
 
+# Added to a copy of the window: what it looks like once the runtime file of the shell is applied.
+LOOK_PROBE = """
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            console.info("RESULT " + JSON.stringify({
+                framed: root.framed, frame: frame.visible, radius: frame.radius, inset: scroll.x,
+                clear: Qt.colorEqual(window.color, Theme.clear), base: Qt.colorEqual(window.color, Theme.base),
+                fill: Qt.colorEqual(frame.color, Theme.panelBackground), glass: frame.color.a < 1,
+                light: Theme.light, language: I18n.language
+            }));
+            Qt.quit();
+        }
+    }
+"""
+
+# A question and its details, both long and open: what the window has to scroll.
+FIT_PROBE = """
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            root.task = {title: "Title", phase: "running", status: "Working", percent: -1,
+                question: {id: 1, prompt: "Continue?", text: "line\\n".repeat(80)},
+                log: "line\\n".repeat(80), cancellable: true};
+            view.details = true;
+            report.start();
+        }
+    }
+    Timer {
+        id: report
+        interval: 300
+        onTriggered: {
+            console.info("RESULT " + JSON.stringify({content: scroll.contentHeight, room: scroll.height}));
+            Qt.quit();
+        }
+    }
+"""
+
+# The shell resolves another theme while the window is open: its runtime file is replaced.
+CHANGE_PROBE = """
+    FileView {
+        id: nextLook
+        path: Quickshell.env("XDG_STATE_HOME") + "/swayshell/resolved.json"
+        preload: false
+        atomicWrites: true
+        blockWrites: true
+    }
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            nextLook.setText(Quickshell.env("SWAYSHELL_TEST_NEXT"));
+            report.start();
+        }
+    }
+    Timer {
+        id: report
+        interval: 1000
+        onTriggered: {
+            console.info("RESULT " + JSON.stringify({
+                framed: root.framed, radius: frame.radius, glass: frame.color.a < 1}));
+            Qt.quit();
+        }
+    }
+"""
+
+# Another window takes the focus, then the theme changes to a rounded one and back to a square one. The
+# commands for Sway are kept instead of sent.
+BORDER_PROBE = """
+    property var sent: []
+    Window {
+        id: other
+        width: 10
+        height: 10
+        visible: true
+    }
+    FileView {
+        id: nextLook
+        path: Quickshell.env("XDG_STATE_HOME") + "/swayshell/resolved.json"
+        preload: false
+        atomicWrites: true
+        blockWrites: true
+    }
+    Timer {
+        interval: 300
+        running: true
+        onTriggered: other.requestActivate()
+    }
+    Timer {
+        interval: 800
+        running: true
+        onTriggered: nextLook.setText(Quickshell.env("SWAYSHELL_TEST_NEXT"))
+    }
+    Timer {
+        interval: 1800
+        running: true
+        onTriggered: nextLook.setText(Quickshell.env("SWAYSHELL_TEST_BACK"))
+    }
+    Timer {
+        interval: 2800
+        running: true
+        onTriggered: {
+            const own = "[pid=" + Quickshell.processId + "] ";
+            console.info("RESULT " + JSON.stringify({active: scroll.Window.active,
+                sent: root.sent.map(command => command.replace(own, ""))}));
+            Qt.quit();
+        }
+    }
+"""
+
+
+@unittest.skipUnless(QS, "quickshell is not installed")
+class TaskWindowLookTest(unittest.TestCase):
+    def runtime(self, theme, mode="dark"):
+        palette = json.loads((ROOT / "themes" / f"{theme}.json").read_text(encoding="utf-8"))
+        return json.dumps({
+            "version": 1, "revision": "test", "theme": palette, "themeSource": "builtin",
+            "themeName": theme, "lang": "en", "layout": {}, "modules": {},
+            "bar": {"position": "top", "height": 26, "margin": 0, "panelMode": mode,
+                    "background": {"mode": "auto", "color": "auto", "transparency": "auto"}},
+        })
+
+    def look(self, theme, *, mode="dark", probe=LOOK_PROBE, then=None, border=None):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell"
+            shell.mkdir()
+            for name in ("i18n", "themes"):
+                (base / name).symlink_to(ROOT / name, target_is_directory=True)
+            for name in ("core", "ui"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            qml = (ROOT / "shell/task.qml").read_text(encoding="utf-8")
+            if border:
+                # Stands for swaymsg: a tree with the window of the caller, its parent process.
+                swaymsg = base / "swaymsg"
+                swaymsg.write_text(
+                    "#!/bin/sh\nprintf '{\"floating_nodes\":[{\"pid\":%s,\"border\":\"" + border[0]
+                    + f"\",\"current_border_width\":{border[1]}}}]}}' \"$PPID\"\n", encoding="utf-8")
+                swaymsg.chmod(0o700)
+                qml = qml.replace("/usr/bin/swaymsg", str(swaymsg)).replace("I3.dispatch(", "root.sent.push(")
+            (shell / "task.qml").write_text(qml.rstrip().removesuffix("}") + probe + "}\n",
+                                            encoding="utf-8")
+            (base / "swayshell").mkdir()
+            (base / "swayshell/resolved.json").write_text(self.runtime(theme, mode), encoding="utf-8")
+            env = {**environment(directory),
+                   task_progress.TASK_ENV: str(task_progress.create("Title", directory))}
+            env.pop("SWAYSOCK", None)
+            env.pop("I3SOCK", None)
+            if then:
+                env["SWAYSHELL_TEST_NEXT"] = self.runtime(then)
+            if border:
+                env["SWAYSHELL_TEST_BACK"] = self.runtime("retro-terminal")
+            result = run_in_group([QS, "-p", str(shell / "task.qml"), "--no-color"], env=env, timeout=30)
+        output = result.stdout + result.stderr
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+            self.assertNotIn(error, output)
+        line = next((line for line in output.splitlines() if "RESULT " in line), None)
+        self.assertIsNotNone(line, output[-2500:])
+        return json.loads(line.split("RESULT ", 1)[1])
+
+    def test_the_retro_theme_keeps_the_square_window(self):
+        seen = self.look("retro-terminal")
+        self.assertEqual(
+            {key: seen[key] for key in ("framed", "frame", "radius", "inset", "base", "language")},
+            {"framed": False, "frame": False, "radius": 0, "inset": 0, "base": True, "language": "en"})
+
+    def test_the_other_themes_draw_their_own_rounded_frame(self):
+        for theme, radius in (("cielo", 8), ("eleven", 8), ("crystalshell", 16)):
+            with self.subTest(theme=theme):
+                seen = self.look(theme)
+                self.assertEqual(
+                    {key: seen[key] for key in ("framed", "frame", "radius", "inset", "clear", "fill")},
+                    {"framed": True, "frame": True, "radius": radius, "inset": radius / 2, "clear": True,
+                     "fill": True})
+
+    def test_the_window_takes_the_panel_mode_and_the_glass_of_the_theme(self):
+        self.assertTrue(self.look("cielo", mode="light")["light"])
+        self.assertTrue(self.look("crystalshell")["glass"])
+        self.assertFalse(self.look("cielo")["glass"])
+
+    def test_only_the_boxes_scroll_with_a_question_and_its_details_open(self):
+        for theme in ("retro-terminal", "cielo", "eleven", "crystalshell"):
+            with self.subTest(theme=theme):
+                seen = self.look(theme, probe=FIT_PROBE)
+                self.assertLessEqual(seen["content"], seen["room"])
+                # Both boxes are open: without them the content is far shorter.
+                self.assertGreater(seen["content"], 300)
+
+    def test_an_open_window_follows_a_change_of_theme(self):
+        self.assertEqual(self.look("retro-terminal", probe=CHANGE_PROBE, then="crystalshell"),
+                         {"framed": True, "radius": 16, "glass": True})
+        self.assertEqual(self.look("crystalshell", probe=CHANGE_PROBE, then="retro-terminal"),
+                         {"framed": False, "radius": 0, "glass": False})
+
+    def test_the_border_follows_the_theme_without_focus_and_comes_back_as_it_was(self):
+        for opened in ("retro-terminal", "cielo"):
+            for border, restored in ((("pixel", 3), "border pixel 3"), (("none", 0), "border none")):
+                with self.subTest(opened=opened, border=border):
+                    seen = self.look(opened, probe=BORDER_PROBE, then="cielo", border=border)
+                    self.assertEqual(seen, {"active": False, "sent": ["border none", restored]})
+
+
 class TaskWiringTest(unittest.TestCase):
+    def test_the_polkit_prompt_follows_the_look_of_the_shell(self):
+        qml = (ROOT / "shell/core/PolkitPromptWindow.qml").read_text(encoding="utf-8")
+        self.assertIn("ResolvedLook { live: true }", qml)
+
     def test_the_window_tests_only_enable_qml_debug_logging(self):
         # "*.debug=true" floods the output and the RESULT line is sometimes lost.
         self.assertEqual(environment("/nonexistent")["QT_LOGGING_RULES"], "qml.debug=true")
