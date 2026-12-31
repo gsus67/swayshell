@@ -23,6 +23,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
   llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
   algún shard falla o se cancela.
+- **La barra recupera las áreas de trabajo al volver la pantalla.** Si el escritorio arrancaba con el
+  monitor apagado o desconectado, al volver se veían del 1 al 5 sin marcar la actual ni las ocupadas, y
+  faltaban las demás. Ahora se vuelven a leer solas, y la barra marca el área que muestra cada pantalla
+  con lo que dice Sway, sin consultar los datos que el escritorio conservaba de una pantalla desconectada.
+  Eso quita un motivo de cierre inesperado al desconectar una pantalla; no los evita todos. Al renombrar
+  un área, la barra también vuelve a leer la lista y muestra el nombre nuevo sin perder la marca.
 - **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
   `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
   arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
