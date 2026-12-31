@@ -14,11 +14,13 @@ BarModule {
     readonly property int maxItems: Number.isInteger(settings["max-items"])
         ? Math.max(1, Math.min(20, settings["max-items"])) : 8
     readonly property int iconSize: Theme.eleven ? Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8))) : 0
-    readonly property real naturalSlotWidth: Math.max(
-        Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + Theme.scaled(20) : 0)
+    readonly property real controlWidth: Theme.barControlWidth(Theme.barIconInk, true, false, false)
+    // Room beside the icon for the edges of a group, two pixels clear of it.
+    readonly property real naturalSlotWidth: Math.max(controlWidth,
+        Theme.eleven ? iconSize + Theme.scaled(20) : Theme.barIconInk + Theme.scaled(12))
     // A vertical bar is Theme.barHeight wide: a wider slot would clip the Eleven surface.
-    readonly property real slotWidth: Theme.eleven && vertical
-        ? Math.min(naturalSlotWidth, Theme.barHeight) : naturalSlotWidth
+    readonly property real slotWidth: !vertical ? naturalSlotWidth
+        : Math.min(naturalSlotWidth, Theme.eleven ? Theme.barHeight : Math.max(controlWidth, Theme.barHeight))
     // Offset last given to the context menu.
     readonly property var lastMenuOffset: menuState.offset
     readonly property int slots: Math.min(entries.length, maxItems)

@@ -1612,10 +1612,10 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         # desktop shows through. The cards of the active application take the accent; under the pointer or
         # the focus Theme.markInk replaces it where it would drop under 3:1 on the hover fill.
         for path, call in (
-                ("Widget.qml", r"Theme\.markInk\(Theme\.barAccent, Theme\.barForeground,\s*"
-                               r"Theme\.barTint, Theme\.barAlpha, Theme\.barHover\)"),
-                ("Dock.qml", r"Theme\.markInk\(Theme\.accent, Theme\.text, Theme\.base, "
-                             r"Theme\.panelAlpha, Theme\.panelOutline\)")):
+                ("Widget.qml", (r"Theme\.markInk\(Theme\.barAccent, Theme\.barForeground,\s*"
+                                r"Theme\.barTint, Theme\.barAlpha, Theme\.barHover\)")),
+                ("Dock.qml", (r"Theme\.markInk\(Theme\.accent, Theme\.text, Theme\.base, "
+                              r"Theme\.panelAlpha, Theme\.panelOutline\)"))):
             self.assertRegex((ROOT / "shell/modules/tasks" / path).read_text(encoding="utf-8"), call)
         cases = []
         for name in self.bundled_theme_names():
@@ -1692,11 +1692,11 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar la tinta de las tarjetas")
     def test_window_stack_accent_at_rest_gives_way_on_a_custom_bar_color_where_it_would_not_be_seen(self):
         for path, call in (
-                ("Widget.qml", r"!lifted \? Theme\.fadedMarkInk\(Theme\.barAccent, Theme\.barForeground, "
-                               r"Theme\.barTint,\s*Theme\.barAlpha, "
-                               r"Theme\.eleven \? Theme\.barSoftFill : Theme\.clear, 0\.8\)"),
-                ("Dock.qml", r"!lifted \? Theme\.fadedMarkInk\(Theme\.accent, Theme\.text, Theme\.base, "
-                             r"Theme\.panelAlpha,\s*Theme\.clear, 0\.8\)")):
+                ("Widget.qml", (r"!lifted \? Theme\.fadedMarkInk\(Theme\.barAccent, Theme\.barForeground, "
+                                r"Theme\.barTint,\s*Theme\.barAlpha, "
+                                r"Theme\.eleven \? Theme\.barSoftFill : Theme\.clear, 0\.8\)")),
+                ("Dock.qml", (r"!lifted \? Theme\.fadedMarkInk\(Theme\.accent, Theme\.text, Theme\.base, "
+                              r"Theme\.panelAlpha,\s*Theme\.clear, 0\.8\)"))):
             self.assertRegex((ROOT / "shell/modules/tasks" / path).read_text(encoding="utf-8"), call)
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
         functions = "\n".join(self.qml_function(theme, name) for name in (

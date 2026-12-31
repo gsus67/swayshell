@@ -293,6 +293,11 @@ class TaskbarTests(unittest.TestCase):
         # Eleven's taskbar, icon active: two pixels from the icon and from the border of its background.
         self.assertGreaterEqual(data["eleven"]["taskbar"]["gap"], 1.99)
         self.assertGreaterEqual(data["eleven"]["taskbar"]["tail"], 1.99)
+        # The other bars too: the first edge stands two pixels off the icon.
+        for theme in ("retro-terminal", "crystalshell"):
+            with self.subTest(theme=theme):
+                self.assertGreaterEqual(data[theme]["taskbar"]["gap"], 1.99, data[theme])
+                self.assertGreaterEqual(data[theme]["taskbar"]["tail"], 0.99, data[theme])
         # [gap after the icon, air after the last edge] with 6, 7 and 8 free pixels beside the icon.
         self.assertEqual(data["spaced"], [[2, 1], [2, 1], [2, 2]])
         magnified = data["magnified"]

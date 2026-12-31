@@ -17,6 +17,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ventana. En los botones estrechos los cantos son más finos (de un píxel) y, si a un lado solo cabe uno,
   con tres ventanas o más el segundo asoma por el otro lado.
   Con la ampliación del dock se ven siempre los que corresponden, aunque pisen un poco el borde del icono.
+- **Más aire en la barra de tareas.** Para que los cantos de los iconos agrupados no queden pegados al icono,
+  cada botón de la barra de tareas es más ancho, también en Crystal y retro-terminal (4 px con el tamaño de
+  texto normal).
 
 ## v0.1.138
 
@@ -49,8 +52,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Iconos con varias ventanas apilados.** En la barra de tareas y en el dock, cuando un icono agrupa dos o
   más ventanas asoman detrás los bordes de una tarjeta (dos ventanas) o de dos (tres o más), con los colores y
   las esquinas del tema. Con una sola ventana no aparece, no mueve ni agranda el icono y se distingue de la
-  marca de ventana abierta o enfocada. El nombre accesible del icono dice cuántas ventanas tiene. Para que
-  los bordes respiren, cada botón de la barra de tareas de Eleven es 4 px más ancho.
+  marca de ventana abierta o enfocada. El nombre accesible del icono dice cuántas ventanas tiene.
 - **Miniaturas de ventanas que no están a la vista.** El aviso de la barra de tareas y del dock solo podía
   recortar miniaturas de lo que se ve en pantalla. Ahora guarda en memoria, nunca en disco, la última imagen de
   cada ventana mientras estaba a la vista y la enseña si está en otro espacio de trabajo, en el scratchpad o
