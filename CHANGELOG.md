@@ -32,9 +32,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   es x86_64 se avisa de que hace falta uno. Si al final de instalar solo falla la asociación de los `.apk`,
   el aviso lo dice así, con Android ya instalado. Una carpeta de datos enlazada, que al quitarlo se conserva,
   tampoco cuenta ya como Android presente. El aviso de que no se pudo abrir el `.apk` dice qué hacer después;
-  si las imágenes vienen de otro origen no se ofrece **Actualizar Android**; esa fila explica que para cambiar
-  entre con y sin Play Store hay que quitarlo antes; y las filas de instalar y actualizar dicen por qué
-  esperan (#679). Sin probar todavía en un equipo real. Al volver a instalar, un lanzador de `.apk` que ya
+  si las imágenes vienen de otro origen no se ofrece **Actualizar Android**; la confirmación de actualizar
+  explica que para cambiar entre con y sin Play Store hay que quitarlo antes; y las filas de instalar y
+  actualizar dicen por qué esperan. Las descripciones de esas filas caben en una línea y dejan ver la
+  diferencia con y sin Play Store. Si se cancela la descarga antes de que Waydroid guarde de dónde
+  descargó, al volver a instalar se descarga de nuevo, con la variante elegida (#679). Sin probar todavía en un equipo real. Al volver a instalar, un lanzador de `.apk` que ya
   era de swayshell se reescribe con la ruta de la copia actual (no se crea si no existe), su ruta está entre
   los destinos que el instalador comprueba y la guía dice qué hace la desinstalación con él y con Android
   (#679).

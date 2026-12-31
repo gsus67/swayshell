@@ -223,6 +223,18 @@ class VariantTest(AndroidTest):
                 self.download.assert_not_called()
                 self.assertTrue(all(image.exists() for image in self.images))
 
+    def test_a_download_cancelled_before_the_channels_is_downloaded_again(self):
+        # What the preparation wrote is all there is: both images are there, maybe half written.
+        for variant in ("", "gapps"):
+            with self.subTest(variant):
+                (self.state / "waydroid.cfg").write_text(
+                    "[properties]\nwaydroid.updater.disabled = true\n", encoding="utf-8")
+                self.elevated.reset_mock()
+                self.download.reset_mock()
+                commands, _printed = self.install(variant)
+                self.assertEqual(commands, [android.prepare_command([str(image) for image in self.images])])
+                self.assertEqual(self.download.call_args.args[1], android.init_command(variant))
+
     def test_nothing_to_download_needs_no_room(self):
         self.disk.return_value.free = 0
         self.store("GAPPS")
@@ -264,6 +276,7 @@ class VariantTest(AndroidTest):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(android.update(self.host()))
         self.assertIn(f"-I -c … {self.state / 'waydroid.cfg'}", self.confirm.call_args.kwargs["review"])
+        self.assertIn(android.t("startmenu.android_update_variant"), self.confirm.call_args.kwargs["review"])
 
     def test_an_update_without_room_does_not_start(self):
         self.disk.return_value.free = android.FREE_BYTES_NEEDED - 1
@@ -460,7 +473,17 @@ class TextTest(unittest.TestCase):
             texts = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             with self.subTest(language):
                 self.assertIn(again, texts["startmenu.android_apk_open_failed"])
-                self.assertIn(remove, texts["startmenu.android_update_description"])
+                self.assertIn(remove, texts["startmenu.android_update_variant"])
+
+    def test_the_row_descriptions_fit_in_one_line(self):
+        for language, without, with_store in (("es", "Sin Play Store", "Con Play Store"),
+                                              ("en", "Without Play Store", "With Play Store")):
+            texts = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest(language):
+                for row in ("android", "android_gapps", "android_update"):
+                    self.assertLessEqual(len(texts[f"startmenu.{row}_description"]), 45)
+                self.assertTrue(texts["startmenu.android_description"].startswith(without))
+                self.assertTrue(texts["startmenu.android_gapps_description"].startswith(with_store))
 
     def test_the_update_row_has_a_description(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")

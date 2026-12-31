@@ -367,9 +367,11 @@ def install(variant, host):
     other = bool(kind) and kind != SYSTEM_TYPES[variant]
     # A waydroid.cfg that cannot be parsed is of no use to Waydroid either: Android is downloaded anew.
     broken = configured and configuration() is None and os.access(STATE / "waydroid.cfg", os.R_OK)
+    # A download cancelled before the channels were stored leaves what was written here: [properties].
+    unfinished = configured and configuration() is not None and not channels()
     # Images of the other variant are replaced. So is what a cut download left, even with both files
-    # there: with the dates it noted, Waydroid would download nothing.
-    replace = other or broken or (configured and (not present or download_cut()))
+    # there: with the dates it noted, or without channels, they cannot be taken for complete.
+    replace = other or broken or unfinished or (configured and (not present or download_cut()))
     download_needed = replace or not present or not configured
     # Before anything is deleted: without room for the new images, the old ones stay.
     if download_needed and shutil.disk_usage("/var/lib").free < FREE_BYTES_NEEDED:
@@ -444,6 +446,7 @@ def update(host):
     command = upgrade_command()
     with task_progress.copied_output() as shown:
         print(t("startmenu.android_update_source"))
+        print(t("startmenu.android_update_variant"))
         if not updater_disabled():
             print(t("startmenu.android_updater_off"))
             show_preparation()
