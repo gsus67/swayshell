@@ -531,6 +531,43 @@ class RemoveTest(AndroidTest):
         return ["/usr/bin/sudo", "--", "/usr/bin/rm", "-rf", "--one-file-system", "--",
                 str(self.state), str(self.data)]
 
+    def link_data(self):
+        """Moves the data of the user elsewhere and leaves a link in its place."""
+        target = self.directory / "elsewhere"
+        self.data.rename(target)
+        self.data.symlink_to(target)
+        return target
+
+    def removal_output(self):
+        note = self.patch(android.task_progress, "note")
+        with patch("builtins.input", return_value="s"), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(android.remove(self.host()), 0)
+        return output.getvalue(), note
+
+    def assert_link_reported(self, target):
+        output, note = self.removal_output()
+        kept = android.t("startmenu.android_removed_link_kept", path=self.data, target=target.resolve())
+        self.assertIn(str(self.data), kept)
+        self.assertIn(str(target.resolve()), kept)
+        self.assertIn(kept, output)
+        self.assertNotIn(android.t("startmenu.android_removed"), output)
+        note.assert_called_once_with(kept)
+        self.assertTrue(self.data.is_symlink())
+        self.assertTrue(target.is_dir())
+
+    def test_a_linked_data_directory_is_reported_and_not_deleted_as_root(self):
+        target = self.link_data()
+        self.assert_link_reported(target)
+        command = self.elevated.call_args.args[1]
+        self.assertEqual(command, self.delete_data()[:-1])
+
+    def test_when_only_the_link_is_left_it_is_still_reported(self):
+        target = self.link_data()
+        self.state.rmdir()
+        self.waydroid.unlink()
+        self.assert_link_reported(target)
+        self.elevated.assert_not_called()
+
     def test_the_session_stops_before_the_container_and_the_data(self):
         done = []
         self.session.side_effect = lambda: done.append("session")

@@ -1730,6 +1730,7 @@
   "startmenu.android_data_kept": "Android data is kept; if you install it again, it is reused.",
   "startmenu.android_remove_confirm": "Remove Android apps and Waydroid? [Y/n]",
   "startmenu.android_removed": "Android removed.",
+  "startmenu.android_removed_link_kept": "Waydroid was removed, but {path} is a link to {target} and is not deleted: that data is still on the disk.",
   "startmenu.development": "Development",
   "startmenu.creation": "Creation and streaming",
   "startmenu.tool_git": "Git",

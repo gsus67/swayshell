@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Al quitar las aplicaciones Android se avisa de los datos que se conservan tras un enlace** (#679). Si la
+  carpeta de datos de Android es un enlace simbólico, no se sigue como administrador ni se borra: en vez de
+  «Android quitado» se dice la ruta y adónde apunta, aunque sea lo único que quede.
 - **Al quitar las aplicaciones Android, Android se para antes de borrar nada** (#679). La sesión y el
   contenedor (`waydroid-container.service`) se paran como paso propio, con el comando a la vista antes del
   «Sí», sin contar con que lo haga el paquete; si el contenedor no se puede parar, no se quita ni se borra

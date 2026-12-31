@@ -508,9 +508,13 @@ def delete_data_accepted():
     return answer in {"s", "si", "sí", "y", "yes"}
 
 
+def data_paths():
+    return STATE, data_directory()
+
+
 def data_command():
     paths = []
-    for path in (STATE, data_directory()):
+    for path in data_paths():
         # A link is left alone: root must not follow it to somewhere else.
         if path.is_dir() and not path.is_symlink():
             paths.append(str(path))
@@ -551,8 +555,12 @@ def remove(host):
             return result
     elif command is not None:
         print(t("startmenu.android_data_kept"))
-    task_progress.note(t("startmenu.android_removed"))
-    print(t("startmenu.android_removed"))
+    # data_command() leaves links alone, so what they point to is still on the disk: say where.
+    kept = [t("startmenu.android_removed_link_kept", path=path, target=os.path.realpath(path))
+            for path in data_paths() if path.is_symlink()]
+    message = " ".join(kept) or t("startmenu.android_removed")
+    task_progress.note(message)
+    print(message)
     return 0
 
 
