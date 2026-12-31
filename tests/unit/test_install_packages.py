@@ -47,6 +47,9 @@ class InstallerPackagesTests(unittest.TestCase):
         # Absent unless a test creates them: the host's own Bluetooth hardware must not show through.
         self.btusb = self.home / "sys/bus/usb/drivers/btusb"
         self.sys_bluetooth = self.home / "sys/class/bluetooth"
+        self.btintel_pcie = self.home / "sys/bus/pci/drivers/btintel_pcie"
+        self.serdev = self.home / "sys/bus/serial/drivers"
+        self.sys_rfkill = self.home / "sys/class/rfkill"
         self.stub("rpm", 'if [[ $* == "-E %fedora" ]]; then printf "45\\n"; fi\n')
         self.stub("uname", '[[ $1 == -m ]] && printf "x86_64\\n"\n')
         # Keep the production lookup fixed to system directories and redirect only the test copies.
@@ -60,7 +63,10 @@ class InstallerPackagesTests(unittest.TestCase):
             for original, directory in (("/etc/pki/rpm-gpg", self.etc_keys),
                                         ("/usr/share/pki/rpm-gpg", self.share_keys),
                                         ("/sys/bus/usb/drivers/btusb", self.btusb),
-                                        ("/sys/class/bluetooth", self.sys_bluetooth)):
+                                        ("/sys/class/bluetooth", self.sys_bluetooth),
+                                        ("/sys/bus/pci/drivers/btintel_pcie", self.btintel_pcie),
+                                        ("/sys/bus/serial/drivers", self.serdev),
+                                        ("/sys/class/rfkill", self.sys_rfkill)):
                 script = script.replace(original, shlex.quote(str(directory)))
             script = script.replace("/usr/sbin/ufw", shlex.quote(str(self.bin / "ufw")))
             path = checkout / "scripts" / name
@@ -2003,6 +2009,54 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("modprobe", self.log.read_text() if self.log.exists() else "")
         self.assertNotIn("Reinicia el equipo", result.stderr)
+
+    def test_new_firmware_for_a_pcie_or_uart_adapter_without_controller_asks_for_a_restart(self):
+        self.bluetooth_host()
+        (self.btusb / "1-14:1.0").rmdir()
+        (self.home / "bluetooth-on").touch()
+        adapters = {
+            "pcie": self.btintel_pcie / "0000:00:14.7",
+            "uart": self.serdev / "hci_uart_qca/serial0-0",
+            "registered": self.sys_bluetooth / "hci0",
+            "none": None,
+        }
+        for kind, device in adapters.items():
+            if device:
+                device.mkdir(parents=True)
+            for controller in (False, True):
+                with self.subTest(adapter=kind, controller=controller):
+                    for name in ("bluetooth-firmware", "controller"):
+                        (self.home / name).unlink(missing_ok=True)
+                    if controller:
+                        (self.home / "controller").touch()
+                    self.log.unlink(missing_ok=True)
+                    result = self.install("--yes")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn("modprobe", self.log.read_text())
+                    check = self.assertIn if device and not controller else self.assertNotIn
+                    check("Reinicia el equipo", result.stderr)
+            if device:
+                device.rmdir()
+
+    def test_a_blocked_adapter_is_reported_and_left_blocked(self):
+        self.bluetooth_host()
+        for name in ("bluetooth-on", "controller"):
+            (self.home / name).touch()
+        self.stub("rfkill", 'printf "rfkill <%s>\\n" "$@" >> "$LOG"\n')
+        entry = self.sys_rfkill / "rfkill0"
+        entry.mkdir(parents=True)
+        for kind, soft, hard, blocked in (("bluetooth", 1, 0, True), ("bluetooth", 0, 1, True),
+                                          ("bluetooth", 0, 0, False), ("wlan", 1, 1, False)):
+            with self.subTest(kind=kind, soft=soft, hard=hard):
+                for name, value in (("type", kind), ("soft", soft), ("hard", hard)):
+                    (entry / name).write_text(f"{value}\n", encoding="utf-8")
+                self.log.unlink(missing_ok=True)
+                result = self.install("--yes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                check = self.assertIn if blocked else self.assertNotIn
+                check("rfkill unblock bluetooth", result.stderr)
+                log = self.log.read_text() if self.log.exists() else ""
+                self.assertNotIn("rfkill", log)
 
     def test_dry_run_offers_the_bluetooth_firmware_and_changes_nothing(self):
         self.bluetooth_host()

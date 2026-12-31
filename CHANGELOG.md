@@ -41,6 +41,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   solo al abrirlo, para que los selectores cerrados no frenen la barra ni el dock.
 - **Una sola marca para las ventanas agrupadas** (#686). Los dos cantos apilados se sustituyen por un
   trazo discreto junto al icono, igual con dos ventanas que con más; con una no hay marca.
+- **Instalador: avisos de Bluetooth** (#557). Con un adaptador PCIe o UART que sigue sin controlador tras
+  instalar su firmware, avisa de que hay que reiniciar. Si el adaptador está bloqueado por rfkill, lo dice e
+  indica cómo desbloquearlo; no lo desbloquea.
 
 ## v0.1.139
 
