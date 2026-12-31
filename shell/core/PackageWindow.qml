@@ -175,10 +175,8 @@ FloatingWindow {
             } else if (window.exePicker) {
                 // Ya lanzado, no queda nada que mostrar.
                 window.visible = false;
-            } else if (window.webForm) {
-                search.clear();
-                address.clear();
             } else if (!window.singleApp) {
+                // El formulario web conserva lo escrito: la tarea aún puede rechazar la dirección.
                 // Lo ya enviado no puede volver a viajar en el envío siguiente.
                 window.selectedRefs = [];
             }

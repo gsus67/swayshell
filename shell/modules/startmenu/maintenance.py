@@ -2237,8 +2237,6 @@ def execute_catalog(action, app=""):
             return result
         return pick_flatpak()
     if action == "install-web-apps":
-        if (result := ensure_component("chromium")) != 0:
-            return result
         # The window sends "address name"; only a terminal asks for them here.
         url, _, name = app.partition(" ")
         name = name if app else input(t("startmenu.web_name_prompt") + " ").strip()
@@ -2249,6 +2247,11 @@ def execute_catalog(action, app=""):
         url = url or input(t("startmenu.web_url_prompt") + " ").strip()
         if not url:
             return None
+        # A refused address is said before Chromium is offered.
+        if not valid_web_url(url):
+            raise CatalogError("startmenu.web_app_url_invalid")
+        if (result := ensure_component("chromium")) != 0:
+            return result
         return install_web_app(action, name, url)
     if action == "install-messaging" and app == "whatsapp":
         return install_web_app(action, *MESSAGING[-1])

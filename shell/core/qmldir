@@ -37,6 +37,7 @@ SecurityWindow 1.0 SecurityWindow.qml
 SecurityWindowBody 1.0 SecurityWindowBody.qml
 LockBox 1.0 LockBox.qml
 LockScreen 1.0 LockScreen.qml
+ResolvedLook 1.0 ResolvedLook.qml
 PolkitPrompt 1.0 PolkitPrompt.qml
 PolkitPromptWindow 1.0 PolkitPromptWindow.qml
 PolkitAgentService 1.0 PolkitAgentService.qml
