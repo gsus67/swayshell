@@ -25,7 +25,11 @@ from tests.unit import test_module_cli as harness
 from tests.unit.probe_process import run_in_group
 
 from swayshell import module_setup, udev_uaccess
-from swayshell.manifest import authorize_module, module_fingerprint
+from swayshell.manifest import (
+    authorize_module,
+    module_fingerprint,
+    record_module_origin,
+)
 
 
 def load_script(name, path):
@@ -479,9 +483,43 @@ class CliStopTests(TemporaryCase):
             self.run_cli("module", "install", str(source), "--yes", "--sha256=" + "0" * 64, isatty=False)
         self.assertEqual(self.actions, [])
 
+    def test_removing_a_module_whose_stop_failed_keeps_the_code_that_can_stop_it(self):
+        snapshot = self.state / "module-trust" / "code" / MODULE / self.old
+        with patch.object(module_setup, "run_module_action", return_value=False):
+            self.assertEqual(self.run_cli("module", "remove", MODULE, "--yes", isatty=False)[0], 0)
+        self.assertTrue(snapshot.is_dir())
+        self.assertEqual(module_setup.marked(MODULE, self.state), f"unfinished {self.old}")
+        self.assertEqual(self.run_cli("module", "setup", MODULE, "--remove", isatty=False)[0], 0)
+        self.assert_stopped_once_with_the_old_code()
+        self.assertFalse(snapshot.parent.exists())
+
+    def test_a_link_in_place_of_the_setup_marker_is_not_written_through(self):
+        outside = self.root / "outside"
+        outside.write_text("untouched")
+        marker = module_setup.marker(MODULE, self.state)
+        marker.unlink()
+        marker.symlink_to(outside)
+        with self.assertRaises(harness.ConfigError):
+            module_setup.mark_unfinished(MODULE, self.state, self.old)
+        self.assertEqual(outside.read_text(), "untouched")
+
+    def test_a_link_in_place_of_the_setup_marker_does_not_block_disabling(self):
+        outside = self.root / "outside"
+        outside.write_text("untouched")
+        marker = module_setup.marker(MODULE, self.state)
+        marker.unlink()
+        marker.symlink_to(outside)
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(self.run_cli("disable", MODULE, isatty=False)[0], 0)
+        self.assertIn(str(marker), errors.getvalue())
+        self.assertEqual(outside.read_text(), "untouched")
+
     def update(self, url):
         repo = self.make(self.root / "repo", "new")
         self.write_source(url)
+        # The installer's record: the folder's own .source.json proves nothing about where it came from.
+        record_module_origin(self.state / "module-origin", MODULE, {"url": url, "commit": "a" * 40},
+                             module_fingerprint(self.installed)["sha256"])
         with harness.ModuleCliTests.fake_clone(self, repo, ["b" * 40]):
             self.assertEqual(self.run_cli("module", "update", MODULE, "--yes", isatty=False)[0], 0)
 
