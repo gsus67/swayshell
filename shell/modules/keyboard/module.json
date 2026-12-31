@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "keyboard",
+  "name": "Teclado",
+  "nameKey": "module.keyboard.name",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "right"
+}
