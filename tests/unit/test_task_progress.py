@@ -1040,10 +1040,14 @@ ShellRoot {
             } else if (root.step === 4 && root.finished >= 2 && idle) {
                 catalog.openList("install-web-apps", Quickshell.screens[0], {foot: true});
                 // A late answer of the file selector is not for this list.
+                catalog.pickExecutable();
                 catalog.testDialog.selectedFile = "@PROGRAM@";
                 catalog.testDialog.accepted();
+                catalog.pickExecutable();
                 catalog.testDialog.rejected();
                 root.seen.stale = [catalog.visible, service.launching, catalog.message];
+                // An answered selector is destroyed.
+                root.seen.destroyed = catalog.testDialog === null;
                 catalog.testSearch.text = "My app";
                 catalog.testAddress.text = "https://example.com/a b";
                 catalog.install();
@@ -1062,18 +1066,21 @@ ShellRoot {
                 // The dialog drops a file that is not there: the handler is given this address instead.
                 catalog.message = "";
                 catalog.testUrl = "file:///x/%FF.exe";
+                catalog.pickExecutable();
                 catalog.testDialog.accepted();
                 root.seen.undecodable = [catalog.message, catalog.visible];
                 catalog.testUrl = "";
+                catalog.pickExecutable();
                 catalog.testDialog.selectedFile = "@PROGRAM@";
                 catalog.testDialog.accepted();
                 root.step = 6;
             } else if (root.step === 6 && root.finished >= 4 && idle) {
-                // Accepted without a new choice (Qt keeps the old one): nothing is launched again.
+                // Accepted without a choice: the previous one is not kept, nothing is launched again.
                 catalog.openList("run-exe", Quickshell.screens[0], {foot: true});
                 catalog.testDialog.accepted();
                 root.seen.unchanged = [catalog.message, catalog.visible, service.launching];
                 // The same program, picked again, does run.
+                catalog.pickExecutable();
                 catalog.testDialog.selectedFile = "@PROGRAM@";
                 catalog.testDialog.accepted();
                 root.step = 7;
@@ -1168,12 +1175,12 @@ class TaskWindowTest(unittest.TestCase):
                          "    property alias testSearch: search\n"
                          "    property alias testAddress: address\n"
                          "    property alias testMaintenance: maintenance\n"
-                         "    property alias testDialog: executableDialog\n"
+                         "    property alias testDialog: executableDialog.item\n"
                          "    property string testUrl\n")
             patch_source(window, "const url = String(selectedFile);",
                          "const url = window.testUrl || String(selectedFile);")
             # The file is given to the dialog, which is never shown.
-            patch_source(window, "        executableDialog.open();\n    }\n", "    }\n")
+            patch_source(window, "        executableDialog.item.open();\n", "")
             # No applications are listed for their icons.
             patch_source(window, "active: window.visible", "active: false")
 
@@ -1187,7 +1194,7 @@ class TaskWindowTest(unittest.TestCase):
             values = [json.loads(entry) for entry in sent.read_text(encoding="utf-8").splitlines()]
 
         self.assertEqual(json.loads(line.split("RESULT ", 1)[1]), {
-            "kept": ["b"], "stale": [True, False, ""], "refused":"startmenu.web_app_url_invalid", "launched": False, "cleared": "",
+            "kept": ["b"], "stale": [True, False, ""], "destroyed": True, "refused":"startmenu.web_app_url_invalid", "launched": False, "cleared": "",
             "fields": ["My app", "https://example.com/a"], "remote": ["startmenu.exe_path_invalid", True],
             "undecodable": ["startmenu.exe_path_invalid", True],
             "unchanged": ["startmenu.exe_path_invalid", True, False], "closed": True,

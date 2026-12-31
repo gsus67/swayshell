@@ -1,4 +1,5 @@
 pragma ComponentBehavior: Bound
+import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -17,8 +18,6 @@ FloatingWindow {
     // Catálogo de la lectura en curso; vacío si no hay ninguna vigente.
     property string readerCatalog: ""
     property var selectedRefs: []
-    // Selección del selector de .exe al abrirlo: si no cambia, no se ha elegido nada.
-    property string previousExecutable: ""
     readonly property var singleFlatpakApps: ({
         heroic: {labelKey: "startmenu.game_heroic", summaryKey: ""},
         localsend: {labelKey: "startmenu.localsend", summaryKey: "startmenu.localsend_summary"},
@@ -64,7 +63,7 @@ FloatingWindow {
 
     function openList(name: string, target: var, capabilities: var): void {
         // Un selector que quedó abierto es de la lista anterior.
-        executableDialog.close();
+        closeExecutableDialog();
         visible = false;
         screen = target;
         catalog = name;
@@ -84,11 +83,17 @@ FloatingWindow {
         }
     }
 
-    // Qt conserva la elección anterior si rechaza una dirección no local: se vacía antes de abrir.
+    // Un selector nuevo en cada apertura: en Qt 6.12 asignar '' a selectedFile no lo vacía, y la
+    // elección anterior no debe contar como nueva.
     function pickExecutable(): void {
-        executableDialog.selectedFile = "";
-        previousExecutable = String(executableDialog.selectedFile);
-        executableDialog.open();
+        closeExecutableDialog();
+        executableDialog.active = true;
+        executableDialog.item.open();
+    }
+
+    function closeExecutableDialog(): void {
+        executableDialog.item?.close();
+        executableDialog.active = false;
     }
 
     // Detiene la lectura propia y la da por obsoleta: ya no cuenta como carga.
@@ -194,27 +199,39 @@ FloatingWindow {
         }
     }
 
-    FileDialog {
+    Loader {
         id: executableDialog
-        fileMode: FileDialog.OpenFile
-        nameFilters: [".exe .msi (*.exe *.msi *.EXE *.MSI)"]
-        onAccepted: {
-            if (!window.exePicker)
-                return;
-            let path = "";
-            try {
-                const url = String(selectedFile);
-                if (url !== window.previousExecutable && url.startsWith("file:///"))
-                    path = decodeURIComponent(url.slice("file://".length));
-            } catch (error) {
-                // A path with invalid URL encoding cannot be used as a local file.
+        active: false
+        sourceComponent: FileDialog {
+            title: I18n.t("startmenu.exe_path")
+            fileMode: FileDialog.OpenFile
+            currentFolder: StandardPaths.writableLocation(StandardPaths.HomeLocation)
+            // Las clases de caracteres admiten cualquier combinación de mayúsculas.
+            nameFilters: [".exe .msi (*.[eE][xX][eE] *.[mM][sS][iI])"]
+            onAccepted: {
+                let path = "";
+                try {
+                    const url = String(selectedFile);
+                    if (url.startsWith("file:///"))
+                        path = decodeURIComponent(url.slice("file://".length));
+                } catch (error) {
+                    // A path with invalid URL encoding cannot be used as a local file.
+                }
+                if (window.exePicker) {
+                    window.message = path ? "" : "startmenu.exe_path_invalid";
+                    if (path)
+                        maintenance.run("run-exe", path);
+                }
+                // Lo último: destruye este selector.
+                window.closeExecutableDialog();
             }
-            window.message = path ? "" : "startmenu.exe_path_invalid";
-            if (path)
-                maintenance.run("run-exe", path);
+            onRejected: {
+                // Sin archivo elegido la ventana no tiene nada que mostrar.
+                if (window.exePicker)
+                    window.visible = false;
+                window.closeExecutableDialog();
+            }
         }
-        // Sin archivo elegido la ventana no tiene nada que mostrar.
-        onRejected: if (window.exePicker) window.visible = false
     }
 
     Loader {
