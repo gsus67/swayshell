@@ -96,6 +96,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **El agente de autenticación ya no ejecuta código a través del enlace `app`** (#677). El agente corre sin
   aislamiento y el shell podía sustituir ese enlace; ahora localiza el repositorio por
   `~/.local/bin/swayshellctl`.
+- **Los iconos oscuros se distinguen en el menú Inicio.** Los iconos casi negros (Inkscape y OBS
+  Studio) llevan detrás un fondo sutil del tema, en las filas y en las teselas, así se ven sobre un
+  panel oscuro sin alterar el logotipo. Los demás iconos no lo llevan, para no perder contraste. La
+  comprobación de licencias de `shell/icons/CREDITS` ya solo lee rutas locales, no la URL de CC BY (#667).
+- **Créditos e iconos de Instalar corregidos.** `scripts/bundle-icons.py` ya no sustituye por descargas
+  web los iconos tomados de paquetes de Fedora ni `chromium.png` salvo que se nombren, ni siquiera con
+  `--force`. Los dibujos de navegadores y desarrollo pasan a formas macizas, legibles en pequeño. El
+  logotipo de Neovim queda acreditado a Jason Long bajo CC BY 3.0 (#667).
+- **Instalar y Eliminar muestran iconos locales.** Las categorías usan dibujos propios y Chromium, su
+  icono empaquetado. Abrir un programa de Windows, quitar ese lanzador y quitar Wine muestran el icono
+  de Wine empaquetado, no el genérico de ejecutable. Las aplicaciones que aún no tienen fichero
+  conservan su símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`, con el motivo en las que no
+  están en los repositorios oficiales de Fedora. El icono de Wine figura con su licencia en
+  `shell/icons/CREDITS` (#668).
+- **Iconos propios de las aplicaciones en Instalar.** Audacity, Blender, Firefox, GIMP, Inkscape,
+  Kdenlive, Krita, Neovim, OBS Studio y Wireshark muestran el icono de su paquete oficial de
+  Fedora, con su procedencia y licencia en `shell/icons/CREDITS`; se añaden los textos LGPL-2.1 y
+  GPL-3.0. Python conserva su símbolo y queda anotado en `shell/icons/web/PENDIENTES.tsv`: los
+  paquetes oficiales de Fedora no traen su marca (#667).
 
 ## v0.1.141
 

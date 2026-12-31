@@ -1082,8 +1082,9 @@ class WebIconsTests(unittest.TestCase):
             for arguments in (["web-icons", "gaming"], ["web-icons", "ai"], ["web-icons"]):
                 self.assertEqual(main(arguments), 2, arguments)
         self.assertEqual(self.curl_calls(), [])
-        # Every entry that the menu offers has its packaged icon: none is left with the generic glyph.
-        self.assertEqual(set(icons), set(urls))
+        # Only the entries listed as pending are left with the generic glyph.
+        listed = (ROOT / "shell/icons/web/PENDIENTES.tsv").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(set(icons), set(urls) - {line.split("\t")[0] for line in listed})
         for key, record in icons.items():
             self.assertTrue(record["source"].startswith("file:///"), key)
 

@@ -1,7 +1,7 @@
 .pragma library
 
 // Icons packaged in shell/icons/system (see shell/icons/CREDITS). Keys are theme icon names or swayshell
-// entry ids; values are file names in that folder. Apps without a packaged icon (fastfetch, firefox) and
+// entry ids; values are file names in that folder. Apps without an icon in that folder (fastfetch, firefox) and
 // the font glyphs of the Icons singleton are not listed: they use the system theme or the glyph.
 var FILES = {
     "thunar": "thunar.svg", "org.xfce.thunar": "thunar.svg",
@@ -16,6 +16,18 @@ var FILES = {
     "swayshell-windows-vm": "swayshell-windows-vm.svg", "org.swayshell.windowsvm": "swayshell-windows-vm.svg",
     "application-x-executable": "application-x-executable.svg"
 };
+
+// Near-black colour icons, by packaged file or theme name: they vanish on a dark panel without a fill behind
+// them. Not every icon gets it: a fill lowers the contrast of a mid-tone logo, and the monochrome marks are
+// inked with the text colour instead (IconImage).
+var DARK = ["inkscape", "org.inkscape.Inkscape", "obs-studio", "com.obsproject.Studio"];
+
+// source: an icon URL (file:///…/name.png or image://icon/name).
+function needsFill(source) {
+    const path = String(source ?? "").split("?")[0];
+    const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.(png|svg|xpm)$/, "");
+    return DARK.indexOf(name) >= 0;
+}
 
 function packagedFile(name) {
     return typeof name === "string" && Object.prototype.hasOwnProperty.call(FILES, name) ? FILES[name] : "";

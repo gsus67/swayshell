@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import runpy
 import shutil
 import struct
@@ -17,6 +18,13 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 MODULE = ROOT / "shell/modules/startmenu"
 BUNDLE = ROOT / "shell/icons/web"
+# Entries still waiting for their file: entry, destination, official URL and reason.
+PENDING = BUNDLE / "PENDIENTES.tsv"
+
+
+def pending_icons():
+    return [line.split("\t") for line in PENDING.read_text(encoding="utf-8").splitlines()]
+
 
 # AI entries whose official icon has not been downloaded yet (run scripts/bundle-icons.py <id>).
 # The ratchet below fails when an id listed here is packaged, so the list can only shrink.
@@ -43,7 +51,7 @@ class BundledIconsTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def bundled(self):
-        return sorted(BUNDLE.iterdir()) if BUNDLE.is_dir() else []
+        return sorted(path for path in BUNDLE.iterdir() if path != PENDING) if BUNDLE.is_dir() else []
 
     def test_every_packaged_icon_is_svg_or_png_of_at_least_64px(self):
         detect = self.webicons["_detect_icon"]
@@ -62,7 +70,7 @@ class BundledIconsTests(unittest.TestCase):
                     self.assertGreaterEqual(min(size), minimum, f"{path.name}: raster {size} menor de {minimum}px")
 
     def test_packaged_ids_belong_to_a_known_icon_entry(self):
-        known = set(self.maintenance["ALL_WEB_ICON_URLS"])
+        known = {*self.maintenance["ALL_WEB_ICON_URLS"], *self.maintenance["OWN_ICONS"]}
         for path in self.bundled():
             self.assertIn(path.stem, known, path.name)
 
@@ -82,11 +90,84 @@ class BundledIconsTests(unittest.TestCase):
             self.assertIn(entry_id, ai)
             self.assertIn(entry_id, self.maintenance["AI_URLS"])
 
-    def test_every_icon_entry_has_a_packaged_icon(self):
-        entries = set(self.maintenance["ALL_WEB_ICON_URLS"])
+    def test_every_icon_entry_has_a_packaged_icon_or_is_listed_as_pending(self):
+        entries = {*self.maintenance["ALL_WEB_ICON_URLS"], *self.maintenance["OWN_ICONS"]}
         packaged = {path.stem for path in self.bundled()}
-        self.assertEqual(entries - packaged, set(), "entradas sin icono en shell/icons/web")
-        self.assertEqual(set(self.webicons["bundled_icons"](sorted(entries))), entries)
+        pending = {row[0] for row in pending_icons()}
+        # An exact match: a pending entry that gets its file has to leave the list.
+        self.assertEqual(entries - packaged, pending, "entradas sin icono en shell/icons/web")
+        self.assertEqual(set(self.webicons["bundled_icons"](sorted(entries))), entries - pending)
+
+    def test_pending_icons_name_their_destination_source_and_reason(self):
+        urls = self.maintenance["ALL_WEB_ICON_URLS"]
+        rows = pending_icons()
+        self.assertEqual(len(rows), len({row[0] for row in rows}), "entradas repetidas")
+        for row in rows:
+            with self.subTest(row=row):
+                entry_id, destination, url, reason = row
+                self.assertIn(destination, (f"shell/icons/web/{entry_id}.svg", f"shell/icons/web/{entry_id}.png"))
+                self.assertEqual(url, urls[entry_id])
+                self.assertTrue(reason.strip())
+
+    def test_pending_icons_without_a_fedora_package_say_why(self):
+        tools = self.maintenance["CATALOG_TOOLS"]
+        # Proton-GE is outside CATALOG_TOOLS and comes from Flathub; umu-launcher is not in Fedora.
+        outside = {name for name, (_, fedora, _) in tools.items() if not fedora} | {"proton-ge", "umu-launcher"}
+        rows = {row[0]: row[3] for row in pending_icons()}
+        for entry_id in sorted(outside & rows.keys()):
+            with self.subTest(entry=entry_id):
+                self.assertIn("no está en los repos oficiales de Fedora", rows[entry_id])
+
+    def test_the_wine_icon_is_credited_with_its_licence(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        entry = re.search(r"^  run-exe\.svg -> .*\n(?:    .*\n)*", credits, re.MULTILINE)
+        self.assertIsNotNone(entry)
+        self.assertIn("LGPL-2.1-or-later", entry[0])
+        self.assertIn("licenses/LGPL-2.1.txt", entry[0])
+        licence = (ROOT / "shell/icons/licenses/LGPL-2.1.txt").read_text(encoding="utf-8")
+        self.assertIn("Version 2.1", licence)
+
+    def test_fedora_package_icons_are_bundled_and_credited(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        packages = {
+            "audacity": "audacity", "blender": "blender", "firefox": "firefox", "gimp": "gimp",
+            "inkscape": "inkscape", "kdenlive": "kdenlive", "krita": "krita", "neovim": "neovim",
+            "obs-studio": "obs-studio", "wireshark": "wireshark",
+        }
+        for entry_id, package in packages.items():
+            with self.subTest(entry=entry_id):
+                self.assertIsNotNone(self.webicons["bundled_icon"](entry_id))
+                entry = re.search(
+                    rf"^  {entry_id}\.(?:svg|png) -> paquete de Fedora {package}-\d.*\n(?:    .*\n)*",
+                    credits, re.MULTILINE)
+                self.assertIsNotNone(entry)
+                for licence in re.findall(r"licenses/[\w.-]+\.txt", entry[0]):
+                    self.assertTrue((ROOT / "shell/icons" / licence).is_file(), licence)
+
+    def test_python_keeps_the_glyph_instead_of_the_idle_icon(self):
+        self.assertIsNone(self.webicons["bundled_icon"]("python"))
+        self.assertNotIn("python.png", (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8"))
+        rows = {row[0]: row[3] for row in pending_icons()}
+        self.assertIn("no traen la marca de Python", rows.get("python", ""))
+
+    def test_icon_texts_describe_the_pending_list_and_the_system_folder(self):
+        docs = " ".join((ROOT / "docs/STARTMENU.md").read_text(encoding="utf-8").split())
+        self.assertNotIn("la licencia por verificar", docs)
+        self.assertIn("su URL oficial y el motivo", docs)
+        self.assertIn("En `shell/icons/system` no hay icono de fastfetch ni de Firefox", docs)
+        system_icons = (ROOT / "shell/core/SystemIcons.js").read_text(encoding="utf-8")
+        self.assertIn("without an icon in that folder (fastfetch, firefox)", system_icons)
+
+    def test_pending_icons_keep_the_words_the_security_workflow_rejects_out(self):
+        for row in pending_icons():
+            with self.subTest(entry=row[0]):
+                self.assertNotRegex("\t".join(row), r"(?i)goo[g]le|cloud[f]lare")
+
+    def test_toolchain_and_module_icons_do_not_share_shapes(self):
+        shapes = [set(re.findall(r'M[^Mz"]+z', (BUNDLE / f"{name}.svg").read_text(encoding="utf-8")))
+                  for name in ("toolchain", "menu-modules")]
+        self.assertTrue(all(shapes))
+        self.assertFalse(shapes[0] & shapes[1])
 
     def test_signal_icon_is_a_sharp_full_colour_raster(self):
         data = (BUNDLE / "signal.png").read_bytes()
@@ -204,6 +285,59 @@ class BundledIconsTests(unittest.TestCase):
         }), patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(main([entry_id]), 1)
         store.assert_not_called()
+
+    def test_bundle_script_skips_pending_entries_unless_named(self):
+        script = self.bundle_script()
+        main = script["main"]
+        entries = set(script["maintenance"].ALL_WEB_ICON_URLS)
+        pending = {row[0] for row in pending_icons()}
+        self.assertTrue(pending)
+        unnamed = entries - pending - script["LOCAL_COPIES"]
+        for arguments, expected in (([], unnamed), (["--force"], unnamed), ([min(pending)], {min(pending)})):
+            visited = []
+
+            def best_remote(entry_id, _url, *, visited=visited):
+                visited.append(entry_id)
+                return "", b""
+
+            with self.subTest(arguments=arguments), \
+                    patch.dict(main.__globals__, {"best_remote": best_remote}), \
+                    patch("sys.stdout", new=io.StringIO()):
+                main(arguments)
+                self.assertEqual(set(visited), expected)
+
+    def test_bundle_script_only_replaces_local_copies_when_named(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        local = set(re.findall(r"^  ([a-z0-9-]+)\.(?:svg|png) -> (?:paquete de Fedora|copia de) ",
+                               credits, re.MULTILINE))
+        self.assertTrue({"chromium", "neovim"} <= local)
+        main = self.bundle_script()["main"]
+        icons = self.root / "web"
+        icons.mkdir()
+        (icons / "PENDIENTES.tsv").write_text("", encoding="utf-8")
+        packaged, downloaded = rgba_png(128, 128), rgba_png(256, 256)
+        for entry_id in local:
+            (icons / f"{entry_id}.png").write_bytes(packaged)
+        replaced = {"best_remote": lambda *_: (".png", downloaded),
+                    "normalize": lambda _entry_id, extension, data: (extension, data)}
+        # The script works on BUNDLED_DIR: never let this test reach the icons of the repository.
+        with patch.object(main.__globals__["webicons"], "BUNDLED_DIR", icons), \
+                patch.dict(main.__globals__, replaced), patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(main(["--force"]), 0)
+            for entry_id in sorted(local):
+                with self.subTest(entry=entry_id):
+                    self.assertEqual((icons / f"{entry_id}.png").read_bytes(), packaged)
+            self.assertEqual(main(["--force", "chromium"]), 0)
+        self.assertEqual((icons / "chromium.png").read_bytes(), downloaded)
+        self.assertEqual((icons / "neovim.png").read_bytes(), packaged)
+
+    def test_the_neovim_logo_is_credited_to_its_author_and_licence(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        entry = re.search(r"^  neovim\.png -> .*\n(?:    .*\n)*", credits, re.MULTILINE)
+        self.assertIsNotNone(entry)
+        self.assertIn("Jason Long", entry[0])
+        self.assertIn("CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)", entry[0])
+        self.assertNotIn("Apache", entry[0])
 
     def test_converting_a_tile_icon_is_bounded_in_time(self):
         script = self.bundle_script()

@@ -1,6 +1,28 @@
 Iconos empaquetados de swayshell (todos se instalan con el repositorio, sin red ni caché).
 
-web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/bundle-icons.py), fichero -> origen:
+web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/bundle-icons.py o, donde se
+          indica, tomados del paquete oficial de Fedora), fichero -> origen:
+  audacity.svg -> paquete de Fedora audacity-3.7.9-2.fc45
+    Adaptado: se quitan los filtros, los metadatos y los datos de editor, y style pasa a atributos.
+    Aaron Spike y el equipo de Audacity, GPL-2.0-or-later (licenses/GPL-2.0.txt).
+  blender.svg -> paquete de Fedora blender-5.3.1-3.fc45
+    GPL-2.0-or-later (licenses/GPL-2.0.txt); el logotipo es marca de la Blender Foundation.
+  firefox.png -> paquete de Fedora firefox-162.0.2-1.fc45
+    MPL-1.1 o GPL-2.0-or-later o LGPL-2.0-or-later (licenses/GPL-2.0.txt); marca de Mozilla.
+  gimp.png -> paquete de Fedora gimp-3.2.8-1.fc45
+    GPL-3.0-or-later (licenses/GPL-3.0.txt).
+  inkscape.png -> paquete de Fedora inkscape-1.4.4-5.fc45
+    GPL-2.0-or-later (licenses/GPL-2.0.txt).
+  kdenlive.png -> paquete de Fedora kdenlive-26.12.0-2.fc45
+    GPL-3.0-or-later (licenses/GPL-3.0.txt).
+  krita.png -> paquete de Fedora krita-6.0.5-1.fc45
+    GPL-2.0-or-later (licenses/GPL-2.0.txt).
+  neovim.png -> paquete de Fedora neovim-0.13.0-2.fc45
+    Logotipo de Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), según https://neovim.io/.
+  obs-studio.png -> paquete de Fedora obs-studio-32.2.2-3.fc45
+    GPL-2.0-or-later (licenses/GPL-2.0.txt).
+  wireshark.png -> paquete de Fedora wireshark-4.6.11-1.fc45
+    GPL-2.0-or-later (licenses/GPL-2.0.txt).
   add-flathub.png -> https://dl.flathub.org/assets/_next/public/apple-touch-icon.png
   antigravity.svg -> https://antigravity.google/
     Adaptado: los desenfoques y la máscara del original se sustituyen por degradados radiales.
@@ -8,6 +30,10 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   bitwarden.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.bitwarden.desktop.png
     Bitwarden, icono oficial distribuido por Flathub.
   chatgpt.png -> https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-180x180.9e0103ce69.png
+  chromium.png -> copia de system/chromium.png
+    Autores de Chromium, BSD-3-Clause (licenses/BSD-3-Clause-chromium.txt).
+  menu-*.svg, toolchain.svg -> dibujos propios de swayshell, no oficiales (licencia del repositorio, MIT).
+    Las entradas que aún no tienen fichero figuran en web/PENDIENTES.tsv.
   claude.png -> https://claude.ai/images/claude_app_icon.png
   codex.png -> https://openvsx.eclipsecontent.org/openai/chatgpt/alpine-arm64/26.51209.41427/blossom.dark.png
   corsair-hub.png -> https://www.corsair.com/web-hub/index.html
@@ -30,6 +56,7 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   run-exe.svg -> https://raw.githubusercontent.com/wine-mirror/wine/master/dlls/wineandroid.drv/wine.svg
     Adaptado: se quitan los filtros de desenfoque, los metadatos y los datos de editor, y las
     referencias url() de style pasan a atributos.
+    Icono del proyecto Wine, LGPL-2.1-or-later (licenses/LGPL-2.1.txt).
   rustdesk.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.rustdesk.RustDesk.png
     RustDesk, icono oficial distribuido por Flathub; proyecto bajo AGPL-3.0.
   signal.png -> https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/build/icons/png/512x512.png
