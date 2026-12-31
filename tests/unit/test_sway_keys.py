@@ -216,18 +216,64 @@ class SwayKeysTests(unittest.TestCase):
         self.assertEqual(self.captures(), [])
 
     def test_a_missing_notify_send_alone_is_offered_too(self):
+        # The capture happens anyway; clip never notifies, so it offers nothing.
         self.stub("dnf5", "exit 99\n")
         self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n')
+        self.stub("grim", 'printf "grim\\n" >> "$LOG"\nprintf PNGDATA\n')
         (self.bin / "notify-send").unlink()
+        for tool in ("cat", "date", "mkdir", "mktemp", "rm"):
+            (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
         self.env["PATH"] = str(self.bin)
         words = ("--hold", "--", "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install", "libnotify")
-        for action in ("full", "region", "clip"):
+        offer = "".join(f"foot <{word}>\n" for word in words)
+        for action, saved, expected in (("full", 1, "grim\n" + offer),
+                                        ("region", 2, "grim\n" + offer),
+                                        ("clip", 2, "grim\n")):
             with self.subTest(action=action):
                 self.log.unlink(missing_ok=True)
                 result = self.run_helper(action)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.log.read_text(), "".join(f"foot <{word}>\n" for word in words))
-        self.assertEqual(self.captures(), [])
+                self.assertEqual(self.log.read_text(), expected)
+                self.assertEqual(len(self.captures()), saved)
+
+    def open_install_terminal(self, action):
+        """Press a key with something missing and leave its terminal open."""
+        self.stub("dnf5", "exit 99\n")
+        self.stub("foot", 'printf "foot\\n" >> "$LOG"\n'
+                  '[ -z "${HOLD:-}" ] || { echo ready; read -r _ || :; }\n')
+        for tool in ("cat", "date", "flock", "mkdir", "mktemp", "rm"):
+            (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
+        self.env["PATH"] = str(self.bin)
+        terminal = subprocess.Popen(  # noqa: S603 - repository helper with a test action
+            [str(HELPER), action], env={**self.env, "HOLD": "1"}, cwd=str(self.home),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(terminal.communicate, timeout=60)
+        self.assertEqual(terminal.stdout.readline(), "ready\n")
+        return terminal
+
+    def test_print_works_again_while_the_install_terminal_is_still_open(self):
+        (self.bin / "slurp").rename(self.bin / "slurp.missing")
+        terminal = self.open_install_terminal("full")
+        (self.bin / "slurp.missing").rename(self.bin / "slurp")  # Installed; foot stays open.
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.captures()), 1)
+        self.assertIsNone(terminal.poll())
+
+    def test_no_key_opens_a_second_install_terminal(self):
+        (self.bin / "grim").unlink()
+        terminal = self.open_install_terminal("region")
+        for action in ("region", "clip", "full"):
+            with self.subTest(action=action):
+                result = self.run_helper(action)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual(self.log.read_text(), "foot\n")
+        terminal.communicate(timeout=60)
+        self.assertEqual(self.run_helper("region").returncode, 0)
+        self.assertEqual(self.log.read_text(), "foot\nfoot\n")
+
+    def test_shell_tests_are_separated_from_their_operators(self):
+        self.assertNotRegex(HELPER.read_text(), r"(&&|\|\|)\[")
 
     def test_without_an_installer_a_missing_notify_send_does_not_block_the_capture(self):
         (self.bin / "notify-send").unlink()

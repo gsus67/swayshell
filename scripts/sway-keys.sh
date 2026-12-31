@@ -73,19 +73,16 @@ fi
 # Print sends `full` and Shift+Print `region`: the names stay so that bindings already
 # loaded work without a Sway reload. `full` selects an area, saves it and copies it;
 # `region` saves the whole screen.
-# One selector at a time: another press does nothing while one is open.
 runtime=${XDG_RUNTIME_DIR:-}
-if [ "$1" = full ] &&[ -d "$runtime" ] && [ -w "$runtime" ] && command -v flock >/dev/null 2>&1; then
-    exec 9>>"$runtime/swayshell-capture.lock"
-    flock -n 9 || exit 0
-fi
+locks=false
+if [ -d "$runtime" ] && [ -w "$runtime" ] && command -v flock >/dev/null 2>&1; then locks=true; fi
 
 # An update does not run the installer, so the key itself offers what is missing,
 # in a terminal where sudo and dnf ask before doing anything.
 case $1 in
     full) tools='grim slurp wl-copy notify-send' ;;
     region) tools='grim notify-send' ;;
-    clip) tools='grim wl-copy notify-send' ;;
+    clip) tools='grim wl-copy' ;;
 esac
 packages=
 for tool in $tools; do
@@ -96,14 +93,22 @@ for tool in $tools; do
         *) packages="$packages $tool" ;;
     esac
 done
-if [ -n "$packages" ]; then
-    if command -v dnf5 >/dev/null 2>&1 && terminal=$(command -v foot); then
-        # --hold keeps a dnf5 error readable. The list only holds the fixed names above.
-        # shellcheck disable=SC2086
-        exec "$terminal" --hold -- /usr/bin/sudo -- /usr/bin/dnf5 install $packages
+# Replaces this process with the installer terminal; returns when it cannot or must not.
+offer_packages() {
+    if ! command -v dnf5 >/dev/null 2>&1 || ! terminal=$(command -v foot); then return 0; fi
+    # One installer terminal at a time: foot inherits this lock and keeps it until closed.
+    if [ "$locks" = true ]; then
+        exec 8>>"$runtime/swayshell-capture-install.lock"
+        flock -n 8 || return 0
     fi
-    # Without a way to install them, only a missing notification can be skipped.
-    [ "$packages" = ' libnotify' ] || exit 0
+    # --hold keeps a dnf5 error readable. The list only holds the fixed names above.
+    # shellcheck disable=SC2086
+    exec "$terminal" --hold -- /usr/bin/sudo -- /usr/bin/dnf5 install $packages
+}
+# A missing notification never blocks a capture: libnotify alone is offered at the end.
+if [ -n "$packages" ] && [ "$packages" != ' libnotify' ]; then
+    offer_packages
+    exit 0
 fi
 
 if [ "$1" = clip ]; then
@@ -120,6 +125,11 @@ if [ "$1" = clip ]; then
     exit
 fi
 if [ "$1" = full ]; then
+    # One selector at a time: another press does nothing while one is open.
+    if [ "$locks" = true ]; then
+        exec 9>>"$runtime/swayshell-capture.lock"
+        flock -n 9 || exit 0
+    fi
     geometry=$(slurp) || exit 0
     [ -n "$geometry" ] || exit 0
     exec 9>&-
@@ -212,4 +222,5 @@ with using_language(configured_language()):
     done
     notify-send -- "$title" "$body" || :
 fi
+if [ "$packages" = ' libnotify' ]; then offer_packages; fi
 exit "$status"

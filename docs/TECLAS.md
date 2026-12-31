@@ -73,8 +73,11 @@ wl-copy fallan termina con error en lugar de copiar datos vacíos.
 
 `grim`, `slurp`, `wl-clipboard` y `libnotify` vienen con la instalación base.
 Actualizar swayshell no instala paquetes: si al pulsar una de estas teclas falta
-alguno en Fedora, se abre foot con `sudo dnf5 install`, que pide la clave y
-confirmación; después hay que volver a pulsar la tecla. Los atajos no cambian,
+`grim`, `slurp` o `wl-clipboard` (los que use esa tecla) en Fedora, se abre foot con
+`sudo dnf5 install`, que pide la clave y confirmación; tras instalar hay que volver a
+pulsar la tecla, aunque esa terminal siga abierta. Mientras siga abierta, ninguna de
+estas teclas abre una segunda. Si solo falta `libnotify`, la captura se hace sin aviso
+y después Print y Shift+Print ofrecen instalarlo. Los atajos no cambian,
 así que quien actualiza tiene el nuevo comportamiento sin recargar Sway.
 
 No se ofrece captura de la ventana enfocada porque jq no es una dependencia
