@@ -1,5 +1,7 @@
 """El control `privacy` del CI detecta correos y datos de sesión sin imprimirlos."""
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,7 +54,11 @@ def webp(*chunks: tuple[bytes, bytes]) -> bytes:
 class ScanTest(unittest.TestCase):
     def test_emails_are_found(self):
         for text in (PERSON, f"<{PERSON}>", f"mailto:{PERSON}", f"_{PERSON}_", PERSON.replace(AT, "%40"),
-                     "\0".join(PERSON), "nombre.apellido+x" + AT + "sub.dominio.org"):
+                     "\0".join(PERSON), "nombre.apellido+x" + AT + "sub.dominio.org",
+                     PERSON.replace(AT, "&#64;"), PERSON.replace(AT, "&#x40;"), PERSON.replace(AT, "&commat;"),
+                     PERSON.replace(AT, "%26%2364%3B"), '"persona falsa"' + AT + "correo-real.es",
+                     "&quot;persona&quot;" + AT + "correo-real.es", "noreply" + AT + "correo-real.es",
+                     "no-reply" + AT + "correo-real.es"):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan(text))
 
@@ -62,7 +68,9 @@ class ScanTest(unittest.TestCase):
                      "icono" + AT + "2x.png", "getty" + AT + "tty1.service", "user" + AT + "1000.service",
                      "uses: actions/checkout" + AT + "3d3c42e5", "npm i paquete" + AT + "1.2.3",
                      "paquete" + AT + "1.2.3-beta.rc", "python" + AT + "3.12.rb", "openssl" + AT + "3.rb",
-                     "a" + AT + "override.conf", "git" + AT + "gitlab.com:x/y"):
+                     "a" + AT + "override.conf", "git" + AT + "gitlab.com:x/y",
+                     "noreply" + AT + "openai.com", "noreply" + AT + "github.com",
+                     '"a" + "' + AT + 'correo-real.es"', '["x","' + AT + 'correo-real.es"]'):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([], privacy_check.scan(text))
 
@@ -188,11 +196,18 @@ class CheckTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", message, **identity)
         return self.git("rev-parse", "HEAD")
 
-    def run_check(self, head: str | None = None, **env: str) -> subprocess.CompletedProcess:
+    def event(self, content: str) -> str:
+        path = self.repo / ".git" / "event.json"
+        path.write_text(content, encoding="utf-8")
+        return str(path)
+
+    def run_check(self, head: str | None = None, title: str = "Cambio", body: str | None = "",
+                  **env: str) -> subprocess.CompletedProcess:
         base = {key: value for key, value in os.environ.items()
-                if key not in {"BASE_SHA", "HEAD_SHA", "PR_TITLE", "PR_BODY", "GITHUB_EVENT_NAME"}}
+                if key not in {"BASE_SHA", "HEAD_SHA", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH"}}
         if head:
-            base.update(BASE_SHA=self.base, HEAD_SHA=head, GITHUB_EVENT_NAME="pull_request")
+            event = self.event(json.dumps({"pull_request": {"title": title, "body": body}}))
+            base.update(BASE_SHA=self.base, HEAD_SHA=head, GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=event)
         return subprocess.run(  # noqa: S603 - this interpreter and the versioned script
             [sys.executable, "-I", str(SCRIPT)], cwd=self.repo, capture_output=True,
             text=True, timeout=60, check=False, env={**base, **env})
@@ -207,8 +222,10 @@ class CheckTest(unittest.TestCase):
 
     def test_clean_pull_request_passes(self):
         head = self.commit("cambio\n\nCo-Authored-By: Claude <noreply" + AT + "anthropic.com>")
-        result = self.run_check(head, PR_TITLE="Cambio", PR_BODY="")
-        self.assertEqual(0, result.returncode, result.stderr)
+        for body in ("", None):  # GitHub manda null si el PR no tiene cuerpo
+            with self.subTest(body=body):
+                result = self.run_check(head, body=body)
+                self.assertEqual(0, result.returncode, result.stderr)
 
     def test_file_reports_name_and_line_only(self):
         self.commit("cambio", files={"notas.md": f"uno\n{PERSON}\n{CHAT}\n"})
@@ -256,12 +273,26 @@ class CheckTest(unittest.TestCase):
 
     def test_title_and_body_are_checked_as_data(self):
         head = self.commit("cambio")
-        result = self.run_check(head, PR_TITLE=f"$(touch pwned) {PERSON}", PR_BODY=f"texto\r\n{CHAT}\r\n")
+        result = self.run_check(head, title=f"$(touch pwned) {PERSON}", body=f"texto\r\n{CHAT}\r\n")
         self.assert_finding(result, "título del PR, línea 1", "cuerpo del PR, línea 2")
         self.assertFalse((self.repo / "pwned").exists())
 
     def test_pull_request_without_commit_range_fails(self):
         result = self.run_check(GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(2, result.returncode, result.stderr)
+
+    def test_pull_request_without_readable_title_and_body_fails(self):
+        head = self.commit("cambio")
+        for content in (None, "", PERSON, "{}", '{"pull_request": {"body": ""}}',
+                        '{"pull_request": {"title": "x"}}', '{"pull_request": {"title": null, "body": ""}}',
+                        '{"pull_request": {"title": "x", "body": 1}}'):
+            with self.subTest(content=(content or "").replace(AT, " at ")):
+                path = str(self.repo / "no-existe.json") if content is None else self.event(content)
+                result = self.run_check(BASE_SHA=self.base, HEAD_SHA=head, GITHUB_EVENT_NAME="pull_request",
+                                        GITHUB_EVENT_PATH=path)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertNotIn(PERSON, result.stdout + result.stderr)
+        result = self.run_check(BASE_SHA=self.base, HEAD_SHA=head, GITHUB_EVENT_NAME="pull_request")
         self.assertEqual(2, result.returncode, result.stderr)
 
     def test_unknown_commit_fails_closed(self):
@@ -273,12 +304,13 @@ class RepositoryTest(unittest.TestCase):
     def test_the_repository_files_pass(self):
         self.assertEqual([], list(privacy_check.check_files(ROOT)))
 
-    def test_workflow_passes_third_party_text_only_through_the_environment(self):
+    def test_workflow_keeps_third_party_text_out_of_the_log(self):
         text = (ROOT / ".github" / "workflows" / "privacy.yml").read_text(encoding="utf-8")
         block = jobs(text)["privacy"]
         self.assertIn("fetch-depth: 0", block)
-        for name, field in (("PR_TITLE", "title"), ("PR_BODY", "body")):
-            self.assertIn(f"{name}: ${{{{ github.event.pull_request.{field} }}}}", block)
+        # El registro imprime el `env:` de cada paso: del evento solo pueden entrar los dos commits.
+        self.assertEqual(["github.event.pull_request.base.sha", "github.event.pull_request.head.sha"],
+                         re.findall(r"github\.event\b[\w.]*", text))
         self.assertEqual(["        run: python3 -I tests/privacy_check.py"],
                          [line for line in block.splitlines() if "run:" in line])
 

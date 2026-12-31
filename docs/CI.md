@@ -115,7 +115,11 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   sesión de un asistente de IA en los archivos versionados o, en un PR, en los
   mensajes y nombres de sus commits y en su título y cuerpo; además, autor y
   confirmante de cada commit deben usar una dirección noreply de GitHub. El
-  registro solo dice archivo y línea o hash del commit, nunca el valor. En las
+  registro solo dice archivo y línea o hash del commit, nunca el valor; por eso
+  el título y el cuerpo se leen del JSON del evento y no pasan por el `env:` del
+  paso, que GitHub Actions imprime. En los textos, las únicas direcciones
+  `noreply` admitidas son las de la lista exacta del script y las de
+  `users.noreply.github.com`. En las
   imágenes PNG, JPEG y WEBP revisa los metadatos, no los píxeles comprimidos; un
   texto comprimido de un PNG dañado o cortado también lo hace fallar. La
   lógica y las excepciones explícitas están en `tests/privacy_check.py` y las

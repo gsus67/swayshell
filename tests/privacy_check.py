@@ -1,13 +1,16 @@
 """Falla si aparece un correo electrónico o un dato de sesión de un asistente de IA (job `privacy` del CI).
 
 Uso: `python3 -I tests/privacy_check.py` desde la raíz del repositorio. Revisa los archivos versionados y, en un PR,
-además los mensajes, autores y confirmantes de los commits `BASE_SHA..HEAD_SHA` y el título y el cuerpo del PR
-(`PR_TITLE`, `PR_BODY`). Todo lo del PR es texto de terceros y llega solo por variables de entorno.
+además los mensajes, autores y confirmantes de los commits `BASE_SHA..HEAD_SHA` y el título y el cuerpo del PR.
+El título y el cuerpo son texto de terceros y se leen del JSON del evento (`GITHUB_EVENT_PATH`): nunca por el `env:`
+del paso, porque GitHub Actions imprime ese bloque con sus valores en el registro.
 
 Los registros del CI son públicos: NUNCA se imprime el valor encontrado, solo el motivo y dónde está (archivo y línea
 o hash del commit). Si el propio nombre de un archivo es un hallazgo, se sustituye por su posición en `git ls-files`.
 Códigos de salida: 0 limpio, 1 hay hallazgos, 2 no se pudo revisar.
 """
+import html
+import json
 import os
 import re
 import subprocess
@@ -20,7 +23,11 @@ from urllib.parse import unquote
 GIT = "/usr/bin/git"
 
 # La parte local se acota a 64 caracteres: sin tope, una línea larga cuesta un tiempo cuadrático.
-EMAIL = re.compile(r"([\w.%+-]{1,64})@((?:(?:[^\W_]|-)+\.)+(?:xn--[A-Za-z0-9-]+|[^\W\d_]{2,}))")
+# La parte local puede ir entre comillas; sin espacios en los extremos y con alguna letra o número, para no
+# tomar por dirección el código que hay entre dos cadenas.
+EMAIL = re.compile(
+    r'([\w.%+-]{1,64}|"(?=[^"\n]{0,62}\w)[^"\s\\](?:[^"\n]{0,62}[^"\s\\])?")'
+    r"@((?:(?:[^\W_]|-)+\.)+(?:xn--[A-Za-z0-9-]+|[^\W\d_]{2,}))")
 # Dominios reservados para ejemplos y pruebas (ellos y sus subdominios).
 EXAMPLE_DOMAINS = ("example", "example.com", "example.net", "example.org", "invalid", "localhost", "test")
 # `nombre@2x.png`, `unidad@instancia.service` o `unidad@override.conf` son nombres de archivo o unidades
@@ -31,10 +38,16 @@ FILE_SUFFIXES = frozenset({
 })
 # `paquete@1.2.3-beta.rc` es una versión, no un dominio.
 VERSION_DOMAIN = re.compile(r"v?\d+\.\d+[.-]")
-# Cuentas de servicio, no personas; `git` es el usuario de los remotos SSH.
-SERVICE_LOCALS = frozenset({"git", "noreply", "no-reply"})
-# Dirección de servicio que firma los commits de Dependabot.
-ALLOWED_ADDRESSES = frozenset({"support" + "@" + "github.com"})
+# `git` es el usuario de los remotos SSH, no una persona.
+SERVICE_LOCALS = frozenset({"git"})
+# Direcciones de servicio exactas: la firma de Dependabot, el confirmante web de GitHub y las colas
+# `Co-Authored-By` de los asistentes. Un `noreply` de otro dominio es un hallazgo.
+ALLOWED_ADDRESSES = frozenset({
+    "support" + "@" + "github.com",
+    "noreply" + "@" + "github.com",
+    "noreply" + "@" + "anthropic.com",
+    "noreply" + "@" + "openai.com",
+})
 # Créditos de terceros y datos de prueba ya existentes: solo ese dominio y solo en ese archivo.
 ALLOWED_IN_FILE = {
     ".github/workflows/security.yml": frozenset({"otro.host"}),
@@ -178,12 +191,15 @@ def email_allowed(path: str | None, local: str, domain: str) -> bool:
 
 
 def scan(text: str, path: str | None = None) -> list[tuple[int, str]]:
-    """Devuelve (línea, motivo) de cada hallazgo, sin el valor. Mira también el texto sin NUL ni `%XX`."""
+    """Devuelve (línea, motivo) de cada hallazgo, sin el valor.
+
+    Mira también el texto sin NUL, sin `%XX` y sin entidades HTML.
+    """
     found = set()
     variants = [text, text.replace("\0", "")] if "\0" in text else [text]
     for variant in variants:
         for number, line in enumerate(variant.split("\n"), 1):
-            for candidate in {line, unquote(line)}:
+            for candidate in {line, unquote(line), html.unescape(unquote(line))}:
                 if "@" in candidate and any(
                         not email_allowed(path, *match.groups()) for match in EMAIL.finditer(candidate)):
                     found.add((number, "correo electrónico"))
@@ -237,15 +253,25 @@ def check_commits(root: Path, base: str, head: str) -> Iterator[str]:
             yield f"commit {sha}: {reason} en el mensaje o en los nombres"
 
 
+def pull_request_texts(env: Mapping[str, str]) -> tuple[tuple[str, str], tuple[str, str]]:
+    """Título y cuerpo del PR desde el JSON del evento; si no se pueden leer, el control falla."""
+    pull_request = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["pull_request"]
+    title, body = pull_request["title"], pull_request["body"]
+    if not isinstance(title, str) or not isinstance(body, str | None):
+        raise ValueError("el evento no trae el título y el cuerpo del PR")
+    return ("título del PR", title), ("cuerpo del PR", body or "")
+
+
 def check(root: Path, env: Mapping[str, str]) -> Iterator[str]:
     yield from check_files(root)
     base, head = env.get("BASE_SHA", ""), env.get("HEAD_SHA", "")
     # En un PR los dos son obligatorios: si faltan, no se da por limpio lo que no se ha revisado.
     if base or head or env.get("GITHUB_EVENT_NAME") == "pull_request":
         yield from check_commits(root, base, head)
-    for label, variable in (("título del PR", "PR_TITLE"), ("cuerpo del PR", "PR_BODY")):
-        for number, reason in scan(env.get(variable, "")):
-            yield f"{label}, línea {number}: {reason}"
+    if env.get("GITHUB_EVENT_NAME") == "pull_request":
+        for label, text in pull_request_texts(env):
+            for number, reason in scan(text):
+                yield f"{label}, línea {number}: {reason}"
 
 
 def main() -> int:
