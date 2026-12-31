@@ -522,7 +522,7 @@ class SwayKeysTests(unittest.TestCase):
     def test_no_lock_in_a_runtime_folder_of_another_user(self):
         shared = Path("/tmp")  # noqa: S108 - writable by all, owned by root
         if shared.stat().st_uid == os.getuid():
-            self.skipTest("/tmp belongs to the user running the tests")
+            self.skipTest("the user running the tests owns the shared folder")
         self.env["XDG_RUNTIME_DIR"] = str(shared)
         self.stub("flock", 'printf "flock\\n" >> "$LOG"\n')
         result = self.run_helper("full")
