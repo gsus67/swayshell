@@ -91,6 +91,26 @@ assert.deepEqual(crops(screen([view(2, 1000, 0, 400, 600)], [], {transform: '90'
 assert.deepEqual(Object.keys(crops(screen([view(2, 1000, 0, 400, 600)], [], {transform: 'normal'}))), ['2']);
 assert.deepEqual(crops(null), {});
 assert.deepEqual(crops(tree), {});
+// Pictures for later: one capture per output, never enlarged.
+const cut = (output, width, height) => ({output, x: 0, y: 0, width, height});
+assert.deepEqual(clean(model.captureJobs({2: cut('DP-1', 960, 540), 3: cut('DP-2', 100, 80),
+    4: cut('DP-1', 400, 1440)})).map(job => [job.output,
+    job.windows.map(window => [window.id, window.width, window.height])]),
+    [['DP-1', [[2, 480, 270], [4, 100, 360]]], ['DP-2', [[3, 100, 80]]]]);
+assert.deepEqual(clean(model.captureJobs({})), []);
+// Multiplied back by the pixel ratio of the screen, a picture stays within its size.
+for (const [ratio, width, height, asked] of [[1, 480, 360, [480, 360]], [2, 480, 360, [240, 180]],
+    [2, 320, 333, [160, 166]], [1.25, 480, 360, [384, 288]], [1.25, 479, 359, [383, 287]], [2, 1, 1, [1, 1]]]) {
+    const size = model.grabSize(width, height, ratio);
+    assert.deepEqual([size.width, size.height], asked);
+    assert.ok(Math.round(size.width * ratio) <= Math.max(width, ratio));
+    assert.ok(Math.round(size.height * ratio) <= Math.max(height, ratio));
+}
+// Only of open windows, and only the newest ones.
+const taken = Object.fromEntries(Array.from({length: 30}, (_, index) => [index + 1, {at: index}]));
+assert.deepEqual(Object.keys(model.keepFrames(taken, [1, 2, 99])), ['1', '2']);
+assert.deepEqual(Object.keys(model.keepFrames(taken, Object.keys(taken).map(Number))),
+    Array.from({length: 24}, (_, index) => String(index + 7)));
 assert.equal(model.command(5, 'kill'), '[con_id=5] kill');
 for (const bad of [0, -1, '2', '2] kill; exec bad', NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])
     assert.equal(model.command(bad, 'focus'), '');
