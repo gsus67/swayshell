@@ -76,6 +76,24 @@ class ScanTest(unittest.TestCase):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([], privacy_check.scan(text))
 
+    def test_git_user_passes_only_as_ssh_remote(self):
+        address = "git" + AT + "correo-real.es"
+        for text in (address + ":alguien/repo.git", address + ":~/repo", address + ":/srv/repo",
+                     "ssh://" + address + "/repo.git", "git+ssh://" + address + ":22/repo"):
+            with self.subTest(text=text.replace(AT, " at ")):
+                self.assertEqual([], privacy_check.scan(text))
+        for text in (address, f"<{address}>", "mailto:" + address, address + ": hola",
+                     "https://" + address, f"ssh://servidor {address}"):
+            with self.subTest(text=text.replace(AT, " at ")):
+                self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan(text))
+
+    def test_domain_that_looks_like_a_version_unit_or_file_is_found(self):
+        for domain in ("1.2.correo-real.es", "1.2-correo.es", "v2.0.correo-real.es", "correo-real.target",
+                       "correo-real.es.target", "correo-real.es.png", "correo-real.es.conf",
+                       "correo-real.es-foto.jpg", "correo-real.es.service"):
+            with self.subTest(domain=domain):
+                self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan("persona" + AT + domain))
+
     def test_long_local_part_and_numeric_domain_are_found(self):
         for text in ("x" * 100 + AT + "correo-real.es", "persona" + AT + "163.com"):
             with self.subTest(text=text[-12:].replace(AT, " at ")):
@@ -118,6 +136,11 @@ class ScanTest(unittest.TestCase):
             "https://opncd" + ".ai/share/" + ITEM,
             "https://opencode" + ".ai/s/" + ITEM,
             "~/.claude" + "/projects/-home-x-repo/" + uuid + ".jsonl",
+            "https://claude" + ".com/code/session_" + ITEM,
+            "gemini" + " --resume " + uuid,
+            "~/.codex" + "/sessions/2026/01/02/rollout.jsonl",
+            "~/.codex" + "/sessions/rollout-2026-01-02.jsonl",
+            "/home/x/.codex" + "/sessions/" + uuid + ".jsonl",
         )
         for text in samples:
             with self.subTest(text=text[:12]):
@@ -128,6 +151,7 @@ class ScanTest(unittest.TestCase):
                      "https://chatgpt" + ".com/cdn/assets/a.png", "https://grok" + ".com/images/a.png",
                      "https://claude" + ".ai/code/routines", "https://claude" + ".ai/code/onboarding",
                      "proces" + "ses_" + "abcd1234" * 3,
+                     "https://claude" + ".com/code", "~/.codex" + "/sessions/", "gemini" + " --resume latest",
                      "Co-Authored-By: Claude <noreply" + AT + "anthropic.com>"):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([], privacy_check.scan(text))

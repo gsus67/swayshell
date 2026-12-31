@@ -31,15 +31,19 @@ EMAIL = re.compile(
 # Dominios reservados para ejemplos y pruebas (ellos y sus subdominios).
 EXAMPLE_DOMAINS = ("example", "example.com", "example.net", "example.org", "invalid", "localhost", "test")
 # `nombre@2x.png`, `unidad@instancia.service` o `unidad@override.conf` son nombres de archivo o unidades
-# systemd, no correos.
+# systemd, no correos. Sin `target`: es un dominio de primer nivel.
 FILE_SUFFIXES = frozenset({
     "conf", "gif", "ico", "jpeg", "jpg", "png", "rb", "svg", "webp",
-    "automount", "device", "mount", "path", "scope", "service", "slice", "socket", "swap", "target", "timer",
+    "automount", "device", "mount", "path", "scope", "service", "slice", "socket", "swap", "timer",
 })
-# `paquete@1.2.3-beta.rc` es una versión, no un dominio.
-VERSION_DOMAIN = re.compile(r"v?\d+\.\d+[.-]")
-# `git` es el usuario de los remotos SSH, no una persona.
-SERVICE_LOCALS = frozenset({"git"})
+# Antes de esa extensión solo cabe un nombre sin puntos o una versión: con otro punto es un dominio.
+FILE_STEM = re.compile(r"[^.]+|v?\d+(?:\.\d+)*")
+# `paquete@1.2.3-beta.rc` es una versión, no un dominio: tiene que serlo entera.
+VERSION_DOMAIN = re.compile(
+    r"v?\d+(?:\.\d+)+-(?:alpha|beta|canary|dev|next|nightly|pre|preview|rc)(?:\.(?:alpha|beta|rc|\d+))*")
+# `git` es el usuario de los remotos SSH: solo ahí (`git@servidor:ruta` o tras `ssh://`) no es un correo.
+SSH_USER = "git"
+SSH_PATH = re.compile(r":\.?[\w~/${]")
 # Direcciones de servicio exactas: la firma de Dependabot, el confirmante web de GitHub y las colas
 # `Co-Authored-By` de los asistentes. Un `noreply` de otro dominio es un hallazgo.
 ALLOWED_ADDRESSES = frozenset({
@@ -63,6 +67,7 @@ SESSIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     rf"claude\.ai/(?:chat|share|project|artifact|public/artifacts)/{ID}",
     # En `code/` el identificador lleva alguna cifra: sin ella es una página pública (`code/routines`).
     rf"claude\.ai/code/(?:[A-Za-z_-]+/)?(?=[A-Za-z_-]*\d){ID}",
+    rf"claude\.com/code/session_{ID}",
     rf"(?:opncd\.ai/(?:s|share)|opencode\.ai/s)/{ID}",
     rf"(?:chatgpt\.com|chat\.openai\.com)/(?:c|s|share|g/[\w-]+/c|codex(?:/cloud)?/tasks)/{ID}",
     rf"(?:gemini\.goo[g]le\.com/(?:app|share)|g\.co/gemini/share)/{ID}",
@@ -80,10 +85,12 @@ SESSIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     # sin él, una línea larga cuesta un tiempo cuadrático).
     r"session_01[A-Za-z0-9]{20,}",
     r"(?<![A-Za-z0-9])ses_[A-Za-z0-9]{20,}",
-    (r"(?:claude|codex|grok)\s(?:[^\n]{0,200}?\s)?(?:--resume|resume|--session-id|-r)[\s=]+[\"']?"
+    (r"(?:claude|codex|gemini|grok)\s(?:[^\n]{0,200}?\s)?(?:--resume|resume|--session-id|-r)[\s=]+[\"']?"
      r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
     # Ruta a la transcripción local de una sesión.
     r"\.claude/projects/\S{0,200}?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+    # En Codex van por fecha (`sessions/AAAA/…/rollout-…`); nombrar la carpeta a secas no es un hallazgo.
+    r"\.codex/sessions/(?:\d{4}/|rollout-\d|\S{0,200}?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})",
 ))
 
 # Arroba escrita como escape (`\u0040`, con una o más barras). Solo empieza en la primera barra: tiempo lineal.
@@ -188,15 +195,21 @@ def without_pixels(data: bytes) -> bytes:
 def email_allowed(path: str | None, local: str, domain: str) -> bool:
     """True si la dirección es legítima; `path` es el archivo donde aparece, o None fuera de los archivos."""
     domain = domain.lower()
+    stem, _, suffix = domain.rpartition(".")
     return (
         any(domain == known or domain.endswith(f".{known}") for known in EXAMPLE_DOMAINS)
-        or domain.rsplit(".", 1)[-1] in FILE_SUFFIXES
-        or VERSION_DOMAIN.match(domain) is not None
+        or (suffix in FILE_SUFFIXES and FILE_STEM.fullmatch(stem) is not None)
+        or VERSION_DOMAIN.fullmatch(domain) is not None
         or domain == "users.noreply.github.com"
-        or local.lower() in SERVICE_LOCALS
         or f"{local}@{domain}".lower() in ALLOWED_ADDRESSES
         or domain in ALLOWED_IN_FILE.get(path or "", ())
     )
+
+
+def ssh_remote(text: str, match: re.Match[str]) -> bool:
+    """True si la coincidencia de `EMAIL` en `text` es el usuario y el servidor de un remoto SSH."""
+    return match[1].lower() == SSH_USER and (
+        text.endswith("ssh://", 0, match.start()) or SSH_PATH.match(text, match.end()) is not None)
 
 
 def scan(text: str, path: str | None = None) -> list[tuple[int, str]]:
@@ -212,7 +225,8 @@ def scan(text: str, path: str | None = None) -> list[tuple[int, str]]:
             decoded = {line, once, html.unescape(once), html.unescape(unquote(once))}
             for candidate in decoded | {ESCAPED_AT.sub("@", item) for item in decoded}:
                 if "@" in candidate and any(
-                        not email_allowed(path, *match.groups()) for match in EMAIL.finditer(candidate)):
+                        not (ssh_remote(candidate, match) or email_allowed(path, *match.groups()))
+                        for match in EMAIL.finditer(candidate)):
                     found.add((number, "correo electrónico"))
                 if any(pattern.search(candidate) for pattern in SESSIONS):
                     found.add((number, "dato de sesión de un asistente de IA"))
