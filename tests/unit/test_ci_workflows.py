@@ -238,11 +238,11 @@ class CiPolicyTest(unittest.TestCase):
             self.assertGreater(int(declared[0]), 0, job)
             self.assertLessEqual(int(declared[0]), 60, job)
 
-    def test_unit_is_split_in_four_shards_that_cannot_diverge_from_the_split(self):
+    def test_unit_is_split_in_eight_shards_that_cannot_diverge_from_the_split(self):
         # El reparto (tests/ci_shards.py) recibe el número de shard y el tamaño de la matriz: el workflow no
         # repite el total en ningún otro sitio, y el nombre del job (que da el del check) lo muestra.
         block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit-shard"]
-        self.assertRegex(block, r"(?m)^    strategy:\n(?:      .*\n)*?      matrix:\n        shard: \[1, 2, 3, 4\]\n")
+        self.assertRegex(block, r"(?m)^    strategy:\n(?:      .*\n)*?      matrix:\n        shard: \[1, 2, 3, 4, 5, 6, 7, 8\]\n")
         self.assertRegex(block, r"(?m)^      fail-fast: false$")
         self.assertRegex(block, r"(?m)^          SHARD: \$\{\{ matrix\.shard \}\}$")
         self.assertRegex(block, r"(?m)^          TOTAL: \$\{\{ strategy\.job-total \}\}$")

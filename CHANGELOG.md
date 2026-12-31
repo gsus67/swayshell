@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
+  22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
+  llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
+  algún shard falla o se cancela.
 - **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
   progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
   tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.

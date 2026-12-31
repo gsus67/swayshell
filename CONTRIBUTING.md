@@ -74,19 +74,19 @@ Para una regresión concreta, por ejemplo la política de CI:
 python3 -m unittest tests.unit.test_ci_workflows
 ```
 
-En CI la suite se reparte en 4 shards (`unit-shard` en `.github/workflows/unit.yml`) para que
+En CI la suite se reparte en 8 shards (`unit-shard` en `.github/workflows/unit.yml`) para que
 tarde menos: `tests/ci_shards.py` descubre los módulos `tests/unit/test*.py` y cada uno corre
 en exactamente un shard, así que un módulo nuevo entra solo. Los módulos de `SPLIT_MODULES` (hoy
-`test_install`, más de un tercio de la suite) se reparten prueba a prueba (`módulo.Clase.test_x`,
+`test_install`, más de un tercio de la suite, y `test_display`) se reparten prueba a prueba (`módulo.Clase.test_x`,
 leídas del código con `ast`), de modo que una clase o una prueba nueva de esos módulos también entra
 sola. Para ver o ejecutar lo que corre un shard:
 
 ```bash
-# Cambia el 1 por el shard (de 1 a 4). Si el reparto falla o el shard queda vacío, avisa y se
+# Cambia el 1 por el shard (de 1 a 8). Si el reparto falla o el shard queda vacío, avisa y se
 # detiene sin ejecutar nada (una sustitución vacía ejecutaría la suite entera).
 (
   set -euo pipefail
-  selection=$(python3 -B tests/ci_shards.py 1 4)
+  selection=$(python3 -B tests/ci_shards.py 1 8)
   mapfile -t modules <<< "$selection"
   if [[ ${#modules[@]} -eq 0 || -z ${modules[0]} ]]; then
     echo "El shard no recibe ningún módulo: no se ejecuta nada." >&2
@@ -96,7 +96,7 @@ sola. Para ver o ejecutar lo que corre un shard:
 )
 ```
 
-El check `unit` es el resumen de los cuatro shards: falla si algún shard falla, se cancela o se
+El check `unit` es el resumen de los ocho shards: falla si algún shard falla, se cancela o se
 omite. Si añades un módulo muy lento (decenas de segundos), apunta su duración en `WEIGHTS` de
 `tests/ci_shards.py` para mantener los shards equilibrados; si pesa tanto que un shard con él solo
 se pasaría del tiempo, añádelo también a `SPLIT_MODULES` (`tests/unit/test_ci_shards.py` lo avisa).
