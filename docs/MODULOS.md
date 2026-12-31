@@ -1114,8 +1114,9 @@ rechaza), y una fila por ajuste con su valor actual: resolución, frecuencia,
 escala (1, 1.2, 1.5 y 2) y orientación (0°, 90°, 180° y 270°, con un icono cada
 una). La lista de opciones de una fila solo se despliega al pulsarla (una a la
 vez; Esc o elegir una opción la pliega), la resolución y la frecuencia salen solo
-de entre los modos que anuncia Sway, con la recomendada marcada, y una fila sin
-nada que elegir solo dice el valor. Debajo van el brillo y la sincronización
+de entre los modos que anuncia Sway, con la resolución preferida del monitor y la
+frecuencia más alta de la resolución en uso marcadas como recomendadas, y una fila
+sin nada que elegir solo dice el valor. Debajo van el brillo y la sincronización
 adaptable (VRR), que solo se ofrece si Sway informa de cómo la tiene la
 pantalla: si no lo dice, o si responde que no la admite, el botón no se puede
 pulsar, se explica en un texto y no hay error ni se finge un cambio. De un

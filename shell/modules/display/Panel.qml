@@ -1008,6 +1008,11 @@ Item {
         return output.modes?.[0] ?? "";
     }
 
+    // El preferido suele anunciar una frecuencia baja: en Frecuencia se recomienda la más alta.
+    function fastest(output: var): string {
+        return rates(output).reduce((best, mode) => Number(rateOf(mode)) > Number(rateOf(best)) ? mode : best, "");
+    }
+
     function marked(text: string, preferred: bool): string {
         return preferred ? I18n.t("display.recommended_value", {value: text}) : text;
     }
@@ -1610,7 +1615,7 @@ Item {
             }
 
             Grid {
-                id: choices
+                id: monitorGrid
                 width: parent.width - panel.labelWidth - parent.spacing
                 columns: 2
                 spacing: Math.round(Theme.spacing / 4)
@@ -1623,7 +1628,7 @@ Item {
                         required property int index
                         objectName: "displayChoose"
                         ignoreAutoRepeat: true
-                        width: (choices.width - choices.spacing) / 2
+                        width: (monitorGrid.width - monitorGrid.spacing) / 2
                         elideLabel: true
                         label: I18n.t("display.monitor_label", {number: index + 1, name: modelData.name})
                         description: I18n.t("display.choose_monitor", {name: modelData.name})
@@ -1947,10 +1952,13 @@ Item {
 
                         Option {
                             required property string modelData
+                            readonly property bool preferred:
+                                modelData === panel.sizeOf(panel.recommended(entry.modelData))
                             owner: resolutionRow
                             objectName: "displayResolution" + modelData
-                            label: panel.marked(modelData, modelData === panel.sizeOf(panel.recommended(entry.modelData)))
-                            description: I18n.t("display.mode_change", {mode: modelData})
+                            label: panel.marked(modelData, preferred)
+                            // Es el nombre accesible: repite la marca para que el lector de pantalla la diga.
+                            description: panel.marked(I18n.t("display.mode_change", {mode: modelData}), preferred)
                             highlighted: panel.sizeOf(entry.modelData.mode) === modelData
                             interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
                                 && panel.revertible(entry.modelData)
@@ -1976,12 +1984,12 @@ Item {
 
                         Option {
                             required property string modelData
+                            readonly property bool preferred: modelData === panel.fastest(entry.modelData)
                             owner: rateRow
                             objectName: "displayMode" + modelData
                             label: panel.marked(panel.rateOf(modelData) === "" ? modelData
-                                : I18n.t("display.rate_value", {rate: panel.rateOf(modelData)}),
-                                modelData === panel.recommended(entry.modelData))
-                            description: I18n.t("display.mode_change", {mode: modelData})
+                                : I18n.t("display.rate_value", {rate: panel.rateOf(modelData)}), preferred)
+                            description: panel.marked(I18n.t("display.mode_change", {mode: modelData}), preferred)
                             highlighted: entry.modelData.mode === modelData
                             interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
                                 && panel.revertible(entry.modelData)

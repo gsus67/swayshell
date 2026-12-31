@@ -10,8 +10,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Pantallas, panel compacto.** Una sola vista: primero los monitores y, del elegido, las filas
-  Resolución, Frecuencia, Escala y Orientación, con la lista solo al pulsar la fila y la recomendada
-  marcada. Identificar y Escenas quedan al final.
+  Resolución, Frecuencia, Escala y Orientación, con la lista solo al pulsar la fila. Se marcan como
+  recomendadas la resolución preferida del monitor y la frecuencia más alta de la resolución en uso, y
+  el lector de pantalla también lo dice. Identificar y Escenas quedan al final.
 
 ## v0.1.138
 

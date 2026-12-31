@@ -905,6 +905,11 @@ ShellRoot {
             else if (verb === "spoken")
                 console.info("DISPLAY_SPOKEN " + find(panel, value).Accessible.description);
             else if (verb === "activate") find(panel, value).Accessible.pressAction();
+            // «named:control»: lo que se lee en el botón y el nombre que oye el lector de pantalla.
+            else if (verb === "named") {
+                const control = find(panel, value);
+                console.info("DISPLAY_NAMED " + JSON.stringify([control.label, control.Accessible.name]));
+            }
             else if (verb === "expire") panel.revertLeft = 0;
             // «press» y «focus» llevan «objectName/índice de pantalla»; el panel solo muestra los
             // ajustes de la pantalla elegida, así que antes se elige. El lienzo se «pulsa» moviendo
@@ -2815,6 +2820,31 @@ class PanelRestoreTests(unittest.TestCase):
         # Dos resoluciones y las dos frecuencias de la que se usa.
         self.assertEqual(self.looks(listing), [self.look(Canvas=1, Identify=1, Choose=2, Power=1, Row=4, Angle=4,
                                                          Resolution=2, Mode=2, Scale=4, Vrr=1, VrrNote=1)])
+
+    def test_the_recommended_mark_is_on_the_preferred_resolution_and_the_highest_rate(self):
+        # La pantalla anuncia primero su modo preferido, que no es el de mayor frecuencia.
+        fields = {"HDMI-A-1": {"mode": "1920x1080@60Hz",
+                               "modes": ["1920x1080@60Hz", "1920x1080@144Hz", "1280x720@60Hz"]}}
+        steps = ["idle", "choose:1",
+                 "open:displayResolution", "named:displayResolution1920x1080", "named:displayResolution1280x720",
+                 "open:displayMode", "named:displayMode1920x1080@60Hz", "named:displayMode1920x1080@144Hz"]
+        output = self.check_writes([], steps, [], [], fields=fields)
+
+        def option(texts, label, mode, recommended):
+            spoken = texts["display.mode_change"].replace("{mode}", mode)
+            if not recommended:
+                return [label, spoken]
+            return [texts["display.recommended_value"].replace("{value}", text) for text in (label, spoken)]
+
+        expected = []
+        for language in ("es", "en"):
+            texts = json.loads((ROOT / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
+            slow, fast = (texts["display.rate_value"].replace("{rate}", rate) for rate in ("60", "144"))
+            expected.append([option(texts, "1920x1080", "1920x1080", True),
+                             option(texts, "1280x720", "1280x720", False),
+                             option(texts, slow, "1920x1080@60Hz", False),
+                             option(texts, fast, "1920x1080@144Hz", True)])
+        self.assertIn([json.loads(line) for line in self.logged(output, "DISPLAY_NAMED")], expected)
 
     def window_driver(self):
         # Para que haya foco, el panel tiene que estar en una ventana.
