@@ -169,6 +169,16 @@ class VariantTest(AndroidTest):
                 self.assertEqual(commands, [android.prepare_command([str(image) for image in self.images])])
                 self.assertEqual(self.download.call_args.args[1], android.init_command(variant))
 
+    def test_a_failed_association_is_said_apart_from_the_installation(self):
+        self.store("GAPPS")
+        for failure in (OSError("read only"), subprocess.CalledProcessError(1, "xdg-mime")):
+            with self.subTest(type(failure).__name__):
+                self.said.clear()
+                self.patch(android.android_handler, "configure", side_effect=failure)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(android.install("gapps", self.host()), 1)
+                self.assertEqual(self.said, ["startmenu.android_association_failed"])
+
     def test_the_same_variant_is_not_downloaded_again(self):
         self.store("GAPPS")
         commands, _printed = self.install("gapps")
@@ -698,6 +708,18 @@ class RemoveTest(AndroidTest):
         self.waydroid.unlink()
         self.assert_link_reported(target)
         self.elevated.assert_not_called()
+
+    def test_the_links_that_stay_do_not_keep_android_present(self):
+        self.patch(android.android_handler, "registered", return_value=False)
+        self.waydroid.unlink()
+        target = self.link_data()
+        self.state.rmdir()
+        with self.subTest("data"):
+            self.assertFalse(android.state()["present"])
+        self.data.unlink()
+        self.state.symlink_to(target)
+        with self.subTest("state"):
+            self.assertFalse(android.state()["present"])
 
     def test_associations_that_cannot_be_cleaned_do_not_stop_the_removal(self):
         warning = android.t("install.android_handler_remove_failed")

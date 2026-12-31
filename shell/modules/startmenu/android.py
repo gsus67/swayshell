@@ -109,8 +109,7 @@ def state():
     """Read from files only, for the menu."""
     return {
         "installed": installed(),
-        "present": (os.path.isfile(WAYDROID) or STATE.is_dir() or data_directory().is_dir()
-                    or android_handler.registered()),
+        "present": os.path.isfile(WAYDROID) or bool(own_data_paths()) or android_handler.registered(),
     }
 
 
@@ -421,7 +420,11 @@ def install(variant, host):
     if not configure_session():
         host.say("startmenu.android_session_failed")
         return 1
-    android_handler.configure()
+    try:
+        android_handler.configure()
+    except (OSError, subprocess.SubprocessError):
+        host.say("startmenu.android_association_failed")
+        return 1
     task_progress.note(t("startmenu.android_ready"))
     print(t("startmenu.android_ready"))
     return 0
@@ -531,12 +534,14 @@ def data_paths():
     return STATE, data_directory()
 
 
+def own_data_paths():
+    """The data directories that remove() can delete, and so the ones that make Android present."""
+    # A link is left alone: root must not follow it to somewhere else.
+    return [path for path in data_paths() if path.is_dir() and not path.is_symlink()]
+
+
 def data_command():
-    paths = []
-    for path in data_paths():
-        # A link is left alone: root must not follow it to somewhere else.
-        if path.is_dir() and not path.is_symlink():
-            paths.append(str(path))
+    paths = [str(path) for path in own_data_paths()]
     return [SUDO, "--", RM, "-rf", "--one-file-system", "--", *paths] if paths else None
 
 

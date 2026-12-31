@@ -29,7 +29,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   enlazada no se sigue como administrador ni se borra (se dice la ruta y adónde apunta), y un
   `mimeapps.list` enlazado tampoco se sigue: se limpia lo demás y se avisa. Los avisos de trabajo en curso
   acaban en «…» y, al quitarlo en una terminal, también se dice que Android está quitado. En un equipo que no
-  es x86_64 se avisa de que hace falta uno. Sin probar todavía en un equipo real.
+  es x86_64 se avisa de que hace falta uno. Si al final de instalar solo falla la asociación de los `.apk`,
+  el aviso lo dice así, con Android ya instalado. Una carpeta de datos enlazada, que al quitarlo se conserva,
+  tampoco cuenta ya como Android presente. Sin probar todavía en un equipo real.
+
+## v0.1.144
+
+- **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas
+  revisan mejor las carpetas personales y las equivalencias antes de crearse, solo se crean si después
+  se pueden volver a leer, y la lista de valores locales admite descripciones con tabuladores. La
+  documentación recoge el conflicto con las equivalencias que quedan debajo de la carpeta y el límite
+  de 512 caracteres de la expresión; al superarlo, el aviso dice que la ruta es demasiado larga,
+  también en una sugerencia de la página Avisos. La prueba de la ventana de seguridad cuenta ya esa
+  clave nueva entre los avisos que puede mostrar.
+- **Correcciones de una auditoría en la actualización de las unidades de usuario** (#689). Deshacer
+  una actualización recupera las unidades anteriores con sus permisos y vuelve a arrancar las que
+  estaban en marcha, dando a la barra el mismo plazo que en un reinicio normal, también cuando antes
+  no estaba en marcha, y una unidad enlazada en la copia del código no se instala.
 
 ## v0.1.143
 

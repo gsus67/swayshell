@@ -674,7 +674,7 @@ class BridgeTests(unittest.TestCase):
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
                 "selinux.boolean_unchanged", "selinux.boolean_session_only", "selinux.path_invalid", "selinux.type_invalid",
                 "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused",
-                "selinux.context_failed", "selinux.relabel_failed",
+                "selinux.path_too_long", "selinux.context_failed", "selinux.relabel_failed",
                 "selinux.port_failed", "selinux.path_symlink", "selinux.preflight.symlink",
                 "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
@@ -1929,6 +1929,21 @@ class PureContextTests(NoIOTestCase):
         self.assertEqual(len(se.decode_local_ports(biggest)), se.MAX_LOCAL_PORTS)
 
 
+class FileRuleLengthTests(unittest.TestCase):
+    """Outside `PureContextTests`: the catalogs are read from disk."""
+
+    def test_a_rule_is_only_created_when_its_escaped_expression_can_be_read_back(self):
+        stem = "/srv/a" + ".b" * 100 + "/"
+        self.assertEqual(len(se.fcontext_regex(stem + "x" * 205)), 512)
+        se.validate_file_context(stem + "x" * 205, HTTPD)
+        with self.assertRaisesRegex(se.SelinuxError, r"^selinux\.path_too_long$"):
+            se.validate_file_context(stem + "x" * 206, HTTPD)
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            self.assertIn("512", catalog["selinux.path_too_long"])
+            self.assertIn("512", catalog["selinux.alert.reason_path_too_long"])
+
+
 class AccountHomeTests(unittest.TestCase):
     """A rule over the home of any real account, nested or not, or over something hidden in it."""
 
@@ -2206,6 +2221,24 @@ class AccountHomeTests(unittest.TestCase):
             self.assertEqual(accounts.resolve(os.path.join(base, "nada", "aun")),
                              tuple(os.path.join(base, "nada", "aun").strip("/").split("/")))
             self.assertIsNone(accounts.resolve("/"))
+
+    def test_a_base_inside_a_home_the_database_does_not_list_is_found_by_its_hidden_folders(self):
+        class Entry:
+            def __init__(self, uid, home):
+                self.pw_uid, self.pw_dir = uid, home
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = os.path.realpath(directory)
+            home = os.path.join(root, "chroot")
+            os.makedirs(os.path.join(home, ".ssh"))
+            os.makedirs(os.path.join(home, "web", "img"))
+            fake = types.SimpleNamespace(getpwuid=lambda value: Entry(value, home))
+            with patch.object(se, "pwd", fake):
+                accounts = se.SystemAccounts()
+                # The base is the home itself: nothing below it is a home, and what is hidden is in it.
+                self.assertEqual(accounts.homes_below(home), [tuple(home.strip("/").split("/"))])
+                # A visible folder of the home stays open.
+                self.assertEqual(accounts.homes_below(os.path.join(home, "web")), [])
 
     def test_the_walk_fails_closed_when_it_cannot_read_or_the_tree_is_over_the_limits(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2498,6 +2531,15 @@ class ContextBackendTests(unittest.TestCase):
         with self.assertRaises(se.SelinuxError) as raised:
             self.plan(se.set_context, pattern, HTTPD, readers=readers(files=files))
         self.assertEqual(str(raised.exception), "selinux.preflight.conflict")
+
+    def test_a_rule_too_long_to_be_created_is_removed_without_offering_a_reversion(self):
+        pattern = "/srv/a" + ".b" * 100 + "/" + "x" * 206
+        regex = se.fcontext_regex(pattern)
+        files = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
+                 FILE_RULES[POLICY_FILES + "file_contexts.local"] + f"{regex}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        preview, _ = self.plan(se.preview_remove_context, pattern, readers=readers(files=files))
+        self.assertEqual(preview["commands"][0], shlex.join([PKEXEC, SEMANAGE, "fcontext", "-d", regex]))
+        self.assertIsNone(preview["revert"])
 
     def test_a_plus_in_a_pattern_stops_every_plan_before_the_system_is_read(self):
         for function, args in ((se.set_context, ("/srv/c++", HTTPD)), (se.preview_context, ("/srv/c++(/.*)?", HTTPD)),

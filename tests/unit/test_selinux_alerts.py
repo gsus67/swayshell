@@ -1076,6 +1076,13 @@ class ClassifyTests(unittest.TestCase):
                 self.assertEqual((result["kind"], result["reason"], result["fields"], result["original"]),
                                  ("advanced", sa.REASON_HOME, None, line))
 
+    def test_a_label_rule_whose_path_is_too_long_says_so(self):
+        pattern = "/srv/a" + ".b" * 100 + "/" + "x" * 206
+        line = f"semanage fcontext -a -t httpd_sys_content_t '{pattern}'"
+        result = self.classify(line)[0]
+        self.assertEqual((result["kind"], result["reason"], result["fields"], result["original"]),
+                         ("advanced", sa.REASON_PATH_TOO_LONG, None, line))
+
     def test_the_boolean_shape_is_also_checked_by_the_validator(self):
         result = self.classify("setsebool -P b-1 1", known=["b-1"])[0]
         self.assertEqual((result["kind"], result["reason"]), ("advanced", sa.REASON_REJECTED))
@@ -2374,6 +2381,9 @@ class PurityAndCatalogTests(unittest.TestCase):
         with patch.object(se, "_ACCOUNTS", FakeAccounts(below={"/srv/roto": se.HomeScanRefused()})):
             seen.add(sa.classify_alert_suggestions(
                 alert_with("semanage fcontext -a -t httpd_sys_content_t '/srv/roto(/.*)?'"))[0]["reason"])
+        long_path = "/srv/a" + ".b" * 100 + "/" + "x" * 206
+        seen.add(sa.classify_alert_suggestions(
+            alert_with(f"semanage fcontext -a -t httpd_sys_content_t '{long_path}'"))[0]["reason"])
         self.assertEqual(seen, sa.REASON_KEYS)
 
     def test_every_normalization_is_reachable(self):
