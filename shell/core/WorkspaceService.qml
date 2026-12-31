@@ -12,16 +12,26 @@ Scope {
     property int focusEvents: 0
     property int focusEventsAtRead: 0
     readonly property string focusedOutput: focus?.output ?? "" // never I3.focusedMonitor, dangling too
-    readonly property var values: I3.workspaces.values.map(workspace => ({
-        number: workspace.number,
-        name: workspace.name,
-        // Never workspace.monitor: Quickshell can keep it dangling after its output is removed.
-        monitor: workspace.lastIpcObject?.output ? {name: workspace.lastIpcObject.output} : null,
-        focused: focus !== null ? workspace.name === focus.name : workspace.focused,
-        active: workspace.active,
-        urgent: workspace.urgent,
-        occupied: occupiedNames.has(workspace.name)
-    }))
+    // Id of the workspace each output shows, by output name: the first of its "focus" list in the
+    // tree, then the "focus" events. Quickshell's own flag reads the monitor it keeps for the workspace.
+    property var shown: ({})
+    property var shownDuringRead: ({}) // from the events a tree being read may not include yet
+    readonly property var values: I3.workspaces.values.map(workspace => {
+        const output = workspace.lastIpcObject?.output ?? "";
+        const focused = focus !== null ? workspace.name === focus.name : workspace.focused;
+        return {
+            number: workspace.number,
+            name: workspace.name,
+            // Never workspace.monitor: Quickshell can keep it dangling after its output is removed.
+            monitor: output ? {name: output} : null,
+            focused: focused,
+            // Until the tree or an event names the one of its output, the listed "visible" tells.
+            active: shown[output] !== undefined ? shown[output] === workspace.lastIpcObject.id
+                : focused || workspace.lastIpcObject?.visible === true,
+            urgent: workspace.urgent,
+            occupied: occupiedNames.has(workspace.name)
+        };
+    })
 
     function occupiedWorkspaceNames(tree): var {
         const names = new Set();
@@ -59,6 +69,28 @@ Scope {
         return workspace ? {name: workspace.name, output: output.name} : null;
     }
 
+    function shownWorkspaces(tree): var {
+        const visible = {};
+        for (const output of tree.nodes ?? []) {
+            const ids = (output.nodes ?? []).map(node => node.id);
+            const first = (output.focus ?? []).find(child => ids.includes(child)) ?? ids[0];
+            if (first !== undefined)
+                visible[output.name] = first;
+        }
+        return visible;
+    }
+
+    function applyTree(tree): void {
+        const occupied = occupiedWorkspaceNames(tree);
+        const visible = shownWorkspaces(tree);
+        const focused = focusedWorkspace(tree);
+        service.occupiedNames = occupied;
+        // A focus event received during the read is newer than this tree.
+        service.shown = Object.assign(visible, service.shownDuringRead);
+        if (service.focusEvents === service.focusEventsAtRead)
+            service.focus = focused ?? service.focus;
+    }
+
     I3IpcListener {
         subscriptions: ["window", "workspace"]
         onIpcEvent: event => {
@@ -69,10 +101,18 @@ Scope {
                 return;
             }
             if (event.type === "workspace" && change === "focus") {
-                const current = JSON.parse(event.data).current;
+                let current;
+                try {
+                    current = JSON.parse(event.data).current;
+                } catch (error) {
+                    return;
+                }
                 if (current?.name && current.output) {
+                    const entry = {[current.output]: current.id};
                     service.focus = {name: current.name, output: current.output};
                     service.focusEvents++;
+                    service.shown = Object.assign({}, service.shown, entry);
+                    service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
                 }
             }
             // Quickshell drops the "move" of a workspace it does not know, as when an output returns.
@@ -92,13 +132,15 @@ Scope {
         onTriggered: {
             if (relist) {
                 relist = false;
+                // Only the workspaces: listing the monitors again makes Quickshell read the workspace
+                // each one showed, which it may have deleted already (an empty one that a move closed).
                 I3.refreshWorkspaces();
-                I3.refreshMonitors();
             }
             if (treeReader.busy)
                 restart();
             else if (I3.socketPath) {
                 service.focusEventsAtRead = service.focusEvents;
+                service.shownDuringRead = {};
                 treeReader.run(["--raw", "--type", "get_tree"]);
             }
         }
@@ -117,12 +159,8 @@ Scope {
                 return;
             try {
                 const tree = JSON.parse(data);
-                if (tree?.type === "root") {
-                    service.occupiedNames = service.occupiedWorkspaceNames(tree);
-                    // A focus event received during the read is newer than this tree.
-                    if (service.focusEvents === service.focusEventsAtRead)
-                        service.focus = service.focusedWorkspace(tree) ?? service.focus;
-                }
+                if (tree?.type === "root")
+                    service.applyTree(tree);
             } catch (error) {
                 // Keep the previous snapshot if the response is incomplete.
             }

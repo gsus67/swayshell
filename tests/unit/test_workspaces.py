@@ -188,6 +188,7 @@ class LateOutputIpc:
         self.requests = []  # tipos pedidos, en orden de llegada
         self.layout = {}  # número de área -> salida
         self.focused = None  # número del área enfocada
+        self.shown = {}  # salida -> número del área que muestra
         self.panel = False  # un panel tiene el foco de teclado: ningún nodo del árbol está «focused»
         self.subscribers = []  # (conexión, temas) de cada suscripción
         self._lock = threading.Lock()
@@ -223,13 +224,12 @@ class LateOutputIpc:
 
     def _workspace(self, number):
         return {"id": 100 + number, "num": number, "name": str(number), "output": self.layout[number],
-                "focused": number == self.focused, "visible": number == self.focused, "urgent": False,
-                "rect": self._rect()}
+                "focused": number == self.focused, "visible": number == self.shown[self.layout[number]],
+                "urgent": False, "rect": self._rect()}
 
     def _outputs(self):
         return [{"id": index, "name": name, "active": True, "focused": name == self.layout[self.focused],
-                 "current_workspace": str(min(n for n, output in self.layout.items() if output == name)),
-                 "scale": 1.0, "rect": self._rect()}
+                 "current_workspace": str(self.shown[name]), "scale": 1.0, "rect": self._rect()}
                 for index, name in enumerate(sorted(set(self.layout.values())), 1)]
 
     def _tree(self):
@@ -238,7 +238,8 @@ class LateOutputIpc:
         ids = {name: index for index, name in enumerate(dict.fromkeys(self.layout[n] for n in numbers), 1)}
         return {"type": "root", "focus": list(ids.values()), "nodes": [
             {"type": "output", "id": ids[name], "name": name,
-             "focus": [100 + number for number in numbers if self.layout[number] == name],
+             "focus": [100 + number for number in sorted(numbers, key=lambda n: n != self.shown[name])
+                       if self.layout[number] == name],
              "nodes": [
                  {"type": "workspace", "id": 100 + number, "name": str(number),
                   "focused": number == self.focused and not self.panel}
@@ -274,15 +275,35 @@ class LateOutputIpc:
         """Cambian las salidas: como Sway, solo anuncia cada área con un evento «move»."""
         with self._lock:
             self.layout, self.focused = dict(layout), focused
+            # Cada salida muestra su primera área, y la enfocada la suya.
+            self.shown = {output: number for number, output in reversed(self.layout.items())}
+            self.shown[self.layout[focused]] = focused
             for number in self.layout:
                 current = {**self._workspace(number), "type": "workspace"}
                 self._emit("workspace", self.EVENT_WORKSPACE,
                            {"change": "move", "current": current, "old": None})
 
+    def move_to_output(self, number, output):
+        """«move workspace to output»: el área vacía que mostraba el destino se cierra antes del «move»."""
+        with self._lock:
+            closed = self.shown[output]
+            self._emit("workspace", self.EVENT_WORKSPACE,
+                       {"change": "empty", "current": {**self._workspace(closed), "type": "workspace"},
+                        "old": None})
+            del self.layout[closed]
+            source, self.layout[number] = self.layout[number], output
+            self.shown[output] = number
+            if self.shown[source] == number:
+                self.shown[source] = next(n for n, name in self.layout.items() if name == source)
+            current = {**self._workspace(number), "type": "workspace"}
+            self._emit("workspace", self.EVENT_WORKSPACE,
+                       {"change": "move", "current": current, "old": None})
+
     def focus(self, number):
         with self._lock:
             old = {**self._workspace(self.focused), "type": "workspace"}
             self.focused = number
+            self.shown[self.layout[number]] = number
             current = {**self._workspace(number), "type": "workspace"}
             self._emit("workspace", self.EVENT_WORKSPACE,
                        {"change": "focus", "current": current, "old": old})
@@ -336,9 +357,60 @@ class WorkspaceRelistTests(unittest.TestCase):
                     continue
                 self.assertEqual(sorted(value["number"] for value in values), [1, 3, 4, 6], output)
                 self.assertEqual([value["number"] for value in values if value["focused"]], [3])
+                self.assertEqual([value["number"] for value in values if value["active"]], [3])
                 self.assertTrue(all(value["monitor"] == {"name": "TEST"} for value in values), values)
-                # Los cuatro «move» se agrupan en una sola petición de cada lista, y en ese orden.
-                self.assertEqual(extra, [sway.GET_WORKSPACES, sway.GET_OUTPUTS], output)
+                # Los cuatro «move» se agrupan en una sola petición de las áreas; las salidas no se piden.
+                self.assertEqual(extra, [sway.GET_WORKSPACES], output)
+
+    def test_service_does_not_read_the_monitors_quickshell_keeps(self):
+        service = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
+        for forbidden in ("refreshMonitors", "workspace.active", "I3.monitors"):
+            self.assertNotIn(forbidden, service)
+
+    @staticmethod
+    def marks(values, flag):
+        return sorted((value["monitor"]["name"], value["number"]) for value in values if value[flag])
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_each_output_marks_the_workspace_it_shows(self):
+        both = {**self.LAYOUT, 6: "OTHER"}
+        _, states, output = self.run_service([
+            lambda sway: sway.move(both, 3),
+            lambda sway: sway.focus(6),  # TEST sigue mostrando la 3, ya sin el foco
+            lambda sway: sway.focus(4),
+            lambda sway: sway.move(self.LAYOUT, 4),  # la otra salida se va
+            lambda sway: sway.move(both, 4),  # y vuelve
+        ])
+        seen = iter((self.marks(values, "active"), self.marks(values, "focused")) for _, values in states)
+        # Estos estados aparecen en este orden (puede haber intermedios) y el último se mantiene.
+        for active, focused in (
+            ([("OTHER", 6), ("TEST", 3)], [("TEST", 3)]),
+            ([("OTHER", 6), ("TEST", 3)], [("OTHER", 6)]),
+            ([("OTHER", 6), ("TEST", 4)], [("TEST", 4)]),
+            ([("TEST", 4)], [("TEST", 4)]),
+            ([("OTHER", 6), ("TEST", 4)], [("TEST", 4)]),
+        ):
+            self.assertIn((active, focused), seen, output)
+        self.assertEqual(self.marks(states[-1][1], "active"), [("OTHER", 6), ("TEST", 4)], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_a_move_that_closes_the_empty_workspace_of_the_other_output(self):
+        both = {**self.LAYOUT, 6: "OTHER"}
+        # run_service comprueba que el shell termina con código 0: no se cierra por la secuencia.
+        _, states, output = self.run_service([
+            lambda sway: sway.move(both, 3),
+            lambda sway: sway.focus(6),  # Quickshell anota la 6 como el área de OTHER
+            lambda sway: sway.focus(3),
+            lambda sway: sway.move_to_output(3, "OTHER"),  # «empty» de la 6 y «move» de la 3
+        ])
+        before = [values for _, values in states if len(values) == len(both)]
+        self.assertTrue(before, output)
+        self.assertEqual(self.marks(before[-1], "active"), [("OTHER", 6), ("TEST", 3)], output)
+        name, values = states[-1]
+        self.assertEqual(name, "OTHER", output)
+        self.assertEqual(sorted(value["number"] for value in values), [1, 3, 4], output)
+        self.assertEqual(self.marks(values, "focused"), [("OTHER", 3)], output)
+        self.assertEqual(self.marks(values, "active"), [("OTHER", 3), ("TEST", 1)], output)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_focus_follows_an_output_that_leaves_and_returns(self):
