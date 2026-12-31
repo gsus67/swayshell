@@ -9,6 +9,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Desconectar la pantalla enfocada no debe cerrar la barra** (#641). Con Sway 1.12, Quickshell
+  0.2.1 se cerraba al procesar un evento de áreas de trabajo después de quitar esa salida.
+  swayshell ya no crea la parte de Quickshell que los procesa: lee las áreas del árbol de
+  `swaymsg`, que ya consultaba, y envía las órdenes con `swaymsg`.
+- **El área nueva sale como actual al momento y una lectura fallida se repite** (#641). Al ir a un
+  área nueva ya no queda ninguna sin marcar mientras se lee el árbol, y si `get_tree` falla se
+  vuelve a pedir hasta dos veces.
+- **Un área con barra invertida o comillas en el nombre ya no crea otra al pulsarla** (#641). El
+  nombre se cita como lo lee Sway, sin escapes, al ir al área y al mover allí una ventana.
+- **Mover un grupo de ventanas a otra área mantiene su orden** (#641). Se envía una sola orden con
+  todas las ventanas en lugar de una por ventana, salvo si el nombre del área acaba en un número
+  impar de barras invertidas: Sway no separaría las órdenes unidas, así que entonces se envía una por
+  ventana y el orden no está garantizado. Además, ni la barra de tareas ni las áreas de trabajo
+  vuelven a pedir sin límite un árbol que no se puede aplicar.
+
 ## v0.1.145
 
 - **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen

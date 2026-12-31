@@ -24,6 +24,19 @@ function windows(tree) {
     return result;
 }
 
+// Numbered workspaces first, in order, then the named ones; the scratchpad output is not one.
+function workspaces(tree) {
+    const result = [];
+    for (const output of tree?.nodes ?? []) {
+        if (output.name === "__i3") continue;
+        for (const node of output.nodes ?? []) {
+            if (node.type === "workspace" && node.name) result.push({number: node.num, name: node.name});
+        }
+    }
+    const rank = workspace => workspace.number < 0 ? Number.MAX_SAFE_INTEGER : workspace.number;
+    return result.sort((a, b) => rank(a) - rank(b));
+}
+
 // Sway lets the shell capture whole outputs, not single windows: a thumbnail is the part of the
 // output a window takes, so only windows on screen with no window over them have one.
 // Returns window id → {output, x, y, width, height}, relative to the output.
@@ -307,13 +320,38 @@ function menuWidth(menu, maximum) {
     return Math.min(maximum, Math.ceil(width));
 }
 
+// A workspace name as Sway reads it: it strips the quotes but keeps every backslash, so escaping (as
+// JSON.stringify does) would name another workspace. A quote after an odd run of backslashes is literal; any
+// other quote of the open kind goes inside the other kind. An odd run at the end would also keep the closing
+// quote, so its last backslash goes outside.
+function quoteName(name) {
+    let quote = '"', text = quote, escaped = false;
+    for (const character of name) {
+        if (character === quote && !escaped) {
+            const other = quote === '"' ? "'" : '"';
+            text += quote + other;
+            quote = other;
+        }
+        text += character;
+        escaped = character === "\\" && !escaped;
+    }
+    return escaped ? text.slice(0, -1) + quote + "\\" : text + quote;
+}
+
+// The move commands of a group as they are sent: joined in one, as a swaymsg per window could run out of
+// order. Sway keeps the ';' after a command that ends in a backslash: those go one by one.
+function groupCommands(commands) {
+    if (commands.some(command => command.endsWith("\\"))) return commands;
+    return commands.length ? [commands.join("; ")] : [];
+}
+
 function moveCommand(id, workspace) {
     if (!Number.isSafeInteger(id) || id <= 0) return "";
     if (Number.isSafeInteger(workspace) && workspace > 0)
         return "[con_id=" + id + "] move container to workspace number " + workspace;
     if (typeof workspace === "string" && workspace.length > 0 && workspace.length <= 128
             && !/[\x00-\x1f\x7f-\x9f]/.test(workspace))
-        return "[con_id=" + id + "] move container to workspace " + JSON.stringify(workspace);
+        return "[con_id=" + id + "] move container to workspace " + quoteName(workspace);
     return "";
 }
 

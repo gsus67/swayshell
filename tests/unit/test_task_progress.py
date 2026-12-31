@@ -1401,7 +1401,7 @@ class TaskWindowLookTest(unittest.TestCase):
                     "#!/bin/sh\nprintf '{\"floating_nodes\":[{\"pid\":%s,\"border\":\"" + border[0]
                     + f"\",\"current_border_width\":{border[1]}}}]}}' \"$PPID\"\n", encoding="utf-8")
                 swaymsg.chmod(0o700)
-                qml = qml.replace("/usr/bin/swaymsg", str(swaymsg)).replace("I3.dispatch(", "root.sent.push(")
+                qml = qml.replace("/usr/bin/swaymsg", str(swaymsg)).replace("SwayIpc.dispatch(", "root.sent.push(")
             (shell / "task.qml").write_text(qml.rstrip().removesuffix("}") + probe + "}\n",
                                             encoding="utf-8")
             (base / "swayshell").mkdir()
