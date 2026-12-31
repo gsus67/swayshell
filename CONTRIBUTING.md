@@ -12,6 +12,11 @@ de comportamiento y actualiza las guías afectadas. Evita mezclar refactorizacio
 con correcciones no relacionadas. Revisa el diff para excluir secretos, registros
 y archivos personales. Atiende la revisión y los resultados de CI antes de integrar.
 
+Las etiquetas solo clasifican: `bug` para la corrección de un fallo, `feature`
+para una función nueva y `patch` para un cambio pequeño de mantenimiento. Ninguna
+omite comprobaciones (`patch` ya no omite nada), y ponerla o quitarla no reinicia
+el CI.
+
 Si el cambio se anota en `CHANGELOG.md`, la entrada nueva va al principio de
 «## Sin publicar»: la sección se lee de la más reciente a la más antigua.
 
