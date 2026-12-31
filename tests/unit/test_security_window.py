@@ -226,10 +226,10 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 37 keys of the white list (#465 added the read of the booleans with a saved change)
-        // are the only ones shown, each with its own text.
+        // 10. The 38 keys of the white list (#465 added the read of the booleans with a saved change
+        // and #689 the path too long) are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 37;
+        let keysOk = keys.length === 38;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key

@@ -730,9 +730,10 @@ class SystemAccounts:
         or the home itself further down. `path` is resolved first; below it nothing is followed
         (no link is entered, as `restorecon -R` does not enter one either). A base that does not
         exist, or is not a folder, has nothing below it (only the base: whatever disappears or
-        cannot be read once the walk has begun refuses it). Fails closed: `HomeScanRefused` if any folder cannot be read or vanishes
-        between being listed and being looked at, if more than `MAX_SCAN_ENTRIES` folders are seen
-        (files are not counted) or if the tree is deeper than `MAX_SCAN_DEPTH`.
+        cannot be read once the walk has begun refuses it). Fails closed: `HomeScanRefused` if any
+        folder cannot be read or vanishes between being listed and being looked at, if more than
+        `MAX_SCAN_ENTRIES` folders are seen (files are not counted) or if the tree is deeper than
+        `MAX_SCAN_DEPTH`.
         """
         try:
             root = os.path.realpath(path)

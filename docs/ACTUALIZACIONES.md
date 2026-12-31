@@ -117,8 +117,8 @@ modificada, no la toca y muestra un aviso con la ruta del archivo nuevo; si es u
 enlace o está enmascarada, el aviso lo dice. Si no se puede escribir una unidad o falla
 la recarga o el agente, la barra se reinicia igualmente y el fallo se informa al final.
 Ante cualquier fallo se devuelven las unidades anteriores, y el agente y la barra que
-estaban activos vuelven a arrancar, sin que una segunda señal lo interrumpa; al deshacer se intentan todos
-los pasos aunque alguno falle.
+estaban activos vuelven a arrancar, sin que una segunda señal lo interrumpa; al
+deshacer se intentan todos los pasos aunque alguno falle.
 
 Al restaurar una versión, automáticamente o con `update --rollback`, las unidades
 vuelven con ella, también cuando el actualizador en ejecución es anterior a las que
