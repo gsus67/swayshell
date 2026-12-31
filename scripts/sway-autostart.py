@@ -480,11 +480,16 @@ def missing_default_bindings(content, source, keybindings):
 
 
 def title_close_binding(content, source):
-    """The block line for the middle click, or none when `content` already binds that button.
+    """The block line for the middle click, or none unless that button is known to be free.
 
     `content` leaves out the keybindings file of Settings, which unbinds a line of the block
-    before it binds that button again.
+    before it binds that button again. An include that cannot be followed may bind the button:
+    as the line closes windows, it is not added then.
     """
+    try:
+        expand_config(content.decode(), source, None)
+    except (OSError, ValueError, RuntimeError):
+        return []
     taken, _ = bound_combos(content, source)
     return [] if combo_key(b"button2") in taken else [TITLE_CLOSE]
 

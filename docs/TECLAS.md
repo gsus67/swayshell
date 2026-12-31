@@ -49,7 +49,9 @@ traen su botón de cerrar; en `settings.ini` se declara
 La barra de título de Sway no admite botones: un **clic central** sobre ella
 cierra esa ventana. SwayShell añade `bindsym button2 kill` a su bloque de Sway
 solo si ese botón está libre; si tu configuración ya lo usa, se conserva la
-tuya. En una disposición en pestañas o apilada, si la pestaña es un grupo de
+tuya. Tampoco lo añade si algún `include` no se puede leer (por ejemplo,
+`include $(orden)`), porque tu atajo podría estar ahí.
+En una disposición en pestañas o apilada, si la pestaña es un grupo de
 ventanas, el clic central (como `$mod+w`) cierra todas las del grupo: Sway no
 permite limitarlo a una sola.
 

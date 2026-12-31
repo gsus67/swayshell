@@ -185,7 +185,10 @@ anteriores tras desinstalar. En Sway, Cristal se distingue de Transparente por s
   estado y cabeceras de listas. En GTK 4 define además los colores con nombre de
   libadwaita a partir de la misma paleta, para Nautilus. El helper escribe `gtk-application-prefer-dark-theme`
   en los `settings.ini` de GTK 3 y 4 y usa `gsettings` para aplicar `prefer-dark`
-  o `prefer-light`. Un quinto argumento opcional, el factor de texto (`1.00` a
+  o `prefer-light`. En esos `settings.ini` escribe además
+  `gtk-decoration-layout=menu:close`, el botón de cerrar de las barras propias de
+  GTK, solo si el archivo no declara ya una disposición.
+  Un quinto argumento opcional, el factor de texto (`1.00` a
   `1.50`, validado antes de cualquier efecto), fija además el
   `text-scaling-factor` de `org.gnome.desktop.interface`; swayshell solo lo
   pasa cuando `config.json` declara `textScale`, y sin él no toca ese ajuste.

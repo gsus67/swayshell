@@ -2387,6 +2387,28 @@ class InstallTests(unittest.TestCase):
         keys = " ".join((ROOT / "docs/TECLAS.md").read_text(encoding="utf-8").split())
         self.assertIn("está en el catálogo y, si no, las cierra todas", keys)
 
+    def test_autostart_adds_no_middle_click_close_with_an_include_it_cannot_follow(self):
+        generated = b"bindsym button2 kill"
+        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+        (self.sway_config.parent / "mine.conf").write_bytes(b"bindsym button2 floating toggle\n")
+        (self.sway_config.parent / "directory.conf").mkdir()
+        for include in (b"include $(orden)", b"include directory.conf"):
+            with self.subTest(include=include):
+                self.sway_config.write_bytes(include + b"\ninclude mine.conf\n")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(generated, self.sway_config.read_bytes())
+                # A line already in the block is removed at the start of the shell.
+                self.sway_config.write_bytes(b"# mine\n")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                installed = self.sway_config.read_bytes()
+                self.assertIn(generated, installed.splitlines())
+                self.sway_config.write_bytes(include + b"\n" + installed)
+                result = self.cli("apply", "--if-missing")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(generated, self.sway_config.read_bytes())
+
     def test_autostart_adds_the_search_palette_only_on_a_free_combination(self):
         generated = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
