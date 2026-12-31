@@ -61,6 +61,8 @@ FloatingWindow {
     }
 
     function openList(name: string, target: var, capabilities: var): void {
+        // Un selector que quedó abierto es de la lista anterior.
+        executableDialog.close();
         visible = false;
         screen = target;
         catalog = name;
@@ -188,6 +190,8 @@ FloatingWindow {
         fileMode: FileDialog.OpenFile
         nameFilters: [".exe .msi (*.exe *.msi *.EXE *.MSI)"]
         onAccepted: {
+            if (!window.exePicker)
+                return;
             let path = "";
             try {
                 const url = String(selectedFile);
@@ -201,7 +205,7 @@ FloatingWindow {
                 maintenance.run("run-exe", path);
         }
         // Sin archivo elegido la ventana no tiene nada que mostrar.
-        onRejected: window.visible = false
+        onRejected: if (window.exePicker) window.visible = false
     }
 
     Loader {

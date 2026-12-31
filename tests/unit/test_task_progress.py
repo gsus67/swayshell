@@ -1039,6 +1039,11 @@ ShellRoot {
                 root.step = 4;
             } else if (root.step === 4 && root.finished === 2 && idle) {
                 catalog.openList("install-web-apps", Quickshell.screens[0], {foot: true});
+                // A late answer of the file selector is not for this list.
+                catalog.testDialog.selectedFile = "@PROGRAM@";
+                catalog.testDialog.accepted();
+                catalog.testDialog.rejected();
+                root.seen.stale = [catalog.visible, service.launching, catalog.message];
                 catalog.testSearch.text = "My app";
                 catalog.testAddress.text = "https://example.com/a b";
                 catalog.install();
@@ -1173,7 +1178,7 @@ class TaskWindowTest(unittest.TestCase):
             values = [json.loads(entry) for entry in sent.read_text(encoding="utf-8").splitlines()]
 
         self.assertEqual(json.loads(line.split("RESULT ", 1)[1]), {
-            "kept": ["b"], "refused": "startmenu.web_app_url_invalid", "launched": False, "cleared": "",
+            "kept": ["b"], "stale": [True, False, ""], "refused":"startmenu.web_app_url_invalid", "launched": False, "cleared": "",
             "fields": ["My app", "https://example.com/a"], "remote": ["startmenu.exe_path_invalid", True],
             "undecodable": ["startmenu.exe_path_invalid", True], "closed": True,
         })

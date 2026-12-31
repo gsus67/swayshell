@@ -218,6 +218,12 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(source, r"if \(window\.readerCatalog !== window\.catalog\) \{\s*"
                                  r"Qt\.callLater\(window\.reload\);\s*return;\s*\}")
 
+    def test_package_window_drops_the_file_selector_of_the_previous_list(self):
+        source = strip_qml_comments((ROOT / "shell/core/PackageWindow.qml").read_text(encoding="utf-8"))
+        self.assertRegex(source, r"function openList\([^)]*\): void \{\s*executableDialog\.close\(\);")
+        self.assertRegex(source, r"onAccepted: \{\s*if \(!window\.exePicker\)\s*return;")
+        self.assertIn("onRejected: if (window.exePicker) window.visible = false", source)
+
     def test_package_window_marks_the_focused_field_and_the_picked_rows(self):
         source = strip_qml_comments((ROOT / "shell/core/PackageWindow.qml").read_text(encoding="utf-8"))
         for field in ("search", "address"):
