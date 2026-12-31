@@ -182,7 +182,8 @@ anteriores tras desinstalar. En Sway, Cristal se distingue de Transparente por s
 - El CSS gestionado solo usa las variables `@swayshell_*` y `alpha()` de ellas,
   sin colores fijos, y cubre Thunar entero: barra de ruta, botones, campos, panel
   lateral, menús, barras de desplazamiento, descripciones, pestañas, barra de
-  estado y cabeceras de listas. El helper escribe `gtk-application-prefer-dark-theme`
+  estado y cabeceras de listas. En GTK 4 define además los colores con nombre de
+  libadwaita a partir de la misma paleta, para Nautilus. El helper escribe `gtk-application-prefer-dark-theme`
   en los `settings.ini` de GTK 3 y 4 y usa `gsettings` para aplicar `prefer-dark`
   o `prefer-light`. Un quinto argumento opcional, el factor de texto (`1.00` a
   `1.50`, validado antes de cualquier efecto), fija además el
@@ -328,7 +329,8 @@ está, a **Recargar**.
   dependencia admite instalación. El adaptador DNF limita los componentes y
   revalida sus argumentos tras la confirmación en foot. El instalador también
   ejecuta la operación de paquetes en foot. `sudo` se invoca dentro del terminal.
-- **Este equipo** abre Thunar con el URI fijo `computer:///` en una unidad
+- **Este equipo** abre el explorador elegido (Thunar por defecto, o Nautilus) con
+  el URI fijo `computer:///`, mediante `gtk-appearance.py files`, en una unidad
   transitoria del usuario cuando se activa desde Inicio.
 - `Command.qml` usa ejecutables de una lista cerrada y argumentos separados en
   una lista, sin intérprete de shell. Aplica un tiempo límite y un límite de bytes

@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from tests.unit.probe_process import run_in_group
 
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import system_information
+from swayshell.i18n import using_language
 
 
 class ClockPanelTests(unittest.TestCase):
@@ -40,16 +42,22 @@ class ClockPanelTests(unittest.TestCase):
         self.assertIn('twelveHour: calendar.settings["use-12-hour"] === true', panel)
 
     def test_system_information_follows_the_chosen_clock(self):
+        afternoon = datetime(2026, 1, 2, 13, 5)
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}):
             config = Path(directory) / "swayshell/config.json"
             config.parent.mkdir()
-            self.assertEqual(system_information.date_time_format(), "%Y-%m-%d %H:%M")
-            for chosen, expected in ((True, "%Y-%m-%d %I:%M %p"), (False, "%Y-%m-%d %H:%M")):
-                config.write_text(json.dumps({"modules": {"clock": {"settings": {"use-12-hour": chosen}}}}),
-                                  encoding="utf-8")
-                self.assertEqual(system_information.date_time_format(), expected)
-            config.write_text("{", encoding="utf-8")
-            self.assertEqual(system_information.date_time_format(), "%Y-%m-%d %H:%M")
+            self.assertEqual(system_information.format_date_time(afternoon), "2026-01-02 13:05")
+            config.write_text(json.dumps({"modules": {"clock": {"settings": {"use-12-hour": True}}}}),
+                              encoding="utf-8")
+            for language, hour, expected in (
+                    ("es", 0, "12:05 a.\u00a0m."), ("es", 13, "1:05 p.\u00a0m."),
+                    ("en", 9, "9:05 AM"), ("en", 12, "12:05 PM")):
+                with using_language(language):
+                    self.assertEqual(system_information.format_date_time(afternoon.replace(hour=hour)),
+                                     "2026-01-02 " + expected)
+            for text in (json.dumps({"modules": {"clock": {"settings": {"use-12-hour": False}}}}), "{"):
+                config.write_text(text, encoding="utf-8")
+                self.assertEqual(system_information.format_date_time(afternoon), "2026-01-02 13:05")
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_start_time_zone_page_is_pressed_focused_and_saved(self):
@@ -92,7 +100,8 @@ class ClockPanelTests(unittest.TestCase):
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CONFIG_HOME": str(root / "home-config"), "XDG_STATE_HOME": str(root / "state"),
                    "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache"),
-                   "CLOCK_READ_FAILS": "1" if read_fails else ""}
+                   "CLOCK_READ_FAILS": "1" if read_fails else "",
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], env=env, timeout=30)
             output = result.stdout + result.stderr
@@ -118,7 +127,8 @@ class ClockPanelTests(unittest.TestCase):
                              .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri())))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory,
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(
                 [QS, "-p", str(shell), "--no-color"], env=env,
@@ -442,7 +452,13 @@ ShellRoot {
         require(caption("calendarDate") === "Wednesday December 16, 2026", caption("calendarDate"));
         require(days()[0].day.getDay() === 1
             && caption("calendarWeekday") === I18n.locale.dayName(1, Locale.ShortFormat), "lunes en inglés");
+        // The system report takes AM/PM from the catalog: it must be what the bar gets from the locale.
+        const marks = () => require(I18n.locale.amText === I18n.t("clock.am") && I18n.locale.pmText
+            === I18n.t("clock.pm"), "AM/PM: " + JSON.stringify([I18n.locale.amText, I18n.locale.pmText]));
+        marks();
         I18n.language = "es";
+        keys.wait(100);
+        marks();
 
         // The month was chosen by hand, so it stays while the day moves on.
         show({clock: {date: new Date(2027, 0, 1, 0, 0)}});

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -668,6 +669,123 @@ class GtkAppearanceTests(unittest.TestCase):
                     patch("subprocess.run", side_effect=error), patch("os.execv") as launch:
                 self.gtk["open_files"]("/")
                 launch.assert_called_once_with("/usr/bin/thunar", ["/usr/bin/thunar", "--", "/"])
+
+    def test_this_pc_gets_the_thunar_settings_too(self):
+        with patch("os.geteuid", return_value=1000), patch("os.access", return_value=True), \
+                patch("subprocess.run") as run, patch("os.execv") as launch:
+            self.gtk["main"](["files", "computer:///"])
+        self.assertEqual(run.call_count, len(self.gtk["THUNAR_SETTINGS"]))
+        launch.assert_called_once_with("/usr/bin/thunar", ["/usr/bin/thunar", "--", "computer:///"])
+        with patch("os.geteuid", return_value=1000), patch("os.execv") as launch:
+            self.assertEqual(self.gtk["main"](["files", "trash:///"]), 2)
+        launch.assert_not_called()
+
+    def test_files_opens_nautilus_only_when_chosen_and_links_its_terminal_entry(self):
+        link = self.root / "data/nautilus-python/extensions/swayshell_terminal.py"
+        (self.root / "mimeapps.list").write_text("[Added Associations]\ninode/directory=thunar.desktop;\n"
+                                                 "[Default Applications]\ninode/directory=org.gnome.Nautilus.desktop;\n")
+        with patch("os.access", return_value=True), patch("subprocess.run") as run, patch("os.execv") as launch:
+            self.gtk["open_files"]("/")
+        run.assert_not_called()  # the Thunar settings are only for Thunar
+        launch.assert_called_once_with("/usr/bin/nautilus", ["/usr/bin/nautilus", "--", "/"])
+        self.assertEqual(link.resolve(), SCRIPT.resolve().with_name("nautilus-terminal.py"))
+        # A desktop list is more specific than the general one; a file of the user's is kept.
+        (self.root / "sway-mimeapps.list").write_text("[Default Applications]\ninode/directory=thunar.desktop;\n")
+        link.unlink()
+        link.write_text("mine")
+        with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "sway"}), patch("os.access", return_value=True), \
+                patch("subprocess.run"), patch("os.execv") as launch:
+            self.gtk["open_files"]("/")
+            self.gtk["link_nautilus_extension"](self.root / "data")
+        launch.assert_called_once_with("/usr/bin/thunar", ["/usr/bin/thunar", "--", "/"])
+        self.assertEqual(link.read_text(), "mine")
+
+    def test_only_the_installed_file_manager_is_opened(self):
+        for installed, expected in (("/usr/bin/nautilus", "/usr/bin/nautilus"),
+                                    ("/usr/bin/thunar", "/usr/bin/thunar"), (None, None)):
+            with self.subTest(installed=installed), \
+                    patch("os.access", side_effect=lambda path, *_, installed=installed: path == installed), \
+                    patch("subprocess.run") as run, patch("os.execv") as launch:
+                result = self.gtk["open_files"]("/")
+                if expected:
+                    launch.assert_called_once_with(expected, [expected, "--", "/"])
+                    run.assert_not_called()
+                else:
+                    self.assertEqual(result, 1)
+                    launch.assert_not_called()
+                    # Super+E skips the menu's check: the script itself says that nothing opened.
+                    run.assert_called_once()
+                    self.assertEqual(run.call_args.args[0][:2], ["/usr/bin/notify-send", "--"])
+                    self.assertIn(run.call_args.args[0][3], ("No file manager is installed.",
+                                                             "No hay ningún explorador de archivos instalado."))
+
+    def test_the_thunar_settings_are_applied_only_once(self):
+        failure = subprocess.CalledProcessError(1, "xfconf-query")
+        with patch("os.access", return_value=True), patch("os.execv") as launch:
+            with patch("subprocess.run", side_effect=failure):
+                self.gtk["open_files"]("/")
+            with patch("subprocess.run") as run:  # it failed: tried again
+                self.gtk["open_files"]("/")
+            self.assertEqual(run.call_count, len(self.gtk["THUNAR_SETTINGS"]))
+            with patch("subprocess.run") as run:  # applied: what the person changed since is kept
+                self.gtk["open_files"]("computer:///")
+            run.assert_not_called()
+        self.assertEqual(launch.call_count, 3)
+
+    def test_nautilus_terminal_entry_opens_foot_in_the_folder(self):
+        class Object:
+            pass
+
+        class MenuProvider:
+            pass
+
+        class MenuItem:
+            def __init__(self, *, name, label):
+                self.name, self.label = name, label
+
+            def connect(self, signal, callback, *args):
+                self.activate = lambda: callback(self, *args)
+
+        def folder(path, *, directory=True):
+            location = SimpleNamespace(get_path=lambda: path)
+            return SimpleNamespace(is_directory=lambda: directory, get_location=lambda: location)
+
+        repository = SimpleNamespace(GObject=SimpleNamespace(GObject=Object),
+                                     Nautilus=SimpleNamespace(MenuProvider=MenuProvider, MenuItem=MenuItem))
+        with patch.dict(sys.modules, {"gi": SimpleNamespace(repository=repository), "gi.repository": repository}), \
+                patch.object(sys, "path", list(sys.path)):
+            extension = runpy.run_path(str(SCRIPT.with_name("nautilus-terminal.py")))["SwayShellTerminal"]()
+        path = "/home/user/My folder ; $literal"
+        with patch.dict(extension._items.__globals__, {"system_language": lambda: "en"}):
+            selected = extension.get_file_items([folder(path)])
+            background = extension.get_background_items(folder(path))
+            self.assertEqual([(item.name, item.label) for item in (*selected, *background)],
+                             [("SwayShell::terminal_folder", "Open terminal here"),
+                              ("SwayShell::terminal_background", "Open terminal here")])
+            # Not a single local folder: a file, several items, or a location without a path.
+            for files in ([folder(path, directory=False)], [folder(path), folder(path)], [folder(None)]):
+                self.assertEqual(extension.get_file_items(files), [])
+            self.assertEqual(extension.get_background_items(folder(None)), [])
+        with patch("subprocess.Popen") as popen:
+            selected[0].activate()
+        popen.assert_called_once_with(["/usr/bin/foot", "-D", path], start_new_session=True)
+        with patch("subprocess.Popen", side_effect=OSError):
+            background[0].activate()  # without foot nothing is raised into Nautilus
+
+    def test_libadwaita_colors_come_from_the_palette_in_gtk_4_only(self):
+        css = self.gtk["render_css"](PALETTE).decode()
+        for name in ("window_bg_color", "view_bg_color", "headerbar_bg_color", "sidebar_bg_color", "accent_bg_color"):
+            self.assertRegex(css, rf"@define-color {name} @swayshell_\w+;")
+        self.assertNotIn("window_bg_color", self.gtk["render_css"](PALETTE, gtk3=True).decode())
+
+    def test_libadwaita_overlays_stay_opaque_below_full_opacity(self):
+        css = self.gtk["render_css"](PALETTE, opacity=0.5).decode()
+        for name in ("sidebar_bg_color", "sidebar_backdrop_color", "dialog_bg_color", "popover_bg_color"):
+            self.assertIn(f"@define-color {name} @swayshell_surface;", css)
+        self.assertIn("@define-color window_bg_color @swayshell_window_bg;", css)
+        opaque = "overlay-split-view > widget.background, dialog sheet {\n  background-color: @swayshell_surface;\n}"
+        self.assertIn(opaque, css)
+        self.assertNotIn("overlay-split-view", self.gtk["render_css"](PALETTE, gtk3=True, opacity=0.5).decode())
 
     def test_translucent_and_solid_css_follow_opacity(self):
         glass = self.gtk["render_css"](PALETTE, gtk3=True, opacity=0.80).decode()

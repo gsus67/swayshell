@@ -18,8 +18,6 @@ FocusScope {
     // Inside another panel: the module list and the time zone live there, and Back asks the owner to go back.
     property bool embedded: false
     signal backRequested()
-    // The snapshot by another name, for objects whose own property is called snapshot.
-    readonly property var configuration: snapshot
 
     property string page: embedded ? "screen" : "modules"
     // Set by PanelHost while the closed panel animates out, or by the panel that embeds this one.

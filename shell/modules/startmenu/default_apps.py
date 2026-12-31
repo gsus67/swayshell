@@ -20,6 +20,9 @@ from swayshell.i18n import t, using_language
 XDG_MIME = "/usr/bin/xdg-mime"
 XDG_SETTINGS = "/usr/bin/xdg-settings"
 XDG_TERMINAL = "/usr/bin/xdg-terminal-exec"
+THUNAR = "/usr/bin/thunar"
+NAUTILUS = "/usr/bin/nautilus"
+NAUTILUS_ID = "org.gnome.Nautilus.desktop"
 DESKTOP_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*\.desktop")
 MIME_TYPE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]*/[a-zA-Z0-9][a-zA-Z0-9.+_-]*")
 ROLES = {
@@ -40,6 +43,7 @@ RECOMMENDED = {
     "editor": ("mousepad", "Mousepad", ("org.xfce.mousepad.desktop", "mousepad.desktop")),
     "images": ("imv", "imv", ("imv.desktop",)),
     "video": ("mpv", "mpv", ("mpv.desktop",)),
+    "files": ("nautilus", "Nautilus", (NAUTILUS_ID,)),  # Fedora only: maintenance.py refuses it on Arch
 }
 EDITOR_TYPES = {
     "application/json", "application/toml", "application/x-shellscript", "application/xml",
@@ -125,6 +129,33 @@ def current_desktops(env):
 def config_candidates(directory, env, name):
     """Every file that may hold name's settings, most specific first; they may not exist."""
     return [*(directory / f"{desktop}-{name}" for desktop in current_desktops(env)), directory / name]
+
+
+def chosen_folder_id(env):
+    """The desktop entry the user's own lists set for folders; empty when they never chose."""
+    for path in config_candidates(Path(env["XDG_CONFIG_HOME"]), env, "mimeapps.list"):
+        try:
+            if not path.is_file():
+                continue
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        section = ""
+        for line in map(str.strip, lines):
+            if line.startswith("["):
+                section = line
+                continue
+            key, _, value = line.partition("=")
+            if (section == "[Default Applications]" and key.strip() == "inode/directory"
+                    and (desktop_id := value.split(";")[0].strip())):
+                return desktop_id
+    return ""
+
+
+def file_manager(env):
+    """The program that opens folders: Nautilus if chosen, else Thunar; empty without either."""
+    programs = (NAUTILUS, THUNAR) if chosen_folder_id(env) == NAUTILUS_ID else (THUNAR, NAUTILUS)
+    return next((program for program in programs if os.access(program, os.X_OK)), "")
 
 
 def config_file(directory, env, name, *, terminal=False, follow_symlinks=True):
