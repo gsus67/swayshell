@@ -86,3 +86,4 @@ ThumbnailGrabber 1.0 ThumbnailGrabber.qml
 PolkitAgentController 1.0 PolkitAgentController.qml
 ProgressTrack 1.0 ProgressTrack.qml
 TaskView 1.0 TaskView.qml
+AnchoredPopup 1.0 AnchoredPopup.qml
