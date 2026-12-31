@@ -39,6 +39,9 @@ def manifest(package):
     return struct.pack("<HHI", 3, 8, 8 + len(body)) + body
 
 
+STOP_CONTAINER = ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "stop", "waydroid-container.service"]
+
+
 class AndroidTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -303,7 +306,7 @@ class InstalledTest(AndroidTest):
         self.assertEqual(self.said, ["startmenu.android_apk_not_installed"])
 
 
-class RemoveTest(AndroidTest):
+class RemoveMessageTest(AndroidTest):
     def test_the_fallback_terminal_says_that_android_is_removed(self):
         self.patch(android, "WAYDROID", str(self.waydroid))
         self.patch(android, "confirm", return_value=True)
@@ -507,7 +510,7 @@ class RemoveTest(AndroidTest):
         self.data.mkdir(parents=True)
         self.patch(android, "WAYDROID", str(self.waydroid))
         self.patch(android, "confirm", return_value=True)
-        self.patch(android, "stop_session")
+        self.session = self.patch(android, "stop_session")
         self.patch(android, "discard_typed_input")
         self.patch(android.android_handler, "uninstall")
         self.patch(android.sys, "stdin").isatty.return_value = True
@@ -519,13 +522,38 @@ class RemoveTest(AndroidTest):
         return [call.args[1] for call in self.elevated.call_args_list]
 
     def test_enter_alone_keeps_the_data(self):
-        self.assertEqual(self.remove(""), [["remove-waydroid"]])
+        self.assertEqual(self.remove(""), [STOP_CONTAINER, ["remove-waydroid"]])
 
     def test_an_explicit_yes_deletes_the_data(self):
-        self.assertEqual(self.remove("s"), [["remove-waydroid"], [
-            "/usr/bin/sudo", "--", "/usr/bin/rm", "-rf", "--one-file-system", "--",
-            str(self.state), str(self.data),
-        ]])
+        self.assertEqual(self.remove("s"), [STOP_CONTAINER, ["remove-waydroid"], self.delete_data()])
+
+    def delete_data(self):
+        return ["/usr/bin/sudo", "--", "/usr/bin/rm", "-rf", "--one-file-system", "--",
+                str(self.state), str(self.data)]
+
+    def test_the_session_stops_before_the_container_and_the_data(self):
+        done = []
+        self.session.side_effect = lambda: done.append("session")
+        self.elevated.side_effect = lambda host, command: done.append(command) or 0
+        self.remove("s")
+        self.assertEqual(done, ["session", STOP_CONTAINER, ["remove-waydroid"], self.delete_data()])
+
+    def test_without_the_package_the_container_is_still_stopped(self):
+        self.waydroid.unlink()
+        self.assertEqual(self.remove("s"), [STOP_CONTAINER, self.delete_data()])
+        self.session.assert_called_once_with()
+
+    def test_a_container_that_cannot_be_stopped_removes_nothing(self):
+        self.elevated.return_value = 1
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(android.remove(self.host()), 1)
+        self.elevated.assert_called_once()
+        self.assertEqual(self.elevated.call_args.args[1], STOP_CONTAINER)
+        android.android_handler.uninstall.assert_not_called()
+
+    def test_a_container_unit_that_does_not_exist_is_not_a_failure(self):
+        self.elevated.side_effect = lambda host, command: 5 if command == STOP_CONTAINER else 0
+        self.assertEqual(self.remove("s"), [STOP_CONTAINER, ["remove-waydroid"], self.delete_data()])
 
     def test_a_window_without_answer_keeps_the_data_and_is_not_cancelled(self):
         android.task_progress.active.return_value = self.directory

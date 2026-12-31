@@ -26,6 +26,7 @@ SUDO = "/usr/bin/sudo"
 ENV = "/usr/bin/env"
 RM = "/usr/bin/rm"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
+SYSTEMCTL = "/usr/bin/systemctl"
 PYTHON = "/usr/bin/python3"
 WAYDROID = "/usr/bin/waydroid"
 # The only source of the Android images (AGENTS.md, rule 1). The Fedora package ships these empty.
@@ -43,6 +44,9 @@ ACTIONS = ("install-android", "update-android", "remove-android", "install-apk")
 PROGRESS = re.compile(r"\[Downloading\]\s*([0-9]+(?:\.[0-9]+)?)\s*MB\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*MB")
 PACKAGE_LINE = re.compile(r"^\s*packageName:\s*(\S+)\s*$", re.MULTILINE)
 SESSION_TIMEOUT = 180
+CONTAINER_UNIT = "waydroid-container.service"
+# What systemctl stop answers for a unit that does not exist: there is nothing to stop.
+UNIT_NOT_LOADED = 5
 # A session that is still closing keeps its D-Bus name and makes a new one leave: it is started again.
 RELAUNCH_SECONDS = 10
 UPDATER_OFF = "waydroid.updater.disabled"
@@ -513,22 +517,33 @@ def data_command():
     return [SUDO, "--", RM, "-rf", "--one-file-system", "--", *paths] if paths else None
 
 
+def stop_container_command():
+    return [SUDO, "--", SYSTEMCTL, "stop", CONTAINER_UNIT]
+
+
 def remove(host):
     package = host.removal_command() if os.path.isfile(WAYDROID) else None
     if os.path.isfile(WAYDROID) and package is None:
         host.say("startmenu.maintenance_unavailable")
         return 1
+    # Without the package there may still be data, and a container left running on it.
+    running = bool(package) or data_command() is not None
     with task_progress.copied_output() as shown:
+        if running:
+            print(t("startmenu.terminal_command", command=" ".join(stop_container_command())))
         if package:
             print(t("startmenu.terminal_command", command=" ".join(package)))
             if task_progress.active() is not None:
                 print(host.preview([package]))
     if not confirm("startmenu.android_remove_confirm", review=shown.getvalue()):
         return None
-    if package:
+    if running:
+        # Before anything is deleted, and without counting on the package to do it.
         stop_session()
-        if result := run_elevated(host, package):
+        if (result := run_elevated(host, stop_container_command())) not in (0, UNIT_NOT_LOADED):
             return result
+    if package and (result := run_elevated(host, package)):
+        return result
     remove_launchers()
     android_handler.uninstall()
     if (command := data_command()) is not None and delete_data_accepted():

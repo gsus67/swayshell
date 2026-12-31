@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Al quitar las aplicaciones Android, Android se para antes de borrar nada** (#679). La sesión y el
+  contenedor (`waydroid-container.service`) se paran como paso propio, con el comando a la vista antes del
+  «Sí», sin contar con que lo haga el paquete; si el contenedor no se puede parar, no se quita ni se borra
+  nada.
 - **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** ofrece **Aplicaciones
   Android** (sin Play Store) y, aparte, **Aplicaciones Android con Play Store**. Un solo «Sí» instala el
   paquete de Fedora, descarga Android con la barra de porcentaje y lo arranca; cada aplicación sale en el
