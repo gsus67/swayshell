@@ -37,10 +37,6 @@ Rectangle {
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
     property bool compact: false
     property bool workspaceIndicator: false
-    // A workspace with windows: told by a line under its number, never by the ink alone.
-    property bool occupied: false
-    // A state the owner only draws (a marker, a line), in words for a screen reader.
-    property string stateDescription: ""
     // The owner paints the background, so the ink stays the normal one.
     property bool externalSurface: false
     // Zero keeps the theme's icon size.
@@ -54,10 +50,7 @@ Rectangle {
     property bool exactGlyphCenter: false
     // Optional second line under the label.
     property string detail: ""
-    // An urgent workspace takes no accent fill, which would hide its warning ink: the current one is told by
-    // the border its owner sets.
     readonly property bool accentFilled: highlighted && !flatControl && !externalSurface
-        && !(workspaceIndicator && urgent)
     readonly property int textSize: detail === "" ? labelFontSize
         : Math.min(labelFontSize, Math.floor(Theme.controlHeight * 0.4))
     readonly property bool hovered: hover.hovered
@@ -75,11 +68,9 @@ Rectangle {
     readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
     // The form of the mark that tells the state without color: a single line (warning, and urgent, which
     // takes the warning ink), a double line (critical) or a dot (accent). The form follows the ink shown, so
-    // urgent over a critical kind is a single line. An urgent workspace takes the double line: a single one
-    // would read as its line for a workspace in use. No state has none: the muted ink is no state (a line
+    // urgent over a critical kind is a single line. No state has none: the muted ink is no state (a line
     // would read as emphasis) and under the pointer its caption simply takes the foreground.
-    readonly property string stateShape: urgent ? (workspaceIndicator ? "double" : "single")
-        : stateKind === "critical" ? "double"
+    readonly property string stateShape: urgent ? "single" : stateKind === "critical" ? "double"
         : stateKind === "warning" ? "single" : stateKind === "accent" ? "dot" : ""
     // Where the state ink does not read on barHover, the caption takes the foreground and the state shows
     // as that mark under it, so it does not depend on color: the pointer and the focus never hide the state
@@ -126,22 +117,14 @@ Rectangle {
     Accessible.name: Theme.plainText(description || label, accessibleNameLimit)
     Accessible.checkable: checkable && !staticDisplay
     Accessible.checked: checkable && checked
-    Accessible.description: [stateDescription,
-        usable || staticDisplay ? "" : I18n.t("ui.control_unavailable")].filter(text => text !== "").join(", ")
+    Accessible.description: usable || staticDisplay ? "" : I18n.t("ui.control_unavailable")
     Accessible.onPressAction: if (usable) clicked()
 
-    // The accent square of the current workspace, behind its number: it grows with a long name. It covers
-    // nearly all of barHover, so the pointer and the focus show as its border.
     Rectangle {
         anchors.centerIn: parent
-        width: Math.min(button.width,
-            Math.max(Theme.workspaceMarkerSize, Math.ceil(captionRow.width) + Theme.scaled(4)))
-        height: Math.min(button.height, Math.max(Theme.workspaceMarkerSize, captionRow.height))
-        radius: Math.min(Theme.controlRadius, width / 2, height / 2)
+        width: Theme.workspaceMarkerSize
+        height: width
         color: Theme.barAccent
-        // One pixel at 100 % whatever the theme's border (it may be 0), growing with the text size.
-        border.width: button.hovered || button.activeFocus ? Math.max(1, Theme.scaled(1)) : 0
-        border.color: Theme.accentText
         visible: button.showWorkspaceMarker
     }
 
@@ -205,10 +188,11 @@ Rectangle {
                     ? Math.min(implicitWidth, Math.max(0, button.width - button.iconWidth - captionRow.spacing))
                     : implicitWidth
                 elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
-                color: button.accentFilled || button.showWorkspaceMarker
+                color: button.accentFilled
                     ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
                     : button.onBarHover ? Theme.barHoverInk(button.stateInk)
                     : button.stateInk
+                opacity: button.showWorkspaceMarker ? 0 : 1
                 font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
                 font.pixelSize: button.textSize
                 font.bold: button.highlighted && !button.flatControl && !button.externalSurface
@@ -233,9 +217,7 @@ Rectangle {
         }
     }
 
-    // The state mark under the caption while the state ink gives way to the foreground (stateMarked), and
-    // on an urgent workspace with windows that is not the current one, where its double line takes the place
-    // of the line for one in use so the two differ by more than color. It takes the ink of the caption.
+    // The state mark under the caption while the state ink gives way to the foreground (stateMarked).
     // It stays after captionRow: the workspace marker is child 0 and the caption row child 1 for the probes.
     Item {
         id: stateMark
@@ -247,23 +229,18 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         // Centered in the room under the content, and flush with the bottom where there is none (the shortest
-        // bar): the text and the icon keep what they paint, the mark never leaves the button. It stays
-        // inside the border of the current urgent workspace.
-        anchors.bottomMargin: Math.max(button.border.width,
-            Math.floor(((button.height - captionRow.height * button.iconScale) / 2 - height) / 2))
-        // On a workspace it is never narrower than the line for one in use (occupiedMark), in whole pixels.
-        width: button.stateShape === "dot" ? 2 * line + 1
-            : button.workspaceIndicator ? Math.max(Math.round(10 * Theme.barScale), Math.ceil(captionRow.width))
-            : captionRow.width * button.iconScale
+        // bar): the text and the icon keep what they paint, the mark never leaves the button.
+        anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height * button.iconScale) / 2
+            - height) / 2))
+        width: button.stateShape === "dot" ? 2 * line + 1 : captionRow.width * button.iconScale
         height: 2 * line + 1
         visible: button.stateMarked
-            || button.workspaceIndicator && button.urgent && button.occupied && !button.highlighted
 
         Rectangle {
             objectName: "markUpper"
             width: parent.width
             height: button.stateShape === "dot" ? parent.height : stateMark.line
-            color: caption.color
+            color: Theme.barForeground
             visible: button.stateShape !== "single"
         }
         Rectangle {
@@ -271,25 +248,9 @@ Rectangle {
             y: parent.height - height
             width: parent.width
             height: stateMark.line
-            color: caption.color
+            color: Theme.barForeground
             visible: button.stateShape === "single" || button.stateShape === "double"
         }
-    }
-
-    // The muted ink of an empty workspace is too close to the foreground in some themes to tell it from one
-    // in use, so this line does. The current one needs none: it has its own marker, border or fill. The state
-    // mark takes this place while it shows, always on an urgent one.
-    Rectangle {
-        objectName: "occupiedMark"
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height) / 2 - height) / 2))
-        // Never shorter than under a single digit, and as wide as a long name.
-        width: Math.max(Math.round(10 * Theme.barScale), Math.ceil(captionRow.width))
-        height: Math.max(2, Theme.scaled(2))
-        color: caption.color
-        visible: button.workspaceIndicator && button.occupied && !button.highlighted && !button.urgent
-            && !button.stateMarked
     }
 
     HoverHandler {

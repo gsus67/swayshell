@@ -54,29 +54,21 @@ BarModule {
             required property var modelData
 
             readonly property var workspace: modelData.workspace
-            readonly property bool inUse: highlighted || occupied
+            readonly property bool inUse: highlighted || workspace?.occupied === true
 
             compact: true
             workspaceIndicator: true
-            occupied: workspace?.occupied === true
             width: widget.vertical ? buttonColumn.width : implicitWidth
             height: widget.vertical ? implicitHeight : buttonRow.height
             elideLabel: widget.vertical
             radius: Theme.controlRadius
             label: Theme.plainText(modelData.label, 16)
             description: workspace ? Theme.plainText(workspace.name, 128) : label
-            stateDescription: [highlighted ? I18n.t("workspaces.current")
-                : occupied ? I18n.t("workspaces.in_use") : "",
-                urgent ? I18n.t("workspaces.urgent") : ""].filter(text => text !== "").join(", ")
             highlighted: workspace !== null && workspace.active
             urgent: workspace !== null && workspace.urgent
-            // This border is all that tells the current urgent one apart: a theme's borderWidth of 0 cannot
-            // erase it. An accent fill does not change under the pointer or the focus: a border shows them.
-            border.width: highlighted && urgent ? Math.max(1, Theme.borderWidth)
-                : accentFilled && (hovered || activeFocus) ? Math.max(1, Theme.scaled(1)) : 0
-            border.color: accentFilled ? Theme.accentText : focusRing
-            // An empty workspace takes the muted ink, never a faded label: a faded ink would fall under the
-            // 4.5:1 that the bar keeps for Theme.muted. One in use also has a line (IconButton.occupied).
+            border.width: highlighted && urgent && flatControl ? Theme.borderWidth : 0
+            // An empty workspace is told apart by the muted ink, never by fading the label: a faded ink
+            // would fall under the 4.5:1 that the bar keeps for Theme.muted.
             contentColor: inUse ? Theme.barForeground : Theme.muted
             onClicked: if (!widget.suppressClick)
                 widget.services?.workspaces?.activate(modelData, widget.screen.name)

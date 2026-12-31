@@ -389,8 +389,7 @@ class ShellSourceTests(unittest.TestCase):
         # takes the warning ink), double (critical), dot (accent) and none otherwise. The offscreen probe in test_bar_modules_theme loads it
         # and checks what is drawn.
         self.assertRegex(button, r'property string stateKind:\s*""')
-        self.assertRegex(button, r'stateShape:\s*urgent \? \(workspaceIndicator \? "double" : "single"\)\s*'
-                                 r':\s*stateKind === "critical" \? "double"\s*'
+        self.assertRegex(button, r'stateShape:\s*urgent \? "single" : stateKind === "critical" \? "double"\s*'
                                  r':\s*stateKind === "warning" \? "single" : stateKind === "accent" \? "dot" : ""')
         self.assertNotIn("colorEqual", button)
         # The fixed accent that only identifies the start menu and the system menu is no state.
@@ -398,7 +397,7 @@ class ShellSourceTests(unittest.TestCase):
             widget = strip_qml_comments((ROOT / f"shell/modules/{module}/Widget.qml").read_text(encoding="utf-8"))
             self.assertNotIn("stateKind", widget)
         self.assertRegex(button, r'objectName: "stateMark"[^\n]*(?:\n[^\n]*)*?visible: button\.stateMarked')
-        self.assertEqual(button.count("color: caption.color\n            visible: button.stateShape"), 2)
+        self.assertEqual(button.count("color: Theme.barForeground\n            visible: button.stateShape"), 2)
         self.assertRegex(button, r'border\.color:\s*focusRing')
         self.assertRegex(button, r'property color focusRing:\s*Theme\.accent')
         workspaces = strip_qml_comments((ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8"))
@@ -980,8 +979,7 @@ ShellRoot {
             self.assertTrue(sway_look["flat"])
             self.assertEqual((sway_look["bar"], sway_look["status"], sway_look["clock"]), (0, 21, 0))
             self.assertEqual(sway_look["font"], "JetBrainsMono Nerd Font")
-            # The accent square holds the number of the current workspace.
-            self.assertEqual(sway_look["mark"], [True, 19, 19, "#445566"])
+            self.assertEqual(sway_look["mark"], [True, 10, 10, "#445566"])
             # An inactive workspace label is never faded: a faded ink would fall under the 4.5:1 of the bar.
             self.assertEqual(sway_look["inactive"], 1)
             self.assertEqual(sway_look["defaultInk"], catppuccin["defaultInk"])

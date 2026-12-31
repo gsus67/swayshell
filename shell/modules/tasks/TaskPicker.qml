@@ -20,8 +20,6 @@ Controls.Popup {
     // Their ids, as text: a tree read or a new title gives new objects for the same windows.
     readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
     readonly property ListModel rows: ListModel {}
-    // The cards exist only while it is open: built for every closed picker, they would slow the bar.
-    property bool loaded: false
     // After the new cards have been built.
     readonly property Timer keyboardLater: Timer {
         interval: 0
@@ -57,13 +55,12 @@ Controls.Popup {
         }
         close();
         parent = button;
-        // Built and laid out before it is placed, so it is centred with its size.
-        loaded = true;
-        syncCards();
+        // Laid out before it is placed.
+        grid.forceLayout();
         open();
     }
     function syncCards(): void {
-        TaskbarModel.syncRows(rows, loaded && windowIds ? windowIds.split(" ") : []);
+        TaskbarModel.syncRows(rows, windowIds ? windowIds.split(" ") : []);
         grid.forceLayout();
         // The row of the card with the keyboard may have changed.
         for (let i = 0; i < cards.count; ++i)
@@ -109,23 +106,19 @@ Controls.Popup {
     Component.onDestruction: countNotice(false)
 
     onWindowIdsChanged: syncCards()
+    Component.onCompleted: syncCards()
     onOpened: {
         current = 0;
         focusCard(0);
         if (typeof taskbar?.refreshTree === "function") taskbar.refreshTree();
     }
-    onClosed: {
-        holding = false;
-        loaded = false;
-        rows.clear();
-    }
+    onClosed: holding = false
 
     popupType: Controls.Popup.Window
     focus: true
     // A press on its own icon is left to the icon, which closes it.
     closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
-    // That of the hover notice: the same cards take the same size and place.
-    padding: Math.max(2, Math.round(Theme.spacing / 2))
+    padding: cardPadding
     // Centred on its icon. Inside a window it is pushed only as far as needed to stay in it; as a window
     // of its own the compositor slides it, because Qt does not know where the bar is on the screen.
     margins: popupType === Controls.Popup.Item ? Theme.scaled(6) : -1
@@ -168,7 +161,6 @@ Controls.Popup {
             x: Math.round(Math.max(0, view.width - picker.gutter - width) / 2)
             columns: picker.columns
             spacing: picker.cardGap
-            horizontalItemAlignment: Grid.AlignHCenter
             // Read again after each layout: cards that change places change the columns.
             property int layouts: 0
             onPositioningComplete: ++layouts
