@@ -9,11 +9,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.147
+
 - **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** las ofrece con o sin
   Play Store; el doble clic instala un `.apk`, **Actualizar Android** actualiza y **Eliminar → Compatibilidad**
   las quita, preguntando aparte antes de borrar los datos. Las imágenes vienen de `ota.waydro.id` y
   SourceForge (excepción a la regla 1, solo al pulsar). Al quitarlas, la ventana avisa si conserva los datos o
   si falla la simulación del borrado. Sin probar todavía en un equipo real.
+- **Miniaturas centradas sobre su icono en el dock y la barra de tareas** (#712). Tanto el aviso al pasar el
+  ratón como el selector al hacer clic usan una ventana emergente anclada en Wayland (`AnchoredPopup`) para
+  centrarse sobre el icono en coordenadas reales de pantalla sin tapar el dock ni desplazarse hacia un lado.
+  Las tarjetas pasan a un contenedor limpio sin bordes en reposo, título en una línea y botón de cierre al
+  pasar el ratón o con foco de teclado.
+- **Áreas de trabajo y apilado de ventanas restaurados** (#711). Se revierten los cambios de #690 y #692 para
+  recuperar el indicador anterior de áreas de trabajo y las tarjetas apiladas en capas detrás del icono.
 
 ## v0.1.146
 
