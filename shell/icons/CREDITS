@@ -21,8 +21,6 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
     Apache-2.0, la licencia del paquete (licenses/Apache-2.0.txt).
   obs-studio.png -> paquete de Fedora obs-studio-32.2.2-3.fc45
     GPL-2.0-or-later (licenses/GPL-2.0.txt).
-  python.png -> paquete de Fedora python3-idle-3.15.3-1.fc45
-    Python-2.0.1; el logotipo es marca de la Python Software Foundation.
   wireshark.png -> paquete de Fedora wireshark-4.6.11-1.fc45
     GPL-2.0-or-later (licenses/GPL-2.0.txt).
   add-flathub.png -> https://dl.flathub.org/assets/_next/public/apple-touch-icon.png

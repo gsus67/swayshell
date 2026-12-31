@@ -18,7 +18,7 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 MODULE = ROOT / "shell/modules/startmenu"
 BUNDLE = ROOT / "shell/icons/web"
-# Entries still waiting for their file: entry, destination, official URL and licence.
+# Entries still waiting for their file: entry, destination, official URL and reason.
 PENDING = BUNDLE / "PENDIENTES.tsv"
 
 
@@ -98,16 +98,16 @@ class BundledIconsTests(unittest.TestCase):
         self.assertEqual(entries - packaged, pending, "entradas sin icono en shell/icons/web")
         self.assertEqual(set(self.webicons["bundled_icons"](sorted(entries))), entries - pending)
 
-    def test_pending_icons_name_their_destination_source_and_licence(self):
+    def test_pending_icons_name_their_destination_source_and_reason(self):
         urls = self.maintenance["ALL_WEB_ICON_URLS"]
         rows = pending_icons()
         self.assertEqual(len(rows), len({row[0] for row in rows}), "entradas repetidas")
         for row in rows:
             with self.subTest(row=row):
-                entry_id, destination, url, licence = row
+                entry_id, destination, url, reason = row
                 self.assertIn(destination, (f"shell/icons/web/{entry_id}.svg", f"shell/icons/web/{entry_id}.png"))
                 self.assertEqual(url, urls[entry_id])
-                self.assertTrue(licence.strip())
+                self.assertTrue(reason.strip())
 
     def test_pending_icons_without_a_fedora_package_say_why(self):
         tools = self.maintenance["CATALOG_TOOLS"]
@@ -132,7 +132,7 @@ class BundledIconsTests(unittest.TestCase):
         packages = {
             "audacity": "audacity", "blender": "blender", "firefox": "firefox", "gimp": "gimp",
             "inkscape": "inkscape", "kdenlive": "kdenlive", "krita": "krita", "neovim": "neovim",
-            "obs-studio": "obs-studio", "python": "python3-idle", "wireshark": "wireshark",
+            "obs-studio": "obs-studio", "wireshark": "wireshark",
         }
         for entry_id, package in packages.items():
             with self.subTest(entry=entry_id):
@@ -143,6 +143,20 @@ class BundledIconsTests(unittest.TestCase):
                 self.assertIsNotNone(entry)
                 for licence in re.findall(r"licenses/[\w.-]+\.txt", entry[0]):
                     self.assertTrue((ROOT / "shell/icons" / licence).is_file(), licence)
+
+    def test_python_keeps_the_glyph_instead_of_the_idle_icon(self):
+        self.assertIsNone(self.webicons["bundled_icon"]("python"))
+        self.assertNotIn("python.png", (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8"))
+        rows = {row[0]: row[3] for row in pending_icons()}
+        self.assertIn("no traen la marca de Python", rows.get("python", ""))
+
+    def test_icon_texts_describe_the_pending_list_and_the_system_folder(self):
+        docs = " ".join((ROOT / "docs/STARTMENU.md").read_text(encoding="utf-8").split())
+        self.assertNotIn("la licencia por verificar", docs)
+        self.assertIn("su URL oficial y el motivo", docs)
+        self.assertIn("En `shell/icons/system` no hay icono de fastfetch ni de Firefox", docs)
+        system_icons = (ROOT / "shell/core/SystemIcons.js").read_text(encoding="utf-8")
+        self.assertIn("without an icon in that folder (fastfetch, firefox)", system_icons)
 
     def test_pending_icons_keep_the_words_the_security_workflow_rejects_out(self):
         for row in pending_icons():

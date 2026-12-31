@@ -26,13 +26,96 @@ from swayshell.i18n import t, using_language
 
 RUN_EXE = Path(__file__).resolve().with_name("run-exe.sh")
 DESKTOP_ID = "swayshell-run-exe.desktop"
-MIME_TYPES = (
+# The system type of an ordinary .exe: only its application is the one in use for .exe files.
+PROGRAM_TYPE = "application/vnd.microsoft.portable-executable"
+PE_TYPES = (
     "application/x-ms-dos-executable",
-    "application/vnd.microsoft.portable-executable",
+    PROGRAM_TYPE,
     "application/x-msdownload",
-    "application/x-msi",
-    "application/x-ms-installer",
 )
+# Our own type for *.exe, outside application/x-executable: a file manager runs a file of the
+# types above itself when it has the execute bit, as every file on an NTFS disk does.
+EXE_TYPE = "application/x-swayshell-exe"
+MIME_TYPES = (*PE_TYPES, "application/x-msi", "application/x-ms-installer", "application/vnd.ms-msi", EXE_TYPE)
+UPDATE_MIME = "/usr/bin/update-mime-database"
+MIME_MARKER = b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- swayshell run-exe -->\n'
+
+
+# Where a PE or NE header is looked for: it is aligned to 4 bytes, not always to 8.
+HEADER_OFFSETS = range(64, 1025, 4)
+
+
+def windows_program_matches():
+    """Header rules for PE and NE programs. Libraries and drivers do not match.
+
+    Magic cannot follow the header offset stored at byte 60, so there is one rule per offset.
+    """
+    rules = []
+    for offset in HEADER_OFFSETS:
+        rules.append(
+            f'<match type="little32" offset="60" value="{offset}">'
+            f'<match type="string" offset="{offset}" value="PE\\0\\0">'
+            f'<match type="string" offset="{offset + 23}" value="\\0" mask="0x20">'  # No DLL flag.
+            f'<match type="little16" offset="{offset + 92}" value="2"/>'  # Windows GUI subsystem.
+            f'<match type="little16" offset="{offset + 92}" value="3"/>'  # Console subsystem.
+            '</match></match>'
+            f'<match type="string" offset="{offset}" value="NE">'
+            f'<match type="string" offset="{offset + 13}" value="\\0" mask="0x80"/>'  # No library flag.
+            '</match></match>')
+    return "".join(rules)
+
+
+def windows_library_matches():
+    """Header rules for PE libraries and drivers and for NE libraries."""
+    rules = []
+    for offset in HEADER_OFFSETS:
+        rules.append(
+            f'<match type="little32" offset="60" value="{offset}">'
+            f'<match type="string" offset="{offset}" value="PE\\0\\0">'
+            f'<match type="string" offset="{offset + 23}" value="\\x20" mask="0x20"/>'  # DLL flag.
+            f'<match type="little16" offset="{offset + 92}" value="1"/>'  # Native subsystem: drivers.
+            '</match>'
+            f'<match type="string" offset="{offset}" value="NE">'
+            f'<match type="string" offset="{offset + 13}" value="\\x80" mask="0x80"/>'  # Library flag.
+            '</match></match>')
+    return "".join(rules)
+
+
+# *.exe also matches system globs, so GLib reads the content, and there a system PE or NE rule
+# (priority 80 or more) beats the name. The 95 rule outranks them for programs only: magic
+# ignores the name, so it must tell them from a .dll or a .sys by their header. The 77 rule
+# covers any file that starts with MZ and has a null byte in bytes 2 to 64, even one that is not
+# a Windows program; it stays below 80 to never override a name. Magic cannot exclude, so
+# libraries and drivers are claimed just above it for the type the system gives them when it
+# does not find their header (it only looks up to byte 256): application/x-dosexec if byte 24
+# is below 0x40, application/x-msdownload otherwise (the usual case).
+MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="{EXE_TYPE}">
+    <comment>Programa de Windows</comment>
+    <comment xml:lang="en">Windows program</comment>
+    <generic-icon name="application-x-executable"/>
+    <glob pattern="*.exe" weight="90"/>
+    <magic priority="95">
+      <match type="string" offset="0" value="MZ">{windows_program_matches()}</match>
+    </magic>
+    <magic priority="77">
+      <match type="string" offset="0" value="MZ"><match type="string" offset="2:64" value="\\0"/></match>
+    </magic>
+  </mime-type>
+  <mime-type type="application/x-msdownload">
+    <magic priority="78">
+      <match type="string" offset="0" value="MZ">{windows_library_matches()}</match>
+    </magic>
+  </mime-type>
+  <mime-type type="application/x-dosexec">
+    <magic priority="79">
+      <match type="string" offset="0" value="MZ">
+        <match type="string" offset="24" value="\\0" mask="0xc0">{windows_library_matches()}</match>
+      </match>
+    </magic>
+  </mime-type>
+</mime-info>
+""".encode()
 UPDATE_DATABASE = "/usr/bin/update-desktop-database"
 SCRIPT_MARKER = b"#!/usr/bin/bash\n# swayshell run-exe launcher\n"
 DESKTOP_MARKER = b"[Desktop Entry]\nX-Swayshell-RunExe=true\n"
@@ -138,18 +221,49 @@ def registered():
         return False
 
 
+def mime_package_path():
+    return user_path("XDG_DATA_HOME", ".local/share") / "mime/packages/swayshell-run-exe.xml"
+
+
 def commands(desktop):
-    return ([XDG_MIME, "default", DESKTOP_ID, *MIME_TYPES], [UPDATE_DATABASE, str(desktop.parent)])
+    return ([XDG_MIME, "default", DESKTOP_ID, *MIME_TYPES], [UPDATE_DATABASE, str(desktop.parent)],
+            [UPDATE_MIME, str(mime_package_path().parent.parent)])
+
+
+def set_mime_override(enable, env):
+    """Add or remove our *.exe type; FileExistsError for a package that is not ours."""
+    package = mime_package_path()
+    present = managed_file(package, MIME_MARKER)
+    if enable:
+        write_file(package, MIME_PACKAGE, 0o644, replace=present)
+    elif present:
+        package.unlink()
+    else:
+        return
+    try:
+        xdg(commands(desktop_path())[2], env, required=True)
+    except (OSError, subprocess.SubprocessError):
+        if not enable:
+            write_file(package, MIME_PACKAGE, 0o644, replace=False)  # A retry must refresh again.
+        raise
 
 
 def current_defaults(env):
     return {mime: xdg([XDG_MIME, "query", "default", mime], env, required=True) for mime in MIME_TYPES}
 
 
-def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
-    """Keep other desktop IDs in their existing order, including explicit fallbacks."""
+def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS, inherited=None):
+    """Keep other desktop IDs in their existing order, including explicit fallbacks.
+
+    inherited maps a type to another application's ID that becomes its default. When removing
+    (nothing staged), the line of our own type goes whole, whatever it names: the type ceases to
+    exist, and a later install would take a leftover for the person's choice.
+    """
     own_id = DESKTOP_ID.encode()
-    pending = dict.fromkeys(mime_keys, own_id) if staged is not None else {}
+    assigned = dict(inherited or {})
+    if staged is not None:
+        assigned.update(dict.fromkeys(mime_keys, own_id))
+    pending = dict(assigned)
     if staged is not None:
         entries = dict(line.strip().split(b"=", 1) for line in staged.splitlines() if b"=" in line)
         if any(entries.get(key, b"").rstrip(b";") != own_id for key in mime_keys):
@@ -172,12 +286,16 @@ def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
             active = content == DEFAULT_SECTION
             found |= active
         key, separator, value = content.partition(b"=")
-        if active and separator and (key := key.strip()) in mime_keys:
+        key = key.strip()
+        if active and separator and (key in mime_keys or key in assigned):
+            if staged is None and key in mime_keys and key == EXE_TYPE.encode():
+                continue
             ids = [item.strip() for item in value.split(b";") if item.strip()]
-            if staged is not None or own_id in ids:
-                ids = [item for item in ids if item != own_id]
-                if staged is not None:
-                    ids.insert(0, own_id)
+            chosen = assigned.get(key)
+            if chosen or own_id in ids:
+                ids = [item for item in ids if item not in (own_id, chosen)]
+                if chosen:
+                    ids.insert(0, chosen)
                     pending.pop(key, None)
                 if ids:
                     lines.append(key + b"=" + b";".join(ids) + b";\n")
@@ -196,6 +314,21 @@ def association_lists(directory, env):
     A link counts as existing: reading it fails like it always did, and it is never followed.
     """
     return [path for path in config_candidates(directory, env, "mimeapps.list") if os.path.lexists(path)]
+
+
+def clean_associations(directory, env):
+    """Remove our id from every list that exists; one that cannot be edited does not stop the others."""
+    failure = None
+    for associations in association_lists(directory, env):
+        try:
+            previous = existing_config(associations)
+            updated = update_defaults(previous)
+            if updated != previous:
+                write_file(associations, updated, 0o600, replace=True)
+        except OSError as error:
+            failure = failure or error
+    if failure:
+        raise failure
 
 
 def write_file(path, content, mode, *, replace):
@@ -230,25 +363,37 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         opt_out = opt_out_path(env)
         if enable and preserve_other and os.path.lexists(opt_out):
             return
+        if enable and not os.access(UPDATE_MIME, os.X_OK):
+            raise FileNotFoundError(UPDATE_MIME)  # Before any change: the .exe type needs it.
         desktop = desktop_path()
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
+        managed_file(mime_package_path(), MIME_MARKER)  # A foreign one stops here, before any change.
         associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
         has_associations = os.path.lexists(associations)
         previous = existing_config(associations)
-        set_default, refresh = commands(desktop)
+        set_default, refresh, _ = commands(desktop)
+        list_failure = None
         if enable:
             if current_defaults(env) != expected:
                 raise OSError("Default applications changed during confirmation")
             types = tuple(mime for mime in MIME_TYPES if not preserve_other or not expected[mime]
                           or expected[mime] == DESKTOP_ID)
+            inherited = {}
+            if preserve_other and not expected[EXE_TYPE]:
+                # Whatever already opens an ordinary .exe keeps doing so. Unclaimed, its type is
+                # seeded with ours above, whatever the other system types say.
+                other = expected[PROGRAM_TYPE]
+                if other not in ("", DESKTOP_ID):
+                    inherited = {EXE_TYPE.encode(): os.fsencode(other)}
+                    types = tuple(mime for mime in types if mime != EXE_TYPE)
             with tempfile.TemporaryDirectory(dir=directory, prefix=".swayshell-run-exe-") as staging:
                 if types:
                     xdg([*set_default[:3], *types], {**env, "XDG_CONFIG_HOME": staging,
                         "XDG_CURRENT_DESKTOP": "X-Generic", "KDE_SESSION_VERSION": "", "DE": "generic"}, required=True)
                     updated = update_defaults(previous, (Path(staging) / "mimeapps.list").read_bytes(),
-                                              mime_keys=tuple(mime.encode() for mime in types))
+                                              mime_keys=tuple(mime.encode() for mime in types), inherited=inherited)
                 else:
-                    updated = previous
+                    updated = update_defaults(previous, mime_keys=(), inherited=inherited)
             entry = desktop_entry()
             created = False
             try:
@@ -265,11 +410,18 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                     xdg(refresh, env)
                 raise
             opt_out.unlink(missing_ok=True)
+            # Even with another application chosen for the system types: a file manager would still
+            # run an executable .exe itself. The default is then the one already chosen for our
+            # type, the other application of an ordinary .exe, or ours.
+            set_mime_override(True, env)
+            update_thumbnailer()
         else:
             write_file(opt_out, b"", 0o600, replace=True)
-            updated = update_defaults(previous)
-            if updated != previous:
-                write_file(associations, updated, 0o600, replace=True)
+            try:
+                clean_associations(directory, env)  # Not only the list that registration writes to.
+            except OSError as error:
+                list_failure = error  # Raised at the end: our type and the launcher go anyway.
+            set_mime_override(False, env)  # Before the launcher: after a failure the menu can retry.
             if has_desktop:
                 desktop.unlink()
                 try:
@@ -279,8 +431,22 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                     raise
         # Last: an earlier failure may revert the new desktop file and needs the old one in place.
         remove_legacy_files(env)
+        if list_failure:
+            raise list_failure
     finally:
         os.close(fd)
+
+
+def update_thumbnailer():
+    """Bring thumbnails the person already switched on up to the .exe type; never switches them on."""
+    from exe_thumbnail import removable as thumbnailer_ours
+    from exe_thumbnail import setup
+
+    try:
+        if thumbnailer_ours():
+            setup(True)
+    except (OSError, ValueError):
+        pass  # Optional: an unusable thumbnail folder never blocks the launcher.
 
 
 def unregister(env):
@@ -294,7 +460,9 @@ def unregister(env):
     deleted. They stay when the launcher is not ours, when the
     configuration folder is a link, is not a folder or cannot be opened, when editing the
     lists fails and when deleting the launcher fails. The entries go first: if the launcher
-    cannot be deleted, only the entries are gone.
+    cannot be deleted, only the entries are gone. If our *.exe type cannot be removed
+    (update-mime-database is missing or fails), its package stays for a later retry, the
+    launcher and the old copies go anyway and the error is raised at the end.
     """
     directory = Path(env["XDG_CONFIG_HOME"])
     try:
@@ -310,17 +478,15 @@ def unregister(env):
         except FileExistsError:
             warn("startmenu.exe_launcher_kept", path=desktop)
             return  # Not ours: the user replaced it.
-        failure = None
-        for associations in (association_lists(directory, env) if fd is not None else ()):
-            try:
-                previous = existing_config(associations)
-                updated = update_defaults(previous)
-                if updated != previous:
-                    write_file(associations, updated, 0o600, replace=True)
-            except OSError as error:
-                failure = failure or error  # The other lists are still cleaned.
-        if failure:
-            raise failure
+        if fd is not None:
+            clean_associations(directory, env)
+        type_failure = None
+        try:
+            set_mime_override(False, env)
+        except FileExistsError:
+            pass  # Not ours: it stays.
+        except (OSError, subprocess.SubprocessError) as error:
+            type_failure = error  # The launcher goes anyway.
         if has_desktop:
             desktop.unlink()
             try:
@@ -333,6 +499,8 @@ def unregister(env):
             os.close(fd)
     # Not reached when the launcher is not ours or an error above was raised.
     remove_legacy_files(env)
+    if type_failure:
+        raise type_failure
 
 
 def uninstall():
@@ -386,7 +554,7 @@ def removable(env):
                 previous = existing_config(associations)
                 if update_defaults(previous) != previous:
                     return True
-            return any(legacy_copies(env))
+            return any(legacy_copies(env)) or managed_file(mime_package_path(), MIME_MARKER)
         except FileExistsError:
             return False  # A launcher that is not ours: unregister() stops there.
     finally:

@@ -1,7 +1,7 @@
 .pragma library
 
 // Icons packaged in shell/icons/system (see shell/icons/CREDITS). Keys are theme icon names or swayshell
-// entry ids; values are file names in that folder. Apps without a packaged icon (fastfetch, firefox) and
+// entry ids; values are file names in that folder. Apps without an icon in that folder (fastfetch, firefox) and
 // the font glyphs of the Icons singleton are not listed: they use the system theme or the glyph.
 var FILES = {
     "thunar": "thunar.svg", "org.xfce.thunar": "thunar.svg",

@@ -1,4 +1,4 @@
-"""The close button of the classic Start menu with the keyboard alone."""
+"""The classic Start menu with the keyboard alone: no close button, Escape closes."""
 
 import sys
 import unittest
@@ -39,14 +39,15 @@ PROBE = PROBE_HEAD + r'''
             poll.stop();
             try {
                 root.check(!panel.homeShown, "The classic layout is under test");
-                root.ring(["menuClose"]);
+                root.check(!root.find(panel, "menuClose"), "The Start menu has no close button");
+                root.ring([]);
 
                 const list = root.find(panel, "menuList");
                 root.check(list.currentIndex === 0, "The first entry starts selected");
                 keys.keyClick(Qt.Key_Tab);
-                root.focused("menuClose", "Tab before Down");
+                root.focused("menuSearch", "Tab before Down");
                 keys.keyClick(Qt.Key_Down);
-                root.focused("menuSearch", "Down on the close button");
+                root.focused("menuSearch", "Down after Tab");
                 root.check(list.currentIndex === 1, "Down moves the selection: " + list.currentIndex);
                 const selected = panel.visibleEntries[1];
                 root.check(selected.submenu, "The selected entry opens a page");
@@ -57,18 +58,18 @@ PROBE = PROBE_HEAD + r'''
                 panel.searchField.forceActiveFocus();
                 keys.keyClick(Qt.Key_Tab);
                 keys.keyClick("a");
-                root.focused("menuSearch", "Typing on the close button");
+                root.focused("menuSearch", "Typing after Tab");
                 root.check(panel.searchField.text === "a", "The letter is typed: " + panel.searchField.text);
                 panel.searchField.clear();
 
                 panel.setPage("timezone");
-                root.ring(["hourFormat-24", "hourFormat-12", "menuClose"]);
+                root.ring(["hourFormat-24", "hourFormat-12"]);
 
                 panel.services = ({power, settingsWriter: writer,
                     appearance: {running: false, messageKey: ""}});
                 Theme.panelBackgroundMode = "glass";
                 panel.setPage("appearance-panels");
-                root.ring(["transparencySlider", "autoTransparency", "menuClose"]);
+                root.ring(["transparencySlider", "autoTransparency"]);
 
                 panel.setPage("autologin");
                 const security = root.find(panel, "startSecurity").item;
@@ -84,12 +85,12 @@ PROBE = PROBE_HEAD + r'''
                 security.stateKnown = true;
                 keys.wait(50);
                 const sessions = ["securitySession-a.desktop", "securitySession-b.desktop"];
-                root.ring(sessions.concat("securityToggle", "menuClose"));
+                root.ring(sessions.concat("securityToggle"));
 
                 root.find(security, "securityToggle").forceActiveFocus();
                 keys.keyClick(Qt.Key_Return);
                 root.focused("securityCancel", "Asking to enable");
-                root.ring(sessions.concat("securityConfirm", "securityCancel", "menuClose"));
+                root.ring(sessions.concat("securityConfirm", "securityCancel"));
                 root.find(security, "securityCancel").forceActiveFocus();
                 keys.keyClick(Qt.Key_Return);
                 root.focused("securityToggle", "Cancelling");
@@ -111,7 +112,7 @@ PROBE = PROBE_HEAD + r'''
 
 @unittest.skipUnless(QS, "Quickshell requerido")
 class StartMenuCloseButtonTests(unittest.TestCase):
-    def test_tab_reaches_the_close_button_and_the_arrows_leave_it(self):
+    def test_tab_goes_round_the_controls_without_a_close_button(self):
         run_probe(self, PROBE, "STARTCLOSE_OK")
 
 
