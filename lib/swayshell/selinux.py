@@ -187,7 +187,8 @@ ERROR_KEYS = frozenset({
     "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
     "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
-    "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
+    "selinux.path_invalid", "selinux.path_too_long", "selinux.type_invalid", "selinux.port_invalid",
+    "selinux.home_type_refused",
     "selinux.home_scan_refused", "selinux.context_failed",
     "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
     # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these eight).
@@ -916,11 +917,11 @@ def validate_file_context(pattern, file_type):
     for them when the action of the user is judged.
 
     A rule whose expression (`fcontext_regex`) would be longer than `FILE_RULE_PATTERN_MAX` is not
-    created: the list of local rules could not be read afterwards.
+    created (`selinux.path_too_long`): the list of local rules could not be read afterwards.
     """
     pattern, file_type = validate_file_pattern(pattern), validate_file_type(file_type)
     if len(fcontext_regex(pattern)) > FILE_RULE_PATTERN_MAX:
-        raise SelinuxError("selinux.path_invalid")
+        raise SelinuxError("selinux.path_too_long")
     if _exposes_home_path(pattern):
         raise SelinuxError("selinux.home_type_refused")
     return pattern, file_type

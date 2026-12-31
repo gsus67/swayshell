@@ -95,6 +95,15 @@ class UnitTests(unittest.TestCase):
     def installed(self):
         return {name: (self.unit_dir / name).read_bytes() for name in units.UNITS}
 
+    def test_the_undo_waits_for_the_main_unit_as_long_as_a_restart(self):
+        with self.assertRaises(ConfigError):
+            self.run_refresh(ConfigError("restart failed"))
+        for call, timeout in zip(self.calls, self.timeouts, strict=True):
+            with self.subTest(call=call):
+                expected = units.RESTART_TIMEOUT if call == f"restart {MAIN}" else units.SYSTEMCTL_TIMEOUT
+                self.assertEqual(timeout, expected)
+        self.assertIn(f"restart {MAIN}", self.calls)
+
     def test_outdated_units_are_replaced_reloaded_and_the_agent_restarted(self):
         self.run_refresh()
         self.assertEqual(self.installed(), NEW)

@@ -674,7 +674,7 @@ class BridgeTests(unittest.TestCase):
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
                 "selinux.boolean_unchanged", "selinux.boolean_session_only", "selinux.path_invalid", "selinux.type_invalid",
                 "selinux.port_invalid", "selinux.home_type_refused", "selinux.home_scan_refused",
-                "selinux.context_failed", "selinux.relabel_failed",
+                "selinux.path_too_long", "selinux.context_failed", "selinux.relabel_failed",
                 "selinux.port_failed", "selinux.path_symlink", "selinux.preflight.symlink",
                 "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
@@ -1759,7 +1759,10 @@ class PureContextTests(NoIOTestCase):
         stem = "/srv/a" + ".b" * 100 + "/"
         self.assertEqual(len(se.fcontext_regex(stem + "x" * 205)), 512)
         se.validate_file_context(stem + "x" * 205, HTTPD)
-        self.reject("selinux.path_invalid", se.validate_file_context, stem + "x" * 206, HTTPD)
+        self.reject("selinux.path_too_long", se.validate_file_context, stem + "x" * 206, HTTPD)
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            self.assertIn("512", catalog["selinux.path_too_long"])
 
     def test_a_path_for_restorecon_never_has_the_suffix(self):
         for path in ("/srv/web(/.*)?", "/srv", "/srv/", "/srv/web/", "/srv/web/..", "/srv/we*b", "", None, 5,

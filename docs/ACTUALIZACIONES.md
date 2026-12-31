@@ -116,8 +116,8 @@ No se puede ejecutar como root ni instala unidades que falten. Si la unidad est�
 modificada, no la toca y muestra un aviso con la ruta del archivo nuevo; si es un
 enlace o está enmascarada, el aviso lo dice. Si no se puede escribir una unidad o falla
 la recarga o el agente, la barra se reinicia igualmente y el fallo se informa al final.
-Ante cualquier fallo se devuelven las unidades anteriores, y el agente que estaba activo
-vuelve a arrancar, sin que una segunda señal lo interrumpa; al deshacer se intentan todos
+Ante cualquier fallo se devuelven las unidades anteriores, y el agente y la barra que
+estaban activos vuelven a arrancar, sin que una segunda señal lo interrumpa; al deshacer se intentan todos
 los pasos aunque alguno falle.
 
 Al restaurar una versión, automáticamente o con `update --rollback`, las unidades

@@ -26,7 +26,7 @@ SYSTEMCTL_TIMEOUT = 30
 RESTART_TIMEOUT = 60
 # The slowest restart: ask whether each unit runs, reload, try-restart the agent, restart the main unit
 # and, when that fails, reload, reset-failed and restart both again. The updater waits longer.
-RESTART_BUDGET = RESTART_TIMEOUT + 9 * SYSTEMCTL_TIMEOUT
+RESTART_BUDGET = 2 * RESTART_TIMEOUT + 8 * SYSTEMCTL_TIMEOUT
 # SHA-256 of every version of each unit the project has shipped. An installed file with one of these
 # contents was not edited by the user and can be replaced. Add the new one when a unit changes.
 SHIPPED = {
@@ -168,10 +168,12 @@ def systemctl(*args):
     executable = shutil.which("systemctl")
     if executable is None:
         raise SystemctlError(t("cli.systemctl_unavailable"))
+    # Restarting the main unit (to undo a failed refresh) takes as long as any other restart of it.
+    timeout = RESTART_TIMEOUT if args == ("restart", MAIN_UNIT) else SYSTEMCTL_TIMEOUT
     try:
         result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed actions and unit names
             [executable, "--user", *args], check=False, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT,
+            capture_output=True, text=True, timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise SystemctlError(t("cli.units_systemctl_failed", command=" ".join(args))) from error

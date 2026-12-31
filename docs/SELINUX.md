@@ -306,7 +306,7 @@ prueba por separado.
   `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
   `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las
-  de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
+  de contextos y puertos (`selinux.path_invalid`, `selinux.path_too_long`, `selinux.type_invalid`,
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
   `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), la de los
@@ -314,7 +314,7 @@ prueba por separado.
   los booleanos (`selinux.boolean_local_read_failed`), las de las alertas y el modo
   (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
-  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 37 del `ERROR_KEYS` del
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 38 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
   lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
@@ -446,7 +446,8 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   recibe `semanage`, con cada `.` escapado, como mucho 512) y no se admiten `..`, `//`, `/` final,
   espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
   también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
-  normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
+  normaliza: lo que no encaja se rechaza con `selinux.path_invalid`, salvo una expresión de
+  más de 512, que se rechaza con `selinux.path_too_long`.
 - **Carpetas personales:** ni una carpeta personal entera ni nada oculto dentro de ella
   admite una regla con ningún tipo de la lista, `user_home_t` incluido: ni
   `/home/ana` ni `/home/ana(/.*)?`, ni carpetas ocultas y lo que contienen
@@ -480,8 +481,9 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   comparan tal como están escritas y también con sus enlaces resueltos (`realpath`), de modo
   que `/home` enlazada a `/var/home` no permite saltarse la comprobación. Con `(/.*)?`, si la
   carpeta de la regla existe, el ayudante recorre además lo que hay debajo (sin seguir
-  enlaces), pregunta a quién pertenece cada carpeta y rechaza la regla si alguna es la carpeta
-  personal de su dueño (así se reconoce `/srv/grupo/ana` aunque el servicio de directorio no
+  enlaces), pregunta a quién pertenece cada carpeta y rechaza la regla si esta alcanza la
+  carpeta personal de su dueño o algo oculto en ella, aunque la carpeta recorrida sea otra de
+  esa cuenta (así se reconoce `/srv/grupo/ana` aunque el servicio de directorio no
   enumere a `ana`); el recorrido se detiene en la primera carpeta personal que encuentra,
   porque basta una para rechazar; falla cerrado: si alguna carpeta no se puede leer o
   desaparece mientras se recorre (solo la base puede no existir, y entonces no hay nada
@@ -775,7 +777,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 37 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 38 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
