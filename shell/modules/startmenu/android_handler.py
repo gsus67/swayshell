@@ -193,6 +193,17 @@ def removable(env):
                for associations in association_lists(directory, env))
 
 
+def refresh():
+    """Point our launcher at this copy again; a missing or foreign one is left alone."""
+    desktop = desktop_path()
+    try:
+        ours = managed_file(desktop, DESKTOP_MARKER)
+    except FileExistsError:
+        return
+    if ours:
+        write_file(desktop, desktop_entry(), 0o644, replace=True)
+
+
 def uninstall(env=None):
     """Remove our launcher and only our id from the default applications.
 
@@ -251,6 +262,9 @@ def main(args):
     if args == ["open"]:
         return 0
     try:
+        if args == ["refresh"]:
+            refresh()
+            return 0
         if args == ["uninstall"]:
             uninstall()
             return 0

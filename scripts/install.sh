@@ -196,6 +196,7 @@ paths += [data, data / "applications", data / "applications/swayshell-run-exe.de
           data / "mime", data / "mime/packages", data / "mime/packages/swayshell-run-exe.xml",
           data / "swayshell/swayshell-run-exe.sh", legacy / "swayshell/swayshell-run-exe.sh",
           legacy / "applications/swayshell-run-exe.desktop",
+          data / "applications/swayshell-apk.desktop",
           config / "mimeapps.list", config / "sway-mimeapps.list",
           config / "swayshell/exe-handler-opt-out", config / "swayshell/exe-thumbnails-opt-out"]
 # zsh reads ZDOTDIR at login, when the current directory is HOME: a relative value is below HOME,
@@ -1979,6 +1980,10 @@ if ! exists "$portal_config"; then
 fi
 if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; then
     message install.default_app_failed "name=Proton" >&2
+fi
+# The .apk launcher names the copy that wrote it: rewritten only where it is already ours.
+if ! "$translator" -IB "$root/shell/modules/startmenu/android_handler.py" refresh; then
+    message install.default_app_failed "name=Android" >&2
 fi
 # Before the application link: an installation that has it counts as already asked.
 if [[ -n $exe_choice ]] &&

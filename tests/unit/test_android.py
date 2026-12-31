@@ -415,6 +415,32 @@ class LinkedAssociationsTest(AndroidTest):
         self.assert_cleaned_around_the_link()
 
 
+class RefreshTest(AndroidTest):
+    """After the copy is moved, the installer points our launcher at it again."""
+
+    def setUp(self):
+        super().setUp()
+        self.xdg = self.patch(android_handler, "xdg")
+        self.launcher = android_handler.desktop_path()
+
+    def test_our_launcher_of_a_moved_copy_is_rewritten(self):
+        self.launcher.parent.mkdir(parents=True)
+        self.launcher.write_bytes(android_handler.DESKTOP_MARKER + b"Exec=/gone/android_handler.py open %f\n")
+        self.assertEqual(android_handler.main(["refresh"]), 0)
+        self.assertEqual(self.launcher.read_bytes(), android_handler.desktop_entry())
+        self.xdg.assert_not_called()  # The default application stays as the person has it.
+
+    def test_no_launcher_is_created(self):
+        self.assertEqual(android_handler.main(["refresh"]), 0)
+        self.assertFalse(self.launcher.exists())
+
+    def test_a_launcher_of_another_is_kept(self):
+        self.launcher.parent.mkdir(parents=True)
+        self.launcher.write_bytes(b"[Desktop Entry]\nExec=/usr/bin/true\n")
+        self.assertEqual(android_handler.main(["refresh"]), 0)
+        self.assertEqual(self.launcher.read_bytes(), b"[Desktop Entry]\nExec=/usr/bin/true\n")
+
+
 class TextTest(unittest.TestCase):
     def test_texts_of_work_in_progress_end_with_an_ellipsis(self):
         for language in ("es", "en"):

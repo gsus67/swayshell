@@ -34,7 +34,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tampoco cuenta ya como Android presente. El aviso de que no se pudo abrir el `.apk` dice qué hacer después;
   si las imágenes vienen de otro origen no se ofrece **Actualizar Android**; esa fila explica que para cambiar
   entre con y sin Play Store hay que quitarlo antes; y las filas de instalar y actualizar dicen por qué
-  esperan (#679). Sin probar todavía en un equipo real.
+  esperan (#679). Sin probar todavía en un equipo real. Al volver a instalar, un lanzador de `.apk` que ya
+  era de swayshell se reescribe con la ruta de la copia actual (no se crea si no existe), su ruta está entre
+  los destinos que el instalador comprueba y la guía dice qué hace la desinstalación con él y con Android
+  (#679).
 
 ## v0.1.144
 

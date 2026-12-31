@@ -434,7 +434,7 @@ class InstallTests(unittest.TestCase):
                     self.assert_rejected_before_writes(external, sentinel)
                     link.unlink()
             for relative in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer",
-                             "swayshell/swayshell-run-exe.sh"):
+                             "swayshell/swayshell-run-exe.sh", "applications/swayshell-apk.desktop"):
                 with self.subTest(file=relative):
                     link = data_home / relative
                     link.parent.mkdir(parents=True, exist_ok=True)
@@ -1827,6 +1827,19 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(launcher.exists())
         self.assertEqual(associations.read_text(), "[Default Applications]\n"
                          "application/vnd.android.package-archive=mine.desktop;\ntext/plain=editor.desktop;\n")
+
+    def test_install_rewrites_only_an_existing_apk_launcher_of_ours(self):
+        self.write_sway_config(b"# Sway config\n")
+        launcher = self.home / ".local/share/applications/swayshell-apk.desktop"
+        self.assertEqual(self.install().returncode, 0)
+        self.assertFalse(launcher.exists())
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_bytes(b"[Desktop Entry]\nX-Swayshell-Apk=true\nExec=/gone/android_handler.py open %f\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = launcher.read_text(encoding="utf-8")
+        self.assertNotIn("/gone/", content)
+        self.assertIn("shell/modules/startmenu/android_handler.py", content)
 
     def test_uninstall_keeps_the_windows_program_files_the_user_changed(self):
         self.write_sway_config(b"# Sway config\n")
