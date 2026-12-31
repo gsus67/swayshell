@@ -564,7 +564,7 @@ def ini_settings(current, dark, icon_theme):
     # or when we wrote it as a stopgap and left the note that says so.
     plain = {name.encode("ascii") for name in PAPIRUS_THEMES.values()}
     owned = plain if icon_theme in plain else {icon_theme}
-    notes = re.compile(rb"^[ \t]*" + re.escape(PROVISIONAL_ICONS) + rb"=([^\r\n]*)", re.MULTILINE)
+    notes = re.compile(rb"^[ \t]*" + re.escape(PROVISIONAL_ICONS) + rb"=([^\r\n]*)(?:\r?\n|$)", re.MULTILINE)
     noted = {name.strip() for index in settings for name in notes.findall(sections[index])}
     names = [name.strip() for index in settings for name in icons.findall(sections[index])]
     written = [name for name in names if name in noted or name.startswith(generated)]
@@ -580,11 +580,17 @@ def ini_settings(current, dark, icon_theme):
     removed = [key for key, _ in items] + ([PROVISIONAL_ICONS] if icon_theme else [])
     keys = b"|".join(re.escape(key) for key in removed)
     managed = re.compile(rb"^[ \t]*(?:" + keys + rb")[ \t]*=[^\r\n]*(?:\r?\n|$)", re.MULTILINE)
+
+    def live_note(match):
+        # A note about a name that is gone is stale: it would claim a later pick of that name.
+        return match[0] if match[1].strip() in names else b""
+
     if settings:
         for index in settings:
             header, separator, body = sections[index].partition(b"\n")
             inserted = setting if index == settings[-1] else b""
-            sections[index] = header + (separator or newline) + inserted + managed.sub(b"", body)
+            body = notes.sub(live_note, managed.sub(b"", body))
+            sections[index] = header + (separator or newline) + inserted + body
         return b"".join(sections), sync_icons
     separator = newline if current and not current.endswith(b"\n") else b""
     return current + separator + b"[Settings]" + newline + setting, sync_icons

@@ -2641,6 +2641,20 @@ class InstallTests(unittest.TestCase):
         finally:
             signal.alarm(0)
 
+    def test_a_path_with_a_colon_a_hash_or_a_tilde_can_be_included(self):
+        script = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        for name in ("a:b.conf", "a#b.conf", "a~b.conf", "a #~.conf", "a=~b.conf", "a=:~b.conf"):
+            with self.subTest(name=name):
+                keys = self.home / name
+                keys.write_bytes(b"")
+                self.assertFalse(script["unsafe_include_path"](keys))
+                argument = script["include_argument"](keys)
+                # Bare after Sway strips the quotes, wordexp(3) would expand these.
+                if "=~" in name or ":~" in name:
+                    self.assertEqual(argument, f"/.'{keys}'")
+                expanded = script["expand_config"](f"include {argument}", self.home / "sway-config", keys)
+                self.assertTrue(expanded["managed"])
+
     def test_a_base_path_that_cannot_be_included_is_refused(self):
         config = self.home / "sway-config"
         script = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))

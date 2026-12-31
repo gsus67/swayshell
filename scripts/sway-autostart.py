@@ -64,7 +64,6 @@ from swayshell.sway_reload import (  # noqa: E402 - lib goes on sys.path first
 )
 from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
     DEFAULT_IMAGE,
-    UNSAFE_CONFIG_PATH,
     UNSAFE_TEXT,
     WallpaperError,
     default_desktop_line,
@@ -78,13 +77,16 @@ from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
 DISABLED = b"#swayshell-disabled# "
 MANAGED_INCLUDE = b"# swayshell replacement include"
 MANAGED_BASE = b"# swayshell generated base"
+# Sway reads these as syntax or as a pattern; `:`, `#` and `~` reach it as part of the path.
+UNSAFE_INCLUDE_PATH = re.compile(r"[\\$\x60;,*?\[\]{}]")
 
 
 def include_argument(path):
     """`path` as the argument of a Sway include that still reaches wordexp(3) as one word."""
     text = str(path)
     # Sway strips the quotes of an argument that begins with one, so these need another start.
-    if re.search(r"[\s()&|<>]", text):
+    # Bare, wordexp(3) would also expand a `~` that follows `=` or `:`.
+    if re.search(r"[\s()&|<>]|[=:]~", text):
         return f"/.'{text}'"
     return shlex.quote(text)
 
@@ -92,7 +94,7 @@ def include_argument(path):
 def unsafe_include_path(path):
     """Whether `path` cannot be written literally in an include, not even quoted."""
     text = str(path)
-    return not path.is_absolute() or bool(UNSAFE_TEXT.search(text) or UNSAFE_CONFIG_PATH.search(text))
+    return not path.is_absolute() or bool(UNSAFE_TEXT.search(text) or UNSAFE_INCLUDE_PATH.search(text))
 
 
 BASE_INCLUDE = b"include " + os.fsencode(include_argument(ROOT / "config/sway-base.conf"))

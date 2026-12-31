@@ -9,9 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Correcciones de una auditoría en los scripts de sesión, apariencia y atajos** (#PENDIENTE). La
+- **Correcciones de una auditoría en los scripts de sesión, apariencia y atajos** (#694). La
   configuración de Sway incluye bien las rutas con espacios y rechaza, con un aviso, las que no se pueden
-  escribir en ella. Los atajos nuevos solo se escriben dentro del bloque de swayshell, los colores solo se
+  escribir en ella; las que llevan `:`, `#` o `~` sí se admiten. La nota de un tema de iconos provisional
+  se borra cuando ese nombre ya no está, y así se respeta si se elige después. Los atajos nuevos solo se
+  escriben dentro del bloque de swayshell, los colores solo se
   envían a la sesión cuando vienen del archivo que Sway lee y un perfil que falla no detiene la revisión de
   los demás. El bloque de `gtk.css` se reconoce también con finales de línea CRLF, y GTK 3, GTK 4 y
   `gsettings` cambian el tema de iconos a la vez o ninguno. Las capturas solo usan carpetas XDG absolutas

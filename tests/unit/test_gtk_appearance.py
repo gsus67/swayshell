@@ -243,6 +243,24 @@ class GtkAppearanceTests(unittest.TestCase):
             self.gtk["configure_gtk"](PALETTE)
         self.assert_icon_theme("Personal")
         self.assertNotIn("provisional", settings[0].read_text())
+        # The same plain name picked later is the user's: no stale note claims it.
+        for path in settings:
+            path.write_text(path.read_text().replace("name=Personal\n", "name=Papirus-Dark\n"))
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        self.assert_icon_theme("Papirus-Dark")
+
+    def test_a_live_provisional_note_survives_when_icons_are_not_synced(self):
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        gtk3, gtk4 = (self.root / f"gtk-{version}.0/settings.ini" for version in (3, 4))
+        gtk3.write_text(gtk3.read_text().replace("name=Papirus-Dark\n", "name=Personal\n"))
+        self.colored_papirus()
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        self.assertNotIn("provisional", gtk3.read_text())
+        self.assertIn("# swayshell-provisional-icons=Papirus-Dark\n", gtk4.read_text())
+        self.assertIn("gtk-icon-theme-name=Papirus-Dark\n", gtk4.read_text())
 
     def test_a_generated_theme_is_rebuilt_only_when_papirus_changes(self):
         self.colored_papirus()
