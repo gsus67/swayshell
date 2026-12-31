@@ -187,6 +187,10 @@ function shortcutAction(expanded) {
             return "lock";
         if (exec[1] === "swaynag" && /\bexit\b/.test(text))
             return "exit";
+        const capture = exec[1] === "swayshell-keys"
+            && /^["']?\s+(full|region|clip)$/.exec(text.slice(exec[0].length));
+        if (capture)
+            return ({full: "screenshot_area", region: "screenshot_full", clip: "screenshot_copy"})[capture[1]];
         return ({
             foot: "terminal", footclient: "terminal", alacritty: "terminal", kitty: "terminal",
             wezterm: "terminal", "xdg-terminal-exec": "terminal", ghostty: "terminal",

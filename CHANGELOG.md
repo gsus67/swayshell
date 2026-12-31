@@ -17,7 +17,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la pantalla completa. `grim`, `slurp`, `wl-clipboard` y `libnotify`
   pasan a la instalación base; si faltan al pulsar una de estas teclas (por ejemplo, tras
   actualizar), en Fedora se abre una terminal para instalarlos, que pide clave y
-  confirmación.
+  confirmación. Si la captura del área falla, un aviso lo dice. **Si tienes atajos propios
+  que llaman a `swayshell-keys`, revísalos:** `full` ahora selecciona un área, la guarda y la
+  copia, y `region` guarda la pantalla completa sin abrir el selector.
 
 ## v0.1.138
 

@@ -1119,7 +1119,7 @@ else
             done
             unavailable_desktop_extras=()
             for dependency in "${missing_desktop_extras[@]}"; do
-                if ! available "$dependency"; then unavailable_desktop_extras+=("$dependency"); fi
+                if ! available "$dependency"; then unavailable_desktop_extras+=("$(required_label "$dependency")"); fi
             done
             if (( ${#unavailable_desktop_extras[@]} )); then
                 message install.desktop_extras_unavailable "dependencies=${unavailable_desktop_extras[*]}" >&2

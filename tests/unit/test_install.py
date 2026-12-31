@@ -1046,6 +1046,24 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(result.stderr.strip(), text)
 
+    def test_unavailable_desktop_extras_are_named_by_their_package(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        block = re.search(r"^ +unavailable_desktop_extras=\(\)\n.*?^ +fi$", script, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(block)
+        harness = "\n".join((
+            "set -euo pipefail",
+            shell_functions("required_label"),
+            "is_arch() { return 1; }",
+            "available() { return 1; }",
+            "message() { printf '%s\\n' \"$2\"; }",
+            "missing_desktop_extras=(papirus tumbler grim slurp wl-copy notify-send)",
+            block.group(0),
+        ))
+        result = run_in_group(["bash", "-c", harness], env=self.env, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.strip(),
+                         "dependencies=papirus-icon-theme tumbler grim slurp wl-clipboard libnotify")
+
     def test_optional_tools_warn_without_running_or_blocking_installation(self):
         for name in ("bash", "python3", "dirname"):
             (self.tools / name).symlink_to(shutil.which(name))

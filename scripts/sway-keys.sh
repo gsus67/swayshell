@@ -112,6 +112,7 @@ with using_language(configured_language()):
             screenshot.install_notice) printf '%s\n' "These packages will be installed because screenshots need them: $2" ;;
             screenshot.copied) echo 'Screenshot copied' ;;
             screenshot.copy_failed) echo 'Screenshot saved; it could not be copied' ;;
+            screenshot.failed) echo 'Screenshot failed' ;;
             *) echo 'Screenshot saved' ;;
         esac ;;
         *) case $1 in
@@ -119,6 +120,7 @@ with using_language(configured_language()):
             screenshot.install_notice) printf '%s\n' "Se van a instalar estos paquetes porque las capturas de pantalla los necesitan: $2" ;;
             screenshot.copied) echo 'Captura copiada' ;;
             screenshot.copy_failed) echo 'Captura guardada; no se pudo copiar' ;;
+            screenshot.failed) echo 'No se pudo capturar la pantalla' ;;
             *) echo 'Captura guardada' ;;
         esac ;;
     esac
@@ -216,7 +218,13 @@ saved=false
 trap 'if [ "$saved" = false ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 if [ "$1" = full ]; then
-    grim -g "$geometry" "$file"
+    if ! grim -g "$geometry" "$file"; then
+        if command -v notify-send >/dev/null 2>&1; then
+            title=$(message screenshot.failed)
+            notify-send -- "$title" || :
+        fi
+        exit 1
+    fi
 else
     grim "$file"
 fi
