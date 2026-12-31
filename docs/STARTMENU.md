@@ -1563,7 +1563,8 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   aplicación asociada en lugar de ejecutarse directamente. La cabecera reconocida
   es PE (sin marca de DLL, de interfaz gráfica o de consola) o NE (sin marca de
   biblioteca) en un múltiplo de 4 entre los bytes 64 y 1024; las DLL y los
-  controladores conservan el tipo del sistema. El tipo se añade aunque otra aplicación sea la predeterminada para
+  controladores con la cabecera en esos sitios conservan el tipo del sistema
+  (fuera de ellos, si su nombre no da un tipo, pueden recibir el propio). El tipo se añade aunque otra aplicación sea la predeterminada para
   los tipos de `.exe` del sistema, cuya asociación no cambia; al instalar o
   actualizar, si no se había elegido ninguna aplicación para el tipo nuevo, este
   hereda la de `application/vnd.microsoft.portable-executable`, el tipo del

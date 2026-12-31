@@ -41,13 +41,17 @@ UPDATE_MIME = "/usr/bin/update-mime-database"
 MIME_MARKER = b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- swayshell run-exe -->\n'
 
 
+# Where a PE or NE header is looked for: it is aligned to 4 bytes, not always to 8.
+HEADER_OFFSETS = range(64, 1025, 4)
+
+
 def windows_program_matches():
     """Header rules for PE and NE programs. Libraries and drivers do not match.
 
     Magic cannot follow the header offset stored at byte 60, so there is one rule per offset.
     """
     rules = []
-    for offset in range(64, 1025, 4):  # The header is aligned to 4 bytes, not always to 8.
+    for offset in HEADER_OFFSETS:
         rules.append(
             f'<match type="little32" offset="60" value="{offset}">'
             f'<match type="string" offset="{offset}" value="PE\\0\\0">'
@@ -61,10 +65,28 @@ def windows_program_matches():
     return "".join(rules)
 
 
+def windows_library_matches():
+    """Header rules for PE libraries and drivers and for NE libraries."""
+    rules = []
+    for offset in HEADER_OFFSETS:
+        rules.append(
+            f'<match type="little32" offset="60" value="{offset}">'
+            f'<match type="string" offset="{offset}" value="PE\\0\\0">'
+            f'<match type="string" offset="{offset + 23}" value="\\x20" mask="0x20"/>'  # DLL flag.
+            f'<match type="little16" offset="{offset + 92}" value="1"/>'  # Native subsystem: drivers.
+            '</match>'
+            f'<match type="string" offset="{offset}" value="NE">'
+            f'<match type="string" offset="{offset + 13}" value="\\x80" mask="0x80"/>'  # Library flag.
+            '</match></match>')
+    return "".join(rules)
+
+
 # *.exe also matches system globs, so GLib reads the content, and there a system PE or NE rule
 # (priority 80 or more) beats the name. The first rule outranks them for programs only: magic
 # ignores the name, so it must tell them from a .dll or a .sys by their header. The second one
-# covers other MZ files and stays below 80 to never override a name.
+# covers other MZ files and stays below 80 to never override a name. Magic cannot exclude, so
+# libraries and drivers are claimed just above it for the type the system already gives them:
+# the system rule only looks for the header up to byte 256.
 MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="{EXE_TYPE}">
     <comment>Programa de Windows</comment>
@@ -74,8 +96,13 @@ MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/st
     <magic priority="95">
       <match type="string" offset="0" value="MZ">{windows_program_matches()}</match>
     </magic>
-    <magic priority="79">
+    <magic priority="78">
       <match type="string" offset="0" value="MZ"><match type="string" offset="2:64" value="\\0"/></match>
+    </magic>
+  </mime-type>
+  <mime-type type="application/x-dosexec">
+    <magic priority="79">
+      <match type="string" offset="0" value="MZ">{windows_library_matches()}</match>
     </magic>
   </mime-type>
 </mime-info>
@@ -401,7 +428,9 @@ def unregister(env):
     deleted. They stay when the launcher is not ours, when the
     configuration folder is a link, is not a folder or cannot be opened, when editing the
     lists fails and when deleting the launcher fails. The entries go first: if the launcher
-    cannot be deleted, only the entries are gone.
+    cannot be deleted, only the entries are gone. If our *.exe type cannot be removed
+    (update-mime-database is missing or fails), its package stays for a later retry, the
+    launcher and the old copies go anyway and the error is raised at the end.
     """
     directory = Path(env["XDG_CONFIG_HOME"])
     try:
@@ -428,10 +457,13 @@ def unregister(env):
                 failure = failure or error  # The other lists are still cleaned.
         if failure:
             raise failure
+        type_failure = None
         try:
             set_mime_override(False, env)
         except FileExistsError:
             pass  # Not ours: it stays.
+        except (OSError, subprocess.SubprocessError) as error:
+            type_failure = error  # The launcher goes anyway.
         if has_desktop:
             desktop.unlink()
             try:
@@ -444,6 +476,8 @@ def unregister(env):
             os.close(fd)
     # Not reached when the launcher is not ours or an error above was raised.
     remove_legacy_files(env)
+    if type_failure:
+        raise type_failure
 
 
 def uninstall():

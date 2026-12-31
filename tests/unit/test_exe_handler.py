@@ -333,6 +333,37 @@ class ExeHandlerTests(unittest.TestCase):
                 self.assertIn("standard::content-type: ", output)
                 self.assertNotIn(exe_handler.EXE_TYPE, output)
 
+    @unittest.skipUnless(os.access(exe_handler.UPDATE_MIME, os.X_OK) and os.access("/usr/bin/gio", os.X_OK),
+                         "needs update-mime-database and gio")
+    def test_libraries_and_drivers_with_a_late_header_keep_the_system_type(self):
+        env = {**self.env, "XDG_DATA_DIRS": "/usr/share"}
+        # Beyond byte 256 the system rule does not see the header, and these names give no type.
+        files = {}
+        for offset in (0x108, 0x200):
+            files.update({
+                f"module {offset}.pyd": pe_image(offset, dll=True),
+                f"addon {offset}.node": pe_image(offset, dll=True),
+                f"plugin {offset}.asi": pe_image(offset, dll=True),
+                f"library {offset}": pe_image(offset, dll=True),
+                f"driver {offset}.bin": pe_image(offset, subsystem=1),
+                f"old {offset}": ne_image(offset, library=True),
+            })
+        for name, content in files.items():
+            (self.root / name).write_bytes(content)
+
+        def content_type(name):
+            return subprocess.run(  # noqa: S603 - fixed executable, test-owned path, no shell
+                ["/usr/bin/gio", "info", "-a", "standard::content-type", str(self.root / name)],
+                env=env, capture_output=True, text=True, check=True, timeout=10,
+            ).stdout.partition("standard::content-type: ")[2].strip()
+
+        before = {name: content_type(name) for name in files}
+        exe_handler.set_mime_override(True, env)
+        for name in files:
+            with self.subTest(name=name):
+                self.assertTrue(before[name])
+                self.assertEqual(content_type(name), before[name])
+
     def test_no_script_copy_is_installed_and_the_one_left_by_earlier_versions_is_removed(self):
         copy = self.root / "data/swayshell/swayshell-run-exe.sh"
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
@@ -709,6 +740,31 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["uninstall"]), 1)
         self.assertFalse(exe_thumbnail.registered())
         self.notify.assert_not_called()
+
+    def test_uninstall_removes_the_launcher_even_if_the_exe_type_cannot_be_removed(self):
+        package = exe_handler.mime_package_path()
+        old = self.root / "data/swayshell/swayshell-run-exe.sh"
+        for error in (FileNotFoundError(exe_handler.UPDATE_MIME), subprocess.CalledProcessError(1, "refresh")):
+            with self.subTest(error=type(error).__name__):
+                exe_handler.write_file(exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False)
+                exe_handler.write_file(package, exe_handler.MIME_PACKAGE, 0o644, replace=package.exists())
+                old.parent.mkdir(parents=True, exist_ok=True)
+                old.write_bytes(exe_handler.SCRIPT_MARKER + b"exit 0\n")
+
+                def xdg(args, env, *, required=False, failure=error):
+                    if args[0] == exe_handler.UPDATE_MIME:
+                        raise failure
+                    return ""
+
+                with patch.object(exe_handler, "xdg", side_effect=xdg) as call:
+                    self.assertEqual(exe_handler.main(["uninstall"]), 1)
+                self.assertIn(exe_handler.UPDATE_DATABASE, [c.args[0][0] for c in call.call_args_list])
+                self.assertFalse(exe_handler.desktop_path().exists())
+                self.assertFalse(old.exists())
+                # The package stays, so that a later run still refreshes the type database.
+                self.assertTrue(package.exists())
+        self.assertEqual(self.uninstall(), (0, ""))
+        self.assertFalse(package.exists())
 
     def uninstall(self):
         """Run uninstall with the refresh tools mocked: (status, what it told the user)."""
