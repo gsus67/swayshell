@@ -212,15 +212,11 @@ OPEN_TASK_VIEW = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshell-
 OPEN_SEARCH = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"
 NEXT_WINDOW = b"bindsym Mod1+Tab focus next"
 PREVIOUS_WINDOW = b"bindsym Mod1+Shift+Tab focus prev"
-# A Sway title bar cannot hold buttons: a middle click on it closes its window. Without
-# --whole-window or --border the click does not act on the content or the edges of a window.
-TITLE_CLOSE = b"bindsym button2 kill"
 DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MANAGER,
                     b"mod4+tab": OPEN_TASK_VIEW, b"mod4+p": OPEN_SEARCH,
                     b"mod1+tab": NEXT_WINDOW, b"mod1+shift+tab": PREVIOUS_WINDOW}
-# Sway accepts several names for one modifier or button; compare combinations by a single one.
-MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4",
-                    b"btn_middle": b"button2"}
+# Sway accepts several names for one modifier; compare combinations by a single one.
+MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4"}
 # Super+Space and Alt+F4 only reach who never changed or added a shortcut. They go in the managed block,
 # after the base, so that the base leaves everybody else's keys exactly as they were.
 NEW_SHORTCUTS_MARK = b"# swayshell new shortcuts"
@@ -415,11 +411,8 @@ def combo_key(combo):
     return frozenset(MODIFIER_ALIASES.get(part, part) for part in combo.strip(b"\"'").lower().split(b"+"))
 
 
-def bound_combos(content, source, *, unbinds=False):
-    """Every combination that `content` binds, includes followed, and those of the default mode.
-
-    With `unbinds`, a combination that is only released counts too.
-    """
+def bound_combos(content, source):
+    """Every combination that `content` binds, includes followed, and those of the default mode."""
     try:
         content = expand_config(content.decode(), source, None)["config"].encode()
     except (OSError, ValueError, RuntimeError):
@@ -460,16 +453,9 @@ def bound_combos(content, source, *, unbinds=False):
         directive = words[0].lower()
         if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
             variables[words[1]] = expand(b" ".join(words[2:]).strip(b"\"'"))
-        if unbinds:
-            directive = directive.removeprefix(b"un")
         if directive in (b"bindsym", b"bindcode"):
             combo = next((word for word in words[1:] if not word.startswith(b"--")), b"")
             key = combo_key(expand(combo))
-            if directive == b"bindcode":
-                # Of the codes only the middle button matters here: 274 is BTN_MIDDLE.
-                if key not in (frozenset({b"274"}), frozenset({b"button2"})):
-                    continue
-                key = frozenset({b"button2"})
             existing.add(key)
             if None not in open_blocks:
                 default_mode.add(key)
@@ -481,22 +467,6 @@ def missing_default_bindings(content, source, keybindings):
     include = f"\ninclude {shlex.quote(str(keybindings))}".encode()
     existing, _ = bound_combos(content + include, source)
     return [line for combo, line in DEFAULT_BINDINGS.items() if combo_key(combo) not in existing]
-
-
-def title_close_binding(content, source):
-    """The block line for the middle click, or none unless that button is known to be free.
-
-    `content` leaves out the keybindings file of Settings, which unbinds a line of the block
-    before it binds that button again. An include that cannot be followed may bind the button:
-    as the line closes windows, it is not added then.
-    """
-    try:
-        expand_config(content.decode(), source, None)
-    except (OSError, ValueError, RuntimeError):
-        return []
-    # Only the default mode: a button of the bar or of another mode is not this one.
-    _, taken = bound_combos(content, source)
-    return [] if combo_key(b"button2") in taken else [TITLE_CLOSE]
 
 
 def shortcuts_untouched(content, source, keybindings):
@@ -794,13 +764,11 @@ def effective_colors(colors, before, after, source):
     return [rule for rule in colors if rule.split(b" ", 1)[0] not in redefined]
 
 
-def update_client_colors(path, colors=None, *, preview=False, wallpaper=None, title_close=False):
+def update_client_colors(path, colors=None, *, preview=False, wallpaper=None):
     """Refresh appearance rules in an existing managed block.
 
     Return the color rules still in effect after the user's own lines, or None without a block.
     A theme wallpaper line that changes what is shown is returned with them.
-    The middle click is added or removed only with `title_close`: whoever asks for it must also
-    bring the running session up to date.
     """
     if not path.exists():
         return None
@@ -820,14 +788,6 @@ def update_client_colors(path, colors=None, *, preview=False, wallpaper=None, ti
     if wallpaper is not None and set_theme_wallpaper(lines, begin, end, target, wallpaper):
         effective = [*effective, wallpaper]
     seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER, *LEGACY_PANEL_EFFECTS}
-    close = []
-    if title_close:
-        own = [line for line in lines[begin + 1:end]
-               if line.rstrip(b"\r\n") != TITLE_CLOSE and not line.startswith(b"include ")]
-        close = title_close_binding(b"".join([*lines[:begin], *own, *lines[end + 1:]]), target)
-        if not close:
-            seen.add(TITLE_CLOSE)  # A binding of the user replaces ours.
-    rules = (*WINDOW_RULES, *close)
     commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors or ())
     fresh = [line + b"\n" for line in colors or ()]
     block = []
@@ -844,17 +804,10 @@ def update_client_colors(path, colors=None, *, preview=False, wallpaper=None, ti
             continue
         if rule == LEGACY_PORTAL_ENVIRONMENT:
             line = PORTAL_ENVIRONMENT + b"\n"
-        if rule in rules:
+        if rule in WINDOW_RULES:
             seen.add(rule)
         block.append(line)
-    if close and TITLE_CLOSE not in seen:
-        # Ahead of keybindings.conf, so that what Settings changes comes after it.
-        include = next((index for index, line in enumerate(block) if line.startswith(b"include ")
-                        and line.rstrip(b"\r\n") != SYSTEMD_SESSION_INCLUDE), None)
-        if include is not None:
-            block.insert(include, TITLE_CLOSE + b"\n")
-            seen.add(TITLE_CLOSE)
-    block.extend(rule + b"\n" for rule in rules if rule not in seen)
+    block.extend(rule + b"\n" for rule in WINDOW_RULES if rule not in seen)
     if not placed:
         block.extend(fresh)
     lines[begin + 1:end] = block
@@ -893,19 +846,6 @@ def active_sway_config():
     return next((path for path in reversed(default_sway_configs()) if path.is_file()), None)
 
 
-def has_line(path, line):
-    return path.is_file() and line in path.read_bytes().splitlines()
-
-
-def title_close_rebound(config):
-    """Whether what follows our middle click, keybindings.conf of Settings among it, takes that button."""
-    lines = config.read_bytes().splitlines(keepends=True)
-    begin, end = block_bounds(lines)
-    later = [line for line in lines[begin + 1:end] if line.rstrip(b"\r\n") != TITLE_CLOSE]
-    _, taken = bound_combos(b"".join([*later, *lines[end + 1:]]), config.resolve(), unbinds=True)
-    return combo_key(b"button2") in taken
-
-
 def apply_window_rules(path):
     swaymsg = shutil.which("swaymsg")
     if not swaymsg:
@@ -918,27 +858,9 @@ def apply_window_rules(path):
     # The running session is ready. Persist the rules in our block for subsequent reloads. Nothing
     # is asked of Sway to find the file: the block lives where the installer wrote it, and a file
     # that already has the rules is not written again.
-    added = removed = False
     with config_lock():
-        active = active_sway_config() if path is None else path
         for config in default_sway_configs() if path is None else (path,):
-            had = has_line(config, TITLE_CLOSE)
-            update_client_colors(config, title_close=True)
-            has = has_line(config, TITLE_CLOSE)
-            # Only the file Sway reads changes the session, and a later binding there is the one
-            # in force: the session's button is left alone.
-            if config == active and had != has and not title_close_rebound(config):
-                added, removed = has, had
-    if removed:
-        # Gone from the block: a binding of the user ahead of it was overridden by ours when Sway
-        # read the file, and only reading it again brings it back.
-        if blocks(reload_config()):
-            print(t("cli.sway_middle_click_reload_needed", path=active), file=sys.stderr)
-    elif added:
-        # New in the block: the running session gets it too, without a reload.
-        subprocess.run(  # noqa: S603 - fixed Sway IPC command
-            [swaymsg, "-q", TITLE_CLOSE.decode()], check=True, timeout=3,
-        )
+            update_client_colors(config)
 
 
 def require_valid_reload(target, restore=None, *, replaced=None, notify=False, stopped=()):
@@ -1070,7 +992,6 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         wallpaper += (listener_lines(b"\n".join([converted, *preserved])) if upgrade is None
                       else upgraded_listener_lines(upgrade))
         bindings = missing_default_bindings(converted, target, keybindings)
-        bindings += title_close_binding(converted, target)
         # Once given they stay, even if other shortcuts are changed later.
         if (NEW_SHORTCUTS_MARK in (original or b"").splitlines()
                 or shortcuts_untouched(converted, target, keybindings)):

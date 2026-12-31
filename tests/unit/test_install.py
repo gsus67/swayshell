@@ -569,21 +569,19 @@ class InstallTests(unittest.TestCase):
             'for_window [app_id="^swayshell-windows-vm$"] floating disable',
             'for_window [class="^swayshell-windows-vm$"] floating disable',
         ]
-        close = "bindsym button2 kill"
         versions = []
         for _ in range(2):
             result = self.cli("apply", "--if-missing")
             self.assertEqual(result.returncode, 0, result.stderr)
             rules = self.sway_config.read_text().splitlines()
-            self.assertEqual(rules, ["# BEGIN swayshell (scripts/install.sh)", *expected, close,
+            self.assertEqual(rules, ["# BEGIN swayshell (scripts/install.sh)", *expected,
                                      "# END swayshell (scripts/install.sh)"])
             version = self.sway_config.stat()
             versions.append((version.st_ino, version.st_mtime_ns))
         # The second start finds the rules in place and does not write the user's file again.
         self.assertEqual(versions[0], versions[1])
         sent = "-q " + "; ".join(expected)
-        # The middle click reaches the running session only when it is new in the block.
-        self.assertEqual((self.home / "swaymsg.log").read_text().splitlines(), [sent, "-q " + close, sent])
+        self.assertEqual((self.home / "swaymsg.log").read_text().splitlines(), [sent, sent])
 
     def test_files_sends_open_thispc_to_the_active_shell(self):
         self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\n')
@@ -2441,60 +2439,12 @@ class InstallTests(unittest.TestCase):
                 self.assertNotIn(forward, installed)
                 self.assertIn(backward, installed)
 
-    def test_autostart_adds_the_middle_click_close_only_on_a_free_button(self):
-        generated = b"bindsym button2 kill"
+    def test_autostart_binds_no_mouse_button(self):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(b"# mine\n")
-        for _ in range(2):
-            result = self.install()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(self.sway_config.read_bytes().splitlines().count(generated), 1)
-        for binding in (b"bindsym button2", b"bindsym --whole-window BTN_MIDDLE", b"bindcode 274",
-                        b"bindcode --release BTN_MIDDLE"):
-            with self.subTest(binding=binding):
-                self.sway_config.write_bytes(binding + b" floating toggle\n")
-                result = self.install()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn(generated, self.sway_config.read_bytes())
-
-    def test_the_docs_warn_about_what_a_middle_click_closes(self):
-        for name in ("CHANGELOG.md", "docs/TECLAS.md"):
-            with self.subTest(name=name):
-                text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
-                self.assertIn("cierra todas las del grupo", text)
-                # The shortcut they compare with is the one that closes in the base configuration.
-                self.assertIn("(como `$mod+Shift+q` con el grupo enfocado)", text)
-        base = (ROOT / "config/sway-base.conf").read_text(encoding="utf-8").splitlines()
-        self.assertIn("bindsym $mod+Shift+q kill", base)
-        keys = " ".join((ROOT / "docs/TECLAS.md").read_text(encoding="utf-8").split())
-        self.assertIn("está en el catálogo y, si no, las cierra todas", keys)
-
-    def test_autostart_adds_no_middle_click_close_with_an_include_it_cannot_follow(self):
-        generated = b"bindsym button2 kill"
-        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
-        (self.sway_config.parent / "mine.conf").write_bytes(b"bindsym button2 floating toggle\n")
-        (self.sway_config.parent / "directory.conf").mkdir()
-        # Without a Sway session the start of the shell leaves the block as it is.
-        socket_path = self.home / "sway.sock"
-        os.mknod(socket_path, stat.S_IFSOCK | 0o600)
-        session = {"SWAYSOCK": str(socket_path), "WAYLAND_DISPLAY": "wayland-test"}
-        for include in (b"include $(orden)", b"include directory.conf"):
-            with self.subTest(include=include):
-                self.sway_config.write_bytes(include + b"\ninclude mine.conf\n")
-                result = self.install()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn(generated, self.sway_config.read_bytes())
-                # A line already in the block is removed at the start of the shell.
-                self.sway_config.write_bytes(b"# mine\n")
-                result = self.install()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                installed = self.sway_config.read_bytes()
-                self.assertIn(generated, installed.splitlines())
-                self.sway_config.write_bytes(include + b"\n" + installed)
-                with patch.dict(self.env, session):
-                    result = self.cli("apply", "--if-missing")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn(generated, self.sway_config.read_bytes())
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(self.sway_config.read_bytes(), rb"(?m)^bind(sym|code) (\S+\+)?button\d")
 
     def test_autostart_adds_the_search_palette_only_on_a_free_combination(self):
         generated = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"

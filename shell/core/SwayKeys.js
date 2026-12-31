@@ -13,7 +13,7 @@ var SWAY_OVERRIDES_TAG = "# swayshell-overrides: ";
 var SWAY_FILE_HEADER = "# Generado por swayshell (módulo about). Se regenera al reasignar atajos; no lo edites a mano.";
 var SWAY_EDITOR_MODS = ["Mod4", "Control", "Mod1", "Shift"];
 // Shortcuts that a rolled back version does not bind: removing one needs a binding to remove.
-var SWAY_NEW_DEFAULTS = ["Mod4+Control+space", "Mod1+F4", "button2"];
+var SWAY_NEW_DEFAULTS = ["Mod4+Control+space", "Mod1+F4"];
 var SWAY_BINDING_FLAGS = ["--release", "--locked", "--inhibited", "--whole-window", "--border", "--exclude-titlebar"];
 var SWAYSHELL_ACTIONS = {
     list: "list", enable: "enable", disable: "disable", move: "move_module", "bar-layout": "bar_layout",
@@ -81,14 +81,11 @@ function canonicalCombo(raw) {
     return mods.concat([name]).join("+");
 }
 
-// keyNames: translated names for the keys that are not shown as Sway writes them.
-function displayCombo(combo, keyNames = {}) {
+function displayCombo(combo) {
     const parts = String(combo).split("+");
     const key = parts.pop();
     const shown = parts.map(part => SWAY_DISPLAY_MODS[part] || part);
-    const name = Object.prototype.hasOwnProperty.call(keyNames, key) ? keyNames[key]
-        : /^[a-z]$/.test(key) ? key.toUpperCase() : key;
-    return shown.concat([name]).join(" + ");
+    return shown.concat([/^[a-z]$/.test(key) ? key.toUpperCase() : key]).join(" + ");
 }
 
 function parseBinding(text) {
@@ -472,9 +469,9 @@ function restoreOverride(overrides, binding, pair = []) {
         conflicts};
 }
 
-function displayDraft(modifiers, key, keyNames) {
+function displayDraft(modifiers, key) {
     const combo = editedCombo(modifiers, key);
-    return combo ? displayCombo(combo, keyNames) : SWAY_EDITOR_MODS.filter(mod => modifiers.includes(mod))
+    return combo ? displayCombo(combo) : SWAY_EDITOR_MODS.filter(mod => modifiers.includes(mod))
         .map(mod => SWAY_DISPLAY_MODS[mod] || mod).join(" + ");
 }
 

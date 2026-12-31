@@ -40,24 +40,12 @@ cada uno de estos atajos (Alt+Tab, Alt+Shift+Tab, Super+Tab, Super+E,
 Ctrl+Shift+Esc y Super+P) a su bloque de Sway solo si la combinación está
 libre; si ya la usas para otra cosa, se conserva la tuya.
 
-### Cerrar con el ratón
+### Botón de cerrar
 
 Las ventanas con barra propia (la mayoría de aplicaciones GTK, como Nautilus)
 traen su botón de cerrar; en `settings.ini` se declara
 `gtk-decoration-layout=menu:close` solo si no habías elegido otra disposición.
-
-La barra de título de Sway no admite botones: un **clic central** sobre ella
-cierra esa ventana. SwayShell añade `bindsym button2 kill` a su bloque de Sway
-solo si ese botón está libre; si tu configuración ya lo usa, se conserva la
-tuya. Tampoco lo añade si algún `include` no se puede leer (por ejemplo,
-`include $(orden)`), porque tu atajo podría estar ahí.
-En una disposición en pestañas o apilada, si la pestaña es un grupo de
-ventanas, el clic central (como `$mod+Shift+q` con el grupo enfocado) cierra
-todas las del grupo: Sway no permite limitarlo a una sola.
-
-También cierran el clic central y el menú contextual de la barra de tareas. Con
-varias ventanas de una aplicación agrupadas en un botón, el clic central abre
-otra si la aplicación está en el catálogo y, si no, las cierra todas.
+La barra de título de Sway no admite botones.
 
 Volumen, brillo y multimedia funcionan también con la sesión bloqueada.
 Volumen y brillo repiten al mantener la tecla: Sway activa la repetición por

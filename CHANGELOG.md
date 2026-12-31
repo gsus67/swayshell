@@ -9,14 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Cerrar ventanas con el ratón** (#662). Un clic central en la barra de título de Sway, que no
-  admite botones, cierra esa ventana, también si es flotante; también al actualizar, y solo si tu
-  configuración no usa ya ese botón y todos sus `include` se pueden leer.
-  Aviso: en una disposición en pestañas o apilada, si la pestaña es un grupo de ventanas, el clic
-  central (como `$mod+Shift+q` con el grupo enfocado) cierra todas las del grupo; Sway no permite
-  limitarlo a una sola.
-  Las aplicaciones GTK con barra propia conservan su botón de cerrar, que se declara en
-  `settings.ini` si no habías elegido otra disposición.
+- **Botón de cerrar en las aplicaciones GTK** (#662). Las aplicaciones con barra propia muestran su
+  botón de cerrar, que se declara en `settings.ini` si no habías elegido otra disposición.
 
 ## v0.1.139
 

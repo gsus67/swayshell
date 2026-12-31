@@ -30,7 +30,7 @@ FocusScope {
         index: row.index,
         members: row.members,
         label: row.superAlone ? I18n.t("about.keys.super_alone")
-            : row.members.map(member => Sway.displayCombo(member.combo, keys.keyNames)).join(" / "),
+            : row.members.map(member => Sway.displayCombo(member.combo)).join(" / "),
         action: row.action ? I18n.t("startmenu.shortcut_" + row.action) : "",
         detail: row.grouped ? I18n.t(row.superAlone ? "about.keys.super_release" : "about.keys.release_combo")
             : row.action ? "" : row.binding.command
