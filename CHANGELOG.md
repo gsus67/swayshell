@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de
+  dispositivos instalado, la prueba de desinstalación llamaba al `sudo` real para quitarlo. Ahora esas
+  pruebas usan un `sudo` y un `pkexec` falsos que fallan y buscan el ayudante, su acción de Polkit y sus
+  reglas udev en una carpeta temporal. El instalador no cambia.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
