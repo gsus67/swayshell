@@ -197,10 +197,20 @@ Item {
         }
 
         Text {
+            id: notice
             width: parent.width
             visible: text !== ""
-            text: I18n.t(panel.busy ? "vpn.loading" : panel.feedback
+            Accessible.role: panel.feedback && !panel.busy ? Accessible.AlertMessage : Accessible.StaticText
+            Accessible.name: text
+            // Se anuncia a los lectores de pantalla: el foco sigue en otro control.
+            onTextChanged: () => {
+                if (panel.feedback && !panel.busy && notice.Accessible.announce)
+                    notice.Accessible.announce(notice.text);
+            }
+            // Un aviso puede traer varias claves separadas por espacios.
+            text: (panel.busy ? "vpn.loading" : panel.feedback
                 || (panel.snapshot.active === false && !tunnels.count ? "vpn.empty" : ""))
+                .split(" ").map(key => I18n.t(key)).join(" ")
             textFormat: Text.PlainText
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize

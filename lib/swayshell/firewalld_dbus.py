@@ -91,7 +91,7 @@ def _error(error, *, writing=False):
 
 
 # gdbus prints GVariant, not JSON. Parse only its data grammar, never execute it.
-_TOKEN = re.compile(r"\s*(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|@[a-zA-Z0-9{}()]+|[A-Za-z][A-Za-z0-9]*|-?[0-9]+|[{}\[\]()<>,:])")
+_TOKEN = re.compile(r"\s*(b?\"(?:\\.|[^\"\\])*\"|b?'(?:\\.|[^'\\])*'|@[a-zA-Z0-9{}()]+|-inf|[A-Za-z][A-Za-z0-9]*|0x[0-9a-fA-F]+|-?[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|[{}\[\]()<>,:])")
 
 
 def parse_reply(text):
@@ -142,10 +142,17 @@ def parse_reply(text):
             return items
         if lexeme.startswith(("'", '"')):
             return ast.literal_eval(lexeme)
+        if lexeme.startswith(("b'", 'b"')):
+            # A bytestring: the bytes of the text and the final NUL, as Gio unpacks it.
+            return [*ast.literal_eval(lexeme), 0]
         if lexeme in {"true", "false"}:
             return lexeme == "true"
         if re.fullmatch(r"-?[0-9]+", lexeme):
             return int(lexeme)
+        if lexeme.startswith("0x"):
+            return int(lexeme, 16)
+        if lexeme in {"inf", "-inf", "nan"} or lexeme[:1] in "-0123456789":
+            return float(lexeme)
         raise ValueError("Invalid value")
 
     result = value()

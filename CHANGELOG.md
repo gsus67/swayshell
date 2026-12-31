@@ -60,6 +60,43 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   los demás. El bloque de `gtk.css` se reconoce también con finales de línea CRLF, y GTK 3, GTK 4 y
   `gsettings` cambian el tema de iconos a la vez o ninguno. Las capturas solo usan carpetas XDG absolutas
   y propias.
+- **VPN: la causa de una importación fallida** (#688). Si NetworkManager deja de estar disponible o falta
+  `nmcli` durante la importación y tampoco se puede leer la lista de perfiles, el aviso conserva esa causa
+  en lugar de decir solo que no se pudo importar.
+- **Cortafuegos: límite de conjuntos y servicios** (#688). En una zona con destino `ACCEPT`, no se leen las
+  entradas de un conjunto (`ipset`) ni los puertos de un servicio: una regla que acepta limitada por
+  ellos cuenta como limitada, aunque abarquen mucho. La documentación lo recoge.
+- **Cortafuegos: direcciones que suman todo** (#688). Una zona con destino `ACCEPT` cuyas reglas que
+  aceptan por dirección cubren en conjunto todo IPv4 o todo IPv6 se trata como abierta. Esas
+  direcciones se suman también a las de las reglas con puerto: si juntas son todas, los puertos de
+  estas cuentan como abiertos a cualquiera. La documentación recoge la regla, también para los puertos
+  de las que aceptan con puerto, y sus citas de líneas del código están al día.
+- **VPN: avisos y lectores de pantalla** (#688). El panel anuncia sus avisos a los lectores de pantalla.
+- **Cortafuegos: rangos de puertos amplios** (#688). Una zona con destino `ACCEPT` cuyas reglas que
+  aceptan, limitadas solo por puerto, abren en conjunto más de 1024 puertos se trata como abierta. El
+  mismo número en TCP y en UDP cuenta dos veces.
+- **VPN: importaciones fallidas** (#688). Solo se desconecta el perfil WireGuard nuevo que lleva el nombre
+  del archivo importado, no los que otros programas creen a la vez; si hay varios y no se pueden
+  distinguir, no se toca ninguno y se avisa.
+- **Cortafuegos: zonas que aceptan todo, mejor reconocidas** (#688). Una zona con destino `ACCEPT` solo
+  se considera filtrante si sus reglas enriquecidas se entienden por completo y cierran de verdad el
+  resto del tráfico; ante cualquier duda se trata como abierta. Una regla que acepta solo cuenta como
+  limitada si el valor de sus condiciones deja tráfico fuera.
+- **Cortafuegos: la contraseña se pide al confirmar** (#688). La vista previa ya no lee la configuración
+  de ninguna zona, y la comprobación previa a un cambio da tiempo para escribir la contraseña.
+- **Cortafuegos `ufw`** (#688). No se ofrece quitar una regla cuando eso podría borrar también otra que
+  no se puede quitar.
+- **VPN** (#688). Si importar una configuración falla o agota su plazo, se intenta desconectar el perfil
+  que haya quedado y quitarle la conexión automática; si el auxiliar se cierra a mitad, se corta también
+  la orden en curso. La importación funciona además desde archivos que no admiten la copia directa.
+- **VPN: avisos al importar** (#688). Si no se puede desconectar el perfil que haya quedado, se avisa de
+  ello, junto con el aviso de que no se pudo guardar tu elección cuando también ocurre: tanto si la
+  importación falla o el archivo se acorta mientras se lee como si termina bien. Si ha fallado o el
+  archivo se ha acortado, esos avisos van además precedidos del de que no se pudo importar. Si tras un
+  fallo no se puede leer la lista de perfiles, también se avisa.
+- **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
+- **Avisos de ruff** (#688). Se corrigen los tres avisos del código y las pruebas de la VPN, sin cambiar
+  su comportamiento.
 
 ## v0.1.140
 

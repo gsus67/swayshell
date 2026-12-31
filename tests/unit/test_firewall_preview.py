@@ -95,11 +95,6 @@ def execute(backend, action, args, default_zone=""):
     return capture
 
 
-def zone_client(zones=None, default="public", active=("public",)):
-    """A client whose gdbus answers like firewalld: the owner is there and `zones` are the zones it reports."""
-    return dbus.FirewalldClient(runner=Capture(zones, default, active), use_gio=False)
-
-
 class UfwPreviewMatchesExecutionTests(unittest.TestCase):
     CASES = (
         ("add-port", ["8080", "tcp"], [PKEXEC, UFW, "allow", "8080/tcp"]),
@@ -191,10 +186,9 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
         expected = [PKEXEC, CMD, "--runtime-to-permanent"]
         self.assertEqual(execute("firewalld", "save-permanent", []).privileged, [expected])
         self.assertEqual(fw.preview_command("save-permanent", [], backend="firewalld", binaries=BINS), expected)
-        # The preview reads the zones in use from firewalld, like the action, before it shows the step.
         self.assertEqual(
-            fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS,
-                              dbus_client=zone_client())["steps"][0]["argv"], expected)
+            fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS)["steps"][0]["argv"],
+            expected)
 
     def test_an_empty_zone_is_shown_resolved_to_the_default_zone(self):
         capture = execute("firewalld", "add-service", ["ssh", "", "--permanent"], default_zone="home")
@@ -208,8 +202,7 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
         env = {"DISPLAY": ":0", "XDG_RUNTIME_DIR": "/run/user/1000"}
         argv = [PKEXEC, CMD, "--runtime-to-permanent"]
         real = fw.wrap_privileged_argv(argv, WRAPPED, env=env)
-        step = fw.preview_action("save-permanent", [], backend="firewalld", binaries=WRAPPED, env=env,
-                                 dbus_client=zone_client())["steps"][0]
+        step = fw.preview_action("save-permanent", [], backend="firewalld", binaries=WRAPPED, env=env)["steps"][0]
         self.assertEqual(step["argv"], argv)
         self.assertEqual(step["command"], " ".join(argv))
         shown = shlex.split(step["details"])
@@ -230,12 +223,10 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
         self.assertTrue(step["detailsMasked"])
 
     def test_details_are_marked_masked_only_when_something_was_hidden(self):
-        plain = fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS,
-                                  dbus_client=zone_client())["steps"][0]
+        plain = fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS)["steps"][0]
         self.assertFalse(plain["detailsMasked"])
         self.assertNotIn("…", plain["details"])
-        wrapped = fw.preview_action("save-permanent", [], backend="firewalld", binaries=WRAPPED, env={},
-                                    dbus_client=zone_client())["steps"][0]
+        wrapped = fw.preview_action("save-permanent", [], backend="firewalld", binaries=WRAPPED, env={})["steps"][0]
         # Without session variables the unit name is still hidden, and the card says so.
         self.assertIn("--unit=swayshell-priv-….service", shlex.split(wrapped["details"]))
         self.assertNotRegex(wrapped["details"], r"swayshell-priv-[0-9a-f]")
@@ -250,6 +241,10 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
             fw.preview_action("add-port", ["80", "tcp", "work", "--permanent"], backend="firewalld",
                               binaries=BINS, default_zone="public")
             fw.preview_action("set-enabled", ["on"], backend="firewalld", binaries=BINS)
+            # Reading a zone may ask for the password: nothing is read before the person confirms.
+            fw.preview_action("set-zone", ["work"], backend="firewalld", binaries=BINS)
+            fw.preview_action("set-interface", ["eth1", "work", "--permanent"], backend="firewalld", binaries=BINS)
+            fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS)
 
 
 class DbusPreviewMatchesExecutionTests(unittest.TestCase):
@@ -276,8 +271,7 @@ class DbusPreviewMatchesExecutionTests(unittest.TestCase):
                 # execute() ran with a present gdbus; the preview sees the same one.
                 with patch.object(dbus.os.path, "isfile", return_value=True), \
                         patch.object(dbus.os, "access", return_value=True):
-                    call = fw.preview_dbus(action, args, backend="firewalld", default_zone="public",
-                                           dbus_client=dbus.FirewalldClient(runner=Capture(), use_gio=False))
+                    call = fw.preview_dbus(action, args, backend="firewalld", default_zone="public")
                 self.assertEqual(call["method"], method)
                 self.assertEqual(call["fallback"], sent[0])
                 self.assertEqual(shlex.split(call["fallbackCommand"]), sent[0])
@@ -395,12 +389,11 @@ class FirewalldActivationPreviewTests(unittest.TestCase):
                 fw.preview_action("set-enabled", args, backend="firewalld", binaries=BINS)
 
     def test_default_zone_change_is_a_dbus_call_only(self):
-        client = dbus.FirewalldClient(runner=Capture(), use_gio=False)
-        result = fw.preview_action("set-zone", ["work"], backend="firewalld", binaries=BINS, dbus_client=client)
+        result = fw.preview_action("set-zone", ["work"], backend="firewalld", binaries=BINS)
         self.assertEqual([step["type"] for step in result["steps"]], ["dbus"])
         self.assertEqual(result["steps"][0]["parameters"], "('work',)")
         with self.assertRaises(fw.FirewallError):
-            fw.preview_action("set-zone", ["../bad"], backend="firewalld", binaries=BINS, dbus_client=client)
+            fw.preview_action("set-zone", ["../bad"], backend="firewalld", binaries=BINS)
 
     def test_permanent_rule_shows_the_dbus_call_then_the_command_in_run_order(self):
         result = fw.preview_action("add-port", ["8080", "tcp", "work", "--permanent"],
@@ -440,47 +433,43 @@ class AcceptZoneThatRejectsTheRestTests(unittest.TestCase):
         "unreadable": ("ACCEPT", ["rule priority=32767 reject", "not a rule"]),
     }
 
-    def test_the_shared_connection_zone_is_previewed_for_the_default_zone_and_for_an_interface(self):
-        client = zone_client({"nm-shared": self.NM_SHARED})
-        result = fw.preview_action("set-zone", ["nm-shared"], backend="firewalld", binaries=BINS,
-                                   dbus_client=client)
-        self.assertEqual(result["steps"][0]["parameters"], "('nm-shared',)")
-        result = fw.preview_action("set-interface", ["virbr0", "nm-shared", "--permanent"], backend="firewalld",
-                                   binaries=BINS, dbus_client=client)
-        self.assertEqual([step["type"] for step in result["steps"]], ["dbus", "argv"])
-        self.assertIn("--zone=nm-shared", result["steps"][1]["argv"])
+    def apply(self, action, args, zones, **options):
+        """perform_action against a firewalld that reports `zones`; return (state, executor)."""
+        capture = Capture(zones, **options)
+        client = dbus.FirewalldClient(runner=capture, use_gio=False)
+        with patch.object(fw, "read_status", side_effect=lambda **unused: dict(fake_status(), interfaces=[])), \
+                patch.object(dbus.os.path, "isfile", return_value=True), \
+                patch.object(dbus.os, "access", return_value=True):
+            state = fw.perform_action(action, list(args), binaries=BINS, runner=capture, backend="firewalld",
+                                      no_new_privs=False, dbus_client=client)
+        return state, capture
+
+    def test_the_shared_connection_zone_is_used_for_the_default_zone_and_for_an_interface(self):
+        zones = {"nm-shared": self.NM_SHARED}
+        _state, capture = self.apply("set-zone", ["nm-shared"], zones)
+        self.assertEqual([call[-1] for call in capture.writes], ["'nm-shared'"])
+        _state, capture = self.apply("set-interface", ["virbr0", "nm-shared", "--permanent"], zones)
+        self.assertEqual(capture.privileged,
+                         [[PKEXEC, CMD, "--permanent", "--zone=nm-shared", "--change-interface=virbr0"]])
 
     def test_a_zone_with_accept_and_no_verified_final_reject_is_refused(self):
-        for name, (target, rules) in self.OPEN.items():
-            client = zone_client({name: (target, rules)})
+        for name, state in self.OPEN.items():
             for action, args in (("set-zone", [name]), ("set-interface", ["eth1", name]),
                                  ("set-interface", ["eth1", name, "--permanent"])):
-                with self.subTest(zone=name, action=action, args=args), self.assertRaises(fw.FirewallError) as refused:
-                    fw.preview_action(action, args, backend="firewalld", binaries=BINS, dbus_client=client)
-                self.assertEqual(str(refused.exception), "firewall.zone_open_refused")
+                with self.subTest(zone=name, action=action, args=args):
+                    result, capture = self.apply(action, args, {name: state})
+                    self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_open_refused"))
+                    self.assertEqual((capture.writes, capture.privileged), ([], []))
 
     def test_saving_is_allowed_with_the_shared_zone_in_use_and_refused_with_the_others(self):
-        shared = zone_client({"nm-shared": self.NM_SHARED}, active=("public", "nm-shared"))
-        step = fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS,
-                                 dbus_client=shared)["steps"][0]
-        self.assertEqual(step["argv"], [PKEXEC, CMD, "--runtime-to-permanent"])
+        _state, capture = self.apply("save-permanent", [], {"nm-shared": self.NM_SHARED},
+                                     active=("public", "nm-shared"))
+        self.assertEqual(capture.privileged, [[PKEXEC, CMD, "--runtime-to-permanent"]])
         for name, state in self.OPEN.items():
-            with self.subTest(zone=name), self.assertRaises(fw.FirewallError) as refused:
-                fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS,
-                                  dbus_client=zone_client({name: state}, active=("public", name)))
-            self.assertEqual(str(refused.exception), "firewall.save_open_refused")
-
-    def test_the_unprivileged_preview_reads_the_zone_with_the_runner_it_is_given(self):
-        # Without a client of its own the preview builds one on the given runner: no live bus is touched
-        # (the factory only leaves the Gio bus out, which a test must not use).
-        def client_on(runner=None):
-            return dbus.FirewalldClient(runner=runner, use_gio=False)
-
-        with patch.object(fw, "FirewalldClient", side_effect=client_on), \
-                patch.object(dbus.subprocess, "run", side_effect=AssertionError("run")):
-            result = fw.preview_action("set-zone", ["nm-shared"], backend="firewalld", binaries=BINS,
-                                       runner=Capture({"nm-shared": self.NM_SHARED}))
-        self.assertEqual(result["steps"][0]["parameters"], "('nm-shared',)")
+            with self.subTest(zone=name):
+                result, capture = self.apply("save-permanent", [], {name: state}, active=("public", name))
+                self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.save_open_refused"))
+                self.assertEqual(capture.privileged, [])
 
 
 class PreviewCliTests(unittest.TestCase):
@@ -503,29 +492,12 @@ class PreviewCliTests(unittest.TestCase):
         result = self.run_cli(["preview", "firewalld", "home", "add-service", "ssh", "--permanent"])
         self.assertEqual(result["steps"][1]["argv"][3], "--zone=home")
 
-    def test_the_cli_preview_refuses_a_zone_whose_target_firewalld_reports_open(self):
-        # The target comes from firewalld, not from the zone files a window cannot read (#467).
-        def answer(target, rules=()):
-            # Every zone is reported with this target; the owner of the name is on the bus.
-            return Capture({zone: (target, rules) for zone in ("lab", "work", "trusted")})
-
-        for zone, target, key in (("lab", "ACCEPT", "firewall.zone_open_refused"),
-                                  ("trusted", "default", "firewall.zone_open_refused"),
-                                  ("lab", "CONTINUE", "firewall.zone_target_unknown")):
-            with self.subTest(zone=zone, target=target):
-                client = dbus.FirewalldClient(runner=answer(target), use_gio=False)
-                with patch.object(self.cli.os, "geteuid", return_value=1000), \
-                        patch.object(self.cli, "perform_action", side_effect=AssertionError("write")), \
-                        patch.object(self.cli, "read_status", side_effect=AssertionError("probe")):
-                    result = self.cli.main(["preview", "firewalld", "public", "set-zone", zone],
-                                           binaries=BINS, env={}, dbus_client=client)
-                self.assertEqual((result["ok"], result["messageKey"]), (False, key))
-                self.assertNotIn("steps", result)
-        client = dbus.FirewalldClient(runner=answer("default"), use_gio=False)
-        with patch.object(self.cli.os, "geteuid", return_value=1000), \
-                patch.object(self.cli, "perform_action", side_effect=AssertionError("write")):
-            result = self.cli.main(["preview", "firewalld", "public", "set-zone", "work"],
-                                   binaries=BINS, env={}, dbus_client=client)
+    def test_the_cli_preview_reads_no_zone_and_still_refuses_the_one_open_by_name(self):
+        with patch.object(fw, "FirewalldClient", side_effect=AssertionError("client")):
+            result = self.run_cli(["preview", "firewalld", "public", "set-zone", "trusted"])
+            self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_open_refused"))
+            self.assertNotIn("steps", result)
+            result = self.run_cli(["preview", "firewalld", "public", "set-zone", "work"])
         self.assertEqual(result["steps"][0]["parameters"], "('work',)")
 
     def test_activation_through_the_cli_is_startunit_only(self):
