@@ -1240,7 +1240,7 @@ npm, la ventana muestra el comando completo y pregunta antes de ejecutarlo.
   [Pi](https://pi.dev/)
 
 Si el comando de una entrada está en el `PATH` o en `~/.local/bin`, el menú
-indica **Instalado**. El grupo usa un icono de robot y cada entrada muestra el
+indica **Instalado**. El grupo usa `menu-ai.svg` (destellos) y cada entrada muestra el
 icono oficial de la aplicación instalada o, si falta, el icono empaquetado en
 `shell/icons/web/<id>.svg|png` (ver «Iconos empaquetados»). Si tampoco hay
 icono empaquetado, se muestra el glifo de reserva: el menú, la ventana de

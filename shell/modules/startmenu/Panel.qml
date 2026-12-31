@@ -377,7 +377,7 @@ FocusScope {
         compatibility: [
             ...(nativeInstaller || maintenanceData.umu ? [Object.assign(
                 appItem("run-exe", "startmenu.game_run_exe", [],
-                    ["application-x-executable", webIcon("run-exe")], "exe msi GE-Proton", "run-exe"),
+                    [webIcon("run-exe")], "exe msi GE-Proton", "run-exe"),
                 {description: I18n.t("startmenu.game_run_exe_description")})] : []),
             Object.assign(iconEntry(item("proton-ge", "startmenu.game_proton_ge", "proton-ge",
                 "Proton-GE Flathub Steam"), "proton-ge"),
@@ -440,7 +440,7 @@ FocusScope {
             ] : []),
             ...(removals.run_exe ? [
                 appItem("remove-run-exe", "startmenu.remove_run_exe", [],
-                    ["application-x-executable", webIcon("run-exe")], "EXE thumbnails", "run-exe")
+                    [webIcon("run-exe")], "EXE thumbnails", "run-exe")
             ] : []),
             ...(removals.umu_launcher ? [
                 iconEntry(item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher",

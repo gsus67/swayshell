@@ -141,6 +141,25 @@ class BundledIconQualityTests(unittest.TestCase):
         self.assertRegex(body, r"\[\],\s*\[webIcon\(id\),")
         self.assertNotIn('".desktop"', body)
 
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_run_exe_rows_resolve_to_their_own_icon(self):
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        app_item = re.search(r"function appItem\(.*?\n    }\n", panel, re.DOTALL)[0]
+        calls = re.findall(r'appItem\("(?:run-exe|remove-run-exe)",.*?, "run-exe"\)', panel, re.DOTALL)
+        self.assertEqual(len(calls), 2)
+        icon = self.webicons["bundled_icon"]("run-exe")
+        resolver = (ROOT / "shell/core/SystemIcons.js").read_text(encoding="utf-8")
+        script = resolver.removeprefix(".pragma library\n") + app_item + f"""
+            const webIcon = () => ({json.dumps(icon)});
+            const item = (id, key, glyph) => ({{id, icon: glyph}});
+            console.log(JSON.stringify([{", ".join(calls)}].map(entry => resolve(entry.iconNames,
+                {{base: "file:///shell/icons/system/", theme: () => ""}}))));
+        """
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
+            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
+        )
+        self.assertEqual(json.loads(result.stdout), [icon["source"]] * 2)
+
     def test_every_app_entry_uses_the_packaged_icon_before_theme_names_or_installed_entries(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
         match = re.search(r"function appItem\(.*?\n    }\n", panel, re.DOTALL)

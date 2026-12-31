@@ -9,9 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Instalar y Eliminar muestran iconos locales.** Las categorías usan dibujos propios; Chromium y las
-  entradas de Wine usan iconos empaquetados. Las aplicaciones que aún no tienen fichero conservan su
-  símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`.
+- **Instalar y Eliminar muestran iconos locales.** Las categorías usan dibujos propios y Chromium, su
+  icono empaquetado. Abrir un programa de Windows, quitar ese lanzador y quitar Wine muestran el icono
+  de Wine empaquetado, no el genérico de ejecutable. Las aplicaciones que aún no tienen fichero
+  conservan su símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`.
 
 ## v0.1.138
 
