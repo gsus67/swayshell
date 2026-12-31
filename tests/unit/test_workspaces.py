@@ -362,13 +362,20 @@ ShellRoot {
                     }
                 }
             }
+            // A theme may drop every border: the current urgent area keeps its own.
+            Theme.palette = {shape: {borderWidth: 0}};
+            const buttons = bar.children[1].children.filter(item => item.workspaceIndicator);
+            samples.push({theme: "borderless", panelMode: Theme.panelMode, look: Theme.barLook,
+                themeBorder: Theme.borderWidth, warning: Theme.warning.toString(),
+                accent: Theme.barAccent.toString(), buttons: Array.from(buttons).map(root.drawn)});
             console.log("RESULT " + JSON.stringify(samples));
             Qt.quit();
         }
     }
 }
 """)
-        self.assertEqual(len(samples), 16)
+        self.assertEqual(len(samples), 17)
+        self.assertEqual(samples[-1]["themeBorder"], 0)
         for sample in samples:
             with self.subTest(theme=sample["theme"], light=sample["panelMode"], look=sample["look"]):
                 current, urgent, in_use = sample["buttons"]

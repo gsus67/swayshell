@@ -70,7 +70,8 @@ BarModule {
                 urgent ? I18n.t("workspaces.urgent") : ""].filter(text => text !== "").join(", ")
             highlighted: workspace !== null && workspace.active
             urgent: workspace !== null && workspace.urgent
-            border.width: highlighted && urgent ? Theme.borderWidth : 0
+            // This border is all that tells the current one apart: a theme's borderWidth of 0 cannot erase it.
+            border.width: highlighted && urgent ? Math.max(1, Theme.borderWidth) : 0
             // An empty workspace takes the muted ink, never a faded label: a faded ink would fall under the
             // 4.5:1 that the bar keeps for Theme.muted. One in use also has a line (IconButton.occupied).
             contentColor: inUse ? Theme.barForeground : Theme.muted
