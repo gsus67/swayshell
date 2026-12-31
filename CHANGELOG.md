@@ -18,10 +18,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   SourceForge, excepción añadida a la regla 1 y solo al pulsar Instalar o Actualizar. Con solo una gráfica
   NVIDIA avisa y deja seguir. Si las imágenes que quedaron son de la otra variante (con o sin Play Store),
   se sustituyen. El actualizador interno de Android se desactiva. Al instalar un `.apk` de una aplicación
-  que ya estaba, no se afirma que se haya actualizado. Antes de descargar (y de borrar imágenes) se
-  comprueba que haya espacio; un `swayshell-apk.desktop` ajeno detiene la instalación al empezar, con su
-  motivo; y antes del «Sí» se muestra el paso que edita `waydroid.cfg` o borra imágenes como
-  administrador. Sin probar todavía en un equipo real.
+  que ya estaba, no se afirma que se haya actualizado. Antes de descargar (y de borrar imágenes), al
+  instalar y al actualizar, se comprueba que haya espacio; un `swayshell-apk.desktop` ajeno detiene la
+  instalación al empezar, con su motivo; y antes del «Sí» se muestra el paso que edita `waydroid.cfg` o
+  borra imágenes como administrador. Los avisos de trabajo en curso acaban en «…» y, al quitarlo en una
+  terminal, también se dice que Android está quitado. Sin probar todavía en un equipo real.
 
 ## v0.1.139
 

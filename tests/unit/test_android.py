@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import struct
 import subprocess
@@ -227,11 +228,15 @@ class VariantTest(AndroidTest):
 
     def test_the_root_step_is_shown_before_the_question(self):
         notice = android.t("startmenu.android_delete_images")
+        # Only the window keeps a copy of what is printed, to show it with the question.
+        self.patch(android.task_progress, "active", return_value=self.directory)
+        self.confirm.return_value = False
         for dates, off, deletes in ((("5", "0"), True, True), (("5", "5"), False, False)):
             with self.subTest(deletes):
                 self.store("GAPPS", off=off, dates=dates)
                 self.confirm.reset_mock()
-                self.install("gapps")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertIsNone(android.install("gapps", self.host()))
                 review = self.confirm.call_args.kwargs["review"]
                 self.assertIn(android.t("startmenu.android_prepare", path=self.state / "waydroid.cfg"), review)
                 self.assertIn(f"-I -c … {self.state / 'waydroid.cfg'}", review)
@@ -240,10 +245,22 @@ class VariantTest(AndroidTest):
     def test_an_update_shows_the_root_step_too(self):
         self.store("GAPPS", off=False)
         self.patch(android, "installed", return_value=True)
+        self.patch(android.task_progress, "active", return_value=self.directory)
         self.confirm.return_value = False
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(android.update(self.host()))
         self.assertIn(f"-I -c … {self.state / 'waydroid.cfg'}", self.confirm.call_args.kwargs["review"])
+
+    def test_an_update_without_room_does_not_start(self):
+        self.disk.return_value.free = android.FREE_BYTES_NEEDED - 1
+        self.store("GAPPS", off=False)
+        self.patch(android, "installed", return_value=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(android.update(self.host()), 1)
+        self.assertEqual(self.said, ["startmenu.android_no_space"])
+        self.confirm.assert_not_called()
+        self.elevated.assert_not_called()
+        self.download.assert_not_called()
 
     def test_the_updater_is_turned_off_without_downloading(self):
         self.store("VANILLA", off=False)
@@ -284,6 +301,28 @@ class InstalledTest(AndroidTest):
         self.assertEqual(android.state(), {"installed": False, "present": True})
         self.assertEqual(android.update(self.host()), 1)
         self.assertEqual(self.said, ["startmenu.android_apk_not_installed"])
+
+
+class RemoveTest(AndroidTest):
+    def test_the_fallback_terminal_says_that_android_is_removed(self):
+        self.patch(android, "WAYDROID", str(self.waydroid))
+        self.patch(android, "confirm", return_value=True)
+        self.patch(android, "stop_session")
+        self.patch(android, "run_elevated", return_value=0)
+        self.patch(android, "delete_data_accepted", return_value=False)
+        self.patch(android.android_handler, "uninstall")
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(android.remove(self.host()), 0)
+        self.assertIn(android.t("startmenu.android_removed"), printed.getvalue())
+
+
+class TextTest(unittest.TestCase):
+    def test_texts_of_work_in_progress_end_with_an_ellipsis(self):
+        for language in ("es", "en"):
+            texts = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            for key in ("downloading", "preparing", "starting"):
+                with self.subTest(f"{language} {key}"):
+                    self.assertTrue(texts[f"startmenu.android_{key}"].endswith("…"))
 
 
 class BlockerTest(AndroidTest):

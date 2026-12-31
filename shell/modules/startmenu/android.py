@@ -413,6 +413,9 @@ def update(host):
     if not official_channels():
         host.say("startmenu.android_other_source")
         return 1
+    if shutil.disk_usage("/var/lib").free < FREE_BYTES_NEEDED:
+        host.say("startmenu.android_no_space")
+        return 1
     command = upgrade_command()
     with task_progress.copied_output() as shown:
         print(t("startmenu.android_update_source"))
@@ -534,6 +537,7 @@ def remove(host):
     elif command is not None:
         print(t("startmenu.android_data_kept"))
     task_progress.note(t("startmenu.android_removed"))
+    print(t("startmenu.android_removed"))
     return 0
 
 

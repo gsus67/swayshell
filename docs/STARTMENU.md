@@ -1661,9 +1661,9 @@ pulsar la fila para repetirla.
   Instalar o Actualizar. La red de Android queda en la zona de confianza del
   cortafuegos.
 - **Límites.** Hacen falta binder en el núcleo, un procesador con SSSE3 y 6 GB
-  libres en `/var/lib` siempre que haya que descargar, también al cambiar de
-  variante o repetir una descarga cortada: sin ese espacio no se borra nada. Con
-  solo una gráfica NVIDIA avisa y deja seguir. Si ya hay un
+  libres en `/var/lib` siempre que haya que descargar, también al actualizar, al
+  cambiar de variante o repetir una descarga cortada: sin ese espacio no se borra
+  nada. Con solo una gráfica NVIDIA avisa y deja seguir. Si ya hay un
   `swayshell-apk.desktop` que no es de swayshell, lo dice y no empieza.
 - **Aplicaciones.** Cada una sale en el menú y abre su propia ventana. El doble
   clic en un `.apk` la instala. Las que solo traen código ARM se rechazan: el
