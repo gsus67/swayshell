@@ -455,7 +455,7 @@ def save_checkpoint(repo, current, directory, installed):
     runtime = directory / "resolved.json"
     # Refused before the merge: a restore would refuse this link and leave the new version in place.
     if runtime.is_symlink():
-        raise UpdateError("startmenu.shell_update_state_unsafe", (t("cli.state_symlink", path=runtime),))
+        raise UpdateError("startmenu.shell_update_state_link", (t("cli.state_symlink", path=runtime),))
     data = {"worktree": str(repo.worktree), "commit": current, "installed": installed,
             "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
     target = directory / "last-working.json"
