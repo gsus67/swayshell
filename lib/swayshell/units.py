@@ -34,6 +34,7 @@ SHIPPED = {
         "8d6ea15754ef0f6488f18e2bda9d2903334e26842a6c74ec722806da97aafcdd",
         "b0f3f1d310edc4833019558882e442a39c1fc2cfacbf4cbc54f9585b37c46ad8",
         "dc926176049eb918b765eec437ca5287b6a4b30f72a27a9b51fbe5152d92b07b",
+        "f187b8e5bd234bc91983e5bbdfe4b62c322d24378ca948fa03fa6d47f8b5c3dd",
     }),
     MAIN_UNIT: frozenset({
         "ba7eb4aaf3e8745c3b7a5723cbcf1d8523345c72177ea3f4fdb9d20b6dac8376",

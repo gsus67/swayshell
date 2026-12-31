@@ -38,6 +38,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Cerrar la terminal no hace fallar la restauración** (#677). Si la terminal de una actualización ya está
   cerrada, lo que se escriba al restaurar la versión anterior, también al aplicar y reiniciar, se descarta
   en lugar de hacer fallar la orden.
+- **Tampoco si se cierra mientras se restaura** (#677). Los avisos de dónde quedan las copias guardadas y el
+  error de las unidades ya no cortan una restauración en curso.
+- **Una edición a mano anterior a una restauración se sigue aplicando al arrancar** (#677). Restaurar
+  reescribía los ajustes publicados con fecha nueva; ahora conserva la que tenían.
+- **El agente de autenticación ya no ejecuta código a través del enlace `app`** (#677). El agente corre sin
+  aislamiento y el shell podía sustituir ese enlace; ahora localiza el repositorio por
+  `~/.local/bin/swayshellctl`.
+- **Falta un espacio en el aviso de servicio activo** (#677). Corregido en los dos idiomas.
 
 ## v0.1.139
 

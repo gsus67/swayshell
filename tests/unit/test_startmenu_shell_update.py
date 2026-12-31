@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -287,20 +287,67 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(raised.exception.detail[1:], ("broken help", "Exit code: 3"))
 
     @contextmanager
-    def closed_terminal(self):
-        """Leave the standard output and error on a terminal that has already been closed."""
+    def closing_terminal(self):
+        """Leave the standard output and error on a terminal; yield the call that closes it."""
         master, terminal = os.openpty()
-        os.close(master)
         saved = os.dup(1), os.dup(2)
         try:
             os.dup2(terminal, 1)
             os.dup2(terminal, 2)
-            yield
+            yield lambda: os.close(master)
         finally:
             os.dup2(saved[0], 1)
             os.dup2(saved[1], 2)
             for descriptor in (*saved, terminal):
                 os.close(descriptor)
+
+    @contextmanager
+    def closed_terminal(self):
+        """Leave the standard output and error on a terminal that has already been closed."""
+        with self.closing_terminal() as hang_up:
+            hang_up()
+            yield
+
+    def test_a_terminal_closed_during_the_restore_does_not_stop_it(self):
+        repo = SimpleNamespace(worktree=self.root)
+        for printed in ("backup notice", "unit error"):
+            def checkpoint(*_, printed=printed):
+                hang_up()
+                if printed == "backup notice":
+                    shell_update.keep_in_sight(printed)
+
+            failure = ConfigError(printed) if printed == "unit error" else None
+            expected = (self.assertRaisesRegex(shell_update.UpdateError, "restart_failed") if failure
+                        else nullcontext())
+            with self.subTest(printed=printed), self.closing_terminal() as hang_up, \
+                    open(1, "w", buffering=1, closefd=False) as screen, redirect_stdout(screen), \
+                    patch.object(shell_update, "restore_checkpoint", side_effect=checkpoint), \
+                    patch.object(shell_update, "health_check"), \
+                    patch.object(shell_update, "run_cli") as run_cli, \
+                    patch.object(units, "source_hashes", return_value={}), \
+                    patch.object(units, "restore", side_effect=failure):
+                with expected:
+                    shell_update.restore_version(repo, {}, self.root, ["restart"])
+                self.assertEqual(run_cli.call_args.args[1], ["restart"])
+
+    def test_the_restored_runtime_keeps_its_publication_time(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b"published")
+        # Old: an edit of config.json made since then has to stay newer than the restored file.
+        published = 1_000_000_000_000_000_000
+        os.utime(runtime, ns=(published, published))
+        repo = shell_update.locate(self.clone)
+        checkpoint = shell_update.save_checkpoint(repo, self.original, directory, self.original)
+        runtime.write_bytes(b"new version")
+        shell_update.restore_checkpoint(repo, checkpoint, directory)
+        self.assertEqual(runtime.read_bytes(), b"published")
+        self.assertEqual(runtime.stat().st_mtime_ns, published)
+        # A checkpoint of an earlier version has no date and is still restored.
+        del checkpoint["runtimeModified"]
+        shell_update.restore_checkpoint(repo, checkpoint, directory)
+        self.assertEqual(runtime.read_bytes(), b"published")
 
     def test_apply_and_restart_do_not_fail_writing_to_a_closed_terminal(self):
         cli = self.root / "cli"

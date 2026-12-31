@@ -404,7 +404,7 @@
   "cli.runtime_structure": "estructura inválida",
   "cli.safe_start": "Aviso: {error}. Arranque en modo seguro. Corrige config.json y ejecuta swayshellctl apply.",
   "cli.edit_rejected": "Aviso: no se pueden aplicar los ajustes editados ({error}). Se mantienen los anteriores; corrígelos.",
-  "cli.service_active":"no se puede preparar el estado mientras el servicio está activo",
+  "cli.service_active": "no se puede preparar el estado mientras el servicio está activo",
   "cli.set_help": "guardar y aplicar un ajuste",
   "cli.list_settings_help": "mostrar los valores editables y el estado de los módulos en JSON",
   "cli.apply_appearance_help": "guardar y aplicar un valor de apariencia; se puede repetir. Ajustes: {keys}",

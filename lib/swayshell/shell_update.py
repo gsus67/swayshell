@@ -467,8 +467,10 @@ def check_state_links(directory):
 def save_checkpoint(repo, current, directory, installed):
     check_state_links(directory)
     runtime = directory / "resolved.json"
+    published = runtime.exists()
     data = {"worktree": str(repo.worktree), "commit": current, "installed": installed,
-            "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
+            "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if published else None,
+            "runtimeModified": runtime.stat().st_mtime_ns if published else None}
     atomic_json(directory / "last-working.json", data)
     return data
 
@@ -544,6 +546,9 @@ def _restore_checkpoint(repo, data, directory):
         runtime = base64.b64decode(data["runtime"], validate=True) if data.get("runtime") is not None else None
     except (ValueError, TypeError) as exc:
         raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+    modified = data.get("runtimeModified")  # absent from the checkpoints of earlier versions
+    if modified is not None and (type(modified) is not int or not 0 <= modified < 2 ** 63):
+        raise UpdateError("startmenu.shell_update_no_checkpoint")
     runtime_path = directory / "resolved.json"
     # Refused before touching the checkout: atomic_bytes follows links, and this state file is ours.
     if runtime_path.is_symlink():
@@ -567,6 +572,9 @@ def _restore_checkpoint(repo, data, directory):
         runtime_path.unlink(missing_ok=True)
     else:
         atomic_bytes(runtime_path, runtime)
+        # Its date says when it was published: what was edited since then is still applied at startup.
+        if modified is not None:
+            os.utime(runtime_path, ns=(modified, modified))
 
 
 @dataclass(frozen=True)
@@ -706,6 +714,7 @@ def print_header(channel):
 def keep_in_sight(sentence):
     """Print it and add it to the progress window's final sentence: Details stays folded."""
     task_progress.note(sentence, keep=True)
+    discard_closed_output()  # also reached during a recovery, which a failed print would cut short
     print(sentence)
 
 
@@ -915,6 +924,7 @@ def restore_version(repo, checkpoint, directory, command, *, republish=False):
     try:
         units.restore(repo.worktree, abandoned)
     except ConfigError as error:
+        discard_closed_output()
         print(error)
         failure = error
     if republish:

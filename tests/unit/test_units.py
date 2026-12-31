@@ -3,6 +3,7 @@
 import hashlib
 import io
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -439,6 +440,24 @@ class ShippedUnitTests(unittest.TestCase):
         for name in units.UNITS:
             with self.subTest(name=name):
                 self.assertTrue(units.shipped(name, ROOT / "systemd" / name))
+
+    def test_the_agent_does_not_run_code_through_the_app_link(self):
+        # The shell can replace that link from inside its sandbox, and the agent runs outside it.
+        lines = (ROOT / "systemd" / AGENT).read_text(encoding="utf-8").splitlines()
+        settings = [line for line in lines if not line.startswith("#")]
+        self.assertFalse([line for line in settings if "%E/swayshell/app" in line])
+        command = next(line for line in settings if line.startswith("ExecStart=")).partition("=")[2]
+        words = shlex.split(command)
+        self.assertEqual(words[:3], ["/usr/bin/python3", "-I", "-c"])
+        self.assertEqual(words[4:], ["%h/.local/bin/swayshellctl"])
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary).resolve() / "with space"
+            link = Path(temporary) / "swayshellctl"
+            link.symlink_to(checkout / "bin/swayshellctl")
+            with patch.object(os, "execv") as execv, patch.object(sys, "argv", ["-c", str(link)]):
+                exec(words[3], {})  # noqa: S102 - the fixed program of the project's own unit
+        execv.assert_called_once_with("/usr/bin/quickshell", [
+            "/usr/bin/quickshell", "--no-color", "-p", str(checkout / "shell/polkit.qml")])
 
     def test_the_modules_folder_exists_before_the_shell_is_confined(self):
         # systemd skips a `-` path that does not exist: without the folder, modules are not read-only.
