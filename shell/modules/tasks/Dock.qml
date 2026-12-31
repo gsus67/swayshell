@@ -12,10 +12,8 @@ Rectangle {
     // Screen edge the dock sits on: top, right, bottom or left.
     property string position: "bottom"
     readonly property alias contextMenu: contextMenu
-    // The picker last opened. Each icon has its own, placed as its notice is: one shared and moved to
-    // the icon on the click opened away from it.
-    property var picker: null
-    readonly property bool menuOpen: contextMenu.visible || picker?.visible === true
+    readonly property alias picker: windowPicker
+    readonly property bool menuOpen: contextMenu.visible || windowPicker.visible
     readonly property alias dragging: reorder.dragging
     // The last notice shown: an autohidden dock stays while a window is picked in it.
     property var openNotice: null
@@ -67,7 +65,7 @@ Rectangle {
     onEntriesChanged: {
         if (entries.length === shown) return;
         contextMenu.close();
-        picker?.close();
+        windowPicker.close();
         generation++;
         shown = entries.length;
     }
@@ -91,6 +89,16 @@ Rectangle {
         onWidthChanged: dock.placeMenu()
     }
 
+    TaskPicker {
+        id: windowPicker
+        objectName: "dockPicker"
+        taskbar: dock.taskbar
+        maximumHeight: dock.Screen.height - dock.thickness - 2 * Theme.panelGap
+        readonly property var at: parent ? dock.popupOffset(parent, implicitWidth, implicitHeight, true) : null
+        x: at?.x ?? 0
+        y: at?.y ?? 0
+    }
+
     // Menus and tooltips open away from the screen edge.
     function popupOffset(button: var, popupWidth: real, popupHeight: real, centered: bool): var {
         const gap = dock.padding + Theme.panelGap;
@@ -103,14 +111,8 @@ Rectangle {
         return {x: x, y: y};
     }
 
-    function togglePicker(next: var, button: var): void {
-        if (picker !== next) picker?.close();
-        picker = next;
-        next.toggle(button);
-    }
-
     function showMenu(button: var): void {
-        picker?.close();
+        windowPicker.close();
         contextMenu.entry = button.modelData;
         // The menu has no height until its list is laid out.
         contextMenu.contentItem.forceLayout();
@@ -133,7 +135,7 @@ Rectangle {
 
     function closeMenu(): void {
         contextMenu.close();
-        picker?.close();
+        windowPicker.close();
     }
 
     // Full size under the pointer, fading to none two slots away. Slots do not
@@ -180,7 +182,7 @@ Rectangle {
             vertical: dock.vertical
             slot: dock.slotSize
             allowed: dock.taskbar?.dragReorder !== false
-            onDraggingChanged: if (dragging) dock.picker?.close()
+            onDraggingChanged: if (dragging) windowPicker.close()
             onDropped: key => {
                 const entry = dock.entries.find(item => item.key === key);
                 if (entry) dock.dismissed = TaskbarModel.noticeKey(entry, dock.taskbar?.grouping);
@@ -242,7 +244,7 @@ Rectangle {
                 // Another entry lands under the pointer: the pressed one no longer hides its notice.
                 // Not when the list changes length: those buttons are about to be rebuilt.
                 onNoticeKeyChanged: {
-                    windowPicker.close();
+                    if (windowPicker.parent === button) windowPicker.close();
                     if (titleTip.pointed && built === dock.generation && dock.entries.length === dock.shown
                             && dock.dismissed !== noticeKey)
                         dock.dismissed = "";
@@ -257,10 +259,10 @@ Rectangle {
                     if (moved) return;
                     dock.dismissed = noticeKey;
                     if (TaskbarModel.asksWindow(modelData)) {
-                        dock.togglePicker(windowPicker, button);
+                        windowPicker.toggle(button);
                         return;
                     }
-                    dock.picker?.close();
+                    windowPicker.close();
                     dock.taskbar?.activate(modelData);
                 }
 
@@ -287,7 +289,7 @@ Rectangle {
                     onTapped: {
                         if (button.moved) return;
                         dock.dismissed = button.noticeKey;
-                        dock.picker?.close();
+                        windowPicker.close();
                         dock.taskbar?.secondaryActivate(button.modelData);
                     }
                 }
@@ -314,12 +316,12 @@ Rectangle {
                     count: button.windowCount
                     iconSize: dock.iconSize * button.iconScale
                     ink: !button.highlighted ? Theme.text
-                        // 0.8: the opacity of the mark at rest.
+                        // 0.8: the opacity of the faintest card at rest.
                         : !lifted ? Theme.fadedMarkInk(Theme.accent, Theme.text, Theme.base, Theme.panelAlpha,
                             Theme.clear, 0.8)
                         : Theme.markInk(Theme.accent, Theme.text, Theme.base, Theme.panelAlpha, Theme.panelOutline)
                     lifted: button.hovered || button.activeFocus
-                    keepMark: dock.magnify
+                    keepCount: dock.magnify
                     towardsLeft: dock.position === "right"
                 }
                 // Sits on the side of the button that faces the screen edge.
@@ -339,15 +341,6 @@ Rectangle {
                 HoverHandler {
                     id: titleHover
                     onHoveredChanged: if (hovered && dock.dismissed !== button.noticeKey) dock.dismissed = ""
-                }
-                TaskPicker {
-                    id: windowPicker
-                    objectName: "dockPicker"
-                    readonly property var at: dock.popupOffset(button, implicitWidth, implicitHeight, true)
-                    x: at.x
-                    y: at.y
-                    taskbar: dock.taskbar
-                    maximumHeight: dock.Screen.height - dock.thickness - 2 * Theme.panelGap
                 }
                 TaskToolTip {
                     id: titleTip

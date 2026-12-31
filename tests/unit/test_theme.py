@@ -1562,13 +1562,14 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                                                 self.TEXT_CONTRAST)
 
     def test_window_stack_cards_keep_3_to_1_in_every_theme_and_mode(self):
-        # The mark beside a grouped icon takes the ink of the button at less than full opacity: what is
+        # The cards behind a grouped icon take the ink of the button at less than full opacity: what is
         # seen is that ink blended with what is under it.
         source = (ROOT / "shell/modules/tasks/WindowStack.qml").read_text(encoding="utf-8")
         self.assertIn("enabled: Theme.panelAnimation", source)
-        opacities = re.search(r"opacity: stack\.lifted \? ([\d.]+) : ([\d.]+)", source)
+        opacities = re.search(r"opacity: stack\.lifted \? ([\d.]+) : index === 0 \? ([\d.]+) : ([\d.]+)", source)
         self.assertIsNotNone(opacities)
-        lifted, resting = map(float, opacities.groups())
+        lifted, front, back = map(float, opacities.groups())
+        resting = min(front, back)
         self.assertGreaterEqual(resting, 0.75)
         for name in self.bundled_theme_names():
             for mode, palette, accents in self.theme_palettes(name):
@@ -1662,7 +1663,7 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         evaluated = json.loads(result.stdout)
         self.assertEqual(len(evaluated), len(cases))
         source = (ROOT / "shell/modules/tasks/WindowStack.qml").read_text(encoding="utf-8")
-        resting = float(re.search(r"opacity: stack\.lifted \? [\d.]+ : ([\d.]+)", source).group(1))
+        resting = min(map(float, re.search(r"index === 0 \? ([\d.]+) : ([\d.]+)", source).groups()))
         replaced = set()
         for case, kept in zip(cases, evaluated):
             text, accent = case["text"], case["accent"]
