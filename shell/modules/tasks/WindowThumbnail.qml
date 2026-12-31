@@ -24,6 +24,8 @@ Rectangle {
     property int padding: 6
     signal picked()
     signal closeRequested()
+    // The card, or its close button, has the keyboard.
+    readonly property bool hasKeyboard: activeFocus || closer.activeFocus
 
     // A window with no known size takes a usual proportion.
     readonly property real ratio: preview.cut && preview.cut.width > 0 && preview.cut.height > 0

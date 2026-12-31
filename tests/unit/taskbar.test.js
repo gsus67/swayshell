@@ -125,16 +125,16 @@ assert.equal(model.asksWindow({window: {id: 3}}), false);
 assert.equal(model.asksWindow({application: editor, window: null, windows: []}), false);
 // The rows that stay are moved, never removed and added again.
 const rows = [], edits = [];
-const list = {
+const cardRows = {
     get count() { return rows.length; },
     get: row => rows[row],
     remove: row => edits.push('-' + rows.splice(row, 1)[0].windowId),
     insert: (row, value) => { edits.push('+' + value.windowId); rows.splice(row, 0, value); },
     move: (from, to) => rows.splice(to, 0, ...rows.splice(from, 1)),
 };
-model.syncRows(list, ['2', '3']);
-model.syncRows(list, ['3', '2', '4']);
-model.syncRows(list, ['4']);
+model.syncRows(cardRows, ['2', '3']);
+model.syncRows(cardRows, ['3', '2', '4']);
+model.syncRows(cardRows, ['4']);
 assert.deepEqual(rows.map(row => row.windowId), ['4']);
 assert.deepEqual(edits, ['+2', '+3', '+4', '-2', '-3']);
 // Web shortcuts: the entry really written by maintenance.py must claim the window Chromium opens.

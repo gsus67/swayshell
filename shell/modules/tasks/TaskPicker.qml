@@ -3,6 +3,7 @@ import QtQuick
 // Qualified: Controls has its own ContextMenu type, which would hide ours.
 import QtQuick.Controls.Basic as Controls
 import qs.core
+import qs.ui
 import "../../core/TaskbarModel.js" as TaskbarModel
 
 // Opened by a click on an icon that holds several windows: the cards of the hover notice, one for every
@@ -23,6 +24,13 @@ Controls.Popup {
     property int current: 0
     // A window was closed from the popup: Sway moves the others, and their cards keep their picture.
     property bool holding: false
+    // Meanwhile the popup does not shrink: placed again, it could slip from under the pointer.
+    property real heldWidth: 0
+    property real heldHeight: 0
+    property int heldPictureHeight: 0
+    // With more cards than the screen holds, they scroll beside a bar of their own.
+    readonly property bool scrolls: maximumHeight > 0 && grid.implicitHeight > maximumHeight - 2 * padding
+    readonly property real gutter: scrolls ? scrollBar.implicitWidth + Theme.menuRowSpacing : 0
 
     readonly property int columns: Math.max(1, Math.min(windows.length, 3))
     readonly property real screenWidth: parent?.Screen.width ?? 0
@@ -31,8 +39,8 @@ Controls.Popup {
     readonly property int cardPadding: Math.max(Theme.scaled(6), Theme.borderWidth + 2)
     readonly property int widestPicture: screenWidth > 0
         ? Math.floor((screenWidth * 0.85 - (columns - 1) * cardGap) / columns) - 2 * cardPadding : 4096
-    readonly property int pictureHeight: Math.min(Theme.scaled(windows.length === 2 ? 144 : 120),
-        Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
+    readonly property int pictureHeight: holding ? heldPictureHeight : Math.min(
+        Theme.scaled(windows.length === 2 ? 144 : 120), Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
 
     // A second click on the same icon closes it.
     function toggle(button: var): void {
@@ -48,6 +56,10 @@ Controls.Popup {
     }
     function syncCards(): void {
         TaskbarModel.syncRows(rows, windowIds ? windowIds.split(" ") : []);
+        grid.forceLayout();
+        // The row of the card with the keyboard may have changed.
+        for (let i = 0; i < cards.count; ++i)
+            if (cards.itemAt(i)?.hasKeyboard) current = i;
         if (!windowIds) close();
         else if (visible) Qt.callLater(picker.keepKeyboard);
     }
@@ -57,7 +69,7 @@ Controls.Popup {
     // The card with the keyboard may be the one that closed.
     function keepKeyboard(): void {
         for (let i = 0; i < cards.count; ++i)
-            if (cards.itemAt(i)?.activeFocus) return;
+            if (cards.itemAt(i)?.hasKeyboard) return;
         focusCard(current);
     }
     function windowOf(windowId: string): var {
@@ -71,6 +83,9 @@ Controls.Popup {
     function closeWindow(windowId: string): void {
         const target = windowOf(windowId);
         if (!target) return;
+        heldWidth = contentWidth;
+        heldHeight = contentHeight;
+        heldPictureHeight = pictureHeight;
         holding = true;
         taskbar?.dispatch(target.id, "kill");
     }
@@ -89,6 +104,11 @@ Controls.Popup {
     // A press on its own icon is left to the icon, which closes it.
     closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
     padding: cardPadding
+    // Centred on its icon. Inside a window it is pushed only as far as needed to stay in it; as a window
+    // of its own the compositor slides it, because Qt does not know where the bar is on the screen.
+    margins: popupType === Controls.Popup.Item ? Theme.scaled(6) : -1
+    contentWidth: Math.max(grid.implicitWidth + gutter, holding ? heldWidth : 0)
+    contentHeight: Math.max(view.implicitHeight, holding ? heldHeight : 0)
     background: Rectangle {
         color: Theme.panelBackground
         radius: Theme.panelRadius
@@ -97,13 +117,14 @@ Controls.Popup {
     }
     contentItem: Flickable {
         id: view
-        implicitWidth: grid.implicitWidth
+        implicitWidth: grid.implicitWidth + picker.gutter
         implicitHeight: picker.maximumHeight > 0
             ? Math.min(grid.implicitHeight, picker.maximumHeight - 2 * picker.padding) : grid.implicitHeight
         contentWidth: grid.implicitWidth
         contentHeight: grid.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        Controls.ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
         // Arrows the card with the keyboard did not take.
         Keys.onPressed: event => {
             const step = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1
@@ -114,6 +135,8 @@ Controls.Popup {
         }
         Grid {
             id: grid
+            // In the middle of a popup that keeps the width it had with more cards.
+            x: Math.round(Math.max(0, view.width - picker.gutter - width) / 2)
             columns: picker.columns
             spacing: picker.cardGap
             Repeater {
@@ -124,8 +147,8 @@ Controls.Popup {
                     required property string windowId
                     required property int index
                     activeFocusOnTab: true
-                    onActiveFocusChanged: {
-                        if (!activeFocus) return;
+                    onHasKeyboardChanged: {
+                        if (!hasKeyboard) return;
                         picker.current = index;
                         // Brought into view when the cards scroll.
                         view.contentY = Math.max(0, Math.min(card.y,

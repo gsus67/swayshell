@@ -450,7 +450,7 @@ Reserva su espacio, así que no tapa las ventanas en mosaico; la pantalla comple
 lo cubre. Las acciones son las de la [barra de tareas](#barra-de-tareas-integrada):
 clic enfoca o lanza, clic central cierra y clic derecho abre el menú, que se
 despliega alejándose del borde. Un clic en un grupo de varias ventanas abre su
-panel de tarjetas para elegir una, y el central abre otra con el clic central, como en la barra de tareas. Al pasar el puntero aparece el mismo aviso
+panel de tarjetas para elegir una, y el clic central abre otra, como en la barra de tareas. Al pasar el puntero aparece el mismo aviso
 de tarjetas que en la barra de tareas (un clic enfoca la ventana y ✕ la cierra),
 y el indicador junto al borde distingue ventanas abiertas, activas y
 urgentes. Si no caben todas, la rueda recorre el resto. Sin ancladas ni ventanas

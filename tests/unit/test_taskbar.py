@@ -255,11 +255,29 @@ class TaskbarTests(unittest.TestCase):
             "keyboard": [[["focus", 3]], False],
             "escape": [[], False],
             "outside": [[], False],
-            "closed": [[["kill", 3]], True, ["Notes"]],
+            "closed": [[["kill", 3]], True, ["Notes"], True],
         }
         for surface in ("widget", "dock"):
             with self.subTest(surface=surface):
                 self.assertEqual(data[surface], expected)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_previews_are_centred_on_their_icon(self):
+        data = self.probe(CENTER_PROBE)
+        # Both surfaces; notice with 1 to 3 windows and picker with 2 and 3; middle, edge and below.
+        self.assertEqual(len(data), 2 * 5 * 3)
+        for name, case in data.items():
+            with self.subTest(case=name):
+                self.assertTrue(case["shown"], case)
+                self.assertTrue(case["clear"], case)
+                # The width is known when it opens: it is placed with it.
+                self.assertAlmostEqual(case["opened"], case["width"], delta=0.5)
+                if name.endswith("edge"):
+                    # Moved only as far as the margin of the window, which stands for the screen.
+                    self.assertAlmostEqual(case["right"], 1200 - 6, delta=1)
+                    self.assertLess(case["off"], -1)
+                else:
+                    self.assertAlmostEqual(case["off"], 0, delta=1)
 
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
@@ -2447,10 +2465,130 @@ ShellRoot {
                 result.outside = [root.actions, picker.visible];
                 button().clicked();
             } else {
+                const size = [picker.implicitWidth, picker.implicitHeight];
                 root.find(picker.contentItem, "thumbnail", [])[1].closeRequested();
                 mock.items = [root.group([root.both[0]])];
-                result.closed = [root.actions, picker.visible, texts("thumbnailTitle")];
+                result.closed = [root.actions, picker.visible, texts("thumbnailTitle"),
+                    picker.implicitWidth === size[0] && picker.implicitHeight === size[1]];
                 picker.close();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# How far from its icon each popup of cards sits. Popups as items: offscreen the window stands for the screen.
+CENTER_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property var cases: []
+    property var current: null
+    Component.onCompleted: {
+        const list = [];
+        for (const surface of ["widget", "dock"])
+            for (const [edge, place] of [["bottom", "middle"], ["bottom", "edge"], ["top", "middle"]])
+                for (const [kind, count] of [["notice", 1], ["notice", 2], ["notice", 3],
+                        ["picker", 2], ["picker", 3]])
+                    list.push({surface: surface, edge: edge, place: place, kind: kind, count: count});
+        cases = list;
+    }
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        property var previews: ({})
+        property string grouping: "combined"
+        function icon(item) { return ""; }
+        function activate(item) {}
+        function dispatch(id, action) {}
+    }
+    Window {
+        visible: true; width: 1200; height: 800
+        Taskbar.Widget {
+            id: widget
+            y: 360; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            y: 420; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) find(child, name, found);
+        return found;
+    }
+    function button(surface) {
+        return find(surface, surface === dock ? "dockItem-0" : "taskbarItem-0", [])[0];
+    }
+    function notice(surface) {
+        const data = button(surface).data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === (surface === dock ? "dockToolTip" : "taskbarToolTip")) return data[i];
+        return null;
+    }
+    function measure() {
+        const popup = current.popup, icon = current.button;
+        const origin = popup.contentItem.mapToItem(null, 0, 0);
+        const left = origin.x - popup.leftPadding, top = origin.y - popup.topPadding;
+        const at = icon.mapToItem(null, 0, 0);
+        result[current.name] = {shown: popup.visible, opened: current.opened, width: popup.implicitWidth,
+            right: left + popup.width, off: left + popup.width / 2 - at.x - icon.width / 2,
+            clear: current.edge === "top" ? top >= at.y + icon.height : top + popup.height <= at.y};
+    }
+    Timer {
+        interval: 80; running: true; repeat: true
+        property int step: 0
+        // Even steps measure the popup and place the next case; odd steps open it.
+        onTriggered: {
+            const test = root.cases[Math.floor(step / 2)];
+            const surface = test?.surface === "dock" ? dock : widget;
+            if (step % 2 === 0) {
+                if (root.current) {
+                    root.measure();
+                    if (root.current.kind === "picker") root.current.popup.close();
+                    else {
+                        root.current.popup.pointed = false;
+                        root.current.popup.release();
+                    }
+                    root.current = null;
+                }
+                if (!test) {
+                    console.log("TASKBAR " + JSON.stringify(root.result));
+                    Qt.quit();
+                    return;
+                }
+                widget.barPosition = test.edge;
+                dock.position = test.edge;
+                widget.dismissed = "";
+                dock.dismissed = "";
+                const windows = [1, 2, 3].slice(0, test.count).map(id => ({id: id, title: "w" + id}));
+                mock.items = [{application: {id: "editor.desktop", name: "Editor"}, window: windows[0],
+                    windows: windows, pinned: false}];
+                surface.x = test.place === "edge" ? 1200 - surface.implicitWidth : 560;
+            } else {
+                const icon = root.button(surface);
+                const popup = test.kind === "picker" ? surface.picker : root.notice(surface);
+                popup.popupType = Controls.Popup.Item;
+                if (test.kind === "picker") icon.clicked();
+                else {
+                    popup.delay = 0;
+                    // Offscreen, hover is unreliable: set it by hand.
+                    popup.overNotice = false;
+                    popup.pointed = true;
+                }
+                root.current = {name: [test.surface, test.edge, test.kind, test.count, test.place].join(" "),
+                    edge: test.edge, kind: test.kind, popup: popup, button: icon, opened: popup.implicitWidth};
             }
             step++;
         }

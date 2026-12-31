@@ -13,6 +13,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de activar una o ir rotando entre ellas. El panel queda abierto hasta elegir una ventana, pulsar Esc,
   hacer clic fuera o volver a pulsar el icono; con el teclado, flechas o Tab e Intro o Espacio. Una
   ventana sin imagen aparece con su icono y su título. Con una ventana o ninguna, el clic hace lo de antes.
+- **Las miniaturas quedan centradas sobre su icono** (al pasar el ratón y al hacer clic; debajo, con la
+  barra arriba), sean cuantas sean las ventanas: el panel crece igual a ambos lados y solo se desplaza
+  para no salirse de la pantalla. Al cerrar una ventana con ✕ desde el panel abierto con un clic, este
+  no encoge ni se mueve, y si las miniaturas no caben aparece una barra de desplazamiento.
+
+## v0.1.137
+
 - **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
   **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
   **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y

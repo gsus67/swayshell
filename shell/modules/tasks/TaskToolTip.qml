@@ -97,6 +97,7 @@ PlainToolTip {
         if (chosen) return;
         if (pointed || (visible && overNotice)) {
             linger.stop();
+            layOut();
             held = true;
         } else if (visible) {
             linger.restart();
@@ -105,6 +106,15 @@ PlainToolTip {
             held = false;
         }
     }
+    // Positioners lay out only on screen, and the size is needed before: it centres the notice on the icon.
+    function layOut(): void {
+        cards.forceLayout();
+        contentItem.forceLayout();
+    }
+    onAboutToShow: layOut()
+    // Inside a window it is pushed only as far as needed to stay in it; as a window of its own the
+    // compositor slides it, because Qt does not know where the bar is on the screen.
+    margins: popupType === Controls.Popup.Item ? Theme.scaled(6) : -1
     function release(): void {
         linger.stop();
         held = false;
