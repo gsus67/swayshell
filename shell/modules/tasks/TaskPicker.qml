@@ -118,7 +118,8 @@ Controls.Popup {
     focus: true
     // A press on its own icon is left to the icon, which closes it.
     closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
-    padding: cardPadding
+    // That of the hover notice: the same cards take the same size and place.
+    padding: Math.max(2, Math.round(Theme.spacing / 2))
     // Centred on its icon. Inside a window it is pushed only as far as needed to stay in it; as a window
     // of its own the compositor slides it, because Qt does not know where the bar is on the screen.
     margins: popupType === Controls.Popup.Item ? Theme.scaled(6) : -1
@@ -161,6 +162,7 @@ Controls.Popup {
             x: Math.round(Math.max(0, view.width - picker.gutter - width) / 2)
             columns: picker.columns
             spacing: picker.cardGap
+            horizontalItemAlignment: Grid.AlignHCenter
             // Read again after each layout: cards that change places change the columns.
             property int layouts: 0
             onPositioningComplete: ++layouts

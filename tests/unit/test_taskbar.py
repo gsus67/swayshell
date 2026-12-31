@@ -314,6 +314,13 @@ class TaskbarTests(unittest.TestCase):
                     self.assertLess(case["off"], -1)
                 else:
                     self.assertAlmostEqual(case["off"], 0, delta=1)
+        # The click shows the cards of the hover notice, with its size and in its place.
+        for name, case in data.items():
+            if " picker " in name:
+                with self.subTest(same_as_the_notice=name):
+                    notice = data[name.replace(" picker ", " notice ")]
+                    for seen, expected in zip(case["box"], notice["box"], strict=True):
+                        self.assertAlmostEqual(seen, expected, delta=0.5, msg=(case["box"], notice["box"]))
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_popup_windows_are_anchored_by_their_full_size(self):
@@ -325,6 +332,10 @@ class TaskbarTests(unittest.TestCase):
                 self.assertEqual(case["sent"], case["shown"])
                 self.assertAlmostEqual(case["off"], 0, delta=1)
                 self.assertTrue(case["clear"], case)
+                self.assertTrue(case["parented"], case)
+                if name.endswith(" picker"):
+                    notice = data["cases"][name.removesuffix("picker") + "notice"]
+                    self.assertEqual((case["at"], case["sent"]), (notice["at"], notice["sent"]))
         # A second click only closes it; a click on another group opens that one.
         for surface in ("widget", "dock"):
             with self.subTest(surface=surface):
@@ -337,7 +348,7 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(self.probe(ARROW_PROBE), [0, 1, 1, 4, 4, 3, 3, 0, 1, 2, 4])
 
     @unittest.skipUnless(QS, "quickshell requerido")
-    def test_an_icon_with_several_windows_shows_them_stacked_behind_it(self):
+    def test_an_icon_with_several_windows_shows_one_mark_beside_it(self):
         # One taskbar with an icon that loads and one that paints the fallback glyph.
         data = self.probe(STACK_PROBE, files={"probe.svg": (
             '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
@@ -347,20 +358,20 @@ class TaskbarTests(unittest.TestCase):
             for surface in ("taskbar", "pictured", "bottom", "top", "left", "right"):
                 with self.subTest(theme=theme, surface=surface):
                     seen = data[theme][surface]
-                    # One window: nothing; two: one card; three or more: two.
-                    self.assertEqual(seen["layers"], [0, 1, 2])
+                    # One window: nothing; two or more: one mark, whatever their number.
+                    self.assertEqual(seen["layers"], [0, 1, 1])
+                    self.assertTrue(seen["same"], seen)
                     self.assertTrue(seen["inside"], seen)
                     self.assertTrue(seen["clear"], seen)
                     self.assertTrue(seen["apart"], seen)
                     self.assertTrue(seen["still"], seen)
                     self.assertTrue(seen["ink"], seen)
                     self.assertTrue(seen["names"], seen)
-                    self.assertTrue(seen["tiered"], seen)
                     self.assertTrue(seen["active"], seen)
-                    # Rounded themes show a bend of a pixel at least; square ones none.
+                    # Round ends in rounded themes; square ones in square themes.
                     self.assertTrue(seen["curved"], seen)
         # Eleven's taskbar, icon active: two pixels from the icon and from the border of its background.
-        # The other bars too: the first edge stands two pixels off the icon, be it an image or a glyph.
+        # The other bars too: the mark stands two pixels off the icon, be it an image or a glyph.
         for surface in ("taskbar", "pictured"):
             with self.subTest(surface=surface):
                 self.assertGreaterEqual(data["eleven"][surface]["gap"], 1.99)
@@ -369,26 +380,25 @@ class TaskbarTests(unittest.TestCase):
                     with self.subTest(theme=theme):
                         self.assertGreaterEqual(data[theme][surface]["gap"], 1.99, data[theme])
                         self.assertGreaterEqual(data[theme][surface]["tail"], 0.99, data[theme])
-        # [gap after the icon, air after the last edge] with 6, 7 and 8 free pixels beside the icon.
-        self.assertEqual(data["spaced"], [[2, 1], [2, 1], [2, 2]])
+        # [gap after the icon, air after the mark] with 6, 7 and 8 free pixels beside the icon.
+        self.assertEqual(data["spaced"], [[2, 2], [2, 3], [3, 3]])
         magnified = data["magnified"]
         self.assertEqual([seen["size"] for seen in magnified], [44, 42, 38, 34] * 2)
-        # Magnified, the number of cards still tells the number of windows, at every size.
-        self.assertEqual([seen["count"] for seen in magnified], [1] * 4 + [2] * 4)
+        # Magnified, the mark stays at every size.
+        self.assertEqual([seen["count"] for seen in magnified], [1] * 8)
         for seen in magnified:
             with self.subTest(magnified=seen):
                 self.assertTrue(seen["inside"])
                 self.assertTrue(seen["clear"])
-                # The cards tread on the edge of the icon at most this far.
+                # The mark treads on the edge of the icon at most this far.
                 self.assertLessEqual(seen["overlap"], 4.01)
         self.assertTrue(data["filled"])
-        # Up to 35 px only one edge fits beside the icon: the second one goes to the other side.
+        # On the narrowest bar it still fits, on the same side.
         narrow = data["narrow"]
         self.assertEqual([seen["height"] for seen in narrow], [24, 29, 33, 34, 35, 36])
         for seen in narrow:
             with self.subTest(narrow=seen):
-                second = "left" if seen["height"] < 36 else "right"
-                self.assertEqual(seen["sides"], [[], ["right"], ["right", second]])
+                self.assertEqual(seen["sides"], [[], ["right"], ["right"]])
                 self.assertTrue(seen["fits"])
                 self.assertTrue(seen["still"])
 
@@ -824,11 +834,11 @@ ShellRoot {
             width: implicitWidth; height: implicitHeight
         }
         Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
-        // Narrow buttons: [side of the button, side of the icon, cards that fit on one side of it].
+        // Narrow buttons: [side of the button, side of the icon, whether the mark fits beside it].
         Repeater {
             id: tight
-            model: [[32, 32, 0], [35, 32, 0], [32, 40, 0], [48, 44, 1], [28, 24, 1], [21, 13, 2],
-                [40, 32, 2]]
+            model: [[32, 32, 0], [35, 32, 0], [32, 40, 0], [48, 44, 1], [28, 24, 1], [21, 13, 1],
+                [40, 32, 1]]
             Item {
                 required property var modelData
                 width: modelData[0]
@@ -860,31 +870,20 @@ ShellRoot {
         return [0, 1, 2].map(index => {
             const button = spaced.itemAt(index);
             const stack = find(button, "spacedStack");
-            const painted = layers(stack).map(card => {
-                const strip = Array.from(card.children).find(child => child.clip);
-                return strip.mapToItem(button, 0, 0, strip.width, strip.height);
-            });
-            return [Math.min(...painted.map(box => box.x)) - (button.width + stack.iconSize) / 2,
-                button.width - Math.max(...painted.map(box => box.x + box.width))];
+            const box = boxOf(stack, button);
+            return [box.x - (button.width + stack.iconSize) / 2, button.width - box.x - box.width];
         });
     }
     function filled() {
         return [0, 1, 2, 3, 4, 5, 6].every(index => {
             const button = tight.itemAt(index);
             const stack = find(button, "tightStack");
-            const cards = layers(stack);
-            const iconLeft = (button.width - stack.iconSize) / 2;
-            const iconRight = (button.width + stack.iconSize) / 2;
-            const fit = button.modelData[2];
-            // Three windows: two cards, the second across the icon where only one fits on a side.
-            return stack.visible === (fit > 0) && cards.length === (fit > 0 ? 2 : 0) && cards.every((card, at) => {
-                const box = card.mapToItem(button, 0, 0, card.width, card.height);
-                const strip = Array.from(card.children).find(child => child.clip);
-                const painted = strip.mapToItem(button, 0, 0, strip.width, strip.height);
-                const apart = at < fit ? painted.x >= iconRight : painted.x + painted.width <= iconLeft;
-                return box.x >= 0 && box.y >= 0 && apart
-                    && box.x + box.width <= button.width && box.y + box.height <= button.height;
-            });
+            const fit = button.modelData[2] > 0;
+            if (stack.visible !== fit) return false;
+            if (!fit) return true;
+            const box = boxOf(stack, button);
+            return marks(stack).length === 1 && box.x >= (button.width + stack.iconSize) / 2 && box.y >= 0
+                && box.x + box.width <= button.width && box.y + box.height <= button.height;
         });
     }
     function find(parent, name) {
@@ -895,11 +894,15 @@ ShellRoot {
         }
         return null;
     }
-    function layers(stack) {
-        return Array.from(stack.children).filter(child => child.objectName === "stackLayer");
+    function marks(stack) {
+        return Array.from(stack.children).filter(child => child.objectName === "stackMark");
     }
-    // What each card paints stays in its button, out of the icon's box and clear of the mark of an
-    // open or focused window.
+    function boxOf(stack, button) {
+        const mark = marks(stack)[0];
+        return mark.mapToItem(button, 0, 0, mark.width, mark.height);
+    }
+    // The mark of a group stays in its button, out of the icon's box and clear of the mark of an open
+    // or focused window.
     function cards(button, stackName, markName) {
         const stack = find(button, stackName);
         const mark = find(button, markName);
@@ -913,19 +916,16 @@ ShellRoot {
         const surface = find(button, stackName === "dockStack" ? "dockSurface" : "taskbarSurface");
         const back = surface?.visible ? surface.mapToItem(button, 0, 0, surface.width, surface.height)
             : Qt.rect(0, 0, button.width, button.height);
-        const shown = stack.visible ? layers(stack) : [];
-        const boxes = [];
-        for (const card of shown)
-            for (const strip of Array.from(card.children).filter(child => child.clip))
-                boxes.push(strip.mapToItem(button, 0, 0, strip.width, strip.height));
-        // How far a painted edge reaches into the icon.
+        const shown = stack.visible ? marks(stack) : [];
+        const boxes = shown.map(seen => seen.mapToItem(button, 0, 0, seen.width, seen.height));
+        // How far the mark reaches into the icon.
         let overlap = 0;
         for (const box of boxes)
             overlap = Math.max(overlap, Math.min(icon.x + icon.width - box.x, box.x + box.width - icon.x));
         return {
             count: shown.length,
             overlap: overlap,
-            // Air between the icon and the nearest edge, and between the furthest one and the background.
+            // Air between the icon and the mark, and between the mark and the background.
             gap: Math.min(...boxes.map(box => box.x - icon.x - icon.width)),
             tail: back.x + back.width - Math.max(...boxes.map(box => box.x + box.width)),
             inside: boxes.every(box => box.x >= back.x && box.y >= back.y
@@ -940,35 +940,32 @@ ShellRoot {
         const buttons = [0, 1, 2].map(index => find(view, prefix + "Item-" + index));
         const seen = buttons.map(button => cards(button, prefix + "Stack", prefix + "Indicator"));
         const rows = buttons.map(button => find(button, "captionRow"));
-        const border = layers(find(buttons[1], prefix + "Stack"))[0].children[0].children[0];
-        const deep = layers(find(buttons[2], prefix + "Stack"));
-        const lit = deep[0].children[0].children[0].border.color;
-        // How far the corner bends within the painted edge.
-        const bend = border.radius - Math.sqrt(Math.max(0,
-            border.radius ** 2 - (border.radius - border.border.width) ** 2));
+        const two = marks(find(buttons[1], prefix + "Stack"))[0];
+        const four = marks(find(buttons[2], prefix + "Stack"))[0];
+        const placed = index => JSON.stringify(boxOf(find(buttons[index], prefix + "Stack"), buttons[index]));
         return {
-            curved: Theme.controlRadius > 0 ? bend >= 0.99 : border.radius === 0,
+            curved: Theme.controlRadius > 0 ? two.radius > 0 : two.radius === 0,
             images: buttons.map(button => button.hasImage),
             // Of the active button, the last one.
             gap: seen[2].gap,
             tail: seen[2].tail,
-            // Each card further back shows further out and shorter; the active application's take the accent.
-            tiered: deep[1].height < deep[0].height && deep[1].x + deep[1].width > deep[0].x + deep[0].width,
-            active: Qt.colorEqual(lit, buttons[2].accentFilled ? Theme.accentText : accent),
+            // Two windows or four, the same mark; the active application's takes the accent.
+            same: placed(1) === placed(2),
+            active: Qt.colorEqual(four.color, buttons[2].accentFilled ? Theme.accentText : accent),
             layers: seen.map(item => item.count),
             inside: seen.every(item => item.inside),
             clear: seen.every(item => item.clear),
             apart: seen.every(item => item.apart),
             still: rows.every(row => row.x === rows[0].x && row.y === rows[0].y && row.width === rows[0].width
                 && row.scale === rows[0].scale) && buttons.every(button => button.width === buttons[0].width),
-            ink: Qt.colorEqual(border.border.color, ink),
+            ink: Qt.colorEqual(two.color, ink),
             names: buttons[0].Accessible.name === "Notes"
                 && [[1, 2], [2, 4]].every(pair => buttons[pair[0]].Accessible.name
                     === I18n.t("taskbar.window_count", {name: "Notes", count: pair[1]}))
                 && buttons[2].Accessible.name.indexOf("4") >= 0
         };
     }
-    // Eleven's vertical bar at one height: where each button paints its cards, and whether its icon
+    // Eleven's vertical bar at one height: where each button paints its mark, and whether its icon
     // stays put.
     function narrow(height) {
         const seen = [0, 1, 2].map(index => {
@@ -976,11 +973,8 @@ ShellRoot {
             const stack = find(button, "taskbarStack");
             const row = find(button, "captionRow");
             const icon = row.mapToItem(button, 0, 0, row.width, row.height);
-            const sides = (stack.visible ? layers(stack) : []).map(card => {
-                const strip = Array.from(card.children).find(child => child.clip);
-                const painted = strip.mapToItem(button, 0, 0, strip.width, strip.height);
-                return painted.x < icon.x ? "left" : "right";
-            });
+            const sides = (stack.visible ? marks(stack) : []).map(mark =>
+                mark.mapToItem(button, 0, 0, mark.width, mark.height).x < icon.x ? "left" : "right");
             const fit = cards(button, "taskbarStack", "taskbarIndicator");
             return {sides: sides, icon: JSON.stringify([button.width, icon.x, icon.y, icon.width, icon.height]),
                 fits: fit.inside && fit.clear && fit.apart};
@@ -3291,6 +3285,14 @@ ShellRoot {
         for (const child of parent.children ?? []) find(child, name, found);
         return found;
     }
+    // Each icon has its own picker; null while there is no icon.
+    function pickerOf(surface) {
+        const docked = surface === dock;
+        const data = find(surface, docked ? "dockItem-0" : "taskbarItem-0", [])[0]?.data ?? [];
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === (docked ? "dockPicker" : "taskbarPicker")) return data[i];
+        return null;
+    }
     Timer {
         interval: 100; running: true; repeat: true
         property int step: 0
@@ -3304,14 +3306,12 @@ ShellRoot {
             const surface = docked ? dock : widget;
             const result = root.result[docked ? "dock" : "widget"];
             const phase = step % 10;
-            const picker = surface.picker;
+            const picker = root.pickerOf(surface);
             const button = () => root.find(surface, docked ? "dockItem-0" : "taskbarItem-0", [])[0];
             const texts = name => root.find(picker.contentItem, name, []).filter(text => text.visible)
                 .map(text => text.text);
             if (phase === 0) {
                 window.requestActivate();
-                // Inside the window, so that keys and clicks reach it offscreen.
-                picker.popupType = Controls.Popup.Item;
                 mock.items = [root.one];
             } else if (phase === 1) {
                 root.actions = [];
@@ -3320,6 +3320,8 @@ ShellRoot {
                 mock.items = [];
                 mock.items = [root.group(root.both)];
             } else if (phase === 2) {
+                // Inside the window, so that keys and clicks reach it offscreen.
+                picker.popupType = Controls.Popup.Item;
                 root.actions = [];
                 button().clicked();
             } else if (phase === 3) {
@@ -3415,13 +3417,15 @@ ShellRoot {
             const picker = widget.picker;
             if (step === 0) {
                 window.requestActivate();
-                // Inside the window, so that keys reach it offscreen.
-                picker.popupType = Controls.Popup.Item;
                 const windows = [1, 2, 3, 4, 5].map(id => ({id: id, title: "Note " + id}));
                 mock.items = [{application: {id: "editor.desktop", name: "Editor"}, window: windows[0],
                     windows: windows, pinned: false}];
             } else if (step === 1) {
-                root.find(widget, "taskbarItem-0", [])[0].clicked();
+                const button = root.find(widget, "taskbarItem-0", [])[0];
+                // Inside the window, so that keys reach it offscreen.
+                for (let i = 0; i < button.data.length; ++i)
+                    if (button.data[i]?.objectName === "taskbarPicker") button.data[i].popupType = Controls.Popup.Item;
+                button.clicked();
             } else if (step === 2) {
                 for (const key of [Qt.Key_Up, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Down, Qt.Key_Left,
                         Qt.Key_Down, Qt.Key_Up, Qt.Key_Right, Qt.Key_Right, Qt.Key_Down]) {
@@ -3490,10 +3494,10 @@ ShellRoot {
     function button(surface) {
         return find(surface, surface === dock ? "dockItem-0" : "taskbarItem-0", [])[0];
     }
-    function notice(surface) {
+    function own(surface, kind) {
         const data = button(surface).data;
         for (let i = 0; i < data.length; ++i)
-            if (data[i]?.objectName === (surface === dock ? "dockToolTip" : "taskbarToolTip")) return data[i];
+            if (data[i]?.objectName === (surface === dock ? "dock" : "taskbar") + kind) return data[i];
         return null;
     }
     function measure() {
@@ -3502,6 +3506,7 @@ ShellRoot {
         const left = origin.x - popup.leftPadding, top = origin.y - popup.topPadding;
         const at = icon.mapToItem(null, 0, 0);
         result[current.name] = {shown: popup.visible, opened: current.opened, width: popup.implicitWidth,
+            box: [left - at.x, top - at.y, popup.width, popup.height],
             right: left + popup.width, off: left + popup.width / 2 - at.x - icon.width / 2,
             clear: current.edge === "top" ? top >= at.y + icon.height : top + popup.height <= at.y};
     }
@@ -3537,7 +3542,7 @@ ShellRoot {
                 surface.x = test.place === "edge" ? 1200 - surface.implicitWidth : 560;
             } else {
                 const icon = root.button(surface);
-                const popup = test.kind === "picker" ? surface.picker : root.notice(surface);
+                const popup = root.own(surface, test.kind === "picker" ? "Picker" : "ToolTip");
                 popup.popupType = Controls.Popup.Item;
                 if (test.kind === "picker") icon.clicked();
                 else {
@@ -3615,10 +3620,10 @@ ShellRoot {
     function button(surface, index) {
         return find(surface, (surface === dock ? "dockItem-" : "taskbarItem-") + index, [])[0];
     }
-    function notice(surface) {
+    function own(surface, kind) {
         const data = button(surface, 0).data;
         for (let i = 0; i < data.length; ++i)
-            if (data[i]?.objectName === (surface === dock ? "dockToolTip" : "taskbarToolTip")) return data[i];
+            if (data[i]?.objectName === (surface === dock ? "dock" : "taskbar") + kind) return data[i];
         return null;
     }
     function measure() {
@@ -3628,7 +3633,8 @@ ShellRoot {
             off: across ? at.y + at.height / 2 - icon.height / 2 : at.x + at.width / 2 - icon.width / 2,
             clear: edge === "bottom" ? at.y + at.height <= 0 : edge === "top" ? at.y >= icon.height
                 : edge === "left" ? at.x >= icon.width : at.x + at.width <= 0,
-            sent: [at.width, at.height], shown: [popup.implicitWidth, popup.implicitHeight]};
+            sent: [at.width, at.height], shown: [popup.implicitWidth, popup.implicitHeight],
+            at: [at.x, at.y], parented: current.parented};
     }
     function click(item) {
         events.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
@@ -3666,7 +3672,9 @@ ShellRoot {
                     }
                 } else {
                     const icon = root.button(surface, 0);
-                    const popup = test.kind === "picker" ? surface.picker : root.notice(surface);
+                    const popup = root.own(surface, test.kind === "picker" ? "Picker" : "ToolTip");
+                    // Before it ever opens: moved to its icon by the click, it was placed elsewhere.
+                    const parented = popup.parent === icon;
                     const record = () => {
                         // The calculated place: with Popup.Window on Qt 6.12, x and y are still the previous ones.
                         root.sent = {x: popup.at.x, y: popup.at.y,
@@ -3676,7 +3684,7 @@ ShellRoot {
                     root.sent = null;
                     popup.aboutToShow.connect(record);
                     root.current = {name: [test.surface, test.edge, test.kind].join(" "),
-                        edge: test.edge, kind: test.kind, popup: popup, button: icon};
+                        edge: test.edge, kind: test.kind, popup: popup, button: icon, parented: parented};
                     if (test.kind === "picker") icon.clicked();
                     else {
                         popup.delay = 0;
