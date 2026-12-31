@@ -36,7 +36,8 @@ def every_argv():
             windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
             windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({}),
             windows_vm.window_argv({}), windows_vm.running_argv(),
-            windows_vm.rdp_argv("/usr/bin/xfreerdp3")]
+            windows_vm.rdp_argv("/usr/bin/xfreerdp3"), windows_vm.fix_root_argv(),
+            windows_vm.reload_dns_argv()]
 
 
 # Prefijo con el que run y start sobreviven al cierre del terminal flotante.
@@ -349,6 +350,8 @@ class FakePodman:
         kind, action = argv[1], argv[2]
         if argv[0] != windows_vm.PODMAN:
             self.changes.append("viewer")
+        elif kind == "exec":
+            code = 125 if self.fail == "exec" else 0  # No crea ni borra nada.
         elif "rm" in (kind, action):
             # «podman rm NOMBRE» es del contenedor; el resto, «podman TIPO rm».
             step = "rm" if kind == "rm" else f"{kind} rm"
@@ -605,6 +608,146 @@ class FlowTests(FlowCase):
             "-p", "Type=exec", "-p", "ExitType=cgroup", "--setenv=WAYLAND_DISPLAY=wayland-1",
             "--", "/usr/bin/xdg-open", "http://127.0.0.1:18006/",
         ])
+
+
+class ImagePermissionTests(FlowCase):
+    """Con una máscara restrictiva (0077), lo que crea Podman no debe heredarla.
+
+    Con esa máscara la raíz de la imagen quedaba 0500 y dnsmasq, como «nobody»,
+    respondía REFUSED a cualquier nombre.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.fake = self.podman
+        self.masks = []
+        self.podman = self.recording
+
+    def recording(self, argv, **kwargs):
+        mask = os.umask(0)
+        os.umask(mask)
+        words = argv[len(SCOPE):] if argv[:len(SCOPE)] == SCOPE else argv
+        self.masks.append((words[1], words[2], mask))
+        return self.fake(argv, **kwargs)
+
+    def boots(self):
+        return [verb for verb, _, _ in self.masks if verb in ("run", "start", "exec")]
+
+    def call(self, function, *args, **kwargs):
+        self.masks.clear()
+        with patch.object(windows_vm, "confirm", return_value=True), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            return function(*args, language="es", runner=self.podman, **kwargs)
+
+    def open(self):
+        self.masks.clear()
+        with patch.object(windows_vm, "rdp_ready", return_value=False), \
+                patch.object(windows_vm, "rdp_client", return_value="/usr/bin/xfreerdp3"), \
+                patch.object(windows_vm, "RDP_WAIT_SECONDS", 0), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            return windows_vm.open_vm(runner=self.podman)
+
+    def assert_masks(self, *created):
+        """Solo la descarga y las creaciones usan 022; secretos y lo demás, 077."""
+        opened = []
+        for verb, action, mask in self.masks:
+            creates = verb in ("pull", "run") or (verb, action) == ("volume", "create")
+            self.assertEqual(mask, 0o022 if creates else 0o077, (verb, action))
+            if creates:
+                opened.append(verb)
+        self.assertEqual(opened, list(created))
+        self.assertEqual(os.umask(0o077), 0o077)
+
+    def test_the_repair_argv_is_exact(self):
+        self.assertEqual(windows_vm.fix_root_argv(),
+                         ["/usr/bin/podman", "exec", "swayshell-windows", "chmod", "555", "/"])
+        self.assertEqual(windows_vm.reload_dns_argv(),
+                         ["/usr/bin/podman", "exec", "swayshell-windows",
+                          "dd", "if=/dev/null", "of=/etc/resolv.dnsmasq",
+                          "conv=nocreat,notrunc", "status=none"])
+
+    def test_the_reload_command_neither_creates_nor_truncates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "resolv.dnsmasq"
+            argv = [f"of={path}" if arg == "of=/etc/resolv.dnsmasq" else arg
+                    for arg in windows_vm.reload_dns_argv()[3:]]
+            self.assertIn(f"of={path}", argv)
+            missing = subprocess.run(  # noqa: S603 - fixed dd arguments, private temporary file
+                argv, check=False, capture_output=True, timeout=30)
+            self.assertEqual(missing.returncode, 1)
+            self.assertFalse(path.exists())
+            path.write_bytes(b"nameserver 192.0.2.1\n")
+            present = subprocess.run(  # noqa: S603 - fixed dd arguments, private temporary file
+                argv, check=False, capture_output=True, timeout=30)
+            self.assertEqual(present.returncode, 0)
+            self.assertEqual(path.read_bytes(), b"nameserver 192.0.2.1\n")
+
+    def test_install_downloads_and_creates_with_a_readable_mask(self):
+        self.assertEqual(self.install()[0], 0)
+        self.assert_masks("volume", "pull", "run")
+        self.assertIn(("secret", "create", 0o077), self.masks)
+
+    def test_reconfigure_and_repair_download_and_create_with_a_readable_mask(self):
+        self.assertEqual(self.install()[0], 0)
+        for function, args, extra in ((windows_vm.reconfigure, (8, 2), {}),
+                                      (windows_vm.repair, (), {"ensure": lambda: 0})):
+            with self.subTest(function=function.__name__):
+                self.fake.image = False
+                self.assertEqual(self.call(function, *args, **extra), 0)
+                self.assert_masks("pull", "run")
+                self.assertEqual(self.boots(), ["run", "exec", "exec"])
+
+    def test_a_failed_download_restores_the_mask(self):
+        def fail(argv, **kwargs):
+            if argv == windows_vm.pull_argv():
+                raise KeyboardInterrupt
+            return self.recording(argv, **kwargs)
+
+        self.podman = fail
+        with self.assertRaises(KeyboardInterrupt):
+            self.install()
+        self.assertEqual(os.umask(0o077), 0o077)
+
+    def test_every_boot_repairs_the_root_directory(self):
+        self.assertEqual(self.install()[0], 0)
+        self.assertEqual(self.boots(), ["run", "exec", "exec"])
+        self.masks.clear()
+        self.assertEqual(self.install()[0], 0)
+        self.assertEqual(self.boots(), ["start", "exec", "exec"])
+        self.assertEqual(self.open(), 0)
+        self.assertEqual(self.boots(), ["start", "exec", "exec"])
+
+    def test_a_machine_already_running_makes_the_name_server_read_again(self):
+        self.assertEqual(self.install()[0], 0)
+        self.fake.argvs.clear()
+        # Con el contenedor encendido, «start» termina bien sin reiniciar dnsmasq.
+        self.assertEqual(self.open(), 0)
+        start = self.fake.argvs.index(windows_vm.start_argv())
+        self.assertEqual(self.fake.argvs[start + 1:start + 3],
+                         [windows_vm.fix_root_argv(), windows_vm.reload_dns_argv()])
+
+    def test_a_failed_boot_is_not_repaired(self):
+        self.fake.fail = "run"
+        self.assertEqual(self.install()[0], 125)
+        self.assertNotIn(windows_vm.fix_root_argv(), self.fake.argvs)
+        self.assertNotIn(windows_vm.reload_dns_argv(), self.fake.argvs)
+
+    def test_a_failed_repair_does_not_stop_windows_from_starting(self):
+        self.fake.fail = "exec"
+        self.assertEqual(self.install()[0], 0)
+        self.assertEqual(self.open(), 0)
+        self.assertIn("viewer", self.fake.changes)
+        for failing in (windows_vm.fix_root_argv(), windows_vm.reload_dns_argv()):
+            for error in (OSError(), subprocess.TimeoutExpired("podman", 30)):
+                with self.subTest(command=failing[3], error=type(error).__name__):
+                    def broken(argv, *, failing=failing, error=error, **kwargs):
+                        if argv == failing:
+                            raise error
+                        return self.fake(argv, **kwargs)
+
+                    self.podman = broken
+                    self.assertEqual(self.open(), 0)
 
 
 class FakeClient:

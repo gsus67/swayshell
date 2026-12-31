@@ -77,13 +77,15 @@ DEFERRED_TIMERS = {
     "modules/display/Panel.qml": {"recheckLater": ["panel.refresh()"], "revealFocusLater": ["panel.revealFocus()"],
                                   "revealConfirmationLater": ["panel.revealConfirmation()"],
                                   "applyLater": ["panel.apply(applyLater.args)"]},
+    "modules/keyboard/Panel.qml": {"recheckLater": ["panel.refresh()"]},
     "modules/network/Panel.qml": {"unloadLater": ["panel.unloadSpeedOverlay()"]},
     "modules/quicksettings/Backlight.qml": {"writeLater": ["backlight.writePending()"]},
     "modules/quicksettings/Panel.qml": {"settleLater": [
         ("{ const lost = wifiRepeater.focusedSsid !== \"\"; wifiRepeater.focusedSsid = \"\"; "
          "panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason); }"),
         ("{ const lost = bluetoothRepeater.focusedAddress !== \"\"; bluetoothRepeater.focusedAddress = \"\"; "
-         "panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason); }")]},
+         "panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason); }")],
+        "sectionLater": ["panel.showSection()"]},
     "modules/startmenu/Panel.qml": {
         "searchFocusLater": ["search.forceActiveFocus()"],
         "catalogueTimer": ["panel.requestCatalogue()"],

@@ -91,6 +91,26 @@ assert.deepEqual(crops(screen([view(2, 1000, 0, 400, 600)], [], {transform: '90'
 assert.deepEqual(Object.keys(crops(screen([view(2, 1000, 0, 400, 600)], [], {transform: 'normal'}))), ['2']);
 assert.deepEqual(crops(null), {});
 assert.deepEqual(crops(tree), {});
+// Pictures for later: one capture per output, never enlarged.
+const cut = (output, width, height) => ({output, x: 0, y: 0, width, height});
+assert.deepEqual(clean(model.captureJobs({2: cut('DP-1', 960, 540), 3: cut('DP-2', 100, 80),
+    4: cut('DP-1', 400, 1440)})).map(job => [job.output,
+    job.windows.map(window => [window.id, window.width, window.height])]),
+    [['DP-1', [[2, 480, 270], [4, 100, 360]]], ['DP-2', [[3, 100, 80]]]]);
+assert.deepEqual(clean(model.captureJobs({})), []);
+// Multiplied back by the pixel ratio of the screen, a picture stays within its size.
+for (const [ratio, width, height, asked] of [[1, 480, 360, [480, 360]], [2, 480, 360, [240, 180]],
+    [2, 320, 333, [160, 166]], [1.25, 480, 360, [384, 288]], [1.25, 479, 359, [383, 287]], [2, 1, 1, [1, 1]]]) {
+    const size = model.grabSize(width, height, ratio);
+    assert.deepEqual([size.width, size.height], asked);
+    assert.ok(Math.round(size.width * ratio) <= Math.max(width, ratio));
+    assert.ok(Math.round(size.height * ratio) <= Math.max(height, ratio));
+}
+// Only of open windows, and only the newest ones.
+const taken = Object.fromEntries(Array.from({length: 30}, (_, index) => [index + 1, {at: index}]));
+assert.deepEqual(Object.keys(model.keepFrames(taken, [1, 2, 99])), ['1', '2']);
+assert.deepEqual(Object.keys(model.keepFrames(taken, Object.keys(taken).map(Number))),
+    Array.from({length: 24}, (_, index) => String(index + 7)));
 assert.equal(model.command(5, 'kill'), '[con_id=5] kill');
 for (const bad of [0, -1, '2', '2] kill; exec bad', NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])
     assert.equal(model.command(bad, 'focus'), '');
@@ -157,6 +177,26 @@ assert.equal(model.application({appId: 'chromium-browser'}, [browser, webApp]), 
 const separate = clean(model.items([{id: 19, appId: 'chromium-browser'}, webWindow], [browser, webApp],
     [], 'combined'));
 assert.deepEqual(separate.map(item => item.application?.id), [browser.id, webApp.id]);
+// Under XWayland the window carries the browser's class and only the middle of that name as instance.
+const x11 = (instance, appId = 'Chromium-browser') => ({id: 22, appId, instance});
+const webX11 = x11('web.whatsapp.com');
+assert.equal(model.application(webX11, [browser, webApp]), webApp);
+const normal = x11('chromium-browser');
+assert.equal(model.application(normal, [browser, webApp]), browser);
+const grouped = clean(model.items([normal, {...webX11, id: 23}], [browser, webApp], [webApp.id], 'combined'));
+assert.deepEqual(grouped.map(item => [item.application?.id, item.pinned, item.windows.map(window => window.id)]),
+    [[webApp.id, true, [23]], [browser.id, false, [22]]]);
+// A path is joined with underscores; the ones at the ends never reach the X11 instance.
+const pathApp = {id: 'path.desktop', startupClass: 'chrome-www.xbox.com__play-Default'};
+const slashApp = {id: 'slash.desktop', startupClass: 'chrome-example.org__a_b_-Profile_1'};
+assert.equal(model.application(x11('www.xbox.com__play'), [browser, webApp, pathApp]), pathApp);
+assert.equal(model.application(x11('example.org__a_b', 'Vendor-chrome-beta'), [slashApp]), slashApp);
+const braveApp = {id: 'brave.desktop', startupClass: 'brave-web.whatsapp.com__-Default'};
+assert.equal(model.application(x11('web.whatsapp.com', 'Brave-browser'), [webApp, braveApp]), braveApp);
+assert.equal(model.application(webX11, [browser, braveApp]), browser);
+// Another program with that instance is not the web shortcut, and two candidates are not guessed.
+assert.equal(model.application(x11('web.whatsapp.com', 'Other'), [browser, webApp]), null);
+assert.equal(model.application(webX11, [browser, webApp, {...webApp, id: 'copy.desktop'}]), browser);
 // The longest URL keeps its icon through discovery, and no second shortcut may claim the same window.
 const [status, discovered] = JSON.parse(require('node:child_process').execFileSync('python3', ['-B', '-c', `
 import io, json, os, runpy, sys, tempfile

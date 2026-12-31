@@ -370,7 +370,7 @@ detect_package_manager() {
             [firewall-cmd]=firewalld [ss]=iproute [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=pulseaudio-utils [swaylock]=swaylock
-            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
             [getenforce]=libselinux-utils [getsebool]=libselinux-utils [matchpathcon]=libselinux-utils
@@ -381,7 +381,8 @@ detect_package_manager() {
             # Start menu tools: mapped, never offered here. HandBrake is not in Fedora (the menu uses Flatpak).
             [gcc]=gcc [make]=make [pip3]=python3-pip [node]=nodejs [nvim]=neovim [rg]=ripgrep [jq]=jq [gh]=gh
             [obs]=obs-studio [kdenlive]=kdenlive [audacity]=audacity [gimp]=gimp [inkscape]=inkscape
-            [krita]=krita [blender]=blender [ghb]=HandBrake-gui [ffmpeg]=ffmpeg-free)
+            [krita]=krita [blender]=blender [ghb]=HandBrake-gui [ffmpeg]=ffmpeg-free [firefox]=firefox
+            [nmap]=nmap [wireshark]=wireshark [hydra]=hydra [medusa]=medusa [john]=john [arp-scan]=arp-scan)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -415,7 +416,7 @@ detect_package_manager() {
             [firewall-cmd]=firewalld [ss]=iproute2 [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=libpulse [swaylock]=swaylock
-            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=selinux-python
             [getenforce]=libselinux [getsebool]=libselinux [matchpathcon]=libselinux
@@ -426,7 +427,9 @@ detect_package_manager() {
             # Start menu tools: mapped, never offered here.
             [gcc]=gcc [make]=make [pip3]=python-pip [node]=nodejs [nvim]=neovim [rg]=ripgrep [jq]=jq [gh]=github-cli
             [obs]=obs-studio [kdenlive]=kdenlive [audacity]=audacity [gimp]=gimp [inkscape]=inkscape
-            [krita]=krita [blender]=blender [ghb]=handbrake [ffmpeg]=ffmpeg)
+            [krita]=krita [blender]=blender [ghb]=handbrake [ffmpeg]=ffmpeg [firefox]=firefox
+            [librewolf]=librewolf [vivaldi-stable]=vivaldi
+            [nmap]=nmap [wireshark]=wireshark-qt [hydra]=hydra [medusa]=medusa [john]=john [arp-scan]=arp-scan)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }

@@ -30,8 +30,15 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import task_progress
 from swayshell.config import atomic_json, configured_language, xdg_dir
-from swayshell.i18n import confirm, discard_typed_input, t, using_language
+from swayshell.i18n import (
+    confirm,
+    discard_typed_input,
+    t,
+    using_language,
+    window_prompt,
+)
 
 PODMAN = "/usr/bin/podman"
 INSTALL_ACTION = "windows-vm"
@@ -158,6 +165,20 @@ def run_argv(language, resources=None):
 
 def start_argv():
     return _scoped([PODMAN, "start", NAME])
+
+
+def fix_root_argv():
+    """Las imágenes descargadas con umask 0077 dejan «/» sin paso para «nobody» (dnsmasq)."""
+    return [PODMAN, "exec", NAME, "chmod", "555", "/"]
+
+
+def reload_dns_argv():
+    """Un dnsmasq ya arrancado relee sus servidores al cerrarse el archivo abierto para escribir.
+
+    «dd» no escribe nada: conserva el contenido y, si el archivo falta, no lo crea.
+    """
+    return [PODMAN, "exec", NAME, "dd", "if=/dev/null", "of=/etc/resolv.dnsmasq",
+            "conv=nocreat,notrunc", "status=none"]
 
 
 def stop_argv():
@@ -733,6 +754,24 @@ def _step(runner, argv, **options):
     return code
 
 
+def _create(runner, argv):
+    """_step para descargar y crear: con máscara 077, la imagen queda con «/» en 0500."""
+    previous = os.umask(0o022)
+    try:
+        return _step(runner, argv)
+    finally:
+        os.umask(previous)
+
+
+def _fix_root(runner):
+    """Tras cada arranque. Si falla, Windows sigue arrancando."""
+    for argv in (fix_root_argv(), reload_dns_argv()):
+        try:
+            runner(argv, check=False, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 def _password(runner):
     """(código, contraseña). Con código distinto de 0 el motivo ya se mostró."""
     result = runner(secret_show_argv(), check=False, capture_output=True, text=True, timeout=30)
@@ -913,11 +952,11 @@ def _install(ensure, language, runner, setup):
                 return code
         if found["volume"] == ABSENT:
             report("disk")
-            if code := _step(runner, volume_create_argv()):
+            if code := _create(runner, volume_create_argv()):
                 return code
         if runner(image_exists_argv(), check=False).returncode:
             report("download")
-            if code := _step(runner, pull_argv()):
+            if code := _create(runner, pull_argv()):
                 return code
         report("create")
         # Lo elegido se anota antes de «run»: si el proceso muere después, el contenedor ya lo usa
@@ -925,7 +964,7 @@ def _install(ensure, language, runner, setup):
         # funcione. De un estado antiguo no hay previous: se parte de lo deducido (saved).
         base = previous or saved
         write_state(complete=complete, disk_used=True, resources=chosen if base else None)
-        if code := _step(runner, run_argv(language, chosen)):
+        if code := _create(runner, run_argv(language, chosen)):
             # «run» puede dejarlo creado con los valores nuevos: solo sin él vuelven los anteriores.
             # Si sigue ahí, lo elegido se queda anotado: es con lo que «Instalar» lo arrancaría.
             left = owned(runner=runner) if kept else ABSENT
@@ -937,6 +976,7 @@ def _install(ensure, language, runner, setup):
                 # Sin previous (disco conservado), write_state recuperaría lo anotado antes de «run».
                 atomic_json(state_path(), {**noted, "disk_used": True})
             return code
+        _fix_root(runner)
         write_state(complete=complete, resources=chosen)
     else:
         if read_state() is None:
@@ -944,6 +984,7 @@ def _install(ensure, language, runner, setup):
         report("start")
         if code := _step(runner, start_argv()):
             return code
+        _fix_root(runner)
         state = read_state() or {}
         # Con «disk_used» y sin «resources» parecería de v0.1.127: se anota lo que se pueda leer.
         resources = saved_resources(state) or _container_resources(runner)
@@ -990,7 +1031,7 @@ def _reconfigure(values, language, runner, report):
     # La imagen se descarga antes de apagar nada: si falla, todo sigue como estaba.
     if runner(image_exists_argv(), check=False).returncode:
         report("download")
-        if code := _step(runner, pull_argv()):
+        if code := _create(runner, pull_argv()):
             return code
     complete = bool(state.get("complete"))
     # Antes de borrar el contenedor: si algo falla después, «Instalar» lo recrea con los mismos datos.
@@ -1004,7 +1045,7 @@ def _reconfigure(values, language, runner, report):
     report("create")
     # Lo elegido se anota justo antes de «run»: si el proceso muere después, el contenedor ya lo usa.
     write_state(complete=complete, resources=chosen, disk_used=True)
-    if code := _step(runner, run_argv(language, chosen)):
+    if code := _create(runner, run_argv(language, chosen)):
         # «run» puede dejarlo creado con los valores nuevos: solo sin él vuelven los anteriores.
         left = owned(runner=runner)
         if left is True and not runner(rm_argv(), check=False).returncode:
@@ -1013,6 +1054,7 @@ def _reconfigure(values, language, runner, report):
             # Tal cual: si antes no constaban recursos, write_state recuperaría los elegidos.
             atomic_json(state_path(), noted)
         return code
+    _fix_root(runner)
     write_state(complete=True, replaced=True, resources=chosen)
     if previous:
         runner(image_rm_argv(previous), check=False)
@@ -1089,6 +1131,7 @@ def open_vm(*, runner=None, popen=None):
             write_launcher()
         if code := _step(runner, start_argv()):
             return code
+        _fix_root(runner)
         if _wait_for_rdp():
             mark_ready(runner)
             code, password = _password(runner)
@@ -1238,7 +1281,8 @@ def _repair(ensure, language, runner):
                 else "startmenu.windows_vm_size_unknown"))
         return 1
     # La imagen se descarga antes de tocar nada: si falla, todo sigue como estaba.
-    if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):
+    if runner(image_exists_argv(), check=False).returncode and (
+            code := _create(runner, pull_argv())):
         return code
     # Antes de «rm» y de «run»: si el proceso muere después, no se puede pedir un disco menor.
     write_state(complete=complete, resources=saved_resources(state) or container, disk_used=True)
@@ -1247,11 +1291,12 @@ def _repair(ensure, language, runner):
         runner(stop_argv(), check=False)
         if code := _step(runner, rm_argv()):
             return code
-    if code := _step(runner, run_argv(language, resources)):
+    if code := _create(runner, run_argv(language, resources)):
         # Un «run» fallido que no deja contenedor no usó el disco: se anota como estaba.
         if absent and owned(runner=runner) == ABSENT:
             write_state(complete=complete, disk_used=state.get("disk_used") is True)
         return code
+    _fix_root(runner)
     # El contenedor ya existe con estos recursos: ahora sí constan.
     write_state(complete=complete, replaced=True, resources=resources, disk_used=True)
     if previous:
@@ -1317,6 +1362,7 @@ def _remove_without_podman():
     certificate_path().unlink(missing_ok=True)
     # El disco sigue en el almacén de Podman, que ya no se puede consultar.
     print(t("startmenu.windows_vm_data_kept"))
+    task_progress.note(t("startmenu.windows_vm_data_kept"), keep=True)
     return 0
 
 
@@ -1378,17 +1424,29 @@ def _remove(runner):
     return _remove_data(runner)
 
 
+def _delete_data_accepted():
+    """Only an explicit yes deletes the disk: typed in a terminal, or the button of the window."""
+    if (task := task_progress.active()) is not None:
+        accepted = task_progress.ask(window_prompt("startmenu.windows_vm_data_confirm")) is True
+        if not accepted:
+            # Keeping the disk does not cancel the task: the machine may already be removed.
+            task_progress.update(task, declined=False)
+        return accepted
+    discard_typed_input()
+    answer = input(t("startmenu.windows_vm_data_confirm") + " ").strip().casefold()
+    return answer in {"s", "si", "sí", "y", "yes"}
+
+
 def _remove_data(runner):
     if (found := _own_objects(runner)) is None:
         return 1
     if data := found & {"volume", "secret"}:
         # Borrar el disco no tiene vuelta atrás: solo vale un «sí» explícito.
-        discard_typed_input()
-        answer = input(t("startmenu.windows_vm_data_confirm") + " ").strip().casefold()
-        if answer not in {"s", "si", "sí", "y", "yes"}:
+        if not _delete_data_accepted():
             if read_state() is None:
                 write_state()
             print(t("startmenu.windows_vm_data_kept"))
+            task_progress.note(t("startmenu.windows_vm_data_kept"), keep=True)
             return 0
         if _own_objects(runner) != found:
             print(t("startmenu.maintenance_unavailable"))

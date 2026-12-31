@@ -179,7 +179,7 @@ FocusScope {
         "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
         "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
         "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove",
-        "remove-creation": "remove"
+        "remove-creation": "remove", "remove-browsers": "remove", "remove-cybersecurity": "remove"
     })
     // [tool, glyph] and [tool, glyph, desktop ids]; the icon of an installed app comes from its own launcher.
     readonly property var developmentTools: [
@@ -196,6 +196,24 @@ FocusScope {
         ["blender", "tool-blender", ["blender.desktop"]],
         ["handbrake", "tool-handbrake", ["fr.handbrake.ghb.desktop", "ghb.desktop"]],
         ["ffmpeg", "tool-ffmpeg", []]
+    ]
+    readonly property var browserTools: [
+        ["firefox", "tool-firefox", ["org.mozilla.firefox.desktop", "firefox.desktop"]],
+        ["chromium", "tool-chromium", ["chromium-browser.desktop", "chromium.desktop", "org.chromium.Chromium.desktop"]],
+        ["brave", "tool-brave", ["com.brave.Browser.desktop", "brave-browser.desktop"]],
+        ["librewolf", "tool-librewolf", ["io.gitlab.librewolf-community.desktop", "librewolf.desktop"]],
+        ["zen", "tool-zen", ["app.zen_browser.zen.desktop", "zen-browser.desktop", "zen.desktop"]],
+        ["chrome", "tool-chrome", ["com.google.Chrome.desktop", "google-chrome.desktop"]],
+        ["vivaldi", "tool-vivaldi", ["com.vivaldi.Vivaldi.desktop", "vivaldi-stable.desktop"]],
+        ["edge", "tool-edge", ["com.microsoft.Edge.desktop", "microsoft-edge.desktop"]]
+    ]
+    readonly property var cybersecurityTools: [
+        ["nmap", "tool-nmap", []],
+        ["wireshark", "tool-wireshark", ["org.wireshark.Wireshark.desktop"]],
+        ["hydra", "tool-hydra", []],
+        ["medusa", "tool-medusa", []],
+        ["john", "tool-john", []],
+        ["arp-scan", "tool-arp-scan", []]
     ]
     property var defaultEntries: []
     readonly property bool showingShortcuts: page === "shortcuts" && !filtering && !search.preeditText
@@ -324,13 +342,19 @@ FocusScope {
             item("ai", "startmenu.ai", "robot", "AI", true),
             item("tools", "startmenu.tools", "tools", "Tools Herramientas", true),
             item("development", "startmenu.development", "setup", "Development", true),
-            item("creation", "startmenu.creation", "video", "Creation Streaming", true)
+            item("creation", "startmenu.creation", "video", "Creation Streaming", true),
+            item("browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true),
+            item("cybersecurity", "startmenu.cybersecurity", "shield", "Cybersecurity Ciberseguridad", true)
         ],
         development: [
             appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
             ...developmentTools.map(tool => developmentEntry(tool, false))
         ],
-        creation: creationTools.map(tool => creationEntry(tool, false)),
+        creation: creationTools.map(tool => toolAppEntry("creation", tool, false)),
+        browsers: browserTools.filter(tool => tool[0] !== "edge" || maintenanceData.edge_supported)
+            .map(tool => toolAppEntry("browsers", tool, false)),
+        cybersecurity: cybersecurityTools.map(tool => Object.assign(toolAppEntry("cybersecurity", tool, false),
+            {description: I18n.t("startmenu.cybersecurity_note")})),
         tools: [
             Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
             bitwardenEntry("bitwarden"),
@@ -369,6 +393,11 @@ FocusScope {
                 ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
             ...(removals.creation?.length
                 ? [item("remove-creation", "startmenu.creation", "video", "Creation Streaming", true)] : []),
+            ...(removals.browsers?.length
+                ? [item("remove-browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true)] : []),
+            ...(removals.cybersecurity?.length
+                ? [item("remove-cybersecurity", "startmenu.cybersecurity", "shield",
+                    "Cybersecurity Ciberseguridad", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
         "install-messaging": messagingApps,
@@ -411,7 +440,12 @@ FocusScope {
                 .map(tool => developmentEntry(tool, true))
         ]),
         "remove-creation": removalEntries(creationTools.filter(tool => removals.creation?.includes(tool[0]))
-            .map(tool => creationEntry(tool, true))),
+            .map(tool => toolAppEntry("creation", tool, true))),
+        "remove-browsers": removalEntries(browserTools.filter(tool => removals.browsers?.includes(tool[0]))
+            .map(tool => toolAppEntry("browsers", tool, true))),
+        "remove-cybersecurity": removalEntries(cybersecurityTools
+            .filter(tool => removals.cybersecurity?.includes(tool[0]))
+            .map(tool => toolAppEntry("cybersecurity", tool, true))),
         "remove-tools": removalEntries([
             ...(removals.localsend ? [
                 Object.assign(localsendEntry("remove-localsend"), {removalAction: "remove-localsend"})
@@ -680,7 +714,11 @@ FocusScope {
         }
         if (page === "modules" && configuration.moduleMessage)
             return I18n.t(configuration.moduleMessage);
-        if (page === "first-steps" && services?.settingsWriter?.messageKey === "settings.apply_failed")
+        // The selector stays off when the settings cannot be read: the footer says why.
+        if (page === "timezone" && configuration.failed)
+            return I18n.t("settings.load_failed");
+        if ((page === "first-steps" || page === "timezone")
+                && services?.settingsWriter?.messageKey === "settings.apply_failed")
             return I18n.t("settings.apply_failed");
         if (page === "appearance" || page in appearanceParents)
             return I18n.t(appearance?.messageKey || (configuration.failed ? "settings.load_failed" : ""));
@@ -845,12 +883,12 @@ FocusScope {
             "startmenu.tool_" + name.replace("-", "_"), glyph, name), toolFields(name, removing));
     }
 
-    function creationEntry(tool: var, removing: bool): var {
+    function toolAppEntry(group: string, tool: var, removing: bool): var {
         const [name, glyph, ids] = tool;
         const entry = Object.assign(appItem((removing ? "remove-tool-" : "tool-") + name,
             "startmenu.tool_" + name.replace("-", "_"), ids, [], name, glyph), toolFields(name, removing));
         // Without a launcher (FFmpeg) there is nothing to open: it stays a plain action row.
-        return ids.length ? catalogEntry("creation", entry, name) : entry;
+        return ids.length ? catalogEntry(group, entry, name) : entry;
     }
 
     function bitwardenEntry(id: string): var {
@@ -905,6 +943,18 @@ FocusScope {
     function removalPicker(action, installed, icon, officialIcon = "") {
         return removalEntries(installed ? [Object.assign(appItem("select-" + action, "startmenu.remove_select", [],
             [officialIcon], "Choose what to remove", icon), {removalAction: action})] : []);
+    }
+
+    // What has to be picked from a list is picked in the package window, not in a terminal.
+    function runRemoval(action: string): void {
+        const packages = services?.packages;
+        if (packages && ["remove-user-packages", "remove-all-packages", "remove-aur",
+                "remove-flatpak", "remove-web-apps"].includes(action)) {
+            packages.openRemoval(action, screen, maintenanceData);
+            close();
+        } else {
+            maintenance.run(action, "");
+        }
     }
 
     function removeModule(id: string): void {
@@ -1203,6 +1253,9 @@ FocusScope {
         pendingStep = "";
         page = target;
         localMessage = "";
+        // A save that failed elsewhere says nothing about the clock.
+        if (target === "timezone" && services?.settingsWriter?.messageKey === "settings.apply_failed")
+            services.settingsWriter.messageKey = "";
         // A disk error belongs to the disk that failed: another disk's page starts clean.
         if (target.startsWith("disk-") && pages[target]?.[0]?.disk.name !== diskMessageOwner)
             diskMessage = "";
@@ -1257,7 +1310,8 @@ FocusScope {
             ?? ({timezone: "update", drivers: "update",
                 "install-messaging": "install", "install-gaming": "install",
                 compatibility: "install", ai: "install",
-                development: "install", tools: "install", creation: "install",
+                development: "install", tools: "install", creation: "install", browsers: "install",
+                cybersecurity: "install",
                 shortcuts: "system", settings: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
                 security: "system", firewall: "security", disks: "security",
                 autologin: "security",
@@ -1760,7 +1814,7 @@ FocusScope {
             else if (level === "remove-gaming")
                 maintenance.run("remove-game", entry.id);
             else
-                maintenance.run(entry.removalAction ?? entry.id, "");
+                runRemoval(entry.removalAction ?? entry.id);
         } else if (entry.id === "module-manager") {
             const manager = services?.moduleManager;
             if (manager) {
@@ -1775,6 +1829,10 @@ FocusScope {
                 controller.openOn(screen);
                 close();
             }
+        } else if ((entry.id === "install-web-apps" || entry.id === "run-exe") && services?.packages) {
+            // The name, the address or the file is given in the package window, not in a terminal.
+            services.packages.openList(entry.id, screen, maintenanceData);
+            close();
         } else if (entry.id === "install-flatpak" || entry.id === "install-packages"
                 || ["heroic", "localsend", "bitwarden", "rustdesk"].includes(entry.id)) {
             const catalog = services?.packages;
@@ -1958,6 +2016,7 @@ FocusScope {
         : confirming ? [confirmation.focusedButton]
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
         : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
+        : hourFormat.visible && hourFormat.focused ? [hourFormat.focused]
         : homeShown && homeView.item?.activeFocus ? [homeView.item] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
@@ -2224,6 +2283,12 @@ FocusScope {
                     if (event.key === Qt.Key_Tab && transparencySlider.visible && transparencySlider.enabled) {
                         transparencySlider.forceActiveFocus();
                         event.accepted = true;
+                    } else if (event.key === Qt.Key_Tab && hourFormat.visible) {
+                        hourFormat.first.forceActiveFocus(Qt.TabFocusReason);
+                        event.accepted = true;
+                    } else if (event.key === Qt.Key_Backtab && hourFormat.visible) {
+                        hourFormat.last.forceActiveFocus(Qt.BacktabFocusReason);
+                        event.accepted = true;
                     } else {
                         event.accepted = panel.handleKey(event);
                     }
@@ -2365,6 +2430,20 @@ FocusScope {
             }
         }
 
+        // Heads the time zone page; Tab and Shift+Tab reach it from the search field.
+        HourFormatSelector {
+            id: hourFormat
+            anchors { top: wallpaperSummary.bottom; left: parent.left }
+            anchors.topMargin: visible ? Theme.menuSectionSpacing : 0
+            visible: panel.page === "timezone" && !panel.confirming && !panel.filtering
+            height: visible ? implicitHeight : 0
+            snapshot: configuration
+            outsideFocus: search
+            // Leaving the page must not leave the keyboard on a hidden option.
+            onVisibleChanged: if (!visible && focused) search.forceActiveFocus()
+            Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
+        }
+
         Loader {
             id: settingsPanel
             objectName: "startSettings"
@@ -2406,7 +2485,7 @@ FocusScope {
         ListView {
             id: menuList
             objectName: "menuList"
-            anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
+            anchors { top: hourFormat.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
             visible: !panel.confirming && !panel.editingBarLayout && !panel.homeShown && panel.page !== "autologin"

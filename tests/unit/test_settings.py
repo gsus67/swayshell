@@ -151,7 +151,7 @@ class SettingsTests(unittest.TestCase):
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
             left="cpu memory gpu temperature workspaces systemmenu", center="startmenu tasks",
-            right="vpn bluetooth nightlight display brightness audio network battery tray quicksettings clock power"))
+            right="vpn bluetooth nightlight display keyboard brightness audio network battery tray quicksettings clock power"))
 
         def members(layout):
             return sorted(key for islands in layout.values() for island in islands for key in island)
@@ -220,6 +220,16 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(self.enabled_modules(), enabled)
                 if original is not None:
                     self.assertEqual(self.config(), original)
+
+    def test_the_clock_format_is_saved_and_listed(self):
+        self.write_config({"version": 1})
+        for value, expected in ((None, False), ("true", True), ("false", False)):
+            if value is not None:
+                code, output = self.run_cli("apply", "--setting", "clock", "use-12-hour", value)
+                self.assertEqual(code, 0, output)
+            code, output = self.run_cli("list", "--settings")
+            self.assertEqual(code, 0, output)
+            self.assertIs(json.loads(output)["twelveHourClock"], expected)
 
     def test_eleven_layout_undo_keeps_later_theme_settings_and_modules(self):
         self.write_config({"version": 1})
@@ -1214,7 +1224,7 @@ class SettingsTests(unittest.TestCase):
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
             left="startmenu systemmenu power workspaces tasks",
-            right="cpu memory gpu temperature nightlight vpn bluetooth display brightness "
+            right="cpu memory gpu temperature nightlight vpn bluetooth display keyboard brightness "
                   "audio battery network tray quicksettings clock"))
 
         def members(layout):

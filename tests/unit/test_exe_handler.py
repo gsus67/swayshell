@@ -870,8 +870,11 @@ class ExeHandlerTests(unittest.TestCase):
                 if name == "unreadable" and os.getuid() == 0:
                     self.skipTest("root can read despite the folder permissions")
                 for child in list(self.root.iterdir()):
+                    if child.is_symlink():
+                        child.unlink()
+                        continue
                     child.chmod(0o700)
-                    if child.is_dir() and not child.is_symlink():
+                    if child.is_dir():
                         shutil.rmtree(child)
                     else:
                         child.unlink()
