@@ -2117,6 +2117,24 @@ y propiedades `required property var settings`, `screen` y `services`.
 [animación de salida](TEMAS.md#entrada-y-salida-de-paneles-y-dock), un panel
 cerrado sigue cargado hasta 150 ms, sin teclado ni ratón.
 
+Encima del contenido, `PanelHost` añade una franja con un botón × a la derecha
+que cierra el panel, así que no tapa sus controles. Su altura es la de una fila
+(`Theme.rowHeight`) más el grosor del borde o el margen del radio del tema, y se
+suma a la `implicitHeight` del panel. Tres miembros opcionales de la raíz de
+`Panel.qml` cambian ese comportamiento:
+
+- `readonly property bool ownsCloseButton: true`: no hay franja ni botón ×
+  de `PanelHost`. El panel dibuja el suyo (por ejemplo `CloseButton`, de
+  `qs.ui`) y para cerrarse declara `signal closeRequested()` y la emite;
+  `PanelHost` cierra el panel al recibirla.
+- `property Item hostCloseButton: null`: recibe el botón × de la franja, para
+  darle el foco desde el último control con
+  `hostCloseButton.forceActiveFocus(Qt.TabFocusReason)`.
+- `function tabFromClose(back: bool): void`: se llama al pulsar Tab (`back`
+  falso) o Mayús+Tab (`back` verdadero) con la × enfocada; el panel pone el foco
+  en su primer o último control, respectivamente. Solo la necesita un panel que
+  mueve el foco de Tab por su cuenta: sin ella se sigue el orden de Tab de Qt.
+
 Para mostrar texto externo usa `Text.PlainText` y pásalo por
 `Theme.plainText(texto, límite)`. `IconButton` y `ListRow` ya lo hacen.
 El QML del usuario se ejecuta con sus permisos en el proceso de Quickshell.

@@ -365,8 +365,7 @@ Item {
                     color: highlighted ? Core.Theme.accentGlass : Core.Theme.surfaceGlass
                     onClicked: if (view.speedTest) view.speedTest.start()
                 }
-                IconButton {
-                    label: "×"
+                CloseButton {
                     description: Core.I18n.t("common.close_window")
                     onClicked: view.closeRequested()
                 }

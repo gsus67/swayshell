@@ -69,6 +69,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ser un archivo regular, una actualización no empieza si `resolved.json` o `last-working.json` es un
   enlace (en una instalación sin Git, antes de tocar la copia) y el bloqueo de pantalla solo atiende a un
   proceso del mismo usuario.
+- **Botón × para cerrar en todos los paneles.** Los paneles de la barra, el menú Inicio, la vista de
+  tareas y los paneles de módulos externos tienen arriba a la derecha el mismo botón en todos los temas,
+  con nombre accesible y foco por teclado; cierra como Escape o el clic fuera. Las ventanas que ya tenían
+  su × usan ahora ese mismo componente, con el mismo tamaño. Los paneles ganan una franja superior para
+  que el botón no tape su contenido; Inicio, Ajustes y Acerca de lo ponen en su fila de cabecera y no
+  ganan altura.
 
 ## v0.1.138
 
