@@ -370,7 +370,7 @@ son los de Fedora y Arch):
 | Capturas | `grim`, `slurp` | Capturas de pantalla completa y de regiones |
 | Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
 | Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
-| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `sway-systemd`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
+| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils`, `shared-mime-info` y, en Fedora, `sway-systemd`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico
 

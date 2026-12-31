@@ -616,7 +616,7 @@ collect_optionals() {
         ntfs-3g.probe:ntfs-3g
     collect_optional notifications notify-send:libnotify
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
-        update-desktop-database:desktop-file-utils
+        update-desktop-database:desktop-file-utils update-mime-database:shared-mime-info
 }
 
 show_optionals() {

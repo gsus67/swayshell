@@ -183,7 +183,8 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertFalse(handler["terminal"])
             self.assertNotIn(exe_handler.DESKTOP_ID, {entry["id"] for entry in discover(self.env)})
             exe_handler.configure(False, self.env)
-        self.assertEqual(config.read_text(), previous)
+        # The choice inherited for our type stays, like any other application's entry.
+        self.assertEqual(config.read_text(), f"{previous}{exe_handler.EXE_TYPE}=chosen.desktop;\n")
         self.assertFalse(exe_handler.desktop_path().exists())
 
     def test_exe_type_is_added_on_install_and_removed_with_the_handler(self):
@@ -214,7 +215,7 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["uninstall"]), 0)
             self.assertFalse(package.exists())
 
-    def test_our_exe_type_is_added_without_replacing_any_chosen_application(self):
+    def test_application_chosen_for_exe_files_is_also_the_default_of_our_type(self):
         def xdg(args, env, *, required=False):
             if args[0] == exe_handler.XDG_MIME:
                 (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
@@ -234,8 +235,18 @@ class ExeHandlerTests(unittest.TestCase):
                 self.assertTrue(exe_handler.mime_package_path().exists())
                 lines = config.read_text().splitlines()
                 self.assertIn(f"{mime}=chosen.desktop;", lines)
-                self.assertEqual(f"{exe_handler.EXE_TYPE}={exe_handler.DESKTOP_ID};" in lines,
-                                 mime != exe_handler.EXE_TYPE)
+                self.assertIn(f"{exe_handler.EXE_TYPE}=chosen.desktop;", lines)
+                self.assertNotIn(f"{exe_handler.EXE_TYPE}={exe_handler.DESKTOP_ID};", lines)
+
+    def test_nothing_is_written_without_update_mime_database(self):
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        with patch.object(exe_handler, "UPDATE_MIME", str(self.root / "missing")), \
+                patch.object(exe_handler, "xdg") as xdg, self.assertRaises(FileNotFoundError):
+            exe_handler.configure(True, self.env, expected=defaults)
+        xdg.assert_not_called()
+        self.assertFalse(exe_handler.desktop_path().exists())
+        self.assertFalse(exe_handler.mime_package_path().exists())
+        self.assertFalse((self.root / "config/mimeapps.list").exists())
 
     @unittest.skipUnless(os.access(exe_handler.UPDATE_MIME, os.X_OK) and os.access("/usr/bin/gio", os.X_OK),
                          "needs update-mime-database and gio")
@@ -258,6 +269,14 @@ class ExeHandlerTests(unittest.TestCase):
                 text = self.root / name
                 text.write_bytes(content)
                 output = info(text)
+                self.assertIn("standard::content-type: ", output)
+                self.assertNotIn(exe_handler.EXE_TYPE, output)
+        # Other Windows binaries are named files: the signature does not override their name.
+        for name in ("library.dll", "driver.sys", "saver.scr"):
+            with self.subTest(name=name):
+                binary = self.root / name
+                binary.write_bytes(b"MZ" + bytes(126))
+                output = info(binary)
                 self.assertIn("standard::content-type: ", output)
                 self.assertNotIn(exe_handler.EXE_TYPE, output)
 

@@ -205,6 +205,19 @@ class MaintenanceTests(unittest.TestCase):
         package_command.assert_called_once()
         self.assertLessEqual({"nautilus-python", "gvfs-smb"}, set(package_command.call_args.args[2]))
 
+    def test_exe_desktop_needs_update_mime_database_from_shared_mime_info(self):
+        component_command = self.helper["component_command"]
+        package_command = Mock(return_value=["command"])
+        for present in (False, True):
+            with self.subTest(present=present), patch.dict(component_command.__globals__, {
+                "available": lambda path, present=present: present or path != "/usr/bin/update-mime-database",
+                "package_context": Mock(return_value=("dnf", ())), "package_command": package_command,
+            }):
+                self.assertIs(self.helper["component_available"]("exe-desktop"), present)
+                self.assertEqual(component_command("exe-desktop"), None if present else ["command"])
+        package_command.assert_called_once()
+        self.assertIn("shared-mime-info", package_command.call_args.args[2])
+
     def test_zone_must_be_safe_and_present_in_current_listing(self):
         zones = self.helper["parse_zones"](
             "UTC\nAmerica/Mexico_City\nEtc/GMT+3\nUTC\n--help\n../UTC\nA//B\nUTC;id\n"

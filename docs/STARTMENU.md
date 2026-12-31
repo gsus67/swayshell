@@ -1557,13 +1557,14 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   archivo `.desktop`, que abre los archivos con `exe_handler.py`, del
   repositorio, y un tipo propio, `application/x-swayshell-exe`
   (`$XDG_DATA_HOME/mime/packages/swayshell-run-exe.xml`), para los `*.exe` y los
-  archivos que empiezan por `MZ` y tienen un byte nulo en sus primeros bytes: así
-  un `.exe` con permiso de ejecución, como los de un disco NTFS, se abre con la
-  aplicación asociada en lugar de ejecutarse directamente. El tipo se añade
-  aunque otra aplicación sea la predeterminada para los tipos de `.exe` del
-  sistema, cuya asociación no cambia; Proton queda como predeterminado del tipo
-  nuevo salvo que se haya elegido otra aplicación para él. Quitar la asociación
-  borra también el tipo. Las versiones anteriores copiaban además `run-exe.sh` como
+  archivos sin tipo conocido por su nombre que empiezan por `MZ` y tienen un byte
+  nulo en sus primeros bytes: así un `.exe` con permiso de ejecución, como los de
+  un disco NTFS, se abre con la aplicación asociada en lugar de ejecutarse
+  directamente. El tipo se añade aunque otra aplicación sea la predeterminada para
+  los tipos de `.exe` del sistema, cuya asociación no cambia; al instalar o
+  actualizar, esa misma aplicación queda como predeterminada del tipo nuevo si no
+  se había elegido ninguna para él. Si no hay otra, queda Proton. Quitar la
+  asociación borra también el tipo. Las versiones anteriores copiaban además `run-exe.sh` como
   `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26, siempre en
   `~/.local/share/swayshell/`, desde donde lo ejecutaba el `.desktop`; desde
   v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo. La copia propia se

@@ -37,14 +37,15 @@ EXE_TYPE = "application/x-swayshell-exe"
 MIME_TYPES = (*PE_TYPES, "application/x-msi", "application/x-ms-installer", "application/vnd.ms-msi", EXE_TYPE)
 UPDATE_MIME = "/usr/bin/update-mime-database"
 MIME_MARKER = b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- swayshell run-exe -->\n'
-# The magic outranks the system one, so that sniffing the content cannot bring the system type back.
+# The magic only has to beat the system one when *.exe matches both globs. From 80 up it would
+# override the name of any other file that starts with MZ (.dll, .sys, .scr): keep it below.
 MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="{EXE_TYPE}">
     <comment>Programa de Windows</comment>
     <comment xml:lang="en">Windows program</comment>
     <generic-icon name="application-x-executable"/>
     <glob pattern="*.exe" weight="90"/>
-    <magic priority="90">
+    <magic priority="79">
       <match type="string" offset="0" value="MZ"><match type="string" offset="2:64" value="\\0"/></match>
     </magic>
   </mime-type>
@@ -186,10 +187,16 @@ def current_defaults(env):
     return {mime: xdg([XDG_MIME, "query", "default", mime], env, required=True) for mime in MIME_TYPES}
 
 
-def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
-    """Keep other desktop IDs in their existing order, including explicit fallbacks."""
+def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS, inherited=None):
+    """Keep other desktop IDs in their existing order, including explicit fallbacks.
+
+    inherited maps a type to another application's ID that becomes its default.
+    """
     own_id = DESKTOP_ID.encode()
-    pending = dict.fromkeys(mime_keys, own_id) if staged is not None else {}
+    assigned = dict(inherited or {})
+    if staged is not None:
+        assigned.update(dict.fromkeys(mime_keys, own_id))
+    pending = dict(assigned)
     if staged is not None:
         entries = dict(line.strip().split(b"=", 1) for line in staged.splitlines() if b"=" in line)
         if any(entries.get(key, b"").rstrip(b";") != own_id for key in mime_keys):
@@ -212,12 +219,14 @@ def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
             active = content == DEFAULT_SECTION
             found |= active
         key, separator, value = content.partition(b"=")
-        if active and separator and (key := key.strip()) in mime_keys:
+        key = key.strip()
+        if active and separator and (key in mime_keys or key in assigned):
             ids = [item.strip() for item in value.split(b";") if item.strip()]
-            if staged is not None or own_id in ids:
-                ids = [item for item in ids if item != own_id]
-                if staged is not None:
-                    ids.insert(0, own_id)
+            chosen = assigned.get(key)
+            if chosen or own_id in ids:
+                ids = [item for item in ids if item not in (own_id, chosen)]
+                if chosen:
+                    ids.insert(0, chosen)
                     pending.pop(key, None)
                 if ids:
                     lines.append(key + b"=" + b";".join(ids) + b";\n")
@@ -270,6 +279,8 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         opt_out = opt_out_path(env)
         if enable and preserve_other and os.path.lexists(opt_out):
             return
+        if enable and not os.access(UPDATE_MIME, os.X_OK):
+            raise FileNotFoundError(UPDATE_MIME)  # Before any change: the .exe type needs it.
         desktop = desktop_path()
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
         managed_file(mime_package_path(), MIME_MARKER)  # A foreign one stops here, before any change.
@@ -282,14 +293,21 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 raise OSError("Default applications changed during confirmation")
             types = tuple(mime for mime in MIME_TYPES if not preserve_other or not expected[mime]
                           or expected[mime] == DESKTOP_ID)
+            inherited = {}
+            if preserve_other and not expected[EXE_TYPE]:
+                # The application chosen for the system types keeps opening .exe files.
+                other = next((expected[mime] for mime in PE_TYPES if expected[mime] not in ("", DESKTOP_ID)), None)
+                if other:
+                    inherited = {EXE_TYPE.encode(): os.fsencode(other)}
+                    types = tuple(mime for mime in types if mime != EXE_TYPE)
             with tempfile.TemporaryDirectory(dir=directory, prefix=".swayshell-run-exe-") as staging:
                 if types:
                     xdg([*set_default[:3], *types], {**env, "XDG_CONFIG_HOME": staging,
                         "XDG_CURRENT_DESKTOP": "X-Generic", "KDE_SESSION_VERSION": "", "DE": "generic"}, required=True)
                     updated = update_defaults(previous, (Path(staging) / "mimeapps.list").read_bytes(),
-                                              mime_keys=tuple(mime.encode() for mime in types))
+                                              mime_keys=tuple(mime.encode() for mime in types), inherited=inherited)
                 else:
-                    updated = previous
+                    updated = update_defaults(previous, mime_keys=(), inherited=inherited)
             entry = desktop_entry()
             created = False
             try:
@@ -307,7 +325,8 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 raise
             opt_out.unlink(missing_ok=True)
             # Even with another application chosen for the system types: a file manager would still
-            # run an executable .exe itself. A choice made for our own type is kept (not in types).
+            # run an executable .exe itself. The default is then that application, or the one already
+            # chosen for our type.
             set_mime_override(True, env)
             update_thumbnailer()
         else:
