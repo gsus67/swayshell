@@ -19,9 +19,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **VPN** (#688). Si importar una configuración falla o agota su plazo, se intenta desconectar el perfil
   que haya quedado y quitarle la conexión automática; si el auxiliar se cierra a mitad, se corta también
   la orden en curso. La importación funciona además desde archivos que no admiten la copia directa.
-- **VPN: avisos tras una importación fallida** (#688). Si además no se puede desconectar el perfil que
-  haya quedado, se avisa de ello, junto con el aviso de que no se pudo guardar tu elección cuando
-  también ocurre.
+- **VPN: avisos al importar** (#688). Si no se puede desconectar el perfil que haya quedado, se avisa de
+  ello, junto con el aviso de que no se pudo guardar tu elección cuando también ocurre: tanto si la
+  importación falla o el archivo se acorta mientras se lee como si termina bien.
 - **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
 - **Avisos de ruff** (#688). Se corrigen los tres avisos del código y las pruebas de la VPN, sin cambiar
   su comportamiento.

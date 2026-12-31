@@ -195,11 +195,10 @@ def _turn_off_new(existing):
         try:
             _turn_off(uuid)
         except VpnError as error:
-            unsaved = str(error) == "vpn.remember_failed"
-            if unsaved:
+            if "vpn.remember_failed" in str(error).split():
                 failed.add("vpn.remember_failed")
-            # A failed save carries the failed disconnection, if any, as its cause.
-            if not unsaved or error.__cause__:
+            # Only a failed save on its own means that the profile was disconnected.
+            if str(error) != "vpn.remember_failed":
                 failed.add("vpn.action_failed")
     if failed:
         raise VpnError(" ".join(sorted(failed)))
@@ -259,13 +258,8 @@ def _import_descriptor(descriptor, size, alias):
         raise
     if remaining:
         # The file shrank, but nmcli added a profile anyway: it must not stay connected.
-        # Without its UUID, _keep_off reports that the choice could not be saved;
-        # any other failure of _keep_off yields to the truncated import.
-        try:
-            _keep_off(output)
-        except VpnError as error:
-            if str(error) == "vpn.remember_failed":
-                raise
+        # A failure of _keep_off is the one to report: without its UUID, that the choice could not be saved.
+        _keep_off(output)
         raise VpnError("vpn.import_failed")
     return output
 
@@ -282,11 +276,11 @@ def _turn_off(uuid):
     try:
         _set_autoconnect("uuid", uuid, False)
     except VpnError as unsaved:
-        # It must not stay connected either way; the failed save is the one to report.
+        # It must not stay connected either way; if that fails too, both failures are reported.
         try:
             _disconnect(uuid)
         except VpnError as stuck:
-            raise unsaved from stuck
+            raise VpnError(" ".join(sorted({str(stuck), str(unsaved)}))) from stuck
         raise
     _disconnect(uuid)
 

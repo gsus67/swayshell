@@ -291,15 +291,21 @@ class VpnTests(unittest.TestCase):
         read = ("-t", "-g", "UUID", "connection", "show", "--active")
         import_descriptor = vpn._import_descriptor
         # "down" fails: what counts is whether the new profile is still active.
-        for active, read_code, missing, message in (
-            (True, 0, 0, "vpn.action_failed"), (False, 0, 0, ""),
-            (False, 1, 0, "vpn.action_failed"), (True, 0, 1, "vpn.import_failed"),
+        # "missing" bytes: the file shrank, and a profile left connected matters more than the failed import.
+        both = "vpn.action_failed vpn.remember_failed"
+        for active, read_code, missing, modify_code, message in (
+            (True, 0, 0, 0, "vpn.action_failed"), (False, 0, 0, 0, ""),
+            (False, 1, 0, 0, "vpn.action_failed"), (True, 0, 1, 0, "vpn.action_failed"),
+            (False, 0, 1, 0, "vpn.import_failed"), (True, 0, 0, 1, both), (True, 0, 1, 1, both),
         ):
-            def nmcli(*arguments, capture=False, active=active, read_code=read_code, **_):
+            def nmcli(*arguments, capture=False, active=active, read_code=read_code,
+                      modify_code=modify_code, **_):
                 output, code = "", 0
                 if arguments[:2] == ("connection", "import"):
                     Path(arguments[-1]).read_bytes()
                     output = f"Connection 'wg0' ({uuid}) successfully added.\n"
+                elif arguments[:2] == ("connection", "modify"):
+                    code = modify_code
                 elif arguments[2:4] == ("connection", "down"):
                     code = 4
                 elif arguments == read:
@@ -311,7 +317,7 @@ class VpnTests(unittest.TestCase):
             def shrunk(descriptor, size, alias, *, missing=missing):
                 return import_descriptor(descriptor, size + missing, alias)
 
-            with self.subTest(active=active, read_code=read_code, missing=missing), \
+            with self.subTest(active=active, read_code=read_code, missing=missing, modify_code=modify_code), \
                     tempfile.TemporaryDirectory() as directory, \
                     patch.object(vpn, "_import_descriptor", side_effect=shrunk), \
                     patch.object(vpn, "SYS_NET", Path(directory)), \
