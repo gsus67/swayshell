@@ -19,7 +19,8 @@ def die_with_parent():
     there is no other way to arm the setting before the program runs. So the function does as little as
     possible in the child: every name it needs is looked up here, in the parent, and it only makes the
     `prctl` and `getppid` calls and, if the parent is gone, `_exit`. The helpers start their children
-    from the main thread; the only other thread is a sleeping timer of the D-Bus client.
+    from the main thread; the only other threads are a sleeping timer of the D-Bus client and the one that
+    feeds a VPN file to nmcli.
     """
     parent = os.getpid()
     prctl = _libc.prctl

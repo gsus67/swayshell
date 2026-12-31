@@ -1,5 +1,6 @@
 """WireGuard profiles managed by NetworkManager."""
 
+import errno
 import json
 import os
 import re
@@ -12,6 +13,13 @@ from collections import Counter
 from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Thread
+
+# The panel runs this file as a script.
+LIB_DIR = Path(__file__).resolve().parents[1]
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+from swayshell.child_process import die_with_parent  # noqa: E402 - lib goes on sys.path first
 
 NMCLI = "/usr/bin/nmcli"
 WG = "/usr/bin/wg"
@@ -30,7 +38,7 @@ OFFLINE_PROBE = ("--offline", "connection", "add", "type", "wireguard", "ifname"
 
 
 class VpnError(Exception):
-    """An error identified by a translation key."""
+    """An error identified by one or more translation keys, separated by spaces."""
 
 
 def executable(path):
@@ -81,6 +89,7 @@ def _nmcli(*arguments, capture=False, descriptors=()):
         stdout=subprocess.PIPE if capture else subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         env={**os.environ, "LC_ALL": "C"}, encoding="utf-8", errors="replace", timeout=18,
         pass_fds=descriptors,
+        preexec_fn=die_with_parent(),  # the only way to arm it; see die_with_parent
     )
 
 
@@ -169,16 +178,71 @@ def set_connection(action, name):
     _set_autoconnect("id", name, action == "up")
 
 
+def _wireguard_uuids(name=None):
+    """The UUIDs of the WireGuard profiles, or only of those called `name`."""
+    output = _run_nmcli("-t", "-g", "UUID,TYPE,NAME", "connection", "show",
+                        failure="vpn.import_failed", capture=True)
+    rows = (line.split(":", 2) + [""] for line in output.splitlines())
+    return {row[0] for row in rows if row[1:2] == ["wireguard"] and name in (None, row[2])}
+
+
+def _turn_off_new(existing, name, cause):
+    """Turns off what a failed import may have left: nmcli adds the profile and activates it before it answers.
+
+    nmcli calls the profile after the file, so only a new one called `name` can be this import's: those that other
+    programs add meanwhile are left alone. With several of them none can be told apart: none is touched.
+    `cause` is why the import failed: it stays first in what is reported.
+    """
+    new = set()
+    failed = set()
+    try:
+        new = _wireguard_uuids(name) - existing
+        if len(new) > 1:
+            new = set()
+            failed.add("vpn.action_failed")
+    except VpnError:
+        # What the import left cannot be known, so it cannot be disconnected either: say so.
+        failed.add("vpn.action_failed")
+    for uuid in sorted(new):
+        try:
+            _turn_off(uuid)
+        except VpnError as error:
+            if "vpn.remember_failed" in str(error).split():
+                failed.add("vpn.remember_failed")
+            # Only a failed save on its own means that the profile was disconnected.
+            if str(error) != "vpn.remember_failed":
+                failed.add("vpn.action_failed")
+    if failed:
+        # The import failed too: say so along with what could not be done about its profile.
+        raise VpnError(" ".join([cause, *sorted(failed)]))
+
+
 def _import_descriptor(descriptor, size, alias):
-    # Transfer at most the validated size inside the kernel, even if the file grows.
+    existing = _wireguard_uuids()
+    # Transfer at most the validated size, inside the kernel when the filesystem allows it, even if the file grows.
     reader, writer = os.pipe()
     remaining = size
 
     def stream():
         nonlocal remaining
+        spliced = True
         try:
             while remaining:
-                count = os.splice(descriptor, writer, remaining)
+                if spliced:
+                    try:
+                        count = os.splice(descriptor, writer, remaining)
+                    except OSError as error:
+                        if error.errno not in (errno.EINVAL, errno.ENOSYS):
+                            raise
+                        # Some filesystems (FUSE, portals) cannot splice: copy through memory.
+                        spliced = False
+                        continue
+                else:
+                    chunk = os.read(descriptor, min(remaining, 65536))
+                    pending = memoryview(chunk)
+                    while pending:
+                        pending = pending[os.write(writer, pending):]
+                    count = len(chunk)
                 if not count:
                     break
                 remaining -= count
@@ -196,20 +260,22 @@ def _import_descriptor(descriptor, size, alias):
         os.close(writer)
         raise VpnError("vpn.import_failed") from None
     try:
-        output = _run_nmcli("connection", "import", "type", "wireguard", "file", str(alias),
-                            failure="vpn.import_failed", capture=True, descriptors=(reader,))
-    finally:
-        os.close(reader)
-        pump.join()
+        try:
+            output = _run_nmcli("connection", "import", "type", "wireguard", "file", str(alias),
+                                failure="vpn.import_failed", capture=True, descriptors=(reader,))
+        finally:
+            os.close(reader)
+            pump.join()
+    except VpnError as error:
+        _turn_off_new(existing, alias.stem, str(error))
+        raise
     if remaining:
         # The file shrank, but nmcli added a profile anyway: it must not stay connected.
-        # Without its UUID, _keep_off reports that the choice could not be saved;
-        # any other failure of _keep_off yields to the truncated import.
+        # What _keep_off could not do is reported too: without its UUID, that the choice could not be saved.
         try:
             _keep_off(output)
         except VpnError as error:
-            if str(error) == "vpn.remember_failed":
-                raise
+            raise VpnError(f"vpn.import_failed {error}") from error
         raise VpnError("vpn.import_failed")
     return output
 
@@ -219,22 +285,31 @@ def _keep_off(output):
     added = ADDED_UUID.search(output)
     if not added:
         raise VpnError("vpn.remember_failed")
-    down = ("--wait", "15", "connection", "down", "uuid", added[1])
+    _turn_off(added[1])
+
+
+def _turn_off(uuid):
     try:
-        _set_autoconnect("uuid", added[1], False)
-    except VpnError:
-        # It must not stay connected either way; the failed save is the one to report.
-        with suppress(VpnError):
-            _run_nmcli(*down, failure="vpn.action_failed")
+        _set_autoconnect("uuid", uuid, False)
+    except VpnError as unsaved:
+        # It must not stay connected either way; if that fails too, both failures are reported.
+        try:
+            _disconnect(uuid)
+        except VpnError as stuck:
+            raise VpnError(" ".join(sorted({str(stuck), str(unsaved)}))) from stuck
         raise
+    _disconnect(uuid)
+
+
+def _disconnect(uuid):
     try:
-        _run_nmcli(*down, failure="vpn.action_failed")
+        _run_nmcli("--wait", "15", "connection", "down", "uuid", uuid, failure="vpn.action_failed")
     except VpnError:
         # "down" also fails on an inactive profile: only one still active, or unknown, is a failure.
         with suppress(VpnError):
             active = _run_nmcli("-t", "-g", "UUID", "connection", "show", "--active",
                                 failure="vpn.action_failed", capture=True)
-            if added[1] not in active.splitlines():
+            if uuid not in active.splitlines():
                 return
         raise
 

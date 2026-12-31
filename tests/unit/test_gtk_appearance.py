@@ -243,6 +243,24 @@ class GtkAppearanceTests(unittest.TestCase):
             self.gtk["configure_gtk"](PALETTE)
         self.assert_icon_theme("Personal")
         self.assertNotIn("provisional", settings[0].read_text())
+        # The same plain name picked later is the user's: no stale note claims it.
+        for path in settings:
+            path.write_text(path.read_text().replace("name=Personal\n", "name=Papirus-Dark\n"))
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        self.assert_icon_theme("Papirus-Dark")
+
+    def test_a_live_provisional_note_survives_when_icons_are_not_synced(self):
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        gtk3, gtk4 = (self.root / f"gtk-{version}.0/settings.ini" for version in (3, 4))
+        gtk3.write_text(gtk3.read_text().replace("name=Papirus-Dark\n", "name=Personal\n"))
+        self.colored_papirus()
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"](PALETTE)
+        self.assertNotIn("provisional", gtk3.read_text())
+        self.assertIn("# swayshell-provisional-icons=Papirus-Dark\n", gtk4.read_text())
+        self.assertIn("gtk-icon-theme-name=Papirus-Dark\n", gtk4.read_text())
 
     def test_a_generated_theme_is_rebuilt_only_when_papirus_changes(self):
         self.colored_papirus()
@@ -634,10 +652,62 @@ class GtkAppearanceTests(unittest.TestCase):
         self.assertEqual(list(linked.iterdir()), [settings])
         self.assertEqual(settings.read_bytes(), original)
         self.assertTrue((self.root / "gtk-4.0/gtk.css").is_file())
-        self.assertIn(b"gtk-icon-theme-name=Papirus-Dark", (self.root / "gtk-4.0/settings.ini").read_bytes())
+        # GTK 3 keeps its own theme, so GTK 4 and gsettings must not change theirs either.
+        written = (self.root / "gtk-4.0/settings.ini").read_bytes()
+        self.assertIn(b"gtk-application-prefer-dark-theme=1", written)
+        self.assertNotIn(b"gtk-icon-theme-name", written)
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             ["/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"],
         ])
+
+    def test_one_settings_file_that_keeps_its_icon_theme_keeps_the_other_one_too(self):
+        settings = [self.root / f"gtk-{version}.0/settings.ini" for version in (3, 4)]
+        for path in settings:
+            path.parent.mkdir()
+        outside = self.root / "outside.ini"
+        for own, linked in ((0, False), (1, False), (0, True), (1, True)):
+            with self.subTest(version=own + 3, linked=linked):
+                for path in settings:
+                    path.unlink(missing_ok=True)
+                    path.write_text("[Settings]\n")
+                if linked:
+                    settings[own].rename(outside)
+                    settings[own].symlink_to(outside)
+                else:
+                    settings[own].write_text("[Settings]\ngtk-icon-theme-name=Personal\n")
+                with patch("os.access", return_value=True), patch("subprocess.run") as run:
+                    self.gtk["configure_gtk"](PALETTE)
+                other = settings[1 - own].read_text()
+                self.assertIn("gtk-application-prefer-dark-theme=1", other)
+                self.assertNotIn("gtk-icon-theme-name", other)
+                self.assertNotIn("icon-theme", [call.args[0][-2] for call in run.call_args_list])
+
+    def test_the_css_block_is_replaced_with_crlf_endings_or_without_a_last_newline(self):
+        begin, end = self.gtk["BEGIN"], self.gtk["END"]
+        block = begin + b"\nnew\n" + end + b"\n"
+        for current, expected in (
+                (b"a\r\n" + begin + b"\r\nold\r\n" + end + b"\r\nb\r\n", b"a\r\n" + block + b"b\r\n"),
+                (b"a\n" + begin + b"\nold\n" + end, b"a\n" + block)):
+            with self.subTest(current=current):
+                self.assertEqual(self.gtk["replace_css"](current, block), expected)
+        for current in (begin + b"\nold\n", end + b"\n" + begin + b"\n", b"x " + begin + b"\n" + end + b"\n"):
+            with self.subTest(current=current), self.assertRaisesRegex(ValueError, "GTK block"):
+                self.gtk["replace_css"](current, block)
+
+    def test_the_thunar_rule_keeps_the_helper_path_quoted_for_the_shell(self):
+        # Sway takes off the outer quotes and /bin/sh still receives a quoted path.
+        script = str(SCRIPT.resolve())
+        self.assertIn(f"/usr/bin/python3 -B \"'{script}'\" apply-opacity", self.gtk["thunar_for_window_command"]())
+        scope = self.gtk["thunar_for_window_command"].__globals__
+        for name in ("a'b", 'a"b', "a$b", "a;b", "a,b", "a\\b", "a\nb"):
+            with self.subTest(name=name), patch.dict(scope, {"__file__": f"/opt/{name}/gtk-appearance.py"}):
+                with self.assertRaises(ValueError):
+                    self.gtk["thunar_for_window_command"]()
+                self.assertFalse(self.gtk["apply_sway_thunar_opacity"](0.8))
+        for name in ("a:b", "a#b", "a~b"):
+            path = str(Path(f"/opt/{name}/gtk-appearance.py").resolve())
+            with self.subTest(name=name), patch.dict(scope, {"__file__": path}):
+                self.assertIn(f"\"'{path}'\" apply-opacity", self.gtk["thunar_for_window_command"]())
 
     def test_files_sets_the_icon_view_and_sidebar_before_opening_home(self):
         with patch("os.access", return_value=True), patch("subprocess.run") as run, patch("os.execv") as launch, \

@@ -260,6 +260,15 @@ class AccentDocTest(unittest.TestCase):
                 self.assertIn(f"`{theme}`", paragraph)
 
 
+class FirewallDocTest(unittest.TestCase):
+    def test_accepts_by_address_that_add_up_to_everything_are_documented(self):
+        # #688: the accepts by address that cover every IPv4 or IPv6 address together leave the zone open.
+        doc = flat("docs/FIREWALL.md")
+        for claim in ("limitadas solo por dirección cubren juntas todo IPv4 o todo IPv6",
+                      "sus puertos cuentan en aquella suma como abiertos a cualquiera"):
+            self.assertIn(claim, doc)
+
+
 class ChangelogTest(unittest.TestCase):
     def test_every_version_heading_follows_a_blank_line(self):
         lines = read("CHANGELOG.md").splitlines()

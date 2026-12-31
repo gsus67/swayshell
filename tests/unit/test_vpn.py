@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import runpy
@@ -238,8 +239,8 @@ class VpnTests(unittest.TestCase):
         # "missing" bytes: the file shrank after its size was checked.
         for modify_code, down_code, missing, message in (
             (0, 0, 0, ""), (1, 0, 0, "vpn.remember_failed"), (1, 4, 0, "vpn.remember_failed"),
-            (0, 0, 1, "vpn.import_failed"), (1, 0, 1, "vpn.remember_failed"),
-            (1, 4, 1, "vpn.remember_failed"),
+            (0, 0, 1, "vpn.import_failed"), (1, 0, 1, "vpn.import_failed vpn.remember_failed"),
+            (1, 4, 1, "vpn.import_failed vpn.remember_failed"),
         ):
             commands = []
 
@@ -290,15 +291,22 @@ class VpnTests(unittest.TestCase):
         read = ("-t", "-g", "UUID", "connection", "show", "--active")
         import_descriptor = vpn._import_descriptor
         # "down" fails: what counts is whether the new profile is still active.
-        for active, read_code, missing, message in (
-            (True, 0, 0, "vpn.action_failed"), (False, 0, 0, ""),
-            (False, 1, 0, "vpn.action_failed"), (True, 0, 1, "vpn.import_failed"),
+        # "missing" bytes: the file shrank, and a profile left connected matters more than the failed import.
+        both = "vpn.action_failed vpn.remember_failed"
+        for active, read_code, missing, modify_code, message in (
+            (True, 0, 0, 0, "vpn.action_failed"), (False, 0, 0, 0, ""),
+            (False, 1, 0, 0, "vpn.action_failed"), (True, 0, 1, 0, "vpn.import_failed vpn.action_failed"),
+            (False, 0, 1, 0, "vpn.import_failed"), (True, 0, 0, 1, both),
+            (True, 0, 1, 1, f"vpn.import_failed {both}"),
         ):
-            def nmcli(*arguments, capture=False, active=active, read_code=read_code, **_):
+            def nmcli(*arguments, capture=False, active=active, read_code=read_code,
+                      modify_code=modify_code, **_):
                 output, code = "", 0
                 if arguments[:2] == ("connection", "import"):
                     Path(arguments[-1]).read_bytes()
                     output = f"Connection 'wg0' ({uuid}) successfully added.\n"
+                elif arguments[:2] == ("connection", "modify"):
+                    code = modify_code
                 elif arguments[2:4] == ("connection", "down"):
                     code = 4
                 elif arguments == read:
@@ -310,7 +318,7 @@ class VpnTests(unittest.TestCase):
             def shrunk(descriptor, size, alias, *, missing=missing):
                 return import_descriptor(descriptor, size + missing, alias)
 
-            with self.subTest(active=active, read_code=read_code, missing=missing), \
+            with self.subTest(active=active, read_code=read_code, missing=missing, modify_code=modify_code), \
                     tempfile.TemporaryDirectory() as directory, \
                     patch.object(vpn, "_import_descriptor", side_effect=shrunk), \
                     patch.object(vpn, "SYS_NET", Path(directory)), \
@@ -514,7 +522,10 @@ class VpnTests(unittest.TestCase):
             source.write_bytes(payload)
             aliases = []
 
-            def receive(*args, failure, capture, descriptors):
+            def receive(*args, failure, capture, descriptors=()):
+                # The profiles that existed before the import are read first.
+                if args[-2:] == ("connection", "show"):
+                    return ""
                 self.assertEqual(args[:-1], ("connection", "import", "type", "wireguard", "file"))
                 self.assertEqual(failure, "vpn.import_failed")
                 self.assertTrue(capture)
@@ -533,6 +544,179 @@ class VpnTests(unittest.TestCase):
                 vpn.import_config(str(source))
             self.assertEqual(len(aliases), 1)
             self.assertFalse(aliases[0].parent.exists())
+
+    def test_a_failed_import_turns_off_the_wireguard_profile_it_left(self):
+        new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
+        modify = ("connection", "modify", "uuid", new, "connection.autoconnect", "no")
+        down = ("--wait", "15", "connection", "down", "uuid", new)
+        # The import times out or fails after NetworkManager has added and activated the profile.
+        for outcome, modify_code, message in (
+            (subprocess.TimeoutExpired("nmcli", 18), 0, "vpn.import_failed"),
+            (subprocess.CompletedProcess([], 3), 0, "vpn.import_failed"),
+            (subprocess.TimeoutExpired("nmcli", 18), 1, "vpn.import_failed vpn.remember_failed"),
+        ):
+            commands = []
+
+            def nmcli(*arguments, capture=False, commands=commands, outcome=outcome,
+                      modify_code=modify_code, **_):
+                commands.append(arguments)
+                output, code = f"{UUID}:wireguard\n", 0
+                if arguments[:2] == ("connection", "import"):
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    return outcome
+                if arguments == modify:
+                    code = modify_code
+                elif any(command[:2] == ("connection", "import") for command in commands):
+                    output += f"{new}:wireguard:wg0\n{OTHER_UUID}:802-3-ethernet:wg0\n"
+                return subprocess.CompletedProcess(arguments, code, output if capture else None)
+
+            with self.subTest(outcome=outcome, modify_code=modify_code), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=nmcli):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaisesRegex(vpn.VpnError, message):
+                    vpn.import_config(str(source))
+                # Only the new WireGuard profile is touched.
+                self.assertEqual([command for command in commands
+                                  if "modify" in command or "down" in command], [modify, down])
+
+    def test_a_failed_import_leaves_the_profiles_of_other_programs_alone(self):
+        new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
+        # Another program adds WireGuard profiles while this import fails.
+        for added, touched, message in (
+            (((new, "wg0"), (OTHER_UUID, "Office")), [new, new], "vpn.import_failed"),
+            (((OTHER_UUID, "Office"),), [], "vpn.import_failed"),
+            # Two new ones with the imported name: neither can be told to be this import's.
+            (((new, "wg0"), (OTHER_UUID, "wg0")), [], "vpn.import_failed vpn.action_failed"),
+        ):
+            commands = []
+
+            def nmcli(*arguments, capture=False, commands=commands, added=added, **_):
+                commands.append(arguments)
+                output = ""
+                if arguments[:2] == ("connection", "import"):
+                    raise subprocess.TimeoutExpired("nmcli", 18)
+                if arguments[-2:] == ("connection", "show") \
+                        and any(command[:2] == ("connection", "import") for command in commands):
+                    output = "".join(f"{uuid}:wireguard:{name}\n" for uuid, name in added)
+                return subprocess.CompletedProcess(arguments, 0, output if capture else None)
+
+            with self.subTest(added=added), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=nmcli):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaises(vpn.VpnError) as raised:
+                    vpn.import_config(str(source))
+                self.assertEqual(str(raised.exception), message)
+                # The "modify" and the "down" of each profile touched.
+                self.assertEqual([command[command.index("uuid") + 1] for command in commands
+                                  if "modify" in command or "down" in command], touched)
+
+    def test_a_failed_import_reports_a_profile_it_could_not_disconnect(self):
+        new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
+        # The import times out, "down" fails and the profile may or may not remain active.
+        for modify_code, active, message in (
+            (0, True, "vpn.import_failed vpn.action_failed"),
+            (1, True, "vpn.import_failed vpn.action_failed vpn.remember_failed"),
+            (0, False, "vpn.import_failed"), (1, False, "vpn.import_failed vpn.remember_failed"),
+        ):
+            commands = []
+
+            def nmcli(*arguments, capture=False, commands=commands, modify_code=modify_code,
+                      active=active, **_):
+                commands.append(arguments)
+                output, code = "", 0
+                if arguments[:2] == ("connection", "import"):
+                    raise subprocess.TimeoutExpired("nmcli", 18)
+                if arguments[:2] == ("connection", "modify"):
+                    code = modify_code
+                elif arguments[2:4] == ("connection", "down"):
+                    code = 4
+                elif arguments[-1] == "--active":
+                    output = f"{new}\n" if active else ""
+                elif any(command[:2] == ("connection", "import") for command in commands):
+                    output = f"{new}:wireguard:wg0\n"
+                return subprocess.CompletedProcess(arguments, code, output if capture else None)
+
+            with self.subTest(modify_code=modify_code, active=active), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=nmcli):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaises(vpn.VpnError) as raised:
+                    vpn.import_config(str(source))
+                self.assertEqual(str(raised.exception), message)
+
+    def test_a_failed_import_reports_that_the_profiles_could_not_be_read(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(vpn, "_wireguard_uuids",
+                             side_effect=[set(), vpn.VpnError("vpn.import_failed")]), \
+                patch.object(vpn, "_nmcli", side_effect=subprocess.TimeoutExpired("nmcli", 18)):
+            source = Path(directory) / "wg0.conf"
+            source.write_bytes(b"[Interface]\n")
+            with self.assertRaises(vpn.VpnError) as raised:
+                vpn.import_config(str(source))
+        self.assertEqual(str(raised.exception), "vpn.import_failed vpn.action_failed")
+
+    def test_a_failed_import_keeps_its_cause_when_the_profiles_cannot_be_read(self):
+        for failure, message in (
+            (subprocess.CompletedProcess([], 8), "vpn.daemon_unavailable vpn.action_failed"),
+            (FileNotFoundError(), "vpn.nmcli_missing vpn.action_failed"),
+        ):
+            # The list is read before the import; the import and the next read fail in the same way.
+            answers = [subprocess.CompletedProcess([], 0, ""), failure, failure]
+            with self.subTest(message=message), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=answers):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaises(vpn.VpnError) as raised:
+                    vpn.import_config(str(source))
+                self.assertEqual(str(raised.exception), message)
+
+    def test_nmcli_dies_with_the_helper(self):
+        with patch.object(vpn.subprocess, "run") as run:
+            vpn._nmcli("general")
+        self.assertTrue(callable(run.call_args.kwargs.get("preexec_fn")))
+
+    def test_the_module_loads_as_the_script_the_panel_runs(self):
+        code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')"
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", code,  # noqa: S603 - fixed argv, repository code
+                                 str(ROOT / "lib/swayshell/vpn.py")],
+                                check=False, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("ruff"), "ruff is not installed")
+    def test_vpn_files_pass_ruff(self):
+        result = subprocess.run([shutil.which("ruff"), "check", "--no-cache",  # noqa: S603 - fixed argv
+                                 "lib/swayshell/vpn.py", "tests/unit/test_vpn.py"],
+                                check=False, capture_output=True, text=True, timeout=30, cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_import_copies_through_memory_where_the_file_cannot_be_spliced(self):
+        payload = b"x" * (vpn.MAX_CONFIG_SIZE - 1)
+        for number in (errno.EINVAL, errno.ENOSYS):
+            with self.subTest(number=number), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(payload)
+                received = []
+
+                def receive(*args, received=received, source=source, **_):
+                    if args[-2:] == ("connection", "show"):
+                        return ""
+                    with source.open("ab") as file:
+                        file.write(b"larger")
+                    received.append(Path(args[-1]).read_bytes())
+                    return ""
+
+                with patch.object(vpn, "_run_nmcli", side_effect=receive), \
+                        patch.object(vpn.os, "splice", side_effect=OSError(number, "no splice")), \
+                        patch.object(vpn, "_keep_off"):
+                    vpn.import_config(str(source))
+                self.assertEqual(received, [payload])
 
     def test_status_after_user_action_and_missing_dependencies(self):
         old = [{"name": "Office", "active": False, "connected": False, "actionable": True}]
@@ -642,6 +826,8 @@ class VpnTests(unittest.TestCase):
             self.assertIn(fragment, bar_module)
         panel = (ROOT / "shell/modules/vpn/Panel.qml").read_text(encoding="utf-8")
         self.assertIn("iconSource: Icons.wireguardSource", panel)
+        # The announcement itself cannot be observed from QML.
+        self.assertIn("notice.Accessible.announce(notice.text)", panel)
 
     def test_every_listed_tunnel_declares_its_kind(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(vpn, "SYS_NET", Path(directory)):
@@ -1201,6 +1387,7 @@ ShellRoot {
     property var services: ({vpn: fake})
     property Item status: null
     property var results: []
+    property var alerts: []
     QtObject {
         id: fake
         property var snapshot: ({active: false, tunnels: [], message: "vpn.delete_failed"})
@@ -1224,6 +1411,7 @@ FIND
     function read(): void {
         results.push([status.text, status.visible, Qt.colorEqual(status.color, Theme.warning),
             Qt.colorEqual(status.color, Theme.muted)]);
+        alerts.push([status.Accessible.role === Accessible.AlertMessage, status.Accessible.name === status.text]);
     }
 
     function show(active: var, tunnels: var, message: string): void {
@@ -1256,12 +1444,13 @@ FIND
             panel.fileError = "";
             root.show(false, [], "vpn.delete_failed");
             root.show(false, [], "vpn.delete_active");
+            root.show(false, [], "vpn.action_failed vpn.remember_failed");
             root.show(false, [], "");
             // Nothing to say: with a tunnel listed, or without knowing that none is active.
             root.show(false, [{name: "Office", active: false, connected: false, actionable: true}], "");
             root.show(null, [], "");
             root.show(true, [], "");
-            console.log("RESULT " + JSON.stringify(root.results));
+            console.log("RESULT " + JSON.stringify([root.results, root.alerts]));
             Qt.quit();
         }
     }
@@ -1273,12 +1462,16 @@ FIND
                 messages = load_json(ROOT / "i18n" / f"{language}.json")
                 payload, _ = self.run_shell(
                     fixture.replace("FIND", QML_FIND).replace("LANGUAGE", language), "")
-                results = json.loads(payload)
+                results, alerts = json.loads(payload)
+                # Only a notice is an alert; loading and "no tunnels" are plain text.
+                self.assertEqual(alerts, [[False, True]] + [[True, True]] * 4 + [[False, True]] * 4)
                 warnings = [[messages[key], True, True, False]
                             for key in ("vpn.invalid_file", "vpn.delete_failed", "vpn.delete_active")]
-                self.assertEqual(results[:5], [[messages["vpn.loading"], True, False, True], *warnings,
+                both = f'{messages["vpn.action_failed"]} {messages["vpn.remember_failed"]}'
+                self.assertEqual(results[:6], [[messages["vpn.loading"], True, False, True], *warnings,
+                                               [both, True, True, False],
                                                [messages["vpn.empty"], True, False, True]])
-                self.assertEqual([row[:2] for row in results[5:]], [["", False]] * 3)
+                self.assertEqual([row[:2] for row in results[6:]], [["", False]] * 3)
 
     def test_chosen_file_is_imported_and_cancel_or_remote_url_import_nothing(self):
         fixture = '''

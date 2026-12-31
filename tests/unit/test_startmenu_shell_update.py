@@ -13,8 +13,11 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -282,6 +285,87 @@ class ShellUpdateTests(unittest.TestCase):
         with using_language("en"), self.assertRaises(shell_update.UpdateError) as raised:
             shell_update.run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
         self.assertEqual(raised.exception.detail[1:], ("broken help", "Exit code: 3"))
+
+    @contextmanager
+    def closing_terminal(self):
+        """Leave the standard output and error on a terminal; yield the call that closes it."""
+        master, terminal = os.openpty()
+        saved = os.dup(1), os.dup(2)
+        try:
+            os.dup2(terminal, 1)
+            os.dup2(terminal, 2)
+            yield lambda: os.close(master)
+        finally:
+            os.dup2(saved[0], 1)
+            os.dup2(saved[1], 2)
+            for descriptor in (*saved, terminal):
+                os.close(descriptor)
+
+    @contextmanager
+    def closed_terminal(self):
+        """Leave the standard output and error on a terminal that has already been closed."""
+        with self.closing_terminal() as hang_up:
+            hang_up()
+            yield
+
+    def test_a_terminal_closed_during_the_restore_does_not_stop_it(self):
+        repo = SimpleNamespace(worktree=self.root)
+        for printed in ("backup notice", "unit error"):
+            def checkpoint(*_, printed=printed):
+                hang_up()
+                if printed == "backup notice":
+                    shell_update.keep_in_sight(printed)
+
+            failure = ConfigError(printed) if printed == "unit error" else None
+            expected = (self.assertRaisesRegex(shell_update.UpdateError, "restart_failed") if failure
+                        else nullcontext())
+            with self.subTest(printed=printed), self.closing_terminal() as hang_up, \
+                    open(1, "w", buffering=1, closefd=False) as screen, redirect_stdout(screen), \
+                    patch.object(shell_update, "restore_checkpoint", side_effect=checkpoint), \
+                    patch.object(shell_update, "health_check"), \
+                    patch.object(shell_update, "run_cli") as run_cli, \
+                    patch.object(units, "source_hashes", return_value={}), \
+                    patch.object(units, "restore", side_effect=failure):
+                with expected:
+                    shell_update.restore_version(repo, {}, self.root, ["restart"])
+                self.assertEqual(run_cli.call_args.args[1], ["restart"])
+
+    def test_the_restored_runtime_keeps_its_publication_time(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b"published")
+        # Old: an edit of config.json made since then has to stay newer than the restored file.
+        published = 1_000_000_000_000_000_000
+        os.utime(runtime, ns=(published, published))
+        repo = shell_update.locate(self.clone)
+        checkpoint = shell_update.save_checkpoint(repo, self.original, directory, self.original)
+        runtime.write_bytes(b"new version")
+        shell_update.restore_checkpoint(repo, checkpoint, directory)
+        self.assertEqual(runtime.read_bytes(), b"published")
+        self.assertEqual(runtime.stat().st_mtime_ns, published)
+        # A checkpoint of an earlier version has no date and is still restored.
+        del checkpoint["runtimeModified"]
+        shell_update.restore_checkpoint(repo, checkpoint, directory)
+        self.assertEqual(runtime.read_bytes(), b"published")
+
+    def test_apply_and_restart_do_not_fail_writing_to_a_closed_terminal(self):
+        cli = self.root / "cli"
+        cli.write_text("#!/usr/bin/python3\nimport sys\nprint('out', flush=True)\n"
+                       "print('error', file=sys.stderr, flush=True)\n")
+        cli.chmod(0o700)
+        for action in ("apply", "restart"):
+            with self.subTest(action=action), self.closed_terminal():
+                shell_update.run_cli(cli, [str(cli), action], "startmenu.shell_update_restart_failed")
+
+    def test_what_the_restore_prints_to_a_closed_terminal_does_not_stop_it(self):
+        with patch.object(shell_update, "restore_checkpoint",
+                          side_effect=lambda *_: os.write(1, b"restoring\n")), \
+                patch.object(shell_update, "health_check"), patch.object(shell_update, "run_cli") as run_cli, \
+                patch.object(units, "source_hashes", return_value={}), patch.object(units, "restore"), \
+                self.closed_terminal():
+            shell_update.restore_version(SimpleNamespace(worktree=self.root), {}, self.root, ["restart"])
+        self.assertEqual(run_cli.call_args.args[1], ["restart"])
 
     def test_apply_failure_shows_the_command_and_exit_code(self):
         self.newer_version()
@@ -944,6 +1028,140 @@ class ShellUpdateTests(unittest.TestCase):
                         self.assertIs(signal.getsignal(signum), unexpected)
                     finally:
                         signal.signal(signum, previous)
+
+    def test_termination_waits_for_the_critical_command_to_end(self):
+        # An exception inside subprocess.run kills its child with SIGKILL: a killed merge leaves index.lock.
+        self.newer_version()
+        real_git, real_cli = shell_update.run_git, shell_update.run_cli
+
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            # "install" is the registration of Windows programs.
+            for phase in ("merge", "apply", "install", "restart"):
+                with self.subTest(signal=signum, phase=phase):
+                    entered, finished = [], []
+
+                    def interrupt(current_phase, *, phase=phase, signum=signum, entered=entered,
+                                  finished=finished):
+                        if current_phase == phase and not entered:
+                            entered.append(current_phase)
+                            os.kill(os.getpid(), signum)
+                            # Only reached when the signal did not cut the command short.
+                            finished.append(current_phase)
+
+                    def git(args, **kwargs):
+                        result = real_git(args, **kwargs)
+                        if "merge" in args:
+                            interrupt("merge")
+                        return result
+
+                    def cli(path, command, error):
+                        result = real_cli(path, command, error)
+                        interrupt(command[-1])
+                        return result
+
+                    # SIGTERM and SIGHUP get the guard's own handler; SIGINT keeps the one of Python.
+                    unguarded = signal.default_int_handler if signum == signal.SIGINT else Mock()
+                    previous = signal.signal(signum, unguarded)
+                    try:
+                        with patch.object(shell_update, "run_git", side_effect=git), \
+                                patch.object(shell_update, "run_cli", side_effect=cli):
+                            status, output, _ = self.run_update("y")
+                        self.assertEqual(finished, [phase])
+                        self.assertEqual(status, 1, output)
+                        self.assertIn("restored", output)
+                        # Only Ctrl+C has someone waiting at the terminal.
+                        self.assertEqual("Finishing the current step" in output, signum == signal.SIGINT, output)
+                        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+                        self.assertIs(signal.getsignal(signum), unguarded)
+                    finally:
+                        signal.signal(signum, previous)
+
+    def update_signalled_as_a_group(self, marks, signum, hits):
+        """Run the update in its own session and signal its whole process group, as Ctrl+C and a
+        closed terminal do, each time a slow command adds a line to `marks`."""
+        captured = self.root / "output"
+        pid = os.fork()
+        if not pid:
+            status = 70
+            try:
+                os.setsid()
+                signal.signal(signal.SIGINT, signal.default_int_handler)
+                signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                status, output, _ = self.run_update("y")
+                captured.write_text(output)
+            finally:
+                os._exit(status)
+        ended, sent = 0, 0
+        try:
+            deadline = time.monotonic() + 60
+            while not ended and time.monotonic() < deadline:
+                if sent < hits and marks.exists() and len(marks.read_text().splitlines()) > sent:
+                    os.killpg(pid, signum)
+                    sent += 1
+                ended, code = os.waitpid(pid, os.WNOHANG)
+                time.sleep(0.01)
+        finally:
+            if not ended:
+                os.killpg(pid, signal.SIGKILL)
+                deadline = time.monotonic() + 60
+                while not os.waitpid(pid, os.WNOHANG)[0] and time.monotonic() < deadline:
+                    time.sleep(0.01)
+        self.assertTrue(ended, "the update did not end")
+        self.assertEqual(sent, hits)
+        return os.waitstatus_to_exitcode(code), captured.read_text()
+
+    def assert_restored_clean(self, status, output):
+        self.assertEqual(status, 1, output)
+        self.assertIn("restored", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+        self.assertFalse((self.clone / ".git/index.lock").exists())
+
+    def test_a_group_signal_does_not_cut_a_real_merge_nor_the_reset_that_undoes_it(self):
+        # A smudge filter holds the real Git halfway through writing the files.
+        (self.upstream / ".gitattributes").write_text("slow filter=slow\n")
+        self.git(self.upstream, "add", "--", ".gitattributes")
+        self.add_commit(self.upstream, "slow", "old content")
+        self.git(self.clone, "pull", "-q", "--ff-only", "--tags", "--", str(self.upstream), "main")
+        self.original = self.git(self.clone, "rev-parse", "HEAD")
+        self.newer_version()
+        self.add_commit(self.upstream, "slow", "new content")
+        marks, done = self.root / "marks", self.root / "done"
+        smudge = f"echo >> '{marks}'; sleep 1; echo >> '{done}'; cat"
+        options = (*shell_update.OPTIONS, "-c", f"filter.slow.smudge={smudge}")
+
+        for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=signum):
+                marks.unlink(missing_ok=True)
+                done.unlink(missing_ok=True)
+                with patch.object(shell_update, "OPTIONS", options):
+                    # One signal during the merge and another during the reset of the recovery.
+                    status, output = self.update_signalled_as_a_group(marks, signum, 2)
+                self.assert_restored_clean(status, output)
+                self.assertEqual(len(done.read_text().splitlines()), 2)
+
+    def test_a_group_signal_does_not_cut_apply_nor_restart_short(self):
+        marks, done, phase = self.root / "marks", self.root / "done", self.root / "phase"
+        self.newer_version()
+        cli = self.upstream / "bin/swayshellctl"
+        cli.write_text("#!/usr/bin/python3\nimport sys, time\nfrom pathlib import Path\n"
+                       f"if sys.argv[1] == Path({str(phase)!r}).read_text():\n"
+                       f"    Path({str(marks)!r}).write_text('started\\n')\n"
+                       "    time.sleep(1)\n"
+                       f"    Path({str(done)!r}).write_text('done')\n")
+        self.git(self.upstream, "add", "--", "bin/swayshellctl")
+        self.add_commit(self.upstream, "slow-cli", "slow command")
+
+        for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            for name in ("apply", "restart"):
+                with self.subTest(signal=signum, phase=name):
+                    marks.unlink(missing_ok=True)
+                    done.unlink(missing_ok=True)
+                    phase.write_text(name)
+                    status, output = self.update_signalled_as_a_group(marks, signum, 1)
+                    self.assert_restored_clean(status, output)
+                    self.assertTrue(done.exists())
 
     def test_forward_signal_guard_restores_handlers_on_success(self):
         previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
@@ -2489,6 +2707,31 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertEqual(status, 1, output)
                 self.assertEqual(len(calls), 4, calls)
                 self.assertEqual(self.snapshot(), before)
+
+    def test_termination_right_after_the_swap_still_says_where_the_copy_went(self):
+        self.published_copy()
+        self.newer_version()
+        (self.clone / "first").write_text("personal edit")
+        guard, swaps = shell_update.recovery_guard, []
+
+        @contextmanager
+        def swap_then_interrupt():
+            with guard():
+                yield
+            if not swaps:
+                swaps.append(True)
+                os.kill(os.getpid(), signal.SIGINT)
+
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            with patch.object(shell_update, "recovery_guard", swap_then_interrupt):
+                status, output, _ = self.run_update("y")
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        self.assertEqual(status, 1, output)
+        backup, = (item for item in self.clone.parent.iterdir() if item != self.clone)
+        self.assertEqual((backup / "first").read_text(), "personal edit")
+        self.assertIn(str(backup), output)
 
     def test_published_copy_edited_during_the_prompt_is_not_replaced(self):
         self.published_copy()
