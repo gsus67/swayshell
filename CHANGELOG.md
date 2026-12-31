@@ -13,7 +13,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   botones, cierra esa ventana; también al actualizar, y solo si tu configuración no usa ya ese botón
   y todos sus `include` se pueden leer.
   Aviso: en una disposición en pestañas o apilada, si la pestaña es un grupo de ventanas, el clic
-  central (como `$mod+w`) cierra todas las del grupo; Sway no permite limitarlo a una sola.
+  central (como `$mod+Shift+q` con el grupo enfocado) cierra todas las del grupo; Sway no permite
+  limitarlo a una sola.
   Las aplicaciones GTK con barra propia conservan su botón de cerrar, que se declara en
   `settings.ini` si no habías elegido otra disposición.
 

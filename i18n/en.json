@@ -437,6 +437,7 @@
   "cli.module_installed_not_enabled": "{id}: the module was installed but not enabled.",
   "cli.sway_colors_failed": "The bar was updated, but writing the Sway colors failed.",
   "cli.sway_window_rules_failed": "Could not set up the floating window rules in Sway.",
+  "cli.sway_middle_click_reload_needed": "The middle-click close was removed from {path}, but Sway was not reloaded. To get your binding back, check the configuration and run swaymsg reload.",
   "cli.login_profile_failed": "Could not update the Sway start block of the login profile.",
   "cli.unknown_theme": "unknown theme",
   "cli.module_help": "create, validate, scan, install, update, or remove external modules",

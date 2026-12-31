@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 sys.path.insert(0, str(ROOT / "lib"))
+from swayshell import sway_reload
 from swayshell.sway_config import BEGIN, END
 
 
@@ -125,7 +127,16 @@ class WindowRulesTests(unittest.TestCase):
         self.config.write_bytes(BEGIN + b"\n" + END + b"\n")
         fake = self.root / "bin/swaymsg"
         fake.parent.mkdir()
-        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{self.log}'\nexit ${{FAKE_STATUS:-0}}\n")
+        loaded = json.dumps({"loaded_config_file_name": str(self.config)})
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{self.log}'\n"
+                        f"case \"$*\" in *get_version) printf '%s\\n' '{loaded}';; esac\n"
+                        "exit ${FAKE_STATUS:-0}\n")
+        fake.chmod(0o700)
+        self.fake_sway(valid=True)
+
+    def fake_sway(self, *, valid):
+        fake = self.root / "bin/sway"
+        fake.write_text("#!/bin/sh\n" + ("exit 0\n" if valid else "echo 'Error on line 1' >&2\nexit 1\n"))
         fake.chmod(0o700)
 
     def window_rules(self, *args, status=0):
@@ -165,11 +176,61 @@ class WindowRulesTests(unittest.TestCase):
         self.config.write_bytes(own + self.config.read_bytes())
         self.log.unlink()
         self.assertEqual(self.window_rules().returncode, 0)
-        self.assertEqual(self.log.read_text().splitlines()[1:], ["-q reload"])
+        self.assertEqual(self.log.read_text().splitlines()[1:], ["-r -t get_version", "reload"])
         # The reload may start us again: with the line already gone it does not reload twice.
         self.log.unlink()
         self.assertEqual(self.window_rules().returncode, 0)
         self.assertNotIn("reload", self.log.read_text())
+
+    def test_an_invalid_configuration_is_not_reloaded(self):
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.config.write_bytes(b"bindsym button2 floating toggle\n" + self.config.read_bytes())
+        self.log.unlink()
+        self.fake_sway(valid=False)
+        result = self.window_rules()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text().splitlines()
+        self.assertNotIn("reload", calls)
+        self.assertNotIn("-q reload", calls)
+        self.assertIn(str(self.config), result.stderr)
+        self.assertIn("swaymsg reload", result.stderr)
+
+    def test_the_service_waits_longer_than_a_validated_reload_can_take(self):
+        # The rules sent first have 3 seconds; then the query, the validation and the reload.
+        longest = (3 + sway_reload.QUERY_TIMEOUT + sway_reload.VALIDATE_TIMEOUT
+                   + sway_reload.RELOAD_TIMEOUT)
+        cli = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")
+        seconds = re.search(r'"--window-rules"\],\s+check=True, timeout=(\d+)', cli)
+        self.assertGreater(int(seconds[1]), longest)
+
+    def test_a_middle_click_of_the_bar_or_of_another_mode_leaves_ours(self):
+        ours = b"bindsym button2 kill\n"
+        self.assertEqual(self.window_rules().returncode, 0)
+        block = self.config.read_bytes()
+        for own in (b"bar {\n    bindsym button2 nop\n}\n",
+                    b'mode "resize" {\n    bindsym button2 mode default\n}\n',
+                    b"mode resize\n{\n    bindcode 274 mode default\n}\n"):
+            for content in (own + block, block + own):
+                with self.subTest(content=content):
+                    self.config.write_bytes(content)
+                    self.log.unlink(missing_ok=True)
+                    self.assertEqual(self.window_rules().returncode, 0)
+                    self.assertIn(ours, self.config.read_bytes())
+                    self.assertNotIn("button2", self.log.read_text())
+                    self.assertNotIn("reload", self.log.read_text())
+        # Nor do they keep the button from reaching the session when the line is new.
+        self.config.write_bytes(b"bar {\n    bindsym button2 nop\n}\n" + BEGIN + b"\n" + END + b"\n")
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertIn("-q bindsym button2 kill", self.log.read_text().splitlines())
+
+    def test_a_middle_click_in_a_block_of_the_default_mode_is_taken(self):
+        for own in (b'mode "default" {\n    bindsym button2 floating toggle\n}\n',
+                    b"mode default{\n    bindsym button2 floating toggle\n}\n"):
+            with self.subTest(own=own):
+                self.config.write_bytes(own + BEGIN + b"\n" + END + b"\n")
+                self.assertEqual(self.window_rules().returncode, 0)
+                self.assertNotIn(b"bindsym button2 kill", self.config.read_bytes())
 
     def test_a_later_binding_keeps_the_session_button(self):
         self.assertEqual(self.window_rules().returncode, 0)

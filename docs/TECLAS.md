@@ -52,8 +52,8 @@ solo si ese botón está libre; si tu configuración ya lo usa, se conserva la
 tuya. Tampoco lo añade si algún `include` no se puede leer (por ejemplo,
 `include $(orden)`), porque tu atajo podría estar ahí.
 En una disposición en pestañas o apilada, si la pestaña es un grupo de
-ventanas, el clic central (como `$mod+w`) cierra todas las del grupo: Sway no
-permite limitarlo a una sola.
+ventanas, el clic central (como `$mod+Shift+q` con el grupo enfocado) cierra
+todas las del grupo: Sway no permite limitarlo a una sola.
 
 También cierran el clic central y el menú contextual de la barra de tareas. Con
 varias ventanas de una aplicación agrupadas en un botón, el clic central abre

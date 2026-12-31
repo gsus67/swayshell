@@ -437,6 +437,7 @@
   "cli.module_installed_not_enabled": "{id}: el módulo quedó instalado pero no se activó.",
   "cli.sway_colors_failed": "La barra se actualizó, pero falló la escritura de los colores de Sway.",
   "cli.sway_window_rules_failed": "No se pudieron configurar las reglas de ventanas flotantes en Sway.",
+  "cli.sway_middle_click_reload_needed": "Se quitó el cierre con clic central de {path}, pero Sway no se recargó. Para recuperar tu atajo revisa la configuración y ejecuta swaymsg reload.",
   "cli.login_profile_failed": "No se pudo actualizar el arranque de Sway del perfil de inicio de sesión.",
   "cli.unknown_theme": "tema desconocido",
   "cli.module_help": "crear, validar, explorar, instalar, actualizar o eliminar módulos externos",

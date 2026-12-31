@@ -2384,6 +2384,10 @@ class InstallTests(unittest.TestCase):
             with self.subTest(name=name):
                 text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
                 self.assertIn("cierra todas las del grupo", text)
+                # The shortcut they compare with is the one that closes in the base configuration.
+                self.assertIn("(como `$mod+Shift+q` con el grupo enfocado)", text)
+        base = (ROOT / "config/sway-base.conf").read_text(encoding="utf-8").splitlines()
+        self.assertIn("bindsym $mod+Shift+q kill", base)
         keys = " ".join((ROOT / "docs/TECLAS.md").read_text(encoding="utf-8").split())
         self.assertIn("está en el catálogo y, si no, las cierra todas", keys)
 

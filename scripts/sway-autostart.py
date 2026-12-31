@@ -452,7 +452,10 @@ def bound_combos(content, source, *, unbinds=False):
         if words[-1].endswith(b"{"):
             binding = words[0].lower() in (b"bindsym", b"bindcode", b"unbindsym", b"unbindcode")
             header = binding and words[-1] == b"{"
-            open_blocks.append(words[:-1] if header else None)
+            # `mode default { … }` adds to the default mode: nothing to put in front of its lines.
+            name = b" ".join(word for word in words[1:] if not word.startswith(b"--")).rstrip(b"{ \t")
+            default = words[0].lower() == b"mode" and expand(name).strip(b"\"'") == b"default"
+            open_blocks.append(words[:-1] if header else [] if default else None)
             continue
         directive = words[0].lower()
         if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
@@ -491,7 +494,8 @@ def title_close_binding(content, source):
         expand_config(content.decode(), source, None)
     except (OSError, ValueError, RuntimeError):
         return []
-    taken, _ = bound_combos(content, source)
+    # Only the default mode: a button of the bar or of another mode is not this one.
+    _, taken = bound_combos(content, source)
     return [] if combo_key(b"button2") in taken else [TITLE_CLOSE]
 
 
@@ -924,9 +928,8 @@ def apply_window_rules(path):
     if removed:
         # Gone from the block: a binding of the user ahead of it was overridden by ours when Sway
         # read the file, and only reading it again brings it back.
-        subprocess.run(  # noqa: S603 - fixed Sway IPC command
-            [swaymsg, "-q", "reload"], check=True, timeout=3,
-        )
+        if blocks(reload_config()):
+            print(t("cli.sway_middle_click_reload_needed", path=active), file=sys.stderr)
     elif added:
         # New in the block: the running session gets it too, without a reload.
         subprocess.run(  # noqa: S603 - fixed Sway IPC command

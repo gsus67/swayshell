@@ -2243,7 +2243,7 @@ def execute(args, config_dir):
         try:
             subprocess.run(  # noqa: S603 - fixed local Sway integration helper
                 [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--window-rules"],
-                check=True, timeout=10,
+                check=True, timeout=30,  # it may validate and reload Sway (lib/swayshell/sway_reload.py)
             )
         except (OSError, subprocess.SubprocessError):
             print(t("cli.sway_window_rules_failed"), file=sys.stderr)
