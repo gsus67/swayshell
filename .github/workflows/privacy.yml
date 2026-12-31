@@ -1,0 +1,33 @@
+name: Privacy check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # `edited`: cambiar el título o el cuerpo del PR vuelve a revisarlos.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Los registros son públicos: el script nunca imprime lo encontrado. GitHub Actions imprime el `env:` del
+      # paso con sus valores, así que el título y el cuerpo del PR no van ahí: el script los lee del JSON del evento.
+      - name: Check emails and AI session data
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I tests/privacy_check.py

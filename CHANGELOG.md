@@ -75,6 +75,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   su × usan ahora ese mismo componente, con el mismo tamaño. Los paneles ganan una franja superior para
   que el botón no tape su contenido; Inicio, Ajustes y Acerca de lo ponen en su fila de cabecera y no
   ganan altura.
+- **CI: un PR con correos o datos de sesión de un asistente de IA ya no pasa.** El nuevo control
+  `privacy` revisa los archivos versionados, los mensajes, autores y confirmantes de los commits del
+  PR (solo direcciones noreply de GitHub) y su título y cuerpo. El registro dice dónde está el
+  hallazgo, sin mostrar el valor.
 
 ## v0.1.138
 
