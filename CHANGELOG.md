@@ -9,6 +9,32 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Print captura un área y la deja en el portapapeles.** Se selecciona con el ratón, la
+  imagen queda copiada como `image/png` para pegarla y además se guarda en `Screenshots`;
+  un aviso dice «Captura copiada». Escape no crea archivos ni cambia el portapapeles, y
+  pulsar otra vez durante la selección no abre un segundo selector. Si no se puede guardar
+  (carpeta sin escritura o `Pictures` que no es una carpeta), Print copia la imagen igualmente
+  y avisa «Captura copiada; no se pudo guardar», y Shift+Print avisa del fallo (#655).
+  Shift+Print pasa a guardar la pantalla completa en un archivo, sin copiarla, y Ctrl+Print
+  sigue copiando la pantalla completa. `grim`, `slurp`, `wl-clipboard` y `libnotify` pasan a
+  la instalación base; si faltan al pulsar una de estas teclas (por ejemplo, tras actualizar),
+  en Fedora se abre una terminal para instalarlos, que pide clave y confirmación. Si la
+  captura del área falla, un aviso lo dice. **Si tienes atajos propios que llaman a
+  `swayshell-keys`, revísalos:** `full` ahora selecciona un área, la guarda y la copia, y
+  `region` guarda la pantalla completa sin abrir el selector.
+- **Más fallos de captura avisan** (#655). Un archivo que no se puede escribir (por ejemplo,
+  con el disco lleno) o una imagen vacía cuentan como fallo y ya no se anuncian como captura
+  guardada. Ctrl+Print, que fallaba en silencio, avisa «No se pudo capturar la pantalla». Si
+  solo falta `libnotify` y la captura falla, se ofrece instalarlo. Si faltan paquetes y no se
+  puede ofrecer instalarlos, un aviso los nombra (cuando `libnotify` está) y se hace la
+  captura que siga siendo posible.
+- **Un selector de área que falla ya avisa** (#655). Cancelar con Escape sigue sin decir
+  nada; cualquier otro fallo de `slurp` avisa «No se pudo capturar la pantalla».
+- **La lista de atajos muestra las tres capturas** (#655): «Capturar un área», «Capturar la
+  pantalla completa» y «Copiar la pantalla».
+- **El análisis de seguridad de las pruebas vuelve a pasar** (#655). El mensaje de una prueba
+  omitida de las capturas ya no se toma por el uso de una ruta temporal.
+
 ## v0.1.142
 
 - **Correcciones de una auditoría en los scripts de sesión, apariencia y atajos** (#694). La

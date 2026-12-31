@@ -316,10 +316,13 @@ El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 los iconos de programas de Windows en un entorno aislado. Si falta algún
 paquete en los repositorios, el instalador avisa y continúa.
 
-En esa misma confirmación van los iconos Papirus (`papirus-icon-theme`) y
-`tumbler` (miniaturas de las carpetas): vienen con swayshell y no forman parte
-de los grupos opcionales. Si un repositorio no los tiene, el instalador avisa y
-continúa.
+En esa misma confirmación van los iconos Papirus (`papirus-icon-theme`),
+`tumbler` (miniaturas de las carpetas) y las herramientas de la tecla Print
+(`grim`, `slurp`, `wl-clipboard` y `libnotify`): vienen con swayshell y no forman
+parte de los grupos opcionales. Si un repositorio no los tiene, el instalador
+avisa y continúa. Actualizar swayshell no instala paquetes: si al pulsar una tecla
+de captura falta alguna herramienta, se abre una terminal para instalarla
+([capturas](TECLAS.md)).
 
 El instalador ofrece por separado las fuentes (`cascadia-mono-nf-fonts`,
 `google-noto-sans-symbols-2-fonts` y `google-noto-color-emoji-fonts` en Fedora).
@@ -370,9 +373,7 @@ son los de Fedora y Arch):
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
 | Máquina virtual de Windows | `podman` | Necesario para la máquina virtual de Windows; el instalador no descarga la imagen ni crea la máquina |
-| Capturas | `grim`, `slurp` | Capturas de pantalla completa y de regiones |
 | Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
-| Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
 | Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils`, `shared-mime-info` y, en Fedora, `sway-systemd`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico

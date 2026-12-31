@@ -1638,7 +1638,7 @@ class InstallerPackagesTests(unittest.TestCase):
         status, output = self.run_in_terminal(self.install_script, b"\n")
         self.assertEqual(status, 0, output)
         self.assertIn("¿Instalar las dependencias obligatorias?", output)
-        self.assertIn("Aviso: faltan los iconos o las miniaturas: tumbler.", output)
+        self.assertIn("Aviso: faltan iconos, miniaturas o herramientas de captura: tumbler.", output)
         self.assertIn("dnf <papirus-icon-theme>\n", self.log.read_text())
         self.assertTrue((self.bin / "git").exists())
         self.assertTrue((self.home / ".local/bin/swayshellctl").exists())
@@ -1684,7 +1684,7 @@ class InstallerPackagesTests(unittest.TestCase):
             "fastfetch", "fzf", "fuzzel", "Thunar", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld + iproute", "pciutils", "fwupd", "power-profiles-daemon",
             "Podman", "brightnessctl + ddcutil", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
-            "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils + ntfs-3g", "libnotify",
+            "util-linux + util-linux + util-linux + udisks2 + xdg-utils + ntfs-3g",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils + shared-mime-info",
         ])
         self.assertNotIn("[Y/n]", result.stderr)
@@ -1692,7 +1692,8 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(len(commands), 2)
         standard, optional = commands
         self.assertEqual(standard[:2], [str(self.bin / "sudo"), "/usr/bin/dnf"])
-        self.assertEqual(standard[standard.index("install") + 1:], ["papirus-icon-theme", "bubblewrap", "icoutils"])
+        self.assertEqual(standard[standard.index("install") + 1:],
+                         ["papirus-icon-theme", "grim", "slurp", "wl-clipboard", "libnotify", "bubblewrap", "icoutils"])
         self.assertIn("qrencode", optional[optional.index("install") + 1:])
         self.assertEqual(optional.count("glib2"), 1)
         for package in ("util-linux", "udisks2", "xdg-utils", "ntfs-3g"):
