@@ -1038,8 +1038,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   gestionan el listener de `swayidle` en el bloque de Sway. El módulo también
   ofrece Suspender (`/usr/bin/systemctl suspend`), Reiniciar
   (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar
-  sesión usa `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a
-  Quickshell el socket de Sway como `I3SOCK`.
+  sesión usa `swaymsg exit`. La unidad de usuario pasa a Quickshell el socket de
+  Sway como `I3SOCK`.
 - Hibernar está disponible si `CanHibernate` de logind devuelve `yes` y existe
   `/usr/bin/busctl`. Si no lo está, el panel de energía (también el del
   [menú del sistema](#menú-del-sistema-solo-crystalshell)) y el desplegable del

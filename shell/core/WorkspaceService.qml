@@ -6,32 +6,40 @@ import Quickshell.I3
 Scope {
     id: service
 
+    property var listed: [] // {id, number, name, output, urgent}, from the tree
     property var occupiedNames: new Set()
-    // Quickshell keeps the focus of a removed output, so the focused workspace is followed here.
     property var followedWorkspace: null // {id, output}: a rename keeps the id
     property int focusEvents: 0
     property int focusEventsAtRead: 0
-    readonly property string focusedOutput: followedWorkspace?.output ?? "" // never I3.focusedMonitor, dangling too
+    readonly property string focusedOutput: followedWorkspace?.output ?? ""
     // Id of the workspace each output shows, by output name: the first of its "focus" list in the
-    // tree, then the "focus" events. Quickshell's own flag reads the monitor it keeps for the workspace.
+    // tree, then the "focus" events.
     property var shown: ({})
     property var shownDuringRead: ({}) // from the events a tree being read may not include yet
-    readonly property var values: I3.workspaces.values.map(workspace => {
-        const output = workspace.lastIpcObject?.output ?? "";
-        const focused = followedWorkspace !== null ? workspace.lastIpcObject?.id === followedWorkspace.id : workspace.focused;
-        return {
-            number: workspace.number,
-            name: workspace.name,
-            // Never workspace.monitor: Quickshell can keep it dangling after its output is removed.
-            monitor: output ? {name: output} : null,
-            focused: focused,
-            // Until the tree or an event names the one of its output, the listed "visible" tells.
-            active: shown[output] !== undefined ? shown[output] === workspace.lastIpcObject.id
-                : focused || workspace.lastIpcObject?.visible === true,
-            urgent: workspace.urgent,
-            occupied: occupiedNames.has(workspace.name)
-        };
-    })
+    // Never Quickshell's I3.workspaces: see SwayIpc (#641).
+    readonly property var values: listed.map(workspace => ({
+        number: workspace.number,
+        name: workspace.name,
+        monitor: {name: workspace.output},
+        focused: followedWorkspace?.id === workspace.id,
+        active: shown[workspace.output] === workspace.id,
+        urgent: workspace.urgent,
+        occupied: occupiedNames.has(workspace.name)
+    }))
+
+    function listedWorkspaces(tree): var {
+        const result = [];
+        for (const output of tree.nodes ?? []) {
+            if (output.name === "__i3")
+                continue;
+            for (const node of output.nodes ?? []) {
+                if (node.type === "workspace")
+                    result.push({id: node.id, number: node.num, name: node.name, output: output.name,
+                        urgent: node.urgent === true});
+            }
+        }
+        return result;
+    }
 
     function occupiedWorkspaceNames(tree): var {
         const names = new Set();
@@ -81,9 +89,11 @@ Scope {
     }
 
     function applyTree(tree): void {
+        const listed = listedWorkspaces(tree);
         const occupied = occupiedWorkspaceNames(tree);
         const visible = shownWorkspaces(tree);
         const focused = focusedWorkspace(tree);
+        service.listed = listed;
         service.occupiedNames = occupied;
         // A focus event received during the read is newer than this tree.
         service.shown = Object.assign(visible, service.shownDuringRead);
@@ -115,11 +125,7 @@ Scope {
                     service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
                 }
             }
-            // Quickshell drops the "move" of a workspace it does not know, as when an output returns,
-            // and keeps the old name after a "rename": both need the workspaces listed again.
-            if (event.type === "workspace" && ["move", "rename"].includes(change))
-                refresh.relist = true;
-            if (["new", "close", "move", "floating", "init", "empty", "rename", "reload"].includes(change))
+            if (["new", "close", "move", "floating", "init", "empty", "rename", "reload", "urgent"].includes(change))
                 refresh.start();
         }
     }
@@ -127,19 +133,11 @@ Scope {
     Timer {
         id: refresh
 
-        property bool relist: false
-
         interval: 75
         onTriggered: {
-            if (relist) {
-                relist = false;
-                // Only the workspaces: listing the monitors again makes Quickshell read the workspace
-                // each one showed, which it may have deleted already (an empty one that a move closed).
-                I3.refreshWorkspaces();
-            }
             if (treeReader.busy)
                 restart();
-            else if (I3.socketPath) {
+            else if (SwayIpc.socketPath) {
                 service.focusEventsAtRead = service.focusEvents;
                 service.shownDuringRead = {};
                 treeReader.run(["--raw", "--type", "get_tree"]);
@@ -170,12 +168,14 @@ Scope {
 
     function activate(entry: var, output: var): void {
         if (entry.workspace !== null) {
-            I3.workspaces.values.find(workspace => workspace.name === entry.workspace.name
-                && workspace.lastIpcObject?.output === output)?.activate();
+            const found = service.listed.find(workspace => workspace.name === entry.workspace.name
+                && workspace.output === output);
+            if (found)
+                SwayIpc.dispatch("workspace " + JSON.stringify(found.name));
         } else if (typeof output === "string" && /^[A-Za-z0-9._-]+$/.test(output)
                    && Number.isInteger(entry.number) && entry.number > 0) {
-            I3.dispatch("focus output " + output);
-            I3.dispatch("workspace number " + entry.number);
+            // One command: two swaymsg processes could run out of order.
+            SwayIpc.dispatch("focus output " + output + "; workspace number " + entry.number);
         }
     }
 }

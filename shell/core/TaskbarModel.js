@@ -24,6 +24,19 @@ function windows(tree) {
     return result;
 }
 
+// Numbered workspaces first, in order, then the named ones; the scratchpad output is not one.
+function workspaces(tree) {
+    const result = [];
+    for (const output of tree?.nodes ?? []) {
+        if (output.name === "__i3") continue;
+        for (const node of output.nodes ?? []) {
+            if (node.type === "workspace" && node.name) result.push({number: node.num, name: node.name});
+        }
+    }
+    const rank = workspace => workspace.number < 0 ? Number.MAX_SAFE_INTEGER : workspace.number;
+    return result.sort((a, b) => rank(a) - rank(b));
+}
+
 // Sway lets the shell capture whole outputs, not single windows: a thumbnail is the part of the
 // output a window takes, so only windows on screen with no window over them have one.
 // Returns window id → {output, x, y, width, height}, relative to the output.

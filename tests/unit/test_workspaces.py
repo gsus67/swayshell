@@ -865,7 +865,6 @@ class LateOutputIpc:
         self.focused = None  # número del área enfocada
         self.shown = {}  # salida -> número del área que muestra
         self.names = {}  # número de área -> nombre, si se renombró
-        self.no_tree = False  # GET_TREE responde sin árbol: solo cuentan los eventos
         self.panel = False  # un panel tiene el foco de teclado: ningún nodo del árbol está «focused»
         self.subscribers = []  # (conexión, temas) de cada suscripción
         self._lock = threading.Lock()
@@ -919,7 +918,8 @@ class LateOutputIpc:
              "focus": [100 + number for number in sorted(numbers, key=lambda n: n != self.shown[name])
                        if self.layout[number] == name],
              "nodes": [
-                 {"type": "workspace", "id": 100 + number, "name": self.names.get(number, str(number)),
+                 {"type": "workspace", "id": 100 + number, "num": number,
+                  "name": self.names.get(number, str(number)), "urgent": False,
                   "focused": number == self.focused and not self.panel}
                  for number, output in self.layout.items() if output == name]}
             for name in sorted(ids)]}
@@ -940,7 +940,7 @@ class LateOutputIpc:
                         elif kind == self.GET_OUTPUTS:
                             self._send(client, kind, self._outputs())
                         elif kind == self.GET_TREE:
-                            self._send(client, kind, {} if self.no_tree else self._tree())
+                            self._send(client, kind, self._tree())
                         else:
                             self._send(client, kind, [{"success": True}])
         except OSError:
@@ -1018,39 +1018,35 @@ class WorkspaceRelistTests(unittest.TestCase):
     LAYOUT: ClassVar[dict[int, str]] = {1: "TEST", 3: "TEST", 4: "TEST", 6: "TEST"}
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
-    def test_move_events_relist_workspaces_of_a_late_output(self):
+    def test_move_events_show_workspaces_of_a_late_output(self):
         for moves in (True, False):
             with self.subTest(moves=moves):
-                baseline = []  # listas y árboles pedidos antes del evento
+                baseline = []  # árboles pedidos antes del evento
 
                 def plug(sway, baseline=baseline, moves=moves):
-                    baseline.extend((sway.listings(), sway.count(sway.GET_TREE)))
+                    baseline.append(sway.count(sway.GET_TREE))
                     if moves:
                         sway.move(self.LAYOUT, 3)
                     else:
                         sway.move_window()
 
                 sway, states, output = self.run_service([plug])
-                listed, trees = baseline
                 values = states[-1][1]
-                extra = sway.listings()[len(listed):]
+                self.assertGreater(sway.count(sway.GET_TREE), baseline[0], output)
                 if not moves:
-                    # El evento llegó (se releyó el árbol), pero el «move» de una ventana no pide listas.
-                    self.assertGreater(sway.count(sway.GET_TREE), trees, output)
                     self.assertEqual(values, [])
-                    self.assertEqual(extra, [], output)
                     continue
                 self.assertEqual(sorted(value["number"] for value in values), [1, 3, 4, 6], output)
                 self.assertEqual([value["number"] for value in values if value["focused"]], [3])
                 self.assertEqual([value["number"] for value in values if value["active"]], [3])
                 self.assertTrue(all(value["monitor"] == {"name": "TEST"} for value in values), values)
-                # Los cuatro «move» se agrupan en una sola petición de las áreas; las salidas no se piden.
-                self.assertEqual(extra, [sway.GET_WORKSPACES], output)
 
-    def test_service_does_not_read_the_monitors_quickshell_keeps(self):
-        service = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
-        for forbidden in ("refreshMonitors", "workspace.active", "I3.monitors"):
-            self.assertNotIn(forbidden, service)
+    def test_no_shell_file_uses_the_i3_singleton(self):
+        # #641: cualquier uso crea el controlador de Quickshell que se cierra al quitar una salida.
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                source = re.sub(r"//.*", "", path.read_text(encoding="utf-8"))
+                self.assertNotRegex(source, r"(?<![\w.])I3\b")
 
     @staticmethod
     def marks(values, flag):
@@ -1134,11 +1130,10 @@ class WorkspaceRelistTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_renaming_the_focused_workspace_keeps_it_focused(self):
-        def rename(sway):
-            sway.no_tree = True  # sin releer el árbol: el foco debe aguantar el cambio de nombre
-            sway.rename(3, "3:web")
-
-        _, states, output = self.run_service([lambda sway: sway.move(self.LAYOUT, 3), rename])
+        _, states, output = self.run_service([
+            lambda sway: sway.move(self.LAYOUT, 3),
+            lambda sway: sway.rename(3, "3:web"),
+        ])
         focused = [(value["number"], value["name"]) for value in states[-1][1] if value["focused"]]
         self.assertEqual(focused, [(3, "3:web")], output)
 
@@ -1202,12 +1197,10 @@ ShellRoot {
             finished = threading.Event()
 
             def drive():
-                # Empieza cuando el shell ya recibió las listas vacías y el árbol y están suscritas
-                # las dos conexiones: la de Quickshell y la del servicio.
+                # Empieza cuando el shell ya pidió el árbol y el servicio está suscrito.
                 deadline = time.monotonic() + 10
                 while not finished.is_set() and time.monotonic() < deadline:
-                    if (len(sway.subscribers) >= 2 and len(sway.listings()) >= 2
-                            and sway.count(sway.GET_TREE)):
+                    if sway.subscribers and sway.count(sway.GET_TREE):
                         for step in steps:
                             if finished.wait(0.8):
                                 return
@@ -1230,6 +1223,8 @@ ShellRoot {
         for error in ("ReferenceError", "TypeError", "Binding loop"):
             self.assertNotIn(error, output)
         self.assertEqual(len(applied), len(steps), output)
+        # Solo el controlador de Quickshell pide estas listas: no debe existir (#641).
+        self.assertEqual(sway.listings(), [], output)
         states = [json.loads(line.split("STATE ", 1)[1]) for line in output.splitlines()
                   if "STATE " in line]
         self.assertTrue(states, output)
@@ -1301,15 +1296,8 @@ class WorkspaceTests(unittest.TestCase):
                 vm.runInNewContext('(function () {' + input.handler + '})()', {
                     output: input.screen,
                     entry: {number: 3, workspace: input.existing ? {name: '3: web'} : null},
-                    I3: {
-                        workspaces: {values: [
-                            {name: '3: web', lastIpcObject: {output: 'HDMI-1'},
-                                activate: () => calls.push('remote')},
-                            {name: '3: web', lastIpcObject: {output: 'DP-1'},
-                                activate: () => calls.push('activate')},
-                        ]},
-                        dispatch: command => calls.push(command),
-                    },
+                    service: {listed: [{name: '3: web', output: 'DP-1'}]},
+                    SwayIpc: {dispatch: command => calls.push(command)},
                 }, {timeout: 1000});
                 console.log(JSON.stringify(calls));
             """],
@@ -1322,7 +1310,7 @@ class WorkspaceTests(unittest.TestCase):
         for screen in ["DP-1", "HDMI-A-1", "eDP_1.2"]:
             with self.subTest(screen=screen):
                 self.assertEqual(self.click(screen),
-                                 ["focus output " + screen, "workspace number 3"])
+                                 ["focus output " + screen + "; workspace number 3"])
 
     def test_unsafe_output_names_cannot_dispatch_commands(self):
         for screen in ["", "DP-1; exec bad", "DP-1, workspace 9", 'DP-1"', "DP-1\n", None]:
@@ -1330,7 +1318,9 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(self.click(screen), [])
 
     def test_existing_workspace_uses_activation(self):
-        self.assertEqual(self.click("DP-1", existing=True), ["activate"])
+        self.assertEqual(self.click("DP-1", existing=True), ['workspace "3: web"'])
+        # Un área que ya no está en esa salida no se activa.
+        self.assertEqual(self.click("HDMI-1", existing=True), [])
 
     def test_each_monitor_only_binds_its_own_workspaces_and_extras(self):
         local = {"number": 2, "name": "2", "monitor": {"name": "DP-1"}}

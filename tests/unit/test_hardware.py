@@ -1176,7 +1176,7 @@ ShellRoot {
             mock.mkdir()
             (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
             service = (ROOT / "shell/core/PowerService.qml").read_text()
-            service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            service = service.replace("Core.SwayIpc.", "fakeI3.")
             service = service.replace("Core.WallpaperService", "WallpaperService")
             (mock / "PowerService.qml").write_text(service[:service.rindex("}")] + '''
     QtObject { id: fakeI3; readonly property string socketPath: "fake-sway.sock" }
@@ -1357,7 +1357,7 @@ ShellRoot {
             mock.mkdir()
             (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
             service = (ROOT / "shell/core/PowerService.qml").read_text()
-            service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            service = service.replace("Core.SwayIpc.", "fakeI3.")
             service = service.replace("Core.WallpaperService", "WallpaperService")
             (mock / "PowerService.qml").write_text(service[:service.rindex("}")] + '''
     QtObject {
@@ -1503,7 +1503,7 @@ ShellRoot {
             mock.mkdir()
             (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
             service = (ROOT / "shell/core/PowerService.qml").read_text()
-            service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            service = service.replace("Core.SwayIpc.", "fakeI3.")
             service = service.replace("Core.WallpaperService", "WallpaperService")
             self.assertIn("interval: 15000", service)
             service = service.replace("interval: 15000", "interval: 300")  # the lock timeout, shortened

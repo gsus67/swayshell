@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Desconectar la pantalla enfocada no debe cerrar la barra** (#641). Con Sway 1.12, Quickshell
+  0.2.1 se cerraba al procesar un evento de áreas de trabajo después de quitar esa salida.
+  swayshell ya no crea la parte de Quickshell que los procesa: lee las áreas del árbol de
+  `swaymsg`, que ya consultaba, y envía las órdenes con `swaymsg`.
+
 ## v0.1.144
 
 - **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas

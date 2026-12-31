@@ -24,6 +24,14 @@ assert.equal(JSON.stringify(tree), original);
 assert.equal(model.windows(null), null);
 assert.equal(model.windows({type: 'workspace'}), null);
 assert.deepEqual(clean(model.windows({type: 'root'})), []);
+// Workspaces for "move to" come from the tree (#641): numbered in order, then named, no scratchpad.
+const area = (name, num) => ({type: 'workspace', name, num});
+assert.deepEqual(clean(model.workspaces({type: 'root', nodes: [
+    {type: 'output', name: '__i3', nodes: [area('__i3_scratch', -1)]},
+    {type: 'output', name: 'DP-1', nodes: [area('chat', -1), area('9', 9)]},
+    {type: 'output', name: 'DP-2', nodes: [area('2: web', 2)]},
+]})), [{number: 2, name: '2: web'}, {number: 9, name: '9'}, {number: -1, name: 'chat'}]);
+assert.deepEqual(clean(model.workspaces(null)), []);
 const editor = {id: 'editor.desktop', name: 'Editor', icon: 'editor'};
 const legacy = {id: 'old-editor.desktop', startupClass: 'LegacyEditor'};
 const pinned = {id: 'org.example.Viewer.desktop', name: 'Viewer'};

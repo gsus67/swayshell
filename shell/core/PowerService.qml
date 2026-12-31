@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell.I3
 import qs.core as Core
 import "HardwareModel.js" as Model
 
@@ -9,7 +8,7 @@ Item {
     readonly property var runners: [systemctl, busctl]
     readonly property alias wallpapers: background
     readonly property string lockReason: lockScreen ? "" : background.lockReason
-    readonly property bool available: I3.socketPath !== "" || can("lock") || systemctl.exists || can("hibernate")
+    readonly property bool available: Core.SwayIpc.socketPath !== "" || can("lock") || systemctl.exists || can("hibernate")
     readonly property bool busy: runners.some(runner => runner.busy) || background.running || pendingSleep !== ""
     // Suspend or hibernate waiting for the session lock to be confirmed.
     property string pendingSleep: ""
@@ -25,7 +24,7 @@ Item {
         return command ? runners.find(runner => runner.executable === command[0]) : null;
     }
     function can(action): bool {
-        if (action === "logout") return I3.socketPath !== "";
+        if (action === "logout") return Core.SwayIpc.socketPath !== "";
         if (action === "lock") return !lockReason;
         if (action === "hibernate" && (hibernateProbe.busy || !hibernateProbe.allowed)) return false;
         return runnerFor(Model.powerCommand(action))?.exists === true;
@@ -73,7 +72,7 @@ Item {
         cancel();
         messageKey = "";
         if (action === "logout") {
-            I3.dispatch("exit");
+            Core.SwayIpc.dispatch("exit");
             return;
         }
         if (action === "lock") {
