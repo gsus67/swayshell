@@ -316,6 +316,21 @@ def association_lists(directory, env):
     return [path for path in config_candidates(directory, env, "mimeapps.list") if os.path.lexists(path)]
 
 
+def clean_associations(directory, env):
+    """Remove our id from every list that exists; one that cannot be edited does not stop the others."""
+    failure = None
+    for associations in association_lists(directory, env):
+        try:
+            previous = existing_config(associations)
+            updated = update_defaults(previous)
+            if updated != previous:
+                write_file(associations, updated, 0o600, replace=True)
+        except OSError as error:
+            failure = failure or error
+    if failure:
+        raise failure
+
+
 def write_file(path, content, mode, *, replace):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = None
@@ -401,9 +416,7 @@ def configure(enable, env, *, expected=None, preserve_other=False):
             update_thumbnailer()
         else:
             write_file(opt_out, b"", 0o600, replace=True)
-            updated = update_defaults(previous)
-            if updated != previous:
-                write_file(associations, updated, 0o600, replace=True)
+            clean_associations(directory, env)  # Not only the list that registration writes to.
             set_mime_override(False, env)  # Before the launcher: after a failure the menu can retry.
             if has_desktop:
                 desktop.unlink()
@@ -459,17 +472,8 @@ def unregister(env):
         except FileExistsError:
             warn("startmenu.exe_launcher_kept", path=desktop)
             return  # Not ours: the user replaced it.
-        failure = None
-        for associations in (association_lists(directory, env) if fd is not None else ()):
-            try:
-                previous = existing_config(associations)
-                updated = update_defaults(previous)
-                if updated != previous:
-                    write_file(associations, updated, 0o600, replace=True)
-            except OSError as error:
-                failure = failure or error  # The other lists are still cleaned.
-        if failure:
-            raise failure
+        if fd is not None:
+            clean_associations(directory, env)
         type_failure = None
         try:
             set_mime_override(False, env)

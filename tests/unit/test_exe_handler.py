@@ -311,6 +311,22 @@ class ExeHandlerTests(unittest.TestCase):
                 exe_handler.install()
                 self.assertIn(f"{exe_handler.EXE_TYPE}=two.desktop;", config.read_text().splitlines())
 
+    def test_removing_the_handler_from_the_menu_cleans_every_list(self):
+        names = ("mimeapps.list", "sway-mimeapps.list")
+        cleaned = self.write_lists(*names)
+        for name in names:
+            with (self.root / "config" / name).open("a") as stream:
+                stream.write(f"{exe_handler.EXE_TYPE}=other.desktop;\n")
+        exe_handler.configure(False, self.env)
+        for name in names:
+            self.assertEqual((self.root / "config" / name).read_text(), cleaned, name)
+
+    def test_downgrade_steps_name_every_list_that_may_keep_our_line(self):
+        text = (ROOT / "docs/ACTUALIZACIONES.md").read_text(encoding="utf-8")
+        steps = text.split("### Volver a una versión sin el tipo propio", 1)[1].split("\n## ", 1)[0]
+        for name in ("~/.config/mimeapps.list", "~/.config/<escritorio>-mimeapps.list"):
+            self.assertIn(name, steps)
+
     def test_header_rules_cover_every_offset_aligned_to_four_bytes(self):
         rules = exe_handler.windows_program_matches()
         for offset in (64, 0x84, 0xF8, 1020, 1024):

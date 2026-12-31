@@ -175,5 +175,6 @@ rm -f ~/.local/share/thumbnailers/swayshell-exe.thumbnailer
 ```
 
 Borra también la línea `application/x-swayshell-exe=…` de
-`~/.config/mimeapps.list` y, si quieres miniaturas, actívalas otra vez desde el
-menú.
+`~/.config/mimeapps.list` y de `~/.config/<escritorio>-mimeapps.list` (en Sway,
+`~/.config/sway-mimeapps.list`), en los que existan. Si quieres miniaturas,
+actívalas otra vez desde el menú.

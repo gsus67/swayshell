@@ -21,8 +21,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   también a los discos ya configurados, salvo que otra aplicación sea la predeterminada para `.exe`.
   Las demás aplicaciones de programas de Windows dejan de sugerirse solas en «Abrir con» para los `.exe`.
   Los `.msi` de tipo `application/vnd.ms-msi` se abren también con Proton.
-  Al quitar la asociación o desinstalar se borra entera la línea del tipo propio, para que al
-  reinstalar valga la aplicación de `.exe` que tengas entonces.
+  Al quitar la asociación o desinstalar se borra entera la línea del tipo propio, en todas las listas
+  (`mimeapps.list` y `<escritorio>-mimeapps.list`), para que al reinstalar valga la aplicación de
+  `.exe` que tengas entonces.
   Si después vuelves a una versión anterior, quedan archivos que ella no reconoce: cómo quitarlos está en
   [Actualizaciones](docs/ACTUALIZACIONES.md#volver-a-una-versión-sin-el-tipo-propio-de-exe).
 
