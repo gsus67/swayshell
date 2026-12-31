@@ -1377,7 +1377,9 @@ class ModuleCliTests(unittest.TestCase):
         # The only Text type is the plain one; a second one would need its own PlainText.
         self.assertEqual(len(re.findall(r"\bText\s*\{", code)), 1)
         self.assertIn("component StatusText: Text {\n        color: Theme.muted\n        textFormat: Text.PlainText", code)
-        self.assertEqual(code.count("Quickshell.shellPath("), 1)
+        # The second path is the progress window that installs the missing programs, and nothing else.
+        self.assertEqual(code.count("Quickshell.shellPath("), 2)
+        self.assertEqual(code.count('Quickshell.shellPath("core/task_runner.py"),'), 1)
         self.assertIn('readonly property string controller: Quickshell.shellPath("../bin/swayshellctl")', code)
         self.assertIn("controller, ...args]", code)
         self.assertIn('"/usr/bin/systemd-run", "--user"', code)
@@ -1863,7 +1865,7 @@ class ModuleCliTests(unittest.TestCase):
                 self.assertEqual(request["name"], f"Reloj {fake}")
 
     def test_a_cut_package_list_says_how_many_are_left(self):
-        names = [f"package-{number:03d}" for number in range(200)]
+        names = [f"package-{number:03d}" for number in range(manifest_module.MODULE_MAX_PACKAGES)]
         packages = {"required": names, "optional": names[:2]}
         source = make_module(self.root / "repo", {**self.base_manifest(), "packages": packages})
         window, asked = self.yes_no_window(0)
@@ -1968,9 +1970,13 @@ class ModuleCliTests(unittest.TestCase):
         self.assertIn('args.push("--enable");\n        if (!officialReview)\n            args.push("--window");',
                       confirm)
         self.assertEqual(code.count('"--enable"'), 1)
-        # One click: the manager asks nothing of its own before installing.
-        self.assertIn('window.askModule("install", window.chosen);\n'
-                      "                            window.confirm();", code)
+        # Nothing missing: one click installs. An official one that lacks programs skips this call...
+        self.assertRegex(code, r'window\.askModule\("install", window\.chosen\);\s*'
+                         r"if \(!\(window\.officialReview && window\.programs\(window\.chosen\)\.length > 0\)\)\s*"
+                         r"window\.confirm\(\);")
+        # ...and waits for the Yes: asking leaves the confirmation open, and its last branch installs.
+        self.assertIn("confirming = operation;", code)
+        self.assertRegex(code, r"window\.confirmPrograms\(\);\s*\} else \{\s*window\.confirm\(\);")
         self.assertEqual(len(re.findall(r"window\.confirm\(\)", code)), 2)
         for key in ("modules_manager.official_warning", "modules_manager.installed_ok"):
             self.assertIn(f'"{key}"', code)

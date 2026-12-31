@@ -1241,20 +1241,25 @@ ShellRoot {
             .filter(name => tile(name).visible);
     }
     function top(item) { return item.mapToItem(panel.item, 0, 0).y; }
-    // No hole in the grid, whichever tiles there are: the last one of a short row takes what is left.
+    // Every tile is one column wide, also alone on its row; full rows end at the edge of the grid.
     function checkTileRows() {
         const grid = find(panel.item, "elevenTiles");
+        const share = (grid.width - (grid.columns - 1) * grid.spacing) / grid.columns;
+        const was = hasBluetooth;
         for (const adapter of [false, true]) {
             hasBluetooth = adapter;
             grid.forceLayout();
-            const shown = shownTiles().map(tile);
-            for (const item of shown) {
-                const right = Math.max(...shown.filter(other => other.y === item.y)
-                    .map(other => other.x + other.width));
-                require(Math.abs(right - grid.width) < 0.5,
-                    "hueco en la rejilla, Bluetooth " + adapter + ": " + right + " de " + grid.width);
-            }
+            shownTiles().map(tile).forEach((item, index) => {
+                const column = index % grid.columns;
+                const where = "Bluetooth " + adapter + ", mosaico " + index + ": " + item.x + " + " + item.width;
+                require(Math.abs(item.width - share) <= 1, "ancho de columna, " + where);
+                require(Math.abs(item.x - column * (share + grid.spacing)) <= 1, "columna, " + where);
+                require(column < grid.columns - 1 || Math.abs(item.x + item.width - grid.width) < 0.5,
+                    "borde de la rejilla, " + where);
+            });
         }
+        hasBluetooth = was;
+        grid.forceLayout();
     }
     function findAll(item, name, found = []) {
         if (item.objectName === name)
@@ -2048,7 +2053,11 @@ ShellRoot {
             move("nightlight", Qt.Key_Up, "wifi");
             move("bluetooth", Qt.Key_Down, "sound");
             move("microphone", Qt.Key_Down, "microphone");
+            // The tile alone on the last row is also reached from the column with nothing below.
+            move("sound", Qt.Key_Down, "microphone");
+            move("microphone", Qt.Key_Up, "nightlight");
         } else {
+            move("nightlight", Qt.Key_Down, "microphone");
             move("nightlight", Qt.Key_Right, "sound");
             move("bluetooth", Qt.Key_Down, "microphone");
             move("microphone", Qt.Key_Up, "bluetooth");
@@ -2548,6 +2557,8 @@ ShellRoot {
                 && displays.Accessible.role === Accessible.Button && !displays.Accessible.checkable
                 && !displays.Accessible.checked && find(displays, "tileArrow").visible
                 && !find(tile("wifi"), "tileArrow").visible, "mosaico de pantallas");
+            // Same size as the rest, with the Displays tile alone on its row or not.
+            checkTileRows();
             // Centred on the right edge, with the margin of the row arrows and clear of the text.
             const arrow = find(displays, "tileArrow");
             const at = arrow.mapToItem(displays, 0, 0);
