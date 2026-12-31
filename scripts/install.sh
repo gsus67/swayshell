@@ -182,14 +182,15 @@ paths = [config, config / "swayshell", config / "swayshell/modules",
 paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
 paths.append(config / "xdg-desktop-portal/sway-portals.conf")
 # The Windows-program handler (exe_handler.py install, undone by uninstall) writes the desktop
-# launcher and the thumbnailer under the data home, and the default-application lists and the
-# opt-out marker under the configuration home. It also deletes the legacy swayshell-run-exe.sh
+# launcher, the .exe MIME package and the thumbnailer under the data home, and the default-application
+# lists and the opt-out marker under the configuration home. It also deletes the legacy swayshell-run-exe.sh
 # script, under the data home and under ~/.local/share, and the legacy desktop file under
 # ~/.local/share only when that is not the data home (under the data home that file is the
 # launcher it writes). All of them are checked.
 legacy = home / ".local/share"
 paths += [data, data / "applications", data / "applications/swayshell-run-exe.desktop",
           data / "thumbnailers", data / "thumbnailers/swayshell-exe.thumbnailer",
+          data / "mime", data / "mime/packages", data / "mime/packages/swayshell-run-exe.xml",
           data / "swayshell/swayshell-run-exe.sh", legacy / "swayshell/swayshell-run-exe.sh",
           legacy / "applications/swayshell-run-exe.desktop",
           config / "mimeapps.list", config / "sway-mimeapps.list",
@@ -372,6 +373,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=pulseaudio-utils [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [update-mime-database]=shared-mime-info
             [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
             [getenforce]=libselinux-utils [getsebool]=libselinux-utils [matchpathcon]=libselinux-utils
             [sestatus]=policycoreutils [setsebool]=policycoreutils
@@ -418,6 +420,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=libpulse [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [update-mime-database]=shared-mime-info
             [restorecon]=policycoreutils [semanage]=selinux-python
             [getenforce]=libselinux [getsebool]=libselinux [matchpathcon]=libselinux
             [sestatus]=policycoreutils [setsebool]=policycoreutils
@@ -613,7 +616,7 @@ collect_optionals() {
         ntfs-3g.probe:ntfs-3g
     collect_optional notifications notify-send:libnotify
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
-        update-desktop-database:desktop-file-utils
+        update-desktop-database:desktop-file-utils update-mime-database:shared-mime-info
 }
 
 show_optionals() {
