@@ -7,6 +7,7 @@ action of the person. maintenance.py lends the helpers that elevate and list pac
 import configparser
 import glob
 import os
+import platform
 import re
 import shutil
 import stat
@@ -115,6 +116,8 @@ def state():
 
 def blocker():
     """The message key of what prevents running Android on this computer, or ""."""
+    if platform.machine() != "x86_64":
+        return "startmenu.android_arch"
     filesystems = Path("/proc/filesystems").read_text(encoding="utf-8").split()
     if "binder" not in filesystems:
         return "startmenu.android_no_binder"

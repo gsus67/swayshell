@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import platform
 import struct
 import subprocess
 import sys
@@ -416,7 +417,8 @@ class TextTest(unittest.TestCase):
 
 
 class BlockerTest(AndroidTest):
-    def computer(self, filesystems, flags):
+    def computer(self, filesystems, flags, machine="x86_64"):
+        self.patch(platform, "machine", return_value=machine)
         contents = {"/proc/filesystems": filesystems, "/proc/cpuinfo": f"flags\t\t: {flags}\n"}
         self.patch(Path, "read_text", lambda path, *args, **kwargs: contents[str(path)])
         self.patch(android.shutil, "disk_usage").return_value.free = android.FREE_BYTES_NEEDED
@@ -431,6 +433,10 @@ class BlockerTest(AndroidTest):
     def test_processor_without_ssse3(self):
         self.computer("nodev\tbinder\n", "sse2 sse3")
         self.assertEqual(android.blocker(), "startmenu.android_no_ssse3")
+
+    def test_other_architecture_is_not_blamed_on_the_processor_flags(self):
+        self.computer("nodev\tbinder\n", "", "aarch64")
+        self.assertEqual(android.blocker(), "startmenu.android_arch")
 
     def test_supported_computer(self):
         self.computer("nodev\tbinder\n", "sse2 ssse3")

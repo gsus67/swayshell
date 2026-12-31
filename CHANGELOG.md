@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Aplicaciones Android en equipos que no son x86_64** (#679). El aviso dice que hace falta un equipo
+  x86_64, en lugar de afirmar que al procesador le falta SSSE3.
 - **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** ofrece **Aplicaciones
   Android** (sin Play Store) y, aparte, **Aplicaciones Android con Play Store**. Un solo «Sí» instala el
   paquete de Fedora, descarga Android con la barra de porcentaje y lo arranca; cada aplicación sale en el

@@ -1682,7 +1682,8 @@ pulsar la fila para repetirla.
 - **Origen.** `ota.waydro.id` y los servidores de SourceForge, solo al pulsar
   Instalar o Actualizar. La red de Android queda en la zona de confianza del
   cortafuegos.
-- **Límites.** Hacen falta binder en el núcleo, un procesador con SSSE3 y 6 GB
+- **Límites.** Solo en equipos x86_64; en otra arquitectura lo dice y no empieza.
+  Hacen falta binder en el núcleo, un procesador con SSSE3 y 6 GB
   libres en `/var/lib` siempre que haya que descargar, también al actualizar, al
   cambiar de variante o repetir una descarga cortada: sin ese espacio no se borra
   nada. Con solo una gráfica NVIDIA avisa y deja seguir. Si ya hay un
