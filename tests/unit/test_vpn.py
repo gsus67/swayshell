@@ -575,6 +575,40 @@ class VpnTests(unittest.TestCase):
                 self.assertEqual([command for command in commands
                                   if "modify" in command or "down" in command], [modify, down])
 
+    def test_a_failed_import_reports_a_profile_it_could_not_disconnect(self):
+        new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
+        # The import times out, "down" fails and the profile may or may not remain active.
+        for modify_code, active, message in (
+            (0, True, "vpn.action_failed"), (1, True, "vpn.action_failed vpn.remember_failed"),
+            (0, False, "vpn.import_failed"), (1, False, "vpn.remember_failed"),
+        ):
+            commands = []
+
+            def nmcli(*arguments, capture=False, commands=commands, modify_code=modify_code,
+                      active=active, **_):
+                commands.append(arguments)
+                output, code = "", 0
+                if arguments[:2] == ("connection", "import"):
+                    raise subprocess.TimeoutExpired("nmcli", 18)
+                if arguments[:2] == ("connection", "modify"):
+                    code = modify_code
+                elif arguments[2:4] == ("connection", "down"):
+                    code = 4
+                elif arguments[-1] == "--active":
+                    output = f"{new}\n" if active else ""
+                elif any(command[:2] == ("connection", "import") for command in commands):
+                    output = f"{new}:wireguard\n"
+                return subprocess.CompletedProcess(arguments, code, output if capture else None)
+
+            with self.subTest(modify_code=modify_code, active=active), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=nmcli):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaises(vpn.VpnError) as raised:
+                    vpn.import_config(str(source))
+                self.assertEqual(str(raised.exception), message)
+
     def test_nmcli_dies_with_the_helper(self):
         with patch.object(vpn.subprocess, "run") as run:
             vpn._nmcli("general")
@@ -1338,6 +1372,7 @@ FIND
             panel.fileError = "";
             root.show(false, [], "vpn.delete_failed");
             root.show(false, [], "vpn.delete_active");
+            root.show(false, [], "vpn.action_failed vpn.remember_failed");
             root.show(false, [], "");
             // Nothing to say: with a tunnel listed, or without knowing that none is active.
             root.show(false, [{name: "Office", active: false, connected: false, actionable: true}], "");
@@ -1358,9 +1393,11 @@ FIND
                 results = json.loads(payload)
                 warnings = [[messages[key], True, True, False]
                             for key in ("vpn.invalid_file", "vpn.delete_failed", "vpn.delete_active")]
-                self.assertEqual(results[:5], [[messages["vpn.loading"], True, False, True], *warnings,
+                both = f'{messages["vpn.action_failed"]} {messages["vpn.remember_failed"]}'
+                self.assertEqual(results[:6], [[messages["vpn.loading"], True, False, True], *warnings,
+                                               [both, True, True, False],
                                                [messages["vpn.empty"], True, False, True]])
-                self.assertEqual([row[:2] for row in results[5:]], [["", False]] * 3)
+                self.assertEqual([row[:2] for row in results[6:]], [["", False]] * 3)
 
     def test_chosen_file_is_imported_and_cancel_or_remote_url_import_nothing(self):
         fixture = '''

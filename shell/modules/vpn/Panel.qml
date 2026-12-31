@@ -199,8 +199,10 @@ Item {
         Text {
             width: parent.width
             visible: text !== ""
-            text: I18n.t(panel.busy ? "vpn.loading" : panel.feedback
+            // Un aviso puede traer varias claves separadas por espacios.
+            text: (panel.busy ? "vpn.loading" : panel.feedback
                 || (panel.snapshot.active === false && !tunnels.count ? "vpn.empty" : ""))
+                .split(" ").map(key => I18n.t(key)).join(" ")
             textFormat: Text.PlainText
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize

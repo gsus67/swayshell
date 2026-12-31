@@ -38,7 +38,7 @@ OFFLINE_PROBE = ("--offline", "connection", "add", "type", "wireguard", "ifname"
 
 
 class VpnError(Exception):
-    """An error identified by a translation key."""
+    """An error identified by one or more translation keys, separated by spaces."""
 
 
 def executable(path):
@@ -190,15 +190,19 @@ def _turn_off_new(existing):
     # If the list cannot be read, the failure of the import is the one to report.
     with suppress(VpnError):
         new = _wireguard_uuids() - existing
-    unsaved = None
+    failed = set()
     for uuid in sorted(new):
         try:
             _turn_off(uuid)
         except VpnError as error:
-            if str(error) == "vpn.remember_failed":
-                unsaved = error
-    if unsaved:
-        raise unsaved
+            unsaved = str(error) == "vpn.remember_failed"
+            if unsaved:
+                failed.add("vpn.remember_failed")
+            # A failed save carries the failed disconnection, if any, as its cause.
+            if not unsaved or error.__cause__:
+                failed.add("vpn.action_failed")
+    if failed:
+        raise VpnError(" ".join(sorted(failed)))
 
 
 def _import_descriptor(descriptor, size, alias):
@@ -275,16 +279,21 @@ def _keep_off(output):
 
 
 def _turn_off(uuid):
-    down = ("--wait", "15", "connection", "down", "uuid", uuid)
     try:
         _set_autoconnect("uuid", uuid, False)
-    except VpnError:
+    except VpnError as unsaved:
         # It must not stay connected either way; the failed save is the one to report.
-        with suppress(VpnError):
-            _run_nmcli(*down, failure="vpn.action_failed")
+        try:
+            _disconnect(uuid)
+        except VpnError as stuck:
+            raise unsaved from stuck
         raise
+    _disconnect(uuid)
+
+
+def _disconnect(uuid):
     try:
-        _run_nmcli(*down, failure="vpn.action_failed")
+        _run_nmcli("--wait", "15", "connection", "down", "uuid", uuid, failure="vpn.action_failed")
     except VpnError:
         # "down" also fails on an inactive profile: only one still active, or unknown, is a failure.
         with suppress(VpnError):
