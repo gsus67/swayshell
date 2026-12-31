@@ -194,8 +194,9 @@ class VariantTest(AndroidTest):
     def test_the_root_program_drops_old_images_and_turns_off_the_updater(self):
         path = self.state / "waydroid.cfg"
         path.write_text("[waydroid]\nsystem_datetime = 5\n[properties]\nro.kept = 1\n", encoding="utf-8")
-        subprocess.run([sys.executable, "-I", "-c", android.PREPARE_SCRIPT, str(path), str(self.images[0]),
-                        str(self.state / "images/missing.img")], check=True)  # noqa: S603
+        subprocess.run(  # noqa: S603
+            [sys.executable, "-I", "-c", android.PREPARE_SCRIPT, str(path), str(self.images[0]),
+             str(self.state / "images/missing.img")], check=True, timeout=10)
         self.assertFalse(self.images[0].exists())
         parser = android.configuration()
         self.assertFalse(parser.has_section("waydroid"))
