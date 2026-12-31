@@ -111,8 +111,8 @@ class BundledIconsTests(unittest.TestCase):
 
     def test_pending_icons_without_a_fedora_package_say_why(self):
         tools = self.maintenance["CATALOG_TOOLS"]
-        # Proton-GE is outside CATALOG_TOOLS and comes from Flathub.
-        outside = {name for name, (_, fedora, _) in tools.items() if not fedora} | {"proton-ge"}
+        # Proton-GE is outside CATALOG_TOOLS and comes from Flathub; umu-launcher is not in Fedora.
+        outside = {name for name, (_, fedora, _) in tools.items() if not fedora} | {"proton-ge", "umu-launcher"}
         rows = {row[0]: row[3] for row in pending_icons()}
         for entry_id in sorted(outside & rows.keys()):
             with self.subTest(entry=entry_id):
@@ -123,6 +123,26 @@ class BundledIconsTests(unittest.TestCase):
         entry = re.search(r"^  run-exe\.svg -> .*\n(?:    .*\n)*", credits, re.MULTILINE)
         self.assertIsNotNone(entry)
         self.assertIn("LGPL-2.1-or-later", entry[0])
+        self.assertIn("licenses/LGPL-2.1.txt", entry[0])
+        licence = (ROOT / "shell/icons/licenses/LGPL-2.1.txt").read_text(encoding="utf-8")
+        self.assertIn("Version 2.1", licence)
+
+    def test_fedora_package_icons_are_bundled_and_credited(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        packages = {
+            "audacity": "audacity", "blender": "blender", "firefox": "firefox", "gimp": "gimp",
+            "inkscape": "inkscape", "kdenlive": "kdenlive", "krita": "krita", "neovim": "neovim",
+            "obs-studio": "obs-studio", "python": "python3-idle", "wireshark": "wireshark",
+        }
+        for entry_id, package in packages.items():
+            with self.subTest(entry=entry_id):
+                self.assertIsNotNone(self.webicons["bundled_icon"](entry_id))
+                entry = re.search(
+                    rf"^  {entry_id}\.(?:svg|png) -> paquete de Fedora {package}-\d.*\n(?:    .*\n)*",
+                    credits, re.MULTILINE)
+                self.assertIsNotNone(entry)
+                for licence in re.findall(r"licenses/[\w.-]+\.txt", entry[0]):
+                    self.assertTrue((ROOT / "shell/icons" / licence).is_file(), licence)
 
     def test_pending_icons_keep_the_words_the_security_workflow_rejects_out(self):
         for row in pending_icons():

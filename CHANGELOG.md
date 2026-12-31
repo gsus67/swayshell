@@ -15,6 +15,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   conservan su símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`, con el motivo en las que no
   están en los repositorios oficiales de Fedora. El icono de Wine figura con su licencia en
   `shell/icons/CREDITS` (#668).
+- **Iconos propios de las aplicaciones en Instalar.** Audacity, Blender, Firefox, GIMP, Inkscape,
+  Kdenlive, Krita, Neovim, OBS Studio, Python y Wireshark muestran el icono de su paquete oficial de
+  Fedora, con su procedencia y licencia en `shell/icons/CREDITS`; se añaden los textos LGPL-2.1 y
+  GPL-3.0 (#667).
 
 ## v0.1.139
 
