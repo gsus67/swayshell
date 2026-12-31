@@ -88,12 +88,11 @@ Scope {
 
     function move(item: var, workspace: var): void {
         if (!workspaces.some(entry => entry.name === workspace)) return;
-        // One command: a swaymsg per window could run out of order and rearrange the group.
         const commands = (item.windows ?? (item.window ? [item.window] : []))
             .filter(window => values.some(value => value.id === window.id))
             .map(window => Model.moveCommand(window.id, workspace))
             .filter(command => command);
-        if (commands.length) SwayIpc.dispatch(commands.join("; "));
+        for (const command of Model.groupCommands(commands)) SwayIpc.dispatch(command);
     }
 
     function dispatch(id: var, action: string): void {
@@ -191,7 +190,6 @@ Scope {
                 if (next === null) {
                     service.retry();
                 } else {
-                    service.retries = 0;
                     const workspaces = Model.workspaces(tree);
                     if (JSON.stringify(workspaces) !== JSON.stringify(service.workspaces))
                         service.workspaces = workspaces;
@@ -205,6 +203,8 @@ Scope {
                     // Only a move during the read is missing from this tree: titles that never stop
                     // changing keep another read pending and must not hold the captures.
                     if (!service.moved) cache.outdated = false;
+                    // Only after it: a tree that cannot be applied must not restart the count.
+                    service.retries = 0;
                 }
             } catch (error) {
                 // Retain the last complete snapshot, and say why this one was dropped.

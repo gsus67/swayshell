@@ -338,6 +338,13 @@ function quoteName(name) {
     return escaped ? text.slice(0, -1) + quote + "\\" : text + quote;
 }
 
+// The move commands of a group as they are sent: joined in one, as a swaymsg per window could run out of
+// order. Sway keeps the ';' after a command that ends in a backslash: those go one by one.
+function groupCommands(commands) {
+    if (commands.some(command => command.endsWith("\\"))) return commands;
+    return commands.length ? [commands.join("; ")] : [];
+}
+
 function moveCommand(id, workspace) {
     if (!Number.isSafeInteger(id) || id <= 0) return "";
     if (Number.isSafeInteger(workspace) && workspace > 0)

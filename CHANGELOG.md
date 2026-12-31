@@ -19,8 +19,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Un área con barra invertida o comillas en el nombre ya no crea otra al pulsarla** (#641). El
   nombre se cita como lo lee Sway, sin escapes, al ir al área y al mover allí una ventana.
 - **Mover un grupo de ventanas a otra área mantiene su orden** (#641). Se envía una sola orden con
-  todas las ventanas en lugar de una por ventana. Además, un árbol que no se puede aplicar ya no se
-  vuelve a pedir sin límite.
+  todas las ventanas en lugar de una por ventana, salvo si el nombre del área acaba en un número
+  impar de barras invertidas: Sway no separaría las órdenes unidas, así que entonces se envía una por
+  ventana y el orden no está garantizado. Además, ni la barra de tareas ni las áreas de trabajo
+  vuelven a pedir sin límite un árbol que no se puede aplicar.
 
 ## v0.1.144
 

@@ -617,13 +617,16 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_lock_screen_holds_the_pictures_and_a_failed_read_is_retried_twice(self):
-        # The unreadable tree of the probe is reported by the service: that warning is expected.
-        data = self.probe(THUMBNAIL_SERVICE_PROBE, expected=("swayshell: taskbar: SyntaxError: JSON.parse",))
+        # The trees of the probe that fail are reported by the service: those warnings are expected.
+        data = self.probe(THUMBNAIL_SERVICE_PROBE, expected=("swayshell: taskbar: SyntaxError: JSON.parse",
+                                                             "swayshell: taskbar: TypeError"))
         # Unlocked, locked, a notice without the lock, neither.
         self.assertEqual(data["paused"], [False, True, True, False])
         # A failed command, an unreadable tree, a third failure: no third retry.
         self.assertEqual(data["failed"], [[1, True], [2, True], [2, False]])
         self.assertEqual(data["read"], 0)
+        # A tree that cannot be applied does not restart the count.
+        self.assertEqual(data["unapplied"], [1, 2, 2])
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         self.assertIn("locked: sessionLockScreen.locked || sessionLockScreen.lockPending", shell)
 
@@ -2087,7 +2090,7 @@ import Quickshell
 import qs.core
 ShellRoot {
     id: root
-    property var result: ({paused: [], failed: []})
+    property var result: ({paused: [], failed: [], unapplied: []})
     TaskbarService { id: taskbar }
     // Longer than the wait before a read: there is no Sway here, so none is started.
     Timer {
@@ -2107,9 +2110,15 @@ ShellRoot {
             if (step < 3) {
                 taskbar.treeReader.finished(step === 1 ? 0 : 1, "not json");
                 root.result.failed.push([taskbar.retries, taskbar.reading]);
-            } else {
+            } else if (step === 3) {
                 taskbar.treeReader.finished(0, JSON.stringify({id: 1, type: "root", nodes: []}));
                 root.result.read = taskbar.retries;
+            } else if (step < 7) {
+                // Its windows are read, but it cannot be applied: an app_id that is not text.
+                taskbar.treeReader.finished(0, JSON.stringify(
+                    {id: 1, type: "root", nodes: [{id: 2, type: "con", app_id: 5}]}));
+                root.result.unapplied.push(taskbar.retries);
+            } else {
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

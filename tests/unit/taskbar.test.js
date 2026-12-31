@@ -149,6 +149,14 @@ for (const [name, quoted] of [
     ['a"\'b', '"a"\'"\'"\'b"'],
 ]) assert.equal(model.moveCommand(2, name), '[con_id=2] move container to workspace ' + quoted);
 for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
+// Sway reads '\;' as part of the name: an odd run of backslashes at the end gets one command per window.
+const group = name => clean(model.groupCommands([2, 3].map(id => model.moveCommand(id, name))));
+const sent = quoted => [2, 3].map(id => `[con_id=${id}] move container to workspace ${quoted}`);
+for (const [name, quoted] of [['a\\', '"a"\\'], ['a\\\\\\', '"a\\\\"\\'], ['\\', '""\\']])
+    assert.deepEqual(group(name), sent(quoted));
+for (const [name, quoted] of [['a\\\\', '"a\\\\"'], ['Notes', '"Notes"']])
+    assert.deepEqual(group(name), [sent(quoted).join('; ')]);
+assert.deepEqual(clean(model.groupCommands([])), []);
 assert.equal(JSON.stringify([windows, catalog]), before);
 // A click asks which window only when the entry holds several, focused or not.
 assert.equal(model.asksWindow({windows: [{id: 7, active: true}, {id: 8}]}), true);
