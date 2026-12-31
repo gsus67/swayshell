@@ -23,8 +23,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Carpeta borrada a mano, enlaces y bloqueo.** `disable <id>` y `module remove <id>` funcionan aunque la
   carpeta del módulo ya no esté; si faltan otras, también se quitan de la configuración y se dice cuáles.
   No se escribe en archivos de estado a través de un enlace simbólico, el punto de vuelta atrás tiene que
-  ser un archivo regular, una actualización no empieza si `resolved.json` es un enlace y el bloqueo de
-  pantalla solo atiende a un proceso del mismo usuario.
+  ser un archivo regular, una actualización no empieza si `resolved.json` o `last-working.json` es un
+  enlace (en una instalación sin Git, antes de tocar la copia) y el bloqueo de pantalla solo atiende a un
+  proceso del mismo usuario.
 
 ## v0.1.138
 

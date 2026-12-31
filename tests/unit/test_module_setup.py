@@ -25,7 +25,11 @@ from tests.unit import test_module_cli as harness
 from tests.unit.probe_process import run_in_group
 
 from swayshell import module_setup, udev_uaccess
-from swayshell.manifest import authorize_module, module_fingerprint, record_module_origin
+from swayshell.manifest import (
+    authorize_module,
+    module_fingerprint,
+    record_module_origin,
+)
 
 
 def load_script(name, path):

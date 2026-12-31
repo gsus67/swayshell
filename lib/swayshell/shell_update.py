@@ -451,17 +451,21 @@ def update_lock():
         os.close(descriptor)
 
 
-def save_checkpoint(repo, current, directory, installed):
+def check_state_links(directory):
+    """Refuse linked state files: a restore would refuse them and leave the new version in place."""
     runtime = directory / "resolved.json"
-    # Refused before the merge: a restore would refuse this link and leave the new version in place.
     if runtime.is_symlink():
         raise UpdateError("startmenu.shell_update_state_link", (t("cli.state_symlink", path=runtime),))
+    if (directory / "last-working.json").is_symlink():
+        raise UpdateError("startmenu.shell_update_recovery_failed")
+
+
+def save_checkpoint(repo, current, directory, installed):
+    check_state_links(directory)
+    runtime = directory / "resolved.json"
     data = {"worktree": str(repo.worktree), "commit": current, "installed": installed,
             "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
-    target = directory / "last-working.json"
-    if target.is_symlink():
-        raise UpdateError("startmenu.shell_update_recovery_failed")
-    atomic_json(target, data)
+    atomic_json(directory / "last-working.json", data)
     return data
 
 
@@ -776,6 +780,8 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     run_git(git_args(*repo.args, *fetch), error="startmenu.shell_update_fetch_failed")
     if not unchanged():
         raise UpdateError("startmenu.shell_update_changed")
+    # Before an adoption moves or changes the copy, not only before the merge.
+    check_state_links(directory)
     if adoption:
         # Only now, confirmed and with everything downloaded, is the copy touched.
         apply_adoption(adoption, repo.git_dir.parents[1])

@@ -2364,6 +2364,26 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertNotIn("not published", output)
         self.assertEqual(self.snapshot(), before)
 
+    def test_published_copy_is_untouched_when_a_state_file_is_a_link(self):
+        self.published_copy()
+        self.newer_version()
+        (self.clone / "first").write_text("personal edit")
+        directory = self.root / "state/swayshell"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        outside = self.root / "outside.json"
+        outside.write_bytes(b"untouched")
+        before = self.snapshot()
+        for name in ("resolved.json", "last-working.json"):
+            with self.subTest(name=name):
+                link = directory / name
+                link.unlink(missing_ok=True)
+                link.symlink_to(outside)
+                status, output, _ = self.run_update("y")
+                self.assertEqual(status, 1, output)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(outside.read_bytes(), b"untouched")
+                link.unlink()
+
     def test_published_copy_of_an_unpublished_version_is_told_how_to_get_out(self):
         self.published_copy()
         self.newer_version()
