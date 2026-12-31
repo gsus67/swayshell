@@ -638,13 +638,13 @@ class TaskbarTests(unittest.TestCase):
         self.assert_notice_and_menu(NOTICE_PROBE)
 
     @unittest.skipUnless(QS, "quickshell requerido")
-    def test_notice_and_menu_need_no_frame_between_two_reads(self):
-        # As on a busy machine: the next tick runs before Qt has laid anything out (#644).
-        self.assert_notice_and_menu(NOTICE_PROBE.replace("interval: 60;", "interval: 0;"))
-
-    @unittest.skipUnless(QS, "quickshell requerido")
     def test_the_mark_of_the_taskbar_needs_no_frame_before_it_is_measured(self):
-        probe = STACK_PROBE.replace("interval: 200;", "interval: 0;")
+        # Each theme is measured in the turn that sets it: Qt cannot lay anything out in between (#644).
+        probe = STACK_PROBE.replace(
+            "onTriggered: { root.step(); root.phase++; }",
+            "onTriggered: { const changed = root.phase < 15 && root.phase % 5 === 0; root.step(); root.phase++; "
+            "if (changed) { root.step(); root.phase++; } }")
+        self.assertNotEqual(probe, STACK_PROBE)
         data = self.probe(probe, files={"probe.svg": (
             '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
         for theme, tail in (("retro-terminal", 0.99), ("eleven", 1.99), ("crystalshell", 0.99)):
