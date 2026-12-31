@@ -1,4 +1,9 @@
+import json
 import re
+import runpy
+import shutil
+import statistics
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -14,6 +19,14 @@ SOURCE = (SHELL / "core/SystemIcons.js").read_text(encoding="utf-8")
 PAIR = re.compile(r'"([^"]+)":\s*"([^"]+)"')
 # Only the repository's own licence paths: a "licenses/" inside a URL is not a file.
 LOCAL_LICENCE = re.compile(r"(?<![\w/.])licenses/([\w.-]+)")
+NODE = shutil.which("node")
+
+
+def luminance(rgb):
+    """WCAG relative luminance of an 8-bit sRGB colour."""
+    red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                        for value in (channel / 255 for channel in rgb))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
 
 def packaged_map():
@@ -51,8 +64,56 @@ class PackagedIconsTests(unittest.TestCase):
         fill = row[row.index('objectName: "iconBackdrop"'):row.index("id: leadingImage")]
         self.assertIn("color: row.iconBackdrop", fill, "the fill must be painted behind the icon")
         panel = (SHELL / "modules/startmenu/Panel.qml").read_text(encoding="utf-8")
-        self.assertRegex(panel, r"iconBackdrop: entry\.appIcon && !entry\.thumbnail\s*"
+        self.assertRegex(panel, r"iconBackdrop: entry\.appIcon && !entry\.thumbnail && "
+                                r"SystemIcons\.needsFill\(iconSource\)\s*"
                                 r"\? Qt\.rgba\(Theme\.text\.r, Theme\.text\.g, Theme\.text\.b, ")
+
+    def test_the_start_menu_tiles_back_dark_icons_too(self):
+        tile = (SHELL / "modules/startmenu/ElevenTile.qml").read_text(encoding="utf-8")
+        fill = tile[tile.index('objectName: "iconBackdrop"'):tile.index("id: image")]
+        self.assertIn("anchors.fill: image", fill)
+        self.assertIn("visible: image.visible && SystemIcons.needsFill(tile.imageSource)", fill)
+        self.assertIn("Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, ", fill)
+
+    def test_the_fill_goes_to_the_near_black_packaged_icons_only(self):
+        # Every packaged colour PNG is measured: a fill helps a near-black logo and dims a mid-tone one.
+        # Grey-only marks are inked with the text colour instead. There is no SVG rasteriser here.
+        colors = runpy.run_path(str(SHELL / "modules/startmenu/icon_colors.py"))
+        start = SOURCE.index("var DARK = [")
+        dark = set(re.findall(r'"([^"]+)"', SOURCE[start:SOURCE.index("];", start)]))
+        medians = {}
+        for path in sorted((ICONS / "web").glob("*.png")) + sorted(SYSTEM.glob("*.png")):
+            data = path.read_bytes()
+            if colors["classify_icon"](".png", data) == "color":
+                medians[path.stem] = statistics.median(map(luminance, colors["_png_pixels"](data)))
+        self.assertIn("inkscape", dark)
+        for name, median in medians.items():
+            with self.subTest(icon=name, median=round(median, 3)):
+                if name in dark:
+                    self.assertLess(median, 0.06, "a fill would dim this icon")
+                else:
+                    self.assertGreaterEqual(median, 0.02, "this icon vanishes on a dark panel")
+        for name in ("firefox", "gimp", "kdenlive", "krita", "neovim", "wireshark"):
+            with self.subTest(mid_tone=name):
+                self.assertIn(name, medians)
+                self.assertNotIn(name, dark)
+
+    @unittest.skipUnless(NODE, "node requerido")
+    def test_the_fill_is_chosen_by_the_icon_file_or_theme_name(self):
+        sources = {
+            "file:///shell/icons/web/inkscape.png": True,
+            "image://icon/org.inkscape.Inkscape": True,
+            "file:///usr/share/icons/hicolor/scalable/apps/org.inkscape.Inkscape.svg": True,
+            "image://icon/com.obsproject.Studio": True,
+            "file:///shell/icons/web/neovim.png": False,
+            "image://icon/firefox": False,
+            "": False,
+        }
+        script = SOURCE.removeprefix(".pragma library\n") + (
+            f"\nconsole.log(JSON.stringify({json.dumps(list(sources))}.map(needsFill)));")
+        result = subprocess.run(  # noqa: S603 - resolved node, local SystemIcons.js
+            [NODE, "-e", script], check=True, capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(result.stdout), list(sources.values()))
 
     def test_no_orphan_packaged_files(self):
         shipped = {path.name for path in SYSTEM.iterdir() if path.is_file()}

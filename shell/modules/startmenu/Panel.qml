@@ -6,6 +6,7 @@ import QtQuick.Dialogs
 import qs.core
 import qs.ui
 import "../../core/Resolved.js" as Resolved
+import "../../core/SystemIcons.js" as SystemIcons
 import "../../ui/WebIcon.js" as WebIcon
 import "Search.js" as Search
 import "Requirements.js" as Requirements
@@ -2647,8 +2648,8 @@ FocusScope {
                         : entry.webIcon?.source ?? ""
                     iconTone: String(iconSource) === entry.webIcon?.source ? entry.webIcon.tone : ""
                     iconThumbnail: !!entry.thumbnail
-                    iconBackdrop: entry.appIcon && !entry.thumbnail
-                        ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.light ? 0.06 : 0.25) : Theme.clear
+                    iconBackdrop: entry.appIcon && !entry.thumbnail && SystemIcons.needsFill(iconSource)
+                        ?Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.light ? 0.06 : 0.25) : Theme.clear
                     plainDetail: !!entry.displayOnly
                     detail: {
                         if (entry.detail) return entry.detail;
