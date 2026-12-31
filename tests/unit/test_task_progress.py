@@ -58,6 +58,45 @@ while time.monotonic() < deadline:
     time.sleep(0.02)
 '''
 
+# Stands for the window closed after its first Yes: the one opened again for the next question answers as told.
+REOPENED_WINDOW = '''
+import json, os, sys, time
+from pathlib import Path
+directory = Path(os.environ["SWAYSHELL_TASK_DIR"])
+second, record = sys.argv[1], Path(sys.argv[2])
+opened = json.loads(record.read_text()) if record.exists() else []
+record.write_text(json.dumps([*opened, None]))
+(directory / "ready").write_text("1")
+deadline = time.monotonic() + 20
+while time.monotonic() < deadline:
+    state = json.loads((directory / "state.json").read_text())
+    question = state["question"]
+    if question and question["id"] == len(opened) + 1:
+        record.write_text(json.dumps([*opened, question["id"]]))
+        if opened and second == "close":
+            time.sleep(0.6)  # long enough for the runner to see the question on screen
+        else:
+            value = not opened or second == "yes"
+            (directory / "answers.json").write_text(json.dumps({"id": question["id"], "value": value}))
+        break
+    time.sleep(0.02)
+'''
+
+# Stands for an engine that asks again some time after the first Yes.
+TWO_QUESTIONS_ENGINE = '''
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from swayshell import task_progress
+marker = Path(sys.argv[2])
+if not task_progress.ask("First?"):
+    sys.exit(1)
+time.sleep(0.6)
+if not task_progress.ask("Second?"):
+    sys.exit(1)
+marker.write_text("done")
+'''
+
 # Stands for an engine: progress, one question, then the exit status it is told to give.
 FAKE_ENGINE = '''
 import sys, time
@@ -325,6 +364,22 @@ class TaskRunnerTest(unittest.TestCase):
         self.assertTrue(self.run_task("ok", action="close-after-answer"))
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.leftovers(), [])
+
+    def test_a_question_asked_with_the_window_closed_opens_it_again(self):
+        engine = [sys.executable, "-I", "-c", TWO_QUESTIONS_ENGINE, str(ROOT / "lib"), str(self.marker)]
+        for second in ("yes", "no", "close"):
+            with self.subTest(second=second):
+                self.marker.unlink(missing_ok=True)
+                self.record.unlink(missing_ok=True)
+                window = [sys.executable, "-I", "-c", REOPENED_WINDOW, second, str(self.record)]
+                started = time.monotonic()
+                self.assertTrue(task_runner.run_task("Title", engine, window, ready_timeout=10))
+                self.assertLess(time.monotonic() - started, 15)
+                # One window per question: closing the second one does not open a third.
+                self.assertEqual(self.states(), [1, 2])
+                # Only an explicit Yes goes on: opening the window again never answers by itself.
+                self.assertEqual(self.marker.exists(), second == "yes")
+                self.assertEqual(self.leftovers(), [])
 
     def test_a_state_that_cannot_be_written_never_cuts_the_engine_short(self):
         for name, error in (("update", OSError(errno.ENOSPC, "full")), ("read", ConfigError("state.json"))):

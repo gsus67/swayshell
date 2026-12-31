@@ -16,7 +16,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Polkit y, al desinstalar paquetes, la pregunta muestra lo que se quitará con ellos. Lo que se va a
   desinstalar (paquetes, Flatpak y aplicaciones web) se marca en la ventana de paquetes; ahí se escriben
   también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
-  la terminal AUR (su receta se revisa a mano), `yay` y quitar juegos o mensajería sin haber elegido cuál.
+  la terminal instalar desde AUR (su receta se revisa a mano; quitar paquetes de AUR va en la ventana),
+  `yay` y quitar juegos o mensajería sin haber elegido cuál.
+- **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
+  «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
+  confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se
+  instalan desde los repositorios oficiales con la ventana de progreso y la petición de contraseña del
+  sistema, y el módulo aparece solo. Si se cancela o falla, queda como «Faltan paquetes», dice cuáles y
+  ofrece «Reintentar»; Ajustes también los nombra. `swayshellctl module update` en terminal no los
+  instala: se hace después desde la ventana de módulos. Si algún paquete no se puede instalar (del
+  kernel, o que no está en los repositorios oficiales), no se instala ninguno y la ventana de progreso lo
+  nombra. `packages.required` admite como máximo 100 nombres, y las listas largas se desplazan sin sacar
+  «Sí/No» de la vista.
 
 ## v0.1.136
 

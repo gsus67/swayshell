@@ -78,6 +78,15 @@ antes sale la ventana de Sí o No (`--enable --window`): sin «Sí» no se insta
 nada, y no hace falta terminal ni teclear el ID. Los módulos del repositorio
 oficial se autorizan y activan al pulsar «Instalar», sin esa ventana.
 
+Si al módulo le faltan programas de `packages.required`, las confirmaciones de
+«Instalar» y «Activar» los enumeran y, al activarlo, la ventana los instala desde
+los repositorios oficiales en una ventana de progreso; el sistema puede pedir tu
+contraseña (Polkit). Si la instalación se cancela o falla, el módulo no aparece,
+la ventana dice qué paquetes faltan y, si está autorizado, ofrece «Reintentar».
+«Autorizar» sin «Activar tras autorizar» no instala nada, y tampoco los comandos
+`module trust --window` ni `module install --enable --window` usados desde una
+terminal.
+
 Un módulo ya instalado se autoriza revisándolo y pulsando «Autorizar», que
 ejecuta `swayshellctl module trust --window --sha256=HASH -- ID` y abre la misma
 ventana de Sí o No. Solo se activa después si se marcó «Activar tras autorizar».
