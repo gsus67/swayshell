@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Instalador: avisos de Bluetooth.** Con un adaptador PCIe o UART que sigue sin controlador tras instalar
+  su firmware, avisa de que hay que reiniciar. Si el adaptador está bloqueado por rfkill, lo dice e indica
+  cómo desbloquearlo; no lo desbloquea.
+
 ## v0.1.137
 
 - **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
