@@ -68,6 +68,7 @@ CATALOG_MANAGED = {
     "yay", "xfconf-query", "google-chrome", "google-chrome-stable", "google-chrome-beta",
     "google-chrome-unstable", "brave", "brave-browser", "brave-browser-stable",
     "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
+    "nautilus",
 }
 # Executable name -> key of the installer package maps when they differ.
 PACKAGE_KEY = {
@@ -644,6 +645,35 @@ class InstallTests(unittest.TestCase):
         for key in ("install.portal_removed", "install.portal_kept"):
             for text in (again.stdout, again.stderr):
                 self.assertFalse(self.said(key, text, path=path), text)
+
+    def test_uninstall_removes_the_nautilus_terminal_link_only_when_it_is_ours(self):
+        ours = ROOT / "scripts/nautilus-terminal.py"
+        mine = self.home / "mine.py"
+        for name, data_home, target, kept in (("ours", "data", ours, False),
+                                              ("ours, in the default folder", None, ours, False),
+                                              ("a link of the user", "data", mine, True),
+                                              ("a file of the user", "data", None, True)):
+            with self.subTest(name):
+                if data_home:
+                    self.env["XDG_DATA_HOME"] = str(self.home / data_home)
+                else:
+                    self.env.pop("XDG_DATA_HOME", None)
+                link = (self.home / (data_home or ".local/share")
+                        / "nautilus-python/extensions/swayshell_terminal.py")
+                self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.unlink(missing_ok=True)  # the installer links it itself where Nautilus exists
+                if target:
+                    link.symlink_to(target)
+                else:
+                    link.write_text("mine")
+                result = self.install("--uninstall")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(os.path.lexists(link), kept)
+                if kept and target:
+                    self.assertEqual(link.readlink(), target)
+                elif kept:
+                    self.assertEqual(link.read_text(), "mine")
 
     def test_uninstall_keeps_a_portal_configuration_that_is_not_ours_and_says_so(self):
         path = self.config_home / "xdg-desktop-portal/sway-portals.conf"

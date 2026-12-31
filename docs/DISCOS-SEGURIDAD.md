@@ -15,7 +15,8 @@ de discos queda vacía.
 Abrir lanza `xdg-open` mediante `systemd-run --user --collect
 --expand-environment=no -p Type=exec`, en una unidad transitoria separada de
 `swayshell.service`. «Este equipo» y `swayshellctl files` reutilizan
-`MaintenanceService.openComputer()`, que abre Thunar con el mismo mecanismo.
+`MaintenanceService.openComputer()`, que abre el explorador elegido (Thunar por
+defecto) con el mismo mecanismo.
 El gestor de archivos queda fuera del sandbox y del cgroup de swayshell y
 puede seguir abierto al reiniciar el servicio. Se pasan argumentos separados,
 sin shell ni expansión de variables, y solo las variables de sesión permitidas
@@ -29,7 +30,7 @@ confirma el inicio del ejecutable, pero no detecta fallos posteriores de
 `xdg-open`, por ejemplo si falta una aplicación asociada.
 
 Para verificarlo en Fedora con Sway, cierra antes todas las instancias de
-Thunar: una instancia anterior dentro del sandbox podría atender la nueva
+Thunar y Nautilus: una instancia anterior dentro del sandbox podría atender la nueva
 petición. Abre una unidad montada desde Discos y «Este equipo» desde el menú
 y desde `swayshellctl files`. Consulta `systemctl --user status swayshell` y
 `systemd-cgls --user`; Thunar debe estar en una unidad transitoria distinta de

@@ -205,8 +205,11 @@ FocusScope {
         const target = "defaults-" + role;
         const recommended = maintenanceData.recommended_apps?.[role];
         all[target] = page !== target ? [] : defaultEntries.concat(recommended && !defaultsRunner.running
-            && !defaultEntries.some(entry => recommended.ids.includes(entry.desktopId)) ? [{
-                id: "install-default", role, label: I18n.t("startmenu.default_install", {name: recommended.name}),
+            && (recommended.incomplete
+                || !defaultEntries.some(entry => recommended.ids.includes(entry.desktopId))) ? [{
+                id: "install-default", role,
+                label: I18n.t(recommended.incomplete ? "startmenu.default_complete" : "startmenu.default_install",
+                    {name: recommended.name}),
                 icon: "download"
             }] : []);
         return all;
@@ -431,8 +434,11 @@ FocusScope {
         }))),
         apps: [
             item("all-apps", "startmenu.all_apps", "apps", "All applications", true),
-            appItem("thispc", "startmenu.this_pc", ["thunar.desktop", "org.xfce.thunar.desktop"],
-                ["org.xfce.thunar", "thunar", "system-file-manager"], "Files This PC Este equipo", "folder"),
+            appItem("thispc", "startmenu.this_pc",
+                maintenanceData.files_nautilus ? ["org.gnome.Nautilus.desktop"]
+                    : ["thunar.desktop", "org.xfce.thunar.desktop"],
+                maintenanceData.files_nautilus ? ["org.gnome.Nautilus", "system-file-manager"]
+                    : ["org.xfce.thunar", "thunar", "system-file-manager"], "Files This PC Este equipo", "folder"),
             ...applicationRows
         ],
         modules: [item("groups", "startmenu.groups", "groups", "Module groups", true),
@@ -535,7 +541,7 @@ FocusScope {
         "appearance-theme": [
             item("themes", "startmenu.theme_palette", "appearance", "Theme Palette Preset Tema Paleta", true),
             item("accents", "startmenu.accent", "palette", "Accent", true),
-            item("folder-colors", "startmenu.folder_color", "palette", "Folder color Thunar Carpetas", true)
+            item("folder-colors", "startmenu.folder_color", "palette", "Folder color Thunar Nautilus Carpetas", true)
         ],
         "appearance-fonts": [
             item("shell-font", "startmenu.shell_font", "font", "Interface font", true)
@@ -1469,7 +1475,7 @@ FocusScope {
                 return "";
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (entry.id === "step-files")
-                return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
+                return maintenanceData.thunar || maintenanceData.nautilus ? "" : "startmenu.thunar_missing";
             // Without /dev/kvm nothing is installed. Without a launcher the step installs: only a list that was
             // read can say there is none.
             if (maintenanceData.windows_vm_reason)
@@ -1536,7 +1542,7 @@ FocusScope {
         if (entry.id === "thispc" || entry.id === "task-manager") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (maintenance.launching) return "settings.working";
-            if (entry.id === "thispc") return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
+            if (entry.id === "thispc") return maintenanceData.thunar || maintenanceData.nautilus ? "" : "startmenu.thunar_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
         if (level === "energy") {
@@ -2102,6 +2108,8 @@ FocusScope {
         property string target: ""
         script: "modules/startmenu/default_apps.py"
         onExited: code => {
+            if (code === 0 && target === "defaults-files" && defaultsRunner.arguments[0] === "set")
+                maintenance.refresh();
             if (panel.page !== target) {
                 if (panel.page in panel.defaultPages)
                     defaultsLater.start();
