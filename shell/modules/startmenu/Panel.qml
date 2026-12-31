@@ -1951,8 +1951,13 @@ FocusScope {
 
     function handleKey(event: var): bool {
         if (homeShown) {
-            if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab
+            // Shift+Tab goes round through the close button; Up goes straight to the last control.
+            if (event.key === Qt.Key_Backtab
                     || event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)) {
+                closeButton.forceActiveFocus(Qt.BacktabFocusReason);
+                return true;
+            }
+            if (event.key === Qt.Key_Up) {
                 homeView.item?.focusLast();
                 return true;
             }
@@ -2020,6 +2025,7 @@ FocusScope {
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
         : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
         : hourFormat.visible && hourFormat.focused ? [hourFormat.focused]
+        : securityLoader.item?.focused ? [securityLoader.item.focused]
         : homeShown && homeView.item?.activeFocus ? [homeView.item] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
@@ -2240,11 +2246,16 @@ FocusScope {
                 if (panel.showingSettings || panel.editingBarLayout)
                     return;
                 const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
+                const back = event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier);
                 if (tab && !panel.homeShown) {
-                    const back = event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier);
-                    const last = transparencySlider.visible && transparencySlider.enabled ? autoTransparency
-                        : hourFormat.visible ? hourFormat.last : search;
-                    (back ? last : search).forceActiveFocus(back ? Qt.BacktabFocusReason : Qt.TabFocusReason);
+                    if (!back || !securityLoader.item?.enter(true)) {
+                        const last = transparencySlider.visible && transparencySlider.enabled ? autoTransparency
+                            : hourFormat.visible ? hourFormat.last : search;
+                        (back ? last : search).forceActiveFocus(back ? Qt.BacktabFocusReason : Qt.TabFocusReason);
+                    }
+                    event.accepted = true;
+                } else if (tab && back) {
+                    homeView.item?.focusLast();
                     event.accepted = true;
                 } else if (tab) {
                     event.accepted = panel.handleKey(event);
@@ -2321,6 +2332,8 @@ FocusScope {
                         event.accepted = true;
                     } else if (event.key === Qt.Key_Tab && hourFormat.visible) {
                         hourFormat.first.forceActiveFocus(Qt.TabFocusReason);
+                        event.accepted = true;
+                    } else if (event.key === Qt.Key_Tab && securityLoader.item?.enter(false)) {
                         event.accepted = true;
                     } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
                             && !panel.homeShown && closeButton.visible) {
@@ -2522,10 +2535,16 @@ FocusScope {
         }
 
         Loader {
+            id: securityLoader
+            objectName: "startSecurity"
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             active: panel.page === "autologin"
             visible: active
-            sourceComponent: SecurityPage {}
+            sourceComponent: SecurityPage {
+                outsideFocus: closeButton
+                outsideBacktabFocus: search
+            }
+            Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
         }
 
         ListView {

@@ -1,7 +1,12 @@
 """The close button of the classic Start menu with the keyboard alone."""
 
+import sys
 import unittest
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.test_settings_page import PROBE_HEAD, QS, run_probe
 
 PROBE = PROBE_HEAD + r'''
@@ -64,6 +69,33 @@ PROBE = PROBE_HEAD + r'''
                 Theme.panelBackgroundMode = "glass";
                 panel.setPage("appearance-panels");
                 root.ring(["transparencySlider", "autoTransparency", "menuClose"]);
+
+                panel.setPage("autologin");
+                const security = root.find(panel, "startSecurity").item;
+                for (let tries = 0; !security.stateKnown && !security.probeError; tries++) {
+                    root.check(tries < 100, "The state of the automatic login is never read");
+                    keys.wait(50);
+                }
+                // A fixed state, whatever this machine says. Nothing here confirms a change.
+                security.securityState = ({user: "someone", sessions: ["a.desktop", "b.desktop"],
+                    enabled: false, canEnable: true, reason: ""});
+                security.selectedSession = "a.desktop";
+                security.probeError = "";
+                security.stateKnown = true;
+                keys.wait(50);
+                const sessions = ["securitySession-a.desktop", "securitySession-b.desktop"];
+                root.ring(sessions.concat("securityToggle", "menuClose"));
+
+                root.find(security, "securityToggle").forceActiveFocus();
+                keys.keyClick(Qt.Key_Return);
+                root.focused("securityCancel", "Asking to enable");
+                root.ring(sessions.concat("securityConfirm", "securityCancel", "menuClose"));
+                root.find(security, "securityCancel").forceActiveFocus();
+                keys.keyClick(Qt.Key_Return);
+                root.focused("securityToggle", "Cancelling");
+                keys.keyClick(Qt.Key_Escape);
+                root.check(panel.page !== "autologin", "Escape leaves the page: " + panel.page);
+                root.focused("menuSearch", "Escape on the page");
 
                 console.log("STARTCLOSE_OK");
                 Qt.quit();

@@ -362,6 +362,12 @@ ShellRoot {
                         root.check(panel.closeButton.activeFocus, "Tab reaches the close button");
                         keys.keyClick(Qt.Key_Tab);
                         root.check(control("crystalAllApps").activeFocus, "Tab wraps to the top");
+                        panel.searchField.forceActiveFocus();
+                        keys.keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+                        root.check(panel.closeButton.activeFocus, "Shift+Tab from search reaches the close button");
+                        keys.keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+                        root.check(control("crystalPower").activeFocus,
+                            "Shift+Tab from the close button reaches the last control");
                         control("crystalAllApps").forceActiveFocus();
                         keys.keyClick(Qt.Key_Up);
                         root.check(panel.searchField.activeFocus, "Up from the header returns to search");
