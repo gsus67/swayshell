@@ -2638,6 +2638,7 @@
   "ui.control_unavailable": "No disponible ahora",
   "workspaces.current": "Área actual",
   "workspaces.in_use": "Área en uso",
+  "workspaces.urgent": "Urgente",
   "manifest.kind": "kind debe ser \"module\" o \"driver\"",
   "cli.module_info_kind": "Tipo: {kind}",
   "cli.module_kind_module": "Módulo",

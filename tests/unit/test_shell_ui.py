@@ -389,7 +389,8 @@ class ShellSourceTests(unittest.TestCase):
         # takes the warning ink), double (critical), dot (accent) and none otherwise. The offscreen probe in test_bar_modules_theme loads it
         # and checks what is drawn.
         self.assertRegex(button, r'property string stateKind:\s*""')
-        self.assertRegex(button, r'stateShape:\s*urgent \? "single" : stateKind === "critical" \? "double"\s*'
+        self.assertRegex(button, r'stateShape:\s*urgent \? \(workspaceIndicator \? "double" : "single"\)\s*'
+                                 r':\s*stateKind === "critical" \? "double"\s*'
                                  r':\s*stateKind === "warning" \? "single" : stateKind === "accent" \? "dot" : ""')
         self.assertNotIn("colorEqual", button)
         # The fixed accent that only identifies the start menu and the system menu is no state.

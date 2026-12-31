@@ -44,15 +44,7 @@ class WorkspaceAppearanceTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_workspace_colors_and_active_accent_in_transparent_and_glass_bars(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            shell = root / "shell"
-            shell.mkdir()
-            for name in ("core", "ui", "modules"):
-                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
-            for name in ("themes", "i18n"):
-                (root / name).symlink_to(ROOT / name, target_is_directory=True)
-            (shell / "shell.qml").write_text("""
+        result = self._probe("""
 import QtQuick
 import Quickshell
 import qs.core
@@ -158,30 +150,13 @@ ShellRoot {
                 return workspace;
             })}};
             console.log("RESULT " + JSON.stringify({snapshots, updated: snapshot(),
-                current: I18n.t("workspaces.current"), inUse: I18n.t("workspaces.in_use")}));
+                current: I18n.t("workspaces.current"), inUse: I18n.t("workspaces.in_use"),
+                urgent: I18n.t("workspaces.urgent")}));
             Qt.quit();
         }
     }
 }
-""", encoding="utf-8")
-            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
-                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
-            for variable in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
-                env.pop(variable, None)
-            result = run_in_group(
-                [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                timeout=15,
-            )
-        output = result.stdout + result.stderr
-        self.assertEqual(result.returncode, 0, output)
-        for error in ("ReferenceError", "TypeError", "Binding loop"):
-            self.assertNotIn(error, output)
-        payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines()
-                        if "RESULT " in line), None)
-        self.assertIsNotNone(payload, output)
-        result = json.loads(payload)
+""")
         self.assertEqual(len(result["snapshots"]), 48)
         # A screen reader is told what the marker and the line only draw: current, in use or neither.
         current, in_use = result["current"], result["inUse"]
@@ -192,8 +167,10 @@ ShellRoot {
                              ["", in_use, current, "", in_use])
             self.assertEqual([button["spoken"] for button in state["other"]],
                              [in_use, "", "", current, ""])
+        urgent = result["urgent"]
+        self.assertNotIn(urgent, ("", "workspaces.urgent", current, in_use))
         self.assertEqual([button["spoken"] for button in result["updated"]["buttons"]],
-                         ["", "", current, "", in_use])
+                         ["", "", f"{current}, {urgent}", "", in_use])
         expected_foregrounds = {"cielo": "#ffffff", "retro-terminal": "#cdd6f4"}
         for state in result["snapshots"]:
             with self.subTest(theme=state["theme"], light=state["panelMode"], mode=state["mode"],
@@ -233,6 +210,123 @@ ShellRoot {
         self.assertEqual(updated["buttons"][2]["ink"], updated["warning"])
         self.assertTrue(updated["buttons"][2]["accented"])
         self.assertEqual(updated["buttons"][2]["accent"], updated["accent"])
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_focused_urgent_workspace_is_not_marked_like_one_in_use(self):
+        # Where the warning ink does not read on barHover both marks take the bar ink: only the form tells them.
+        samples = self._probe("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    id: root
+    readonly property var themes: ["cielo", "crystalshell", "eleven", "retro-terminal"]
+
+    FloatingWindow {
+        implicitWidth: 400
+        implicitHeight: 100
+
+        // Away from the corner of the window, where the offscreen pointer rests.
+        Workspaces.Widget {
+            id: bar
+            x: 100
+            y: 40
+            width: implicitWidth
+            height: Theme.controlHeight
+            settings: ({count: 2})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: [1, 2].map(number => ({
+                number, name: String(number), monitor: {name: "TEST"}, active: false,
+                urgent: number === 1, occupied: true}))}})
+        }
+    }
+
+    function drawn(button) {
+        const state = button.children.find(item => item.objectName === "stateMark");
+        const inUse = button.children.find(item => item.objectName === "occupiedMark");
+        return {marked: button.stateMarked, inUseLine: inUse.visible,
+            lines: state.visible ? state.children.filter(item => item.visible).length : 0};
+    }
+
+    Timer {
+        interval: 40
+        repeat: true
+        running: true
+        property int combo: 0
+        property bool applied: false
+        property int ticks: 0
+        property var samples: []
+        onTriggered: {
+            const theme = root.themes[Math.floor(combo / 4)];
+            const panelMode = combo % 4 < 2 ? "light" : "dark";
+            const mode = combo % 2 === 0 ? "solid" : "glass";
+            if (++ticks > 300) {
+                console.log("Tiempo agotado");
+                Qt.quit();
+            } else if (!applied) {
+                Theme.themeName = theme;
+                Theme.panelMode = panelMode;
+                Theme.barLook = "swayshell";
+                Theme.background = {mode, color: "auto", transparency: 60};
+                applied = true;
+            } else {
+                const out = {theme, panelMode, mode};
+                const buttons = bar.children[1].children.filter(item => item.workspaceIndicator);
+                for (const [name, button] of [["urgent", buttons[0]], ["inUse", buttons[1]]]) {
+                    button.forceActiveFocus();
+                    if (!button.activeFocus)
+                        return;
+                    out[name] = root.drawn(button);
+                }
+                samples.push(out);
+                applied = false;
+                if (++combo === 4 * root.themes.length) {
+                    console.log("RESULT " + JSON.stringify(samples));
+                    Qt.quit();
+                }
+            }
+        }
+    }
+}
+""")
+        self.assertEqual(len(samples), 16)
+        self.assertTrue(any(sample["urgent"]["marked"] for sample in samples))
+        for sample in samples:
+            with self.subTest(theme=sample["theme"], light=sample["panelMode"], mode=sample["mode"]):
+                self.assertEqual(sample["inUse"], {"marked": False, "inUseLine": True, "lines": 0})
+                if sample["urgent"]["marked"]:
+                    self.assertEqual(sample["urgent"], {"marked": True, "inUseLine": False, "lines": 2})
+
+    def _probe(self, qml):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            for name in ("core", "ui", "modules"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for name in ("themes", "i18n"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            (shell / "shell.qml").write_text(qml, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
+            for variable in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
+                env.pop(variable, None)
+            result = run_in_group(
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
+                timeout=15,
+            )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        for error in ("ReferenceError", "TypeError", "Binding loop"):
+            self.assertNotIn(error, output)
+        payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines()
+                        if "RESULT " in line), None)
+        self.assertIsNotNone(payload, output)
+        return json.loads(payload)
 
 
 class LateOutputIpc:

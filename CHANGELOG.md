@@ -12,10 +12,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **La barra vuelve a distinguir las áreas en uso (#687).** Las áreas con ventanas y las vacías solo se
   diferenciaban por el tono del número, casi igual en algunos temas. Ahora las que tienen ventanas llevan
   además una línea bajo el número, en todos los temas, con barra sólida o de cristal y en cada pantalla.
-  El área actual mantiene su cuadrado de acento (o su relleno) y no lleva línea.
+  El área actual mantiene su cuadrado de acento (o su relleno) y no lleva línea. Con el puntero o el foco
+  encima, un área urgente cuya tinta de aviso no se lee muestra una línea doble, para no confundirla con la
+  de «en uso».
 - **El lector de pantalla dice qué área es la actual y cuáles están en uso (#687).** Antes solo se veía:
-  el cuadrado de acento y la línea no tenían texto. Ahora cada área se describe como actual, en uso o,
-  si está vacía, sin nada más.
+  el cuadrado de acento y la línea no tenían texto. Ahora cada área se describe como actual o en uso, y
+  además como urgente cuando lo es; una vacía sin más no dice nada.
 
 ## v0.1.139
 

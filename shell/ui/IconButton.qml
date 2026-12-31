@@ -72,9 +72,11 @@ Rectangle {
     readonly property bool onBarHover: compact && !accentFilled && !externalSurface && (hovered || activeFocus)
     // The form of the mark that tells the state without color: a single line (warning, and urgent, which
     // takes the warning ink), a double line (critical) or a dot (accent). The form follows the ink shown, so
-    // urgent over a critical kind is a single line. No state has none: the muted ink is no state (a line
+    // urgent over a critical kind is a single line. An urgent workspace takes the double line: a single one
+    // would read as its line for a workspace in use. No state has none: the muted ink is no state (a line
     // would read as emphasis) and under the pointer its caption simply takes the foreground.
-    readonly property string stateShape: urgent ? "single" : stateKind === "critical" ? "double"
+    readonly property string stateShape: urgent ? (workspaceIndicator ? "double" : "single")
+        : stateKind === "critical" ? "double"
         : stateKind === "warning" ? "single" : stateKind === "accent" ? "dot" : ""
     // Where the state ink does not read on barHover, the caption takes the foreground and the state shows
     // as that mark under it, so it does not depend on color: the pointer and the focus never hide the state
