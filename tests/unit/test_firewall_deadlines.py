@@ -197,7 +197,7 @@ class WorstCaseTests(unittest.TestCase):
         write_and_read = DBUS_WRITE + DBUS_READ
         zone_write = DBUS_ZONE_READ + write_and_read  # the target of the zone is read first
         both_reads = 2 * DBUS_ZONE_READ + write_and_read  # and again at the privileged write
-        rule =DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ_PRIVILEGED  # the read after a rule is privileged
+        rule = DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ_PRIVILEGED  # the read after a rule is privileged
         paths = (
             (PRIVILEGED, "set-zone, set-enabled", "set-zone", ["public"], 0, zone_write),
             (PRIVILEGED, "set-zone, set-enabled", "set-enabled", ["on"], 0, write_and_read),

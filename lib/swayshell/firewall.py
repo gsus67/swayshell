@@ -402,10 +402,31 @@ RICH_RULE_NEUTRAL = frozenset((
     "log", "nflog", "audit", "prefix", "level", "group", "queue-size", "limit", "value", "burst"))
 # The words of a limit: after the action, they restrict the action itself.
 RICH_RULE_LIMIT = frozenset(("limit", "value", "burst"))
+# The protocols that reach no service of the computer: the only ones whose accept leaves the zone filtering.
+RICH_RULE_NARROW_PROTOCOLS = frozenset(("ah", "esp", "gre", "icmp", "icmpv6", "igmp", "ipv6-icmp"))
+
+
+def _rich_rule_narrows(element, word, value):
+    """Whether this attribute of an element, by its value, leaves traffic out. When in doubt it does not."""
+    if element in {"source", "destination"}:
+        if word == "address":
+            try:
+                return ipaddress.ip_network(value, strict=False).prefixlen > 0
+            except ValueError:
+                return False
+        return word in {"mac", "ipset"} and bool(value)
+    if element in {"service", "icmp-type"}:
+        return word == "name" and bool(value)
+    if element == "port" and word == "port":
+        try:
+            return validate_port_input(value) != (1, 65535)
+        except FirewallError:
+            return False
+    return element == "protocol" and word == "value" and value in RICH_RULE_NARROW_PROTOCOLS
 
 
 def _rich_rule_parts(rule):
-    """(priority, action, has family, has conditions) of one rich rule; None when it cannot be read."""
+    """(priority, action, has family, has conditions, narrows) of one rich rule; None when it cannot be read."""
     try:
         tokens = shlex.split(rule) if isinstance(rule, str) else []
     except ValueError:
@@ -416,27 +437,43 @@ def _rich_rule_parts(rule):
     action = ""
     family = False
     conditional = False
+    element = ""
+    inverted = False
+    by_address = False
+    by_traffic = False
     for token in tokens[1:]:
-        word, _, value = token.partition("=")
+        word, separator, value = token.partition("=")
         if word == "priority" and re.fullmatch(r"-?[0-9]{1,5}", value):
             priority = int(value)
         elif word == "family" and value in {"ipv4", "ipv6"}:
             family = True
         elif token in {"accept", "reject", "drop", "mark"} and not action:
             action = token
+            element = ""
+        elif element == "protocol" and word == "value":
+            by_traffic = by_traffic or _rich_rule_narrows(element, word, value)
         elif (word == "type" and action == "reject") or (word == "set" and action == "mark"):
             continue
         elif word in RICH_RULE_CONDITIONS:
             conditional = True
+            if word in {"NOT", "not", "invert"}:
+                inverted = True
+            elif not separator:
+                element = word
+            elif element in {"source", "destination"}:
+                by_address = by_address or _rich_rule_narrows(element, word, value)
+            else:
+                by_traffic = by_traffic or _rich_rule_narrows(element, word, value)
         elif not action and word in RICH_RULE_NEUTRAL:
-            continue
+            element = ""
         elif action and word in RICH_RULE_LIMIT:
             # A rate-limited reject or drop lets the rest through; a limited accept still accepts.
             conditional = conditional or action in {"reject", "drop"}
         else:
             # Not understood: the whole list is not recognized.
             return None
-    return priority, action, family, conditional
+    # An inverted address accepts everything but what it names.
+    return priority, action, family, conditional, by_traffic or (by_address and not inverted)
 
 
 def rich_rules_reject_the_rest(rules):
@@ -444,8 +481,10 @@ def rich_rules_reject_the_rest(rules):
 
     The zones firewalld has for shared connections (nm-shared, libvirt) have the target ACCEPT and one last rule
     ``rule priority="32767" reject``: they filter what reaches the computer. Only that pattern is recognized: a
-    reject or drop without conditions (no family, address, service, port or rate limit), and no accept without
-    conditions that is evaluated before it. A list that cannot be read in full is not recognized: it fails closed.
+    reject or drop without conditions (no family, address, service, port or rate limit), and no accept evaluated
+    before it unless its conditions, by their values, leave traffic out (see _rich_rule_narrows: a /0 address, an
+    inverted one or a whole protocol such as tcp do not). A list that cannot be read in full is not recognized: it
+    fails closed.
     """
     if not isinstance(rules, (list, tuple)):
         return False
@@ -455,10 +494,10 @@ def rich_rules_reject_the_rest(rules):
         parts = _rich_rule_parts(rule)
         if parts is None:
             return False
-        priority, action, family, conditional = parts
+        priority, action, family, conditional, narrows = parts
         if action in {"reject", "drop"} and not family and not conditional:
             rejects.append(priority)
-        elif action == "accept" and not conditional:
+        elif action == "accept" and not narrows:
             accepts.append(priority)
     if not rejects:
         return False

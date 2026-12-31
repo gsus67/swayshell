@@ -11,7 +11,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Cortafuegos: zonas que aceptan todo, mejor reconocidas** (#688). Una zona con destino `ACCEPT` solo
   se considera filtrante si sus reglas enriquecidas se entienden por completo y cierran de verdad el
-  resto del tráfico; ante cualquier duda se trata como abierta.
+  resto del tráfico; ante cualquier duda se trata como abierta. Una regla que acepta solo cuenta como
+  limitada si el valor de sus condiciones deja tráfico fuera.
 - **Cortafuegos: la contraseña se pide al confirmar** (#688). La vista previa ya no lee la configuración
   de ninguna zona, y la comprobación previa a un cambio da tiempo para escribir la contraseña.
 - **Cortafuegos `ufw`** (#688). No se ofrece quitar una regla cuando eso podría borrar también otra que
@@ -22,7 +23,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **VPN: avisos al importar** (#688). Si no se puede desconectar el perfil que haya quedado, se avisa de
   ello, junto con el aviso de que no se pudo guardar tu elección cuando también ocurre: tanto si la
   importación falla o el archivo se acorta mientras se lee como si termina bien. Si ha fallado o el
-  archivo se ha acortado, esos avisos van además precedidos del de que no se pudo importar.
+  archivo se ha acortado, esos avisos van además precedidos del de que no se pudo importar. Si tras un
+  fallo no se puede leer la lista de perfiles, también se avisa.
 - **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
 - **Avisos de ruff** (#688). Se corrigen los tres avisos del código y las pruebas de la VPN, sin cambiar
   su comportamiento.

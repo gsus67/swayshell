@@ -30,7 +30,7 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
                       # At priority 0 firewalld evaluates what denies before what allows.
                       ['rule accept', 'rule reject'],
                       # A limited accept with conditions, and the elements and their attributes, are conditions.
-                      ['rule priority="-10" source NOT address="10.0.0.0/8" accept limit value="1/m" burst="5"',
+                      ['rule priority="-10" source address="10.0.0.0/8" accept limit value="1/m" burst="5"',
                        'rule priority="32767" reject'],
                       ['rule priority="-10" protocol value="icmp" accept',
                        'rule priority="-10" forward-port port="80" protocol="tcp" to-port="8080"',
@@ -38,6 +38,50 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
                        'rule priority="32767" reject']):
             with self.subTest(rules=rules):
                 self.assertTrue(fw.rich_rules_reject_the_rest(rules))
+
+    def test_an_accept_whose_values_leave_traffic_out_is_recognized(self):
+        for condition in ('source address="192.168.1.5"',
+                          'source address="192.168.1.0/255.255.255.0"',
+                          'destination address="fe80::/64"',
+                          'source mac="00:11:22:33:44:55"',
+                          'source ipset="lan"',
+                          'port port="22" protocol="tcp"',
+                          'port port="1000-2000" protocol="udp"',
+                          'protocol value="ipv6-icmp"',
+                          'icmp-type name="echo-request"',
+                          # One condition that narrows is enough.
+                          'source address="0.0.0.0/0" service name="ssh"',
+                          'source NOT address="10.0.0.0/8" service name="ssh"',
+                          'protocol value="esp" log limit value="1/m"'):
+            rules = [f'rule priority="-10" {condition} accept', 'rule priority="32767" reject']
+            with self.subTest(condition=condition):
+                self.assertTrue(fw.rich_rules_reject_the_rest(rules))
+
+    def test_an_accept_whose_values_leave_nothing_out_is_unconditional(self):
+        for condition in ('family="ipv4" source address="0.0.0.0/0"',
+                          'family="ipv4" destination address="0.0.0.0/0"',
+                          'family="ipv6" source address="::/0"',
+                          'family="ipv6" destination address="::/0"',
+                          'source address="10.1.2.3/0"',
+                          'source address="0.0.0.0/0.0.0.0"',
+                          'source address="not-an-address"',
+                          # An inverted address accepts all the rest.
+                          'source NOT address="10.0.0.0/8"',
+                          'destination not address="10.0.0.0/8"',
+                          'source address="10.0.0.0/8" invert="true"',
+                          'source NOT ipset="lan"',
+                          'protocol value="tcp"',
+                          'protocol value="udp"',
+                          'protocol value="all"',
+                          'protocol value="ip"',
+                          'protocol value="0"',
+                          'port port="1-65535" protocol="tcp"',
+                          'port port="0-65535" protocol="tcp"',
+                          'source-port port="53" protocol="udp"',
+                          'service name=""'):
+            rules = [f'rule priority="-10" {condition} accept', 'rule priority="32767" reject']
+            with self.subTest(condition=condition):
+                self.assertFalse(fw.rich_rules_reject_the_rest(rules))
 
     def test_only_at_priority_zero_does_a_reject_go_before_an_accept(self):
         for rules in (['rule priority="32767" accept', 'rule priority="32767" reject'],

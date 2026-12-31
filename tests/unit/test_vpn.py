@@ -617,6 +617,17 @@ class VpnTests(unittest.TestCase):
                     vpn.import_config(str(source))
                 self.assertEqual(str(raised.exception), message)
 
+    def test_a_failed_import_reports_that_the_profiles_could_not_be_read(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(vpn, "_wireguard_uuids",
+                             side_effect=[set(), vpn.VpnError("vpn.import_failed")]), \
+                patch.object(vpn, "_nmcli", side_effect=subprocess.TimeoutExpired("nmcli", 18)):
+            source = Path(directory) / "wg0.conf"
+            source.write_bytes(b"[Interface]\n")
+            with self.assertRaises(vpn.VpnError) as raised:
+                vpn.import_config(str(source))
+        self.assertEqual(str(raised.exception), "vpn.import_failed vpn.action_failed")
+
     def test_nmcli_dies_with_the_helper(self):
         with patch.object(vpn.subprocess, "run") as run:
             vpn._nmcli("general")

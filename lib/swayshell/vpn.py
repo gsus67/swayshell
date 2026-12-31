@@ -187,10 +187,12 @@ def _wireguard_uuids():
 def _turn_off_new(existing):
     """Turns off what a failed import may have left: nmcli adds the profile and activates it before it answers."""
     new = set()
-    # If the list cannot be read, the failure of the import is the one to report.
-    with suppress(VpnError):
-        new = _wireguard_uuids() - existing
     failed = set()
+    try:
+        new = _wireguard_uuids() - existing
+    except VpnError:
+        # What the import left cannot be known, so it cannot be disconnected either: say so.
+        failed.add("vpn.action_failed")
     for uuid in sorted(new):
         try:
             _turn_off(uuid)
