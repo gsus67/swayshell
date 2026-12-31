@@ -273,12 +273,15 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_click_on_a_group_opens_the_picker_and_never_rotates(self):
-        data = self.probe(PICKER_PROBE)
-        missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
+        # Quickshell only opens images inside the folder of the shell.
+        data = self.probe(PICKER_PROBE, files={"probe.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
         expected = {
             "single": [["activate", 1], False],
-            "group": [[], True, True, ["Notes", "Other"], [missing] * 2, False],
-            "again": [[], False],
+            # The window seen before shows its last picture, the other its icon; while the picker
+            # is open no picture is taken for later.
+            "group": [[], True, True, ["Notes", "Other"], 1, 1, False, 1],
+            "again": [[], False, 0],
             "picked": [[["focus", 2]], False],
             "keyboard": [[["focus", 3]], False],
             "escape": [[], False],
@@ -288,6 +291,11 @@ class TaskbarTests(unittest.TestCase):
         for surface in ("widget", "dock"):
             with self.subTest(surface=surface):
                 self.assertEqual(data[surface], expected)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_picker_destroyed_while_open_no_longer_holds_the_pictures(self):
+        data = self.probe(PICKER_DESTROY_PROBE)
+        self.assertEqual(data, {"open": 1, "destroyed": 0})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_previews_are_centred_on_their_icon(self):
@@ -2908,6 +2916,54 @@ ShellRoot {
 """
 
 
+PICKER_DESTROY_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    QtObject {
+        id: mock
+        property int notices: 0
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item {
+            id: anchor
+            width: 40; height: 40
+            readonly property var modelData: ({window: {id: 2, title: "Notes"},
+                windows: [{id: 2, title: "Notes"}, {id: 3, title: "Other"}]})
+        }
+        Loader {
+            id: loader
+            sourceComponent: Component {
+                Taskbar.TaskPicker { taskbar: mock; popupType: Controls.Popup.Item }
+            }
+        }
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                loader.item.toggle(anchor);
+            } else if (step === 1) {
+                root.result.open = mock.notices;
+                loader.active = false;
+            } else {
+                root.result.destroyed = mock.notices;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
 PICKER_PROBE = """
 import QtQuick
 import QtQuick.Controls.Basic as Controls
@@ -2932,6 +2988,8 @@ ShellRoot {
         property var items: []
         property var workspaces: []
         property var previews: ({})
+        property var frames: ({2: {source: String(Qt.resolvedUrl("probe.svg")), width: 48, height: 48}})
+        property int notices: 0
         property string grouping: "combined"
         function icon(item) { return ""; }
         function activate(item) { root.actions = root.actions.concat(["activate", item.window.id]); }
@@ -2996,13 +3054,14 @@ ShellRoot {
                     if (data[i]?.objectName === (docked ? "dockToolTip" : "taskbarToolTip")) tip = data[i];
                 tip.delay = 0;
                 tip.pointed = true;
+                const shown = name => root.find(picker.contentItem, name, []).filter(item => item.visible).length;
                 result.group = [root.actions, picker.visible, surface.menuOpen, texts("thumbnailTitle"),
-                    texts("thumbnailMissing"), tip.visible];
+                    shown("thumbnailRemembered"), shown("thumbnailFallback"), tip.visible, mock.notices];
                 tip.pointed = false;
                 events.mouseClick(button(), button().width / 2, button().height / 2,
                     Qt.LeftButton, Qt.NoModifier, 0);
             } else if (phase === 4) {
-                result.again = [root.actions, picker.visible];
+                result.again = [root.actions, picker.visible, mock.notices];
                 button().clicked();
             } else if (phase === 5) {
                 root.find(picker.contentItem, "thumbnail", [])[0].picked();

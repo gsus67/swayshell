@@ -95,6 +95,16 @@ Controls.Popup {
         taskbar?.dispatch(target.id, "kill");
     }
 
+    // While it is open no picture is taken for later: it would be in it.
+    property bool counted: false
+    function countNotice(shown: bool): void {
+        if (shown === counted || typeof taskbar?.notices !== "number") return;
+        counted = shown;
+        taskbar.notices += shown ? 1 : -1;
+    }
+    onVisibleChanged: countNotice(visible)
+    Component.onDestruction: countNotice(false)
+
     onWindowIdsChanged: syncCards()
     Component.onCompleted: syncCards()
     onOpened: {
@@ -168,6 +178,7 @@ Controls.Popup {
                     maximumWidth: Math.min(picker.widestPicture, 2 * picker.pictureHeight)
                     padding: picker.cardPadding
                     crop: picker.taskbar?.previews?.[windowId] ?? null
+                    frame: picker.taskbar?.frames?.[windowId] ?? null
                     iconSource: picker.iconSource
                     title: Theme.plainText(picker.windowOf(windowId)?.title ?? "", 512)
                         || Theme.plainText(picker.entry?.application?.name ?? "", 512)
