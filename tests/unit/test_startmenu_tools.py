@@ -37,7 +37,8 @@ class CatalogToolTests(unittest.TestCase):
 
     def test_menu_rows_and_translations_match_the_tool_tables(self):
         panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
-        for prop, table in (("developmentTools", "DEVELOPMENT_TOOLS"), ("creationTools", "CREATION_TOOLS")):
+        for prop, table in (("developmentTools", "DEVELOPMENT_TOOLS"), ("creationTools", "CREATION_TOOLS"),
+                            ("browserTools", "BROWSER_TOOLS")):
             block = panel.split(f"readonly property var {prop}: [", 1)[1].split("\n    ]", 1)[0]
             self.assertEqual(re.findall(r'\["([a-z-]+)", "', block), list(self.helper[table]))
         for language in ("en", "es"):
@@ -171,10 +172,66 @@ class CatalogToolTests(unittest.TestCase):
             "distribution": lambda: "fedora",
             "ensure_flathub": lambda: 0,
             "flathub_scope": lambda: "--user",
-            "install_flatpak_app": lambda ref, _entry: 0 if ref == "app/fr.handbrake.ghb//stable" else 1,
+            "install_flatpak_app": lambda ref, _entry, **_kwargs: 0 if ref == "app/fr.handbrake.ghb//stable" else 1,
         }):
             self.assertEqual(self.helper["execute"]("install-tool", "handbrake"), 0)
         self.assertEqual(self.helper["owned_tools"](), {"handbrake": {"flatpak": "--user"}})
+
+    def install_from_flathub(self, name, distribution, machine="x86_64"):
+        installs = []
+        with patch.dict(self.functions, {
+            "available": lambda _path: False,
+            "distribution": lambda: distribution,
+            "ensure_flathub": lambda: 0,
+            "flathub_scope": lambda: "--user",
+            "install_flatpak_app": lambda ref, _entry, *, warning="": installs.append((ref, warning)) or 0,
+        }), patch("platform.machine", return_value=machine):
+            return self.helper["execute"]("install-tool", name), installs
+
+    def test_browsers_without_a_package_come_from_flathub_and_warn_if_unverified(self):
+        warning = "startmenu.browser_unverified_warning"
+        expected = {
+            "brave": ("app/com.brave.Browser//stable", ""),
+            "librewolf": ("app/io.gitlab.librewolf-community//stable", ""),
+            "zen": ("app/app.zen_browser.zen//stable", ""),
+            "chrome": ("app/com.google.Chrome//stable", warning),
+            "vivaldi": ("app/com.vivaldi.Vivaldi//stable", warning),
+            "edge": ("app/com.microsoft.Edge//stable", warning),
+        }
+        for distribution in ("fedora", "arch"):
+            for name, install in expected.items():
+                if distribution == "arch" and name in ("librewolf", "vivaldi"):
+                    continue
+                with self.subTest(distribution=distribution, name=name):
+                    self.assertEqual(self.install_from_flathub(name, distribution), (0, [install]))
+                    self.assertEqual(self.helper["owned_tools"]()[name], {"flatpak": "--user"})
+
+    def test_librewolf_and_vivaldi_on_arch_use_their_packages(self):
+        for name in ("librewolf", "vivaldi"):
+            with self.subTest(name=name):
+                result, run = self.install(name, "n", [{"bash"}, {"bash"}], preview=f"{name}\n")
+                self.assertIsNone(result)
+                run.assert_not_called()
+                self.assertIn(f"/usr/bin/pacman -S --noconfirm -- {name}", self.output.getvalue())
+
+    def test_edge_is_refused_outside_x86_64(self):
+        self.assertEqual(self.install_from_flathub("edge", "fedora", "aarch64"), (1, []))
+        self.assertFalse(self.record.exists())
+        with patch("platform.machine", return_value="aarch64"):
+            self.assertFalse(self.helper["tool_supported"]("edge"))
+            self.assertTrue(self.helper["tool_supported"]("brave"))
+
+    def test_handbrake_on_arch_keeps_using_its_package(self):
+        result, run = self.install("handbrake", "n", [{"bash"}, {"bash"}], preview="handbrake\n")
+        self.assertIsNone(result)
+        run.assert_not_called()
+        self.assertIn("pacman -S", self.output.getvalue())
+
+    def test_any_launcher_of_a_browser_counts_as_installed(self):
+        for name, path in (("chromium", "/usr/bin/chromium-browser"), ("chromium", "/usr/bin/chromium"),
+                           ("brave", "/usr/bin/brave")):
+            with self.subTest(path=path), patch.dict(self.functions, {"available": {path}.__contains__}):
+                self.assertEqual(self.helper["installed_tools"](), [name])
 
     def test_tool_actions_need_a_floating_terminal_and_a_known_tool(self):
         main = self.helper["main"]
