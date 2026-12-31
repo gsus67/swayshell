@@ -42,7 +42,7 @@ class WorkspaceAppearanceTests(unittest.TestCase):
         self.assertNotRegex(theme, r"workspace(?:Inactive|Absent)Opacity")
         self.assertNotRegex(widget, r"(?m)^\s*opacity:")
         icon_button = (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8")
-        self.assertIn("opacity: button.showWorkspaceMarker ? 0 : 1", icon_button)
+        self.assertNotRegex(icon_button, r"opacity:[^\n]*showWorkspaceMarker")
         editor = (ROOT / "shell/modules/startmenu/BarLayoutEditor.qml").read_text(encoding="utf-8")
         self.assertNotRegex(editor, r"workspace(?:Inactive|Absent)Opacity")
         self.assertRegex(editor, r'status === "active"\s+\? Theme\.text : Theme\.muted')
@@ -465,16 +465,25 @@ ShellRoot {
             height: Theme.controlHeight
             settings: ({count: 1})
             screen: ({name: "TEST"})
-            services: ({workspaces: {values: [[1, "1"], [6, "6: gpq"]].map(([number, name]) => ({
+            services: ({workspaces: {values: [[1, "1"], [6, "6: gpq largo"]].map(([number, name]) => ({
                 number, name, monitor: {name: "TEST"}, active: false, urgent: false, occupied: true}))}})
         }
     }
 
     Timer {
         interval: 100
+        repeat: true
         running: true
+        property bool narrowed: false
         onTriggered: {
             const buttons = bar.children[1].children.filter(item => item.workspaceIndicator);
+            if (!narrowed) {
+                // An elided name in a button of fractional width gives a fractional caption.
+                buttons[1].elideLabel = true;
+                buttons[1].width = 40.5;
+                narrowed = true;
+                return;
+            }
             console.log("RESULT " + JSON.stringify({least: Math.round(10 * Theme.barScale),
                 buttons: Array.from(buttons).map(button => {
                     const line = button.children.find(item => item.objectName === "occupiedMark");
@@ -489,10 +498,175 @@ ShellRoot {
         digit, named = result["buttons"]
         self.assertTrue(digit["visible"])
         self.assertTrue(named["visible"])
-        self.assertEqual(digit["line"], max(result["least"], digit["caption"]))
+        self.assertEqual(digit["line"], max(result["least"], math.ceil(digit["caption"])))
         self.assertGreater(named["caption"], result["least"])
-        self.assertEqual(named["line"], named["caption"])
-        self.assertLessEqual(named["line"], named["button"])
+        # Whole pixels, like the double line that takes its place when urgent.
+        self.assertNotEqual(named["caption"], int(named["caption"]))
+        self.assertEqual(named["line"], math.ceil(named["caption"]))
+        self.assertLessEqual(named["line"], math.ceil(named["button"]))
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_current_workspace_shows_a_readable_number_in_every_theme(self):
+        themes = sorted(path.stem for path in (ROOT / "themes").glob("*.json"))
+        samples = self._probe("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    id: root
+    readonly property var themes: THEMES
+
+    Item {
+        Workspaces.Widget {
+            id: bar
+            width: implicitWidth
+            height: Theme.controlHeight
+            settings: ({count: 2})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: [1, 2].map(number => ({
+                number, name: String(number), monitor: {name: "TEST"}, active: number === 1,
+                urgent: false, occupied: true}))}})
+        }
+    }
+
+    function drawn(button) {
+        const row = button.children[1];
+        let caption = null;
+        for (const child of row.children) {
+            for (const line of child.children) {
+                if (line.objectName === "caption")
+                    caption = line;
+            }
+        }
+        const square = button.children[0];
+        const behind = square.visible ? square.color : button.color;
+        return {label: caption.text, opacity: button.opacity * row.opacity * caption.opacity,
+            contrast: Theme.contrast(caption.color, behind), alpha: behind.a,
+            accented: behind.toString() === Theme.barAccent.toString(),
+            holds: !square.visible || square.width >= row.width && square.height >= row.height
+                && square.width <= button.width && square.height <= button.height};
+    }
+
+    Timer {
+        interval: 100
+        repeat: true
+        running: true
+        property int combo: 0
+        property bool applied: false
+        property var samples: []
+        onTriggered: {
+            const theme = root.themes[Math.floor(combo / 4)];
+            const panelMode = combo % 4 < 2 ? "light" : "dark";
+            const look = combo % 2 === 0 ? "swayshell" : "catppuccin";
+            if (!applied) {
+                Theme.themeName = theme;
+                Theme.panelMode = panelMode;
+                Theme.barLook = look;
+                applied = true;
+                return;
+            }
+            const buttons = bar.children[1].children.filter(item => item.workspaceIndicator);
+            samples.push({theme, panelMode, look, buttons: Array.from(buttons).map(root.drawn)});
+            applied = false;
+            if (++combo === 4 * root.themes.length) {
+                console.log("RESULT " + JSON.stringify(samples));
+                Qt.quit();
+            }
+        }
+    }
+}
+""".replace("THEMES", json.dumps(themes)))
+        self.assertIn("crystalshell", themes)
+        self.assertEqual(len(samples), 4 * len(themes))
+        for sample in samples:
+            with self.subTest(theme=sample["theme"], light=sample["panelMode"], look=sample["look"]):
+                current, other = sample["buttons"]
+                self.assertEqual(current["label"], "1")
+                self.assertEqual(current["opacity"], 1)
+                self.assertEqual(current["alpha"], 1)
+                self.assertGreaterEqual(current["contrast"], 4.5)
+                self.assertTrue(current["holds"])
+                # Only the current one sits on the accent.
+                self.assertTrue(current["accented"])
+                self.assertFalse(other["accented"])
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_urgent_mark_stays_inside_the_border_of_the_current_workspace(self):
+        samples = self._probe("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    id: root
+    readonly property var themes: ["cielo", "crystalshell", "eleven"]
+
+    FloatingWindow {
+        implicitWidth: 400
+        implicitHeight: 100
+
+        Workspaces.Widget {
+            id: bar
+            x: 100
+            y: 40
+            width: implicitWidth
+            height: Theme.controlHeight
+            settings: ({count: 1})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: [{number: 1, name: "1", monitor: {name: "TEST"},
+                active: true, urgent: true, occupied: true}]}})
+        }
+    }
+
+    Timer {
+        interval: 40
+        repeat: true
+        running: true
+        property int combo: 0
+        property bool applied: false
+        property int ticks: 0
+        property var samples: []
+        onTriggered: {
+            const theme = root.themes[Math.floor(combo / 4)];
+            const panelMode = combo % 4 < 2 ? "light" : "dark";
+            const look = combo % 2 === 0 ? "swayshell" : "catppuccin";
+            if (++ticks > 300) {
+                console.log("Tiempo agotado");
+                Qt.quit();
+            } else if (!applied) {
+                Theme.themeName = theme;
+                Theme.panelMode = panelMode;
+                Theme.barLook = look;
+                applied = true;
+            } else {
+                const button = bar.children[1].children.find(item => item.workspaceIndicator);
+                button.forceActiveFocus();
+                if (!button.activeFocus)
+                    return;
+                const mark = button.children.find(item => item.objectName === "stateMark");
+                samples.push({theme, panelMode, look, marked: mark.visible, border: button.border.width,
+                    top: mark.y, bottom: mark.y + mark.height, height: button.height});
+                applied = false;
+                if (++combo === 4 * root.themes.length) {
+                    console.log("RESULT " + JSON.stringify(samples));
+                    Qt.quit();
+                }
+            }
+        }
+    }
+}
+""")
+        self.assertEqual(len(samples), 12)
+        self.assertTrue(any(sample["marked"] for sample in samples))
+        for sample in samples:
+            if sample["marked"]:
+                with self.subTest(theme=sample["theme"], light=sample["panelMode"], look=sample["look"]):
+                    self.assertGreater(sample["border"], 0)
+                    self.assertGreaterEqual(sample["top"], 0)
+                    self.assertLessEqual(sample["bottom"], sample["height"] - sample["border"])
 
     def _probe(self, qml):
         with tempfile.TemporaryDirectory() as directory:

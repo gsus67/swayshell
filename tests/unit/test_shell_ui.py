@@ -882,7 +882,8 @@ ShellRoot {
             self.assertTrue(sway_look["flat"])
             self.assertEqual((sway_look["bar"], sway_look["status"], sway_look["clock"]), (0, 21, 0))
             self.assertEqual(sway_look["font"], "JetBrainsMono Nerd Font")
-            self.assertEqual(sway_look["mark"], [True, 10, 10, "#445566"])
+            # The accent square holds the number of the current workspace.
+            self.assertEqual(sway_look["mark"], [True, 19, 19, "#445566"])
             # An inactive workspace label is never faded: a faded ink would fall under the 4.5:1 of the bar.
             self.assertEqual(sway_look["inactive"], 1)
             self.assertEqual(sway_look["defaultInk"], catppuccin["defaultInk"])

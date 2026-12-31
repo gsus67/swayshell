@@ -9,8 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La línea doble de un área urgente ya no es más estrecha que la de «en uso» (#687).** Bajo un número
-  estrecho quedaba más corta: ahora tiene el mismo ancho mínimo y ocupa siempre píxeles enteros.
+- **El área de trabajo actual vuelve a mostrar su número (#687).** En el aspecto `swayshell`, el
+  predeterminado, se pintaba como un cuadrado de acento en lugar del número. Ahora el número se lee sobre ese
+  cuadrado, con la tinta que contrasta con el acento, en todos los temas, en claro y en oscuro.
 - **Las áreas urgentes se distinguen mejor (#687).** Una urgente con ventanas que no es la actual se
   diferenciaba de una «en uso» solo por el color: ahora lleva una línea doble. Y en las barras con relleno,
   el área actual no mostraba que era urgente: ahora toma la tinta de aviso y cambia el relleno por un borde
@@ -18,7 +19,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **La barra vuelve a distinguir las áreas en uso (#687).** Las áreas con ventanas y las vacías solo se
   diferenciaban por el tono del número, casi igual en algunos temas. Ahora las que tienen ventanas llevan
   además una línea bajo el número (bajo todo el nombre, si es más ancho), en todos los temas, con barra
-  sólida o de cristal y en cada pantalla. El área actual mantiene su cuadrado de acento (o su relleno) y no
+  sólida o de cristal y en cada pantalla. El área actual va sobre un cuadrado de acento (o un relleno) y no
   lleva línea. Una urgente con ventanas que no es la actual lleva siempre la línea doble; con el puntero o
   el foco encima, si la tinta de aviso no se lee, la muestra también el área actual urgente, para no
   confundirla con la de «en uso».

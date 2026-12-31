@@ -130,10 +130,12 @@ Rectangle {
         usable || staticDisplay ? "" : I18n.t("ui.control_unavailable")].filter(text => text !== "").join(", ")
     Accessible.onPressAction: if (usable) clicked()
 
+    // The accent square of the current workspace, behind its number: it grows with a long name.
     Rectangle {
         anchors.centerIn: parent
-        width: Theme.workspaceMarkerSize
-        height: width
+        width: Math.min(button.width,
+            Math.max(Theme.workspaceMarkerSize, Math.ceil(captionRow.width) + Theme.scaled(4)))
+        height: Math.min(button.height, Math.max(Theme.workspaceMarkerSize, captionRow.height))
         color: Theme.barAccent
         visible: button.showWorkspaceMarker
     }
@@ -198,11 +200,10 @@ Rectangle {
                     ? Math.min(implicitWidth, Math.max(0, button.width - button.iconWidth - captionRow.spacing))
                     : implicitWidth
                 elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
-                color: button.accentFilled
+                color: button.accentFilled || button.showWorkspaceMarker
                     ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
                     : button.onBarHover ? Theme.barHoverInk(button.stateInk)
                     : button.stateInk
-                opacity: button.showWorkspaceMarker ? 0 : 1
                 font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
                 font.pixelSize: button.textSize
                 font.bold: button.highlighted && !button.flatControl && !button.externalSurface
@@ -241,9 +242,10 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         // Centered in the room under the content, and flush with the bottom where there is none (the shortest
-        // bar): the text and the icon keep what they paint, the mark never leaves the button.
-        anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height * button.iconScale) / 2
-            - height) / 2))
+        // bar): the text and the icon keep what they paint, the mark never leaves the button. It stays
+        // inside the border of the current urgent workspace.
+        anchors.bottomMargin: Math.max(button.border.width,
+            Math.floor(((button.height - captionRow.height * button.iconScale) / 2 - height) / 2))
         // On a workspace it is never narrower than the line for one in use (occupiedMark), in whole pixels.
         width: button.stateShape === "dot" ? 2 * line + 1
             : button.workspaceIndicator ? Math.max(Math.round(10 * Theme.barScale), Math.ceil(captionRow.width))
@@ -278,7 +280,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height) / 2 - height) / 2))
         // Never shorter than under a single digit, and as wide as a long name.
-        width: Math.max(Math.round(10 * Theme.barScale), captionRow.width)
+        width: Math.max(Math.round(10 * Theme.barScale), Math.ceil(captionRow.width))
         height: Math.max(2, Theme.scaled(2))
         color: caption.color
         visible: button.workspaceIndicator && button.occupied && !button.highlighted && !button.urgent

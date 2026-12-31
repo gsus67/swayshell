@@ -440,7 +440,7 @@ Cada barra muestra solo los workspaces de su pantalla: el rango fijo y, después
 los existentes fuera del rango (incluidos los que solo tienen nombre).
 Las áreas en uso (con ventanas) llevan el número con la tinta normal de la barra y
 una línea debajo; las vacías, existan o no, el número atenuado. El área actual se
-resalta con un cuadrado de acento o un relleno y no lleva esa línea. Una urgente
+resalta con su número sobre un cuadrado de acento o un relleno y no lleva esa línea. Una urgente
 toma la tinta de aviso: si tiene ventanas y no es la actual, cambia la línea por
 una doble; si es la actual, cambia el cuadrado o el relleno por un borde de acento.
 El lector de pantalla describe cada área como actual o en uso y añade que es
@@ -610,7 +610,7 @@ aplican a cada pastilla. Consulta el
 [tema común](DISENO.md#tema-común) para editar el color base y el acento.
 
 `bar.look` ajusta la densidad y los controles. `swayshell` (predeterminado)
-atenúa los espacios de trabajo inactivos, marca el activo con un cuadrado y
+atenúa el número de los espacios de trabajo vacíos, marca el activo con un cuadrado de acento y
 usa una celda de 27 px para iconos con texto cuando la barra mide 26 px.
 `catppuccin` dimensiona los controles según la altura de la barra.
 Un nombre de apariencia desconocido usa `swayshell`.
