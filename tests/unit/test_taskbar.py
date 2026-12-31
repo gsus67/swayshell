@@ -293,6 +293,11 @@ class TaskbarTests(unittest.TestCase):
                 self.assertEqual(data[surface], expected)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_closed_picker_builds_no_thumbnails(self):
+        data = self.probe(PICKER_LAZY_PROBE)
+        self.assertEqual(data, {"closed": 0, "toggled": 2, "measured": True, "reclosed": 0})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_picker_destroyed_while_open_no_longer_holds_the_pictures(self):
         data = self.probe(PICKER_DESTROY_PROBE)
         self.assertEqual(data, {"open": 1, "destroyed": 0})
@@ -3223,6 +3228,66 @@ ShellRoot {
                 loader.active = false;
             } else {
                 root.result.destroyed = mock.notices;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+PICKER_LAZY_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    QtObject { id: mock }
+    Window {
+        visible: true; width: 600; height: 600
+        Item {
+            id: anchor
+            width: 40; height: 40
+            property var modelData: root.group([2, 3])
+        }
+        Item { Taskbar.TaskPicker { id: picker; taskbar: mock; popupType: Controls.Popup.Item } }
+    }
+    function group(ids) {
+        const windows = ids.map(id => ({id: id, title: "w" + id}));
+        return {window: windows[0], windows: windows};
+    }
+    function cards(parent) {
+        let found = parent.objectName === "thumbnail" ? 1 : 0;
+        for (const child of parent.children ?? []) found += cards(child);
+        return found;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        property real placed: 0
+        onTriggered: {
+            if (step === 0) {
+                picker.parent = anchor;
+                anchor.modelData = root.group([2, 3, 4]);
+            } else if (step === 1) {
+                root.result.closed = root.cards(picker.contentItem);
+                anchor.modelData = root.group([2, 3]);
+                picker.toggle(anchor);
+                // Read before the event loop runs again: the size it is placed with.
+                root.result.toggled = root.cards(picker.contentItem);
+                placed = picker.implicitWidth;
+            } else if (step === 2) {
+                root.result.measured = placed > 2 * picker.cardGap + 200 && placed === picker.implicitWidth;
+                picker.close();
+            } else if (step === 3) {
+                anchor.modelData = root.group([2, 3, 4]);
+            } else {
+                root.result.reclosed = root.cards(picker.contentItem);
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }

@@ -12,7 +12,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las miniaturas de un icono agrupado salen donde las del ratón** (#685). Al pulsar un icono con
   varias ventanas, en la barra de tareas y en el dock, las miniaturas salían lejos del icono. Ahora son
   las mismas que al pasar el ratón, centradas sobre el icono sin salirse de la pantalla. Cada icono
-  tiene su propio selector en lugar de compartir uno que se movía al pulsar.
+  tiene su propio selector en lugar de compartir uno que se movía al pulsar. Sus miniaturas se crean
+  solo al abrirlo, para que los selectores cerrados no frenen la barra ni el dock.
 - **Una sola marca para las ventanas agrupadas** (#686). Los dos cantos apilados se sustituyen por un
   trazo discreto junto al icono, igual con dos ventanas que con más; con una no hay marca.
 

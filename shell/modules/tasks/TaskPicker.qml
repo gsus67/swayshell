@@ -20,6 +20,8 @@ Controls.Popup {
     // Their ids, as text: a tree read or a new title gives new objects for the same windows.
     readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
     readonly property ListModel rows: ListModel {}
+    // The cards exist only while it is open: built for every closed picker, they would slow the bar.
+    property bool loaded: false
     // After the new cards have been built.
     readonly property Timer keyboardLater: Timer {
         interval: 0
@@ -55,12 +57,13 @@ Controls.Popup {
         }
         close();
         parent = button;
-        // Laid out before it is placed.
-        grid.forceLayout();
+        // Built and laid out before it is placed, so it is centred with its size.
+        loaded = true;
+        syncCards();
         open();
     }
     function syncCards(): void {
-        TaskbarModel.syncRows(rows, windowIds ? windowIds.split(" ") : []);
+        TaskbarModel.syncRows(rows, loaded && windowIds ? windowIds.split(" ") : []);
         grid.forceLayout();
         // The row of the card with the keyboard may have changed.
         for (let i = 0; i < cards.count; ++i)
@@ -106,13 +109,16 @@ Controls.Popup {
     Component.onDestruction: countNotice(false)
 
     onWindowIdsChanged: syncCards()
-    Component.onCompleted: syncCards()
     onOpened: {
         current = 0;
         focusCard(0);
         if (typeof taskbar?.refreshTree === "function") taskbar.refreshTree();
     }
-    onClosed: holding = false
+    onClosed: {
+        holding = false;
+        loaded = false;
+        rows.clear();
+    }
 
     popupType: Controls.Popup.Window
     focus: true
