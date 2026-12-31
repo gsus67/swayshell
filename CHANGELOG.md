@@ -16,7 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   código ARM. Hay botón **Actualizar Android** y **Eliminar → Compatibilidad** lo quita, preguntando aparte
   antes de borrar aplicaciones y datos. La descarga viene de `ota.waydro.id` y de los servidores de
   SourceForge, excepción añadida a la regla 1 y solo al pulsar Instalar o Actualizar. Con solo una gráfica
-  NVIDIA avisa y deja seguir. Sin probar todavía en un equipo real.
+  NVIDIA avisa y deja seguir. Si las imágenes que quedaron son de la otra variante (con o sin Play Store),
+  se sustituyen. El actualizador interno de Android se desactiva. Al instalar un `.apk` de una aplicación
+  que ya estaba, no se afirma que se haya actualizado. Sin probar todavía en un equipo real.
 
 ## v0.1.138
 

@@ -34,6 +34,8 @@ TASK_RUNNER = Path(__file__).resolve().parents[2] / "core/task_runner.py"
 # Waydroid runs x86_64 Android: native code built only for ARM does not run there.
 SUPPORTED_ABIS = {"x86_64", "x86"}
 MANIFEST_LIMIT = 8 * 1024 * 1024
+# The longest application id Android admits: no longer string of the manifest is read.
+STRING_LIMIT = 255
 PACKAGE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+")
 
 
@@ -47,31 +49,36 @@ class ApkError(Exception):
 
 def manifest_package(data):
     """The application id in the binary AndroidManifest.xml of an .apk."""
-    strings = []
+    pool = None
     offset = struct.unpack_from("<H", data, 2)[0]
     while offset + 8 <= len(data):
         kind, header, size = struct.unpack_from("<HHI", data, offset)
         if size < 8:
             break
-        if kind == 0x0001:  # String pool
+        if kind == 0x0001 and pool is None:  # String pool: its strings are read only when asked for.
             count, _styles, flags, start = struct.unpack_from("<IIII", data, offset + 8)
-            utf8 = bool(flags & 0x100)
-            for index in range(min(count, len(data) // 4)):
-                position = offset + start + struct.unpack_from("<I", data, offset + header + 4 * index)[0]
-                strings.append(pool_string(data, position, utf8))
+            pool = count, offset + header, offset + start, bool(flags & 0x100)
         elif kind == 0x0102:  # The first start of an element is <manifest>.
             extension = offset + header
             first, width, attributes = struct.unpack_from("<HHH", data, extension + 8)
             for index in range(attributes):
                 _namespace, name, raw = struct.unpack_from("<III", data, extension + first + width * index)
-                if raw != 0xFFFFFFFF and strings[name] == "package":
-                    return strings[raw]
+                if raw != 0xFFFFFFFF and string_at(data, pool, name) == "package":
+                    return string_at(data, pool, raw)
             break
         offset += size
     raise ValueError("No package name in the manifest")
 
 
+def string_at(data, pool, index):
+    if pool is None or index >= pool[0]:
+        raise ValueError("No such string in the manifest")
+    _count, offsets, start, utf8 = pool
+    return pool_string(data, start + struct.unpack_from("<I", data, offsets + 4 * index)[0], utf8)
+
+
 def pool_string(data, position, utf8):
+    """One string of the pool; "" if it is too long to be one that is looked for."""
     if utf8:
         # Two lengths, characters and then bytes, each of one byte or of two.
         position += 2 if data[position] & 0x80 else 1
@@ -79,11 +86,15 @@ def pool_string(data, position, utf8):
         if length & 0x80:
             length = (length & 0x7F) << 8 | data[position + 1]
             position += 1
+        if length > STRING_LIMIT:
+            return ""
         return data[position + 1:position + 1 + length].decode("utf-8", errors="replace")
     length = struct.unpack_from("<H", data, position)[0]
     if length & 0x8000:
         length = (length & 0x7FFF) << 16 | struct.unpack_from("<H", data, position + 2)[0]
         position += 2
+    if length > STRING_LIMIT:
+        return ""
     return data[position + 2:position + 2 + 2 * length].decode("utf-16-le", errors="replace")
 
 
@@ -107,9 +118,13 @@ def inspect(value):
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
             information = archive.getinfo("AndroidManifest.xml")
-            if information.file_size > MANIFEST_LIMIT:
-                raise ValueError("Manifest too large")
-            package = manifest_package(archive.read(information))
+            # Android reads only these two; the others cannot be inflated within a limit.
+            if (information.file_size > MANIFEST_LIMIT
+                    or information.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                raise ValueError("Manifest too large or compressed in another way")
+            # A read with a size inflates no more than it asks for, whatever the file declares.
+            with archive.open(information) as member:
+                package = manifest_package(member.read(MANIFEST_LIMIT))
     except (OSError, KeyError, IndexError, ValueError, RuntimeError, struct.error,
             zipfile.BadZipFile, NotImplementedError) as error:
         raise ApkError("startmenu.android_apk_invalid") from error

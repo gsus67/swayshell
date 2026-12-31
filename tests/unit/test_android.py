@@ -85,13 +85,8 @@ class InitTest(AndroidTest):
             with self.subTest(kind):
                 self.assertEqual(android.init_command(variant), [
                     "/usr/bin/sudo", "--", "/usr/bin/env", "PYTHONUNBUFFERED=1", "/usr/bin/waydroid", "init",
-                    "-c", "https://ota.waydro.id/system", "-v", "https://ota.waydro.id/vendor", "-s", kind,
+                    "-f", "-c", "https://ota.waydro.id/system","-v", "https://ota.waydro.id/vendor", "-s", kind,
                 ])
-
-    def test_a_cut_install_is_forced_again(self):
-        (self.state / "waydroid.cfg").touch()
-        command = android.init_command("")
-        self.assertEqual(command[command.index("init") + 1], "-f")
 
     def test_update_refuses_a_stored_channel_of_another_site(self):
         configuration = self.state / "waydroid.cfg"
@@ -109,11 +104,91 @@ class InitTest(AndroidTest):
         self.patch(android, "confirm", return_value=True)
         download = self.patch(android, "download", return_value=0)
         session = self.patch(android, "configure_session")
+        self.patch(android, "stop_session")
+        self.patch(android, "run_elevated", return_value=0)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(android.install("", self.host()), 1)
         download.assert_called_once()
         session.assert_not_called()
         self.assertEqual(self.said, ["startmenu.android_no_images"])
+
+
+class VariantTest(AndroidTest):
+    """Images that stayed from a former install, and the variant asked for now."""
+
+    def setUp(self):
+        super().setUp()
+        (self.state / "images").mkdir()
+        self.images = [self.state / "images" / name for name in ("system.img", "vendor.img")]
+        for image in self.images:
+            image.write_bytes(b"old")
+        self.patch(android, "WAYDROID", str(self.waydroid))
+        self.patch(android, "blocker", return_value="")
+        self.patch(android, "only_nvidia", return_value=False)
+        self.patch(android, "confirm", return_value=True)
+        self.patch(android, "stop_session")
+        self.patch(android, "configure_session", return_value=True)
+        self.patch(android.android_handler, "configure")
+        self.download = self.patch(android, "download", return_value=0)
+        self.elevated = self.patch(android, "run_elevated", return_value=0)
+
+    def store(self, kind, off=True, root="https://ota.waydro.id"):
+        properties = "[properties]\nwaydroid.updater.disabled = true\n" if off else ""
+        (self.state / "waydroid.cfg").write_text(
+            f"[waydroid]\nsystem_ota = {root}/system/lineage/waydroid_x86_64/{kind}.json\n"
+            f"vendor_ota = {root}/vendor/waydroid_x86_64/MAINLINE.json\n{properties}", encoding="utf-8")
+
+    def install(self, variant):
+        def downloaded(host, command):
+            for image in self.images:
+                image.write_bytes(b"new")
+            return 0
+
+        self.download.side_effect = downloaded
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(android.install(variant, self.host()), 0)
+        return [call.args[1] for call in self.elevated.call_args_list], printed.getvalue()
+
+    def test_the_other_variant_is_replaced(self):
+        for stored, variant in (("VANILLA", "gapps"), ("GAPPS", "")):
+            with self.subTest(stored):
+                self.store(stored)
+                self.elevated.reset_mock()
+                self.download.reset_mock()
+                commands, _printed = self.install(variant)
+                self.assertEqual(commands, [android.prepare_command([str(image) for image in self.images])])
+                self.assertEqual(self.download.call_args.args[1], android.init_command(variant))
+
+    def test_the_same_variant_is_not_downloaded_again(self):
+        self.store("GAPPS")
+        commands, _printed = self.install("gapps")
+        self.assertEqual(commands, [])
+        self.download.assert_not_called()
+
+    def test_the_updater_is_turned_off_without_downloading(self):
+        self.store("VANILLA", off=False)
+        commands, _printed = self.install("")
+        self.assertEqual(commands, [android.prepare_command(), android.regenerate_command()])
+        self.download.assert_not_called()
+
+    def test_images_of_another_source_are_kept_and_said(self):
+        self.store("VANILLA", root="https://example.org")
+        commands, printed = self.install("gapps")
+        self.assertEqual(commands, [])
+        self.download.assert_not_called()
+        self.assertIn(android.t("startmenu.android_variant_unknown"), printed)
+
+    def test_the_root_program_drops_old_images_and_turns_off_the_updater(self):
+        path = self.state / "waydroid.cfg"
+        path.write_text("[waydroid]\nsystem_datetime = 5\n[properties]\nro.kept = 1\n", encoding="utf-8")
+        subprocess.run([sys.executable, "-I", "-c", android.PREPARE_SCRIPT, str(path), str(self.images[0]),
+                        str(self.state / "images/missing.img")], check=True)
+        self.assertFalse(self.images[0].exists())
+        parser = android.configuration()
+        self.assertFalse(parser.has_section("waydroid"))
+        self.assertEqual(parser["properties"]["ro.kept"], "1")
+        self.assertTrue(android.updater_disabled())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
 
 
 class BlockerTest(AndroidTest):
@@ -165,6 +240,24 @@ class ApkTest(AndroidTest):
         value = self.apk("lib/arm64-v8a/a.so", "lib/armeabi-v7a/a.so")
         self.assertEqual(self.rejected(value), "startmenu.android_apk_arm_only")
 
+    def test_a_long_string_of_the_manifest_is_not_read(self):
+        data = manifest("a." + "b" * android_handler.STRING_LIMIT)
+        self.assertEqual(android_handler.manifest_package(data), "")
+
+    def test_only_the_strings_asked_for_are_read(self):
+        data = bytearray(manifest("org.example.app"))
+        struct.pack_into("<I", data, 16, 0xFFFFFFFF)  # A pool that claims four thousand million strings.
+        pool_string = android_handler.pool_string
+        with patch.object(android_handler, "pool_string", side_effect=pool_string) as read:
+            self.assertEqual(android_handler.manifest_package(bytes(data)), "org.example.app")
+        self.assertEqual(read.call_count, 2)
+
+    def test_a_manifest_compressed_in_another_way_is_not_inflated(self):
+        path = self.directory / "packed.apk"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_BZIP2) as archive:
+            archive.writestr("AndroidManifest.xml", manifest("org.example.app"))
+        self.assertEqual(self.rejected(str(path)), "startmenu.android_apk_invalid")
+
     def test_invalid_files(self):
         text = self.directory / "text.apk"
         text.write_text("not a zip", encoding="utf-8")
@@ -177,12 +270,72 @@ class ApkTest(AndroidTest):
                 self.assertEqual(self.rejected(value), "startmenu.android_apk_invalid")
 
 
+class ApkResultTest(AndroidTest):
+    """Waydroid does not say whether an .apk was installed."""
+
+    def install(self, before, after):
+        self.patch(android, "WAYDROID", str(self.waydroid))
+        self.patch(android, "installed", return_value=True)
+        self.patch(android, "confirm", return_value=True)
+        self.patch(android, "start_session", return_value=True)
+        self.patch(android, "output", return_value="")
+        lists = [before]
+        self.patch(android, "applications", side_effect=lambda: lists.pop() if lists else after)
+        self.patch(android, "wait_until", side_effect=lambda ready, timeout: ready())
+        note = self.patch(android.task_progress, "note")
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = android.install_apk(self.apk(), self.host())
+        return result, [call.args[0] for call in note.call_args_list]
+
+    def message(self, key):
+        return android.t(key, name="app.apk")
+
+    def test_a_new_application_is_installed(self):
+        result = self.install(["android"], ["android", "org.example.app"])
+        self.assertEqual(result, (0, [self.message("startmenu.android_apk_installed")]))
+
+    def test_an_application_that_was_there_is_not_announced_as_installed(self):
+        result = self.install(["org.example.app"], ["org.example.app"])
+        self.assertEqual(result, (0, [self.message("startmenu.android_apk_unconfirmed")]))
+
+    def test_an_unread_former_list_proves_nothing(self):
+        result = self.install([], ["org.example.app"])
+        self.assertEqual(result, (0, [self.message("startmenu.android_apk_unconfirmed")]))
+
+    def test_an_application_that_does_not_appear_failed(self):
+        self.assertEqual(self.install(["android"], ["android"]), (1, []))
+        self.assertEqual(self.said, ["startmenu.android_apk_failed"])
+
+
 class SessionTest(AndroidTest):
     def test_status_of_the_session(self):
         output = self.patch(android, "output", return_value="Session:\tSTOPPED\n")
         self.assertFalse(android.session_running())
         output.return_value = "Session:\tRUNNING\n"
         self.assertTrue(android.session_running())
+
+    def clock(self):
+        now = [0.0]
+        self.patch(android.time, "monotonic", side_effect=lambda: now[0])
+        self.patch(android.time, "sleep", side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+    def test_a_session_that_left_because_the_old_one_was_closing_is_started_again(self):
+        self.clock()
+        run = self.patch(android.subprocess, "run", return_value=subprocess.CompletedProcess([], 0))
+        self.patch(android, "session_running", side_effect=lambda: run.call_count >= 2)
+        self.patch(android, "output", return_value="1\n")
+        self.assertTrue(android.start_session())
+        self.assertEqual(run.call_count, 2)
+
+    def test_the_restart_waits_for_the_old_session_to_be_gone(self):
+        self.clock()
+        running = self.patch(android, "session_running", side_effect=[True, True, False])
+        start = self.patch(android, "start_session", return_value=True)
+        self.patch(android, "stop_session")
+        self.patch(android, "output", return_value="true\n")
+        self.assertTrue(android.configure_session())
+        self.assertEqual(running.call_count, 3)
+        self.assertEqual(start.call_count, 2)
 
     def test_a_session_that_does_not_start_installs_nothing(self):
         self.patch(android, "WAYDROID", str(self.waydroid))

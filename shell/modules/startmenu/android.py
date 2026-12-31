@@ -27,6 +27,7 @@ SUDO = "/usr/bin/sudo"
 ENV = "/usr/bin/env"
 RM = "/usr/bin/rm"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
+PYTHON = "/usr/bin/python3"
 WAYDROID = "/usr/bin/waydroid"
 # The only source of the Android images (AGENTS.md, rule 1). The Fedora package ships these empty.
 SYSTEM_CHANNEL = "https://ota.waydro.id/system"
@@ -34,8 +35,8 @@ VENDOR_CHANNEL = "https://ota.waydro.id/vendor"
 CHANNEL_ROOT = "https://ota.waydro.id/"
 
 STATE = Path("/var/lib/waydroid")
-# Download sizes of the images, to tell the person before they accept.
-DOWNLOAD_SIZES = {"": "1,04 GB", "gapps": "1,38 GB"}
+# Download sizes of the images, to tell the person before they accept, written as their language does.
+DOWNLOAD_SIZES = {"": "startmenu.android_size_vanilla", "gapps": "startmenu.android_size_gapps"}
 SYSTEM_TYPES = {"": "VANILLA", "gapps": "GAPPS"}
 FREE_BYTES_NEEDED = 6 * 10**9
 
@@ -43,6 +44,32 @@ ACTIONS = ("install-android", "update-android", "remove-android", "install-apk")
 PROGRESS = re.compile(r"\[Downloading\]\s*([0-9]+(?:\.[0-9]+)?)\s*MB\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*MB")
 PACKAGE_LINE = re.compile(r"^\s*packageName:\s*(\S+)\s*$", re.MULTILINE)
 SESSION_TIMEOUT = 180
+# A session that is still closing keeps its D-Bus name and makes a new one leave: it is started again.
+RELAUNCH_SECONDS = 10
+UPDATER_OFF = "waydroid.updater.disabled"
+# Runs as root. Turns off the updater inside Android (rule 3) in the properties Waydroid applies. With
+# image paths, they are of another variant: they go, and what Waydroid noted of their download too.
+PREPARE_SCRIPT = """
+import configparser, os, sys, tempfile
+path, stale = sys.argv[1], sys.argv[2:]
+config = configparser.ConfigParser(interpolation=None)
+config.read(path, encoding="utf-8")
+if stale:
+    config.remove_section("waydroid")
+    for image in stale:
+        if os.path.lexists(image):
+            os.remove(image)
+if not config.has_section("properties"):
+    config.add_section("properties")
+config.set("properties", "waydroid.updater.disabled", "true")
+os.umask(0o022)
+os.makedirs(os.path.dirname(path), exist_ok=True)
+descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
+with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+    config.write(output)
+os.chmod(temporary, 0o644)
+os.replace(temporary, path)
+"""
 
 
 @dataclass
@@ -103,9 +130,9 @@ def only_nvidia():
 
 
 def init_command(variant):
-    # An install that was cut leaves the configuration behind: Waydroid then needs -f to download again.
-    force = ["-f"] if (STATE / "waydroid.cfg").is_file() else []
-    return [SUDO, "--", ENV, "PYTHONUNBUFFERED=1", WAYDROID, "init", *force,
+    # The configuration is written before (and an install that was cut leaves it): without -f, Waydroid
+    # may take Android for installed and download nothing.
+    return [SUDO, "--", ENV, "PYTHONUNBUFFERED=1", WAYDROID, "init", "-f",
             "-c", SYSTEM_CHANNEL, "-v", VENDOR_CHANNEL, "-s", SYSTEM_TYPES[variant]]
 
 
@@ -113,15 +140,51 @@ def upgrade_command():
     return [SUDO, "--", ENV, "PYTHONUNBUFFERED=1", WAYDROID, "upgrade"]
 
 
-def official_channels():
-    """Whether an update would download from the approved site: Waydroid uses what it stored."""
+def regenerate_command():
+    """Waydroid writes again what Android reads at startup, without downloading."""
+    return [SUDO, "--", WAYDROID, "upgrade", "--offline"]
+
+
+def prepare_command(stale=()):
+    return [SUDO, "--", PYTHON, "-I", "-c", PREPARE_SCRIPT, str(STATE / "waydroid.cfg"), *stale]
+
+
+def configuration():
+    """waydroid.cfg, or None if it cannot be read."""
     parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read_string((STATE / "waydroid.cfg").read_text(encoding="utf-8"))
-        channels = [parser["waydroid"][key] for key in ("system_ota", "vendor_ota")]
-    except (OSError, UnicodeError, KeyError, configparser.Error):
-        return False
-    return all(channel.startswith(CHANNEL_ROOT) for channel in channels)
+    except (OSError, UnicodeError, configparser.Error):
+        return None
+    return parser
+
+
+def channels():
+    """The addresses Waydroid stored for the two images, or () if they are not there."""
+    parser = configuration()
+    try:
+        return tuple(parser["waydroid"][key] for key in ("system_ota", "vendor_ota")) if parser else ()
+    except KeyError:
+        return ()
+
+
+def official_channels():
+    """Whether an update would download from the approved site: Waydroid uses what it stored."""
+    stored = channels()
+    return bool(stored) and all(channel.startswith(CHANNEL_ROOT) for channel in stored)
+
+
+def stored_type():
+    """The variant of the images of the approved site: VANILLA, GAPPS, or "" if it is not known."""
+    if not official_channels():
+        return ""
+    name = channels()[0].rsplit("/", 1)[-1].removesuffix(".json")
+    return name if name in SYSTEM_TYPES.values() else ""
+
+
+def updater_disabled():
+    parser = configuration()
+    return bool(parser) and parser.get("properties", UPDATER_OFF, fallback="") == "true"
 
 
 class Progress:
@@ -219,12 +282,22 @@ def session_command():
 
 
 def start_session():
-    if not session_running():
-        started = subprocess.run(session_command(), check=False, timeout=30,  # noqa: S603 - fixed command
-                                 stdin=subprocess.DEVNULL)
-        if started.returncode:
+    """Starts Android, again while no session runs, and waits for it to answer."""
+    deadline = time.monotonic() + SESSION_TIMEOUT
+    launch_after = 0.0
+    while True:
+        if not session_running():
+            if time.monotonic() >= launch_after:
+                started = subprocess.run(session_command(), check=False, timeout=30,  # noqa: S603 - fixed command
+                                         stdin=subprocess.DEVNULL)
+                if started.returncode:
+                    return False
+                launch_after = time.monotonic() + RELAUNCH_SECONDS
+        elif output("prop", "get", "sys.boot_completed").strip() == "1":
+            return True
+        if time.monotonic() >= deadline:
             return False
-    return wait_until(lambda: output("prop", "get", "sys.boot_completed").strip() == "1")
+        time.sleep(2)
 
 
 def configure_session():
@@ -235,7 +308,8 @@ def configure_session():
     if output("prop", "get", "persist.waydroid.multi_windows").strip() != "true":
         return False
     stop_session()
-    return start_session()
+    # The old session still answers for a moment: the new one is started once it is gone.
+    return wait_until(lambda: not session_running(), timeout=60) and start_session()
 
 
 def run_elevated(host, command):
@@ -251,12 +325,26 @@ def install(variant, host):
     if not os.path.isfile(WAYDROID) and (package := host.install_command()) is None:
         host.say("startmenu.maintenance_unavailable")
         return 1
-    download_needed = not images()
+    present = images()
+    configured = (STATE / "waydroid.cfg").is_file()
+    kind = stored_type()
+    # Images of the other variant are replaced; so is a configuration of another site that has none.
+    replace = (bool(kind) and kind != SYSTEM_TYPES[variant]) or (configured and not kind and not present)
+    download_needed = replace or not present or not configured
+    prepare = download_needed or not updater_disabled()
+    stale = [str(STATE / "images" / name) for name in ("system.img", "vendor.img")] if replace else []
+    second = init_command(variant) if download_needed else regenerate_command() if prepare else None
     with task_progress.copied_output() as shown:
         if download_needed:
-            print(t("startmenu.android_source", size=DOWNLOAD_SIZES[variant]))
+            print(t("startmenu.android_source", size=t(DOWNLOAD_SIZES[variant])))
             print(t("startmenu.android_variant_gapps" if variant else "startmenu.android_variant_vanilla"))
-        for command in (package, init_command(variant) if download_needed else None):
+        elif not kind:
+            print(t("startmenu.android_variant_unknown"))
+        if replace and present:
+            print(t("startmenu.android_replace"))
+        if prepare:
+            print(t("startmenu.android_updater_off"))
+        for command in (package, second):
             if command:
                 print(t("startmenu.terminal_command", command=" ".join(command)))
         print(t("startmenu.android_firewall"))
@@ -267,6 +355,10 @@ def install(variant, host):
         return None
     if package and (result := run_elevated(host, package)):
         return result
+    if prepare:
+        stop_session()
+        if result := run_elevated(host, prepare_command(stale)):
+            return result
     if download_needed:
         task_progress.status(t("startmenu.android_preparing"))
         if result := download(host, init_command(variant)):
@@ -275,6 +367,8 @@ def install(variant, host):
         if not images():
             host.say("startmenu.android_no_images")
             return 1
+    elif prepare and (result := run_elevated(host, regenerate_command())):
+        return result
     task_progress.status(t("startmenu.android_starting"))
     if not configure_session():
         host.say("startmenu.android_session_failed")
@@ -295,10 +389,14 @@ def update(host):
     command = upgrade_command()
     with task_progress.copied_output() as shown:
         print(t("startmenu.android_update_source"))
+        if not updater_disabled():
+            print(t("startmenu.android_updater_off"))
         print(t("startmenu.terminal_command", command=" ".join(command)))
     if not confirm("startmenu.android_update_confirm", review=shown.getvalue()):
         return None
     stop_session()
+    if not updater_disabled() and (result := run_elevated(host, prepare_command())):
+        return result
     if result := download(host, command):
         return result
     if not images():
@@ -307,6 +405,11 @@ def update(host):
     task_progress.note(t("startmenu.android_updated"))
     print(t("startmenu.android_updated"))
     return 0
+
+
+def applications():
+    """The ids of the Android applications, or [] if Waydroid does not say."""
+    return PACKAGE_LINE.findall(output("app", "list"))
 
 
 def install_apk(value, host):
@@ -325,13 +428,17 @@ def install_apk(value, host):
     if not start_session():
         host.say("startmenu.android_session_failed")
         return 1
+    before = applications()
     output("app", "install", value, timeout=300)
-    # Waydroid does not report a failed installation: the list of applications does.
-    if not wait_until(lambda: package in PACKAGE_LINE.findall(output("app", "list")), timeout=60):
+    # Waydroid does not report a failed installation, nor versions: only an application that was not
+    # there and now is proves it. For one that was there, or an unread list, success is not claimed.
+    if not wait_until(lambda: package in applications(), timeout=60):
         host.say("startmenu.android_apk_failed")
         return 1
-    task_progress.note(t("startmenu.android_apk_installed", name=name))
-    print(t("startmenu.android_apk_installed", name=name))
+    key = ("startmenu.android_apk_installed" if before and package not in before
+           else "startmenu.android_apk_unconfirmed")
+    task_progress.note(t(key, name=name))
+    print(t(key, name=name))
     return 0
 
 

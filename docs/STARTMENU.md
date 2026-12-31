@@ -1649,7 +1649,9 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
 
 Solo en Fedora. **Instalar → Compatibilidad → Aplicaciones Android** instala
 Waydroid desde los repositorios de Fedora y descarga Android, sin Play Store ni
-sus servicios. **Aplicaciones Android con Play Store** es la opción aparte.
+sus servicios. **Aplicaciones Android con Play Store** es la opción aparte. Si
+quedaban imágenes de la otra variante, se descargan las elegidas y se conservan
+las aplicaciones y los datos.
 La ventana de progreso enseña antes el origen, el tamaño aproximado y los
 comandos, pregunta una sola vez y muestra el porcentaje de la descarga. Tras el
 «Sí», la descarga no se puede cancelar desde la ventana; si se corta, vuelve a
@@ -1664,7 +1666,8 @@ pulsar la fila para repetirla.
   clic en un `.apk` la instala. Las que solo traen código ARM se rechazan: el
   procesador es x86 y no funcionarían.
 - **Actualizar Android** aparece en Compatibilidad cuando ya está instalado.
-  Cierra las aplicaciones Android abiertas.
+  Cierra las aplicaciones Android abiertas. El actualizador interno de Android
+  queda desactivado (`waydroid.updater.disabled`).
 - **Eliminar → Compatibilidad → Quitar las aplicaciones Android** quita el
   paquete, las entradas del menú y la asociación de `.apk`. Pregunta aparte antes
   de borrar aplicaciones y datos; solo un «sí» explícito los borra.
