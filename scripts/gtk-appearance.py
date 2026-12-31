@@ -5,7 +5,6 @@ import json
 import math
 import os
 import re
-import shlex
 import stat
 import subprocess
 import sys
@@ -17,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shell/modules/star
 from default_apps import NAUTILUS, file_manager, xdg_environment
 from swayshell.config import atomic_bytes, configured_language, xdg_dir
 from swayshell.i18n import t, using_language
+from swayshell.wallpapers import UNSAFE_TEXT
 
 BEGIN = b"/* BEGIN swayshell */"
 END = b"/* END swayshell */"
@@ -26,6 +26,8 @@ GSETTINGS = "/usr/bin/gsettings"
 SWAYMSG = "/usr/bin/swaymsg"
 NOTIFY = "/usr/bin/notify-send"
 THUNAR_SWAY_CRITERIA = '[app_id="^[Tt]hunar$"]'
+# Same set as UNSAFE_INCLUDE_PATH in sway-autostart.py: `:`, `#` and `~` are literal between quotes.
+UNSAFE_RULE_PATH = re.compile(r"[\\$\x60;,*?\[\]{}]")
 THUNAR_OPACITY_STATE = "thunar-opacity"
 THUNAR_SETTINGS_STATE = "thunar-settings"  # present once THUNAR_SETTINGS have been applied
 MIN_OPACITY = 0.1
@@ -406,11 +408,12 @@ def thunar_opacity_path():
 
 def thunar_for_window_command():
     script = str(Path(__file__).resolve())
-    if any(char in script for char in "\r\n;,"):
+    if UNSAFE_TEXT.search(script) or UNSAFE_RULE_PATH.search(script):
         raise ValueError("Invalid GTK appearance helper path")
+    # Sway takes the outer quotes off before /bin/sh reads the command: the inner ones stay.
     return (
         f"for_window {THUNAR_SWAY_CRITERIA} exec --no-startup-id "
-        f"/usr/bin/python3 -B {shlex.quote(script)} apply-opacity"
+        f"/usr/bin/python3 -B \"'{script}'\" apply-opacity"
     )
 
 
@@ -465,7 +468,10 @@ def _sway_socket_ready():
 
 def apply_sway_thunar_opacity(opacity):
     level = normalize_opacity(opacity)
-    commands = sway_thunar_commands(level)
+    try:
+        commands = sway_thunar_commands(level)
+    except ValueError:
+        return False  # the CSS alone gives the translucency
     if not _sway_socket_ready():
         return False
     try:
@@ -533,11 +539,14 @@ def replace_css(current, block):
     if BEGIN not in current and END not in current:
         separator = b"\n" if current and not current.endswith(b"\n") else b""
         return current + separator + block
-    before, _, rest = current.partition(BEGIN + b"\n")
-    _, end, after = rest.partition(END + b"\n")
-    if not end or current.count(BEGIN) != 1 or current.count(END) != 1:
+    # By lines, so that CRLF endings and a last line without one are recognized too.
+    lines = current.splitlines(keepends=True)
+    starts = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == BEGIN]
+    ends = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == END]
+    if (len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]
+            or current.count(BEGIN) != 1 or current.count(END) != 1):
         raise ValueError("Invalid swayshell GTK block")
-    return before + block + after
+    return b"".join(lines[:starts[0]]) + block + b"".join(lines[ends[0] + 1:])
 
 
 def is_dark(palette):
@@ -557,7 +566,7 @@ def ini_settings(current, dark, icon_theme):
     # or when we wrote it as a stopgap and left the note that says so.
     plain = {name.encode("ascii") for name in PAPIRUS_THEMES.values()}
     owned = plain if icon_theme in plain else {icon_theme}
-    notes = re.compile(rb"^[ \t]*" + re.escape(PROVISIONAL_ICONS) + rb"=([^\r\n]*)", re.MULTILINE)
+    notes = re.compile(rb"^[ \t]*" + re.escape(PROVISIONAL_ICONS) + rb"=([^\r\n]*)(?:\r?\n|$)", re.MULTILINE)
     noted = {name.strip() for index in settings for name in notes.findall(sections[index])}
     names = [name.strip() for index in settings for name in icons.findall(sections[index])]
     written = [name for name in names if name in noted or name.startswith(generated)]
@@ -573,30 +582,44 @@ def ini_settings(current, dark, icon_theme):
     removed = [key for key, _ in items] + ([PROVISIONAL_ICONS] if icon_theme else [])
     keys = b"|".join(re.escape(key) for key in removed)
     managed = re.compile(rb"^[ \t]*(?:" + keys + rb")[ \t]*=[^\r\n]*(?:\r?\n|$)", re.MULTILINE)
+
+    def live_note(match):
+        # A note about a name that is gone is stale: it would claim a later pick of that name.
+        return match[0] if match[1].strip() in names else b""
+
     if settings:
         for index in settings:
             header, separator, body = sections[index].partition(b"\n")
             inserted = setting if index == settings[-1] else b""
-            sections[index] = header + (separator or newline) + inserted + managed.sub(b"", body)
+            body = notes.sub(live_note, managed.sub(b"", body))
+            sections[index] = header + (separator or newline) + inserted + body
         return b"".join(sections), sync_icons
     separator = newline if current and not current.endswith(b"\n") else b""
     return current + separator + b"[Settings]" + newline + setting, sync_icons
 
 
-def update_file(path, transform):
+def managed_content(path):
+    """The bytes of a GTK file swayshell may write (empty when missing), or None for a linked one."""
     # Dotfile managers own linked files. Skip them without stopping other GTK updates.
     if path.parent.is_symlink() or path.is_symlink():
-        return False
-    backup = path.with_name(path.name + ".swayshell.bak")
-    if backup.is_symlink():
+        return None
+    if path.with_name(path.name + ".swayshell.bak").is_symlink():
         raise ValueError("GTK configuration links are unsupported")
     exists = path.exists()
     if exists and not path.is_file():
         raise ValueError("Invalid GTK configuration file")
-    current = path.read_bytes() if exists else b""
+    return path.read_bytes() if exists else b""
+
+
+def update_file(path, transform):
+    current = managed_content(path)
+    if current is None:
+        return False
     updated = transform(current)
     if updated == current:
         return True
+    backup = path.with_name(path.name + ".swayshell.bak")
+    exists = path.exists()
     if exists and not backup.exists():
         # Exclusive creation preserves the first copy, including concurrent launches.
         try:
@@ -823,11 +846,19 @@ def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
     icon_setting = icon_theme.encode("ascii") if icon_theme else None
     sync_icons = bool(icon_theme)
 
+    # Both settings files are read before anything is written: GTK 3, GTK 4 and gsettings change
+    # their icon theme together or not at all.
+    for version in blocks:
+        try:
+            current = managed_content(config / f"gtk-{version}.0" / "settings.ini")
+        except (OSError, ValueError):
+            current = None  # reported below, when the file is updated
+        sync_icons = sync_icons and current is not None and ini_settings(current, dark, icon_setting)[1]
+    if not sync_icons:
+        icon_setting = None
+
     def update_settings(current):
-        nonlocal sync_icons
-        updated, owns_icons = ini_settings(current, dark, icon_setting)
-        sync_icons = sync_icons and owns_icons
-        return updated
+        return ini_settings(current, dark, icon_setting)[0]
 
     errors = []
     for version, block in blocks.items():

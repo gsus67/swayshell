@@ -237,6 +237,12 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(self.save()[1]["error"], "display.error_config_unreadable")
         self.assertFalse(self.path.exists())
 
+    def test_the_quoted_include_of_a_path_with_spaces_counts_before_the_file_exists(self):
+        # The other form that sway-autostart.py writes: without the file, only the line says it.
+        self.config.write_text(f"include /.'{self.path}'\n")
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.save(), (0, {"ok": True}))
+
     def test_a_dynamic_include_does_not_stop_saving(self):
         self.include(before="include '$(/usr/bin/true)'\n")
         self.assertEqual(self.save(), (0, {"ok": True}))

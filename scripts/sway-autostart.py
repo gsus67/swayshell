@@ -42,6 +42,7 @@ from swayshell.sway_config import (  # noqa: E402 - lib goes on sys.path first
     BEGIN,
     DEFAULT_WALLPAPER,
     END,
+    MAX_CONFIG_BYTES,
     WALLPAPER,
     append_block,
     block_bounds,
@@ -63,6 +64,7 @@ from swayshell.sway_reload import (  # noqa: E402 - lib goes on sys.path first
 )
 from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
     DEFAULT_IMAGE,
+    UNSAFE_TEXT,
     WallpaperError,
     default_desktop_line,
     listener_lines,
@@ -75,7 +77,27 @@ from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
 DISABLED = b"#swayshell-disabled# "
 MANAGED_INCLUDE = b"# swayshell replacement include"
 MANAGED_BASE = b"# swayshell generated base"
-BASE_INCLUDE = b"include " + os.fsencode(shlex.quote(str(ROOT / "config/sway-base.conf")))
+# Sway reads these as syntax or as a pattern; `:`, `#` and `~` reach it as part of the path.
+UNSAFE_INCLUDE_PATH = re.compile(r"[\\$\x60;,*?\[\]{}]")
+
+
+def include_argument(path):
+    """`path` as the argument of a Sway include that still reaches wordexp(3) as one word."""
+    text = str(path)
+    # Sway strips the quotes of an argument that begins with one, so these need another start.
+    # Bare, wordexp(3) would also expand a `~` that follows `=` or `:`.
+    if re.search(r"[\s()&|<>]|[=:]~", text):
+        return f"/.'{text}'"
+    return shlex.quote(text)
+
+
+def unsafe_include_path(path):
+    """Whether `path` cannot be written literally in an include, not even quoted."""
+    text = str(path)
+    return not path.is_absolute() or bool(UNSAFE_TEXT.search(text) or UNSAFE_INCLUDE_PATH.search(text))
+
+
+BASE_INCLUDE = b"include " + os.fsencode(include_argument(ROOT / "config/sway-base.conf"))
 SYSTEM_CONFIG = b"/etc/sway/config"
 PROFILE_BEGIN = b"# BEGIN swayshell (Sway on tty1)"
 PROFILE_END = b"# END swayshell (Sway on tty1)"
@@ -358,11 +380,11 @@ def session_target_start(content, source, session_file=SESSION_TARGET_FILE):
 
 def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, systemd_session=True,
                autostart=AUTOSTART):
-    include = shlex.quote(str(keybindings))
+    include = include_argument(keybindings)
     block = [PORTAL_ENVIRONMENT, *([SYSTEMD_SESSION_INCLUDE] if systemd_session else []),
              autostart, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP, *WINDOW_RULES]
     block.extend(bindings)
-    outputs = shlex.quote(str(keybindings.with_name(OUTPUTS_FILE)))
+    outputs = include_argument(keybindings.with_name(OUTPUTS_FILE))
     block.extend((b"include " + os.fsencode(include), b"include " + os.fsencode(outputs), *colors, *wallpaper_lines))
     return append_block(content, BEGIN, block, END)
 
@@ -459,9 +481,24 @@ def bound_combos(content, source):
 
 def missing_default_bindings(content, source, keybindings):
     """The managed bindings that `content` (without the managed block) still lacks."""
-    include = f"\ninclude {shlex.quote(str(keybindings))}".encode()
+    include = f"\ninclude {include_argument(keybindings)}".encode()
     existing, _ = bound_combos(content + include, source)
     return [line for combo, line in DEFAULT_BINDINGS.items() if combo_key(combo) not in existing]
+
+
+def settings_lines(path):
+    """The lines of the Settings file; anything but a small regular file is refused, never waited on."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError(t("autostart.regular_user_file", path=path))
+        with open(descriptor, "rb", closefd=False) as handle:
+            data = handle.read(MAX_CONFIG_BYTES + 1)
+    finally:
+        os.close(descriptor)
+    if len(data) > MAX_CONFIG_BYTES:
+        raise ValueError(t("autostart.regular_user_file", path=path))
+    return data.splitlines()
 
 
 def shortcuts_untouched(content, source, keybindings):
@@ -476,7 +513,7 @@ def shortcuts_untouched(content, source, keybindings):
     try:
         own = b"\n".join(line for line in lines if line != BASE_INCLUDE)
         expanded = expand_config(own.decode(), source, None)["config"].encode()
-        saved = keybindings.read_bytes().splitlines() if os.path.lexists(keybindings) else []
+        saved = settings_lines(keybindings) if os.path.lexists(keybindings) else []
     except (OSError, ValueError, RuntimeError):
         return False
     if any(SHORTCUT_DIRECTIVE.search(b" ".join(config_words(line)))
@@ -701,11 +738,16 @@ def refresh_login_blocks():
     paths = [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
     if os.environ.get("ZDOTDIR"):
         paths.append(home / os.environ["ZDOTDIR"] / ".zprofile")
-    elif "ZDOTDIR" not in os.environ and zsh_sets_zdotdir(home):
+    elif zsh_sets_zdotdir(home):
         print(t("autostart.zdotdir_unknown"), file=sys.stderr)
     succeeded = True
-    for path in {path.resolve(): path for path in paths}.values():
+    seen = set()
+    for path in paths:
         try:
+            target = path.resolve()
+            if target in seen:
+                continue
+            seen.add(target)
             if path.is_file() and split_block(path.read_bytes(), PROFILE_BEGIN, PROFILE_END) is not None:
                 update_login_profile(path, uninstall=False, preview=False)
         except (OSError, RuntimeError, ValueError) as error:
@@ -911,8 +953,14 @@ def add_new_shortcuts(keybindings):
     original = config.read_bytes()
     lines = original.splitlines(keepends=True)
     parts = split_block(original)
-    include = b"include " + os.fsencode(shlex.quote(str(keybindings))) + b"\n"
-    if parts is None or NEW_SHORTCUTS_MARK + b"\n" in lines or include not in lines:
+    if parts is None or NEW_SHORTCUTS_MARK + b"\n" in lines:
+        return
+    if unsafe_include_path(keybindings):
+        raise ValueError(t("autostart.keybindings_path", path=keybindings))
+    include = b"include " + os.fsencode(include_argument(keybindings)) + b"\n"
+    begin, end = block_bounds(lines)
+    # The same line outside the block is the user's own: nothing is written there.
+    if include not in lines[begin + 1:end]:
         return
     content = b"".join(parts)
     target = config.resolve()
@@ -921,7 +969,7 @@ def add_new_shortcuts(keybindings):
     # write_file replaces the file, so a read-only one has to be refused here, as the installer does.
     if not os.access(target, os.W_OK):
         raise PermissionError(t("autostart.file_writable", target=target))
-    index = lines.index(include)
+    index = lines.index(include, begin + 1, end)
     lines[index:index] = [line + b"\n" for line in new_shortcuts(content, target)]
     write_file(target, b"".join(lines), target.stat().st_mode & 0o777)
     # Sway already loaded the previous text, and without the installer nothing else reloads it.
@@ -971,8 +1019,11 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
                 header = b""
             converted = header + MANAGED_BASE + b"\n" + BASE_INCLUDE + b"\n" + converted
         keybindings = keybindings or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf"
-        if not keybindings.is_absolute() or any(char in str(keybindings) for char in "\r\n;,"):
+        if unsafe_include_path(keybindings):
             raise ValueError(t("autostart.keybindings_path", path=keybindings))
+        base = ROOT / "config/sway-base.conf"
+        if BASE_INCLUDE in converted.splitlines() and unsafe_include_path(base):
+            raise ValueError(t("autostart.base_path", path=base))
         preserved = preserved_wallpaper_lines(original) if parts is not None else []
         palette = sway_palette(keybindings.parent)
         # Managed listener lines of an older version (no `before-sleep`) are replaced by the
@@ -1127,15 +1178,15 @@ def main():
                     colors = client_colors(palette)
                     paths = (args.path,) if args.path else default_sway_configs()
                     wallpaper = theme_wallpaper(palette)
-                    results = [update_client_colors(path, colors, preview=preview, wallpaper=wallpaper)
-                               for path in paths]
+                    results = {path: update_client_colors(path, colors, preview=preview, wallpaper=wallpaper)
+                               for path in paths}
                     # An explicit --path targets another setup: leave the real session and foot alone.
                     if not preview and args.path is None:
-                        # Without a managed block the session keeps the user's own colors.
-                        managed = [result for result in results if result is not None]
-                        # A class the user redefines in any managed config is left alone.
-                        live = [rule for rule in (*colors, wallpaper)
-                                if managed and all(rule in result for result in managed)]
+                        # Sway reads only one of them, ~/.sway/config first. Without a managed block
+                        # there, the session keeps the user's own colors.
+                        read = next((results[path] for path in reversed(paths) if path.is_file()), None)
+                        # A class the user redefines after the block is left alone.
+                        live = [rule for rule in (*colors, wallpaper) if read is not None and rule in read]
                         if live:
                             apply_client_colors(live)
                         try:
