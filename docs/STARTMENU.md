@@ -1648,8 +1648,8 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
 ### Aplicaciones Android (Waydroid)
 
 Solo en Fedora. **Instalar → Compatibilidad → Aplicaciones Android** instala
-Waydroid desde los repositorios de Fedora y descarga Android, sin servicios de
-Google. **Aplicaciones Android con Google** es la opción aparte, con Google Play.
+Waydroid desde los repositorios de Fedora y descarga Android, sin Play Store ni
+sus servicios. **Aplicaciones Android con Play Store** es la opción aparte.
 La ventana de progreso enseña antes el origen, el tamaño aproximado y los
 comandos, pregunta una sola vez y muestra el porcentaje de la descarga. Tras el
 «Sí», la descarga no se puede cancelar desde la ventana; si se corta, vuelve a

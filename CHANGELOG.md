@@ -10,7 +10,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Aplicaciones Android con Waydroid (solo Fedora).** **Instalar → Compatibilidad** ofrece **Aplicaciones
-  Android** (sin servicios de Google) y, aparte, **Aplicaciones Android con Google**. Un solo «Sí» instala el
+  Android** (sin Play Store) y, aparte, **Aplicaciones Android con Play Store**. Un solo «Sí» instala el
   paquete de Fedora, descarga Android con la barra de porcentaje y lo arranca; cada aplicación sale en el
   menú y abre su ventana. El doble clic en un `.apk` lo instala, y rechaza con su motivo los que solo traen
   código ARM. Hay botón **Actualizar Android** y **Eliminar → Compatibilidad** lo quita, preguntando aparte

@@ -945,8 +945,8 @@ FocusScope {
         return [
             Object.assign(androidEntry("install-android", "startmenu.android"),
                 {description: I18n.t("startmenu.android_description")}),
-            Object.assign(androidEntry("install-android-gapps", "startmenu.android_google"),
-                {description: I18n.t("startmenu.android_google_description")})
+            Object.assign(androidEntry("install-android-gapps", "startmenu.android_gapps"),
+                {description: I18n.t("startmenu.android_gapps_description")})
         ];
     }
 
@@ -1946,7 +1946,7 @@ FocusScope {
             else
                 wallpapers.run("apply", [wallpaperTarget, wallpaperMode, entry.path ?? search.text]);
         } else if (level === "install-gaming" || level === "compatibility") {
-            // The Google variant is its own row and the same action with a value.
+            // The Play Store variant is its own row and the same action with a value.
             if (entry.id === "install-android-gapps")
                 maintenance.run("install-android", "gapps");
             else
