@@ -6,6 +6,7 @@ import QtQuick.Dialogs
 import qs.core
 import qs.ui
 import "../../core/Resolved.js" as Resolved
+import "../../core/SystemIcons.js" as SystemIcons
 import "../../ui/WebIcon.js" as WebIcon
 import "Search.js" as Search
 import "Requirements.js" as Requirements
@@ -181,7 +182,8 @@ FocusScope {
         "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove",
         "remove-creation": "remove", "remove-browsers": "remove", "remove-cybersecurity": "remove"
     })
-    // [tool, glyph] and [tool, glyph, desktop ids]; the icon of an installed app comes from its own launcher.
+    // [tool, glyph] and [tool, glyph, desktop ids]. A packaged icon (shell/icons/web) goes first; without one, an
+    // installed app with desktop ids shows the icon of its own launcher, and any other row keeps the glyph.
     readonly property var developmentTools: [
         ["git", "tool-git"], ["toolchain", "tool-toolchain"], ["python", "tool-python"], ["nodejs", "tool-nodejs"],
         ["neovim", "tool-neovim"], ["ripgrep", "tool-ripgrep"], ["jq", "tool-jq"], ["gh", "tool-gh"]
@@ -255,7 +257,7 @@ FocusScope {
             [maintenanceData.roblox?.id ?? "", maintenanceData.roblox?.icon ?? "", webIcon("roblox")], "Roblox Sober Flatpak"),
         cloudGame("xbox-cloud-gaming", "startmenu.game_xbox_cloud_gaming"),
         cloudGame("geforce-now", "startmenu.game_geforce_now"),
-        item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
+        iconEntry(item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"), "proton-ge"),
         appItem("corsair-hub", "startmenu.game_corsair_hub", [maintenanceData.corsair_hub_id],
             [webIcon("corsair-hub")], "Corsair WebHID", "gamepad")
     ].map(entry => Object.assign(
@@ -327,8 +329,9 @@ FocusScope {
         root: categories,
         "first-steps": firstStepRows,
         install: [
-            ...(nativeInstaller ? [item("install-packages", "startmenu.packages", "package", "Official Packages")] : []),
-            item("install-web-apps", "startmenu.web_apps", "web", "Web apps"),
+            ...(nativeInstaller ? [iconEntry(item("install-packages", "startmenu.packages", "package",
+                "Official Packages"), "menu-packages")] : []),
+            iconEntry(item("install-web-apps", "startmenu.web_apps", "web", "Web apps"), "menu-web-apps"),
             appItem("install-flatpak", "startmenu.flatpak", [],
                 ["flatpak", webIcon("install-flatpak")], "Flatpak", "flatpak"),
             ...(maintenanceData.flatpak && !maintenanceData.flathub
@@ -336,15 +339,19 @@ FocusScope {
                     ["flatpak", webIcon("add-flathub")], "Add Flathub", "flatpak")] : []),
             ...(maintenanceData.aur_supported ? [appItem("install-aur", "startmenu.aur", [],
                 [webIcon("install-aur")], "AUR", "aur")] : []),
-            item("install-messaging", "startmenu.messaging", "chat", "Messaging", true),
-            item("install-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
-            item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
-            item("ai", "startmenu.ai", "robot", "AI", true),
-            item("tools", "startmenu.tools", "tools", "Tools Herramientas", true),
-            item("development", "startmenu.development", "setup", "Development", true),
-            item("creation", "startmenu.creation", "video", "Creation Streaming", true),
-            item("browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true),
-            item("cybersecurity", "startmenu.cybersecurity", "shield", "Cybersecurity Ciberseguridad", true)
+            iconEntry(item("install-messaging", "startmenu.messaging", "chat", "Messaging", true), "menu-messaging"),
+            iconEntry(item("install-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true), "menu-gaming"),
+            iconEntry(item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
+                "menu-compatibility"),
+            iconEntry(item("ai", "startmenu.ai", "robot", "AI", true), "menu-ai"),
+            iconEntry(item("tools", "startmenu.tools", "tools", "Tools Herramientas", true), "menu-tools"),
+            iconEntry(item("development", "startmenu.development", "setup", "Development", true),
+                "menu-development"),
+            iconEntry(item("creation", "startmenu.creation", "video", "Creation Streaming", true), "menu-creation"),
+            iconEntry(item("browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true),
+                "menu-browsers"),
+            iconEntry(item("cybersecurity", "startmenu.cybersecurity", "shield", "Cybersecurity Ciberseguridad", true),
+                "menu-cybersecurity")
         ],
         development: [
             appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
@@ -364,7 +371,7 @@ FocusScope {
                 item("windows-vm-settings", "startmenu.windows_vm_settings", "windows-vm", "Windows virtual machine VM Podman"),
                 item("stop-windows-vm", "startmenu.stop_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
                 item("repair-windows-vm", "startmenu.repair_windows_vm", "windows-vm", "Windows virtual machine VM Podman")
-            ] : [])
+            ].map(entry => Object.assign(entry, {iconName: "swayshell-windows-vm"})) : [])
         ],
         "install-gaming": installGames,
         ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_installer_required"
@@ -372,45 +379,55 @@ FocusScope {
         compatibility: [
             ...(nativeInstaller || maintenanceData.umu ? [Object.assign(
                 appItem("run-exe", "startmenu.game_run_exe", [],
-                    ["application-x-executable"], "exe msi GE-Proton", "run-exe"),
+                    [webIcon("run-exe")], "exe msi GE-Proton", "run-exe"),
                 {description: I18n.t("startmenu.game_run_exe_description")})] : []),
-            Object.assign(item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
+            Object.assign(iconEntry(item("proton-ge", "startmenu.game_proton_ge", "proton-ge",
+                "Proton-GE Flathub Steam"), "proton-ge"),
                 {description: I18n.t("startmenu.game_proton_ge_description")}),
             ...(maintenanceData.distribution === "fedora" ? androidRows() : [])
         ],
         remove: [
-            item("remove-packages", "startmenu.packages", "package", "paquetes packages", true),
-            item("remove-web-apps", "startmenu.web_apps", "web", "Web apps", true),
+            iconEntry(item("remove-packages", "startmenu.packages", "package", "paquetes packages", true),
+                "menu-packages"),
+            iconEntry(item("remove-web-apps", "startmenu.web_apps", "web", "Web apps", true), "menu-web-apps"),
             Object.assign(appItem("remove-flatpak", "startmenu.flatpak", [],
                 ["flatpak", webIcon("install-flatpak")], "Flatpak", "flatpak"), {submenu: true}),
             ...(maintenanceData.aur_supported ? [Object.assign(appItem("remove-aur", "startmenu.aur", [],
                 [webIcon("install-aur")], "AUR", "aur"), {submenu: true})] : []),
-            item("remove-messaging", "startmenu.messaging", "chat", "Messaging", true),
-            item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
-            item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
-            item("remove-ai", "startmenu.ai", "robot", "AI", true),
-            ...(removals.localsend || removals.bitwarden || removals.rustdesk || removals.windows_vm ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
+            iconEntry(item("remove-messaging", "startmenu.messaging", "chat", "Messaging", true), "menu-messaging"),
+            iconEntry(item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true), "menu-gaming"),
+            iconEntry(item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
+                "menu-compatibility"),
+            iconEntry(item("remove-ai", "startmenu.ai", "robot", "AI", true), "menu-ai"),
+            ...(removals.localsend || removals.bitwarden || removals.rustdesk || removals.windows_vm
+                ? [iconEntry(item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true),
+                    "menu-tools")] : []),
             ...(removals.mise || removals.development?.length
-                ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
+                ? [iconEntry(item("remove-development", "startmenu.development", "setup", "Development", true),
+                    "menu-development")] : []),
             ...(removals.creation?.length
-                ? [item("remove-creation", "startmenu.creation", "video", "Creation Streaming", true)] : []),
+                ? [iconEntry(item("remove-creation", "startmenu.creation", "video", "Creation Streaming", true),
+                    "menu-creation")] : []),
             ...(removals.browsers?.length
-                ? [item("remove-browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true)] : []),
+                ? [iconEntry(item("remove-browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true),
+                    "menu-browsers")] : []),
             ...(removals.cybersecurity?.length
-                ? [item("remove-cybersecurity", "startmenu.cybersecurity", "shield",
-                    "Cybersecurity Ciberseguridad", true)] : []),
-            item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
+                ? [iconEntry(item("remove-cybersecurity", "startmenu.cybersecurity", "shield",
+                    "Cybersecurity Ciberseguridad", true), "menu-cybersecurity")] : []),
+            iconEntry(item("remove-modules", "settings.modules", "module-toggle", "Modules", true), "menu-modules")
         ],
         "install-messaging": messagingApps,
         "remove-packages": removalEntries([
             ...(removals.user_packages ? [
-                item("remove-user-packages", "startmenu.user_packages", "user-packages", "User installed packages")
+                iconEntry(item("remove-user-packages", "startmenu.user_packages", "user-packages",
+                    "User installed packages"), "menu-user-packages")
             ] : []),
             ...(removals.packages ? [
-                item("remove-all-packages", "startmenu.all_packages", "all-packages", "All installed packages")
+                iconEntry(item("remove-all-packages", "startmenu.all_packages", "all-packages",
+                    "All installed packages"), "menu-all-packages")
             ] : [])
         ]),
-        "remove-web-apps": removalPicker("remove-web-apps", removals.web_apps, "web"),
+        "remove-web-apps": removalPicker("remove-web-apps", removals.web_apps, "web", webIcon("menu-web-apps")),
         "remove-flatpak": removalPicker("remove-flatpak", removals.flatpak, "flatpak", webIcon("install-flatpak")),
         "remove-aur": removalPicker("remove-aur", removals.aur, "aur", webIcon("install-aur")),
         "remove-messaging": removalEntries(messagingApps.filter(entry => removals.messaging?.includes(entry.id))),
@@ -418,18 +435,19 @@ FocusScope {
             .map(entry => Object.assign({}, entry, {description: ""}))),
         "remove-compatibility": removalEntries([
             ...(removals.proton_ge ? [
-                item("remove-proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE")
+                iconEntry(item("remove-proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE"), "proton-ge")
             ] : []),
             ...(removals.wine ? [
                 appItem("remove-wine", "startmenu.remove_wine", ["wine.desktop"],
-                    ["wine"], "package", "package")
+                    ["wine", webIcon("run-exe")], "package", "package")
             ] : []),
             ...(removals.run_exe ? [
                 appItem("remove-run-exe", "startmenu.remove_run_exe", [],
-                    ["application-x-executable"], "EXE thumbnails", "run-exe")
+                    [webIcon("run-exe")], "EXE thumbnails", "run-exe")
             ] : []),
             ...(removals.umu_launcher ? [
-                item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher", "umu-launcher")
+                iconEntry(item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher",
+                    "umu-launcher"), "umu-launcher")
             ] : []),
             ...(removals.android ? [androidEntry("remove-android", "startmenu.android_remove")] : [])
         ]),
@@ -459,7 +477,8 @@ FocusScope {
                 Object.assign(rustdeskEntry("remove-rustdesk"), {removalAction: "remove-rustdesk"})
             ] : []),
             ...(removals.windows_vm ? [catalogEntry("tools",
-                item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
+                Object.assign(item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm",
+                    "Windows virtual machine VM Podman"), {iconName: "swayshell-windows-vm"}),
                 "windows_vm")] : [])
         ]),
         "remove-modules": removalEntries((removals.modules ?? []).map(entry => ({
@@ -856,6 +875,11 @@ FocusScope {
         return WebIcon.select(maintenanceData.web_icons?.[id]);
     }
 
+    // A packaged icon for a row that keeps its glyph (entry.icon) until there is a file to show.
+    function iconEntry(entry: var, name: string): var {
+        return Object.assign(entry, {webIcon: webIcon(name)});
+    }
+
     function item(id, key, icon, english, submenu = false, order = 0) {
         return {id, label: I18n.t(key), icon, aliases: [english, I18n.fallback[key] ?? ""], submenu, order};
     }
@@ -881,14 +905,14 @@ FocusScope {
 
     function developmentEntry(tool: var, removing: bool): var {
         const [name, glyph] = tool;
-        return Object.assign(item((removing ? "remove-tool-" : "tool-") + name,
-            "startmenu.tool_" + name.replace("-", "_"), glyph, name), toolFields(name, removing));
+        return iconEntry(Object.assign(item((removing ? "remove-tool-" : "tool-") + name,
+            "startmenu.tool_" + name.replace("-", "_"), glyph, name), toolFields(name, removing)), name);
     }
 
     function toolAppEntry(group: string, tool: var, removing: bool): var {
         const [name, glyph, ids] = tool;
         const entry = Object.assign(appItem((removing ? "remove-tool-" : "tool-") + name,
-            "startmenu.tool_" + name.replace("-", "_"), ids, [], name, glyph), toolFields(name, removing));
+            "startmenu.tool_" + name.replace("-", "_"), ids, [webIcon(name)], name, glyph), toolFields(name, removing));
         // Without a launcher (FFmpeg) there is nothing to open: it stays a plain action row.
         return ids.length ? catalogEntry(group, entry, name) : entry;
     }
@@ -2644,9 +2668,12 @@ FocusScope {
                     icon: entry.glyph ?? Icons.glyph(entry.icon ?? "")
                     iconSource: entry.appIcon || entry.iconName
                         ? apps.appIcon(entry.desktopIds ?? [], [entry.iconName ?? "", ...(entry.iconNames ?? [])],
-                            entry.icon === "application" ? "application-x-executable" : "", entry.themeFirst === true) : ""
+                            entry.icon === "application" ? "application-x-executable" : "", entry.themeFirst === true)
+                        : entry.webIcon?.source ?? ""
                     iconTone: String(iconSource) === entry.webIcon?.source ? entry.webIcon.tone : ""
                     iconThumbnail: !!entry.thumbnail
+                    iconBackdrop: entry.appIcon && !entry.thumbnail && SystemIcons.needsFill(iconSource)
+                        ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.light ? 0.06 : 0.25) : Theme.clear
                     plainDetail: !!entry.displayOnly
                     detail: {
                         if (entry.detail) return entry.detail;

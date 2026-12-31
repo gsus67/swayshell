@@ -9,8 +9,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Aplicaciones Android en equipos que no son x86_64** (#679). El aviso dice que hace falta un equipo
-  x86_64, en lugar de afirmar que al procesador le falta SSSE3.
 - **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** ofrece **Aplicaciones
   Android** (sin Play Store) y, aparte, **Aplicaciones Android con Play Store**. Un solo «Sí» instala el
   paquete de Fedora, descarga Android con la barra de porcentaje y lo arranca; cada aplicación sale en el
@@ -30,8 +28,55 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   vista antes del «Sí»; si el contenedor no se puede parar, no se quita ni se borra nada. Una carpeta de datos
   enlazada no se sigue como administrador ni se borra (se dice la ruta y adónde apunta), y un
   `mimeapps.list` enlazado tampoco se sigue: se limpia lo demás y se avisa. Los avisos de trabajo en curso
-  acaban en «…» y, al quitarlo en una terminal, también se dice que Android está quitado. Sin probar todavía
-  en un equipo real.
+  acaban en «…» y, al quitarlo en una terminal, también se dice que Android está quitado. En un equipo que no
+  es x86_64 se avisa de que hace falta uno. Sin probar todavía en un equipo real.
+
+## v0.1.143
+
+- **Print captura un área y la deja en el portapapeles.** Se selecciona con el ratón, la
+  imagen queda copiada como `image/png` para pegarla y además se guarda en `Screenshots`;
+  un aviso dice «Captura copiada». Escape no crea archivos ni cambia el portapapeles, y
+  pulsar otra vez durante la selección no abre un segundo selector. Si no se puede guardar
+  (carpeta sin escritura o `Pictures` que no es una carpeta), Print copia la imagen igualmente
+  y avisa «Captura copiada; no se pudo guardar», y Shift+Print avisa del fallo (#655).
+  Shift+Print pasa a guardar la pantalla completa en un archivo, sin copiarla, y Ctrl+Print
+  sigue copiando la pantalla completa. `grim`, `slurp`, `wl-clipboard` y `libnotify` pasan a
+  la instalación base; si faltan al pulsar una de estas teclas (por ejemplo, tras actualizar),
+  en Fedora se abre una terminal para instalarlos, que pide clave y confirmación. Si la
+  captura del área falla, un aviso lo dice. **Si tienes atajos propios que llaman a
+  `swayshell-keys`, revísalos:** `full` ahora selecciona un área, la guarda y la copia, y
+  `region` guarda la pantalla completa sin abrir el selector.
+- **Más fallos de captura avisan** (#655). Un archivo que no se puede escribir (por ejemplo,
+  con el disco lleno) o una imagen vacía cuentan como fallo y ya no se anuncian como captura
+  guardada. Ctrl+Print, que fallaba en silencio, avisa «No se pudo capturar la pantalla». Si
+  solo falta `libnotify` y la captura falla, se ofrece instalarlo. Si faltan paquetes y no se
+  puede ofrecer instalarlos, un aviso los nombra (cuando `libnotify` está) y se hace la
+  captura que siga siendo posible.
+- **Un selector de área que falla ya avisa** (#655). Cancelar con Escape sigue sin decir
+  nada; cualquier otro fallo de `slurp` avisa «No se pudo capturar la pantalla».
+- **La lista de atajos muestra las tres capturas** (#655): «Capturar un área», «Capturar la
+  pantalla completa» y «Copiar la pantalla».
+- **El análisis de seguridad de las pruebas vuelve a pasar** (#655). El mensaje de una prueba
+  omitida de las capturas ya no se toma por el uso de una ruta temporal.
+- **Los iconos oscuros se distinguen en el menú Inicio.** Los iconos casi negros (Inkscape y OBS
+  Studio) llevan detrás un fondo sutil del tema, en las filas y en las teselas, así se ven sobre un
+  panel oscuro sin alterar el logotipo. Los demás iconos no lo llevan, para no perder contraste. La
+  comprobación de licencias de `shell/icons/CREDITS` ya solo lee rutas locales, no la URL de CC BY (#667).
+- **Créditos e iconos de Instalar corregidos.** `scripts/bundle-icons.py` ya no sustituye por descargas
+  web los iconos tomados de paquetes de Fedora ni `chromium.png` salvo que se nombren, ni siquiera con
+  `--force`. Los dibujos de navegadores y desarrollo pasan a formas macizas, legibles en pequeño. El
+  logotipo de Neovim queda acreditado a Jason Long bajo CC BY 3.0 (#667).
+- **Instalar y Eliminar muestran iconos locales.** Las categorías usan dibujos propios y Chromium, su
+  icono empaquetado. Abrir un programa de Windows, quitar ese lanzador y quitar Wine muestran el icono
+  de Wine empaquetado, no el genérico de ejecutable. Las aplicaciones que aún no tienen fichero
+  conservan su símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`, con el motivo en las que no
+  están en los repositorios oficiales de Fedora. El icono de Wine figura con su licencia en
+  `shell/icons/CREDITS` (#667).
+- **Iconos propios de las aplicaciones en Instalar.** Audacity, Blender, Firefox, GIMP, Inkscape,
+  Kdenlive, Krita, Neovim, OBS Studio y Wireshark muestran el icono de su paquete oficial de
+  Fedora, con su procedencia y licencia en `shell/icons/CREDITS`; se añaden los textos LGPL-2.1 y
+  GPL-3.0. Python conserva su símbolo y queda anotado en `shell/icons/web/PENDIENTES.tsv`: los
+  paquetes oficiales de Fedora no traen su marca (#667).
 
 ## v0.1.142
 

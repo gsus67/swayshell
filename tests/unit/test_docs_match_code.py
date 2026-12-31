@@ -173,7 +173,7 @@ class InstallerGroupsDocTest(unittest.TestCase):
         "drivers": "Controladores y firmware", "firmware": "Controladores y firmware",
         "power": "Energía y brillo", "brightness": "Energía y brillo", "audio": "Audio",
         "privileges": "Privilegios", "lock": "Bloqueo", "windows_vm": "Máquina virtual de Windows",
-        "screenshots": "Capturas", "disks": "Discos", "notifications": "Notificaciones",
+        "disks": "Discos",
         "desktop_integration": "Escritorio", "wifi": "Adaptador Wi-Fi",
     }
     # Offered groups described in prose instead of the table.
@@ -211,8 +211,9 @@ class InstallerGroupsDocTest(unittest.TestCase):
             self.assertIsNotNone(row, f"{group}: falta la fila «{label}»")
             for package in sorted(groups[group]):
                 self.assertIn(f"`{package}`", row, f"{group}: {package}")
-        # libnotify belongs to the notifications group, not to the desktop row.
-        self.assertEqual(groups["notifications"], {"libnotify"})
+        # The Print key tools ship with the base installation, so the prose names them.
+        for package in ("grim", "slurp", "wl-clipboard", "libnotify"):
+            self.assertIn(f"`{package}`", doc)
         desktop = next(row for row in rows if row.startswith("| Escritorio "))
         self.assertNotIn("libnotify", desktop)
 

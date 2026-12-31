@@ -83,6 +83,23 @@ class BundledIconQualityTests(unittest.TestCase):
                 fills = {element.get("fill", "").lower() for element in shapes}
                 self.assertFalse(fills and fills <= WHITE, "all shapes are white")
 
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert requerido")
+    def test_browser_and_development_menu_icons_are_solid_shapes(self):
+        for name in ("menu-browsers", "menu-development"):
+            with self.subTest(icon=name):
+                data = subprocess.run(  # noqa: S603 - resolved rsvg-convert, repository file, no shell
+                    [shutil.which("rsvg-convert"), "-w", "96", "-h", "96", str(BUNDLE / f"{name}.svg")],
+                    capture_output=True, check=True, timeout=60,
+                ).stdout
+                depth, kind, step, _, _, passes, inflated = self.colors["_png_image"](data, check_indices=False)
+                self.assertEqual((depth, kind), (8, 6), "expected an RGBA raster")
+                rows = self.colors["_png_rows"](step, passes, inflated)
+                ink = {(x, y) for y, (_, row) in enumerate(rows) for x, alpha in enumerate(row[3::4]) if alpha > 127}
+                # Pixels with ink two viewBox units around them: thin strokes have next to none.
+                core = sum(all((x + dx, y + dy) in ink for dx in range(-4, 5) for dy in range(-4, 5))
+                           for x, y in ink)
+                self.assertGreater(core / len(ink), 0.3)
+
     def test_every_monochrome_icon_is_recoloured_with_the_theme(self):
         for icon in sorted(MONOCHROME):
             with self.subTest(icon=icon):
@@ -140,6 +157,25 @@ class BundledIconQualityTests(unittest.TestCase):
         body = match.group(0)
         self.assertRegex(body, r"\[\],\s*\[webIcon\(id\),")
         self.assertNotIn('".desktop"', body)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_run_exe_rows_resolve_to_their_own_icon(self):
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        app_item = re.search(r"function appItem\(.*?\n    }\n", panel, re.DOTALL)[0]
+        calls = re.findall(r'appItem\("(?:run-exe|remove-run-exe)",.*?, "run-exe"\)', panel, re.DOTALL)
+        self.assertEqual(len(calls), 2)
+        icon = self.webicons["bundled_icon"]("run-exe")
+        resolver = (ROOT / "shell/core/SystemIcons.js").read_text(encoding="utf-8")
+        script = resolver.removeprefix(".pragma library\n") + app_item + f"""
+            const webIcon = () => ({json.dumps(icon)});
+            const item = (id, key, glyph) => ({{id, icon: glyph}});
+            console.log(JSON.stringify([{", ".join(calls)}].map(entry => resolve(entry.iconNames,
+                {{base: "file:///shell/icons/system/", theme: () => ""}}))));
+        """
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
+            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
+        )
+        self.assertEqual(json.loads(result.stdout), [icon["source"]] * 2)
 
     def test_every_app_entry_uses_the_packaged_icon_before_theme_names_or_installed_entries(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")

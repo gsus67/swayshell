@@ -1245,7 +1245,7 @@ npm, la ventana muestra el comando completo y pregunta antes de ejecutarlo.
   [Pi](https://pi.dev/)
 
 Si el comando de una entrada está en el `PATH` o en `~/.local/bin`, el menú
-indica **Instalado**. El grupo usa un icono de robot y cada entrada muestra el
+indica **Instalado**. El grupo usa `menu-ai.svg` (destellos) y cada entrada muestra el
 icono oficial de la aplicación instalada o, si falta, el icono empaquetado en
 `shell/icons/web/<id>.svg|png` (ver «Iconos empaquetados»). Si tampoco hay
 icono empaquetado, se muestra el glifo de reserva: el menú, la ventana de
@@ -1260,10 +1260,20 @@ menos 64 px por lado (se recomienda 128 px o más, máximo 512 px). Los favicons
 de 16 o 32 px se rechazan: no se empaquetan ni se cargan. Para (re)generarlos
 con la mejor resolución disponible, ejecuta `python3 scripts/bundle-icons.py
 [id…]` con red; el script usa el `curl` del sistema, conserva el icono de mayor
-resolución y no sobrescribe uno bueno con uno peor. Descarta los SVG que no
+resolución y no sobrescribe uno bueno con uno peor. Los tomados de paquetes de
+Fedora y `chromium.png` solo se reemplazan si se nombran, también con
+`--force`; al hacerlo hay que actualizar `shell/icons/CREDITS`. Descarta los SVG que no
 cumplen la lista blanca descrita abajo: esas marcas hay que adaptarlas a mano.
 Las pruebas fallan si algún icono empaquetado es un PNG menor de 64 px o un SVG
 que no la cumple.
+
+Las filas del menú que no representan una aplicación concreta (`menu-*.svg` y
+`toolchain.svg`) usan dibujos propios de swayshell, no oficiales y bajo la
+licencia del repositorio. Las entradas que aún no tienen icono figuran en
+`shell/icons/web/PENDIENTES.tsv` con su destino, su URL oficial y el motivo por
+el que aún no lo tienen. Sin indicar ids, el script las salta; para descargar una hay que
+nombrarla, comprobar la marca y su licencia, acreditarla en
+`shell/icons/CREDITS` y quitar su línea de la lista.
 
 Los iconos de aplicaciones conocidas del sistema (Archivos, Mousepad, mpv, foot,
 imv, btop, Chromium y los genéricos del tema) están en `shell/icons/system/`,
@@ -1273,8 +1283,9 @@ singleton `PackagedIcons` resuelve el icono en este orden: primero el
 empaquetado; después, en el orden de la lista, las fuentes `file:///` y los
 nombres del tema del sistema; y al final el genérico empaquetado
 (`application-x-executable`). En el lanzador de Aplicaciones el tema va primero,
-porque son apps del usuario. Sin icono empaquetado quedan fastfetch y Firefox
-(usan el tema del sistema) y los glifos de la fuente de `Icons.qml`. Las pruebas
+porque son apps del usuario. En `shell/icons/system` no hay icono de fastfetch ni
+de Firefox (usan el tema del sistema; la ventana Instalar sí tiene el de Firefox
+en `shell/icons/web`), ni de los glifos de la fuente de `Icons.qml`. Las pruebas
 `tests/unit/test_packaged_icons.py` y `tests/unit/packaged_icons.test.js` fallan
 si falta un archivo, si un icono no está acreditado o si el resolver usa red o
 caché.

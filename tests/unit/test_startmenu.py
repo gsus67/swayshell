@@ -4161,8 +4161,8 @@ ShellRoot {
                     "With something to remove, Tools must offer settings, stopping and repairing");
                 root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
                     && panel.pages["remove-tools"].some(entry => entry.id === "remove-windows-vm"
-                        && entry.app === "tools:windows_vm"),
-                    "Remove → Tools must offer the Windows VM");
+                        && entry.app === "tools:windows_vm" && entry.iconName === "swayshell-windows-vm"),
+                    "Remove → Tools must offer the Windows VM with its icon");
                 searchVm("root", ["stop-windows-vm", "repair-windows-vm"]);
                 searchVm("remove", ["remove-windows-vm"]);
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,

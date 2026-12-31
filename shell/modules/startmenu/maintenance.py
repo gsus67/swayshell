@@ -354,7 +354,8 @@ AI_URLS = {
     "opencode": "https://opencode.ai/",
     "pi": "https://pi.dev/",
 }
-# Entries with a packaged icon (shell/icons/web) and the page it was taken from; only scripts/bundle-icons.py reads the URLs.
+# Entry ids and their official page, for the icons in shell/icons/web; only scripts/bundle-icons.py reads the URLs.
+# Not every entry has a packaged icon: those listed in shell/icons/web/PENDIENTES.tsv do not have one yet.
 ALL_WEB_ICON_URLS = {
     "steam": STEAM_URL,
     "lutris": LUTRIS_URL,
@@ -376,7 +377,46 @@ ALL_WEB_ICON_URLS = {
     "rustdesk": RUSTDESK_URL,
     "run-exe": WINE_URL,
     "mesa": MESA_URL,
+    # Catalog applications. Those listed in shell/icons/web/PENDIENTES.tsv have no packaged file yet.
+    "git": "https://git-scm.com/",
+    "python": "https://www.python.org/",
+    "nodejs": "https://nodejs.org/",
+    "neovim": "https://neovim.io/",
+    "ripgrep": "https://github.com/BurntSushi/ripgrep",
+    "jq": "https://jqlang.org/",
+    "gh": "https://cli.github.com/",
+    "obs-studio": "https://obsproject.com/",
+    "kdenlive": "https://kdenlive.org/",
+    "audacity": "https://www.audacityteam.org/",
+    "gimp": "https://www.gimp.org/",
+    "inkscape": "https://inkscape.org/",
+    "krita": "https://krita.org/",
+    "blender": "https://www.blender.org/",
+    "handbrake": "https://handbrake.fr/",
+    "ffmpeg": "https://ffmpeg.org/",
+    "firefox": "https://www.firefox.com/",
+    "chromium": "https://www.chromium.org/",
+    "brave": "https://brave.com/",
+    "librewolf": "https://librewolf.net/",
+    "zen": "https://zen-browser.app/",
+    "chrome": "https://www.chrome.com/",
+    "vivaldi": "https://vivaldi.com/",
+    "edge": "https://www.microsoft.com/edge",
+    "nmap": "https://nmap.org/",
+    "wireshark": "https://www.wireshark.org/",
+    "hydra": "https://github.com/vanhauser-thc/thc-hydra",
+    "medusa": "https://github.com/jmk-foofus/medusa",
+    "john": "https://www.openwall.com/john/",
+    "arp-scan": "https://github.com/royhills/arp-scan",
+    "proton-ge": "https://github.com/GloriousEggroll/proton-ge-custom",
+    "umu-launcher": "https://github.com/Open-Wine-Components/umu-launcher",
 }
+# Packaged icons drawn for this project, for menu rows that stand for no single application.
+OWN_ICONS = (
+    "menu-packages", "menu-web-apps", "menu-messaging", "menu-gaming", "menu-compatibility", "menu-ai",
+    "menu-tools", "menu-development", "menu-creation", "menu-browsers", "menu-cybersecurity", "menu-modules",
+    "menu-user-packages", "menu-all-packages", "toolchain",
+)
 CHATGPT_ARCHITECTURES = {"x86_64", "aarch64"}
 CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
 UMU_RPM_MAX_BYTES = 10 * 1024 * 1024
@@ -780,7 +820,7 @@ def capabilities(*, include_removals=False):
         "roblox": {"id": SOBER, "icon": flatpak_app_icon(flathub, SOBER) if flathub else ""},
         "messaging_icons": {name.lower(): flatpak_app_icon(flathub, app_id)
                             for name, app_id in MESSAGING if not valid_web_url(app_id)} if flathub else {},
-        "web_icons": packaged_web_icons(ALL_WEB_ICON_URLS),
+        "web_icons": packaged_web_icons((*ALL_WEB_ICON_URLS, *OWN_ICONS)),
         "window_actions": window_actions(),
         "window_cleanup": sorted(cleanup.WINDOW_ACTIONS),
     }

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
+import "../../core/SystemIcons.js" as SystemIcons
 
 Button {
     id: tile
@@ -35,6 +36,14 @@ Button {
         border.color: Theme.accent
     }
     contentItem: Item {
+        Rectangle {
+            objectName: "iconBackdrop"
+            anchors.fill: image
+            anchors.margins: -2
+            radius: Theme.controlRadius
+            visible: image.visible && SystemIcons.needsFill(tile.imageSource)
+            color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.light ? 0.06 : 0.25)
+        }
         IconImage {
             id: image
             x: tile.compact ? 4 : (parent.width - width) / 2
