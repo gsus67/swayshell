@@ -186,11 +186,12 @@ def _wireguard_uuids(name=None):
     return {row[0] for row in rows if row[1:2] == ["wireguard"] and name in (None, row[2])}
 
 
-def _turn_off_new(existing, name):
+def _turn_off_new(existing, name, cause):
     """Turns off what a failed import may have left: nmcli adds the profile and activates it before it answers.
 
     nmcli calls the profile after the file, so only a new one called `name` can be this import's: those that other
     programs add meanwhile are left alone. With several of them none can be told apart: none is touched.
+    `cause` is why the import failed: it stays first in what is reported.
     """
     new = set()
     failed = set()
@@ -213,7 +214,7 @@ def _turn_off_new(existing, name):
                 failed.add("vpn.action_failed")
     if failed:
         # The import failed too: say so along with what could not be done about its profile.
-        raise VpnError(" ".join(["vpn.import_failed", *sorted(failed)]))
+        raise VpnError(" ".join([cause, *sorted(failed)]))
 
 
 def _import_descriptor(descriptor, size, alias):
@@ -265,8 +266,8 @@ def _import_descriptor(descriptor, size, alias):
         finally:
             os.close(reader)
             pump.join()
-    except VpnError:
-        _turn_off_new(existing, alias.stem)
+    except VpnError as error:
+        _turn_off_new(existing, alias.stem, str(error))
         raise
     if remaining:
         # The file shrank, but nmcli added a profile anyway: it must not stay connected.

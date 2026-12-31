@@ -244,6 +244,10 @@ como abierta. También se suman las direcciones: si las reglas `accept` limitada
 cubren juntas todo IPv4 o todo IPv6, la zona se trata como abierta; y si las direcciones de las
 reglas `accept` con puerto lo cubren juntas, sus puertos cuentan en aquella suma como abiertos a
 cualquiera.
+Límite conocido: no se leen las entradas de un conjunto (`ipset`) ni los puertos de un servicio
+(`service name=`). Un `accept` limitado por un conjunto sin invertir o por un servicio cuenta como
+limitado y no suma direcciones ni puertos, aunque el conjunto abarque todas las direcciones o el
+servicio abra rangos amplios: conviene revisar el contenido de ambos.
 Si no se puede comprobar (reglas ilegibles, sin permiso o una regla que no se entiende), la zona
 se trata como abierta: se falla cerrado. La carga útil lleva `activeZones` y `rejectingZones`;
 las reglas solo se leen en el paso con autorización (la lectura sin privilegios no llama a

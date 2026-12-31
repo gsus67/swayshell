@@ -661,6 +661,22 @@ class VpnTests(unittest.TestCase):
                 vpn.import_config(str(source))
         self.assertEqual(str(raised.exception), "vpn.import_failed vpn.action_failed")
 
+    def test_a_failed_import_keeps_its_cause_when_the_profiles_cannot_be_read(self):
+        for failure, message in (
+            (subprocess.CompletedProcess([], 8), "vpn.daemon_unavailable vpn.action_failed"),
+            (FileNotFoundError(), "vpn.nmcli_missing vpn.action_failed"),
+        ):
+            # The list is read before the import; the import and the next read fail in the same way.
+            answers = [subprocess.CompletedProcess([], 0, ""), failure, failure]
+            with self.subTest(message=message), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=answers):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaises(vpn.VpnError) as raised:
+                    vpn.import_config(str(source))
+                self.assertEqual(str(raised.exception), message)
+
     def test_nmcli_dies_with_the_helper(self):
         with patch.object(vpn.subprocess, "run") as run:
             vpn._nmcli("general")
