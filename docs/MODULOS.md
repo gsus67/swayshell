@@ -516,7 +516,8 @@ Tiene dos pestañas:
 - **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
   que no se apague nunca, y el tamaño del texto de la interfaz (100 %, 115 %,
   130 % o 150 %; véase `docs/TEMAS.md`, «Tamaño del texto»). Elegir un tamaño
-  no cierra el panel.
+  no cierra el panel. Con el módulo `display` activado, el botón **Abrir
+  Pantallas** cierra Inicio y abre el panel de los monitores.
 - **Sway** tiene el botón **Recargar configuración de Sway**. Antes de recargar
   comprueba con `sway --validate` los archivos que leería la recarga, como se
   explica en

@@ -149,6 +149,13 @@ FocusScope {
             readonly property int current: snapshot.data?.idle?.screenOff ?? 10
             spacing: Theme.spacing
 
+            // The monitors themselves (layout, resolution, brightness) are set in the Displays panel.
+            IconButton {
+                objectName: "settingsDisplays"
+                visible: !!panel.services?.displayEnabled
+                label: I18n.t("settings.open_displays")
+                onClicked: panel.services.openModule("display", panel.screen?.name ?? "")
+            }
             Notice {
                 Layout.fillWidth: true
                 text: I18n.t("settings.screen_off")

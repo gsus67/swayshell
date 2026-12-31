@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ajustes abre el panel de Pantallas** (#214). **Inicio → Sistema → Ajustes → Pantalla** tiene el
+  botón **Abrir Pantallas**, con la disposición, la resolución y el brillo de cada monitor. Solo aparece
+  con el módulo `display` activado.
+
 ## v0.1.144
 
 - **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas

@@ -141,7 +141,7 @@ class SettingsPageSourceTests(unittest.TestCase):
         english = json.loads(read("i18n/en.json"))
         self.assertEqual(spanish.keys(), english.keys())
         for key in ("module.settings.name", "settings.screen", "settings.sway", "settings.reload_sway",
-                    "settings.text_size"):
+                    "settings.text_size", "settings.open_displays"):
             self.assertIn(key, spanish)
 
 
@@ -198,6 +198,7 @@ import "modules/startmenu" as Start
 ShellRoot {
     id: root
     property var changes: []
+    property var opened: []
     TestCase { id: keys; when: false }
     function check(value, message) { if (!value) throw new Error(message); }
     function find(item, name) {
@@ -240,7 +241,8 @@ ShellRoot {
             id: panel
             width: implicitWidth; height: implicitHeight
             settings: ({}); screen: ({name: "OUT", width: 800, height: 700})
-            services: ({power, settingsWriter: writer})
+            services: ({power, settingsWriter: writer, displayEnabled: true,
+                openModule: (moduleId, output) => { root.opened.push([moduleId, output]); return true; }})
         }
     }
 '''
@@ -283,6 +285,16 @@ PAGE_PROBE = PROBE_HEAD + r'''
                     root.check(size && off, "Text size and screen off buttons");
                     if (!size.interactive)
                         return;
+                    const displays = root.find(page, "settingsDisplays");
+                    root.check(displays && displays.visible
+                        && displays.label === I18n.t("settings.open_displays"), "Displays button");
+                    const services = panel.services;
+                    panel.services = ({power, settingsWriter: writer});
+                    root.check(!displays.visible, "No Displays button without its module");
+                    panel.services = services;
+                    displays.clicked();
+                    root.check(JSON.stringify(root.opened) === JSON.stringify([["display", "OUT"]]),
+                        "The Displays panel is opened: " + JSON.stringify(root.opened));
                     size.clicked();
                     root.check(JSON.stringify(writer.calls) === JSON.stringify([["save", "textScale", "130"]]),
                         "The size is saved: " + JSON.stringify(writer.calls));
@@ -370,6 +382,10 @@ KEYS_PROBE = PROBE_HEAD + r'''
                     keys.keyClick(Qt.Key_Return);
                     root.check(JSON.stringify(writer.calls.slice(1)) === JSON.stringify([["set", "screen-off", "5"]]),
                         "Shift+Tab and Enter choose the screen off time: " + JSON.stringify(writer.calls));
+                    root.reach("settingsDisplays", Qt.Key_Tab, Qt.ShiftModifier);
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(JSON.stringify(root.opened) === JSON.stringify([["display", "OUT"]]),
+                        "Shift+Tab and Enter open Displays: " + JSON.stringify(root.opened));
                     root.reach("settingsTab-sway", Qt.Key_Tab, Qt.ShiftModifier);
                     keys.keyClick(Qt.Key_Return);
                     root.reach("settingsSwayReload", Qt.Key_Tab, Qt.NoModifier);
