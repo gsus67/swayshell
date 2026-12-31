@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Firmas en el bootstrap.** `--allow-unsigned` vuelve a permitir omitir una firma publicada cuando el
+  verificador está instalado pero no hay clave de confianza. Si un release publica `.minisig` y `.asc`,
+  basta con poder verificar una; antes la otra detenía la instalación. Una firma que sí se comprueba y
+  falla sigue deteniéndola.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
