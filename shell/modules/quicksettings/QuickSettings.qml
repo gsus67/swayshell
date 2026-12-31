@@ -9,6 +9,8 @@ Item {
     property int widgets: 0
     property bool running: false
     property var hostServices: ({})
+    // The part the next panel to open shows first ("" is the top): the panel takes it and clears it.
+    property string section: ""
 
     // The host can report its services as undefined while a widget goes away: every read tolerates it.
     readonly property var network: hostServices?.network?.moduleEnabled ? hostServices.network : networkLoader.item

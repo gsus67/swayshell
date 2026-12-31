@@ -11,6 +11,7 @@ Column {
 
     required property var notifications
     required property date today
+    property bool twelveHour: false
     readonly property int count: notifications.history.count
     // Apps whose group is closed, for as long as the panel lives.
     property var collapsed: []
@@ -23,8 +24,9 @@ Column {
     // Only older entries need their day.
     function when(time: real): string {
         const date = new Date(time);
+        const format = twelveHour ? "h:mm Ap" : "HH:mm";
         return date.toLocaleString(I18n.locale, date.toDateString() === today.toDateString()
-            ? "HH:mm" : I18n.t("clock.day_format") + " · HH:mm");
+            ? format : I18n.t("clock.day_format") + " · " + format);
     }
 
     function appName(app: string): string {

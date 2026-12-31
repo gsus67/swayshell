@@ -1874,6 +1874,10 @@ class PackageMenuTests(unittest.TestCase):
             with self.subTest(dependency=dependency), patch("subprocess.run", return_value=SimpleNamespace(
                 returncode=1, stdout=table.format(dependency=dependency) if dependency else "",
             )) as run:
+                if dependency is None:
+                    with self.assertRaises(self.helper["RemovalPreviewError"]):
+                        command(context, False, ["foo"], {"foo"})
+                    continue
                 args = command(context, False, ["foo"], {"foo"})
                 run.assert_called_once()
                 self.assertEqual(run.call_args.args[0], (

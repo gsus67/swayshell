@@ -4,7 +4,9 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/clock"
@@ -12,6 +14,10 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
+
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell import system_information
+from swayshell.i18n import using_language
 
 
 class ClockPanelTests(unittest.TestCase):
@@ -26,6 +32,84 @@ class ClockPanelTests(unittest.TestCase):
     def test_week_numbers_are_an_opt_in_setting(self):
         manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["settings"].get("show-week-numbers"), {"type": "bool", "default": False})
+
+    def test_twelve_hour_clock_is_opt_in(self):
+        manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["settings"].get("use-12-hour"), {"type": "bool", "default": False})
+        history = (MODULE / "ElevenNotifications.qml").read_text(encoding="utf-8")
+        self.assertIn('twelveHour ? "h:mm Ap" : "HH:mm"', history)
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('twelveHour: calendar.settings["use-12-hour"] === true', panel)
+
+    def test_system_information_follows_the_chosen_clock(self):
+        afternoon = datetime(2026, 1, 2, 13, 5)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}):
+            config = Path(directory) / "swayshell/config.json"
+            config.parent.mkdir()
+            self.assertEqual(system_information.format_date_time(afternoon), "2026-01-02 13:05")
+            config.write_text(json.dumps({"modules": {"clock": {"settings": {"use-12-hour": True}}}}),
+                              encoding="utf-8")
+            for language, hour, expected in (
+                    ("es", 0, "12:05 a.\u00a0m."), ("es", 13, "1:05 p.\u00a0m."),
+                    ("en", 9, "9:05 AM"), ("en", 12, "12:05 PM")):
+                with using_language(language):
+                    self.assertEqual(system_information.format_date_time(afternoon.replace(hour=hour)),
+                                     "2026-01-02 " + expected)
+            for text in (json.dumps({"modules": {"clock": {"settings": {"use-12-hour": False}}}}), "{"):
+                config.write_text(text, encoding="utf-8")
+                self.assertEqual(system_information.format_date_time(afternoon), "2026-01-02 13:05")
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_start_time_zone_page_is_pressed_focused_and_saved(self):
+        config = self.run_start_probe("{}", read_fails=False)
+        self.assertIs(json.loads(config)["modules"]["clock"]["settings"]["use-12-hour"], True)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_start_time_zone_page_says_why_the_settings_were_not_read(self):
+        self.assertEqual(self.run_start_probe("{", read_fails=True), "{")
+
+    def run_start_probe(self, config_text, *, read_fails):
+        """Run Start's time zone page over the real writer and CLI; returns the saved config.json."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = root / "shell"
+            session.mkdir()
+            for name in ("core", "modules"):
+                shutil.copytree(ROOT / "shell" / name, session / name)
+            for name in ("ui", "icons"):
+                (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for name in ("i18n", "themes", "bin", "lib", "config"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            zones = json.dumps({"terminal": True, "zones": ["UTC"], "removals": {}})
+            (session / "modules/startmenu/maintenance.py").write_text(f"print({zones!r})\n", encoding="utf-8")
+            # The writer's command without the user manager: what follows "--" runs as it is.
+            launcher = root / "systemd-run"
+            launcher.write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
+                                encoding="utf-8")
+            launcher.chmod(0o700)
+            service = session / "core/ConfigurationWriterService.qml"
+            source = service.read_text(encoding="utf-8")
+            self.assertIn('"/usr/bin/systemd-run"', source)
+            service.write_text(source.replace('"/usr/bin/systemd-run"', json.dumps(str(launcher))),
+                               encoding="utf-8")
+            (session / "shell.qml").write_text(QML_START, encoding="utf-8")
+            config = root / "home-config/swayshell/config.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(config_text, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CONFIG_HOME": str(root / "home-config"), "XDG_STATE_HOME": str(root / "state"),
+                   "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache"),
+                   "CLOCK_READ_FAILS": "1" if read_fails else "",
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group([QS, "-p", str(session / "shell.qml"), "--no-color"], env=env, timeout=30)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("CLOCK_START_PASSED", output)
+            self.assertNotIn("TypeError", output)
+            self.assertNotIn("ReferenceError", output)
+            return config.read_text(encoding="utf-8")
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_history_controls_and_classic_themes(self):
@@ -43,7 +127,8 @@ class ClockPanelTests(unittest.TestCase):
                              .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri())))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory,
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
             env.pop("WAYLAND_DISPLAY", None)
             result = run_in_group(
                 [QS, "-p", str(shell), "--no-color"], env=env,
@@ -367,7 +452,13 @@ ShellRoot {
         require(caption("calendarDate") === "Wednesday December 16, 2026", caption("calendarDate"));
         require(days()[0].day.getDay() === 1
             && caption("calendarWeekday") === I18n.locale.dayName(1, Locale.ShortFormat), "lunes en inglés");
+        // The system report takes AM/PM from the catalog: it must be what the bar gets from the locale.
+        const marks = () => require(I18n.locale.amText === I18n.t("clock.am") && I18n.locale.pmText
+            === I18n.t("clock.pm"), "AM/PM: " + JSON.stringify([I18n.locale.amText, I18n.locale.pmText]));
+        marks();
         I18n.language = "es";
+        keys.wait(100);
+        marks();
 
         // The month was chosen by hand, so it stays while the day moves on.
         show({clock: {date: new Date(2027, 0, 1, 0, 0)}});
@@ -420,6 +511,12 @@ ShellRoot {
         bar.setSource(WIDGET_URL, {settings: {}, screen: null, services: root.full});
         keys.wait(100);
         const classicHeight = panel.item.implicitHeight;
+        require(bar.item.text === "10:30", "reloj de 24 h por defecto: " + bar.item.text);
+        bar.item.settings = {"use-12-hour": true};
+        require(bar.item.text.startsWith("10:30 "), "reloj de 12 h: " + bar.item.text);
+        bar.item.settings = {"use-12-hour": true, "show-date": true};
+        require(bar.item.text.indexOf(" · 10:30 ") > 0, "fecha y reloj de 12 h: " + bar.item.text);
+        bar.item.settings = {};
         require(panel.item.implicitWidth === 280 && !part("notificationsList"), "calendario clásico");
         center.doNotDisturb = true;
         add(2);
@@ -545,6 +642,135 @@ ShellRoot {
             try {
                 root.verify();
                 console.log("CLOCK_PANEL_PASSED");
+                Qt.exit(0);
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+'''
+
+QML_START = r'''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import "modules/startmenu" as Start
+
+ShellRoot {
+    id: root
+
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message);
+    }
+    function until(condition, message) {
+        for (let tries = 0; !condition(); tries++) {
+            require(tries < 200, message);
+            keys.wait(50);
+        }
+    }
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const match = find(child, name);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function offered(action) { return true; }
+        function needsConfirmation(action) { return true; }
+        function cancel() {}
+    }
+    ConfigurationWriterService { id: writer }
+
+    Window {
+        id: window
+        visible: true
+        width: 800
+        height: 700
+        TestCase { id: keys; when: false }
+        Start.Panel {
+            id: panel
+            width: implicitWidth
+            height: implicitHeight
+            settings: ({})
+            screen: ({name: "OUT-1", width: 800, height: 700})
+            services: ({power: power, settingsWriter: writer})
+        }
+    }
+
+    function verify() {
+        const search = find(panel, "menuSearch");
+        const hours24 = find(panel, "hourFormat-24");
+        const hours12 = find(panel, "hourFormat-12");
+        until(() => panel.maintenanceData.zones?.length === 1, "sin zonas");
+        panel.setPage("timezone");
+        require(hours24.visible && hours12.visible, "sin selector en la zona horaria");
+        if (Quickshell.env("CLOCK_READ_FAILS")) {
+            until(() => panel.statusMessage === I18n.t("settings.load_failed"), "sin el motivo de la lectura");
+            require(!hours24.interactive && !hours12.interactive, "selector activo sin configuración");
+            require(!hours24.checked && !hours12.checked, "formato marcado sin configuración");
+            return;
+        }
+        until(() => hours24.checked && hours24.interactive, "24 h sin marcar al leer");
+
+        window.requestActivate();
+        search.forceActiveFocus();
+        const tab = expected => {
+            keys.keyClick(Qt.Key_Tab);
+            require(window.activeFocusItem === expected, "Tab no llega a " + expected.objectName);
+        };
+        const backtab = expected => {
+            keys.keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+            require(window.activeFocusItem === expected, "Mayús+Tab no llega a " + expected.objectName);
+        };
+        backtab(hours12);
+        backtab(hours24);
+        backtab(search);
+        tab(hours24);
+        tab(hours12);
+        tab(search);
+
+        tab(hours24);
+        tab(hours12);
+        keys.keyClick(Qt.Key_Space);
+        until(() => hours12.checked && hours12.interactive, "12 h sin guardar con el teclado");
+        require(window.activeFocusItem === hours12, "foco perdido al guardar");
+        keys.mouseClick(hours24);
+        until(() => hours24.checked && hours24.interactive, "24 h sin guardar con el puntero");
+        keys.mouseClick(hours12);
+        until(() => hours12.checked && hours12.interactive, "12 h sin guardar con el puntero");
+
+        panel.setPage("root");
+        require(window.activeFocusItem === search, "foco en una opción oculta");
+        writer.messageKey = "settings.apply_failed";
+        panel.setPage("timezone");
+        require(panel.statusMessage !== I18n.t("settings.apply_failed"), "error heredado de otra página");
+        writer.messageKey = "settings.apply_failed";
+        require(panel.statusMessage === I18n.t("settings.apply_failed"), "error al guardar sin mostrar");
+    }
+
+    Timer {
+        interval: 200
+        running: true
+        onTriggered: {
+            try {
+                root.verify();
+                console.log("CLOCK_START_PASSED");
                 Qt.exit(0);
             } catch (error) {
                 console.error(error);

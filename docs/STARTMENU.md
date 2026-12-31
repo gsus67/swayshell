@@ -110,10 +110,11 @@ o cambiar de página, un puntero quieto conserva la selección que marca el men�
 Intro abre la acción disponible seleccionada y la primera coincidencia queda
 seleccionada al empezar a escribir. Las filas atenuadas también se pueden
 seleccionar para consultar el motivo en la línea inferior. Si falta un
-componente instalable, pulsa la fila o Intro para abrir el terminal flotante y
-responder «¿Instalar X? [S/n]». Hibernar sin swap solo muestra el motivo. Los
-terminales de mantenimiento muestran el título de la acción en el idioma del
-menú y presentan el comando antes de pedir confirmación. Los interruptores de
+componente instalable, pulsa la fila o Intro para abrir la ventana de progreso y
+responder «¿Instalar X?» (`yay` se instala en un terminal flotante). Hibernar
+sin swap solo muestra el motivo. La ventana de progreso y los terminales de
+mantenimiento muestran el título de la acción en el idioma del menú y presentan
+el comando antes de pedir confirmación. Los interruptores de
 Módulos se accionan desde cualquier punto de su fila. Accionar un interruptor no
 cierra el menú. → abre el submenú seleccionado con el campo vacío. El botón
 Atrás del ratón sube un nivel y deja abierto el menú en la raíz. Con el campo
@@ -182,8 +183,8 @@ de red o de ajustes rápidos está apagado, la fila lleva a **Módulos** para
 activarlo. Volver desde un destino de Inicio regresa a la guía.
 
 La guía no instala nada por sí sola ni pide contraseñas. Crear la máquina, como
-cualquier acción que necesite un paquete, sigue las reglas de siempre: terminal
-flotante y confirmación.
+cualquier acción que necesite un paquete, sigue las reglas de siempre: muestra
+el comando y pide confirmación.
 
 Abrir la guía solo lee lo que Inicio necesita para mostrarse: la configuración
 de swayshell, las aplicaciones fijadas y recientes (solo con el diseño Eleven o
@@ -406,7 +407,7 @@ porque Inicio ya tiene sus propias páginas. Los detalles están en
 las partidas de juegos ejecutados como `.exe`.
 
 **Sistema → Servidor SSH** muestra si el servidor está activo y pide
-confirmación en el terminal flotante antes de cambiarlo. Si falta, ofrece
+confirmación en la ventana de progreso antes de cambiarlo. Si falta, ofrece
 instalarlo. Al activar usa solo `sshd.service`; al desactivar detiene y
 deshabilita `sshd.service` y también `sshd.socket`, si existe, porque un socket
 activo mantiene el puerto abierto. Si no se puede leer el estado, no ofrece
@@ -728,6 +729,10 @@ valores.
   unidad de usuario `swayshell.service` para actualizar el reloj y se envía una
   notificación mediante `notify-send` del paquete `libnotify`. Si ejecutas
   Quickshell manualmente, reinicia ese proceso para actualizar su reloj.
+  Arriba de la página, el selector «24 h / 12 h» elige el formato del reloj. Se
+  guarda al pulsarlo y se ve al momento en la barra y en el historial de
+  notificaciones; la información del equipo lo usa la próxima vez que se abre.
+  Con Tab o Mayús+Tab se llega a él desde el buscador.
 - **Controladores** muestra las GPU PCI detectadas con `lspci` (`pciutils`).
   Ofrece Mesa para equipos con GPU AMD o Intel. En Fedora instala
   `mesa-dri-drivers` si falta y lo actualiza si ya está instalado. En Arch usa
@@ -738,19 +743,49 @@ valores.
   habilitados en fwupd.
 
 Elige la acción en el menú. **Añadir Flathub**, **Actualizar swayshell**,
-**Actualizar desarrollo (main)**, **Restaurar última versión funcional** y las
-limpiezas de **Eliminar → Limpieza** se siguen en una ventana de progreso: una
-frase dice lo que ocurre y cómo termina, y «Ver detalles» muestra la salida
-técnica (Detalles). Antes de cambiar algo enseña lo que va a hacer y pregunta
-con los botones «Sí» y «No»; hasta que aceptes puedes cancelar, y después la
-acción termina aunque cierres la ventana. Las limpiezas del sistema piden la
-clave en el diálogo de Polkit (`pkexec`).
+**Actualizar desarrollo (main)**, **Restaurar última versión funcional**, las
+limpiezas de **Eliminar → Limpieza** y lo que instala o desinstala se siguen en
+una ventana de progreso: una frase dice lo que ocurre y cómo termina, y «Ver
+detalles» muestra la salida técnica (Detalles), oculta al principio. Antes de
+cambiar algo enseña lo que va a hacer y pregunta con los botones «Sí» y «No»;
+hasta que aceptes puedes cancelar. Después la acción sigue aunque cierres la
+ventana; si hace falta preguntar algo más, la ventana vuelve a abrirse, y
+cerrarla con la pregunta a la vista equivale a «No». Cuando hace falta ser administrador, la clave se pide en el diálogo de
+Polkit (`pkexec`), y el «Sí» de la ventana sustituye a la pregunta del gestor de
+paquetes; por eso, al desinstalar paquetes del sistema, la pregunta incluye lo
+que se quitará con ellos.
 
-Las demás acciones abren un terminal flotante foot, igual que las anteriores si
-la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o, solo con las
-miniaturas de `.exe` activadas, `wrestool`, `icotool` o `bwrap` (las tres de
-swayshell). El terminal muestra la acción, el equipo, el origen y el comando
-completo. En la pregunta `[S/n]`, Intro o `s`
+Van en la ventana, además de las anteriores:
+
+- **Instalar** (paquetes y aplicaciones elegidos en el catálogo, componentes y
+  herramientas), **Eliminar** (herramientas, aplicaciones de mensajería y lo
+  elegido en la ventana de paquetes: paquetes, AUR, Flatpak y aplicaciones web),
+  crear una aplicación web (el nombre y la URL se escriben en la ventana de
+  paquetes), **Abrir .exe o .msi** (el archivo se elige en un selector),
+  **Predeterminadas**, **AI**, **mise**, **Servidor SSH** e **Instalar o
+  actualizar controladores Mesa** (en Fedora).
+- **Steam**, **Lutris**, **Battle.net (Lutris)**, **Proton-GE (Steam)**,
+  **Corsair Hub**, **Xbox Cloud Gaming**, **NVIDIA GeForce NOW**, **Epic Games
+  (Heroic)**, **Roblox (Sober)** y la desinstalación de **Juegos** (incluido
+  **umu-launcher**).
+- **LocalSend**, **Bitwarden** y **RustDesk**.
+- **Quitar compatibilidad con .exe y .msi**, **Quitar miniaturas de .exe**,
+  **Abrir .exe y .msi con Proton por defecto**, **Quitar la asociación de .exe y
+  .msi con Proton** y **Quitar la máquina virtual de Windows** (que pregunta
+  aparte antes de borrar el disco con los datos).
+
+Antes del «Sí» de una instalación Flatpak la ventana muestra los permisos que
+declara la aplicación; si no puede leerlos, no instala nada.
+
+Siguen en un terminal flotante foot las que eligen en una lista o piden escribir:
+AUR (su receta se revisa a mano y `makepkg` pide la
+clave), quitar juegos o mensajería sin haber elegido cuál y `yay`. La máquina virtual de
+Windows se instala con su propio asistente, y los módulos con su propia ventana
+de Sí y No. Las demás acciones también abren el terminal, igual que las
+anteriores si la ventana no puede arrancar o falta `flatpak` (Añadir Flathub) o,
+solo con las miniaturas de `.exe` activadas, `wrestool`, `icotool` o `bwrap` (las
+tres de swayshell). El terminal muestra la acción, el equipo, el origen y el
+comando completo. En la pregunta `[S/n]`, Intro o `s`
 aceptan (`y` en inglés); las limpiezas preguntan `[s/N]` e Intro las declina. El
 fin de entrada o la ausencia de terminal declinan la operación. Si el comando
 necesita autenticarte, `sudo` pide la contraseña en el terminal. El terminal se
@@ -769,20 +804,22 @@ Sway.
 ## Instalar y Eliminar
 
 Paquetes y Flatpak abren una ventana de catálogo con buscador. Al pulsar
-**Instalar**, el terminal flotante `foot` muestra la acción, el equipo, el
-origen y el comando exacto antes de pedir confirmación. En Paquetes puedes
-seleccionar varios resultados. Los selectores de terminal de Eliminar admiten
-Tab para marcar varios paquetes, flechas para cambiar de selección y Esc para
-cancelar. Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un
+**Instalar**, la ventana de progreso muestra la acción, el equipo, el origen y
+el comando exacto antes de pedir confirmación. En Paquetes, también al eliminar,
+puedes seleccionar varios resultados. Los selectores de terminal de Eliminar,
+que se usan si la ventana no puede arrancar, admiten Tab para marcar varios
+paquetes, flechas para cambiar de selección y Esc para cancelar. Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un
 nivel.
 
 **Eliminar** sigue el orden de **Instalar**. Las secciones son Paquetes, Web
 apps, Flatpak, AUR (solo en Arch), Mensajería, Gaming, Compatibilidad, AI,
-Herramientas (que incluye LocalSend), Desarrollo y Creación y streaming. Módulos
+Herramientas (que incluye LocalSend), Desarrollo, Creación y streaming,
+Navegadores y Ciberseguridad. Módulos
 aparece al final de Eliminar. Solo se listan las secciones con algo que quitar,
 en el menú y en la búsqueda, así que van apareciendo según instalas cosas; si no
 hay ninguna, se muestra **Nada que eliminar**. Al elegir un elemento instalado,
-el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
+la ventana de progreso muestra el comando y pide confirmación antes de
+ejecutarlo.
 
 - **Paquetes** usa `dnf5 list --available` en Fedora y `pacman -Slq` en Arch
   para instalar desde repositorios oficiales estables habilitados y verificados.
@@ -797,8 +834,8 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   `~/.local/share/applications` o `$XDG_DATA_HOME/applications`. Admite enlaces
   simbólicos a un directorio de tu propiedad, como los que crean Stow o chezmoi.
   Admite escritura para tu grupo principal, por ejemplo con permisos 0775, y
-  rechaza escritura para otros usuarios. Si falta un navegador compatible, el
-  terminal ofrece instalar Chromium. Al confirmar la instalación de un acceso con
+  rechaza escritura para otros usuarios. Si falta un navegador compatible, la
+  ventana de progreso ofrece instalar Chromium. Al confirmar la instalación de un acceso con
   la URL que escribes tú, intenta guardar el favicon HTTPS del sitio en el
   directorio del lanzador. Si no puede obtenerlo, usa un icono genérico del
   tema. Si creas otra vez, con exactamente la misma URL, un acceso propio que
@@ -806,8 +843,8 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   llega un icono; si no llega, avisa y lo deja como estaba. Los accesos del
   catálogo (WhatsApp, Corsair Hub, Xbox Cloud Gaming y GeForce NOW) copian al
   lanzador su icono empaquetado de `shell/icons/web` y no hacen ninguna petición
-  de red. Las aplicaciones de escritorio usan su icono local original. El
-  terminal distingue un nombre no válido, una URL no válida, una URL que ya
+  de red. Las aplicaciones de escritorio usan su icono local original. La
+  ventana de progreso distingue en Detalles un nombre no válido, una URL no válida, una URL que ya
   tiene acceso (salvo ese acceso propio sin icono) y una ventana que ya reclama
   otro acceso.
   Eliminar ofrece los accesos de swayshell con la clave
@@ -818,7 +855,9 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   (`--profile-directory=Default`). Los accesos creados antes no declaran la
   clase: para que la tengan, elimínalos y vuelve a crearlos. El nombre sale del
   servidor y la ruta, así que no se crea un segundo acceso que solo cambie el
-  puerto, la consulta, el fragmento o las mayúsculas respecto a otro. Al crear
+  puerto, la consulta, el fragmento o las mayúsculas respecto a otro. Con
+  XWayland, dos accesos que solo se diferencian en la barra final (`/a` y `/a/`)
+  no se pueden distinguir, y sus ventanas salen como el navegador. Al crear
   se consulta además el catálogo de aplicaciones de escritorio, y tampoco se
   crea si otra aplicación, ajena a swayshell, ya declara esa clase. Como el
   navegador reescribe algunas direcciones antes de nombrar la ventana, al crear
@@ -830,12 +869,13 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   y las IPv6 con una IPv4 incrustada (`::ffff:1.2.3.4`). Un acceso antiguo con
   una de estas formas se puede eliminar.
 - **Flatpak** usa primero el remoto Flathub del usuario y luego el del sistema.
-  Si falta Flatpak o el remoto, el terminal flotante ofrece prepararlos para tu
-  usuario. Pulsa **Actualizar** en la ventana para ver el catálogo, que muestra
+  Si falta Flatpak o el remoto, la ventana de progreso ofrece prepararlos para
+  tu usuario. Pulsa **Actualizar** en la ventana para ver el catálogo, que muestra
   el nombre y un resumen de cada aplicación. Selecciona una aplicación y pulsa
-  **Instalar**. El terminal muestra el identificador y el origen al pedir
-  confirmación. Eliminar usa `flatpak list --app` y muestra en qué instalación
-  está cada aplicación. El terminal avisa si falla la consulta a Flathub.
+  **Instalar**. La ventana de progreso muestra el identificador y el origen al
+  pedir confirmación. Eliminar usa `flatpak list --app` y muestra en qué
+  instalación está cada aplicación. La ventana de progreso avisa en Detalles si
+  falla la consulta a Flathub.
 - **AUR** aparece como opción adicional de Instalar en Arch. El terminal ofrece
   preparar `yay` si falta un asistente. Antes de confirmar, avisa de que el
   helper compila un PKGBUILD de terceros e invoca `sudo` internamente. Antes de
@@ -861,7 +901,7 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   requiere Chromium, Chrome o Brave. Cada entrada muestra el icono oficial de la
   aplicación instalada (`.desktop` o caché local de Flatpak) y, si aún no está
   instalada, su icono empaquetado (ver «Iconos empaquetados»); nunca descarga
-  iconos de internet por su cuenta. El terminal
+  iconos de internet por su cuenta. La ventana de progreso
   ofrece instalar las dependencias que falten y comprueba si la aplicación
   seleccionada está instalada antes de ofrecer eliminarla.
 - **Instalar → Herramientas → LocalSend** (ya no está suelto en la raíz de
@@ -869,9 +909,10 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   (`org.localsend.localsend_app`) desde Flathub y enviar archivos por la red
   local. Usa el icono de la aplicación instalada (`.desktop`), el de la caché
   local de Flatpak o el icono empaquetado. Añadir
-  Flathub e instalar LocalSend requieren confirmación en el terminal flotante
+  Flathub e instalar LocalSend requieren confirmación en la ventana de progreso
   con el comando visible. LocalSend necesita el puerto `53317` TCP/UDP en la red
-  local. La entrada, la ventana y el terminal muestran una nota sobre el puerto.
+  local. La entrada, la ventana del catálogo y la de progreso muestran una nota
+  sobre el puerto.
   Puedes gestionar el puerto manualmente desde el acceso a **Sistema → Seguridad
   → Firewall** en la ventana, cuando está disponible. **Eliminar → Herramientas
   → LocalSend** comprueba la instalación de Flatpak para tu usuario o para el
@@ -880,7 +921,7 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
 - **Instalar → Herramientas → Bitwarden** abre el catálogo Flatpak para
   `com.bitwarden.desktop` de Flathub. Usa el icono oficial de la aplicación y
   `https://bitwarden.com/` como sitio oficial. Solo instala al solicitarlo y
-  confirmar el comando en el terminal flotante. **Eliminar → Herramientas →
+  confirmar el comando en la ventana de progreso. **Eliminar → Herramientas →
   Bitwarden** detecta el ámbito de usuario o sistema y pide confirmación antes
   de desinstalar. La búsqueda admite Bitwarden, Passwords, Password Manager y
   Contraseñas. Desarrollo conserva mise y se oculta en Eliminar si no está
@@ -888,12 +929,12 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
 - **Instalar → Herramientas → RustDesk** abre el catálogo Flatpak para
   `com.rustdesk.RustDesk` de Flathub (`app/com.rustdesk.RustDesk//stable`), con
   `https://rustdesk.com/` como sitio oficial. Solo instala al solicitarlo y
-  confirmar el comando en el terminal flotante, que avisa de que por defecto
+  confirmar el comando en la ventana de progreso, que avisa de que por defecto
   RustDesk usa servidores públicos de retransmisión y de que puedes usar un
   servidor propio. **Eliminar → Herramientas → RustDesk** detecta el ámbito de
   usuario o sistema y pide confirmación antes de desinstalar. La búsqueda admite
   RustDesk, Remote Desktop y Escritorio remoto.
-- **Eliminar → AI** desinstala en el terminal flotante las herramientas CLI de
+- **Eliminar → AI** desinstala en la ventana de progreso las herramientas CLI de
   IA compatibles instaladas con npm en `~/.local`, mostrando el comando completo
   (`npm uninstall -g --ignore-scripts`) y pidiendo confirmación antes de
   quitarlas.
@@ -906,7 +947,7 @@ el terminal flotante muestra el comando y pide confirmación antes de ejecutarlo
   avisa con una notificación. Los módulos nucleares quedan protegidos y un
   módulo que es un enlace simbólico no se elimina.
 
-El terminal vuelve a verificar la selección antes de ejecutar. El submenú
+La selección se vuelve a verificar antes de ejecutar. El submenú
 Instalar usa los orígenes configurados y los helpers instalados.
 
 ### Máquina virtual de Windows
@@ -1025,8 +1066,8 @@ existentes cuando corresponden a una aplicación compatible con la función.
 
 ### Instalar → Desarrollo
 
-Cada elemento de **Desarrollo** y de **Creación y streaming** lleva su propio
-icono.
+Cada elemento de **Desarrollo**, de **Creación y streaming**, de
+**Navegadores** y de **Ciberseguridad** lleva su propio icono.
 
 **mise** es una dependencia. Si falta, `scripts/install.sh` ofrece instalarla en
 una terminal flotante cuando se ejecuta de forma interactiva (sin `--yes` ni
@@ -1036,7 +1077,7 @@ propone al arrancar.
 
 En Arch, el gestor instala el paquete firmado del repositorio Extra. [Paquete
 oficial de Arch](https://archlinux.org/packages/extra/x86_64/mise/). En Fedora
-43 o posterior, el terminal pide confirmación para habilitar el COPR del
+43 o posterior, la ventana de progreso pide confirmación para habilitar el COPR del
 mantenedor y para instalar su paquete. El menú excluye ese COPR de las
 operaciones de actualización del sistema y de Mesa. El proyecto también publica
 `mise.run` para instalaciones manuales. [Guía de instalación de
@@ -1074,32 +1115,75 @@ necesitan.
 
 Con la aplicación ya instalada, la fila la abre.
 
+### Instalar → Navegadores
+
+| Fila | Fedora | Arch |
+| --- | --- | --- |
+| Firefox | `firefox` | `firefox` |
+| Chromium | `chromium` | `chromium` |
+| Brave | Flathub `com.brave.Browser` | Flathub |
+| LibreWolf | Flathub `io.gitlab.librewolf-community` | `librewolf` |
+| Zen Browser | Flathub `app.zen_browser.zen` | Flathub |
+| Google Chrome | Flathub `com.google.Chrome` (sin verificar) | Flathub (sin verificar) |
+| Vivaldi | Flathub `com.vivaldi.Vivaldi` (sin verificar) | `vivaldi` |
+| Microsoft Edge | Flathub `com.microsoft.Edge` (sin verificar, solo x86_64) | Flathub (sin verificar, solo x86_64) |
+
+«Sin verificar» significa que Flathub no confirma que el paquete lo publique el
+fabricante del navegador: la ventana lo avisa antes de pedir confirmación.
+Edge no aparece en otras arquitecturas. Con el navegador ya instalado, la fila
+lo abre.
+
+### Instalar → Ciberseguridad
+
+> Usa estas herramientas solo en redes y equipos propios o con autorización
+> expresa. Usarlas contra los de otros sin permiso puede ser delito.
+
+| Fila | Paquete Fedora | Paquete Arch |
+| --- | --- | --- |
+| Nmap | `nmap` | `nmap` |
+| Wireshark | `wireshark` | `wireshark-qt` |
+| Hydra | `hydra` | `hydra` |
+| Medusa | `medusa` | `medusa` |
+| John the Ripper | `john` | `john` |
+| arp-scan | `arp-scan` | `arp-scan` |
+
+swayshell no instala ninguna por sí mismo ni ejecuta análisis: solo ofrece
+instalar y quitar la que elijas, y la ventana repite el aviso antes de pedir
+confirmación. Tampoco cambia grupos ni permisos: capturar tráfico o enviar
+paquetes en bruto puede exigir privilegios que configuras tú. Con Wireshark ya
+instalado, la fila lo abre; las demás son herramientas de terminal.
+
 ### Instalar y quitar herramientas
 
-Cada fila abre un terminal flotante, muestra el origen y el comando y pide
-confirmación. `sudo` pide la contraseña en ese terminal; swayshell no la lee.
-Solo se usan los repositorios oficiales; la excepción es HandBrake en Fedora,
-que no lo distribuye y llega desde Flathub.
+Cada fila abre la ventana de progreso, muestra el origen y el comando y pide
+confirmación. La contraseña se pide en el diálogo de Polkit; swayshell no la
+lee. Si la ventana no puede arrancar, se usa un terminal flotante, donde la pide
+`sudo`.
+Se usan los repositorios oficiales; las excepciones llegan desde Flathub:
+HandBrake en Fedora, que no lo distribuye, y los navegadores sin paquete en la
+tabla de **Instalar → Navegadores**.
 
 swayshell anota lo que instala en `installed-tools.json`, en su directorio de
-estado. **Eliminar → Desarrollo** y **Eliminar → Creación y streaming** ofrecen
-solo eso: lo que ya estaba instalado no aparece y, si el registro falta o está
-dañado, no se quita nada. Las dependencias sin uso se retiran solo si llegaron
-con esa instalación. Si otro paquete depende de la herramienta, no se quita.
+estado. **Eliminar → Desarrollo**, **Eliminar → Creación y streaming**,
+**Eliminar → Navegadores** y **Eliminar → Ciberseguridad** ofrecen solo eso: lo
+que ya estaba instalado no aparece y, si el registro falta o está dañado, no se quita nada. Las
+dependencias sin uso se retiran solo si llegaron con esa instalación. Si otro
+paquete depende de la herramienta, no se quita.
 
 ### Instalar → AI
 
-Las entradas disponibles abren el terminal flotante y preguntan «¿Instalar …?
-[S/n]». Intro, `s`, `si`, `sí`, `y` y `yes` confirman. Cualquier otra respuesta
-o el fin de la entrada cancelan la operación. El terminal muestra el resultado
-y, al completar o fallar, espera a que pulses Intro para cerrar.
+Las entradas disponibles abren la ventana de progreso y preguntan «¿Instalar …?»
+con «Sí» y «No»; la ventana muestra el resultado. Si no puede arrancar, se usa
+un terminal flotante, que pregunta con `[S/n]`: Intro, `s`, `si`, `sí`, `y` y
+`yes` confirman, cualquier otra respuesta o el fin de la entrada cancelan y, al
+completar o fallar, espera a que pulses Intro para cerrar.
 
 Cada herramienta usa el método oficial de su fabricante, aprobado de forma
 expresa (regla 1 de `AGENTS.md`). Nada se descarga ni se ejecuta al arrancar ni
 sin una acción tuya. Antigravity, Claude, Grok y Hermes descargan su instalador
 por HTTPS a un archivo temporal privado, muestran su ruta, su SHA-256 y el
 comando, y preguntan antes de ejecutarlo; el archivo se elimina al terminar. Con
-npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
+npm, la ventana muestra el comando completo y pregunta antes de ejecutarlo.
 
 - Antigravity, Claude y Grok ejecutan sus instaladores oficiales con `bash` como
   tu usuario: `https://antigravity.google/cli/install.sh`,
@@ -1113,26 +1197,27 @@ npm, el terminal muestra el comando completo y pregunta antes de ejecutarlo.
 - Hermes instala la aplicación con `bash` como tu usuario desde
   `https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh`,
   que sigue la rama `main`: su contenido puede cambiar entre instalaciones, así
-  que revisa el SHA-256 y el archivo antes de confirmar. Al terminar, el
-  terminal indica que puedes abrirla con `hermes desktop`. [Hermes
+  que revisa el SHA-256 y el archivo antes de confirmar. Al terminar, Detalles
+  indica que puedes abrirla con `hermes desktop`. [Hermes
   Agent](https://github.com/NousResearch/hermes-agent/blob/main/scripts/install.sh)
 - ChatGPT instala la vista previa oficial para Fedora 43 y 44. Con el adaptador
-  DNF disponible, el terminal descarga el RPM de `x86_64` o `aarch64` desde
+  DNF disponible, swayshell descarga el RPM de `x86_64` o `aarch64` desde
   `https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest/chatgpt.<arch>.rpm`
   a un directorio temporal privado. Muestra el SHA-256, los metadatos y el
-  resultado de `rpm -K`, pide confirmación y solicita permisos con `sudo`. Si
+  resultado de `rpm -K`, pide confirmación y solicita permisos con Polkit
+  (`sudo` en el terminal). Si
   falta `rpm`, esa comprobación falla o el RPM no está firmado (la salida solo
   trae `digests OK`, sin `signatures OK`), no instala. Que pase no garantiza el
   origen: en un RPM firmado no se comprueba qué clave concreta lo firmó; revisa
-  lo que muestra el terminal antes de confirmar, también el comando que se
+  lo que se muestra antes de confirmar, también el comando que se
   ejecutará como root, que se imprime antes de pedir confirmación. La lista de
   repositorios oficiales se comprueba antes de descargar: si no se encuentra
   ningún repositorio oficial de Fedora, muestra un aviso y no descarga ni
   instala; si esos repositorios cambian entre la confirmación y la instalación,
   avisa de ese motivo y tampoco instala. Tras pedir la
   contraseña, el SHA-256 se comprueba de nuevo como root: un script mínimo de
-  Python en línea (`sudo -- /usr/bin/python3 -I -c …`, visible en el comando
-  que se revisa) abre el archivo sin seguir un enlace en el propio archivo,
+  Python en línea (`sudo -- /usr/bin/python3 -I -c …` en el terminal; la
+  ventana lo ejecuta con `pkexec` y abrevia el programa como «…») abre el archivo sin seguir un enlace en el propio archivo,
   rechaza lo que no sea un archivo regular o pase de 512 MiB, lo copia en flujo
   (calculando la huella a la vez, sin leerlo entero en memoria) a un directorio
   nuevo de `/var/tmp` propiedad de root (ignora `TMPDIR`) y solo si la huella
@@ -1231,6 +1316,17 @@ entorno (`https_proxy`, `ALL_PROXY`) resolvería el nombre por su cuenta, así q
 el lanzador usa el icono genérico. `scripts/bundle-icons.py`, herramienta manual de desarrollo, no usa
 este anclaje. Lo comprueban `test_launcher_requests_connect_only_to_the_addresses_checked_as_public`
 y, con un `curl` real contra un servidor local, `test_real_curl_connects_to_the_checked_address_whatever_the_form_of_the_name`.
+
+La única salvedad es un servidor de tu red local que escribes tú: una IP privada (`10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16` o `fc00::/7`), o un nombre `.local` o `.lan` cuyas direcciones son
+todas de esas redes (las IPv6 de enlace local se descartan). Solo para ese nombre y ese puerto `curl`
+admite cualquier certificado (`--insecure`: autofirmado o de otro nombre, como el de muchos NAS), así que
+alguien dentro de tu red podría suplantarlo y darte otro icono; lo recibido se valida igual y no se
+ejecuta. La página sigue como mucho cinco redirecciones dentro del mismo origen (conserva la consulta que
+indique el servidor) y sus enlaces se resuelven contra la dirección final. No se envían cookies ni
+credenciales. El propio equipo (`localhost`, `127.0.0.1`), las direcciones de enlace local y los nombres
+sin esos sufijos no entran en la salvedad. Lo comprueba, con `curl` real y un certificado autofirmado,
+`test_a_local_server_with_a_self_signed_certificate_gives_its_icon_to_the_web_app`.
 
 Los SVG, también los empaquetados, se validan con una lista blanca: lo que no
 figura en ella se rechaza. Además deben ser XML bien formado para un lector con
@@ -1386,10 +1482,10 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   Launcher (`com.heroicgameslauncher.hgl`). Epic Games carece de cliente para
   Linux y Heroic permite acceder a su catálogo. La ventana usa el icono local de
   Flatpak o el icono empaquetado. Añadir Flathub e
-  instalar Heroic requieren confirmación en el terminal flotante.
+  instalar Heroic requieren confirmación en la ventana de progreso.
 - **Lutris** se instala desde los repositorios estables verificados del gestor.
 - **Battle.net (Lutris)** ejecuta `lutris lutris:battlenet` sin `sudo` tras
-  confirmar en el terminal flotante para usar el script oficial de `lutris.net`
+  confirmar en la ventana de progreso para usar el script oficial de `lutris.net`
   con el instalador oficial de Blizzard. Si falta Lutris, la entrada permanece
   visible atenuada e indica cómo instalarlo. El menú solo sabe que Battle.net
   está instalado si hay un acceso directo (Lutris no siempre lo crea y su nombre
@@ -1398,41 +1494,41 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
 - **Roblox (Sober)** instala `org.vinegarhq.Sober` desde Flathub. Sober es un
   cliente no oficial de terceros para Roblox en Linux. La entrada usa el icono
   de la aplicación instalada, de la caché local de Flathub o el icono empaquetado.
-  El terminal flotante muestra el aviso y el
+  La ventana de progreso muestra el aviso y el
   comando de instalación antes de pedir confirmación. Si falta Flathub,
   configúralo desde **Instalar**.
 - **Xbox Cloud Gaming** y **NVIDIA GeForce NOW** crean accesos de Chromium a
   [Xbox Cloud Gaming](https://www.xbox.com/play) y [GeForce
-  NOW](https://play.geforcenow.com). El terminal flotante muestra el comando y
+  NOW](https://play.geforcenow.com). La ventana de progreso muestra el comando y
   pide confirmación antes de crear el acceso local. La descripción de cada
   entrada avisa de que puede fallar. Chromium usa sus cabeceras y su agente de
   usuario habituales.
 - **Proton-GE (Steam)** está en **Instalar → Gaming** y en **Instalar →
-  Compatibilidad**. El terminal ofrece instalar Steam y preparar Flathub si
-  hacen falta. El complemento se instala en el mismo ámbito de Flatpak que
-  Steam. El terminal identifica la compilación comunitaria y pide una
-  confirmación adicional. Una vez instalado, sus dos filas quedan atenuadas e
+  Compatibilidad**. La ventana de progreso ofrece instalar Steam y preparar
+  Flathub si hacen falta. El complemento se instala en el mismo ámbito de Flatpak
+  que Steam. La pregunta identifica la compilación comunitaria; en el terminal
+  hay además una confirmación aparte. Una vez instalado, sus dos filas quedan atenuadas e
   inertes con **Instalada**, también en la búsqueda (igual que **Battle.net**
   cuando tiene su acceso directo); se actualiza desde **Actualizar** y se quita
   en **Eliminar → Compatibilidad**.
 - **Corsair Hub** abre [Corsair Web
   Hub](https://help.corsair.com/hc/en-us/articles/41336737122961-Corsair-Web-Hub)
   en Chromium o un navegador compatible. Solo funciona con los modelos recientes
-  de la lista de Corsair. En Linux, el terminal muestra la regla udev antes de
+  de la lista de Corsair. En Linux, la ventana de progreso muestra la regla udev antes de
   pedir confirmación y autorización mediante `pkexec`. La regla limita el acceso
   WebHID a la sesión local activa para dispositivos HID de Corsair (`1b1c`,
   `TAG+="uaccess"`). Al añadir el acceso, recarga las reglas y reevalúa los
   dispositivos Corsair conectados.
 - **Iconos en Gaming**: los iconos de los juegos siguen la resolución descrita
   en [Favicon del lanzador web y validación de iconos](#favicon-del-lanzador-web-y-validación-de-iconos).
-- **Instalar → Compatibilidad → Abrir .exe o .msi** abre un terminal flotante.
-  Si faltan `umu-launcher`, el selector `fzf` o las herramientas de miniaturas,
-  el terminal muestra el comando de instalación y pide confirmación. Elige un
-  archivo, revisa el comando y confirma para ejecutarlo con `umu-run` y
-  GE-Proton. Si `umu-launcher` se instala desde su RPM, el SHA-256 se comprueba
+- **Instalar → Compatibilidad → Abrir .exe o .msi** abre un selector de
+  archivos y sigue en la ventana de progreso. Si faltan `umu-launcher` o las
+  herramientas de miniaturas, la ventana muestra el comando de instalación y pide
+  confirmación. Revisa el comando y confirma para ejecutar el archivo elegido con
+  `umu-run` y GE-Proton. Si `umu-launcher` se instala desde su RPM, el SHA-256 se comprueba
   de nuevo como root antes de instalar: un script mínimo de Python en línea
-  (`sudo -- /usr/bin/python3 -I -c …`, visible en el comando que se revisa)
-  abre el archivo sin seguir un enlace en el propio archivo, rechaza lo que no
+  (`sudo -- /usr/bin/python3 -I -c …` en el terminal; la ventana lo ejecuta con
+  `pkexec`) abre el archivo sin seguir un enlace en el propio archivo, rechaza lo que no
   sea un archivo regular (una tubería FIFO, un dispositivo) o pase de 10 MiB, lo
   copia en flujo a un directorio nuevo de `/var/tmp` propiedad de root (ignora
   `TMPDIR`) calculando la huella a la vez y solo entonces, si coincide, lo abre
@@ -1440,8 +1536,8 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   y `TERM`). Si no coincide, no se instala. Un error de disco sale con un
   mensaje. Una vez que `dnf5` instala, ni el script ni el menú lo matan: esperan
   a que termine su transacción (Ctrl-C y el corte de terminal también llegan a
-  `dnf5` directamente, y lo que haga entonces depende de `dnf5` y de `rpm`). Con
-  Ctrl-C el terminal tampoco mata a `sudo`, sino que espera a que el comando
+  `dnf5` directamente, y lo que haga entonces depende de `dnf5` y de `rpm`). En
+  el terminal, con Ctrl-C tampoco se mata a `sudo`, sino que espera a que el comando
   termine y avisa de la interrupción, sin traza. Lo que corre como root es ahora
   Python además de `dnf5`: una regla de `sudoers` que solo permita `dnf5` ya no
   vale.
@@ -1541,8 +1637,8 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   privados están en `${XDG_CACHE_HOME:-$HOME/.cache}/swayshell-exe/` y
   `latest.log` apunta al más reciente.
 - **Eliminar → Gaming** muestra los juegos, lanzadores y accesos web instalados
-  que el menú puede quitar. El terminal permite elegir el ámbito cuando hay más
-  de una instalación.
+  que el menú puede quitar. Cuando hay más de una instalación, la ventana las
+  quita todas con una sola pregunta y el terminal permite elegir el ámbito.
 - **Eliminar → Compatibilidad** permite quitar el complemento Proton-GE, el
   registro local de miniaturas de `.exe` y el paquete `umu-launcher` cuando
   están instalados. Cada acción tiene su propia confirmación.

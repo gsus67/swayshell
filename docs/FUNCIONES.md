@@ -16,13 +16,15 @@ centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 | Bandeja del sistema (`tray`, desactivada por defecto) | Iconos de las aplicaciones en un panel desplegable, con sus acciones y menús. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (página de Inicio → Sistema; el módulo `settings` está retirado) | Apagado de pantalla, tamaño del texto y recarga validada de la configuración de Sway. |
-| Controles individuales | Audio (`audio`, con secciones Salida y Entrada, donde se elige dispositivo y puerto físico, y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto; guarda, recupera y borra escenas de pantallas; borrar una y sustituir una existente piden confirmación, y recuperar una usa la cuenta atrás de 15 s con vuelta atrás). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. El panel de Bluetooth busca equipos solo cuando se pide, los empareja con confirmación de código y los olvida previa confirmación. |
+| Controles individuales | Audio (`audio`, con secciones Salida y Entrada, donde se elige dispositivo y puerto físico, y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`), teclado (`keyboard`, desactivado por defecto; muestra la distribución y la cambia) y pantallas (`display`, activado en la configuración inicial; guarda, recupera y borra escenas de pantallas; borrar una y sustituir una existente piden confirmación, y recuperar una usa la cuenta atrás de 15 s con vuelta atrás). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. El panel de Bluetooth busca equipos solo cuando se pide, los empareja con confirmación de código y los olvida previa confirmación. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`; las lecturas de NVIDIA requieren [declararla](MODULOS.md#monitorización-opcional)) y temperatura de CPU (`temperature`). |
 | Temas | Retro terminal (predeterminado), Cielo, [CrystalShell](TEMAS.md#tema-crystalshell) y [Eleven](TEMAS.md#tema-eleven), que añade paneles flotantes, mosaicos de Ajustes rápidos, calendario e historial de notificaciones. |
 | Dock (opcional, apagado por defecto) | Aplicaciones ancladas y abiertas en una franja que se coloca en cualquier borde, con ocultación automática opcional ([Dock](MODULOS.md#dock)). |
 | Disposiciones | [Eleven](TEMAS.md#disposición-eleven) y [Crystal](TEMAS.md#disposición-crystal) reorganizan la barra al elegir su tema o al aplicarlas, y se pueden deshacer. Crystal además enciende el Dock. |
 | Primeros pasos | Guía corta en Inicio para quien empieza a usar el escritorio ([Primeros pasos](STARTMENU.md#primeros-pasos)). |
 | Desarrollo y creación | **Instalar → Desarrollo** (entre otras, Git, Python, Node.js y Neovim) e **Instalar → Creación y streaming** (entre otras, OBS Studio, Kdenlive y GIMP). |
+| Navegadores | **Instalar → Navegadores** (entre otros, Firefox, Chromium y Brave) y **Eliminar → Navegadores** para quitar los que instaló swayshell. |
+| Ciberseguridad | **Instalar → Ciberseguridad** (Nmap, Wireshark, Hydra, Medusa, John the Ripper y arp-scan, solo para redes y equipos propios o autorizados) y **Eliminar → Ciberseguridad** para quitar las que instaló swayshell. |
 | Máquina virtual de Windows | **Instalar → Herramientas**, para programas que no funcionan con Wine. Requiere x86_64 y `/dev/kvm`; la licencia de Windows corre por tu cuenta ([detalles](STARTMENU.md#máquina-virtual-de-windows)). |
 
 El test del panel de red, con sus tamaños, el recuento, el P90 y los datos del
@@ -39,8 +41,9 @@ El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
 del sistema o Atajos de teclado. Las listas largas se desplazan dentro del
 menú. Las opciones atenuadas, entre ellas Hibernar si el equipo no lo admite,
 se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
-abren un terminal flotante para revisar y confirmar la operación, salvo las
-limpiezas de **Eliminar → Limpieza**, que usan una ventana de progreso. Instalar
+revisan y confirman la operación en una ventana de progreso. Las que eligen en
+una lista o piden escribir usan un terminal flotante, que también es la
+alternativa si la ventana no puede arrancar. Instalar
 ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
 aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
 **Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.
@@ -50,9 +53,9 @@ permite desactivar módulos integrados y borrar módulos de usuario, con una ven
 **Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
 El instalador también los ofrece como paquetes opcionales.
 **Sistema → Servidor SSH** activa `sshd.service` o desactiva el servidor,
-incluido `sshd.socket` si existe, con confirmación en la terminal flotante.
+incluido `sshd.socket` si existe, con confirmación en la ventana de progreso.
 En **Instalar → Desarrollo → mise** puedes revisar y confirmar la instalación
-en la terminal flotante. Se instala como paquete del sistema: en Arch desde el
+en la ventana de progreso. Se instala como paquete del sistema: en Arch desde el
 repositorio Extra y en Fedora desde el COPR `jdxcode/mise` con `dnf`.
 **Actualizar → Herramientas (mise)** muestra las versiones instaladas y las
 actualizaciones disponibles antes de pedir confirmación.

@@ -89,8 +89,8 @@ ARRANGEMENTS = {
             # systemmenu is CrystalShell's; here it only keeps a place and stays off.
             "left": ("cpu", "memory", "gpu", "temperature", "workspaces", "systemmenu"),
             "center": ("startmenu", "tasks"),
-            "right": ("vpn", "bluetooth", "nightlight", "display", "brightness", "audio", "network", "battery",
-                      "tray", "quicksettings", "clock", "power"),
+            "right": ("vpn", "bluetooth", "nightlight", "display", "keyboard", "brightness", "audio", "network",
+                      "battery", "tray", "quicksettings", "clock", "power"),
         },
         rest="left",
         enabled=("tasks", "quicksettings", "tray"), disabled=QUICKSETTINGS_TILES, dock={},
@@ -103,7 +103,7 @@ ARRANGEMENTS = {
         order={
             "left": ("startmenu", "systemmenu", "power", "workspaces", "tasks"),
             "right": ("cpu", "memory", "gpu", "temperature", "nightlight", "vpn", "bluetooth", "display",
-                      "brightness", "audio", "battery", "network", "tray", "quicksettings", "clock"),
+                      "keyboard", "brightness", "audio", "battery", "network", "tray", "quicksettings", "clock"),
         },
         rest="right", enabled=("systemmenu", "quicksettings", "tray"),
         disabled=("tasks", *QUICKSETTINGS_TILES),
@@ -2208,6 +2208,7 @@ def execute(args, config_dir):
         runtime, report, _ = configuration(raw, defaults, config_dir, "list", list_settings=args.settings,
                                            list_packages=args.json)
         if args.settings:
+            clock = raw.get("modules", {}).get("clock", {}).get("settings")
             print(json.dumps({"bar": runtime["bar"], "barStyleChoice": raw.get("bar", {}).get("style", "auto"),
                               "barLayout": runtime["barLayout"],
                               "panels": runtime["panels"], "font": runtime["font"],
@@ -2217,6 +2218,8 @@ def execute(args, config_dir):
                               "elevenLayoutUndo": has_undo_copy(state_dir, "eleven-layout"),
                               "crystalLayoutUndo": has_undo_copy(state_dir, "crystal-layout"),
                               "firstStepsDismissed": first_steps_dismissed(config_dir),
+                              # Read from the file: the clock may be disabled and absent from the runtime.
+                              "twelveHourClock": isinstance(clock, dict) and clock.get("use-12-hour") is True,
                               "modules": report}, ensure_ascii=True))
         elif args.json:
             print(json.dumps(report, ensure_ascii=True))
