@@ -156,7 +156,36 @@ class WindowRulesTests(unittest.TestCase):
         self.assertEqual(self.window_rules().returncode, 0)
         self.assertNotIn(ours, self.config.read_bytes())
         self.assertIn(own, self.config.read_bytes())
+        self.assertNotIn("bindsym button2", self.log.read_text())
+
+    def test_removing_our_middle_click_tells_the_session(self):
+        self.assertEqual(self.window_rules().returncode, 0)
+        own = b"bindsym button2 floating toggle\n"
+        self.config.write_bytes(own + self.config.read_bytes())
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertIn("-q unbindsym button2", self.log.read_text().splitlines())
+
+    def test_a_later_binding_keeps_the_session_button(self):
+        self.assertEqual(self.window_rules().returncode, 0)
+        ours = self.config.read_bytes()
+        self.config.write_bytes(ours + b"bindsym button2 floating toggle\n")
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
         self.assertNotIn("button2", self.log.read_text())
+
+    def test_a_middle_click_of_settings_is_not_replaced_in_the_session(self):
+        keybindings = self.root / "keybindings.conf"
+        include = b"include " + os.fsencode(str(keybindings)) + b"\n"
+        for assignment in (b"unbindsym button2\nbindsym button2 floating toggle\n",
+                           b"unbindsym button2\n"):
+            with self.subTest(assignment=assignment):
+                keybindings.write_bytes(assignment)
+                self.config.write_bytes(BEGIN + b"\n" + include + END + b"\n")
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.window_rules().returncode, 0)
+                self.assertIn(b"bindsym button2 kill\n", self.config.read_bytes())
+                self.assertNotIn("button2", self.log.read_text())
 
     def test_a_file_that_already_has_the_rules_is_not_written_again(self):
         self.assertEqual(self.window_rules().returncode, 0)

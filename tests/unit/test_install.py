@@ -2371,12 +2371,21 @@ class InstallTests(unittest.TestCase):
             result = self.install()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.sway_config.read_bytes().splitlines().count(generated), 1)
-        for button in (b"button2", b"--whole-window BTN_MIDDLE"):
-            with self.subTest(button=button):
-                self.sway_config.write_bytes(b"bindsym " + button + b" floating toggle\n")
+        for binding in (b"bindsym button2", b"bindsym --whole-window BTN_MIDDLE", b"bindcode 274",
+                        b"bindcode --release BTN_MIDDLE"):
+            with self.subTest(binding=binding):
+                self.sway_config.write_bytes(binding + b" floating toggle\n")
                 result = self.install()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn(generated, self.sway_config.read_bytes())
+
+    def test_the_docs_warn_about_what_a_middle_click_closes(self):
+        for name in ("CHANGELOG.md", "docs/TECLAS.md"):
+            with self.subTest(name=name):
+                text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+                self.assertIn("cierra todas las del grupo", text)
+        keys = " ".join((ROOT / "docs/TECLAS.md").read_text(encoding="utf-8").split())
+        self.assertIn("está en el catálogo y, si no, las cierra todas", keys)
 
     def test_autostart_adds_the_search_palette_only_on_a_free_combination(self):
         generated = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"

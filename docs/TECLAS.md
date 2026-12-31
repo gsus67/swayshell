@@ -49,8 +49,13 @@ traen su botón de cerrar; en `settings.ini` se declara
 La barra de título de Sway no admite botones: un **clic central** sobre ella
 cierra esa ventana. SwayShell añade `bindsym button2 kill` a su bloque de Sway
 solo si ese botón está libre; si tu configuración ya lo usa, se conserva la
-tuya. También cierran el clic central y el menú contextual de la barra de tareas
-(con varias ventanas agrupadas, el clic central abre otra).
+tuya. En una disposición en pestañas o apilada, si la pestaña es un grupo de
+ventanas, el clic central (como `$mod+w`) cierra todas las del grupo: Sway no
+permite limitarlo a una sola.
+
+También cierran el clic central y el menú contextual de la barra de tareas. Con
+varias ventanas de una aplicación agrupadas en un botón, el clic central abre
+otra si la aplicación está en el catálogo y, si no, las cierra todas.
 
 Volumen, brillo y multimedia funcionan también con la sesión bloqueada.
 Volumen y brillo repiten al mantener la tecla: Sway activa la repetición por

@@ -574,7 +574,7 @@ def ini_settings(current, dark, icon_theme):
     layout = re.compile(rb"^[ \t]*gtk-decoration-layout[ \t]*=", re.MULTILINE)
     if not any(layout.search(sections[index]) for index in settings):
         items.append((b"gtk-decoration-layout", b"menu:close"))
-    setting =b"".join(key + b"=" + value + newline for key, value in items)
+    setting = b"".join(key + b"=" + value + newline for key, value in items)
     removed = [key for key, _ in items] + ([PROVISIONAL_ICONS] if icon_theme else [])
     keys = b"|".join(re.escape(key) for key in removed)
     managed = re.compile(rb"^[ \t]*(?:" + keys + rb")[ \t]*=[^\r\n]*(?:\r?\n|$)", re.MULTILINE)

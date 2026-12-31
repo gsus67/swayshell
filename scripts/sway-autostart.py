@@ -415,8 +415,11 @@ def combo_key(combo):
     return frozenset(MODIFIER_ALIASES.get(part, part) for part in combo.strip(b"\"'").lower().split(b"+"))
 
 
-def bound_combos(content, source):
-    """Every combination that `content` binds, includes followed, and those of the default mode."""
+def bound_combos(content, source, *, unbinds=False):
+    """Every combination that `content` binds, includes followed, and those of the default mode.
+
+    With `unbinds`, a combination that is only released counts too.
+    """
     try:
         content = expand_config(content.decode(), source, None)["config"].encode()
     except (OSError, ValueError, RuntimeError):
@@ -447,14 +450,22 @@ def bound_combos(content, source):
             words = open_blocks[-1] + words
         previous = words
         if words[-1].endswith(b"{"):
-            open_blocks.append(words[:-1] if words[0].lower() == b"bindsym" and words[-1] == b"{" else None)
+            header = words[0].lower() in (b"bindsym", b"bindcode") and words[-1] == b"{"
+            open_blocks.append(words[:-1] if header else None)
             continue
         directive = words[0].lower()
         if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
             variables[words[1]] = expand(b" ".join(words[2:]).strip(b"\"'"))
-        if directive == b"bindsym":
+        if unbinds:
+            directive = directive.removeprefix(b"un")
+        if directive in (b"bindsym", b"bindcode"):
             combo = next((word for word in words[1:] if not word.startswith(b"--")), b"")
             key = combo_key(expand(combo))
+            if directive == b"bindcode":
+                # Of the codes only the middle button matters here: 274 is BTN_MIDDLE.
+                if key not in (frozenset({b"274"}), frozenset({b"button2"})):
+                    continue
+                key = frozenset({b"button2"})
             existing.add(key)
             if None not in open_blocks:
                 default_mode.add(key)
@@ -867,6 +878,15 @@ def has_line(path, line):
     return path.is_file() and line in path.read_bytes().splitlines()
 
 
+def title_close_rebound(config):
+    """Whether what follows our middle click, keybindings.conf of Settings among it, takes that button."""
+    lines = config.read_bytes().splitlines(keepends=True)
+    begin, end = block_bounds(lines)
+    later = [line for line in lines[begin + 1:end] if line.rstrip(b"\r\n") != TITLE_CLOSE]
+    _, taken = bound_combos(b"".join([*later, *lines[end + 1:]]), config.resolve(), unbinds=True)
+    return combo_key(b"button2") in taken
+
+
 def apply_window_rules(path):
     swaymsg = shutil.which("swaymsg")
     if not swaymsg:
@@ -879,16 +899,25 @@ def apply_window_rules(path):
     # The running session is ready. Persist the rules in our block for subsequent reloads. Nothing
     # is asked of Sway to find the file: the block lives where the installer wrote it, and a file
     # that already has the rules is not written again.
-    added = False
+    added = removed = False
     with config_lock():
         for config in default_sway_configs() if path is None else (path,):
             had = has_line(config, TITLE_CLOSE)
             update_client_colors(config)
-            added = added or (not had and has_line(config, TITLE_CLOSE))
+            has = has_line(config, TITLE_CLOSE)
+            # A later binding is the one in force: the session's button is left alone.
+            if had != has and not title_close_rebound(config):
+                added = added or has
+                removed = removed or had
     if added:
         # New in the block: the running session gets it too, without a reload.
         subprocess.run(  # noqa: S603 - fixed Sway IPC command
             [swaymsg, "-q", TITLE_CLOSE.decode()], check=True, timeout=3,
+        )
+    elif removed:
+        # Gone from the block: the session stops closing with it. Sway refuses when it is not bound.
+        subprocess.run(  # noqa: S603 - fixed Sway IPC command
+            [swaymsg, "-q", "unbindsym button2"], check=False, timeout=3,
         )
 
 
