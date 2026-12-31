@@ -259,6 +259,15 @@ class SwayKeysTests(unittest.TestCase):
                                      f"title <{strings['install.package_terminal_title']}>\n"
                                      f"{notice}\n\nran\n")
 
+    def test_the_install_terminal_does_not_inherit_the_private_umask(self):
+        self.stub("dnf5", "exit 99\n")
+        self.stub("foot", 'umask >> "$LOG"\n')
+        (self.bin / "slurp").unlink()
+        self.env["PATH"] = str(self.bin)
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text(), "0022\n")
+
     def test_a_missing_notify_send_alone_is_offered_too(self):
         # The capture happens anyway; clip never notifies, so it offers nothing.
         self.stub("dnf5", "exit 99\n")
@@ -455,20 +464,21 @@ class SwayKeysTests(unittest.TestCase):
         self.assertEqual(self.captures(), [])
         self.assertFalse(self.log.exists())
 
-    def test_capture_failure_after_selecting_removes_partial_file_and_says_so(self):
+    def test_capture_failure_removes_partial_file_and_says_so(self):
         self.env["FAIL_GRIM"] = "1"
         for python in (True, False):
             if not python:
                 self.stub("python3", "exit 1\n")
             for locale, title in (("en_US.UTF-8", "Screenshot failed"),
                                   ("es_ES.UTF-8", "No se pudo capturar la pantalla")):
-                with self.subTest(python=python, locale=locale):
-                    self.env.update(LC_MESSAGES=locale, LANG=locale)
-                    self.log.unlink(missing_ok=True)
-                    self.assertNotEqual(self.run_helper("full").returncode, 0)
-                    self.assertEqual(self.captures(), [])
-                    self.assertFalse(self.clipboard.exists())
-                    self.assertIn(f"notify <-->\nnotify <{title}>\n", self.log.read_text())
+                for action in ("full", "region"):
+                    with self.subTest(python=python, locale=locale, action=action):
+                        self.env.update(LC_MESSAGES=locale, LANG=locale)
+                        self.log.unlink(missing_ok=True)
+                        self.assertNotEqual(self.run_helper(action).returncode, 0)
+                        self.assertEqual(self.captures(), [])
+                        self.assertFalse(self.clipboard.exists())
+                        self.assertIn(f"notify <-->\nnotify <{title}>\n", self.log.read_text())
 
     def stub_players(self, **statuses):
         self.stub("busctl", 'case "$*" in\n'

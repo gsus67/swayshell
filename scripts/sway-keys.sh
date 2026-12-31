@@ -137,6 +137,8 @@ offer_packages() {
     notice=$(message screenshot.install_notice "${packages# }")
     # --hold keeps a dnf5 error readable. The list only holds the fixed names above; the
     # notice is printed first, passed as an argument and never read as shell code.
+    # The private umask of the captures must not reach foot, sudo or dnf5.
+    umask 022
     # shellcheck disable=SC2016,SC2086
     exec "$terminal" --hold -T "$title" -o locked-title=yes -a swayshell-maintenance -- \
         /usr/bin/sh -c 'printf "%s\n\n" "$1"; shift; exec "$@"' sh "$notice" \
@@ -217,16 +219,18 @@ file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
 saved=false
 trap 'if [ "$saved" = false ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
+captured=true
 if [ "$1" = full ]; then
-    if ! grim -g "$geometry" "$file"; then
-        if command -v notify-send >/dev/null 2>&1; then
-            title=$(message screenshot.failed)
-            notify-send -- "$title" || :
-        fi
-        exit 1
-    fi
+    grim -g "$geometry" "$file" || captured=false
 else
-    grim "$file"
+    grim "$file" || captured=false
+fi
+if [ "$captured" = false ]; then
+    if command -v notify-send >/dev/null 2>&1; then
+        title=$(message screenshot.failed)
+        notify-send -- "$title" || :
+    fi
+    exit 1
 fi
 saved=true
 # The file stays even if the clipboard fails; "copied" is only announced when it worked.
