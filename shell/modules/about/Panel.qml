@@ -13,8 +13,9 @@ FocusScope {
     required property var screen
     required property var services
     property bool embedded: false
-    // The close button is in the header, so the panel host adds no strip for one.
-    readonly property bool ownsCloseButton: true
+    // The close button is in the header, so the panel host adds no strip for one. The system menu turns it off:
+    // the host's button of that menu is already there.
+    property bool ownsCloseButton: true
     signal closeRequested()
     signal backRequested()
     signal menuSearchRequested(string text)
@@ -256,7 +257,8 @@ FocusScope {
             id: closeButton
             objectName: "informationClose"
             anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
-            width: height
+            width: visible ? height : 0
+            visible: panel.ownsCloseButton
             onClicked: panel.closeRequested()
         }
     }

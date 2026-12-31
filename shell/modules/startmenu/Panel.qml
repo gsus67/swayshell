@@ -2233,9 +2233,28 @@ FocusScope {
             anchors.verticalCenter: header.verticalCenter
             visible: !panel.confirming
             onClicked: panel.close()
+            // Tab goes round the search field, the controls of the page and this button; the arrows and
+            // typing go back to the list, so Enter then opens what is selected instead of closing.
             Keys.onPressed: event => {
-                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+                // The settings page and the bar editor get their keys from the panel and keep Qt's Tab order.
+                if (panel.showingSettings || panel.editingBarLayout)
+                    return;
+                const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
+                if (tab && !panel.homeShown) {
+                    const back = event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier);
+                    const last = transparencySlider.visible && transparencySlider.enabled ? autoTransparency
+                        : hourFormat.visible ? hourFormat.last : search;
+                    (back ? last : search).forceActiveFocus(back ? Qt.BacktabFocusReason : Qt.TabFocusReason);
+                    event.accepted = true;
+                } else if (tab) {
                     event.accepted = panel.handleKey(event);
+                } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                    search.forceActiveFocus();
+                    event.accepted = panel.handleKey(event);
+                } else if (event.text.trim()) {
+                    // Not accepted: it goes on to the field, which types it.
+                    search.forceActiveFocus();
+                }
             }
         }
 
@@ -2303,8 +2322,10 @@ FocusScope {
                     } else if (event.key === Qt.Key_Tab && hourFormat.visible) {
                         hourFormat.first.forceActiveFocus(Qt.TabFocusReason);
                         event.accepted = true;
-                    } else if (event.key === Qt.Key_Backtab && hourFormat.visible) {
-                        hourFormat.last.forceActiveFocus(Qt.BacktabFocusReason);
+                    } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+                            && !panel.homeShown && closeButton.visible) {
+                        closeButton.forceActiveFocus(event.key === Qt.Key_Tab
+                            ? Qt.TabFocusReason : Qt.BacktabFocusReason);
                         event.accepted = true;
                     } else {
                         event.accepted = panel.handleKey(event);
@@ -2364,7 +2385,10 @@ FocusScope {
                     highlighted: transparency.automatic
                     onClicked: transparency.save("auto")
                     KeyNavigation.backtab: transparencySlider
-                    KeyNavigation.tab: search
+                    Keys.onTabPressed: event => {
+                        closeButton.forceActiveFocus(Qt.TabFocusReason);
+                        event.accepted = true;
+                    }
                     Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
                 }
             }
@@ -2383,7 +2407,11 @@ FocusScope {
                 Accessible.description: to > 0 ? "" : I18n.t("startmenu.transparency_unavailable")
                 onPressedChanged: if (!pressed) transparency.save(String(value))
                 onMoved: if (!pressed) transparency.save(String(value))
-                KeyNavigation.backtab: search
+                // Not KeyNavigation: it would also give the search field a Tab order of its own.
+                Keys.onBacktabPressed: event => {
+                    search.forceActiveFocus(Qt.BacktabFocusReason);
+                    event.accepted = true;
+                }
                 KeyNavigation.tab: autoTransparency
                 Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
             }
@@ -2455,7 +2483,8 @@ FocusScope {
             visible: panel.page === "timezone" && !panel.confirming && !panel.filtering
             height: visible ? implicitHeight : 0
             snapshot: configuration
-            outsideFocus: search
+            outsideFocus: closeButton
+            outsideBacktabFocus: search
             // Leaving the page must not leave the keyboard on a hidden option.
             onVisibleChanged: if (!visible && focused) search.forceActiveFocus()
             Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
