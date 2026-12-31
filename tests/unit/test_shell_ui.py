@@ -545,7 +545,7 @@ class ShellSourceTests(unittest.TestCase):
         panels = {
             "about": 1, "audio": 1, "battery": 0, "bluetooth": 1, "brightness": 0,
             "cpu": 1, "gpu": 1, "memory": 1, "network": 1, "nightlight": 0,
-            "power": 1, "quicksettings": 1, "settings": 2, "startmenu": 1, "temperature": 1,
+            "power": 1, "quicksettings": 1, "settings": 3, "startmenu": 1, "temperature": 1,
             "tray": 1,
         }
         sources = {f"modules/{panel}/Panel.qml": count for panel, count in panels.items()}
@@ -789,6 +789,104 @@ ShellRoot {
                 self.assertNotIn(error, output)
             payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line), "[]")
             self.assertEqual(json.loads(payload), [False, True, True, False, True], output)
+
+    def test_a_requested_panel_opens_without_a_visible_button(self):
+        source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        visibility = source[source.index("            readonly property int wantedCount:"):
+                            source.index("            anchors {\n                top: bar.vertical")]
+        visibility = visibility.replace("            screen: modelData\n", "")
+        sections = source[source.index("            Section {"):source.index("            BarDrag {")]
+        sections = sections.replace("dragController: barDrag", "dragController: null")
+        section = source[source.index("    component Section: Item {"):]
+        probe = '''
+            Timer {
+                interval: 25
+                running: true
+                repeat: true
+                property int ticks: 0
+
+                function request(moduleId, output) {
+                    panelHost.calls = [];
+                    root.panelRequested(moduleId, output);
+                    return panelHost.calls;
+                }
+
+                onTriggered: {
+                    const hosts = leftSection.hosts(false);
+                    const failing = rightSection.hosts(false);
+                    const ready = hosts.length === 2 && hosts.every(host => host.eligible)
+                        && hosts[0].visible && !hosts[1].visible
+                        && failing.length === 1 && failing[0].failed && failing[0].visible;
+                    if (!ready && ++ticks < 160)
+                        return;
+                    console.log("RESULT " + JSON.stringify([ready, request("display", "TEST"),
+                        request("alpha", "TEST"), request("absent", "TEST"), request("nopanel", "TEST"),
+                        request("display", "OTHER"), request("broken", "TEST")]));
+                    Qt.quit();
+                }
+            }
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "Fake.qml").write_text('import qs.core\nBarModule { icon: "*"; implicitWidth: 100 }\n',
+                                           encoding="utf-8")
+            fixture = '''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+import "core/Resolved.js" as Resolved
+import "core/DragModel.js" as DragModel
+ShellRoot {
+    id: root
+    function entry(id, panel) {
+        return {id: id, name: id, settings: {}, panel: panel,
+                widget: String(Qt.resolvedUrl("Fake.qml"))};
+    }
+    property var runtime: {
+        const layout = Resolved.emptyLayout();
+        layout.left = [["alpha"], ["display"]];
+        layout.right = [["broken"]];
+        const broken = entry("broken", "panel");
+        broken.widget = String(Qt.resolvedUrl("Missing.qml"));
+        return {layout: layout, modules: {alpha: entry("alpha", "panel"), display: entry("display", "panel"),
+                                          absent: entry("absent", "panel"), nopanel: entry("nopanel", ""),
+                                          broken: broken}};
+    }
+    property var services: ({})
+    signal panelRequested(string moduleId, string output)
+    QtObject {
+        id: panelHost
+        property var calls: []
+        function toggle(module, screen, along, edge, position) { calls = calls.concat([module.id]); }
+    }
+    Window {
+        id: bar
+        property var modelData: ({name: "TEST", width: 300, height: 600})
+        property string position: "top"
+        property int outerMargin: 0
+        property bool vertical: false
+        readonly property real length: vertical ? height : width
+        width: 300
+        height: 26
+''' + visibility + sections + probe + "    }\n" + section
+            (root / "shell.qml").write_text(fixture, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line), "[]")
+            self.assertEqual(json.loads(payload),
+                             [True, ["display"], ["alpha"], ["absent"], [], [], ["broken"]], output)
 
     def test_switching_the_bar_look_styles_existing_controls(self):
         with tempfile.TemporaryDirectory() as directory:

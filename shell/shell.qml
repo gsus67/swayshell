@@ -719,6 +719,31 @@ ShellRoot {
                 dragController: barDrag
             }
 
+            // With no button here able to open it (cut for lack of room, or not on this bar), the
+            // panel opens anyway, anchored at the end of the bar.
+            Connections {
+                target: root
+
+                function onPanelRequested(moduleId, output) {
+                    const target = root.runtime.modules[moduleId];
+                    if (bar.modelData.name !== output || !target || target.panel === "")
+                        return;
+                    const presenter = bar.presenter(moduleId);
+                    const sections = [leftSection, centerLeftSection, centerSection, centerRightSection,
+                                      rightSection];
+                    // A failed widget shows its warning but cannot open its own panel.
+                    if (sections.some(section => section.hosts(false)
+                            .some(host => host.visible && (host.entry.id === moduleId
+                                    ? host.contractValid : host.entry.id === presenter))))
+                        return;
+                    const inset = (bar.vertical ? bar.width : bar.height) + bar.outerMargin + Theme.panelGap;
+                    const extent = bar.vertical ? bar.modelData.width : bar.modelData.height;
+                    const trailing = bar.position === "right" || bar.position === "bottom";
+                    panelHost.toggle(target, bar.modelData, bar.length + bar.outerMargin,
+                                     trailing ? extent - inset : inset, bar.position);
+                }
+            }
+
             BarDrag {
                 id: barDrag
 

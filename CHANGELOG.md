@@ -23,6 +23,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Las pruebas del instalador no miran el guion de sesión del equipo** (#644). El instalador
   pregunta primero si el destino de la sesión está activo y solo si no lo está comprueba el guion de
   `sway-systemd`; lo que hace con la sesión no cambia.
+- **Ajustes abre el panel de Pantallas** (#214). **Inicio → Sistema → Ajustes → Pantalla** tiene el
+  botón **Abrir Pantallas**, con una línea que dice que allí están la disposición, la resolución y el
+  brillo de cada monitor. Solo aparece con el módulo `display` activado. La búsqueda del menú Inicio
+  encuentra **Ajustes** también por pantallas, monitor, resolución y brillo, en español e inglés,
+  solo con ese módulo activado.
+- **Abrir Pantallas funciona aunque su botón no quepa en la barra** (#214). Un panel pedido desde
+  otra parte del escritorio se abre al final de la barra cuando en ella no hay un botón visible que
+  pueda abrirlo: porque no cabe, porque no está colocado, porque su módulo está oculto (sin nada que
+  mostrar) o porque su botón no se pudo cargar y solo muestra el aviso. Esto incluye los paneles de
+  los módulos ocultos, también con sus atajos y órdenes.
+- **La página Pantalla de Ajustes se desplaza** (#214) cuando no cabe, con el texto grande o en una
+  pantalla baja: la vista sigue al foco del teclado, deja también a la vista, si cabe, la línea que
+  describe el control, y Re Pág y Av Pág la mueven desde cualquier punto de Ajustes, pestañas
+  incluidas.
 
 ## v0.1.144
 

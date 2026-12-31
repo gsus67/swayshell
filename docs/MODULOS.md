@@ -512,13 +512,17 @@ CLI fallan hasta que borres la clave `dock` de `config.json`.
 activar): Ajustes es una página del menú de inicio. Se abre desde **Inicio →
 Sistema → Ajustes**, desde **Ajustes** en el menú del sistema de CrystalShell o
 buscando «ajustes», «tamaño del texto», «apagar pantalla» o «recargar Sway» en
-el buscador de Inicio. La página se crea al abrirla, no al arrancar el shell.
-Tiene dos pestañas:
+el buscador de Inicio; con el módulo `display` activado, también «pantallas»,
+«monitor», «resolución» o «brillo». La página se crea al abrirla, no al arrancar
+el shell. Tiene dos pestañas:
 
 - **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
   que no se apague nunca, y el tamaño del texto de la interfaz (100 %, 115 %,
   130 % o 150 %; véase `docs/TEMAS.md`, «Tamaño del texto»). Elegir un tamaño
-  no cierra el panel.
+  no cierra el panel. Con el módulo `display` activado, el botón **Abrir
+  Pantallas** cierra Inicio y abre el panel de los monitores. Si la pestaña no
+  cabe, se desplaza: la vista sigue al foco del teclado y **Re Pág** y
+  **Av Pág** la mueven.
 - **Sway** tiene el botón **Recargar configuración de Sway**. Antes de recargar
   comprueba con `sway --validate` los archivos que leería la recarga, como se
   explica en

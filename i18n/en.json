@@ -1386,6 +1386,8 @@
   "settings.change_zone": "Change in terminal",
   "settings.save_before_zone": "Apply or discard your pending changes to open the terminal.",
   "settings.screen": "Screen",
+  "settings.open_displays": "Open Displays",
+  "settings.displays_note": "Layout, resolution and brightness of each monitor",
   "settings.screen_off": "Turn the screen off after inactivity",
   "settings.screen_off_never": "Never",
   "settings.screen_off_min": "{minutes} min",
