@@ -18,6 +18,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
   la terminal instalar desde AUR (su receta se revisa a mano; quitar paquetes de AUR va en la ventana),
   `yay` y quitar juegos o mensajería sin haber elegido cuál.
+- **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
+  **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
+  **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y
+  el tamaño de texto se aplican también a él.
+- **Este equipo aplica los ajustes de Thunar, una sola vez** (vista de iconos, barra de menú oculta, ruta
+  y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
+  **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
+  de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
 - **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
   `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
   arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones

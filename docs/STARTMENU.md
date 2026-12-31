@@ -165,7 +165,7 @@ abrir desde Inicio. Cada fila abre algo que ya existe:
 
 | Fila | Qué abre |
 | --- | --- |
-| Ver tus archivos | Thunar en tu equipo |
+| Ver tus archivos | Tu equipo en el explorador elegido |
 | Cambiar el aspecto | **Apariencia → Temas** |
 | Conectarte a una red Wi-Fi | El panel del módulo de red |
 | Instalar aplicaciones | **Inicio → Instalar** |
@@ -371,8 +371,11 @@ gráfica](MODULOS-EXTERNOS.md#instalar-desde-la-ventana-gráfica).
 ## Archivos
 
 **Este equipo**, la segunda entrada de **Aplicaciones**, abre `computer:///` en
-Thunar para consultar las unidades y su capacidad. Si falta Thunar, la entrada
-se atenúa y la línea de estado indica el motivo. También puedes abrirla con
+el explorador de archivos elegido para consultar las unidades y su capacidad.
+Si faltan Thunar y Nautilus, la entrada se atenúa y la línea de estado indica el
+motivo. El explorador (Thunar por defecto; en Fedora, también Nautilus) se elige
+en **Predeterminadas → Archivos**, ver
+[Explorador de archivos](#explorador-de-archivos). También puedes abrirla con
 `swayshellctl files`, `qs ipc -p /ruta/a/swayshell/shell/shell.qml call
 swayshell open thispc` o **Super+E** si tu configuración de Sway deja libre ese
 atajo.
@@ -1351,7 +1354,30 @@ junto al lanzador (o el genérico si falta). El lanzador con la URL que escribe 
 descarga su favicon, como comprueba
 `test_only_a_web_app_with_the_url_of_the_person_downloads_its_favicon`.
 
+## Explorador de archivos
+
+Thunar es el explorador por defecto. En Fedora, **Inicio → Predeterminadas →
+Archivos** ofrece también Nautilus y su botón **Instalar**, que confirma antes la
+transacción de `dnf5`: `nautilus`, `gvfs`, `gvfs-smb` (carpetas de red),
+`nautilus-python` (menú **Abrir terminal aquí**), `papirus-icon-theme` y
+`xdg-utils`, según lo que falte. Instalarlo no quita Thunar.
+
+- **Este equipo** y **Super+E** abren el elegido. Nautilus solo se usa si lo
+  elegiste (o si falta Thunar); si el elegido no está instalado, se abre el otro.
+- Discos y carpetas de red se montan con GVfs en ambos.
+- El modo claro u oscuro, el tamaño de texto, el color de las carpetas y la
+  paleta del tema llegan a Nautilus: swayshell define además los colores con
+  nombre de libadwaita en `gtk-4.0/gtk.css`.
+- **Abrir terminal aquí** abre Foot en la carpeta. swayshell enlaza la extensión
+  en `${XDG_DATA_HOME:-$HOME/.local/share}/nautilus-python/extensions/`, sin
+  reemplazar un archivo tuyo con el mismo nombre, y la desinstalación retira el
+  enlace. Si Nautilus ya estaba abierto, ciérralo con `nautilus -q`.
+- **Mostrar en carpeta**, desde otra aplicación, lo atiende el servicio
+  `org.freedesktop.FileManager1` de la sesión D-Bus; no sigue esta elección.
+
 ## Apariencia de Thunar
+
+Estos ajustes propios de Thunar se aplican al abrirlo desde **Este equipo**.
 
 El instalador incluye los iconos Papirus y `tumbler` (miniaturas) con las
 dependencias base, y ofrece Thunar y GVfs como grupo opcional. **Instalar

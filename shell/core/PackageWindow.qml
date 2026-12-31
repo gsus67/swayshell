@@ -17,6 +17,8 @@ FloatingWindow {
     // Catálogo de la lectura en curso; vacío si no hay ninguna vigente.
     property string readerCatalog: ""
     property var selectedRefs: []
+    // Selección del selector de .exe al abrirlo: si no cambia, no se ha elegido nada.
+    property string previousExecutable: ""
     readonly property var singleFlatpakApps: ({
         heroic: {labelKey: "startmenu.game_heroic", summaryKey: ""},
         localsend: {labelKey: "startmenu.localsend", summaryKey: "startmenu.localsend_summary"},
@@ -76,10 +78,17 @@ FloatingWindow {
         if (exePicker) {
             // El campo de texto está oculto: el foco va al botón que abre el selector.
             actionButton.forceActiveFocus();
-            executableDialog.open();
+            pickExecutable();
         } else {
             search.forceActiveFocus();
         }
+    }
+
+    // Qt conserva la elección anterior si rechaza una dirección no local: se vacía antes de abrir.
+    function pickExecutable(): void {
+        executableDialog.selectedFile = "";
+        previousExecutable = String(executableDialog.selectedFile);
+        executableDialog.open();
     }
 
     // Detiene la lectura propia y la da por obsoleta: ya no cuenta como carga.
@@ -130,7 +139,7 @@ FloatingWindow {
 
     function install(): void {
         if (exePicker) {
-            executableDialog.open();
+            pickExecutable();
         } else if (webForm) {
             // The address goes first, so it cannot hold a space; the name may.
             const url = address.text.trim();
@@ -195,7 +204,7 @@ FloatingWindow {
             let path = "";
             try {
                 const url = String(selectedFile);
-                if (url.startsWith("file:///"))
+                if (url !== window.previousExecutable && url.startsWith("file:///"))
                     path = decodeURIComponent(url.slice("file://".length));
             } catch (error) {
                 // A path with invalid URL encoding cannot be used as a local file.

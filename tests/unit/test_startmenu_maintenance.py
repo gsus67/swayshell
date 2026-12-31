@@ -164,6 +164,47 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(execute("install-component", "yay"), 7)
         confirm.assert_called_once()
 
+    def test_nautilus_installs_only_on_fedora(self):
+        execute = self.helper["execute"]
+        forbidden = {name: Mock(side_effect=AssertionError(name)) for name in (
+            "component_available", "ensure_component", "package_context", "package_source",
+            "component_command", "confirm_command", "set_recommended", "confirm")}
+        for system in ("arch", "debian", "ubuntu", ""):
+            for action, value in (("install-component", "nautilus"), ("install-default", "files")):
+                with (
+                    self.subTest(system=system, action=action),
+                    patch.dict(execute.__globals__, {"distribution": lambda system=system: system, **forbidden}),
+                    patch("subprocess.run", side_effect=AssertionError("subprocess.run")) as run,
+                    patch("subprocess.Popen", side_effect=AssertionError("subprocess.Popen")) as popen,
+                ):
+                    self.assertEqual(execute(action, value), 2)
+                    for mock in (*forbidden.values(), run, popen):
+                        mock.assert_not_called()
+        confirm = Mock(return_value=7)
+        with patch.dict(execute.__globals__, {
+            "distribution": lambda: "fedora", "package_context": Mock(return_value=None),
+            "component_command": Mock(return_value=["command"]), "confirm_command": confirm,
+        }):
+            self.assertEqual(execute("install-component", "nautilus"), 7)
+        confirm.assert_called_once()
+
+    def test_installed_nautilus_without_its_addons_can_still_be_completed(self):
+        component_command = self.helper["component_command"]
+        package_command = Mock(return_value=["command"])
+        for present in (False, True):
+            with (
+                self.subTest(present=present),
+                patch.dict(component_command.__globals__, {
+                    "available": lambda _path: True, "package_context": Mock(return_value=("dnf", ())),
+                    "package_command": package_command,
+                }),
+                patch("os.path.isfile", return_value=present),
+            ):
+                self.assertIs(self.helper["component_available"]("nautilus"), present)
+                self.assertEqual(component_command("nautilus"), None if present else ["command"])
+        package_command.assert_called_once()
+        self.assertLessEqual({"nautilus-python", "gvfs-smb"}, set(package_command.call_args.args[2]))
+
     def test_zone_must_be_safe_and_present_in_current_listing(self):
         zones = self.helper["parse_zones"](
             "UTC\nAmerica/Mexico_City\nEtc/GMT+3\nUTC\n--help\n../UTC\nA//B\nUTC;id\n"
@@ -736,7 +777,13 @@ class MaintenanceTests(unittest.TestCase):
     def test_terminal_launches_foot_in_a_user_unit_with_explicit_arguments(self):
         qml = (MODULE.parents[1] / "core/MaintenanceService.qml").read_text(encoding="utf-8")
         self.assertRegex(qml, r'terminal\.command = \["/usr/bin/systemd-run", "--user", "--collect", '
-                              r'"--expand-environment=no",\s*"-p", "Type=exec", \.\.\.session, "--", \.\.\.args\]')
+                              r'"--expand-environment=no",\s*"-p", "Type=exec", '
+                              r'\.\.\.\(files \? \["-p", "ExitType=cgroup"\] : \[\]\), \.\.\.session, "--", \.\.\.args\]')
+        # Closing the file manager must not kill the terminal it opened.
+        self.assertRegex(qml, r'gtk-appearance\.py"\), "files", "computer:///"\], true\);')
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('I18n.t(recommended.incomplete ? "startmenu.default_complete" : "startmenu.default_install",',
+                      panel)
         self.assertIn('const command = ThemedTerminal.maintenance(action, Theme, I18n);', qml)
         self.assertRegex(qml, r'launch\(\[\.\.\.command, "--",\s*'
                               r'"/usr/bin/python3", "-B", helper, entrypoint, I18n\.selectedLanguage, action, value\]')

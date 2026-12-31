@@ -34,7 +34,13 @@ import exe_handler
 import exe_thumbnail
 import windows_vm
 from apps import discover as desktop_applications
-from default_apps import RECOMMENDED, set_recommended, xdg_environment
+from default_apps import (
+    NAUTILUS,
+    RECOMMENDED,
+    file_manager,
+    set_recommended,
+    xdg_environment,
+)
 from swayshell import distro, shell_update, task_progress, vpn
 from swayshell.config import (
     atomic_json,
@@ -278,7 +284,12 @@ COMPONENTS = {
     "windows-vm": (windows_vm.PODMAN, "Podman + FreeRDP", ("podman", "freerdp", "xdg-utils", "webkitgtk6.0")),
     **{binary: (f"/usr/bin/{binary}", name, (binary, "xdg-utils"))
        for binary, name, _ in RECOMMENDED.values()},
+    # Fedora only. gvfs and gvfs-smb: disks and network folders; nautilus-python: «Open terminal here».
+    "nautilus": (NAUTILUS, "Nautilus", ("nautilus", "gvfs", "gvfs-smb", "nautilus-python",
+                                        "papirus-icon-theme", "xdg-utils")),
 }
+# Nautilus may come from elsewhere without these: one file of nautilus-python and one of gvfs-smb.
+NAUTILUS_ADDONS = ("/usr/lib64/nautilus/extensions-4/libnautilus-python.so", "/usr/share/gvfs/mounts/smb.mount")
 AI_TOOLS = {
     "antigravity": ("agy", "script", "https://antigravity.google/cli/install.sh"),
     "claude": ("claude", "script", "https://claude.ai/install.sh"),
@@ -695,9 +706,16 @@ def capabilities(*, include_removals=False):
         "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),
         "thunar": available(THUNAR),
+        "nautilus": available(NAUTILUS),
+        "files_nautilus": file_manager(xdg_environment()) == NAUTILUS,  # the icon of «This PC»
         "files_launch": available(SYSTEMD_RUN),
         "component_install": foot and available(SUDO) and package_context(True) is not None,
-        "recommended_apps": {role: {"name": name, "ids": ids} for role, (_, name, ids) in RECOMMENDED.items()},
+        # «incomplete» keeps the install entry of a listed app whose add-ons are missing.
+        "recommended_apps": {role: {"name": name, "ids": ids,
+                                    "incomplete": role == "files" and available(NAUTILUS)
+                                    and not component_available(component)}
+                             for role, (component, name, ids) in RECOMMENDED.items()
+                             if role != "files" or system == "fedora"},
         "ai": {name: ai_status(name) for name in AI_TOOLS},
         "web_browser": bool(web_browser()),
         "disks": disks.entries(),
@@ -807,6 +825,8 @@ def component_available(component):
     if component == "windows-vm":
         return (available(windows_vm.PODMAN) and available("/usr/bin/xdg-open")
                 and any(map(available, windows_vm.RDP_CLIENTS)) and windows_vm.viewer_ready())
+    if component == "nautilus" and not all(map(os.path.isfile, NAUTILUS_ADDONS)):
+        return False
     binary, _, packages = COMPONENTS[component]
     return available(binary) and ("xdg-utils" not in packages or available("/usr/bin/xdg-mime"))
 
@@ -3458,7 +3478,8 @@ def execute(action, value):
             if action == "remove-game":
                 return execute_gaming_removal(value) if value in GAMING_REMOVABLE else 2
             if action == "install-component":
-                if value not in COMPONENTS or (value == "yay" and not is_arch()):
+                if (value not in COMPONENTS or (value == "yay" and not is_arch())
+                        or (value == "nautilus" and distribution() != "fedora")):
                     return 2
                 if value == "windows-vm" and component_available(value):
                     say("startmenu.windows_vm_installed")
@@ -3470,7 +3491,7 @@ def execute(action, value):
                 return confirm_command(component_command(value), COMPONENTS[value][1], source,
                                        lambda: component_command(value), install=True)
             if action == "install-default":
-                if value not in RECOMMENDED:
+                if value not in RECOMMENDED or (value == "files" and distribution() != "fedora"):
                     return 2
                 component, name, _ = RECOMMENDED[value]
                 installed = component_available(component)

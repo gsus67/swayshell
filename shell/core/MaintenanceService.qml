@@ -51,7 +51,8 @@ Scope {
     }
 
     function openComputer(): void {
-        launch(["/usr/bin/thunar", "computer:///"], true);
+        // The script opens the chosen file manager, and itself reports that there is none.
+        launch(["/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"), "files", "computer:///"], true);
     }
 
     function openTaskManager(): void {
@@ -70,7 +71,8 @@ Scope {
     }
 
     function launch(args: var, files = false, followed = false): void {
-        if (launching)
+        // `launching` no cambia hasta que la unidad arranca; `terminal.running` ya es cierto al lanzar.
+        if (launching || terminal.running)
             return;
         const session = ["WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY",
             "XDG_CURRENT_DESKTOP", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
@@ -78,8 +80,9 @@ Scope {
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair.join("="));
         // The swayshell unit has NoNewPrivileges. Start foot in its own user unit.
+        // The file manager's unit lasts while what it opened does («Open terminal here»).
         terminal.command = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
-            "-p", "Type=exec", ...session, "--", ...args];
+            "-p", "Type=exec", ...(files ? ["-p", "ExitType=cgroup"] : []), ...session, "--", ...args];
         terminal.files = files;
         if (followed)
             follow(terminal.command);

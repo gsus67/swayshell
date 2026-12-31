@@ -1027,7 +1027,7 @@ ShellRoot {
                 catalog.toggle("a");
                 catalog.install();
                 root.step = 2;
-            } else if (root.step === 2 && root.finished === 1 && idle && catalog.entries.length === 1) {
+            } else if (root.step === 2 && root.finished >= 1 && idle && catalog.entries.length === 1) {
                 // The list was read again on its own once the removal ended.
                 catalog.toggle("a");
                 catalog.toggle("b");
@@ -1037,7 +1037,7 @@ ShellRoot {
                 root.seen.kept = catalog.selectedRefs;
                 catalog.install();
                 root.step = 4;
-            } else if (root.step === 4 && root.finished === 2 && idle) {
+            } else if (root.step === 4 && root.finished >= 2 && idle) {
                 catalog.openList("install-web-apps", Quickshell.screens[0], {foot: true});
                 // A late answer of the file selector is not for this list.
                 catalog.testDialog.selectedFile = "@PROGRAM@";
@@ -1053,10 +1053,10 @@ ShellRoot {
                 root.seen.cleared = catalog.message;
                 catalog.install();
                 root.step = 5;
-            } else if (root.step === 5 && root.finished === 3) {
+            } else if (root.step === 5 && root.finished >= 3 && idle) {
                 root.seen.fields = [catalog.testSearch.text, catalog.testAddress.text];
                 catalog.openList("run-exe", Quickshell.screens[0], {foot: true});
-                catalog.testDialog.selectedFile = "https://example.com/a.exe";
+                catalog.testUrl = "https://example.com/a.exe";
                 catalog.testDialog.accepted();
                 root.seen.remote = [catalog.message, catalog.visible];
                 // The dialog drops a file that is not there: the handler is given this address instead.
@@ -1068,8 +1068,17 @@ ShellRoot {
                 catalog.testDialog.selectedFile = "@PROGRAM@";
                 catalog.testDialog.accepted();
                 root.step = 6;
-            } else if (root.step === 6 && root.finished === 4) {
+            } else if (root.step === 6 && root.finished >= 4 && idle) {
+                // Accepted without a new choice (Qt keeps the old one): nothing is launched again.
+                catalog.openList("run-exe", Quickshell.screens[0], {foot: true});
+                catalog.testDialog.accepted();
+                root.seen.unchanged = [catalog.message, catalog.visible, service.launching];
+                // The same program, picked again, does run.
+                catalog.testDialog.selectedFile = "@PROGRAM@";
+                catalog.testDialog.accepted();
                 root.step = 7;
+            } else if (root.step === 7 && root.finished >= 5) {
+                root.step = 8;
                 root.seen.closed = !catalog.visible;
                 console.info("RESULT " + JSON.stringify(root.seen));
                 Qt.quit();
@@ -1164,7 +1173,7 @@ class TaskWindowTest(unittest.TestCase):
             patch_source(window, "const url = String(selectedFile);",
                          "const url = window.testUrl || String(selectedFile);")
             # The file is given to the dialog, which is never shown.
-            patch_source(window, "            executableDialog.open();\n        } else {", "        } else {")
+            patch_source(window, "        executableDialog.open();\n    }\n", "    }\n")
             # No applications are listed for their icons.
             patch_source(window, "active: window.visible", "active: false")
 
@@ -1180,12 +1189,14 @@ class TaskWindowTest(unittest.TestCase):
         self.assertEqual(json.loads(line.split("RESULT ", 1)[1]), {
             "kept": ["b"], "stale": [True, False, ""], "refused":"startmenu.web_app_url_invalid", "launched": False, "cleared": "",
             "fields": ["My app", "https://example.com/a"], "remote": ["startmenu.exe_path_invalid", True],
-            "undecodable": ["startmenu.exe_path_invalid", True], "closed": True,
+            "undecodable": ["startmenu.exe_path_invalid", True],
+            "unchanged": ["startmenu.exe_path_invalid", True, False], "closed": True,
         })
         self.assertEqual(values, [
             ["remove-user-packages", "a", True],
             ["remove-user-packages", "b", True],
             ["install-web-apps", "https://example.com/a My app", False],
+            ["run-exe", str(program), False],
             ["run-exe", str(program), False],
         ])
 

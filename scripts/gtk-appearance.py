@@ -1,4 +1,4 @@
-"""Apply the shell palette to GTK and configure Thunar before opening a path."""
+"""Apply the shell palette to GTK and open a path in the chosen file manager (Thunar or Nautilus)."""
 
 import colorsys
 import json
@@ -13,17 +13,21 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from swayshell.config import atomic_bytes, xdg_dir
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shell/modules/startmenu"))
+from default_apps import NAUTILUS, file_manager, xdg_environment
+from swayshell.config import atomic_bytes, configured_language, xdg_dir
+from swayshell.i18n import t, using_language
 
 BEGIN = b"/* BEGIN swayshell */"
 END = b"/* END swayshell */"
 COLORS = ("base", "surface", "text", "accent", "accent_text")
-THUNAR = "/usr/bin/thunar"
 XFCONF = "/usr/bin/xfconf-query"
 GSETTINGS = "/usr/bin/gsettings"
 SWAYMSG = "/usr/bin/swaymsg"
+NOTIFY = "/usr/bin/notify-send"
 THUNAR_SWAY_CRITERIA = '[app_id="^[Tt]hunar$"]'
 THUNAR_OPACITY_STATE = "thunar-opacity"
+THUNAR_SETTINGS_STATE = "thunar-settings"  # present once THUNAR_SETTINGS have been applied
 MIN_OPACITY = 0.1
 PAPIRUS_THEMES = {True: "Papirus-Dark", False: "Papirus"}  # keyed by dark mode
 PAPIRUS_GENERATED = "SwayShell-Papirus-"
@@ -33,6 +37,16 @@ GENERATED_NAME = re.compile(r"SwayShell-(Papirus(?:-Dark)?)-[a-z0-9]+(?:-[a-z0-9
 GENERATED_ICON = re.compile(r"[A-Za-z0-9]+(?:[_.+-][A-Za-z0-9]+)*\.svg")  # any icon name: aliases vary
 PROVISIONAL_ICONS = b"# swayshell-provisional-icons"  # settings.ini comment
 SVG_PAINT = re.compile(r"""((?:fill|stroke|stop-color|color)\s*[=:]\s*["']?)(#[0-9a-fA-F]{6})\b""")
+ADWAITA_COLORS = (  # libadwaita color name, shell color
+    ("window_bg_color", "window_bg"), ("window_fg_color", "text"),
+    ("view_bg_color", "view_bg"), ("view_fg_color", "text"),
+    ("headerbar_bg_color", "chrome_bg"), ("headerbar_fg_color", "text"), ("headerbar_backdrop_color", "window_bg"),
+    # These float over other content (a collapsed sidebar, menus, dialogs): opaque at every opacity.
+    ("sidebar_bg_color", "surface"), ("sidebar_fg_color", "text"), ("sidebar_backdrop_color", "surface"),
+    ("popover_bg_color", "surface"), ("popover_fg_color", "text"),
+    ("dialog_bg_color", "surface"), ("dialog_fg_color", "text"),
+    ("accent_bg_color", "accent"), ("accent_fg_color", "accent_text"), ("accent_color", "accent"),
+)
 THUNAR_SETTINGS = {
     "/default-view": ("string", "ThunarIconView"),
     "/last-side-pane": ("string", "ThunarShortcutsPane"),
@@ -92,6 +106,12 @@ statusbar label {
 iconview, XfceIconView {
   background-color: @swayshell_view_bg;
   font-family: inherit;
+}
+"""
+# A collapsed libadwaita sidebar may carry `.background`, which RULES makes translucent.
+LIBADWAITA_RULES = """
+overlay-split-view > widget.background, dialog sheet {
+  background-color: @swayshell_surface;
 }
 """
 # GTK 3 paints the drag selection rectangle with the view's own node plus `.rubberband`, so the
@@ -500,7 +520,9 @@ def render_css(palette, *, gtk3=False, opacity=1.0, sway_opacity=False):
             "@define-color swayshell_popup_bg @swayshell_surface;\n",
         ))
     declarations = "".join(lines)
-    rules = RULES + THUNAR_RULES if gtk3 else RULES
+    if not gtk3:  # libadwaita applications (Nautilus) take their colors from these names
+        declarations += "".join(f"@define-color {name} @swayshell_{value};\n" for name, value in ADWAITA_COLORS)
+    rules = RULES + (THUNAR_RULES if gtk3 else LIBADWAITA_RULES)
     if gtk3 and sway_opacity and level < 1.0:
         rules += THUNAR_SWAY_OPAQUE_RULES
     rules += RUBBERBAND_RULES
@@ -790,6 +812,7 @@ def configure_gtk(palette, mode=None, opacity=None, text_scale=None):
     config = xdg_dir("XDG_CONFIG_HOME", ".config").parent
     data = xdg_dir("XDG_DATA_HOME", ".local/share").parent
     dark = is_dark(palette) if mode is None else mode == "dark"
+    link_nautilus_extension(data)
     set_gsettings("color-scheme", "prefer-dark" if dark else "prefer-light")
     if text_scale is not None:
         set_gsettings("text-scaling-factor", text_scale)
@@ -840,20 +863,61 @@ def set_gsettings(key, value):
         pass
 
 
+def link_nautilus_extension(data):
+    """Offer «Open terminal here» in Nautilus; a file the user put there is never replaced."""
+    if not os.access(NAUTILUS, os.X_OK):
+        return
+    source = Path(__file__).resolve().with_name("nautilus-terminal.py")
+    link = data / "nautilus-python/extensions/swayshell_terminal.py"
+    try:
+        if link.is_symlink():  # ours, but left by a copy of the shell that moved
+            target = Path(os.readlink(link))
+            if target != source and target.name == source.name:
+                link.unlink()
+        if not os.path.lexists(link):
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(source)
+    except OSError:
+        pass
+
+
+def apply_thunar_settings_once():
+    """Our Thunar defaults, a single time: what the person changes afterwards is theirs."""
+    applied = xdg_dir("XDG_STATE_HOME", ".local/state") / THUNAR_SETTINGS_STATE
+    if os.path.lexists(applied) or not os.access(XFCONF, os.X_OK):
+        return
+    try:
+        for key, (kind, value) in THUNAR_SETTINGS.items():
+            subprocess.run(  # noqa: S603 - fixed executable and settings
+                [XFCONF, "--channel", "thunar", "--property", key, "--create", "--type", kind, "--set", value],
+                check=True, timeout=3,
+            )
+        atomic_bytes(applied, b"1\n")
+    except (OSError, subprocess.SubprocessError):
+        pass  # not marked: tried again the next time
+
+
+def report_no_file_manager():
+    """Super+E skips the menu's check and nobody reads our status: say here that nothing opened."""
+    with using_language(configured_language()):
+        title, body = t("startmenu.this_pc"), t("startmenu.thunar_missing")
+    try:
+        subprocess.run([NOTIFY, "--", title, body], check=False, timeout=3)  # noqa: S603 - fixed notifier
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def open_files(directory=None):
-    if not os.access(THUNAR, os.X_OK):
+    program = file_manager(xdg_environment())
+    if not program:
+        report_no_file_manager()
         return 1
-    if os.access(XFCONF, os.X_OK):
-        try:
-            for key, (kind, value) in THUNAR_SETTINGS.items():
-                subprocess.run(  # noqa: S603 - fixed executable and settings
-                    [XFCONF, "--channel", "thunar", "--property", key, "--create", "--type", kind, "--set", value],
-                    check=False, timeout=3,
-                )
-        except (OSError, subprocess.SubprocessError):
-            pass
+    if program == NAUTILUS:
+        link_nautilus_extension(xdg_dir("XDG_DATA_HOME", ".local/share").parent)
+    else:
+        apply_thunar_settings_once()
     target = str(Path.home()) if directory is None else directory
-    os.execv(THUNAR, [THUNAR, "--", target])  # noqa: S606 - fixed launcher with a delimited path
+    os.execv(program, [program, "--", target])  # noqa: S606 - fixed launcher with a delimited path
 
 
 def main(arguments):
@@ -863,7 +927,8 @@ def main(arguments):
         return apply_saved_thunar_opacity()
     if len(arguments) in (1, 2) and arguments[0] == "files":
         directory = arguments[1] if len(arguments) == 2 else None
-        if directory is not None and not os.path.isabs(directory):
+        # computer:/// is «This PC»; anything else must be an absolute path.
+        if directory is not None and directory != "computer:///" and not os.path.isabs(directory):
             return 2
         return open_files(directory)
     if len(arguments) in (2, 3, 4, 5) and arguments[0] == "theme":
