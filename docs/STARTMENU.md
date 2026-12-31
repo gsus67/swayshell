@@ -728,6 +728,10 @@ valores.
   unidad de usuario `swayshell.service` para actualizar el reloj y se envía una
   notificación mediante `notify-send` del paquete `libnotify`. Si ejecutas
   Quickshell manualmente, reinicia ese proceso para actualizar su reloj.
+  Arriba de la página, el selector «24 h / 12 h» elige el formato del reloj. Se
+  guarda al pulsarlo y se ve al momento en la barra y en el historial de
+  notificaciones; la información del equipo lo usa la próxima vez que se abre.
+  Con Tab o Mayús+Tab se llega a él desde el buscador.
 - **Controladores** muestra las GPU PCI detectadas con `lspci` (`pciutils`).
   Ofrece Mesa para equipos con GPU AMD o Intel. En Fedora instala
   `mesa-dri-drivers` si falta y lo actualiza si ya está instalado. En Arch usa
