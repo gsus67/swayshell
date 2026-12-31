@@ -83,6 +83,31 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
             with self.subTest(condition=condition):
                 self.assertFalse(fw.rich_rules_reject_the_rest(rules))
 
+    def test_an_accept_of_almost_every_port_leaves_the_zone_open(self):
+        reject = 'rule priority="32767" reject'
+
+        def accept(ports, priority=-10):
+            return f'rule priority="{priority}" port port="{ports}" protocol="tcp" accept'
+
+        for rules in ([accept("1-65534")],
+                      [accept("2-65535")],
+                      [accept("1-32768")],
+                      [accept("1-1025")],
+                      # Several narrow ranges that add up to more than the limit.
+                      [accept("1-1024"), accept("1025-2048")],
+                      # The family does not make it narrower.
+                      ['rule family="ipv4" port port="1-65534" protocol="tcp" accept']):
+            with self.subTest(rules=rules):
+                self.assertFalse(fw.rich_rules_reject_the_rest([*rules, reject]))
+        for rules in ([accept("1-1024")],
+                      [accept("1-1024"), accept("1-1024")],
+                      # Restricted by its source too, so the ports are not opened to everyone.
+                      ['rule priority="-10" source address="10.0.0.0/8" port port="1-65534" protocol="tcp" accept'],
+                      # Evaluated after the reject.
+                      [accept("1-1024"), accept("1025-2048", priority=32767)]):
+            with self.subTest(rules=rules):
+                self.assertTrue(fw.rich_rules_reject_the_rest([*rules, reject]))
+
     def test_only_at_priority_zero_does_a_reject_go_before_an_accept(self):
         for rules in (['rule priority="32767" accept', 'rule priority="32767" reject'],
                       ['rule priority="-10" accept', 'rule priority="-10" drop']):

@@ -404,6 +404,17 @@ RICH_RULE_NEUTRAL = frozenset((
 RICH_RULE_LIMIT = frozenset(("limit", "value", "burst"))
 # The protocols that reach no service of the computer: the only ones whose accept leaves the zone filtering.
 RICH_RULE_NARROW_PROTOCOLS = frozenset(("ah", "esp", "gre", "icmp", "icmpv6", "igmp", "ipv6-icmp"))
+# The most ports that the accepts restricted only by port may open, all together: beyond it, when in doubt, open.
+RICH_RULE_MAX_PORTS = 1024
+
+
+def _rich_rule_ports(value):
+    """The ports a port="..." attribute names; empty when it cannot be read."""
+    try:
+        start, end = validate_port_input(value)
+    except FirewallError:
+        return range(0)
+    return range(start, (start if end is None else end) + 1)
 
 
 def _rich_rule_narrows(element, word, value):
@@ -418,15 +429,15 @@ def _rich_rule_narrows(element, word, value):
     if element in {"service", "icmp-type"}:
         return word == "name" and bool(value)
     if element == "port" and word == "port":
-        try:
-            return validate_port_input(value) != (1, 65535)
-        except FirewallError:
-            return False
+        return 0 < len(_rich_rule_ports(value)) <= RICH_RULE_MAX_PORTS
     return element == "protocol" and word == "value" and value in RICH_RULE_NARROW_PROTOCOLS
 
 
 def _rich_rule_parts(rule):
-    """(priority, action, has family, has conditions, narrows) of one rich rule; None when it cannot be read."""
+    """(priority, action, has family, has conditions, narrows, ports) of one rich rule; None when it cannot be read.
+
+    `ports` are those the rule names when nothing but them narrows it, to add them up with those of other rules.
+    """
     try:
         tokens = shlex.split(rule) if isinstance(rule, str) else []
     except ValueError:
@@ -441,6 +452,7 @@ def _rich_rule_parts(rule):
     inverted = False
     by_address = False
     by_traffic = False
+    ports = range(0)
     for token in tokens[1:]:
         word, separator, value = token.partition("=")
         if word == "priority" and re.fullmatch(r"-?[0-9]{1,5}", value):
@@ -463,6 +475,8 @@ def _rich_rule_parts(rule):
             elif element in {"source", "destination"}:
                 by_address = by_address or _rich_rule_narrows(element, word, value)
             else:
+                if element == "port" and word == "port":
+                    ports = _rich_rule_ports(value)
                 by_traffic = by_traffic or _rich_rule_narrows(element, word, value)
         elif not action and word in RICH_RULE_NEUTRAL:
             element = ""
@@ -473,7 +487,8 @@ def _rich_rule_parts(rule):
             # Not understood: the whole list is not recognized.
             return None
     # An inverted address accepts everything but what it names.
-    return priority, action, family, conditional, by_traffic or (by_address and not inverted)
+    by_address = by_address and not inverted
+    return priority, action, family, conditional, by_traffic or by_address, range(0) if by_address else ports
 
 
 def rich_rules_reject_the_rest(rules):
@@ -483,28 +498,40 @@ def rich_rules_reject_the_rest(rules):
     ``rule priority="32767" reject``: they filter what reaches the computer. Only that pattern is recognized: a
     reject or drop without conditions (no family, address, service, port or rate limit), and no accept evaluated
     before it unless its conditions, by their values, leave traffic out (see _rich_rule_narrows: a /0 address, an
-    inverted one or a whole protocol such as tcp do not). A list that cannot be read in full is not recognized: it
-    fails closed.
+    inverted one or a whole protocol such as tcp do not). The ports opened by the accepts that nothing but the port
+    restricts are added up: more than RICH_RULE_MAX_PORTS of them leave the zone open. A list that cannot be read in
+    full is not recognized: it fails closed.
     """
     if not isinstance(rules, (list, tuple)):
         return False
     rejects = []
     accepts = []
+    port_accepts = []
     for rule in rules:
         parts = _rich_rule_parts(rule)
         if parts is None:
             return False
-        priority, action, family, conditional, narrows = parts
+        priority, action, family, conditional, narrows, ports = parts
         if action in {"reject", "drop"} and not family and not conditional:
             rejects.append(priority)
         elif action == "accept" and not narrows:
             accepts.append(priority)
+        elif action == "accept" and ports:
+            port_accepts.append((priority, ports))
     if not rejects:
         return False
     first = min(rejects)
     # Only at priority 0 does firewalld evaluate what denies before what allows; at any other equal priority the
     # accept goes first.
-    return all(priority > first or priority == first == 0 for priority in accepts)
+
+    def after_the_reject(priority):
+        return priority > first or priority == first == 0
+
+    opened = set()
+    for priority, ports in port_accepts:
+        if not after_the_reject(priority):
+            opened.update(ports)
+    return len(opened) <= RICH_RULE_MAX_PORTS and all(map(after_the_reject, accepts))
 
 
 def validate_filtering_zone(zone, target, rejects_rest=False):

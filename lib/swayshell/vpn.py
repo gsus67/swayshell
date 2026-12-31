@@ -178,18 +178,27 @@ def set_connection(action, name):
     _set_autoconnect("id", name, action == "up")
 
 
-def _wireguard_uuids():
-    output = _run_nmcli("-t", "-g", "UUID,TYPE", "connection", "show", failure="vpn.import_failed", capture=True)
-    rows = (line.partition(":") for line in output.splitlines())
-    return {uuid for uuid, _, kind in rows if kind == "wireguard"}
+def _wireguard_uuids(name=None):
+    """The UUIDs of the WireGuard profiles, or only of those called `name`."""
+    output = _run_nmcli("-t", "-g", "UUID,TYPE,NAME", "connection", "show",
+                        failure="vpn.import_failed", capture=True)
+    rows = (line.split(":", 2) + [""] for line in output.splitlines())
+    return {row[0] for row in rows if row[1:2] == ["wireguard"] and name in (None, row[2])}
 
 
-def _turn_off_new(existing):
-    """Turns off what a failed import may have left: nmcli adds the profile and activates it before it answers."""
+def _turn_off_new(existing, name):
+    """Turns off what a failed import may have left: nmcli adds the profile and activates it before it answers.
+
+    nmcli calls the profile after the file, so only a new one called `name` can be this import's: those that other
+    programs add meanwhile are left alone. With several of them none can be told apart: none is touched.
+    """
     new = set()
     failed = set()
     try:
-        new = _wireguard_uuids() - existing
+        new = _wireguard_uuids(name) - existing
+        if len(new) > 1:
+            new = set()
+            failed.add("vpn.action_failed")
     except VpnError:
         # What the import left cannot be known, so it cannot be disconnected either: say so.
         failed.add("vpn.action_failed")
@@ -257,7 +266,7 @@ def _import_descriptor(descriptor, size, alias):
             os.close(reader)
             pump.join()
     except VpnError:
-        _turn_off_new(existing)
+        _turn_off_new(existing, alias.stem)
         raise
     if remaining:
         # The file shrank, but nmcli added a profile anyway: it must not stay connected.

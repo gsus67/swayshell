@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: rangos de puertos amplios** (#688). Una zona con destino `ACCEPT` cuyas reglas que
+  aceptan, limitadas solo por puerto, abren en conjunto más de 1024 puertos se trata como abierta.
+- **VPN: importaciones fallidas** (#688). Solo se desconecta el perfil WireGuard nuevo que lleva el nombre
+  del archivo importado, no los que otros programas creen a la vez; si hay varios y no se pueden
+  distinguir, no se toca ninguno y se avisa.
 - **Cortafuegos: zonas que aceptan todo, mejor reconocidas** (#688). Una zona con destino `ACCEPT` solo
   se considera filtrante si sus reglas enriquecidas se entienden por completo y cierran de verdad el
   resto del tráfico; ante cualquier duda se trata como abierta. Una regla que acepta solo cuenta como

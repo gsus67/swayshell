@@ -232,8 +232,15 @@ acaban con una regla enriquecida `reject` incondicional de prioridad 32767, así
 backend (`rich_rules_reject_the_rest`, `lib/swayshell/firewall.py`) solo trata como filtrante una
 zona `ACCEPT` si en ejecución (`rules_str` de `getZoneSettings2`) hay una regla final
 `reject`/`drop` **sin condiciones** (sin familia, origen, servicio, puerto, etc., ni límite de
-frecuencia) y ninguna regla `accept` incondicional se evalúa antes (solo con prioridad 0 en ambas
-firewalld evalúa antes la denegación; con otra prioridad igual, antes la aceptación).
+frecuencia) y ninguna regla `accept` que no limite el tráfico se evalúa antes (solo con prioridad 0
+en ambas firewalld evalúa antes la denegación; con otra prioridad igual, antes la aceptación).
+Un `accept` no limita si no tiene condiciones (la familia no cuenta como condición) o si el valor de
+las que tiene no deja tráfico fuera: una dirección `/0` o ilegible, una dirección o un conjunto
+invertidos (`NOT`, `invert`), un protocolo entero (`tcp`, `udp`, etc.; solo limitan `ah`, `esp`,
+`gre`, `icmp`, `icmpv6`, `igmp` e `ipv6-icmp`), un `source-port`, un nombre vacío o un puerto o
+rango de más de 1024 puertos. Basta con que una condición limite. Además, los puertos que abren las
+reglas `accept` limitadas solo por puerto se suman entre todas: si pasan de 1024, la zona se trata
+como abierta.
 Si no se puede comprobar (reglas ilegibles, sin permiso o una regla que no se entiende), la zona
 se trata como abierta: se falla cerrado. La carga útil lleva `activeZones` y `rejectingZones`;
 las reglas solo se leen en el paso con autorización (la lectura sin privilegios no llama a

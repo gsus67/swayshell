@@ -568,7 +568,7 @@ class VpnTests(unittest.TestCase):
                 if arguments == modify:
                     code = modify_code
                 elif any(command[:2] == ("connection", "import") for command in commands):
-                    output += f"{new}:wireguard\n{OTHER_UUID}:802-3-ethernet\n"
+                    output += f"{new}:wireguard:wg0\n{OTHER_UUID}:802-3-ethernet:wg0\n"
                 return subprocess.CompletedProcess(arguments, code, output if capture else None)
 
             with self.subTest(outcome=outcome, modify_code=modify_code), \
@@ -581,6 +581,39 @@ class VpnTests(unittest.TestCase):
                 # Only the new WireGuard profile is touched.
                 self.assertEqual([command for command in commands
                                   if "modify" in command or "down" in command], [modify, down])
+
+    def test_a_failed_import_leaves_the_profiles_of_other_programs_alone(self):
+        new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
+        # Another program adds WireGuard profiles while this import fails.
+        for added, touched, message in (
+            (((new, "wg0"), (OTHER_UUID, "Office")), [new, new], "vpn.import_failed"),
+            (((OTHER_UUID, "Office"),), [], "vpn.import_failed"),
+            # Two new ones with the imported name: neither can be told to be this import's.
+            (((new, "wg0"), (OTHER_UUID, "wg0")), [], "vpn.import_failed vpn.action_failed"),
+        ):
+            commands = []
+
+            def nmcli(*arguments, capture=False, commands=commands, added=added, **_):
+                commands.append(arguments)
+                output = ""
+                if arguments[:2] == ("connection", "import"):
+                    raise subprocess.TimeoutExpired("nmcli", 18)
+                if arguments[-2:] == ("connection", "show") \
+                        and any(command[:2] == ("connection", "import") for command in commands):
+                    output = "".join(f"{uuid}:wireguard:{name}\n" for uuid, name in added)
+                return subprocess.CompletedProcess(arguments, 0, output if capture else None)
+
+            with self.subTest(added=added), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=nmcli):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaises(vpn.VpnError) as raised:
+                    vpn.import_config(str(source))
+                self.assertEqual(str(raised.exception), message)
+                # The "modify" and the "down" of each profile touched.
+                self.assertEqual([command[command.index("uuid") + 1] for command in commands
+                                  if "modify" in command or "down" in command], touched)
 
     def test_a_failed_import_reports_a_profile_it_could_not_disconnect(self):
         new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
@@ -605,7 +638,7 @@ class VpnTests(unittest.TestCase):
                 elif arguments[-1] == "--active":
                     output = f"{new}\n" if active else ""
                 elif any(command[:2] == ("connection", "import") for command in commands):
-                    output = f"{new}:wireguard\n"
+                    output = f"{new}:wireguard:wg0\n"
                 return subprocess.CompletedProcess(arguments, code, output if capture else None)
 
             with self.subTest(modify_code=modify_code, active=active), \
