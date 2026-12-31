@@ -9,6 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: zonas que aceptan todo, mejor reconocidas** (#688). Una zona con destino `ACCEPT` solo
+  se considera filtrante si sus reglas enriquecidas se entienden por completo y cierran de verdad el
+  resto del tráfico; ante cualquier duda se trata como abierta.
+- **Cortafuegos: la contraseña se pide al confirmar** (#688). La vista previa ya no lee la configuración
+  de ninguna zona, y la comprobación previa a un cambio da tiempo para escribir la contraseña.
+- **Cortafuegos `ufw`** (#688). No se ofrece quitar una regla cuando eso podría borrar también otra que
+  no se puede quitar.
+- **VPN** (#688). Si importar una configuración falla o agota su plazo, se intenta desconectar el perfil
+  que haya quedado y quitarle la conexión automática; si el auxiliar se cierra a mitad, se corta también
+  la orden en curso. La importación funciona además desde archivos que no admiten la copia directa.
+- **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
+
 ## v0.1.139
 
 - **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de

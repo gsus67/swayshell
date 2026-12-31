@@ -1933,7 +1933,8 @@ class FirewallParsingTests(unittest.TestCase):
                          and r["direction"] == "in" and r["families"] != "IPv6"]
                 self.assertEqual(len(rules), 2)
                 plain, hidden = rules
-                self.assertEqual((plain["comment"], plain["removable"]), ("", True))
+                # Deleting the one without a comment would reach the commented one too.
+                self.assertEqual((plain["comment"], plain["removable"]), ("", False))
                 self.assertEqual((hidden["comment"], hidden["removable"]), ("", False))
                 self.assertNotEqual(plain["id"], hidden["id"])
                 self.assertEqual(len({r["id"] for r in status["rules"]}), len(status["rules"]))
@@ -1950,6 +1951,18 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual([(r["comment"], r["families"], r["removable"]) for r in rules],
                          [("ab", "IPv4/IPv6", False), ("ab", "IPv4", False)])
         self.assertEqual(len({r["id"] for r in rules}), 2)
+
+    def test_a_ufw_rule_is_not_removable_when_deleting_it_would_reach_a_protected_one(self):
+        header = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
+        for commented, plain in (("22/tcp                     ALLOW IN    Anywhere                   # keep\n",
+                                  "22/tcp (v6)                ALLOW IN    Anywhere (v6)\n"),
+                                 ("22/tcp (v6)                ALLOW IN    Anywhere (v6)              # keep\n",
+                                  "22/tcp                     ALLOW IN    Anywhere\n")):
+            with self.subTest(commented=commented):
+                status = fw.parse_ufw_status(header + commented + plain
+                                             + "80/tcp                     ALLOW IN    Anywhere\n")
+                self.assertEqual([(r["target"], r["removable"]) for r in status["rules"]],
+                                 [("22/tcp", False), ("22/tcp", False), ("80/tcp", True)])
 
     def test_ufw_comments_that_differ_only_in_a_leading_control_stay_two_rules(self):
         for hidden in ("\x1fx", "\x85x", "\u200b", "\t\u200b", "\u2028x"):

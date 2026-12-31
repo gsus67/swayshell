@@ -46,8 +46,9 @@ con destino, objeto, interfaces y métodos fijos. Los argumentos de datos se
 codifican como cadenas GVariant; su respuesta se analiza como datos, sin ejecutarla.
 No se añaden dependencias. Cada consulta Gio tiene un plazo de 3 segundos, incluida
 la conexión; gdbus usa un plazo de 3 segundos y el proceso se limita a 4 segundos. La
-única excepción es `getZoneSettings2` en una lectura con privilegios: 45 s para toda
-la lectura (el proceso gdbus no pasa de ese tope), véase «Lecturas que piden la
+única excepción es `getZoneSettings2` cuando puede pedir la contraseña: 45 s para toda
+una lectura con privilegios (el proceso gdbus no pasa de ese tope) y 45 s en la
+comprobación de zona de una acción confirmada, véase «Lecturas que piden la
 contraseña». Las respuestas de texto se limitan a 1 MiB al analizarlas.
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
@@ -79,6 +80,11 @@ comprobación previa de que firewalld sigue en el bus) y para el plazo comprobad
 terminar el bucle; ninguno pasa a `firewall-cmd`, que abriría un segundo diálogo para
 la misma contraseña. Si vence la lectura de la configuración permanente, las reglas
 en ejecución se conservan y `permanentLoaded` queda en `false`.
+
+La comprobación del destino que una acción confirmada hace antes de cambiar nada
+(`set-zone`, `set-enabled`, `set-interface` y «Guardar permanente») puede abrir el mismo
+diálogo y espera los mismos 45 s; en «Guardar permanente» es un solo plazo para todas las
+zonas.
 
 Si la lectura sin privilegios requiere autorización, las filas de reglas y las
 políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas)».
@@ -177,8 +183,10 @@ ningún riesgo y sigue ofreciéndose.)
   Una zona en uso cuyo destino no se pudo leer sale con `firewall.warn_unknown_state_zone`.
 - En el backend (`lib/swayshell/firewall.py`), `validate_ufw_policy` y `validate_filtering_zone`
   las rechazan con `firewall.policy_open_refused` y `firewall.zone_open_refused` antes de
-  ejecutar nada, también para la vista previa y para `set-interface`, `--runtime` o
-  `--permanent`. El backend falla cerrado: el destino de la zona se lee en ejecución con
+  ejecutar nada, también para `set-interface`, `--runtime` o `--permanent`. La vista previa
+  rechaza igual las políticas de `ufw`, pero de una zona solo rechaza `trusted`, por su
+  nombre: no llama a `getZoneSettings2`, para no abrir Polkit antes de que la persona
+  confirme. El backend falla cerrado: el destino de la zona se lee en ejecución con
   `getZoneSettings2` (no de los ficheros de zona, que el usuario no puede leer en
   `/etc/firewalld`), y se rechaza `ACCEPT`, `trusted` y también un destino desconocido o que no se
   pudo leer (`firewall.zone_target_unknown`). El paso `pkexec --permanent` lo vuelve a
@@ -223,8 +231,9 @@ Siguen valiendo la vista previa del comando exacto y Polkit.
 acaban con una regla enriquecida `reject` incondicional de prioridad 32767, así que filtran. El
 backend (`rich_rules_reject_the_rest`, `lib/swayshell/firewall.py`) solo trata como filtrante una
 zona `ACCEPT` si en ejecución (`rules_str` de `getZoneSettings2`) hay una regla final
-`reject`/`drop` **sin condiciones** (sin familia, origen, servicio, puerto, etc.) y ninguna regla
-`accept` incondicional se evalúa antes (a igual prioridad firewalld evalúa antes la denegación).
+`reject`/`drop` **sin condiciones** (sin familia, origen, servicio, puerto, etc., ni límite de
+frecuencia) y ninguna regla `accept` incondicional se evalúa antes (solo con prioridad 0 en ambas
+firewalld evalúa antes la denegación; con otra prioridad igual, antes la aceptación).
 Si no se puede comprobar (reglas ilegibles, sin permiso o una regla que no se entiende), la zona
 se trata como abierta: se falla cerrado. La carga útil lleva `activeZones` y `rejectingZones`;
 las reglas solo se leen en el paso con autorización (la lectura sin privilegios no llama a

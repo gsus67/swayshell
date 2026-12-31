@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import runpy
@@ -514,7 +515,10 @@ class VpnTests(unittest.TestCase):
             source.write_bytes(payload)
             aliases = []
 
-            def receive(*args, failure, capture, descriptors):
+            def receive(*args, failure, capture, descriptors=()):
+                # The profiles that existed before the import are read first.
+                if args[-2:] == ("connection", "show"):
+                    return ""
                 self.assertEqual(args[:-1], ("connection", "import", "type", "wireguard", "file"))
                 self.assertEqual(failure, "vpn.import_failed")
                 self.assertTrue(capture)
@@ -533,6 +537,76 @@ class VpnTests(unittest.TestCase):
                 vpn.import_config(str(source))
             self.assertEqual(len(aliases), 1)
             self.assertFalse(aliases[0].parent.exists())
+
+    def test_a_failed_import_turns_off_the_wireguard_profile_it_left(self):
+        new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
+        modify = ("connection", "modify", "uuid", new, "connection.autoconnect", "no")
+        down = ("--wait", "15", "connection", "down", "uuid", new)
+        # The import times out or fails after NetworkManager has added and activated the profile.
+        for outcome, modify_code, message in (
+            (subprocess.TimeoutExpired("nmcli", 18), 0, "vpn.import_failed"),
+            (subprocess.CompletedProcess([], 3), 0, "vpn.import_failed"),
+            (subprocess.TimeoutExpired("nmcli", 18), 1, "vpn.remember_failed"),
+        ):
+            commands = []
+
+            def nmcli(*arguments, capture=False, commands=commands, outcome=outcome,
+                      modify_code=modify_code, **_):
+                commands.append(arguments)
+                output, code = f"{UUID}:wireguard\n", 0
+                if arguments[:2] == ("connection", "import"):
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    return outcome
+                if arguments == modify:
+                    code = modify_code
+                elif any(command[:2] == ("connection", "import") for command in commands):
+                    output += f"{new}:wireguard\n{OTHER_UUID}:802-3-ethernet\n"
+                return subprocess.CompletedProcess(arguments, code, output if capture else None)
+
+            with self.subTest(outcome=outcome, modify_code=modify_code), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(vpn, "_nmcli", side_effect=nmcli):
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(b"[Interface]\n")
+                with self.assertRaisesRegex(vpn.VpnError, message):
+                    vpn.import_config(str(source))
+                # Only the new WireGuard profile is touched.
+                self.assertEqual([command for command in commands
+                                  if "modify" in command or "down" in command], [modify, down])
+
+    def test_nmcli_dies_with_the_helper(self):
+        with patch.object(vpn.subprocess, "run") as run:
+            vpn._nmcli("general")
+        self.assertTrue(callable(run.call_args.kwargs.get("preexec_fn")))
+
+    def test_the_module_loads_as_the_script_the_panel_runs(self):
+        code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')"
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(ROOT / "lib/swayshell/vpn.py")],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_import_copies_through_memory_where_the_file_cannot_be_spliced(self):
+        payload = b"x" * (vpn.MAX_CONFIG_SIZE - 1)
+        for number in (errno.EINVAL, errno.ENOSYS):
+            with self.subTest(number=number), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "wg0.conf"
+                source.write_bytes(payload)
+                received = []
+
+                def receive(*args, received=received, source=source, **_):
+                    if args[-2:] == ("connection", "show"):
+                        return ""
+                    with source.open("ab") as file:
+                        file.write(b"larger")
+                    received.append(Path(args[-1]).read_bytes())
+                    return ""
+
+                with patch.object(vpn, "_run_nmcli", side_effect=receive), \
+                        patch.object(vpn.os, "splice", side_effect=OSError(number, "no splice")), \
+                        patch.object(vpn, "_keep_off"):
+                    vpn.import_config(str(source))
+                self.assertEqual(received, [payload])
 
     def test_status_after_user_action_and_missing_dependencies(self):
         old = [{"name": "Office", "active": False, "connected": False, "actionable": True}]

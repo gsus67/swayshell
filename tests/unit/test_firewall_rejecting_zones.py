@@ -27,10 +27,38 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
                       ['rule priority="32767" reject type="icmp-host-prohibited"'],
                       ['rule priority="32767" log prefix="x" level="info" limit value="1/m" reject'],
                       ['rule priority="-10" service name="ssh" accept', 'rule priority="32767" reject'],
-                      # At the same priority firewalld evaluates what denies before what allows.
-                      ['rule priority="32767" accept', 'rule priority="32767" reject']):
+                      # At priority 0 firewalld evaluates what denies before what allows.
+                      ['rule accept', 'rule reject'],
+                      # A limited accept with conditions, and the elements and their attributes, are conditions.
+                      ['rule priority="-10" source NOT address="10.0.0.0/8" accept limit value="1/m" burst="5"',
+                       'rule priority="32767" reject'],
+                      ['rule priority="-10" protocol value="icmp" accept',
+                       'rule priority="-10" forward-port port="80" protocol="tcp" to-port="8080"',
+                       'rule priority="-10" nflog group="1" queue-size="10" mark set="1"',
+                       'rule priority="32767" reject']):
             with self.subTest(rules=rules):
                 self.assertTrue(fw.rich_rules_reject_the_rest(rules))
+
+    def test_only_at_priority_zero_does_a_reject_go_before_an_accept(self):
+        for rules in (['rule priority="32767" accept', 'rule priority="32767" reject'],
+                      ['rule priority="-10" accept', 'rule priority="-10" drop']):
+            with self.subTest(rules=rules):
+                self.assertFalse(fw.rich_rules_reject_the_rest(rules))
+
+    def test_a_rate_limited_reject_does_not_reject_the_rest(self):
+        for rules in (['rule priority="32767" reject limit value="1/h"'],
+                      ['rule priority="32767" drop limit value="1/h" burst="5"']):
+            with self.subTest(rules=rules):
+                self.assertFalse(fw.rich_rules_reject_the_rest(rules))
+
+    def test_log_words_and_unknown_words_never_hide_an_accept(self):
+        for accept in ('rule priority="-10" nflog accept',
+                       'rule priority="-10" log limit value="1/m" burst="5" accept',
+                       'rule priority="-10" accept limit value="1/m"',
+                       'rule priority="-10" bogus-word accept',
+                       'rule priority="-10" accept log'):
+            with self.subTest(accept=accept):
+                self.assertFalse(fw.rich_rules_reject_the_rest([accept, 'rule priority="32767" reject']))
 
     def test_anything_that_is_not_a_final_reject_of_everything_is_not(self):
         for rules in ([],
