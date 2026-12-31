@@ -7,13 +7,17 @@ Scope {
     id: service
 
     property var occupiedNames: new Set()
-    readonly property string focusedOutput: I3.focusedMonitor?.name ?? ""
+    // Quickshell keeps the focus of a removed output, so the focused workspace is followed here.
+    property var focus: null // {name, output}
+    property int focusEvents: 0
+    property int focusEventsAtRead: 0
+    readonly property string focusedOutput: focus?.output ?? I3.focusedMonitor?.name ?? ""
     readonly property var values: I3.workspaces.values.map(workspace => ({
         number: workspace.number,
         name: workspace.name,
         // Never workspace.monitor: Quickshell can keep it dangling after its output is removed.
         monitor: workspace.lastIpcObject?.output ? {name: workspace.lastIpcObject.output} : null,
-        focused: workspace.focused,
+        focused: focus !== null ? workspace.name === focus.name : workspace.focused,
         active: workspace.active,
         urgent: workspace.urgent,
         occupied: occupiedNames.has(workspace.name)
@@ -36,6 +40,20 @@ Scope {
         return names;
     }
 
+    function focusedWorkspace(tree): var {
+        for (const output of tree.nodes ?? []) {
+            const pending = (output.nodes ?? []).map(node => [node, node.name]);
+            while (pending.length > 0) {
+                const [node, name] = pending.pop();
+                if (node.focused)
+                    return {name: name, output: output.name};
+                for (const child of (node.nodes ?? []).concat(node.floating_nodes ?? []))
+                    pending.push([child, name]);
+            }
+        }
+        return null;
+    }
+
     I3IpcListener {
         subscriptions: ["window", "workspace"]
         onIpcEvent: event => {
@@ -44,6 +62,12 @@ Scope {
                 change = JSON.parse(event.data).change;
             } catch (error) {
                 return;
+            }
+            if (event.type === "workspace" && change === "focus") {
+                const current = JSON.parse(event.data).current;
+                service.focus = current?.name && current.output
+                    ? {name: current.name, output: current.output} : null;
+                service.focusEvents++;
             }
             // Quickshell drops the "move" of a workspace it does not know, as when an output returns.
             if (event.type === "workspace" && change === "move")
@@ -67,8 +91,10 @@ Scope {
             }
             if (treeReader.busy)
                 restart();
-            else if (I3.socketPath)
+            else if (I3.socketPath) {
+                service.focusEventsAtRead = service.focusEvents;
                 treeReader.run(["--raw", "--type", "get_tree"]);
+            }
         }
     }
 
@@ -85,8 +111,12 @@ Scope {
                 return;
             try {
                 const tree = JSON.parse(data);
-                if (tree?.type === "root")
+                if (tree?.type === "root") {
                     service.occupiedNames = service.occupiedWorkspaceNames(tree);
+                    // A focus event received during the read is newer than this tree.
+                    if (service.focusEvents === service.focusEventsAtRead)
+                        service.focus = service.focusedWorkspace(tree);
+                }
             } catch (error) {
                 // Keep the previous snapshot if the response is incomplete.
             }
