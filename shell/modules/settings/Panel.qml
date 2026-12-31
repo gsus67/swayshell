@@ -144,81 +144,129 @@ FocusScope {
     Component {
         id: screenPage
 
-        ColumnLayout {
-            id: page
-            readonly property int current: snapshot.data?.idle?.screenOff ?? 10
-            spacing: Theme.spacing
+        // A large text size or a low screen leave controls outside: the page scrolls.
+        Flickable {
+            id: scroll
+            objectName: "settingsScreenScroll"
+            clip: true
+            // The room of the bar is always kept: the wrapped height never depends on whether it shows.
+            contentWidth: width - screenScrollBar.implicitWidth - Theme.menuRowSpacing
+            contentHeight: page.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ThemedScrollBar { id: screenScrollBar }
 
-            // The monitors themselves (layout, resolution, brightness) are set in the Displays panel.
-            IconButton {
-                objectName: "settingsDisplays"
-                visible: !!panel.services?.displayEnabled
-                label: I18n.t("settings.open_displays")
-                onClicked: panel.services.openModule("display", panel.screen?.name ?? "")
+            // The focused control is brought into view.
+            readonly property Item focusedItem: scroll.Window.activeFocusItem
+            onFocusedItemChanged: reveal(focusedItem)
+            onContentHeightChanged: reveal(focusedItem)
+            onHeightChanged: reveal(focusedItem)
+
+            function moveTo(y: real): void {
+                contentY = Math.max(0, Math.min(contentHeight - height, y));
             }
-            Notice {
-                Layout.fillWidth: true
-                text: I18n.t("settings.screen_off")
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: Theme.menuRowSpacing
-
-                Repeater {
-                    model: [0, 1, 5, 10, 15, 30]
-
-                    delegate: IconButton {
-                        required property var modelData
-                        readonly property int minutes: modelData
-                        objectName: "settingsScreenOff-" + minutes
-                        width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
-                        label: minutes === 0 ? I18n.t("settings.screen_off_never")
-                            : I18n.t("settings.screen_off_min", {minutes: minutes})
-                        highlighted: page.current === minutes
-                        checkable: true
-                        checked: highlighted
-                        groupChoice: true
-                        interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
-                        onClicked: if (interactive)
-                            snapshot.writer.saveSetting("screen-off", minutes === 0 ? "never" : String(minutes))
-                    }
+            function reveal(item: var): void {
+                for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
+                    if (ancestor !== page)
+                        continue;
+                    const top = item.mapToItem(page, 0, 0).y;
+                    moveTo(Math.min(top, Math.max(contentY, top + item.height - height)));
+                    return;
                 }
             }
-            Notice {
-                Layout.fillWidth: true
-                text: I18n.t("settings.screen_off_note")
-            }
-            Notice {
-                Layout.fillWidth: true
-                text: I18n.t("settings.text_size")
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: Theme.menuRowSpacing
 
-                Repeater {
-                    model: [100, 115, 130, 150]
+            // The text below the last button is read with Page Up and Page Down.
+            Keys.onPressed: event => {
+                const step = event.key === Qt.Key_PageDown ? 1 : event.key === Qt.Key_PageUp ? -1 : 0;
+                if (step === 0)
+                    return;
+                moveTo(contentY + step * height * 0.8);
+                event.accepted = true;
+            }
 
-                    delegate: IconButton {
-                        required property var modelData
-                        readonly property int percent: modelData
-                        objectName: "settingsTextSize-" + percent
-                        width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
-                        label: I18n.t(percent === 100 ? "settings.text_size_default" : "settings.text_size_percent",
-                            {percent: percent})
-                        highlighted: (snapshot.data?.textScale ?? 100) === percent
-                        checkable: true
-                        checked: highlighted
-                        groupChoice: true
-                        interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
-                        onClicked: if (interactive)
-                            snapshot.writer.save("textScale", String(percent))
+            ColumnLayout {
+                id: page
+                width: scroll.contentWidth
+                readonly property int current: snapshot.data?.idle?.screenOff ?? 10
+                spacing: Theme.spacing
+
+                // The monitors themselves (layout, resolution, brightness) are set in the Displays panel.
+                // The line above the button also keeps it from reading as one more tab.
+                Notice {
+                    objectName: "settingsDisplaysNote"
+                    Layout.fillWidth: true
+                    visible: !!panel.services?.displayEnabled
+                    text: I18n.t("settings.displays_note")
+                }
+                IconButton {
+                    objectName: "settingsDisplays"
+                    visible: !!panel.services?.displayEnabled
+                    label: I18n.t("settings.open_displays")
+                    onClicked: panel.services.openModule("display", panel.screen?.name ?? "")
+                }
+                Notice {
+                    Layout.fillWidth: true
+                    text: I18n.t("settings.screen_off")
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Theme.menuRowSpacing
+
+                    Repeater {
+                        model: [0, 1, 5, 10, 15, 30]
+
+                        delegate: IconButton {
+                            required property var modelData
+                            readonly property int minutes: modelData
+                            objectName: "settingsScreenOff-" + minutes
+                            width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
+                            label: minutes === 0 ? I18n.t("settings.screen_off_never")
+                                : I18n.t("settings.screen_off_min", {minutes: minutes})
+                            highlighted: page.current === minutes
+                            checkable: true
+                            checked: highlighted
+                            groupChoice: true
+                            interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
+                            onClicked: if (interactive)
+                                snapshot.writer.saveSetting("screen-off", minutes === 0 ? "never" : String(minutes))
+                        }
                     }
                 }
-            }
-            Notice {
-                Layout.fillWidth: true
-                text: I18n.t("settings.text_size_note")
+                Notice {
+                    Layout.fillWidth: true
+                    text: I18n.t("settings.screen_off_note")
+                }
+                Notice {
+                    Layout.fillWidth: true
+                    text: I18n.t("settings.text_size")
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Theme.menuRowSpacing
+
+                    Repeater {
+                        model: [100, 115, 130, 150]
+
+                        delegate: IconButton {
+                            required property var modelData
+                            readonly property int percent: modelData
+                            objectName: "settingsTextSize-" + percent
+                            width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
+                            label: I18n.t(percent === 100 ? "settings.text_size_default"
+                                : "settings.text_size_percent", {percent: percent})
+                            highlighted: (snapshot.data?.textScale ?? 100) === percent
+                            checkable: true
+                            checked: highlighted
+                            groupChoice: true
+                            interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
+                            onClicked: if (interactive)
+                                snapshot.writer.save("textScale", String(percent))
+                        }
+                    }
+                }
+                Notice {
+                    Layout.fillWidth: true
+                    text: I18n.t("settings.text_size_note")
+                }
             }
         }
     }

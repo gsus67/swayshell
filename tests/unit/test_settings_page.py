@@ -141,7 +141,7 @@ class SettingsPageSourceTests(unittest.TestCase):
         english = json.loads(read("i18n/en.json"))
         self.assertEqual(spanish.keys(), english.keys())
         for key in ("module.settings.name", "settings.screen", "settings.sway", "settings.reload_sway",
-                    "settings.text_size", "settings.open_displays"):
+                    "settings.text_size", "settings.open_displays", "settings.displays_note"):
             self.assertIn(key, spanish)
 
 
@@ -178,6 +178,13 @@ class SettingsPageLiveTests(unittest.TestCase):
 
     def test_settings_is_reachable_with_the_keyboard_alone(self):
         run_probe(self, KEYS_PROBE, "SETTINGSKEYS_OK")
+
+    def test_the_screen_page_scrolls_with_the_keyboard_on_low_screens_and_large_text(self):
+        for scale in (130, 150):
+            for height in (720, 600):
+                with self.subTest(scale=scale, height=height):
+                    source = HEIGHT_PROBE.replace("TEXT_SCALE", str(scale)).replace("SCREEN_HEIGHT", str(height))
+                    run_probe(self, source, "SETTINGSHEIGHT_OK")
 
     def test_every_retired_module_with_a_panel_loads_from_another_qml(self):
         modules = sorted(name for name in RETIRED_MODULES if (ROOT / "shell/modules" / name / "Panel.qml").is_file())
@@ -258,7 +265,9 @@ PAGE_PROBE = PROBE_HEAD + r'''
                 const loader = root.find(panel, "startSettings");
                 if (phase === 0) {
                     root.check(loader && !loader.active && loader.item === null, "Settings is not built at start");
-                    for (const query of [I18n.t("module.settings.name"), "text size", "reload sway", "screen off"]) {
+                    for (const query of [I18n.t("module.settings.name"), "text size", "reload sway", "screen off",
+                            "pantallas", "displays", "monitor", "resolución", "resolution", "brillo",
+                            "brightness"]) {
                         panel.searchField.text = query;
                         root.check(panel.visibleEntries.some(entry => entry.id === "settings"),
                             "Search finds Settings for " + query);
@@ -288,9 +297,12 @@ PAGE_PROBE = PROBE_HEAD + r'''
                     const displays = root.find(page, "settingsDisplays");
                     root.check(displays && displays.visible
                         && displays.label === I18n.t("settings.open_displays"), "Displays button");
+                    const note = root.find(page, "settingsDisplaysNote");
+                    root.check(note && note.visible && note.text === I18n.t("settings.displays_note"),
+                        "The Displays button has its descriptive line");
                     const services = panel.services;
                     panel.services = ({power, settingsWriter: writer});
-                    root.check(!displays.visible, "No Displays button without its module");
+                    root.check(!displays.visible && !note.visible, "No Displays button without its module");
                     panel.services = services;
                     displays.clicked();
                     root.check(JSON.stringify(root.opened) === JSON.stringify([["display", "OUT"]]),
@@ -396,6 +408,89 @@ KEYS_PROBE = PROBE_HEAD + r'''
                 }
             } catch (error) {
                 console.error("SETTINGSKEYS_FAIL", error.message);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+'''
+
+
+# The Screen page at a large text size on a low screen: the keyboard reaches every control and sees it.
+HEIGHT_PROBE = PROBE_HEAD + r'''
+    function reach(name) {
+        for (let turn = 0; turn < 40 && win.activeFocusItem?.objectName !== name; turn++)
+            keys.keyClick(Qt.Key_Tab);
+        check(win.activeFocusItem?.objectName === name,
+            "The keyboard reaches " + name + ", the focus is on " + win.activeFocusItem?.objectName);
+    }
+    function checkControls(scroll) {
+        const names = ["settingsDisplays"]
+            .concat([0, 1, 5, 10, 15, 30].map(value => "settingsScreenOff-" + value))
+            .concat([100, 115, 130, 150].map(value => "settingsTextSize-" + value));
+        for (const name of names) {
+            reach(name);
+            const item = win.activeFocusItem;
+            const top = item.mapToItem(scroll, 0, 0).y;
+            check(top >= -0.5 && top + item.height <= scroll.height + 0.5,
+                name + " is in view: " + top + " + " + item.height + " of " + scroll.height);
+        }
+    }
+    Component.onCompleted: {
+        Theme.textScale = TEXT_SCALE;
+        win.height = SCREEN_HEIGHT;
+        panel.screen = {name: "OUT", width: 800, height: SCREEN_HEIGHT};
+    }
+    Timer {
+        id: poll
+        running: true; interval: 100; repeat: true
+        property int ticks: 0
+        property int phase: 0
+        onTriggered: {
+            if (++ticks > 250) { console.error("SETTINGSHEIGHT_TIMEOUT", phase); Qt.exit(1); return; }
+            try {
+                const loader = root.find(panel, "startSettings");
+                if (phase === 0) {
+                    panel.setPage("system");
+                    panel.activate(panel.visibleEntries.find(row => row.id === "settings"));
+                    phase++;
+                    return;
+                }
+                const page = loader.item;
+                const size = page ? root.find(page, "settingsTextSize-130") : null;
+                if (!size || !size.interactive)
+                    return;
+                const scroll = root.find(page, "settingsScreenScroll");
+                root.check(scroll, "The Screen page scrolls");
+                // keys.* spins the event loop: stop so this handler is not re-entered midway.
+                poll.stop();
+                if (phase === 1) {
+                    root.check(panel.height <= SCREEN_HEIGHT * Theme.menuMaxHeightRatio + 0.5,
+                        "Start fits the screen: " + panel.height);
+                    const top = scroll.mapToItem(page, 0, 0).y;
+                    root.check(top >= 0 && top + scroll.height <= page.height + 0.5,
+                        "The scrolled area stays inside Settings");
+                    root.checkControls(scroll);
+                    // Lower still, so that the page overflows whatever the fonts of the machine measure.
+                    panel.height -= Math.max(0, scroll.height - Theme.scaled(80));
+                    phase++;
+                    poll.start();
+                    return;
+                }
+                root.check(scroll.contentHeight > scroll.height,
+                    "The page overflows: " + scroll.contentHeight + " in " + scroll.height);
+                root.checkControls(scroll);
+                root.check(scroll.contentY > 0, "The view followed the focus");
+                const end = scroll.contentHeight - scroll.height;
+                for (let turn = 0; turn < 40 && scroll.contentY < end - 0.5; turn++)
+                    keys.keyClick(Qt.Key_PageDown);
+                root.check(scroll.contentY >= end - 0.5, "Page Down reaches the last line: " + scroll.contentY);
+                keys.keyClick(Qt.Key_PageUp);
+                root.check(scroll.contentY < end, "Page Up goes back");
+                console.log("SETTINGSHEIGHT_OK");
+                Qt.quit();
+            } catch (error) {
+                console.error("SETTINGSHEIGHT_FAIL", error.message);
                 Qt.exit(1);
             }
         }
