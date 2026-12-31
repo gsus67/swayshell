@@ -421,6 +421,9 @@ velocidad se cierran con **×**. Pulsa **Tab** para enfocar el botón y **Intro*
 o **Espacio** para activarlo. El terminal flotante de información, tareas y
 mantenimiento muestra la **×** de la propia terminal.
 
+El menú Inicio y los paneles que se abren desde la barra no llevan **×**: se
+cierran con **Escape** o al pulsar fuera.
+
 Sway no ofrece una **×** configurable en las barras de título que dibuja el
 compositor. Las aplicaciones que dibujan su propia barra pueden incluirla. Para
 cerrar la ventana enfocada, usa **Super+Mayús+Q** con los atajos predeterminados
@@ -1555,9 +1558,28 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   `~/.config/swayshell/exe-handler-opt-out`): las instalaciones y
   actualizaciones posteriores la respetan hasta que se active explícitamente la
   asociación. El manejador está disponible para archivos compatibles, pero no
-  aparece como entrada independiente en el menú de aplicaciones. Solo instala su
+  aparece como entrada independiente en el menú de aplicaciones. Instala su
   archivo `.desktop`, que abre los archivos con `exe_handler.py`, del
-  repositorio. Las versiones anteriores copiaban además `run-exe.sh` como
+  repositorio, y un tipo propio, `application/x-swayshell-exe`
+  (`$XDG_DATA_HOME/mime/packages/swayshell-run-exe.xml`), para los `*.exe`, los
+  programas reconocidos por su cabecera y los archivos sin tipo conocido por su
+  nombre que empiezan por `MZ` y tienen un byte nulo en sus primeros bytes: así un
+  `.exe` con permiso de ejecución, como los de un disco NTFS, se abre con la
+  aplicación asociada en lugar de ejecutarse directamente. La cabecera reconocida
+  es PE (sin marca de DLL, de interfaz gráfica o de consola) o NE (sin marca de
+  biblioteca) en un múltiplo de 4 entre los bytes 64 y 1024; las DLL y los
+  controladores con la cabecera en esos sitios conservan el tipo del sistema
+  (fuera de ellos, si su nombre no da un tipo, pueden recibir el propio). La regla
+  del byte nulo no distingue para qué sistema es el archivo: un programa que Linux
+  puede ejecutar, como un APE/Cosmopolitan sin extensión, recibe también el tipo
+  propio y deja de ejecutarse con doble clic; si la aplicación asociada es Proton,
+  solo sale un aviso de error. El tipo se añade aunque otra aplicación sea la predeterminada para
+  los tipos de `.exe` del sistema, cuya asociación no cambia; al instalar o
+  actualizar, si no se había elegido ninguna aplicación para el tipo nuevo, este
+  hereda la de `application/vnd.microsoft.portable-executable`, el tipo del
+  sistema de un `.exe` normal, cuando es otra distinta de Proton. En los demás
+  casos queda Proton: las aplicaciones de los otros tipos de `.exe` no se
+  heredan. Quitar la asociación borra también el tipo. Las versiones anteriores copiaban además `run-exe.sh` como
   `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26, siempre en
   `~/.local/share/swayshell/`, desde donde lo ejecutaba el `.desktop`; desde
   v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo. La copia propia se

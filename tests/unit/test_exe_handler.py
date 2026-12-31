@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,36 @@ import exe_thumbnail
 from apps import discover
 
 NOTIFY_FAILURE = exe_handler.notify_failure  # setUp replaces it in every test.
+
+def mz_header(offset, size, relocations=0x40):
+    """A DOS header whose field at byte 60 points to the Windows header at offset.
+
+    Byte 24, the relocation table offset, is 0x40 in almost every real Windows binary.
+    """
+    image = bytearray(offset + size)
+    image[:4] = b"MZ\x90\x00"
+    image[24] = relocations
+    struct.pack_into("<I", image, 60, offset)
+    return image
+
+
+def pe_image(offset, *, dll=False, subsystem=2, relocations=0x40):
+    """A PE32+ image up to the end of its optional header; subsystem 1 is a driver."""
+    image = mz_header(offset, 24 + 240, relocations)
+    struct.pack_into("<4sHHIIIHH", image, offset, b"PE\0\0", 0x8664, 1, 0, 0, 0, 240, 0x2022 if dll else 0x0022)
+    struct.pack_into("<H", image, offset + 24, 0x20B)
+    struct.pack_into("<H", image, offset + 24 + 68, subsystem)
+    return bytes(image)
+
+
+def ne_image(offset, *, library=False, relocations=0x40):
+    """A 16-bit Windows NE image up to the end of its header."""
+    image = mz_header(offset, 64, relocations)
+    image[offset:offset + 4] = b"NE\x05\x0a"
+    struct.pack_into("<H", image, offset + 12, 0x8302 if library else 0x0302)
+    image[offset + 54] = 2  # Target system: Windows.
+    return bytes(image)
+
 
 class ExeHandlerTests(unittest.TestCase):
     def setUp(self):
@@ -163,7 +194,7 @@ class ExeHandlerTests(unittest.TestCase):
         config.write_text(previous)
 
         def xdg(args, env, *, required=False):
-            if args[0] == exe_handler.UPDATE_DATABASE:
+            if args[0] in {exe_handler.UPDATE_DATABASE, exe_handler.UPDATE_MIME}:
                 return ""
             self.assertEqual(args[:3], [exe_handler.XDG_MIME, "default", exe_handler.DESKTOP_ID])
             self.assertNotIn(exe_handler.MIME_TYPES[0], args[3:])
@@ -185,6 +216,242 @@ class ExeHandlerTests(unittest.TestCase):
             exe_handler.configure(False, self.env)
         self.assertEqual(config.read_text(), previous)
         self.assertFalse(exe_handler.desktop_path().exists())
+
+    def test_exe_type_is_added_on_install_and_removed_with_the_handler(self):
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        package = exe_handler.mime_package_path()
+        # Thumbnails switched on before the type existed are brought up to date.
+        thumbnailer = exe_thumbnail.registration_directory() / exe_thumbnail.REGISTRATION
+        thumbnailer.parent.mkdir(parents=True)
+        thumbnailer.write_bytes(exe_thumbnail.registration().replace(b"application/x-swayshell-exe;", b""))
+        self.assertTrue(exe_thumbnail.registered())
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg) as call, \
+                patch.object(exe_handler, "current_defaults", return_value=defaults):
+            exe_handler.install()
+            self.assertEqual(package.read_bytes(), exe_handler.MIME_PACKAGE)
+            self.assertIn(exe_handler.commands(exe_handler.desktop_path())[2], [c.args[0] for c in call.call_args_list])
+            self.assertEqual(thumbnailer.read_bytes(), exe_thumbnail.registration())
+            self.assertTrue(exe_handler.removable(exe_handler.xdg_environment()))
+            exe_handler.configure(False, self.env)
+            self.assertFalse(package.exists())
+            exe_handler.configure(True, self.env, expected=defaults)
+            self.assertEqual(exe_handler.main(["uninstall"]), 0)
+            self.assertFalse(package.exists())
+
+    def test_our_type_inherits_only_the_application_of_an_ordinary_exe(self):
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        dos, program, download = exe_handler.PE_TYPES
+        ours = exe_handler.DESKTOP_ID
+        others = {dos: "wine.desktop", download: "wine.desktop"}
+        cases = (
+            ("chosen for .exe", {program: "chosen.desktop"}, "chosen.desktop"),
+            ("chosen for our type", {exe_handler.EXE_TYPE: "chosen.desktop"}, "chosen.desktop"),
+            ("chosen for .exe, others differ", {program: "chosen.desktop", **others}, "chosen.desktop"),
+            ("only the DOS type claimed", {dos: "wine.desktop"}, ours),
+            ("only the download type claimed", {download: "wine.desktop"}, ours),
+            (".exe already ours, others differ", {program: ours, **others}, ours),
+        )
+        for name, chosen, expected in cases:
+            defaults = {**dict.fromkeys(exe_handler.MIME_TYPES, ""), **chosen}
+            config.write_text("[Default Applications]\n"
+                              + "".join(f"{mime}={app};\n" for mime, app in chosen.items()))
+            with self.subTest(name), patch.object(exe_handler, "xdg", side_effect=xdg), \
+                    patch.object(exe_handler, "current_defaults", return_value=defaults):
+                exe_handler.install()
+                # The package also stays for a choice made for our type, which would be void without it.
+                self.assertTrue(exe_handler.mime_package_path().exists())
+                lines = config.read_text().splitlines()
+                for mime, app in chosen.items():
+                    self.assertIn(f"{mime}={app};", lines)
+                self.assertEqual([line for line in lines if line.startswith(f"{exe_handler.EXE_TYPE}=")],
+                                 [f"{exe_handler.EXE_TYPE}={expected};"])
+
+    def test_reinstall_follows_the_application_chosen_after_removing_the_handler(self):
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        program = exe_handler.PE_TYPES[1]
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        def current(env):
+            entries = dict(line.split("=", 1) for line in config.read_text().splitlines() if "=" in line)
+            return {mime: entries.get(mime, "").split(";")[0] for mime in exe_handler.MIME_TYPES}
+
+        removals = {"uninstall": lambda: self.assertEqual(exe_handler.main(["uninstall"]), 0),
+                    "menu": lambda: exe_handler.configure(False, self.env)}
+        for name, remove in removals.items():
+            config.write_text(f"[Default Applications]\n{program}=one.desktop;\n")
+            exe_handler.opt_out_path(self.env).unlink(missing_ok=True)
+            with self.subTest(name), patch.object(exe_handler, "xdg", side_effect=xdg), \
+                    patch.object(exe_handler, "current_defaults", side_effect=current):
+                exe_handler.install()
+                self.assertIn(f"{exe_handler.EXE_TYPE}=one.desktop;", config.read_text().splitlines())
+                remove()
+                self.assertEqual(config.read_text(), f"[Default Applications]\n{program}=one.desktop;\n")
+                config.write_text(f"[Default Applications]\n{program}=two.desktop;\n")
+                exe_handler.opt_out_path(self.env).unlink(missing_ok=True)  # The menu removal opts out.
+                exe_handler.install()
+                self.assertIn(f"{exe_handler.EXE_TYPE}=two.desktop;", config.read_text().splitlines())
+
+    def test_removing_the_handler_from_the_menu_cleans_every_list(self):
+        names = ("mimeapps.list", "sway-mimeapps.list")
+        cleaned = self.write_lists(*names)
+        for name in names:
+            with (self.root / "config" / name).open("a") as stream:
+                stream.write(f"{exe_handler.EXE_TYPE}=other.desktop;\n")
+        exe_handler.configure(False, self.env)
+        for name in names:
+            self.assertEqual((self.root / "config" / name).read_text(), cleaned, name)
+
+    def test_removing_the_handler_goes_on_past_a_list_that_cannot_be_edited(self):
+        config = self.root / "config"
+        target = self.root / "target.list"
+        linked = config / "mimeapps.list"
+        for kind in ("link", "folder"):
+            with self.subTest(kind=kind):
+                shutil.rmtree(config, ignore_errors=True)
+                cleaned = self.write_lists("sway-mimeapps.list")
+                target.write_text(f"[Default Applications]\n{exe_handler.EXE_TYPE}={exe_handler.DESKTOP_ID};\n")
+                previous = target.read_text()
+                if kind == "link":
+                    linked.symlink_to(target)
+                else:
+                    linked.mkdir()
+                launcher = exe_handler.desktop_path()
+                package = exe_handler.mime_package_path()
+                exe_handler.write_file(launcher, exe_handler.desktop_entry(), 0o644, replace=False)
+                exe_handler.write_file(package, exe_handler.MIME_PACKAGE, 0o644, replace=False)
+                with patch.object(exe_handler, "xdg", return_value=""), self.assertRaises(OSError):
+                    exe_handler.configure(False, self.env)
+                self.assertFalse(package.exists())
+                self.assertFalse(launcher.exists())
+                self.assertEqual((config / "sway-mimeapps.list").read_text(), cleaned)
+                self.assertEqual(linked.is_symlink(), kind == "link")
+                self.assertEqual(target.read_text(), previous)
+
+    def test_downgrade_steps_name_every_list_that_may_keep_our_line(self):
+        text = (ROOT / "docs/ACTUALIZACIONES.md").read_text(encoding="utf-8")
+        steps = text.split("### Volver a una versión sin el tipo propio", 1)[1].split("\n## ", 1)[0]
+        for name in ("~/.config/mimeapps.list", "~/.config/<escritorio>-mimeapps.list"):
+            self.assertIn(name, steps)
+
+    def test_header_rules_cover_every_offset_aligned_to_four_bytes(self):
+        rules = exe_handler.windows_program_matches()
+        for offset in (64, 0x84, 0xF8, 1020, 1024):
+            with self.subTest(offset=offset):
+                self.assertIn(f'offset="60" value="{offset}"', rules)
+
+    def test_nothing_is_written_without_update_mime_database(self):
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        with patch.object(exe_handler, "UPDATE_MIME", str(self.root / "missing")), \
+                patch.object(exe_handler, "xdg") as xdg, self.assertRaises(FileNotFoundError):
+            exe_handler.configure(True, self.env, expected=defaults)
+        xdg.assert_not_called()
+        self.assertFalse(exe_handler.desktop_path().exists())
+        self.assertFalse(exe_handler.mime_package_path().exists())
+        self.assertFalse((self.root / "config/mimeapps.list").exists())
+
+    @unittest.skipUnless(os.access(exe_handler.UPDATE_MIME, os.X_OK) and os.access("/usr/bin/gio", os.X_OK),
+                         "needs update-mime-database and gio")
+    def test_exe_with_execute_permission_gets_our_type(self):
+        env = {**self.env, "XDG_DATA_DIRS": "/usr/share"}
+        exe_handler.set_mime_override(True, env)
+
+        def info(path):
+            return subprocess.run(  # noqa: S603 - fixed executable, test-owned path, no shell
+                ["/usr/bin/gio", "info", "-a", "standard::content-type", str(path)],
+                env=env, capture_output=True, text=True, check=True, timeout=10).stdout
+
+        programs = {"GAME.EXE": pe_image(0x80), "setup.exe": pe_image(0xF8), "tool.exe": pe_image(0x80, subsystem=3),
+                    "old.exe": ne_image(0x80), "dos.exe": b"MZ" + bytes(126),
+                    "odd.exe": pe_image(0x84), "odd old.exe": ne_image(0x84),
+                    "new dos.exe": bytes(mz_header(0, 128))}
+        for name, content in programs.items():
+            for mode in (0o755, 0o644):
+                with self.subTest(name=name, mode=oct(mode)):
+                    target = self.root / name
+                    target.write_bytes(content)
+                    target.chmod(mode)
+                    self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(target))
+        # Text that merely starts with MZ has no null byte: its name still decides.
+        for name, content in (("notes.md", b"MZ are two letters\n"), ("data.json", b'MZ{"a": 1}\n')):
+            with self.subTest(name=name):
+                text = self.root / name
+                text.write_bytes(content)
+                output = info(text)
+                self.assertIn("standard::content-type: ", output)
+                self.assertNotIn(exe_handler.EXE_TYPE, output)
+        # The documented limit: without a type from its name, an MZ file that Linux can run, such
+        # as an APE program, gets our type too, and the launcher rejects it.
+        portable = self.root / "portable program"
+        portable.write_bytes(bytes(mz_header(0, 128)))
+        portable.chmod(0o755)
+        self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(portable))
+        with self.assertRaises(ValueError):
+            exe_handler.executable(str(portable))
+        # Libraries and drivers are not programs: our header rule must not claim them.
+        others = {"library.dll": pe_image(0x80, dll=True), "late.dll": pe_image(0xF8, dll=True),
+                  "old.dll": ne_image(0x80, library=True), "driver.sys": pe_image(0x80, subsystem=1),
+                  "odd.dll": pe_image(0x84, dll=True)}
+        for name, content in others.items():
+            with self.subTest(name=name):
+                binary = self.root / name
+                binary.write_bytes(content)
+                output = info(binary)
+                self.assertIn("standard::content-type: ", output)
+                self.assertNotIn(exe_handler.EXE_TYPE, output)
+
+    @unittest.skipUnless(os.access(exe_handler.UPDATE_MIME, os.X_OK) and os.access("/usr/bin/gio", os.X_OK),
+                         "needs update-mime-database and gio")
+    def test_libraries_and_drivers_with_a_late_header_keep_the_system_type(self):
+        env = {**self.env, "XDG_DATA_DIRS": "/usr/share"}
+        # Beyond byte 256 the system rule does not see the header, and these names give no type.
+        files = {}
+        # The system type depends on byte 24: both sides of 0x40.
+        for offset in (0x108, 0x200):
+            for byte in (0x3F, 0x40):
+                library = pe_image(offset, dll=True, relocations=byte)
+                files.update({
+                    f"module {offset} {byte}.pyd": library,
+                    f"addon {offset} {byte}.node": library,
+                    f"plugin {offset} {byte}.asi": library,
+                    f"library {offset} {byte}": library,
+                    f"driver {offset} {byte}.bin": pe_image(offset, subsystem=1, relocations=byte),
+                    f"old {offset} {byte}": ne_image(offset, library=True, relocations=byte),
+                })
+        for name, content in files.items():
+            (self.root / name).write_bytes(content)
+
+        def content_type(name):
+            return subprocess.run(  # noqa: S603 - fixed executable, test-owned path, no shell
+                ["/usr/bin/gio", "info", "-a", "standard::content-type", str(self.root / name)],
+                env=env, capture_output=True, text=True, check=True, timeout=10,
+            ).stdout.partition("standard::content-type: ")[2].strip()
+
+        before = {name: content_type(name) for name in files}
+        exe_handler.set_mime_override(True, env)
+        for name in files:
+            with self.subTest(name=name):
+                self.assertTrue(before[name])
+                self.assertEqual(content_type(name), before[name])
 
     def test_no_script_copy_is_installed_and_the_one_left_by_earlier_versions_is_removed(self):
         copy = self.root / "data/swayshell/swayshell-run-exe.sh"
@@ -386,7 +653,8 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(desktop))
         self.assertFalse(os.path.lexists(old))
         # The old folder is refreshed too, without making the change depend on it.
-        self.assertEqual(refreshed, [(new_refresh, True), (old_refresh, False)])
+        mime_refresh = exe_handler.commands(exe_handler.desktop_path())[2]
+        self.assertEqual(refreshed, [(new_refresh, True), (mime_refresh, True), (old_refresh, False)])
 
     def test_copy_in_the_old_fixed_location_is_removed_with_a_custom_data_home(self):
         # Up to v0.1.26 the copy was in ~/.local/share even with XDG_DATA_HOME set.
@@ -454,6 +722,7 @@ class ExeHandlerTests(unittest.TestCase):
         chosen = dict.fromkeys(exe_handler.MIME_TYPES, "chosen.desktop")
 
         with patch.object(exe_handler, "UPDATE_DATABASE", str(tool)), \
+                patch.object(exe_handler, "UPDATE_MIME", str(tool)), \
                 patch.object(exe_handler, "current_defaults", return_value=chosen), \
                 patch.object(exe_thumbnail, "setup") as setup:
             exe_handler.install()
@@ -560,6 +829,31 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["uninstall"]), 1)
         self.assertFalse(exe_thumbnail.registered())
         self.notify.assert_not_called()
+
+    def test_uninstall_removes_the_launcher_even_if_the_exe_type_cannot_be_removed(self):
+        package = exe_handler.mime_package_path()
+        old = self.root / "data/swayshell/swayshell-run-exe.sh"
+        for error in (FileNotFoundError(exe_handler.UPDATE_MIME), subprocess.CalledProcessError(1, "refresh")):
+            with self.subTest(error=type(error).__name__):
+                exe_handler.write_file(exe_handler.desktop_path(), exe_handler.desktop_entry(), 0o644, replace=False)
+                exe_handler.write_file(package, exe_handler.MIME_PACKAGE, 0o644, replace=package.exists())
+                old.parent.mkdir(parents=True, exist_ok=True)
+                old.write_bytes(exe_handler.SCRIPT_MARKER + b"exit 0\n")
+
+                def xdg(args, env, *, required=False, failure=error):
+                    if args[0] == exe_handler.UPDATE_MIME:
+                        raise failure
+                    return ""
+
+                with patch.object(exe_handler, "xdg", side_effect=xdg) as call:
+                    self.assertEqual(exe_handler.main(["uninstall"]), 1)
+                self.assertIn(exe_handler.UPDATE_DATABASE, [c.args[0][0] for c in call.call_args_list])
+                self.assertFalse(exe_handler.desktop_path().exists())
+                self.assertFalse(old.exists())
+                # The package stays, so that a later run still refreshes the type database.
+                self.assertTrue(package.exists())
+        self.assertEqual(self.uninstall(), (0, ""))
+        self.assertFalse(package.exists())
 
     def uninstall(self):
         """Run uninstall with the refresh tools mocked: (status, what it told the user)."""

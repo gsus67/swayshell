@@ -224,6 +224,19 @@ class MaintenanceTests(unittest.TestCase):
         package_command.assert_called_once()
         self.assertLessEqual({"nautilus-python", "gvfs-smb"}, set(package_command.call_args.args[2]))
 
+    def test_exe_desktop_needs_update_mime_database_from_shared_mime_info(self):
+        component_command = self.helper["component_command"]
+        package_command = Mock(return_value=["command"])
+        for present in (False, True):
+            with self.subTest(present=present), patch.dict(component_command.__globals__, {
+                "available": lambda path, present=present: present or path != "/usr/bin/update-mime-database",
+                "package_context": Mock(return_value=("dnf", ())), "package_command": package_command,
+            }):
+                self.assertIs(self.helper["component_available"]("exe-desktop"), present)
+                self.assertEqual(component_command("exe-desktop"), None if present else ["command"])
+        package_command.assert_called_once()
+        self.assertIn("shared-mime-info", package_command.call_args.args[2])
+
     def test_zone_must_be_safe_and_present_in_current_listing(self):
         zones = self.helper["parse_zones"](
             "UTC\nAmerica/Mexico_City\nEtc/GMT+3\nUTC\n--help\n../UTC\nA//B\nUTC;id\n"
@@ -3888,6 +3901,7 @@ class ExeHandlerTests(unittest.TestCase):
         types = (
             "application/x-ms-dos-executable", "application/vnd.microsoft.portable-executable",
             "application/x-msdownload", "application/x-msi", "application/x-ms-installer",
+            "application/vnd.ms-msi", "application/x-swayshell-exe",
         )
         self.assertEqual(self.handler.MIME_TYPES, types)
         config = Path(self.env["XDG_CONFIG_HOME"]) / "sway-mimeapps.list"
@@ -3906,6 +3920,8 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertTrue(required)
             if args[0] == "/usr/bin/update-desktop-database":
                 self.assertEqual(args[1:], [str(self.desktop.parent)])
+                return ""
+            if args[0] == "/usr/bin/update-mime-database":
                 return ""
             self.assertEqual(args, ["/usr/bin/xdg-mime", "default", "swayshell-run-exe.desktop", *types])
             staging = Path(env["XDG_CONFIG_HOME"])
@@ -3933,7 +3949,7 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertFalse(self.desktop.exists())
             self.assertEqual(config.read_text(), previous)
             self.assertEqual(other_desktop.read_text(), "[Desktop Entry]\nName=Other Handler\n")
-            self.assertEqual(call.call_count, 3)
+            self.assertEqual(call.call_count, 5)
 
     def test_registration_rejects_foreign_files_and_links_with_reserved_names(self):
         foreign = self.home / "foreign"

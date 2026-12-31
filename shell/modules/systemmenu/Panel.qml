@@ -29,7 +29,7 @@ FocusScope {
             // Only here: a Loader that keeps its source would also build the panel by itself.
             aboutLoader.setSource(Qt.resolvedUrl("../about/Panel.qml"), {
                 settings: panel.settings, screen: panel.screen, services: panel.services,
-                embedded: true, view: "system", ownsCloseButton: false
+                embedded: true, view: "system"
             });
         } else if (id === "settings")
             services.openStartPage("settings", screen?.name ?? "");

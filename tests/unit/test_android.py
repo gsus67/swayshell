@@ -363,6 +363,13 @@ class ProgressTest(AndroidTest):
 
 
 class ApkTest(AndroidTest):
+    def test_removal_takes_only_our_id_and_leaves_the_exe_type(self):
+        previous = (b"[Default Applications]\n"
+                    b"application/vnd.android.package-archive=swayshell-apk.desktop;other.desktop;\n"
+                    b"application/x-swayshell-exe=swayshell-run-exe.desktop;\n")
+        self.assertEqual(android_handler.cleaned(previous),
+                         previous.replace(b"=swayshell-apk.desktop;", b"="))
+
     def rejected(self, value):
         with self.assertRaises(android_handler.ApkError) as caught:
             android_handler.inspect(value)
