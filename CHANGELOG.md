@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantallas, panel compacto.** Una sola vista: primero los monitores y, del elegido, las filas
+  Resolución, Frecuencia, Escala y Orientación, con la lista solo al pulsar la fila y la recomendada
+  marcada. Identificar y Escenas quedan al final.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
