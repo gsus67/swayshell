@@ -7,16 +7,18 @@ import "../../core/TaskbarModel.js" as TaskbarModel
 BarModule {
     id: widget
     readonly property alias contextMenu: contextMenu
-    readonly property alias picker: windowPicker
+    // The picker last opened. Each icon has its own, placed as its notice is: one shared and moved to
+    // the icon on the click opened away from it.
+    property var picker: null
     // The bar takes the keyboard while this is true.
-    readonly property bool menuOpen: contextMenu.visible || windowPicker.visible
+    readonly property bool menuOpen: contextMenu.visible || picker?.visible === true
     readonly property var taskbar: services?.taskbar
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])
         ? Math.max(1, Math.min(20, settings["max-items"])) : 8
     readonly property int iconSize: Theme.eleven ? Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8))) : 0
     readonly property real controlWidth: Theme.barControlWidth(Theme.barIconInk, true, false, false)
-    // Room beside the icon for the edges of a group, two pixels clear of it.
+    // Room beside the icon for the mark of a group, two pixels clear of it.
     readonly property real naturalSlotWidth: Math.max(controlWidth,
         Theme.eleven ? iconSize + Theme.scaled(20) : Theme.barIconInk + Theme.scaled(12))
     // A vertical bar is Theme.barHeight wide: a wider slot would clip the Eleven surface.
@@ -38,7 +40,7 @@ BarModule {
     onEntriesChanged: {
         if (entries.length === shown) return;
         contextMenu.close();
-        windowPicker.close();
+        picker?.close();
         generation++;
         shown = entries.length;
     }
@@ -62,16 +64,6 @@ BarModule {
         onWidthChanged: widget.placeMenu()
     }
 
-    TaskPicker {
-        id: windowPicker
-        objectName: "taskbarPicker"
-        taskbar: widget.taskbar
-        maximumHeight: widget.Screen.height - Theme.barHeight - widget.barMargin - 2 * Theme.panelGap
-        readonly property var at: parent ? widget.popupOffset(parent, implicitWidth, implicitHeight, true) : null
-        x: at?.x ?? 0
-        y: at?.y ?? 0
-    }
-
     // Menus and tooltips open away from the bar, towards the middle of the screen, clear of every icon.
     function popupOffset(button: var, popupWidth: real, popupHeight: real, centered: bool): var {
         const side = barPosition === "left" || barPosition === "right";
@@ -87,9 +79,15 @@ BarModule {
         return {x: x, y: y};
     }
 
+    function togglePicker(next: var, button: var): void {
+        if (picker !== next) picker?.close();
+        picker = next;
+        next.toggle(button);
+    }
+
     function showMenu(button: var): void {
         if (suppressClick) return;
-        windowPicker.close();
+        picker?.close();
         contextMenu.entry = button.modelData;
         // The menu has no height until its list is laid out.
         contextMenu.contentItem.forceLayout();
@@ -130,7 +128,7 @@ BarModule {
             vertical: widget.vertical
             slot: widget.vertical ? Theme.controlHeight : widget.slotWidth
             allowed: widget.taskbar?.dragReorder !== false
-            onDraggingChanged: if (dragging) windowPicker.close()
+            onDraggingChanged: if (dragging) widget.picker?.close()
             onDropped: key => {
                 const entry = widget.entries.find(item => item.key === key);
                 if (entry) widget.dismissed = TaskbarModel.noticeKey(entry, widget.taskbar?.grouping);
@@ -191,7 +189,7 @@ BarModule {
                 // Another entry lands under the pointer: the pressed one no longer hides its notice.
                 // Not when the list changes length: those buttons are about to be rebuilt.
                 onNoticeKeyChanged: {
-                    if (windowPicker.parent === button) windowPicker.close();
+                    windowPicker.close();
                     if (titleTip.pointed && built === widget.generation && widget.entries.length === widget.shown
                             && widget.dismissed !== noticeKey)
                         widget.dismissed = "";
@@ -207,10 +205,10 @@ BarModule {
                     widget.dismissed = noticeKey;
                     if (widget.suppressClick) return;
                     if (TaskbarModel.asksWindow(modelData)) {
-                        windowPicker.toggle(button);
+                        widget.togglePicker(windowPicker, button);
                         return;
                     }
-                    windowPicker.close();
+                    widget.picker?.close();
                     widget.taskbar?.activate(modelData);
                 }
 
@@ -237,7 +235,7 @@ BarModule {
                     onTapped: {
                         if (button.moved) return;
                         widget.dismissed = button.noticeKey;
-                        windowPicker.close();
+                        widget.picker?.close();
                         if (!widget.suppressClick) widget.taskbar?.secondaryActivate(button.modelData);
                     }
                 }
@@ -249,7 +247,7 @@ BarModule {
                         widget.showMenu(button);
                     }
                 }
-                // Rounded to a whole pixel, the glyph would stand closer to the edges of its group.
+                // Rounded to a whole pixel, the glyph would stand closer to the mark of its group.
                 exactGlyphCenter: true
                 Keys.onMenuPressed: widget.showMenu(button)
                 Keys.onPressed: event => {
@@ -276,7 +274,7 @@ BarModule {
                     iconSize: widget.iconSize > 0 ? widget.iconSize : Theme.barIconInk
                     ink: button.accentFilled ? Theme.accentText
                         : !button.highlighted ? Theme.barForeground
-                        // 0.8: the opacity of the faintest card at rest.
+                        // 0.8: the opacity of the mark at rest.
                         : !lifted ? Theme.fadedMarkInk(Theme.barAccent, Theme.barForeground, Theme.barTint,
                             Theme.barAlpha, Theme.eleven ? Theme.barSoftFill : Theme.clear, 0.8)
                         : Theme.markInk(Theme.barAccent, Theme.barForeground,
@@ -298,6 +296,15 @@ BarModule {
                 HoverHandler {
                     id: titleHover
                     onHoveredChanged: if (hovered && widget.dismissed !== button.noticeKey) widget.dismissed = ""
+                }
+                TaskPicker {
+                    id: windowPicker
+                    objectName: "taskbarPicker"
+                    readonly property var at: widget.popupOffset(button, implicitWidth, implicitHeight, true)
+                    x: at.x
+                    y: at.y
+                    taskbar: widget.taskbar
+                    maximumHeight: widget.Screen.height - Theme.barHeight - widget.barMargin - 2 * Theme.panelGap
                 }
                 TaskToolTip {
                     id: titleTip
