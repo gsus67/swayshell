@@ -97,6 +97,31 @@ PACKAGE_KEY = {
     "bluetoothctl": "bluez", "wlsunset": "nightlight", "gammastep": "nightlight", "swaymsg": "sway",
     "xdg-settings": "xdg-mime",
 }
+# A published swayshell-polkit.service, byte for byte: its SHA-256 is one of units.SHIPPED.
+PREVIOUS_AGENT_UNIT = b"""\
+[Unit]
+Description=swayshell authentication agent
+PartOf=sway-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%E/swayshell/app
+ExecCondition=/usr/bin/test -S ${SWAYSOCK}
+ExecStart=/usr/bin/quickshell --no-color -p %E/swayshell/app/shell/polkit.qml
+Restart=on-failure
+RestartSec=2
+# The setuid authentication helper requires the host user namespace and mounts.
+# Do not add namespace sandboxing or options that imply NoNewPrivileges here.
+NoNewPrivileges=no
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=sway-session.target
+"""
 
 
 class InstallTests(unittest.TestCase):
@@ -1480,15 +1505,8 @@ class InstallTests(unittest.TestCase):
 
     def previous_agent_unit(self):
         """The agent unit shipped before it removed the orphaned socket."""
-        current = (ROOT / "systemd/swayshell-polkit.service").read_text(encoding="utf-8")
-        added = ("# A killed agent leaves its control socket behind; remove it so the next start can listen again.\n"
-                 "ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock\n")
-        portal = ("# Start after the portal so Qt does not register with it while it is still activating.\n"
-                  "Wants=xdg-desktop-portal.service\nAfter=xdg-desktop-portal.service\n")
-        for block in (added, portal):
-            self.assertIn(block, current)
-            current = current.replace(block, "")
-        return current.encode()
+        # Fixed text of a published unit: building it from the current one drifts from SHIPPED.
+        return PREVIOUS_AGENT_UNIT
 
     def test_reinstall_and_uninstall_recognise_a_previously_shipped_agent_unit(self):
         self.write_sway_config(b"# Sway config\n")

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import chdir, contextmanager, redirect_stdout
+from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -513,6 +513,40 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(saved["layout"]["right"], [["demo"]])
         self.assertEqual(saved["bar"]["overflow"], ["other"])
         self.assertEqual(load_json(runtime)["bar"]["overflow"], [])
+
+    def test_invalid_hand_edit_with_an_external_module_starts_in_safe_mode(self):
+        # With anything in the modules folder the published settings are not reused: external code
+        # is checked again at every start, so there is nothing to keep when the edit does not validate.
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        config_path = self.config_dir / "config.json"
+        runtime = self.state_dir / "resolved.json"
+        valid = json.dumps({"version": 1, "bar": {"height": 40}})
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                config_path.write_text(valid, encoding="utf-8")
+                if enabled:
+                    self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+                    self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+                else:
+                    self.assertEqual(self.run_cli("apply")[0], 0)
+                published = load_json(runtime)
+                self.assertEqual(published["bar"]["height"], 40)
+                self.assertEqual("demo" in published["modules"], enabled)
+                config_path.write_text("{", encoding="utf-8")
+                later = runtime.stat().st_mtime_ns + 1_000_000_000
+                os.utime(config_path, ns=(later, later))
+                errors = StringIO()
+                with redirect_stderr(errors):
+                    self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+                published = load_json(runtime)
+                self.assertNotEqual(published["bar"]["height"], 40)
+                self.assertNotIn("demo", published["modules"])
+                self.assertEqual(config_path.read_text(encoding="utf-8"), "{")
+                endings = []
+                for language in ("es", "en"):
+                    with using_language(language):
+                        endings.append(t("cli.safe_start", error="\0").partition("\0")[2])
+                self.assertTrue(any(ending in errors.getvalue() for ending in endings), errors.getvalue())
 
     def test_verified_copy_or_private_record_tampering_disables_loading(self):
         for change in ("copy", "record-mode", "record-symlink"):

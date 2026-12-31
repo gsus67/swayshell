@@ -130,7 +130,7 @@ class SettingsPageSourceTests(unittest.TestCase):
         self.assertEqual(source.count("Window.window?.close()"), 1)
 
     def test_the_page_has_no_close_button_of_its_own(self):
-        # The page is only loaded embedded in Start, which has the close button: one here would never show.
+        # The page is only loaded embedded in Start, which closes with Escape or a click outside.
         source = read("shell/modules/settings/Panel.qml")
         for name in ("CloseButton", "ownsCloseButton", "closeRequested"):
             with self.subTest(name=name):
@@ -153,13 +153,13 @@ class SettingsDocsTests(unittest.TestCase):
                 with self.subTest(module=module, path=path.name):
                     self.assertIsNone(pattern.search(" ".join(path.read_text(encoding="utf-8").split())))
 
-    def test_docs_describe_the_close_button_of_a_panel(self):
+    def test_docs_describe_how_a_panel_closes(self):
         modules = " ".join(read("docs/MODULOS.md").split())
-        self.assertIn("`PanelHost` añade una franja con un botón ×", modules)
-        for member in ("readonly property bool ownsCloseButton: true", "property Item hostCloseButton: null",
-                       "function tabFromClose(back: bool): void", "signal closeRequested()"):
+        self.assertIn("Los paneles no llevan botón de cerrar (×): se cierran con Escape o al pulsar fuera.", modules)
+        self.assertIn("signal closeRequested()", modules)
+        for member in ("ownsCloseButton", "hostCloseButton", "tabFromClose"):
             with self.subTest(member=member):
-                self.assertIn(member, modules)
+                self.assertNotIn(member, modules)
 
     def test_docs_say_where_settings_is(self):
         modules = " ".join(read("docs/MODULOS.md").split())
