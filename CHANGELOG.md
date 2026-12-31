@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.138
+
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
   22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
   llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
