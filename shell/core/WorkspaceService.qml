@@ -115,8 +115,9 @@ Scope {
                     service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
                 }
             }
-            // Quickshell drops the "move" of a workspace it does not know, as when an output returns.
-            if (event.type === "workspace" && change === "move")
+            // Quickshell drops the "move" of a workspace it does not know, as when an output returns,
+            // and keeps the old name after a "rename": both need the workspaces listed again.
+            if (event.type === "workspace" && ["move", "rename"].includes(change))
                 refresh.relist = true;
             if (["new", "close", "move", "floating", "init", "empty", "rename", "reload"].includes(change))
                 refresh.start();
