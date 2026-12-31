@@ -169,7 +169,7 @@ PERMISSIVE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", re.ASCII)
 # `name (current, default) description`. A line of any other shape makes the whole list unreadable.
 LOCAL_BOOLEAN_HEADER_RE = re.compile(r"SELinux boolean\s+State\s+Default\s+Description", re.ASCII)
 LOCAL_BOOLEAN_ROW_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,127})\s+\((?:on|off)\s*,\s*(?:on|off)\)"
-                                  r"(?:\s+[^\x00-\x1f\x7f]*)?", re.ASCII)
+                                  r"(?:\s+[^\x00-\x08\x0a-\x1f\x7f]*)?", re.ASCII)
 LABEL_OUTPUT_LIMIT = 4096
 LABEL_REASON_MAX = 128  # the longest reason (a system error) of `matchpathcon -V` that is accepted
 CONTEXT_RE = re.compile(r"[A-Za-z0-9_:.,-]{1,256}", re.ASCII)
@@ -187,7 +187,8 @@ ERROR_KEYS = frozenset({
     "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
     "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
-    "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
+    "selinux.path_invalid", "selinux.path_too_long", "selinux.type_invalid", "selinux.port_invalid",
+    "selinux.home_type_refused",
     "selinux.home_scan_refused", "selinux.context_failed",
     "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
     # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these eight).
@@ -654,9 +655,9 @@ class SystemAccounts:
     aside), so no other file than the database is read. `homes` lists the accounts the database
     enumerates; `named` and `owner` ask for one account (by the name its folder suggests, or by who
     owns the folder), which works for accounts a directory service does not list; `homes_below`
-    walks the folders that exist below a base and finds a folder that is the home of its owner;
-    `resolve` gives a path with its links resolved. An answer is the home of an account as
-    components, or None.
+    walks the folders that exist below a base and finds, by who owns them, a home that a rule over
+    that base reaches; `resolve` gives a path with its links resolved. An answer is the home of an
+    account as components, or None.
     """
 
     @staticmethod
@@ -721,20 +722,26 @@ class SystemAccounts:
             raise HomeScanRefused from None
 
     def homes_below(self, path):
-        """The first folder below `path` that is the home of the account that owns it, as a list of
-        one, or an empty list when there is none (the walk stops at the first one it finds).
+        """The home of the first owner of a folder below `path` that a rule over `path` with the suffix
+        reaches (`_meets_home`), as a list of one, or an empty list when there is none (the walk stops
+        at the first one it finds).
 
-        `path` is resolved first; below it nothing is followed (no link is entered, as `restorecon -R`
-        does not enter one either). A base that does not exist, or is not a folder, has nothing
-        below it (only the base: whatever disappears or cannot be read once the walk has begun
-        refuses it). Fails closed: `HomeScanRefused` if any folder cannot be read or vanishes
-        between being listed and being looked at, if more than `MAX_SCAN_ENTRIES` folders are seen
-        (files are not counted) or if the tree is deeper than `MAX_SCAN_DEPTH`.
+        So a base inside a home the database does not list is found by what it holds: a hidden folder,
+        or the home itself further down. `path` is resolved first; below it nothing is followed
+        (no link is entered, as `restorecon -R` does not enter one either). A base that does not
+        exist, or is not a folder, has nothing below it (only the base: whatever disappears or
+        cannot be read once the walk has begun refuses it). Fails closed: `HomeScanRefused` if any
+        folder cannot be read or vanishes between being listed and being looked at, if more than
+        `MAX_SCAN_ENTRIES` folders are seen (files are not counted) or if the tree is deeper than
+        `MAX_SCAN_DEPTH`.
         """
         try:
             root = os.path.realpath(path)
         except (OSError, ValueError):
             raise HomeScanRefused from None
+        base = _home_components(root)
+        if base is None:
+            raise HomeScanRefused
         by_uid, real_homes = {}, {}
         seen, pending = 0, [(root, 0)]
         while pending:
@@ -750,15 +757,15 @@ class SystemAccounts:
                         seen += 1
                         if seen > MAX_SCAN_ENTRIES or depth + 1 > MAX_SCAN_DEPTH:
                             raise HomeScanRefused
-                        here = _home_components(entry.path)
                         home = self._owner_home(entry.stat(follow_symlinks=False).st_uid, by_uid)
-                        if here is None:
+                        if _home_components(entry.path) is None:
                             raise HomeScanRefused
                         if home is not None:
                             if home not in real_homes:
                                 real_homes[home] = self.resolve(_path_text(home))
-                            if here in (home, real_homes[home]):
-                                return [here]
+                            for candidate in (home, real_homes[home]):
+                                if candidate is not None and _meets_home(base, candidate, True):
+                                    return [candidate]
                         pending.append((entry.path, depth + 1))
             except OSError:
                 raise HomeScanRefused from None
@@ -909,8 +916,13 @@ def validate_file_context(pattern, file_type):
     alone covers a whole home or anything hidden in one (`_exposes_home_path`), whatever the type.
     The homes that only the accounts of the machine reveal are `refuse_account_homes`, which asks
     for them when the action of the user is judged.
+
+    A rule whose expression (`fcontext_regex`) would be longer than `FILE_RULE_PATTERN_MAX` is not
+    created (`selinux.path_too_long`): the list of local rules could not be read afterwards.
     """
     pattern, file_type = validate_file_pattern(pattern), validate_file_type(file_type)
+    if len(fcontext_regex(pattern)) > FILE_RULE_PATTERN_MAX:
+        raise SelinuxError("selinux.path_too_long")
     if _exposes_home_path(pattern):
         raise SelinuxError("selinux.home_type_refused")
     return pattern, file_type
@@ -1456,7 +1468,9 @@ def _remove_context_plan(pattern, binaries, run, euid, readers):
         exposes = _exposes_home(pattern)
     except SelinuxError:
         exposes = True
-    if seen["type"] in FILE_CONTEXT_TYPES and not exposes:
+    # Nor one too long to be created now.
+    creatable = len(fcontext_regex(pattern)) <= FILE_RULE_PATTERN_MAX
+    if seen["type"] in FILE_CONTEXT_TYPES and creatable and not exposes:
         # Putting the rule back relabels the folder as the removal did (2.3), when it exists.
         relabel = base if len(steps) > 1 else None
         revert = {"action": "set-context", "pattern": pattern, "type": seen["type"], "relabelPath": relabel}

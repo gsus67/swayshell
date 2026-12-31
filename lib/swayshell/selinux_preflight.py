@@ -501,12 +501,15 @@ def _rule_conflicts(pattern, base, rule):
     return _paths_meet(text, False, base, True) or (suffix and _paths_meet(base, False, text, True))
 
 
-def _equivalence_conflicts(base, equivalence):
-    """True when `base` is the source of an equivalence or is inside it; the destination is ignored.
+def _equivalence_conflicts(base, equivalence, covers=False):
+    """True when `base` is the source of an equivalence or is inside it, or, with the suffix
+    (`covers`), when the source is inside `base`; the destination is ignored.
 
-    `semanage` refuses a path that starts with `source/` and nothing else: the destination (even a
-    `/`) and the ancestors of the source are ordinary paths. The source is cut at its first
-    component that is not a plain name (`*`), so `/etc/extensions/*` stands for `/etc/extensions`.
+    `semanage` refuses a path that starts with `source/`; the destination (even a `/`) and the
+    ancestors of the source are ordinary paths. With the suffix, what is under a source inside
+    `base` is labelled through the equivalence and not by the new rule. The source is cut at its
+    first component that is not a plain name (`*`), so `/etc/extensions/*` stands for
+    `/etc/extensions`.
     """
     literal = []
     for part in _parts(equivalence[0]):
@@ -515,7 +518,7 @@ def _equivalence_conflicts(base, equivalence):
         literal.append(part)
     if not literal:
         return equivalence[0] != "/"  # a source that starts with a pattern cannot be ruled out
-    return base[:len(literal)] == tuple(literal)
+    return base[:len(literal)] == tuple(literal) or (covers and tuple(literal[:len(base)]) == base)
 
 
 def check_file_context_add(pattern, relabel_path, binaries, run, lstat=None, read_mounts=None, read_text=None):
@@ -533,9 +536,9 @@ def check_file_context_add(pattern, relabel_path, binaries, run, lstat=None, rea
     mode = check_mode(binaries, run)
     exists = _walk(base, lstat or os.lstat, False)
     rules, equivalences = read_file_context_rules(read_text)
-    target = _parts(base)
+    target, covers = _parts(base), se.split_file_pattern(pattern)[1]
     if any(_rule_conflicts(pattern, base, rule[0]) for rule in rules) or any(
-            _equivalence_conflicts(target, pair) for pair in equivalences):
+            _equivalence_conflicts(target, pair, covers) for pair in equivalences):
         raise _fail("selinux.preflight.conflict")
     if relabel_path is not None:
         _check_target(relabel_path, True, lstat, read_mounts)

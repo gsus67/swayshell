@@ -47,7 +47,7 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
               "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
               "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.boolean_session_only",
-              "selinux.path_invalid",
+              "selinux.path_invalid", "selinux.path_too_long",
               "selinux.type_invalid", "selinux.port_invalid", "selinux.home_type_refused",
               "selinux.home_scan_refused", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
               "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
@@ -226,10 +226,10 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 37 keys of the white list (#465 added the read of the booleans with a saved change)
-        // are the only ones shown, each with its own text.
+        // 10. The 38 keys of the white list (#465 added the read of the booleans with a saved change
+        // and #689 the path too long) are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 37;
+        let keysOk = keys.length === 38;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -9716,7 +9716,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # checked, and each needs an entry here, so none can be added without checking where it points.
         selinux = "lib/swayshell/selinux.py"
         expected = {
-            (selinux, "269-272"): ("env=dict(COMMAND_ENV if env is None else env)",
+            (selinux, "270-273"): ("env=dict(COMMAND_ENV if env is None else env)",
                                    "preexec_fn=die_with_parent()",
                                    ("shell=False", "close_fds=True")),
         }

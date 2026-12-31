@@ -2294,8 +2294,8 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
         self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
         self.assertEqual([call.args for call in systemctl.call_args_list],
-                         [("daemon-reload",), ("reset-failed", self.UNIT), ("try-restart", self.UNIT),
-                          ("reset-failed", units.MAIN_UNIT)])
+                         [("daemon-reload",), ("is-active", "--quiet", self.UNIT), ("reset-failed", self.UNIT),
+                          ("restart", self.UNIT), ("reset-failed", units.MAIN_UNIT)])
 
     def test_a_signal_while_the_recovery_guard_goes_up_does_not_skip_the_restore(self):
         source, installed, _systemctl = self.unit_checkout()
@@ -2390,7 +2390,7 @@ class ShellUpdateTests(unittest.TestCase):
         source, installed, systemctl = self.unit_checkout()
         previous = self.git(self.clone, "rev-parse", "HEAD")
         self.publish_unit(source, installed, code=4)
-        for failing in ("daemon-reload", "try-restart"):
+        for failing in ("daemon-reload", "restart"):
             with self.subTest(failing=failing):
                 def fail(*args, failing=failing):
                     if args[0] == failing:

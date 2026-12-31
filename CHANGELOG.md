@@ -9,6 +9,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.144
+
+- **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas
+  revisan mejor las carpetas personales y las equivalencias antes de crearse, solo se crean si después
+  se pueden volver a leer, y la lista de valores locales admite descripciones con tabuladores. La
+  documentación recoge el conflicto con las equivalencias que quedan debajo de la carpeta y el límite
+  de 512 caracteres de la expresión; al superarlo, el aviso dice que la ruta es demasiado larga,
+  también en una sugerencia de la página Avisos. La prueba de la ventana de seguridad cuenta ya esa
+  clave nueva entre los avisos que puede mostrar.
+- **Correcciones de una auditoría en la actualización de las unidades de usuario** (#689). Deshacer
+  una actualización recupera las unidades anteriores con sus permisos y vuelve a arrancar las que
+  estaban en marcha, dando a la barra el mismo plazo que en un reinicio normal, también cuando antes
+  no estaba en marcha, y una unidad enlazada en la copia del código no se instala.
+
 ## v0.1.143
 
 - **Print captura un área y la deja en el portapapeles.** Se selecciona con el ratón, la

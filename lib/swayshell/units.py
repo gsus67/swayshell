@@ -24,9 +24,9 @@ LEGACY_UNIT = "sway-bar.service"
 UNITS = ("swayshell-polkit.service", MAIN_UNIT)
 SYSTEMCTL_TIMEOUT = 30
 RESTART_TIMEOUT = 60
-# The slowest restart: ask whether the agent runs, reload and try-restart it, restart the main unit
-# and, when that fails, reload, reset-failed and restart the agent again. The updater waits longer.
-RESTART_BUDGET = RESTART_TIMEOUT + 6 * SYSTEMCTL_TIMEOUT
+# The slowest restart: ask whether each unit runs, reload, try-restart the agent, restart the main unit
+# and, when that fails, reload, reset-failed and restart both again. The updater waits longer.
+RESTART_BUDGET = 2 * RESTART_TIMEOUT + 8 * SYSTEMCTL_TIMEOUT
 # SHA-256 of every version of each unit the project has shipped. An installed file with one of these
 # contents was not edited by the user and can be replaced. Add the new one when a unit changes.
 SHIPPED = {
@@ -61,13 +61,13 @@ class SystemctlError(ConfigError):
 @dataclass
 class Refresh:
     installed: bool = False
-    # Previous content of each replaced unit, to undo the change.
+    # Previous content and mode of each replaced unit, to undo the change.
     changed: dict = field(default_factory=dict)
     # Units left as they are, each with the message that says why.
     kept: list = field(default_factory=list)
     # Installed agents, masked ones apart: they run code of the checkout and restart with it.
     agents: list = field(default_factory=list)
-    # Agents with a replaced unit that were running, which have to run again if that is undone.
+    # Replaced units that were running, which have to run again if that is undone.
     running: list = field(default_factory=list)
 
 
@@ -124,7 +124,8 @@ def refresh_unit(root, name, state, abandoned=None):
     """Replace one outdated installed unit, recording in state what was done."""
     path, source = unit_dir() / name, root / "systemd" / name
     # Only units that are already installed; an older checkout may not ship all of them.
-    if not (path.exists() or path.is_symlink()) or not source.is_file():
+    # A linked source counts as not shipped, as in source_hashes().
+    if not (path.exists() or path.is_symlink()) or source.is_symlink() or not source.is_file():
         return
     state.installed = True
     # Also with an edited or linked unit, but not a masked one (/dev/null or an empty file).
@@ -143,7 +144,7 @@ def refresh_unit(root, name, state, abandoned=None):
         return
     mode = stat.S_IMODE(path.stat().st_mode)
     # Recorded first: an interruption right after the replacement must still be undone.
-    state.changed[name] = previous
+    state.changed[name] = (previous, mode)
     try:
         replace(path, current, mode)
     except OSError:
@@ -167,10 +168,13 @@ def systemctl(*args):
     executable = shutil.which("systemctl")
     if executable is None:
         raise SystemctlError(t("cli.systemctl_unavailable"))
+    # Restarting the main unit (to undo a failed refresh) takes as long as any other restart of it.
+    restarts = (("restart", MAIN_UNIT), ("try-restart", MAIN_UNIT))
+    timeout = RESTART_TIMEOUT if args in restarts else SYSTEMCTL_TIMEOUT
     try:
         result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed actions and unit names
             [executable, "--user", *args], check=False, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT,
+            capture_output=True, text=True, timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise SystemctlError(t("cli.units_systemctl_failed", command=" ".join(args))) from error
@@ -180,12 +184,17 @@ def systemctl(*args):
         raise SystemctlError(f"{message} {detail}".rstrip())
 
 
-def active(name):
+def holds(query, name):
+    """True when `systemctl <query>` (is-active, is-failed) says so about the unit."""
     try:
-        systemctl("is-active", "--quiet", name)
+        systemctl(query, "--quiet", name)
     except SystemctlError:
         return False
     return True
+
+
+def active(name):
+    return holds("is-active", name)
 
 
 @contextmanager
@@ -206,10 +215,9 @@ def revert(state):
     """Best effort: the failure that leads here is the one to report."""
     directory = unit_dir()
     with recovery_guard():
-        for name, previous in state.changed.items():
+        for name, (previous, mode) in state.changed.items():
             try:
-                path = directory / name
-                replace(path, previous, stat.S_IMODE(path.stat().st_mode))
+                replace(directory / name, previous, mode)
             except OSError:
                 print(t("cli.units_revert_failed", unit=directory / name), file=sys.stderr)
         # Each step on its own: a failed reload must not leave the agent stopped.
@@ -218,16 +226,15 @@ def revert(state):
         except ConfigError as error:
             print(error, file=sys.stderr)
         for name in state.changed:
-            if name != MAIN_UNIT:
-                # A version that failed to start may have hit the start limit. systemd refuses
-                # this for a unit it has not loaded, which has nothing to reset.
-                with suppress(ConfigError):
-                    systemctl("reset-failed", name)
-                # After that try-restart would leave stopped a unit that had been running.
-                try:
-                    systemctl("restart" if name in state.running else "try-restart", name)
-                except ConfigError as error:
-                    print(error, file=sys.stderr)
+            # A version that failed to start may have hit the start limit. systemd refuses
+            # this for a unit it has not loaded, which has nothing to reset.
+            with suppress(ConfigError):
+                systemctl("reset-failed", name)
+            # After that try-restart would leave stopped a unit that had been running.
+            try:
+                systemctl("restart" if name in state.running else "try-restart", name)
+            except ConfigError as error:
+                print(error, file=sys.stderr)
 
 
 @contextmanager
@@ -246,7 +253,8 @@ def refreshed(root):
             failures.append(t("cli.units_refresh_failed", path=unit_dir()))
         report_kept(state)
         if state.installed:
-            state.running = [name for name in state.agents if name in state.changed and active(name)]
+            # Asked before anything restarts, also about the main unit, which the caller restarts.
+            state.running = [name for name in state.changed if active(name)]
             # The reload also with nothing to replace: an earlier run may have stopped before it.
             # The restart also with the agent's unit unchanged: it runs code of the checkout.
             for args in (("daemon-reload",), *(("try-restart", name) for name in state.agents)):
@@ -298,10 +306,12 @@ def restore(root, abandoned):
             failures.append(str(error))
         # Any of them may have hit the start limit in the abandoned version.
         for name in state.agents:
+            # Asked first: the reset leaves a failed unit inactive, which try-restart does not start.
+            verb = "restart" if active(name) or holds("is-failed", name) else "try-restart"
             with suppress(ConfigError):
                 systemctl("reset-failed", name)
             try:
-                systemctl("try-restart", name)
+                systemctl(verb, name)
             except ConfigError as error:
                 failures.append(str(error))
         with suppress(ConfigError):

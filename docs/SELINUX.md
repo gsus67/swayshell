@@ -214,7 +214,7 @@ Tres detalles de ejecución:
   puente (la interfaz lo mata al vencer su plazo, que es más largo, o se cierra el shell),
   nadie pide la parada y solo queda `RuntimeMaxSec` como tope de la unidad; además el cliente
   `systemd-run` envuelto no se ata al puente (lleva el entorno propio, sin `die_with_parent`,
-  `lib/swayshell/selinux.py:269-272`) y sobrevive a su muerte. Si la parada falla, la unidad y
+  `lib/swayshell/selinux.py:270-273`) y sobrevive a su muerte. Si la parada falla, la unidad y
   el motivo quedan en el diario del sistema. El gestor de usuario no tiene privilegios:
   la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
   pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
@@ -306,7 +306,7 @@ prueba por separado.
   `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
   `selinux.apply_failed`, `selinux.boolean_unchanged`, `selinux.boolean_session_only`, las
-  de contextos y puertos (`selinux.path_invalid`, `selinux.type_invalid`,
+  de contextos y puertos (`selinux.path_invalid`, `selinux.path_too_long`, `selinux.type_invalid`,
   `selinux.port_invalid`, `selinux.home_type_refused`, `selinux.home_scan_refused`,
   `selinux.context_failed`,
   `selinux.relabel_failed`, `selinux.port_failed`, `selinux.path_symlink`), la de los
@@ -314,7 +314,7 @@ prueba por separado.
   los booleanos (`selinux.boolean_local_read_failed`), las de las alertas y el modo
   (`selinux.alerts_missing`, `selinux.alerts_unreadable`,
   `selinux.alert_not_applicable`, `selinux.enforcing_unchanged`, `selinux.mode_failed`),
-  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 37 del `ERROR_KEYS` del
+  las ocho `selinux.preflight.*` y `selinux.interrupted` (las 38 del `ERROR_KEYS` del
   backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La misma
   lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por
@@ -442,10 +442,12 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
 - **Raíces permitidas**, comparadas por componentes: `/srv`, `/mnt`, `/media`,
   `/var/www` y `/home`. La ruta debe quedar estrictamente dentro (una raíz sola, `/srvx`
   o `/var/wwwx` se rechazan). Cada componente usa `[A-Za-z0-9._@+-]` (1 a 255
-  caracteres), la ruta tiene como mucho 4096 y no se admiten `..`, `//`, `/` final,
+  caracteres), la ruta tiene como mucho 4096 (y, al crear la regla, la expresión que
+  recibe `semanage`, con cada `.` escapado, como mucho 512) y no se admiten `..`, `//`, `/` final,
   espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
   también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
-  normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
+  normaliza: lo que no encaja se rechaza con `selinux.path_invalid`, salvo una expresión de
+  más de 512, que se rechaza con `selinux.path_too_long`.
 - **Carpetas personales:** ni una carpeta personal entera ni nada oculto dentro de ella
   admite una regla con ningún tipo de la lista, `user_home_t` incluido: ni
   `/home/ana` ni `/home/ana(/.*)?`, ni carpetas ocultas y lo que contienen
@@ -479,8 +481,9 @@ interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`
   comparan tal como están escritas y también con sus enlaces resueltos (`realpath`), de modo
   que `/home` enlazada a `/var/home` no permite saltarse la comprobación. Con `(/.*)?`, si la
   carpeta de la regla existe, el ayudante recorre además lo que hay debajo (sin seguir
-  enlaces), pregunta a quién pertenece cada carpeta y rechaza la regla si alguna es la carpeta
-  personal de su dueño (así se reconoce `/srv/grupo/ana` aunque el servicio de directorio no
+  enlaces), pregunta a quién pertenece cada carpeta y rechaza la regla si esta alcanza la
+  carpeta personal de su dueño o algo oculto en ella, aunque la carpeta recorrida sea otra de
+  esa cuenta (así se reconoce `/srv/grupo/ana` aunque el servicio de directorio no
   enumere a `ana`); el recorrido se detiene en la primera carpeta personal que encuentra,
   porque basta una para rechazar; falla cerrado: si alguna carpeta no se puede leer o
   desaparece mientras se recorre (solo la base puede no existir, y entonces no hay nada
@@ -626,7 +629,8 @@ lanza es `getenforce`:
   empieza por un cuantificador (`*`, `?`, `{`), también antes del nombre anterior: el
   cuantificador actúa sobre la `/` previa y puede quitarla, así que `/srv/web/*x` casa
   también con `/srv/webx`; si no queda ningún nombre, choca con todo) y una
-  base igual o bajo el **origen** de una equivalencia de `subs`/`subs_dist`; el destino se
+  base igual o bajo el **origen** de una equivalencia de `subs`/`subs_dist` (con el sufijo
+  `(/.*)?`, también un origen que quede debajo de la base); el destino se
   ignora, como hace `semanage`.
 - **Reglas de puertos:** decisión: `semanage port -l` y `-l -C` fallan sin privilegios
   porque el almacén de la política (`/var/lib/selinux`) es de root, así que el preflight
@@ -658,7 +662,8 @@ lanza es `getenforce`:
   con `-R`.
 - `selinux.preflight.conflict`: ya hay una regla local con el mismo patrón, con un
   ascendiente con sufijo `(/.*)?` que ya cubre la ruta o por debajo de ella (la nueva la
-  ocultaría), la base es igual o está bajo el origen de una equivalencia, o el puerto o
+  ocultaría), la base es igual o está bajo el origen de una equivalencia (con el sufijo
+  `(/.*)?`, también si el origen está debajo de la base), o el puerto o
   rango choca con una regla local o de la política (ver «Reglas de puertos»).
 - `selinux.preflight.ports_not_loaded`: falta la lista de reglas de puertos que la
   comprobación necesita.
@@ -772,7 +777,7 @@ ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura in
 - Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
   (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
   se descartan.
-- El resultado usa las claves de `errorKeys` (las mismas 37 que `ERROR_KEYS`) o la de
+- El resultado usa las claves de `errorKeys` (las mismas 38 que `ERROR_KEYS`) o la de
   éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
   textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
 
@@ -1177,7 +1182,8 @@ hasta reiniciar (véase «Booleanos delicados») da `reason_session_only`: `adva
 además no copiable. Una regla sobre una carpeta personal entera
 o sobre algo oculto en ella, con cualquier tipo (ver **Carpetas personales**), da `reason_home`;
 si no se pudieron comprobar las carpetas que hay debajo (ilegibles, desaparecidas o demasiadas),
-da `reason_home_scan` (`selinux.home_scan_refused`).
+da `reason_home_scan` (`selinux.home_scan_refused`). Una regla cuya expresión pase de 512
+caracteres da `reason_path_too_long` (`selinux.path_too_long`).
 
 Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
 `on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,

@@ -68,6 +68,10 @@ class ParseLocalBooleansTests(unittest.TestCase):
         self.assertEqual(se.parse_local_booleans(HEADER + "b_b (on, off)  d\na_a (off, on)  d\n"),
                          ["a_a", "b_b"])
 
+    def test_a_tab_in_the_description_of_the_policy_does_not_break_the_list(self):
+        rows = "x_y (on, off)  Allow x\tto y\ny_z (off, off)\t\tdescription\n"
+        self.assertEqual(se.parse_local_booleans(HEADER + rows), ["x_y", "y_z"])
+
     def test_an_output_that_cannot_be_understood_is_never_none(self):
         for text in ("httpd_can_network_connect (on, off) d\n",  # a row before the header
                      HEADER + "not a name! (on, off) d\n",
@@ -75,6 +79,8 @@ class ParseLocalBooleansTests(unittest.TestCase):
                      HEADER + "a" * 129 + " (on, off) d\n",
                      HEADER + "x_y (maybe, off) d\n",
                      HEADER + "x_y on off d\n",
+                     HEADER + "x_y (on, off) d\x01d\n",  # a control character other than a tab
+                     HEADER + "x_y (on, off) d\x7fd\n",
                      HEADER + "x_y (on, off) d\nx_y (on, off) d\n",  # a repeated name
                      "ValueError: no policy\n",
                      HEADER + "/etc/passwd (on, off) d\n"):
