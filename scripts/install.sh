@@ -179,6 +179,9 @@ paths = [config, config / "swayshell", config / "swayshell/modules",
          config / "systemd/user", config / "sway/config", config / "foot/foot.ini",
          config / "foot/swayshell-theme.ini", config / "sway-bar", home / ".local/bin",
          state / "swayshell", cache / "swayshell", home / ".sway/config"]
+# The mark of a finished installation ignores XDG_STATE_HOME (complete_mark_path). Its folder and
+# that of the Nautilus extension are checked, not the files: both may be links.
+paths += [home / ".local/state/swayshell", data / "nautilus-python/extensions"]
 paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
 paths.append(config / "xdg-desktop-portal/sway-portals.conf")
 # The Windows-program handler (exe_handler.py install, undone by uninstall) writes the desktop

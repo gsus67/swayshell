@@ -440,6 +440,15 @@ class ShippedUnitTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(units.shipped(name, ROOT / "systemd" / name))
 
+    def test_the_modules_folder_exists_before_the_shell_is_confined(self):
+        # systemd skips a `-` path that does not exist: without the folder, modules are not read-only.
+        lines = (ROOT / "systemd" / units.MAIN_UNIT).read_text(encoding="utf-8").splitlines()
+        create = "ExecStartPre=-/usr/bin/mkdir -p -- %E/swayshell/modules"
+        self.assertIn(create, lines)
+        self.assertIn("ReadOnlyPaths=-%E/swayshell/app -%E/swayshell/modules", lines)
+        self.assertLess(lines.index(create),
+                        next(number for number, line in enumerate(lines) if line.startswith("ExecStart=")))
+
     def test_both_units_start_after_the_desktop_portal(self):
         # Qt registers with the portal at start-up; if the portal is still activating on D-Bus the
         # registration fails with "Connection already associated with an application ID" (#522).

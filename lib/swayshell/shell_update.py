@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +21,7 @@ from pathlib import Path
 from swayshell import task_progress, units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
+from swayshell.sway_reload import deferred_stop
 from swayshell.units import recovery_guard
 
 GIT = "/usr/bin/git"
@@ -482,6 +483,17 @@ def update_signal_guard():
             signal.signal(signum, handler)
 
 
+def critical_step():
+    """Hold back termination until the command in progress has ended, then deliver it.
+
+    An exception raised inside subprocess.run kills its child with SIGKILL, and a killed `git merge`
+    leaves index.lock behind, which blocks the rollback.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return nullcontext()
+    return deferred_stop()
+
+
 def has_own_commits(repo, current, target, installed):
     """Whether the version being left holds the person's commits; None when that cannot be told."""
     if not isinstance(installed, str) or not OID.fullmatch(installed):
@@ -778,9 +790,11 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     with update_signal_guard():
         try:
             progress("startmenu.shell_update_installing")
-            run_git(merge, error="startmenu.shell_update_merge_failed")
+            with critical_step():
+                run_git(merge, error="startmenu.shell_update_merge_failed")
             progress("startmenu.shell_update_applying")
-            run_cli(cli, apply, "startmenu.shell_update_apply_failed")
+            with critical_step():
+                run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
             handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
             try:
@@ -790,7 +804,8 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
                 print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
                 print_lines(error_detail(exc), file=sys.stderr)
             progress("startmenu.shell_update_restarting")
-            run_cli(cli, restart, "startmenu.shell_update_restart_failed")
+            with critical_step():
+                run_cli(cli, restart, "startmenu.shell_update_restart_failed")
         except (UpdateError, OSError, ConfigError, KeyboardInterrupt) as failure:
             try:
                 try:

@@ -444,6 +444,22 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(list(working.iterdir()), [])
         self.assertFalse((self.home / "relative-data").exists())
 
+    def test_mark_and_nautilus_folders_linked_outside_home_are_rejected_before_writes(self):
+        # The mark is below ~/.local/state whatever XDG_STATE_HOME says, and gtk-appearance.py links
+        # the Nautilus extension below the data home.
+        self.env["XDG_DATA_HOME"] = str(self.home / "data")
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            for relative in (".local/state", "data/nautilus-python"):
+                with self.subTest(folder=relative):
+                    link = self.home / relative
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(external, target_is_directory=True)
+                    self.assert_rejected_before_writes(external, sentinel)
+                    link.unlink()
+
     def test_data_home_inside_home_stays_supported(self):
         self.env["XDG_DATA_HOME"] = str(self.home / "data")
         result = self.install("--dry-run")

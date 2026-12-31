@@ -932,6 +932,50 @@ class ShellUpdateTests(unittest.TestCase):
                     finally:
                         signal.signal(signum, previous)
 
+    def test_termination_waits_for_the_critical_command_to_end(self):
+        # An exception inside subprocess.run kills its child with SIGKILL: a killed merge leaves index.lock.
+        self.newer_version()
+        real_git, real_cli = shell_update.run_git, shell_update.run_cli
+
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            for phase in ("merge", "apply", "restart"):
+                with self.subTest(signal=signum, phase=phase):
+                    entered, finished = [], []
+
+                    def interrupt(current_phase, *, phase=phase, signum=signum, entered=entered,
+                                  finished=finished):
+                        if current_phase == phase and not entered:
+                            entered.append(current_phase)
+                            os.kill(os.getpid(), signum)
+                            # Only reached when the signal did not cut the command short.
+                            finished.append(current_phase)
+
+                    def git(args, **kwargs):
+                        result = real_git(args, **kwargs)
+                        if "merge" in args:
+                            interrupt("merge")
+                        return result
+
+                    def cli(path, command, error):
+                        result = real_cli(path, command, error)
+                        interrupt(command[-1])
+                        return result
+
+                    # SIGTERM and SIGHUP get the guard's own handler; SIGINT keeps the one of Python.
+                    unguarded = signal.default_int_handler if signum == signal.SIGINT else Mock()
+                    previous = signal.signal(signum, unguarded)
+                    try:
+                        with patch.object(shell_update, "run_git", side_effect=git), \
+                                patch.object(shell_update, "run_cli", side_effect=cli):
+                            status, output, _ = self.run_update("y")
+                        self.assertEqual(finished, [phase])
+                        self.assertEqual(status, 1, output)
+                        self.assertIn("restored", output)
+                        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+                        self.assertIs(signal.getsignal(signum), unguarded)
+                    finally:
+                        signal.signal(signum, previous)
+
     def test_forward_signal_guard_restores_handlers_on_success(self):
         previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
         with shell_update.update_signal_guard():
