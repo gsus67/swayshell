@@ -60,7 +60,10 @@ GITHUB_NOREPLY = re.compile(r"[^@\s]+@users\.noreply\.github\.com|noreply@github
 
 ID = r"[A-Za-z0-9_-]{4,}"
 SESSIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    rf"claude\.ai/(?:chat|share|code|project|artifact|public/artifacts)/{ID}",
+    rf"claude\.ai/(?:chat|share|project|artifact|public/artifacts)/{ID}",
+    # En `code/` el identificador lleva alguna cifra: sin ella es una página pública (`code/routines`).
+    rf"claude\.ai/code/(?:[A-Za-z_-]+/)?(?=[A-Za-z_-]*\d){ID}",
+    rf"(?:opncd\.ai/(?:s|share)|opencode\.ai/s)/{ID}",
     rf"(?:chatgpt\.com|chat\.openai\.com)/(?:c|s|share|g/[\w-]+/c|codex(?:/cloud)?/tasks)/{ID}",
     rf"(?:gemini\.goo[g]le\.com/(?:app|share)|g\.co/gemini/share)/{ID}",
     rf"jules\.goo[g]le\.com/(?:session|task)/{ID}",
@@ -76,8 +79,11 @@ SESSIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     # Identificador de sesión suelto y orden para reanudarla, con opciones o subcomandos en medio (con tope:
     # sin él, una línea larga cuesta un tiempo cuadrático).
     r"session_01[A-Za-z0-9]{20,}",
-    (r"(?:claude|codex)\s(?:[^\n]{0,200}?\s)?(?:--resume|resume|--session-id|-r)[\s=]+[\"']?"
+    r"(?<![A-Za-z0-9])ses_[A-Za-z0-9]{20,}",
+    (r"(?:claude|codex|grok)\s(?:[^\n]{0,200}?\s)?(?:--resume|resume|--session-id|-r)[\s=]+[\"']?"
      r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
+    # Ruta a la transcripción local de una sesión.
+    r"\.claude/projects/\S{0,200}?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
 ))
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -258,7 +264,7 @@ def pull_request_texts(env: Mapping[str, str]) -> tuple[tuple[str, str], tuple[s
     pull_request = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["pull_request"]
     title, body = pull_request["title"], pull_request["body"]
     if not isinstance(title, str) or not isinstance(body, str | None):
-        raise ValueError("el evento no trae el título y el cuerpo del PR")
+        raise TypeError("el evento no trae el título y el cuerpo del PR")
     return ("título del PR", title), ("cuerpo del PR", body or "")
 
 

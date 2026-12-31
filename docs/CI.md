@@ -123,8 +123,9 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   imágenes PNG, JPEG y WEBP revisa los metadatos, no los píxeles comprimidos; un
   texto comprimido de un PNG dañado o cortado también lo hace fallar. La
   lógica y las excepciones explícitas están en `tests/privacy_check.py` y las
-  comprueba `tests/unit/test_privacy_check.py`. No revisa el contenido que un
-  commit intermedio añade y otro posterior quita.
+  comprueba `tests/unit/test_privacy_check.py`. Solo detecta las formas de
+  enlace y de identificador de sesión que enumera el script; otras no se ven.
+  No revisa el contenido que un commit intermedio añade y otro posterior quita.
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.

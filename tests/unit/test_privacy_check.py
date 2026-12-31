@@ -110,6 +110,12 @@ class ScanTest(unittest.TestCase):
             "claude" + " --model opus --resume " + uuid,
             "codex" + " exec resume " + uuid,
             "claude" + ' --resume="' + uuid + '"',
+            "grok" + " --resume " + uuid,
+            "claude" + ".ai/code/artifact/" + uuid,
+            "opencode" + " --session ses" + "_" + "0a1B" * 6,
+            "https://opncd" + ".ai/share/" + ITEM,
+            "https://opencode" + ".ai/s/" + ITEM,
+            "~/.claude" + "/projects/-home-x-repo/" + uuid + ".jsonl",
         )
         for text in samples:
             with self.subTest(text=text[:12]):
@@ -118,6 +124,8 @@ class ScanTest(unittest.TestCase):
     def test_product_pages_pass(self):
         for text in ("https://claude" + ".ai/install.sh", "https://claude" + ".ai/",
                      "https://chatgpt" + ".com/cdn/assets/a.png", "https://grok" + ".com/images/a.png",
+                     "https://claude" + ".ai/code/routines", "https://claude" + ".ai/code/onboarding",
+                     "proces" + "ses_" + "abcd1234" * 3,
                      "Co-Authored-By: Claude <noreply" + AT + "anthropic.com>"):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([], privacy_check.scan(text))
