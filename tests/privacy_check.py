@@ -93,8 +93,9 @@ SESSIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r"\.codex/sessions/(?:\d{4}/|rollout-\d|\S{0,200}?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})",
 ))
 
-# Arroba escrita como escape (`\u0040`, con una o más barras). Solo empieza en la primera barra: tiempo lineal.
-ESCAPED_AT = re.compile(r"(?<!\\)\\+u0040")
+# Arroba escrita como escape (`\u0040`, `\x40` o `\u{40}`, con una o más barras) o de ancho completo (U+FF20).
+# El escape solo empieza en la primera barra: tiempo lineal.
+ESCAPED_AT = re.compile(r"(?<!\\)\\+(?:u0040|x40|u\{0*40\})|\uff20")
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Tope al descomprimir un texto de un PNG: uno mayor no se revisa y el control falla.
@@ -215,7 +216,8 @@ def ssh_remote(text: str, match: re.Match[str]) -> bool:
 def scan(text: str, path: str | None = None) -> list[tuple[int, str]]:
     """Devuelve (línea, motivo) de cada hallazgo, sin el valor.
 
-    Mira también el texto sin NUL, sin `%XX` (una o dos veces), sin entidades HTML y con `\\u0040` como arroba.
+    Mira también el texto sin NUL, sin `%XX` (una o dos veces), sin entidades HTML y con las formas de
+    `ESCAPED_AT` como arroba.
     """
     found = set()
     variants = [text, text.replace("\0", "")] if "\0" in text else [text]

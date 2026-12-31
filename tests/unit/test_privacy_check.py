@@ -60,7 +60,10 @@ class ScanTest(unittest.TestCase):
                      "&quot;persona&quot;" + AT + "correo-real.es", "noreply" + AT + "correo-real.es",
                      "no-reply" + AT + "correo-real.es", PERSON.replace(AT, "%2540"),
                      PERSON.replace(AT, "\\u0040"), PERSON.replace(AT, "\\\\u0040"),
-                     PERSON.replace(AT, "%5Cu0040")):
+                     PERSON.replace(AT, "%5Cu0040"), PERSON.replace(AT, "\\x40"),
+                     PERSON.replace(AT, "\\\\x40"), PERSON.replace(AT, "\\u{40}"),
+                     PERSON.replace(AT, "\\u{0040}"), PERSON.replace(AT, "\uff20"),
+                     PERSON.replace(AT, "%EF%BC%A0"), PERSON.replace(AT, "&#xFF20;")):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan(text))
 
@@ -72,7 +75,8 @@ class ScanTest(unittest.TestCase):
                      "paquete" + AT + "1.2.3-beta.rc", "python" + AT + "3.12.rb", "openssl" + AT + "3.rb",
                      "a" + AT + "override.conf", "git" + AT + "gitlab.com:x/y",
                      "noreply" + AT + "openai.com", "noreply" + AT + "github.com",
-                     '"a" + "' + AT + 'correo-real.es"', '["x","' + AT + 'correo-real.es"]'):
+                     '"a" + "' + AT + 'correo-real.es"', '["x","' + AT + 'correo-real.es"]',
+                     "a\\x40example.com", "a\\u{40}example.com", "a\uff20example.com", 'b"\\x40\\0\\0\\0"'):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([], privacy_check.scan(text))
 
