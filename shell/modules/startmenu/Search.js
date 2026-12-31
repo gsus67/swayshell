@@ -160,7 +160,7 @@ function catalogState(entry, env) {
     const removals = env.removals ?? {};
     // The Windows VM state only means there is something to remove: without our launcher the install
     // action stays offered, since repeating it resumes a cut setup or reuses the kept data.
-    const listed = ["messaging", "gaming", "creation", "browsers"].includes(group) ? Boolean(removals[group]?.includes(id))
+    const listed = ["messaging", "gaming", "creation", "browsers", "cybersecurity"].includes(group) ? Boolean(removals[group]?.includes(id))
         : group === "tools" && id !== "windows_vm" ? Boolean(removals[id]) : false;
     if (listed)
         return "present";

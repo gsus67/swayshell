@@ -778,8 +778,8 @@ nivel.
 
 **Eliminar** sigue el orden de **Instalar**. Las secciones son Paquetes, Web
 apps, Flatpak, AUR (solo en Arch), Mensajería, Gaming, Compatibilidad, AI,
-Herramientas (que incluye LocalSend), Desarrollo, Creación y streaming y
-Navegadores. Módulos
+Herramientas (que incluye LocalSend), Desarrollo, Creación y streaming,
+Navegadores y Ciberseguridad. Módulos
 aparece al final de Eliminar. Solo se listan las secciones con algo que quitar,
 en el menú y en la búsqueda, así que van apareciendo según instalas cosas; si no
 hay ninguna, se muestra **Nada que eliminar**. Al elegir un elemento instalado,
@@ -1026,8 +1026,8 @@ existentes cuando corresponden a una aplicación compatible con la función.
 
 ### Instalar → Desarrollo
 
-Cada elemento de **Desarrollo**, de **Creación y streaming** y de
-**Navegadores** lleva su propio icono.
+Cada elemento de **Desarrollo**, de **Creación y streaming**, de
+**Navegadores** y de **Ciberseguridad** lleva su propio icono.
 
 **mise** es una dependencia. Si falta, `scripts/install.sh` ofrece instalarla en
 una terminal flotante cuando se ejecuta de forma interactiva (sin `--yes` ni
@@ -1093,6 +1093,26 @@ fabricante del navegador: el terminal lo avisa antes de pedir confirmación.
 Edge no aparece en otras arquitecturas. Con el navegador ya instalado, la fila
 lo abre.
 
+### Instalar → Ciberseguridad
+
+> Usa estas herramientas solo en redes y equipos propios o con autorización
+> expresa. Usarlas contra los de otros sin permiso puede ser delito.
+
+| Fila | Paquete Fedora | Paquete Arch |
+| --- | --- | --- |
+| Nmap | `nmap` | `nmap` |
+| Wireshark | `wireshark` | `wireshark-qt` |
+| Hydra | `hydra` | `hydra` |
+| Medusa | `medusa` | `medusa` |
+| John the Ripper | `john` | `john` |
+| arp-scan | `arp-scan` | `arp-scan` |
+
+swayshell no instala ninguna por sí mismo ni ejecuta análisis: solo ofrece
+instalar y quitar la que elijas, y el terminal repite el aviso antes de pedir
+confirmación. Tampoco cambia grupos ni permisos: capturar tráfico o enviar
+paquetes en bruto puede exigir privilegios que configuras tú. Con Wireshark ya
+instalado, la fila lo abre; las demás son herramientas de terminal.
+
 ### Instalar y quitar herramientas
 
 Cada fila abre un terminal flotante, muestra el origen y el comando y pide
@@ -1102,9 +1122,9 @@ HandBrake en Fedora, que no lo distribuye, y los navegadores sin paquete en la
 tabla de **Instalar → Navegadores**.
 
 swayshell anota lo que instala en `installed-tools.json`, en su directorio de
-estado. **Eliminar → Desarrollo**, **Eliminar → Creación y streaming** y
-**Eliminar → Navegadores** ofrecen solo eso: lo que ya estaba instalado no
-aparece y, si el registro falta o está dañado, no se quita nada. Las
+estado. **Eliminar → Desarrollo**, **Eliminar → Creación y streaming**,
+**Eliminar → Navegadores** y **Eliminar → Ciberseguridad** ofrecen solo eso: lo
+que ya estaba instalado no aparece y, si el registro falta o está dañado, no se quita nada. Las
 dependencias sin uso se retiran solo si llegaron con esa instalación. Si otro
 paquete depende de la herramienta, no se quita.
 
