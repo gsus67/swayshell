@@ -96,17 +96,55 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
                       # Several narrow ranges that add up to more than the limit.
                       [accept("1-1024"), accept("1025-2048")],
                       # The family does not make it narrower.
-                      ['rule family="ipv4" port port="1-65534" protocol="tcp" accept']):
+                      ['rule family="ipv4" port port="1-65534" protocol="tcp" accept'],
+                      # At an equal priority other than 0 the accept goes before the reject.
+                      [accept("1-1024"), accept("1025-2048", priority=32767)]):
             with self.subTest(rules=rules):
                 self.assertFalse(fw.rich_rules_reject_the_rest([*rules, reject]))
         for rules in ([accept("1-1024")],
                       [accept("1-1024"), accept("1-1024")],
                       # Restricted by its source too, so the ports are not opened to everyone.
-                      ['rule priority="-10" source address="10.0.0.0/8" port port="1-65534" protocol="tcp" accept'],
-                      # Evaluated after the reject.
-                      [accept("1-1024"), accept("1025-2048", priority=32767)]):
+                      ['rule priority="-10" source address="10.0.0.0/8" port port="1-65534" protocol="tcp" accept']):
             with self.subTest(rules=rules):
                 self.assertTrue(fw.rich_rules_reject_the_rest([*rules, reject]))
+        # Evaluated after the reject.
+        self.assertTrue(fw.rich_rules_reject_the_rest(
+            [accept("1-1024"), accept("1025-2048", priority=200), 'rule priority="100" reject']))
+
+    def test_accepts_by_address_that_add_up_to_everyone_leave_the_zone_open(self):
+        reject = 'rule priority="32767" reject'
+
+        def accept(address, what="", end="source", priority=-10):
+            return f'rule priority="{priority}" {end} address="{address}" {what} accept'
+
+        def ports(address, numbers):
+            return accept(address, f'port port="{numbers}" protocol="tcp"')
+
+        halves = ("0.0.0.0/1", "128.0.0.0/1")
+        for rules in ([accept(half) for half in halves],
+                      [accept("::/1"), accept("8000::/1")],
+                      [accept(half, end="destination") for half in halves],
+                      [accept(part) for part in ("0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/2")],
+                      # A whole protocol or almost every port narrow nothing.
+                      [accept(half, 'protocol value="tcp"') for half in halves],
+                      [ports(half, "1-65534") for half in halves],
+                      # Each half has its ports, and together everyone has more than the limit.
+                      [ports(half, numbers) for half in halves for numbers in ("1-1024", "1025-2048")]):
+            with self.subTest(rules=rules):
+                self.assertFalse(fw.rich_rules_reject_the_rest([*rules, reject]))
+        for rules in ([accept("0.0.0.0/1"), accept("192.0.0.0/2")],
+                      # Half of each family is neither of them whole.
+                      [accept("0.0.0.0/1"), accept("8000::/1")],
+                      [accept(half, 'service name="ssh"') for half in halves],
+                      [ports(half, "1-1024") for half in halves],
+                      # Restricted by something that is not an address.
+                      [ports(half, "1-1024") for half in halves]
+                      + ['rule priority="-10" source mac="00:11:22:33:44:55" port port="2000" protocol="tcp" accept']):
+            with self.subTest(rules=rules):
+                self.assertTrue(fw.rich_rules_reject_the_rest([*rules, reject]))
+        # Evaluated after the reject.
+        self.assertTrue(fw.rich_rules_reject_the_rest(
+            [*(accept(half, priority=200) for half in halves), 'rule priority="100" reject']))
 
     def test_only_at_priority_zero_does_a_reject_go_before_an_accept(self):
         for rules in (['rule priority="32767" accept', 'rule priority="32767" reject'],

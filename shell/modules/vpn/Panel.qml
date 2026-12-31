@@ -197,8 +197,16 @@ Item {
         }
 
         Text {
+            id: notice
             width: parent.width
             visible: text !== ""
+            Accessible.role: panel.feedback && !panel.busy ? Accessible.AlertMessage : Accessible.StaticText
+            Accessible.name: text
+            // Se anuncia a los lectores de pantalla: el foco sigue en otro control.
+            onTextChanged: () => {
+                if (panel.feedback && !panel.busy && notice.Accessible.announce)
+                    notice.Accessible.announce(notice.text);
+            }
             // Un aviso puede traer varias claves separadas por espacios.
             text: (panel.busy ? "vpn.loading" : panel.feedback
                 || (panel.snapshot.active === false && !tunnels.count ? "vpn.empty" : ""))

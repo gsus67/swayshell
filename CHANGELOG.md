@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: direcciones que suman todo** (#688). Una zona con destino `ACCEPT` cuyas reglas que
+  aceptan por dirección cubren en conjunto todo IPv4 o todo IPv6 se trata como abierta.
+- **VPN: avisos y lectores de pantalla** (#688). El panel anuncia sus avisos a los lectores de pantalla.
 - **Cortafuegos: rangos de puertos amplios** (#688). Una zona con destino `ACCEPT` cuyas reglas que
   aceptan, limitadas solo por puerto, abren en conjunto más de 1024 puertos se trata como abierta.
 - **VPN: importaciones fallidas** (#688). Solo se desconecta el perfil WireGuard nuevo que lleva el nombre

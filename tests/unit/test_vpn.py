@@ -810,6 +810,8 @@ class VpnTests(unittest.TestCase):
             self.assertIn(fragment, bar_module)
         panel = (ROOT / "shell/modules/vpn/Panel.qml").read_text(encoding="utf-8")
         self.assertIn("iconSource: Icons.wireguardSource", panel)
+        # The announcement itself cannot be observed from QML.
+        self.assertIn("notice.Accessible.announce(notice.text)", panel)
 
     def test_every_listed_tunnel_declares_its_kind(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(vpn, "SYS_NET", Path(directory)):
@@ -1369,6 +1371,7 @@ ShellRoot {
     property var services: ({vpn: fake})
     property Item status: null
     property var results: []
+    property var alerts: []
     QtObject {
         id: fake
         property var snapshot: ({active: false, tunnels: [], message: "vpn.delete_failed"})
@@ -1392,6 +1395,7 @@ FIND
     function read(): void {
         results.push([status.text, status.visible, Qt.colorEqual(status.color, Theme.warning),
             Qt.colorEqual(status.color, Theme.muted)]);
+        alerts.push([status.Accessible.role === Accessible.AlertMessage, status.Accessible.name === status.text]);
     }
 
     function show(active: var, tunnels: var, message: string): void {
@@ -1430,7 +1434,7 @@ FIND
             root.show(false, [{name: "Office", active: false, connected: false, actionable: true}], "");
             root.show(null, [], "");
             root.show(true, [], "");
-            console.log("RESULT " + JSON.stringify(root.results));
+            console.log("RESULT " + JSON.stringify([root.results, root.alerts]));
             Qt.quit();
         }
     }
@@ -1442,7 +1446,9 @@ FIND
                 messages = load_json(ROOT / "i18n" / f"{language}.json")
                 payload, _ = self.run_shell(
                     fixture.replace("FIND", QML_FIND).replace("LANGUAGE", language), "")
-                results = json.loads(payload)
+                results, alerts = json.loads(payload)
+                # Only a notice is an alert; loading and "no tunnels" are plain text.
+                self.assertEqual(alerts, [[False, True]] + [[True, True]] * 4 + [[False, True]] * 4)
                 warnings = [[messages[key], True, True, False]
                             for key in ("vpn.invalid_file", "vpn.delete_failed", "vpn.delete_active")]
                 both = f'{messages["vpn.action_failed"]} {messages["vpn.remember_failed"]}'

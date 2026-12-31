@@ -434,9 +434,11 @@ def _rich_rule_narrows(element, word, value):
 
 
 def _rich_rule_parts(rule):
-    """(priority, action, has family, has conditions, narrows, ports) of one rich rule; None when it cannot be read.
+    """(priority, action, has family, has conditions, narrowed by traffic, narrowed by address, ports, networks)
+    of one rich rule; None when it cannot be read.
 
-    `ports` are those the rule names when nothing but them narrows it, to add them up with those of other rules.
+    `ports` are those the rule names and `networks` the addresses that narrow it, to add each up with those of other
+    rules.
     """
     try:
         tokens = shlex.split(rule) if isinstance(rule, str) else []
@@ -453,6 +455,7 @@ def _rich_rule_parts(rule):
     by_address = False
     by_traffic = False
     ports = range(0)
+    networks = []
     for token in tokens[1:]:
         word, separator, value = token.partition("=")
         if word == "priority" and re.fullmatch(r"-?[0-9]{1,5}", value):
@@ -473,7 +476,10 @@ def _rich_rule_parts(rule):
             elif not separator:
                 element = word
             elif element in {"source", "destination"}:
-                by_address = by_address or _rich_rule_narrows(element, word, value)
+                if _rich_rule_narrows(element, word, value):
+                    by_address = True
+                    if word == "address":
+                        networks.append(ipaddress.ip_network(value, strict=False))
             else:
                 if element == "port" and word == "port":
                     ports = _rich_rule_ports(value)
@@ -488,7 +494,15 @@ def _rich_rule_parts(rule):
             return None
     # An inverted address accepts everything but what it names.
     by_address = by_address and not inverted
-    return priority, action, family, conditional, by_traffic or by_address, range(0) if by_address else ports
+    return priority, action, family, conditional, by_traffic, by_address, ports, networks
+
+
+def _covers_a_whole_family(networks):
+    """Whether these networks add up to every IPv4 address or every IPv6 one."""
+    networks = list(networks)
+    return any(merged.prefixlen == 0
+               for version in (4, 6)
+               for merged in ipaddress.collapse_addresses(n for n in networks if n.version == version))
 
 
 def rich_rules_reject_the_rest(rules):
@@ -499,25 +513,33 @@ def rich_rules_reject_the_rest(rules):
     reject or drop without conditions (no family, address, service, port or rate limit), and no accept evaluated
     before it unless its conditions, by their values, leave traffic out (see _rich_rule_narrows: a /0 address, an
     inverted one or a whole protocol such as tcp do not). The ports opened by the accepts that nothing but the port
-    restricts are added up: more than RICH_RULE_MAX_PORTS of them leave the zone open. A list that cannot be read in
-    full is not recognized: it fails closed.
+    restricts are added up: more than RICH_RULE_MAX_PORTS of them leave the zone open. The addresses of the accepts
+    are added up too: those that nothing but the address restricts leave the zone open when together they are every
+    IPv4 or IPv6 address, and when those of the accepts with ports are, their ports count as opened to everyone. A
+    list that cannot be read in full is not recognized: it fails closed.
     """
     if not isinstance(rules, (list, tuple)):
         return False
     rejects = []
     accepts = []
+    address_accepts = []
     port_accepts = []
     for rule in rules:
         parts = _rich_rule_parts(rule)
         if parts is None:
             return False
-        priority, action, family, conditional, narrows, ports = parts
+        priority, action, family, conditional, by_traffic, by_address, ports, networks = parts
         if action in {"reject", "drop"} and not family and not conditional:
             rejects.append(priority)
-        elif action == "accept" and not narrows:
+        elif action != "accept":
+            continue
+        elif not by_traffic and not by_address:
             accepts.append(priority)
-        elif action == "accept" and ports:
-            port_accepts.append((priority, ports))
+        elif not by_traffic:
+            address_accepts.append((priority, networks))
+        elif ports:
+            # None: the ports are open to any address.
+            port_accepts.append((priority, ports, networks if by_address else None))
     if not rejects:
         return False
     first = min(rejects)
@@ -527,9 +549,14 @@ def rich_rules_reject_the_rest(rules):
     def after_the_reject(priority):
         return priority > first or priority == first == 0
 
+    if _covers_a_whole_family(network for priority, networks in address_accepts
+                              if not after_the_reject(priority) for network in networks):
+        return False
+    before = [(ports, networks) for priority, ports, networks in port_accepts if not after_the_reject(priority)]
+    everyone = _covers_a_whole_family(network for _, networks in before for network in networks or ())
     opened = set()
-    for priority, ports in port_accepts:
-        if not after_the_reject(priority):
+    for ports, networks in before:
+        if networks is None or (everyone and networks):
             opened.update(ports)
     return len(opened) <= RICH_RULE_MAX_PORTS and all(map(after_the_reject, accepts))
 
