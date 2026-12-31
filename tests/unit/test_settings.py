@@ -221,6 +221,16 @@ class SettingsTests(unittest.TestCase):
                 if original is not None:
                     self.assertEqual(self.config(), original)
 
+    def test_the_clock_format_is_saved_and_listed(self):
+        self.write_config({"version": 1})
+        for value, expected in ((None, False), ("true", True), ("false", False)):
+            if value is not None:
+                code, output = self.run_cli("apply", "--setting", "clock", "use-12-hour", value)
+                self.assertEqual(code, 0, output)
+            code, output = self.run_cli("list", "--settings")
+            self.assertEqual(code, 0, output)
+            self.assertIs(json.loads(output)["twelveHourClock"], expected)
+
     def test_eleven_layout_undo_keeps_later_theme_settings_and_modules(self):
         self.write_config({"version": 1})
         self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())

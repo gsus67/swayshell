@@ -5,13 +5,17 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT =Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/clock"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
+
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell import system_information
 
 
 class ClockPanelTests(unittest.TestCase):
@@ -26,6 +30,29 @@ class ClockPanelTests(unittest.TestCase):
     def test_week_numbers_are_an_opt_in_setting(self):
         manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["settings"].get("show-week-numbers"), {"type": "bool", "default": False})
+
+    def test_twelve_hour_clock_is_opt_in_and_offered_on_both_time_zone_pages(self):
+        manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["settings"].get("use-12-hour"), {"type": "bool", "default": False})
+        for name in ("settings", "startmenu"):
+            page = (ROOT / "shell/modules" / name / "Panel.qml").read_text(encoding="utf-8")
+            self.assertIn("HourFormatSelector {", page)
+        history = (MODULE / "ElevenNotifications.qml").read_text(encoding="utf-8")
+        self.assertIn('twelveHour ? "h:mm Ap" : "HH:mm"', history)
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('twelveHour: calendar.settings["use-12-hour"] === true', panel)
+
+    def test_system_information_follows_the_chosen_clock(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}):
+            config = Path(directory) / "swayshell/config.json"
+            config.parent.mkdir()
+            self.assertEqual(system_information.date_time_format(), "%Y-%m-%d %H:%M")
+            for chosen, expected in ((True, "%Y-%m-%d %I:%M %p"), (False, "%Y-%m-%d %H:%M")):
+                config.write_text(json.dumps({"modules": {"clock": {"settings": {"use-12-hour": chosen}}}}),
+                                  encoding="utf-8")
+                self.assertEqual(system_information.date_time_format(), expected)
+            config.write_text("{", encoding="utf-8")
+            self.assertEqual(system_information.date_time_format(), "%Y-%m-%d %H:%M")
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_history_controls_and_classic_themes(self):
@@ -420,6 +447,12 @@ ShellRoot {
         bar.setSource(WIDGET_URL, {settings: {}, screen: null, services: root.full});
         keys.wait(100);
         const classicHeight = panel.item.implicitHeight;
+        require(bar.item.text === "10:30", "reloj de 24 h por defecto: " + bar.item.text);
+        bar.item.settings = {"use-12-hour": true};
+        require(bar.item.text.startsWith("10:30 "), "reloj de 12 h: " + bar.item.text);
+        bar.item.settings = {"use-12-hour": true, "show-date": true};
+        require(bar.item.text.indexOf(" · 10:30 ") > 0, "fecha y reloj de 12 h: " + bar.item.text);
+        bar.item.settings = {};
         require(panel.item.implicitWidth === 280 && !part("notificationsList"), "calendario clásico");
         center.doNotDisturb = true;
         add(2);

@@ -8,6 +8,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from swayshell.config import ConfigError, load_json, xdg_dir
 from swayshell.distro import is_arch
 from swayshell.i18n import t
 
@@ -46,13 +47,24 @@ def command_output(args):
         return ""
 
 
+def date_time_format():
+    """The report's date and time, with the 12-hour clock only when the user chose it."""
+    try:
+        config = load_json(xdg_dir("XDG_CONFIG_HOME", ".config") / "config.json")
+        if config["modules"]["clock"]["settings"]["use-12-hour"] is True:
+            return "%Y-%m-%d %I:%M %p"
+    except (OSError, ConfigError, KeyError, TypeError):
+        pass
+    return "%Y-%m-%d %H:%M"
+
+
 def latest_update(distribution):
     if distribution == "fedora":
         times = command_output(["/usr/bin/rpm", "-qa", "--qf", "%{INSTALLTIME}\n"])
         timestamp = max((int(value) for value in times.splitlines() if value.isascii() and value.isdecimal()),
                         default=0)
         if timestamp:
-            return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+            return datetime.fromtimestamp(timestamp).strftime(date_time_format())
     elif distribution == "arch":
         try:
             with Path("/var/log/pacman.log").open("rb") as log:
@@ -60,7 +72,7 @@ def latest_update(distribution):
                 for line in reversed(log.read().splitlines()):
                     match = re.match(rb"^\[([0-9T:+-]+)\] \[ALPM\] upgraded ", line)
                     if match:
-                        return datetime.fromisoformat(match[1].decode()).strftime("%Y-%m-%d %H:%M")
+                        return datetime.fromisoformat(match[1].decode()).strftime(date_time_format())
         except (OSError, ValueError):
             pass
     return t("startmenu.info_unknown")

@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Reloj de 24 h o de 12 h.** La pantalla de Zona horaria (en Inicio y en Ajustes) tiene
+  arriba el selector «24 h / 12 h». El cambio se ve al momento en la barra y en el historial de
+  notificaciones, se usa en la información del equipo la próxima vez que se abre y se conserva
+  al reiniciar. Sigue en 24 h mientras no se toque.
 - **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
   `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
   arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones

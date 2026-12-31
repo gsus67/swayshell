@@ -674,7 +674,8 @@ FocusScope {
         }
         if (page === "modules" && configuration.moduleMessage)
             return I18n.t(configuration.moduleMessage);
-        if (page === "first-steps" && services?.settingsWriter?.messageKey === "settings.apply_failed")
+        if ((page === "first-steps" || page === "timezone")
+                && services?.settingsWriter?.messageKey === "settings.apply_failed")
             return I18n.t("settings.apply_failed");
         if (page === "appearance" || page in appearanceParents)
             return I18n.t(appearance?.messageKey || (configuration.failed ? "settings.load_failed" : ""));
@@ -1952,6 +1953,7 @@ FocusScope {
         : confirming ? [confirmation.focusedButton]
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
         : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
+        : hourFormat.visible && hourFormat.focused ? [hourFormat.focused]
         : homeShown && homeView.item?.activeFocus ? [homeView.item] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
@@ -2216,6 +2218,9 @@ FocusScope {
                     if (event.key === Qt.Key_Tab && transparencySlider.visible && transparencySlider.enabled) {
                         transparencySlider.forceActiveFocus();
                         event.accepted = true;
+                    } else if (event.key === Qt.Key_Tab && hourFormat.visible) {
+                        hourFormat.first.forceActiveFocus(Qt.TabFocusReason);
+                        event.accepted = true;
                     } else {
                         event.accepted = panel.handleKey(event);
                     }
@@ -2357,6 +2362,20 @@ FocusScope {
             }
         }
 
+        // Heads the time zone page; Tab reaches it from the search field.
+        HourFormatSelector {
+            id: hourFormat
+            anchors { top: wallpaperSummary.bottom; left: parent.left }
+            anchors.topMargin: visible ? Theme.menuSectionSpacing : 0
+            visible: panel.page === "timezone" && !panel.confirming && !panel.filtering
+            height: visible ? implicitHeight : 0
+            snapshot: configuration
+            outsideFocus: search
+            // Leaving the page must not leave the keyboard on a hidden option.
+            onVisibleChanged: if (!visible && focused) search.forceActiveFocus()
+            Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
+        }
+
         Loader {
             id: settingsPanel
             objectName: "startSettings"
@@ -2398,7 +2417,7 @@ FocusScope {
         ListView {
             id: menuList
             objectName: "menuList"
-            anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
+            anchors { top: hourFormat.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
             visible: !panel.confirming && !panel.editingBarLayout && !panel.homeShown && panel.page !== "autologin"
