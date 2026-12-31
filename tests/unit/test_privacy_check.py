@@ -1,0 +1,190 @@
+"""El control `privacy` del CI detecta correos y datos de sesión sin imprimirlos."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tests.unit import profile_env  # noqa: F401 - throwaway profile
+
+# isort: split
+from tests import privacy_check
+from tests.unit.test_ci_workflows import jobs
+
+SCRIPT = ROOT / "tests" / "privacy_check.py"
+GIT = "/usr/bin/git"
+
+# Los ejemplos se construyen por partes para que este archivo no sea un hallazgo.
+AT = "@"
+PERSON = "persona" + AT + "correo-real.es"
+NOREPLY = "1+alguien" + AT + "users.noreply.github.com"
+ITEM = "abcd1234-ejemplo"
+CHAT = "https://claude" + ".ai/chat/" + ITEM
+TRAILER = "Claude" + "-Session: " + ITEM
+EMAIL_REASON = "correo electrónico"
+SESSION_REASON = "dato de sesión de un asistente de IA"
+
+
+class ScanTest(unittest.TestCase):
+    def test_emails_are_found(self):
+        for text in (PERSON, f"<{PERSON}>", f"mailto:{PERSON}", f"_{PERSON}_", PERSON.replace(AT, "%40"),
+                     "\0".join(PERSON), "nombre.apellido+x" + AT + "sub.dominio.org"):
+            with self.subTest(text=text.replace(AT, " at ")):
+                self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan(text))
+
+    def test_legitimate_addresses_pass(self):
+        for text in ("a" + AT + "example.com", "a" + AT + "sub.example.org", "a" + AT + "example.invalid",
+                     NOREPLY, "noreply" + AT + "anthropic.com", "git" + AT + "github.com:alguien/repo.git",
+                     "icono" + AT + "2x.png", "getty" + AT + "tty1.service", "user" + AT + "1000.service",
+                     "uses: actions/checkout" + AT + "3d3c42e5", "npm i paquete" + AT + "1.2.3"):
+            with self.subTest(text=text.replace(AT, " at ")):
+                self.assertEqual([], privacy_check.scan(text))
+
+    def test_third_party_credit_is_allowed_only_in_its_file(self):
+        name, domains = next((name, domains) for name, domains in privacy_check.ALLOWED_IN_FILE.items()
+                             if name.startswith("shell/icons/"))
+        credit = f"autor{AT}{next(iter(domains))}"
+        self.assertEqual([], privacy_check.scan(credit, name))
+        self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan(credit, "README.md"))
+
+    def test_session_data_is_found(self):
+        uuid = "01234567-89ab-cdef-0123-456789abcdef"
+        samples = (
+            CHAT,
+            "claude" + ".ai/code/session_" + ITEM,
+            "https://claude" + ".ai/share/" + ITEM,
+            "https://chatgpt" + ".com/c/" + ITEM,
+            "https://chatgpt" + ".com/share/" + ITEM,
+            "https://chatgpt" + ".com/codex/tasks/" + ITEM,
+            "https://chat.openai" + ".com/share/" + ITEM,
+            "https://gemini.goo" + "gle.com/app/" + ITEM,
+            "https://g" + ".co/gemini/share/" + ITEM,
+            "https://grok" + ".com/share/" + ITEM,
+            "https://www.perplexity" + ".ai/search/" + ITEM,
+            "https://copilot.microsoft" + ".com/shares/" + ITEM,
+            TRAILER,
+            "Codex" + "-Thread-ID: " + ITEM,
+            "session_" + "01" + "A1b2" * 6,
+            "claude" + " --resume " + uuid,
+        )
+        for text in samples:
+            with self.subTest(text=text[:12]):
+                self.assertEqual([(2, SESSION_REASON)], privacy_check.scan(f"uno\n{text}\n"))
+
+    def test_product_pages_pass(self):
+        for text in ("https://claude" + ".ai/install.sh", "https://claude" + ".ai/",
+                     "https://chatgpt" + ".com/cdn/assets/a.png", "https://grok" + ".com/images/a.png",
+                     "Co-Authored-By: Claude <noreply" + AT + "anthropic.com>"):
+            with self.subTest(text=text.replace(AT, " at ")):
+                self.assertEqual([], privacy_check.scan(text))
+
+
+class CheckTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="sws-privacy-")
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        self.git("init", "-q")
+        self.base = self.commit("base", files={"README.md": "limpio\n"})
+
+    def git(self, *args: str, email: str = NOREPLY, committer: str = NOREPLY) -> str:
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": email,
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": committer}
+        return subprocess.run(  # noqa: S603 - fixed git, test repository
+            [GIT, "-C", str(self.repo), "-c", "commit.gpgsign=false", *args],
+            capture_output=True, text=True, check=True, timeout=60, env=env).stdout.strip()
+
+    def commit(self, message: str, files: dict[str, str] | None = None, **identity: str) -> str:
+        for name, content in (files or {}).items():
+            (self.repo / name).write_text(content, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message, **identity)
+        return self.git("rev-parse", "HEAD")
+
+    def run_check(self, head: str | None = None, **env: str) -> subprocess.CompletedProcess:
+        base = {key: value for key, value in os.environ.items()
+                if key not in {"BASE_SHA", "HEAD_SHA", "PR_TITLE", "PR_BODY", "GITHUB_EVENT_NAME"}}
+        if head:
+            base.update(BASE_SHA=self.base, HEAD_SHA=head, GITHUB_EVENT_NAME="pull_request")
+        return subprocess.run(  # noqa: S603 - this interpreter and the versioned script
+            [sys.executable, "-I", str(SCRIPT)], cwd=self.repo, capture_output=True,
+            text=True, timeout=60, check=False, env={**base, **env})
+
+    def assert_finding(self, result: subprocess.CompletedProcess, *locations: str):
+        self.assertEqual(1, result.returncode, result.stderr)
+        for location in locations:
+            self.assertIn(location, result.stderr)
+        output = result.stdout + result.stderr
+        for secret in (PERSON, PERSON.split(AT)[1], CHAT, ITEM):
+            self.assertNotIn(secret, output)
+
+    def test_clean_pull_request_passes(self):
+        head = self.commit("cambio\n\nCo-Authored-By: Claude <noreply" + AT + "anthropic.com>")
+        result = self.run_check(head, PR_TITLE="Cambio", PR_BODY="")
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_file_reports_name_and_line_only(self):
+        self.commit("cambio", files={"notas.md": f"uno\n{PERSON}\n{CHAT}\n"})
+        self.assert_finding(self.run_check(), "notas.md:2: " + EMAIL_REASON, "notas.md:3: " + SESSION_REASON)
+
+    def test_file_name_with_an_address_is_not_printed(self):
+        self.commit("cambio", files={PERSON: f"{PERSON}\n"})
+        self.assert_finding(self.run_check(), "nombre oculto")
+
+    def test_commit_message_reports_the_hash(self):
+        head = self.commit(f"cambio\n\n{TRAILER}\nSigned-off-by: x <{PERSON}>")
+        self.assert_finding(self.run_check(head), f"commit {head}: {EMAIL_REASON}",
+                            f"commit {head}: {SESSION_REASON}")
+
+    def test_author_and_committer_must_be_github_noreply(self):
+        for identity, role in (({"email": PERSON}, "autor"), ({"committer": PERSON}, "confirmante"),
+                               ({"email": "noreply" + AT + "anthropic.com"}, "autor")):
+            with self.subTest(role=role):
+                head = self.commit("cambio", **identity)
+                self.assert_finding(self.run_check(head), f"commit {head}: el correo del {role}")
+                self.git("reset", "-q", "--hard", self.base)
+
+    def test_github_web_committer_passes(self):
+        head = self.commit("cambio", committer="noreply" + AT + "github.com")
+        result = self.run_check(head)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_commits_outside_the_pull_request_are_not_checked(self):
+        self.base = self.commit("ya integrado", email=PERSON)
+        result = self.run_check(self.commit("cambio"))
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_title_and_body_are_checked_as_data(self):
+        head = self.commit("cambio")
+        result = self.run_check(head, PR_TITLE=f"$(touch pwned) {PERSON}", PR_BODY=f"texto\r\n{CHAT}\r\n")
+        self.assert_finding(result, "título del PR, línea 1", "cuerpo del PR, línea 2")
+        self.assertFalse((self.repo / "pwned").exists())
+
+    def test_pull_request_without_commit_range_fails(self):
+        result = self.run_check(GITHUB_EVENT_NAME="pull_request")
+        self.assertEqual(2, result.returncode, result.stderr)
+
+    def test_unknown_commit_fails_closed(self):
+        result = self.run_check("0" * 40)
+        self.assertEqual(2, result.returncode, result.stderr)
+
+
+class RepositoryTest(unittest.TestCase):
+    def test_the_repository_files_pass(self):
+        self.assertEqual([], list(privacy_check.check_files(ROOT)))
+
+    def test_workflow_passes_third_party_text_only_through_the_environment(self):
+        text = (ROOT / ".github" / "workflows" / "privacy.yml").read_text(encoding="utf-8")
+        block = jobs(text)["privacy"]
+        self.assertIn("fetch-depth: 0", block)
+        for name, field in (("PR_TITLE", "title"), ("PR_BODY", "body")):
+            self.assertIn(f"{name}: ${{{{ github.event.pull_request.{field} }}}}", block)
+        self.assertEqual(["        run: python3 -I tests/privacy_check.py"],
+                         [line for line in block.splitlines() if "run:" in line])
+
+
+if __name__ == "__main__":
+    unittest.main()

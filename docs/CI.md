@@ -1,7 +1,7 @@
 # Integración continua
 
 Todos los PR ejecutan todas las verificaciones de `.github/workflows/`
-(`codeql.yml`, `osv.yml`, `security.yml` y `unit.yml`), independientemente de
+(`codeql.yml`, `osv.yml`, `privacy.yml`, `security.yml` y `unit.yml`), independientemente de
 sus etiquetas. `release.yml` no es una verificación: solo se dispara al subir
 un tag `v*` (véase más abajo) y no se ejecuta en los PR:
 
@@ -11,6 +11,7 @@ un tag `v*` (véase más abajo) y no se ejecuta en los PR:
   (solo las reglas de seguridad) y `ruff check .`
   (todas las reglas de `ruff.toml`, incluidas `S` y el orden de las
   importaciones).
+- **Privacidad**: `privacy`, en `privacy.yml`.
 - **Análisis y pruebas**: `Analyze (python)` de
   `codeql.yml`, `osv-scan` de `osv.yml` y `unit` de `unit.yml`, incluida la
   suite completa de pruebas unitarias. `unit` es el resumen que exige que
@@ -110,6 +111,14 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   «sin coincidencias»), hace fallar el paso. Lo comprueba
   `tests/unit/test_forbidden_words_job.py`, que ejecuta el script del
   workflow sobre árboles de prueba y sobre el propio repositorio.
+- `privacy.yml`: falla si hay un correo electrónico o un enlace o dato de
+  sesión de un asistente de IA en los archivos versionados o, en un PR, en los
+  mensajes y nombres de sus commits y en su título y cuerpo; además, autor y
+  confirmante de cada commit deben usar una dirección noreply de GitHub. El
+  registro solo dice archivo y línea o hash del commit, nunca el valor. La
+  lógica y las excepciones explícitas están en `tests/privacy_check.py` y las
+  comprueba `tests/unit/test_privacy_check.py`. No revisa el contenido que un
+  commit intermedio añade y otro posterior quita.
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
@@ -121,4 +130,5 @@ validan cada cambio y algunos ejecutan revisiones semanales:
 
 La etiqueta `patch` no omite comprobaciones ni modifica esta política. Poner o
 quitar una etiqueta en un PR no lanza, reinicia ni cancela ninguna verificación:
-`pull_request` solo reacciona a `opened`, `synchronize` y `reopened`.
+`pull_request` solo reacciona a `opened`, `synchronize` y `reopened` (y en
+`privacy.yml`, además, a `edited`, para volver a revisar el título y el cuerpo).

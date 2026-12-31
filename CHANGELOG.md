@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **CI: un PR con correos o datos de sesión de un asistente de IA ya no pasa.** El nuevo control
+  `privacy` revisa los archivos versionados, los mensajes, autores y confirmantes de los commits del
+  PR (solo direcciones noreply de GitHub) y su título y cuerpo. El registro dice dónde está el
+  hallazgo, sin mostrar el valor.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
