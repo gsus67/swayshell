@@ -230,7 +230,7 @@ class TaskbarTests(unittest.TestCase):
         self.assertTrue(data["scroll"])
         self.assertEqual(data["wheel"], [0.25, 0.5, 0.75, 0])
         self.assertTrue(data["vertical"])
-        self.assertEqual(data["columns"], [[44, 0, 0], [40, 4, 4], [44, 2, 2]])
+        self.assertEqual(data["columns"], [[44, 0, 0], [44, 2, 2], [44, 2, 2]])
         self.assertEqual(data["row"], [0, 0])
         self.assertEqual(data["serviceItems"], 1)
         self.assertTrue(data["empty"])
@@ -261,7 +261,7 @@ class TaskbarTests(unittest.TestCase):
         # A vertical Eleven bar narrower than the wide slot clips nothing.
         fitted = {"width": 26, "inside": True, "menus": [True, True]}
         self.assertEqual(data["narrow"], [fitted, fitted])
-        self.assertEqual(data["wide"], 40)
+        self.assertEqual(data["wide"], 44)
         # The clock stacks from a 30px button on.
         self.assertEqual(data["below"], ["14:05", ""])
         self.assertEqual(data["threshold"], {"lines": ["14:05", "09/03/2026"], "fits": True})
@@ -338,20 +338,59 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_an_icon_with_several_windows_shows_them_stacked_behind_it(self):
-        data = self.probe(STACK_PROBE)
+        # One taskbar with an icon that loads and one that paints the fallback glyph.
+        data = self.probe(STACK_PROBE, files={"probe.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
         for theme in ("retro-terminal", "eleven", "crystalshell"):
-            for surface in ("taskbar", "bottom", "top", "left", "right"):
+            self.assertEqual(data[theme]["taskbar"]["images"], [False] * 3)
+            self.assertEqual(data[theme]["pictured"]["images"], [True] * 3)
+            for surface in ("taskbar", "pictured", "bottom", "top", "left", "right"):
                 with self.subTest(theme=theme, surface=surface):
                     seen = data[theme][surface]
                     # One window: nothing; two: one card; three or more: two.
                     self.assertEqual(seen["layers"], [0, 1, 2])
                     self.assertTrue(seen["inside"], seen)
                     self.assertTrue(seen["clear"], seen)
+                    self.assertTrue(seen["apart"], seen)
                     self.assertTrue(seen["still"], seen)
                     self.assertTrue(seen["ink"], seen)
                     self.assertTrue(seen["names"], seen)
-        self.assertEqual(data["magnified"], {"inside": True, "clear": True, "grown": True})
+                    self.assertTrue(seen["tiered"], seen)
+                    self.assertTrue(seen["active"], seen)
+                    # Rounded themes show a bend of a pixel at least; square ones none.
+                    self.assertTrue(seen["curved"], seen)
+        # Eleven's taskbar, icon active: two pixels from the icon and from the border of its background.
+        # The other bars too: the first edge stands two pixels off the icon, be it an image or a glyph.
+        for surface in ("taskbar", "pictured"):
+            with self.subTest(surface=surface):
+                self.assertGreaterEqual(data["eleven"][surface]["gap"], 1.99)
+                self.assertGreaterEqual(data["eleven"][surface]["tail"], 1.99)
+                for theme in ("retro-terminal", "crystalshell"):
+                    with self.subTest(theme=theme):
+                        self.assertGreaterEqual(data[theme][surface]["gap"], 1.99, data[theme])
+                        self.assertGreaterEqual(data[theme][surface]["tail"], 0.99, data[theme])
+        # [gap after the icon, air after the last edge] with 6, 7 and 8 free pixels beside the icon.
+        self.assertEqual(data["spaced"], [[2, 1], [2, 1], [2, 2]])
+        magnified = data["magnified"]
+        self.assertEqual([seen["size"] for seen in magnified], [44, 42, 38, 34] * 2)
+        # Magnified, the number of cards still tells the number of windows, at every size.
+        self.assertEqual([seen["count"] for seen in magnified], [1] * 4 + [2] * 4)
+        for seen in magnified:
+            with self.subTest(magnified=seen):
+                self.assertTrue(seen["inside"])
+                self.assertTrue(seen["clear"])
+                # The cards tread on the edge of the icon at most this far.
+                self.assertLessEqual(seen["overlap"], 4.01)
         self.assertTrue(data["filled"])
+        # Up to 35 px only one edge fits beside the icon: the second one goes to the other side.
+        narrow = data["narrow"]
+        self.assertEqual([seen["height"] for seen in narrow], [24, 29, 33, 34, 35, 36])
+        for seen in narrow:
+            with self.subTest(narrow=seen):
+                second = "left" if seen["height"] < 36 else "right"
+                self.assertEqual(seen["sides"], [[], ["right"], ["right", second]])
+                self.assertTrue(seen["fits"])
+                self.assertTrue(seen["still"])
 
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
@@ -751,16 +790,26 @@ ShellRoot {
     property int phase: 0
     readonly property var themes: ["retro-terminal", "eleven", "crystalshell"]
     readonly property var positions: ["bottom", "top", "left", "right"]
-    function entry(first, count) {
+    readonly property var heights: [24, 29, 33, 34, 35, 36]
+    function entry(first, count, active) {
         const windows = [];
-        for (let i = 0; i < count; ++i) windows.push({id: first + i, title: "Notes"});
+        for (let i = 0; i < count; ++i)
+            windows.push({id: first + i, title: "Notes", active: !!active && i === 0});
         return {window: windows[0], windows: windows};
     }
     QtObject {
         id: mock
-        property var items: [root.entry(10, 1), root.entry(20, 2), root.entry(30, 4)]
+        property var items: [root.entry(10, 1), root.entry(20, 2), root.entry(30, 4, true)]
         property var workspaces: []
+        // Outside the folder of the shell it does not open: the buttons paint the fallback glyph.
         function icon(item) { return Qt.resolvedUrl("../probe.svg"); }
+    }
+    // The same applications with an icon that loads.
+    QtObject {
+        id: imageMock
+        property var items: mock.items
+        property var workspaces: []
+        function icon(item) { return Qt.resolvedUrl("probe.svg"); }
     }
     Window {
         visible: true; width: 600; height: 600
@@ -769,26 +818,71 @@ ShellRoot {
             y: 200; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
             width: implicitWidth; height: implicitHeight
         }
+        Taskbar.Widget {
+            id: withImages
+            y: 100; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: imageMock})
+            width: implicitWidth; height: implicitHeight
+        }
         Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
-        // Buttons that the icon fills, or all but: [side of the button, side of the icon].
+        // Narrow buttons: [side of the button, side of the icon, cards that fit on one side of it].
         Repeater {
             id: tight
-            model: [[32, 32], [34, 32], [35, 32], [32, 40]]
+            model: [[32, 32, 0], [35, 32, 0], [32, 40, 0], [48, 44, 1], [28, 24, 1], [21, 13, 2],
+                [40, 32, 2]]
             Item {
                 required property var modelData
                 width: modelData[0]
                 height: modelData[0]
-                Taskbar.WindowStack { objectName: "tightStack"; count: 3; iconSize: parent.modelData[1] }
+                Taskbar.WindowStack {
+                    objectName: "tightStack"
+                    count: 3
+                    iconSize: parent.modelData[1]
+                }
+            }
+        }
+        // [side of the button, side of the icon] leaving 6, 7 and 8 free pixels beside the icon.
+        Repeater {
+            id: spaced
+            model: [[30, 18], [27, 13], [34, 18]]
+            Item {
+                required property var modelData
+                width: modelData[0]
+                height: modelData[0]
+                Taskbar.WindowStack {
+                    objectName: "spacedStack"
+                    count: 3
+                    iconSize: parent.modelData[1]
+                }
             }
         }
     }
+    function air() {
+        return [0, 1, 2].map(index => {
+            const button = spaced.itemAt(index);
+            const stack = find(button, "spacedStack");
+            const painted = layers(stack).map(card => {
+                const strip = Array.from(card.children).find(child => child.clip);
+                return strip.mapToItem(button, 0, 0, strip.width, strip.height);
+            });
+            return [Math.min(...painted.map(box => box.x)) - (button.width + stack.iconSize) / 2,
+                button.width - Math.max(...painted.map(box => box.x + box.width))];
+        });
+    }
     function filled() {
-        return [0, 1, 2, 3].every(index => {
+        return [0, 1, 2, 3, 4, 5, 6].every(index => {
             const button = tight.itemAt(index);
-            const cards = layers(find(button, "tightStack"));
-            return cards.length === 2 && cards.every(card => {
+            const stack = find(button, "tightStack");
+            const cards = layers(stack);
+            const iconLeft = (button.width - stack.iconSize) / 2;
+            const iconRight = (button.width + stack.iconSize) / 2;
+            const fit = button.modelData[2];
+            // Three windows: two cards, the second across the icon where only one fits on a side.
+            return stack.visible === (fit > 0) && cards.length === (fit > 0 ? 2 : 0) && cards.every((card, at) => {
                 const box = card.mapToItem(button, 0, 0, card.width, card.height);
-                return box.x >= 0 && box.y >= 0
+                const strip = Array.from(card.children).find(child => child.clip);
+                const painted = strip.mapToItem(button, 0, 0, strip.width, strip.height);
+                const apart = at < fit ? painted.x >= iconRight : painted.x + painted.width <= iconLeft;
+                return box.x >= 0 && box.y >= 0 && apart
                     && box.x + box.width <= button.width && box.y + box.height <= button.height;
             });
         });
@@ -804,40 +898,95 @@ ShellRoot {
     function layers(stack) {
         return Array.from(stack.children).filter(child => child.objectName === "stackLayer");
     }
-    // What each card paints stays in its button and clear of the mark of an open or focused window.
+    // What each card paints stays in its button, out of the icon's box and clear of the mark of an
+    // open or focused window.
     function cards(button, stackName, markName) {
         const stack = find(button, stackName);
         const mark = find(button, markName);
+        // What the icon paints: the glyph's slot is wider than its ink.
+        const row = find(button, "captionRow");
+        const glyph = find(button, "glyph");
+        const icon = glyph.visible
+            ? glyph.mapToItem(button, (glyph.width - glyph.inkSize) / 2, 0, glyph.inkSize, glyph.height)
+            : row.mapToItem(button, 0, 0, row.width, row.height);
+        // The hover and focus background: the themed surface where there is one, else the button.
+        const surface = find(button, stackName === "dockStack" ? "dockSurface" : "taskbarSurface");
+        const back = surface?.visible ? surface.mapToItem(button, 0, 0, surface.width, surface.height)
+            : Qt.rect(0, 0, button.width, button.height);
         const shown = stack.visible ? layers(stack) : [];
         const boxes = [];
         for (const card of shown)
             for (const strip of Array.from(card.children).filter(child => child.clip))
                 boxes.push(strip.mapToItem(button, 0, 0, strip.width, strip.height));
+        // How far a painted edge reaches into the icon.
+        let overlap = 0;
+        for (const box of boxes)
+            overlap = Math.max(overlap, Math.min(icon.x + icon.width - box.x, box.x + box.width - icon.x));
         return {
             count: shown.length,
-            inside: boxes.every(box => box.x >= 0 && box.y >= 0
-                && box.x + box.width <= button.width && box.y + box.height <= button.height),
+            overlap: overlap,
+            // Air between the icon and the nearest edge, and between the furthest one and the background.
+            gap: Math.min(...boxes.map(box => box.x - icon.x - icon.width)),
+            tail: back.x + back.width - Math.max(...boxes.map(box => box.x + box.width)),
+            inside: boxes.every(box => box.x >= back.x && box.y >= back.y
+                && box.x + box.width <= back.x + back.width && box.y + box.height <= back.y + back.height),
+            apart: boxes.every(box => box.x >= icon.x + icon.width - 0.01
+                || box.x + box.width <= icon.x + 0.01),
             clear: boxes.every(box => box.x + box.width <= mark.x || box.x >= mark.x + mark.width
                 || box.y + box.height <= mark.y || box.y >= mark.y + mark.height)
         };
     }
-    function look(view, prefix, ink) {
+    function look(view, prefix, ink, accent) {
         const buttons = [0, 1, 2].map(index => find(view, prefix + "Item-" + index));
         const seen = buttons.map(button => cards(button, prefix + "Stack", prefix + "Indicator"));
         const rows = buttons.map(button => find(button, "captionRow"));
         const border = layers(find(buttons[1], prefix + "Stack"))[0].children[0].children[0];
+        const deep = layers(find(buttons[2], prefix + "Stack"));
+        const lit = deep[0].children[0].children[0].border.color;
+        // How far the corner bends within the painted edge.
+        const bend = border.radius - Math.sqrt(Math.max(0,
+            border.radius ** 2 - (border.radius - border.border.width) ** 2));
         return {
+            curved: Theme.controlRadius > 0 ? bend >= 0.99 : border.radius === 0,
+            images: buttons.map(button => button.hasImage),
+            // Of the active button, the last one.
+            gap: seen[2].gap,
+            tail: seen[2].tail,
+            // Each card further back shows further out and shorter; the active application's take the accent.
+            tiered: deep[1].height < deep[0].height && deep[1].x + deep[1].width > deep[0].x + deep[0].width,
+            active: Qt.colorEqual(lit, buttons[2].accentFilled ? Theme.accentText : accent),
             layers: seen.map(item => item.count),
             inside: seen.every(item => item.inside),
             clear: seen.every(item => item.clear),
+            apart: seen.every(item => item.apart),
             still: rows.every(row => row.x === rows[0].x && row.y === rows[0].y && row.width === rows[0].width
                 && row.scale === rows[0].scale) && buttons.every(button => button.width === buttons[0].width),
-            ink: Qt.colorEqual(border.border.color, ink) && border.radius <= Theme.controlRadius,
+            ink: Qt.colorEqual(border.border.color, ink),
             names: buttons[0].Accessible.name === "Notes"
                 && [[1, 2], [2, 4]].every(pair => buttons[pair[0]].Accessible.name
                     === I18n.t("taskbar.window_count", {name: "Notes", count: pair[1]}))
                 && buttons[2].Accessible.name.indexOf("4") >= 0
         };
+    }
+    // Eleven's vertical bar at one height: where each button paints its cards, and whether its icon
+    // stays put.
+    function narrow(height) {
+        const seen = [0, 1, 2].map(index => {
+            const button = find(widget, "taskbarItem-" + index);
+            const stack = find(button, "taskbarStack");
+            const row = find(button, "captionRow");
+            const icon = row.mapToItem(button, 0, 0, row.width, row.height);
+            const sides = (stack.visible ? layers(stack) : []).map(card => {
+                const strip = Array.from(card.children).find(child => child.clip);
+                const painted = strip.mapToItem(button, 0, 0, strip.width, strip.height);
+                return painted.x < icon.x ? "left" : "right";
+            });
+            const fit = cards(button, "taskbarStack", "taskbarIndicator");
+            return {sides: sides, icon: JSON.stringify([button.width, icon.x, icon.y, icon.width, icon.height]),
+                fits: fit.inside && fit.clear && fit.apart};
+        });
+        return {height: height, sides: seen.map(item => item.sides), fits: seen.every(item => item.fits),
+            still: seen.every(item => item.icon === seen[0].icon)};
     }
     function step() {
         const theme = themes[Math.floor(phase / 5)];
@@ -850,18 +999,40 @@ ShellRoot {
                 return;
             }
             const position = positions[at - 1];
-            if (at === 1) result[theme].taskbar = look(widget, "taskbar", Theme.barForeground);
-            result[theme][position] = look(dock, "dock", Theme.text);
+            if (at === 1) {
+                result[theme].taskbar = look(widget, "taskbar", Theme.barForeground, Theme.barAccent);
+                result[theme].pictured = look(withImages, "taskbar", Theme.barForeground, Theme.barAccent);
+            }
+            result[theme][position] = look(dock, "dock", Theme.text, Theme.accent);
             if (at < 4) dock.position = positions[at];
         } else if (phase === 15) {
             dock.position = "bottom";
             dock.pointing = true;
-            dock.pointerAt = 2.5 * dock.slotSize;
-        } else {
-            const button = find(dock, "dockItem-2");
-            const seen = cards(button, "dockStack", "dockIndicator");
-            result.magnified = {inside: seen.inside, clear: seen.clear, grown: button.iconScale > 1.3};
+        } else if (phase === 16) {
+            // The icons of two and of four windows, from full size (44) down as the pointer moves away.
+            result.magnified = [];
+            for (const index of [1, 2]) {
+                for (const slots of [0, 0.5, 1, 1.5]) {
+                    dock.pointerAt = (index + 0.5 + slots) * dock.slotSize;
+                    const button = find(dock, "dockItem-" + index);
+                    const seen = cards(button, "dockStack", "dockIndicator");
+                    result.magnified.push({size: Math.round(dock.iconSize * button.iconScale),
+                        count: seen.count, inside: seen.inside, clear: seen.clear, overlap: seen.overlap});
+                }
+            }
             result.filled = filled();
+            result.spaced = air();
+            result.narrow = [];
+            Theme.themeName = "eleven";
+            widget.vertical = true;
+            Theme.barHeight = heights[0];
+        } else {
+            const at = phase - 17;
+            result.narrow.push(narrow(heights[at]));
+            if (at + 1 < heights.length) {
+                Theme.barHeight = heights[at + 1];
+                return;
+            }
             console.log("TASKBAR " + JSON.stringify(result));
             Qt.quit();
         }

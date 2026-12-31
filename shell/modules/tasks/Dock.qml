@@ -302,6 +302,7 @@ Rectangle {
                     }
                 }
                 Rectangle {
+                    objectName: "dockSurface"
                     anchors.fill: parent
                     anchors.margins: 2
                     z: -1
@@ -310,11 +311,18 @@ Rectangle {
                 }
                 WindowStack {
                     objectName: "dockStack"
+                    // Inside the hover and focus background.
+                    anchors.margins: 2
                     count: button.windowCount
                     iconSize: dock.iconSize * button.iconScale
-                    ink: Theme.text
+                    ink: !button.highlighted ? Theme.text
+                        // 0.8: the opacity of the faintest card at rest.
+                        : !lifted ? Theme.fadedMarkInk(Theme.accent, Theme.text, Theme.base, Theme.panelAlpha,
+                            Theme.clear, 0.8)
+                        : Theme.markInk(Theme.accent, Theme.text, Theme.base, Theme.panelAlpha, Theme.panelOutline)
+                    lifted: button.hovered || button.activeFocus
+                    keepCount: dock.magnify
                     towardsLeft: dock.position === "right"
-                    downwards: dock.position === "top"
                 }
                 // Sits on the side of the button that faces the screen edge.
                 Rectangle {

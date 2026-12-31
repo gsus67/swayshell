@@ -15,11 +15,13 @@ BarModule {
     readonly property int maxItems: Number.isInteger(settings["max-items"])
         ? Math.max(1, Math.min(20, settings["max-items"])) : 8
     readonly property int iconSize: Theme.eleven ? Math.max(Theme.scaled(12), Math.min(Theme.scaled(24), Theme.controlHeight - Theme.scaled(8))) : 0
-    readonly property real naturalSlotWidth: Math.max(
-        Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + Theme.scaled(16) : 0)
+    readonly property real controlWidth: Theme.barControlWidth(Theme.barIconInk, true, false, false)
+    // Room beside the icon for the edges of a group, two pixels clear of it.
+    readonly property real naturalSlotWidth: Math.max(controlWidth,
+        Theme.eleven ? iconSize + Theme.scaled(20) : Theme.barIconInk + Theme.scaled(12))
     // A vertical bar is Theme.barHeight wide: a wider slot would clip the Eleven surface.
-    readonly property real slotWidth: Theme.eleven && vertical
-        ? Math.min(naturalSlotWidth, Theme.barHeight) : naturalSlotWidth
+    readonly property real slotWidth: !vertical ? naturalSlotWidth
+        : Math.min(naturalSlotWidth, Theme.eleven ? Theme.barHeight : Math.max(controlWidth, Theme.barHeight))
     // Offset last given to the context menu.
     readonly property var lastMenuOffset: menuState.offset
     readonly property int slots: Math.min(entries.length, maxItems)
@@ -247,6 +249,8 @@ BarModule {
                         widget.showMenu(button);
                     }
                 }
+                // Rounded to a whole pixel, the glyph would stand closer to the edges of its group.
+                exactGlyphCenter: true
                 Keys.onMenuPressed: widget.showMenu(button)
                 Keys.onPressed: event => {
                     if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
@@ -266,9 +270,18 @@ BarModule {
                 }
                 WindowStack {
                     objectName: "taskbarStack"
+                    // Inside the hover and focus background: Eleven's surface, else the button.
+                    anchors.margins: Theme.eleven ? Theme.scaled(2) : 0
                     count: button.windowCount
                     iconSize: widget.iconSize > 0 ? widget.iconSize : Theme.barIconInk
-                    ink: button.accentFilled ? Theme.accentText : Theme.barForeground
+                    ink: button.accentFilled ? Theme.accentText
+                        : !button.highlighted ? Theme.barForeground
+                        // 0.8: the opacity of the faintest card at rest.
+                        : !lifted ? Theme.fadedMarkInk(Theme.barAccent, Theme.barForeground, Theme.barTint,
+                            Theme.barAlpha, Theme.eleven ? Theme.barSoftFill : Theme.clear, 0.8)
+                        : Theme.markInk(Theme.barAccent, Theme.barForeground,
+                            Theme.barTint, Theme.barAlpha, Theme.barHover)
+                    lifted: button.hovered || button.activeFocus
                 }
                 Rectangle {
                     objectName: "taskbarIndicator"

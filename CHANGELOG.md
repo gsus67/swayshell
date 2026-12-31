@@ -41,6 +41,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Resolución, Frecuencia, Escala y Orientación, con la lista solo al pulsar la fila. Se marcan como
   recomendadas la resolución preferida del monitor y la frecuencia más alta de la resolución en uso, y
   el lector de pantalla también lo dice. Identificar y Escenas quedan al final.
+- **Los iconos con varias ventanas se distinguen de un vistazo.** En la barra y en el dock, junto al icono
+  asoma por un lado el canto de una tarjeta (dos ventanas) o de dos, cada una más corta que la anterior (tres
+  o más). En la aplicación activa toman el color de acento o, si su botón va relleno, la tinta de contraste;
+  si el acento no se distingue del fondo, toman el color del texto, tanto en reposo como con el puntero o el
+  foco del teclado, y con estos dos se ven del todo opacos. El icono no se mueve ni cambia de tamaño: es el
+  mismo que con una sola ventana. En los botones estrechos los cantos son más finos (de un píxel) y, si a un lado solo cabe uno,
+  con tres ventanas o más el segundo asoma por el otro lado.
+  Con la ampliación del dock se ven siempre los que corresponden, aunque pisen un poco el borde del icono.
+- **Más aire en la barra de tareas.** Para que los cantos de los iconos agrupados no queden pegados al icono,
+  cada botón de la barra de tareas es más ancho, también en Crystal y retro-terminal (4 px con el tamaño de
+  texto normal).
 
 ## v0.1.138
 
