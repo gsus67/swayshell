@@ -165,6 +165,11 @@ def fix_root_argv():
     return [PODMAN, "exec", NAME, "chmod", "555", "/"]
 
 
+def reload_dns_argv():
+    """Un dnsmasq ya arrancado no relee sus servidores hasta que cambia el archivo («-c»: no lo crea)."""
+    return [PODMAN, "exec", NAME, "touch", "-c", "/etc/resolv.dnsmasq"]
+
+
 def stop_argv():
     return [PODMAN, "stop", "--time", STOP_SECONDS, NAME]
 
@@ -749,10 +754,11 @@ def _create(runner, argv):
 
 def _fix_root(runner):
     """Tras cada arranque. Si falla, Windows sigue arrancando."""
-    try:
-        runner(fix_root_argv(), check=False, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    for argv in (fix_root_argv(), reload_dns_argv()):
+        try:
+            runner(argv, check=False, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def _password(runner):

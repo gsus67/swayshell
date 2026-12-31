@@ -36,7 +36,8 @@ def every_argv():
             windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
             windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({}),
             windows_vm.window_argv({}), windows_vm.running_argv(),
-            windows_vm.rdp_argv("/usr/bin/xfreerdp3"), windows_vm.fix_root_argv()]
+            windows_vm.rdp_argv("/usr/bin/xfreerdp3"), windows_vm.fix_root_argv(),
+            windows_vm.reload_dns_argv()]
 
 
 # Prefijo con el que run y start sobreviven al cierre del terminal flotante.
@@ -661,6 +662,9 @@ class ImagePermissionTests(FlowCase):
     def test_the_repair_argv_is_exact(self):
         self.assertEqual(windows_vm.fix_root_argv(),
                          ["/usr/bin/podman", "exec", "swayshell-windows", "chmod", "555", "/"])
+        self.assertEqual(windows_vm.reload_dns_argv(),
+                         ["/usr/bin/podman", "exec", "swayshell-windows",
+                          "touch", "-c", "/etc/resolv.dnsmasq"])
 
     def test_install_downloads_and_creates_with_a_readable_mask(self):
         self.assertEqual(self.install()[0], 0)
@@ -675,7 +679,7 @@ class ImagePermissionTests(FlowCase):
                 self.fake.image = False
                 self.assertEqual(self.call(function, *args, **extra), 0)
                 self.assert_masks("pull", "run")
-                self.assertEqual(self.boots(), ["run", "exec"])
+                self.assertEqual(self.boots(), ["run", "exec", "exec"])
 
     def test_a_failed_download_restores_the_mask(self):
         def fail(argv, **kwargs):
@@ -690,33 +694,43 @@ class ImagePermissionTests(FlowCase):
 
     def test_every_boot_repairs_the_root_directory(self):
         self.assertEqual(self.install()[0], 0)
-        self.assertEqual(self.boots(), ["run", "exec"])
+        self.assertEqual(self.boots(), ["run", "exec", "exec"])
         self.masks.clear()
         self.assertEqual(self.install()[0], 0)
-        self.assertEqual(self.boots(), ["start", "exec"])
+        self.assertEqual(self.boots(), ["start", "exec", "exec"])
         self.assertEqual(self.open(), 0)
-        self.assertEqual(self.boots(), ["start", "exec"])
-        self.assertIn(windows_vm.fix_root_argv(), self.fake.argvs)
+        self.assertEqual(self.boots(), ["start", "exec", "exec"])
+
+    def test_a_machine_already_running_makes_the_name_server_read_again(self):
+        self.assertEqual(self.install()[0], 0)
+        self.fake.argvs.clear()
+        # Con el contenedor encendido, «start» termina bien sin reiniciar dnsmasq.
+        self.assertEqual(self.open(), 0)
+        start = self.fake.argvs.index(windows_vm.start_argv())
+        self.assertEqual(self.fake.argvs[start + 1:start + 3],
+                         [windows_vm.fix_root_argv(), windows_vm.reload_dns_argv()])
 
     def test_a_failed_boot_is_not_repaired(self):
         self.fake.fail = "run"
         self.assertEqual(self.install()[0], 125)
         self.assertNotIn(windows_vm.fix_root_argv(), self.fake.argvs)
+        self.assertNotIn(windows_vm.reload_dns_argv(), self.fake.argvs)
 
     def test_a_failed_repair_does_not_stop_windows_from_starting(self):
         self.fake.fail = "exec"
         self.assertEqual(self.install()[0], 0)
         self.assertEqual(self.open(), 0)
         self.assertIn("viewer", self.fake.changes)
-        for error in (OSError(), subprocess.TimeoutExpired("podman", 30)):
-            with self.subTest(error=type(error).__name__):
-                def broken(argv, *, error=error, **kwargs):
-                    if argv == windows_vm.fix_root_argv():
-                        raise error
-                    return self.fake(argv, **kwargs)
+        for failing in (windows_vm.fix_root_argv(), windows_vm.reload_dns_argv()):
+            for error in (OSError(), subprocess.TimeoutExpired("podman", 30)):
+                with self.subTest(command=failing[3], error=type(error).__name__):
+                    def broken(argv, *, failing=failing, error=error, **kwargs):
+                        if argv == failing:
+                            raise error
+                        return self.fake(argv, **kwargs)
 
-                self.podman = broken
-                self.assertEqual(self.open(), 0)
+                    self.podman = broken
+                    self.assertEqual(self.open(), 0)
 
 
 class FakeClient:
