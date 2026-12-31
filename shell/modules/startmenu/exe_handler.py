@@ -372,6 +372,7 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         has_associations = os.path.lexists(associations)
         previous = existing_config(associations)
         set_default, refresh, _ = commands(desktop)
+        list_failure = None
         if enable:
             if current_defaults(env) != expected:
                 raise OSError("Default applications changed during confirmation")
@@ -416,7 +417,10 @@ def configure(enable, env, *, expected=None, preserve_other=False):
             update_thumbnailer()
         else:
             write_file(opt_out, b"", 0o600, replace=True)
-            clean_associations(directory, env)  # Not only the list that registration writes to.
+            try:
+                clean_associations(directory, env)  # Not only the list that registration writes to.
+            except OSError as error:
+                list_failure = error  # Raised at the end: our type and the launcher go anyway.
             set_mime_override(False, env)  # Before the launcher: after a failure the menu can retry.
             if has_desktop:
                 desktop.unlink()
@@ -427,6 +431,8 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                     raise
         # Last: an earlier failure may revert the new desktop file and needs the old one in place.
         remove_legacy_files(env)
+        if list_failure:
+            raise list_failure
     finally:
         os.close(fd)
 

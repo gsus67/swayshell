@@ -321,6 +321,32 @@ class ExeHandlerTests(unittest.TestCase):
         for name in names:
             self.assertEqual((self.root / "config" / name).read_text(), cleaned, name)
 
+    def test_removing_the_handler_goes_on_past_a_list_that_cannot_be_edited(self):
+        config = self.root / "config"
+        target = self.root / "target.list"
+        linked = config / "mimeapps.list"
+        for kind in ("link", "folder"):
+            with self.subTest(kind=kind):
+                shutil.rmtree(config, ignore_errors=True)
+                cleaned = self.write_lists("sway-mimeapps.list")
+                target.write_text(f"[Default Applications]\n{exe_handler.EXE_TYPE}={exe_handler.DESKTOP_ID};\n")
+                previous = target.read_text()
+                if kind == "link":
+                    linked.symlink_to(target)
+                else:
+                    linked.mkdir()
+                launcher = exe_handler.desktop_path()
+                package = exe_handler.mime_package_path()
+                exe_handler.write_file(launcher, exe_handler.desktop_entry(), 0o644, replace=False)
+                exe_handler.write_file(package, exe_handler.MIME_PACKAGE, 0o644, replace=False)
+                with patch.object(exe_handler, "xdg", return_value=""), self.assertRaises(OSError):
+                    exe_handler.configure(False, self.env)
+                self.assertFalse(package.exists())
+                self.assertFalse(launcher.exists())
+                self.assertEqual((config / "sway-mimeapps.list").read_text(), cleaned)
+                self.assertEqual(linked.is_symlink(), kind == "link")
+                self.assertEqual(target.read_text(), previous)
+
     def test_downgrade_steps_name_every_list_that_may_keep_our_line(self):
         text = (ROOT / "docs/ACTUALIZACIONES.md").read_text(encoding="utf-8")
         steps = text.split("### Volver a una versión sin el tipo propio", 1)[1].split("\n## ", 1)[0]

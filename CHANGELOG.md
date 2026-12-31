@@ -26,6 +26,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `.exe` que tengas entonces.
   Si después vuelves a una versión anterior, quedan archivos que ella no reconoce: cómo quitarlos está en
   [Actualizaciones](docs/ACTUALIZACIONES.md#volver-a-una-versión-sin-el-tipo-propio-de-exe).
+- **Quitar la asociación de los `.exe` ya no se queda a medias por una lista que no se puede editar** (#669).
+  Si una lista secundaria de aplicaciones predeterminadas es un enlace o no se puede leer, se retiran
+  igualmente el tipo propio, el lanzador y las líneas de las demás listas; el error se avisa al final.
 
 ## v0.1.139
 
