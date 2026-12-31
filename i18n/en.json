@@ -455,6 +455,7 @@
   "cli.module_source_invalid": "module source directory cannot contain the modules destination",
   "cli.module_git_url": "use a direct HTTPS Git URL without credentials, a query, or a fragment",
   "cli.module_git_missing": "Git is unavailable",
+  "cli.module_missing_dropped": "Also removing these modules without a folder from the configuration: {ids}",
   "cli.module_git_failed": "could not clone the Git repository or read its commit; check your internet connection and the address",
   "cli.module_source_metadata": "{id}: invalid Git source metadata",
   "cli.module_no_source": "{id}: the module has no Git source",

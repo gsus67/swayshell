@@ -455,6 +455,7 @@
   "cli.module_source_invalid": "el directorio de origen no puede contener el destino de módulos",
   "cli.module_git_url": "usa una URL Git HTTPS directa, sin credenciales, consulta ni fragmento",
   "cli.module_git_missing": "Git no está disponible",
+  "cli.module_missing_dropped": "También se quitan de la configuración estos módulos sin carpeta: {ids}",
   "cli.module_git_failed": "no se pudo clonar el repositorio Git u obtener su commit; comprueba tu conexión a internet y la dirección",
   "cli.module_source_metadata": "{id}: metadatos de origen Git inválidos",
   "cli.module_no_source": "{id}: el módulo no tiene un origen Git",

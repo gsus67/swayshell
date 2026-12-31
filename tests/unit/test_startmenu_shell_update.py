@@ -823,6 +823,19 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), current)
         self.assertEqual(runtime.read_bytes(), b"current runtime")
 
+    def test_a_linked_runtime_is_refused_before_the_merge(self):
+        self.newer_version()
+        directory = self.root / "state/swayshell"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        outside = self.root / "outside.json"
+        outside.write_bytes(b"untouched")
+        (directory / "resolved.json").symlink_to(outside)
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn(str(directory / "resolved.json"), output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(outside.read_bytes(), b"untouched")
+
     def test_recovery_ignores_signals_through_reset_runtime_and_restart(self):
         self.newer_version()
         self.assertEqual(self.run_update("y")[0], 0)

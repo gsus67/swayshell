@@ -434,10 +434,11 @@ def clone_module(url):
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=protocol,
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1")
-    # The checkout is only what the repository holds: no attributes, hooks, links or line rewriting from here.
+    # The checkout is only what the repository holds: no attributes, hooks or line rewriting from here.
+    # Links stay links (Git's default), so validation rejects them instead of installing their target's name.
     isolation = [argument for setting in (
         "http.followRedirects=false", f"core.attributesFile={os.devnull}", "core.autocrlf=false",
-        "core.symlinks=false", f"core.hooksPath={os.devnull}", "core.fsmonitor=false")
+        f"core.hooksPath={os.devnull}", "core.fsmonitor=false")
         for argument in ("-c", setting)]
     with tempfile.TemporaryDirectory(prefix="swayshell-module-") as temporary:
         checkout = Path(temporary) / "checkout"

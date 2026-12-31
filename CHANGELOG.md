@@ -10,18 +10,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Módulos externos: solo se instala y autoriza lo que se mostró.** Si la carpeta cambiaba mientras se
-  contestaba la confirmación, ahora no se instala nada. `module update` solo vuelve a autorizar solo un
-  módulo oficial cuando lo dice el registro del instalador, no el `.source.json` de la carpeta. La clonación
-  no aplica atributos, hooks, enlaces simbólicos ni cambios de fin de línea de la máquina, y el límite de
-  100 paquetes vale también para los opcionales.
+  contestaba la confirmación, ahora no se instala nada. `module update` conserva sin preguntar la
+  autorización de un módulo que cambia solo si el registro del instalador dice que es oficial; el
+  `.source.json` de la carpeta ya no basta. **Puede que haya que autorizarlo de nuevo:** un módulo oficial
+  sin ese registro pierde la autorización en su próxima actualización con cambios. La clonación no aplica
+  atributos, hooks ni cambios de fin de línea de la máquina, y el límite de 100 paquetes vale también para
+  los opcionales.
 - **Un módulo externo quitado o revocado no vuelve.** Al arrancar se comprueba de nuevo aunque su carpeta ya
   no exista, y `update --rollback` vuelve a publicar la configuración actual antes de reiniciar.
 - **Retirar un módulo cuya parada falla ya no la pierde.** Se guarda la copia necesaria para volver a
   intentar `module setup <id> --remove`, y se borra cuando la parada termina bien.
 - **Carpeta borrada a mano, enlaces y bloqueo.** `disable <id>` y `module remove <id>` funcionan aunque la
-  carpeta del módulo ya no esté. No se escribe en archivos de estado a través de un enlace simbólico, el
-  punto de vuelta atrás tiene que ser un archivo regular y el bloqueo de pantalla solo atiende a un proceso
-  del mismo usuario.
+  carpeta del módulo ya no esté; si faltan otras, también se quitan de la configuración y se dice cuáles.
+  No se escribe en archivos de estado a través de un enlace simbólico, el punto de vuelta atrás tiene que
+  ser un archivo regular, una actualización no empieza si `resolved.json` es un enlace y el bloqueo de
+  pantalla solo atiende a un proceso del mismo usuario.
 
 ## v0.1.138
 

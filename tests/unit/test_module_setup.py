@@ -496,6 +496,17 @@ class CliStopTests(TemporaryCase):
             module_setup.mark_unfinished(MODULE, self.state, self.old)
         self.assertEqual(outside.read_text(), "untouched")
 
+    def test_a_link_in_place_of_the_setup_marker_does_not_block_disabling(self):
+        outside = self.root / "outside"
+        outside.write_text("untouched")
+        marker = module_setup.marker(MODULE, self.state)
+        marker.unlink()
+        marker.symlink_to(outside)
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(self.run_cli("disable", MODULE, isatty=False)[0], 0)
+        self.assertIn(str(marker), errors.getvalue())
+        self.assertEqual(outside.read_text(), "untouched")
+
     def update(self, url):
         repo = self.make(self.root / "repo", "new")
         self.write_source(url)

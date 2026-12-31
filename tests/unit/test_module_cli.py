@@ -2018,10 +2018,22 @@ class ModuleCliTests(unittest.TestCase):
             pass
         argv, env = launched[0]
         before_clone = argv[:argv.index("clone")]
-        for setting in (f"core.attributesFile={os.devnull}", "core.autocrlf=false", "core.symlinks=false",
+        for setting in (f"core.attributesFile={os.devnull}", "core.autocrlf=false",
                         f"core.hooksPath={os.devnull}", "core.fsmonitor=false"):
             self.assertIn(setting, before_clone)
+        self.assertNotIn("core.symlinks=false", before_clone)
         self.assertEqual(env["GIT_ATTR_NOSYSTEM"], "1")
+
+    def test_a_cloned_repository_with_a_link_is_not_installed(self):
+        repo = make_module(self.root / "repo", self.base_manifest(), extra={"Real.qml": "import qs.core\n"})
+        (repo / "Widget.qml").unlink()
+        (repo / "Widget.qml").symlink_to("Real.qml")
+        self.git(repo, "init", "--quiet")
+        self.git_revision(repo)
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_symlink", path="Widget.qml"))):
+            self.run_cli("module", "install", repo.as_uri(), "--yes", isatty=False)
+        self.assertFalse((self.modules_dir / "demo").exists())
 
     def test_an_external_module_does_not_come_back_from_the_runtime_once_its_folder_is_gone(self):
         make_module(self.modules_dir / "demo", self.base_manifest())
@@ -2041,6 +2053,20 @@ class ModuleCliTests(unittest.TestCase):
                 self.assertNotIn("demo", load_json(self.config_dir / "config.json").get("modules", {}))
         with self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_not_installed", id="demo"))):
             self.run_cli("module", "remove", "demo", "--yes")
+
+    def test_two_folders_deleted_by_hand_do_not_block_each_other(self):
+        for command in (("disable", "alpha"), ("module", "remove", "alpha", "--yes")):
+            with self.subTest(command=command):
+                for module_id in ("alpha", "beta"):
+                    make_module(self.modules_dir / module_id, self.base_manifest(id=module_id))
+                    self.assertEqual(self.run_cli("module", "trust", module_id, answer=module_id)[0], 0)
+                    self.assertEqual(self.run_cli("enable", module_id)[0], 0)
+                for module_id in ("alpha", "beta"):
+                    shutil.rmtree(self.modules_dir / module_id)
+                self.assertEqual(self.run_cli(*command)[0], 0)
+                left = load_json(self.config_dir / "config.json").get("modules", {})
+                self.assertFalse({"alpha", "beta"} & set(left))
+                self.assertEqual(self.run_cli("apply")[0], 0)
 
     def test_module_cli_i18n_keys_are_symmetric_and_license_exists(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
