@@ -1530,7 +1530,9 @@ if $uninstall; then
     fi
     # The active config may have changed since installation.
     sway_configs=("$sway_config")
-    if [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
+    # A broken link holds no block and cannot be edited.
+    if { [[ -f $legacy_sway_config ]] || ! exists "$legacy_sway_config"; } &&
+        [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
         sway_configs+=("$legacy_sway_config")
     fi
     # The autostart and login blocks start the app behind the link, call the swayshellctl and
@@ -1729,7 +1731,8 @@ if $uninstall; then
     exit 0
 fi
 
-if exists "$legacy_sway_config"; then
+# As Sway does: a broken link must not hide the configuration it loads.
+if [[ -f $legacy_sway_config ]]; then
     sway_config=$legacy_sway_config
 fi
 for link in "$app" "$cli" "$keys"; do

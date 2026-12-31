@@ -17,6 +17,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   El monitor de recursos borra su perfil temporal al cerrar la ventana. El tema de la terminal y la
   carpeta de las tareas largas validan lo que reciben, y la información del sistema tolera datos
   dañados.
+- **Enlace roto en `~/.sway/config` al instalar y desinstalar** (#696). El instalador ya no lo toma
+  por la configuración de Sway: usa la de `~/.config/sway/config` y deja el enlace como está. Las
+  pruebas de fondos ya no dependen del `swayidle` del equipo.
 
 ## v0.1.139
 

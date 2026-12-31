@@ -106,7 +106,8 @@ class WallpaperTests(unittest.TestCase):
 
     def seed_listener(self, screen_off):
         self.sway_config.write_bytes(
-            self.original_sway.replace(END, self.expected_listener(screen_off) + b"\n" + END))
+            self.original_sway.replace(
+                END, bg.IDLE_MARKER + b"\n" + self.expected_listener(screen_off) + b"\n" + END))
 
     @staticmethod
     def write_process(proc, pid, argv, uid=None):
@@ -273,8 +274,10 @@ class WallpaperTests(unittest.TestCase):
         original.unlink()
         self.assertEqual([image["path"] for image in bg.catalog(self.home, assets, self.library)], [str(stored)])
 
+    # Without swayidle no listener line is added, whatever the host has installed.
+    @patch("swayshell.wallpapers.executable", return_value=None)
     @patch("swayshell.wallpapers.apply_live", return_value=True)
-    def test_both_writes_backup_and_restore(self, live):
+    def test_both_writes_backup_and_restore(self, live, _):
         image = self.image("forest with spaces.png")
         self.assertEqual(self.change("apply", "both", "fit", str(image)), "wallpaper.saved")
         copied, = list(self.library.iterdir())
@@ -307,8 +310,9 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(live.call_args_list[-1].args, (["reload"],))
         self.assertEqual(live.call_count, 4)
 
+    @patch("swayshell.wallpapers.executable", return_value=None)
     @patch("swayshell.wallpapers.apply_live", return_value=False)
-    def test_restore_keeps_managed_default_wallpaper(self, live):
+    def test_restore_keeps_managed_default_wallpaper(self, live, _):
         expected_default = os.fsencode(f'output * bg "{self.assets / "swayshell-maple-1.png"}" fill')
         self.assertEqual(bg.default_desktop_line(), expected_default)
         self.assertEqual(bg.default_desktop_line(self.home / "missing.png"), b"output * bg #000000 solid_color")
@@ -326,8 +330,9 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(self.sway_config.read_bytes(), original)
         self.assertEqual(live.call_args.args, (["reload"],))
 
+    @patch("swayshell.wallpapers.executable", return_value=None)
     @patch("swayshell.wallpapers.apply_live", return_value=False)
-    def test_offline_saves_and_lock_target_does_not_touch_sway(self, live):
+    def test_offline_saves_and_lock_target_does_not_touch_sway(self, live, _):
         self.assertEqual(self.change("apply", "lock", "solid", "#001122"), "wallpaper.saved")
         self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
         live.assert_not_called()
