@@ -202,12 +202,20 @@ def uninstall(env=None):
         xdg([UPDATE_DATABASE, str(desktop.parent)], env, required=True)
 
 
-def open_command(path, language):
-    """The double click: the progress window, or a terminal if it cannot open."""
+def session_settings(*extra):
+    """--setenv options for systemd-run: what Sway has and the systemd user manager may not."""
     from launch import SESSION_VARIABLES
 
-    session = [f"--setenv={name}={os.environ[name]}" for name in
-               (*SESSION_VARIABLES, "LANG", "LC_ALL", "LC_MESSAGES") if name in os.environ]
+    names = [*SESSION_VARIABLES, *extra]
+    # Where Android keeps its data; a relative path is ignored, as data_directory() does.
+    if os.path.isabs(os.environ.get("XDG_DATA_HOME", "")):
+        names.append("XDG_DATA_HOME")
+    return [f"--setenv={name}={os.environ[name]}" for name in names if name in os.environ]
+
+
+def open_command(path, language):
+    """The double click: the progress window, or a terminal if it cannot open."""
+    session = session_settings("LANG", "LC_ALL", "LC_MESSAGES")
     terminal = ["/usr/bin/foot", "-a", "swayshell-maintenance-install-apk", "--",
                 "/usr/bin/python3", "-B", str(MAINTENANCE), "run", language, "install-apk", str(path)]
     return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--expand-environment=no",

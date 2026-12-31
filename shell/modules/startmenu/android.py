@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import android_handler
-from launch import SESSION_VARIABLES
 from swayshell import task_progress
 from swayshell.config import ConfigError
 from swayshell.i18n import confirm, discard_typed_input, t, window_prompt
@@ -174,6 +173,14 @@ def official_channels():
     return bool(stored) and all(channel.startswith(CHANNEL_ROOT) for channel in stored)
 
 
+def download_cut():
+    """A download from our channels that did not end: Waydroid notes each date only once it extracted."""
+    if not official_channels():
+        return False
+    parser = configuration()
+    return any(parser.get("waydroid", key, fallback="0") == "0" for key in ("system_datetime", "vendor_datetime"))
+
+
 def stored_type():
     """The variant of the images of the approved site: VANILLA, GAPPS, or "" if it is not known."""
     if not official_channels():
@@ -275,9 +282,9 @@ def wait_until(ready, timeout=SESSION_TIMEOUT):
 
 
 def session_command():
-    setenv = [f"--setenv={name}={os.environ[name]}" for name in SESSION_VARIABLES if name in os.environ]
     # A unit of its own: the session outlives the window and the shell service.
-    return [SYSTEMD_RUN, "--user", "--collect", "--quiet", "--expand-environment=no", *setenv,
+    return [SYSTEMD_RUN, "--user", "--collect", "--quiet", "--expand-environment=no",
+            *android_handler.session_settings(),
             "--", WAYDROID, "session", "start"]
 
 
@@ -328,9 +335,10 @@ def install(variant, host):
     present = images()
     configured = (STATE / "waydroid.cfg").is_file()
     kind = stored_type()
-    # Images of the other variant are replaced. A configuration without images goes too: with the dates
-    # it noted, Waydroid would download nothing.
-    replace = (bool(kind) and kind != SYSTEM_TYPES[variant]) or (configured and not present)
+    other = bool(kind) and kind != SYSTEM_TYPES[variant]
+    # Images of the other variant are replaced. So is what a cut download left, even with both files
+    # there: with the dates it noted, Waydroid would download nothing.
+    replace = other or (configured and (not present or download_cut()))
     download_needed = replace or not present or not configured
     prepare = download_needed or not updater_disabled()
     stale = [str(STATE / "images" / name) for name in ("system.img", "vendor.img")] if replace else []
@@ -341,7 +349,7 @@ def install(variant, host):
             print(t("startmenu.android_variant_gapps" if variant else "startmenu.android_variant_vanilla"))
         elif not kind:
             print(t("startmenu.android_variant_unknown"))
-        if replace and present:
+        if other and present:
             print(t("startmenu.android_replace"))
         if prepare:
             print(t("startmenu.android_updater_off"))

@@ -132,11 +132,13 @@ class VariantTest(AndroidTest):
         self.download = self.patch(android, "download", return_value=0)
         self.elevated = self.patch(android, "run_elevated", return_value=0)
 
-    def store(self, kind, off=True, root="https://ota.waydro.id"):
+    def store(self, kind, off=True, root="https://ota.waydro.id", dates=("5", "5")):
         properties = "[properties]\nwaydroid.updater.disabled = true\n" if off else ""
+        noted = "".join(f"{name}_datetime = {date}\n"
+                        for name, date in zip(("system", "vendor"), dates, strict=True) if date is not None)
         (self.state / "waydroid.cfg").write_text(
             f"[waydroid]\nsystem_ota = {root}/system/lineage/waydroid_x86_64/{kind}.json\n"
-            f"vendor_ota = {root}/vendor/waydroid_x86_64/MAINLINE.json\n{properties}", encoding="utf-8")
+            f"vendor_ota = {root}/vendor/waydroid_x86_64/MAINLINE.json\n{noted}{properties}", encoding="utf-8")
 
     def install(self, variant):
         def downloaded(host, command):
@@ -178,6 +180,18 @@ class VariantTest(AndroidTest):
                 self.assertEqual(self.download.call_args.args[1], android.init_command("gapps"))
                 self.assertNotIn(android.t("startmenu.android_replace"), printed)
 
+    def test_a_download_cut_while_extracting_is_downloaded_again(self):
+        # Both files are there, the vendor one half written: only the missing date tells.
+        for dates in (("5", "0"), ("5", None), ("0", "0")):
+            with self.subTest(dates):
+                self.store("GAPPS", dates=dates)
+                self.elevated.reset_mock()
+                self.download.reset_mock()
+                commands, printed = self.install("gapps")
+                self.assertEqual(commands, [android.prepare_command([str(image) for image in self.images])])
+                self.assertEqual(self.download.call_args.args[1], android.init_command("gapps"))
+                self.assertNotIn(android.t("startmenu.android_replace"), printed)
+
     def test_the_updater_is_turned_off_without_downloading(self):
         self.store("VANILLA", off=False)
         commands, _printed = self.install("")
@@ -185,7 +199,7 @@ class VariantTest(AndroidTest):
         self.download.assert_not_called()
 
     def test_images_of_another_source_are_kept_and_said(self):
-        self.store("VANILLA", root="https://example.org")
+        self.store("VANILLA", root="https://example.org", dates=(None, None))
         commands, printed = self.install("gapps")
         self.assertEqual(commands, [])
         self.download.assert_not_called()
@@ -374,6 +388,24 @@ class SessionTest(AndroidTest):
         self.assertEqual(android.install_apk(self.apk(), self.host()), 1)
         self.assertEqual(self.said, ["startmenu.android_session_failed"])
         output.assert_called_once_with("status")
+
+
+class DataHomeTest(AndroidTest):
+    """XDG_DATA_HOME set in Sway and not in the systemd user manager."""
+
+    def commands(self):
+        return android.session_command(), android_handler.open_command("/tmp/app.apk", "es")  # noqa: S108
+
+    def test_the_session_and_the_double_click_get_it(self):
+        setting = f"--setenv=XDG_DATA_HOME={self.directory / 'data'}"
+        for command in self.commands():
+            with self.subTest(command[-1]):
+                self.assertIn(setting, command[:command.index("--")])
+
+    def test_a_relative_one_is_not_passed(self):
+        with patch.dict(os.environ, {"XDG_DATA_HOME": "data"}):
+            for command in self.commands():
+                self.assertFalse([part for part in command if "XDG_DATA_HOME" in part])
 
 
 class RemoveTest(AndroidTest):
