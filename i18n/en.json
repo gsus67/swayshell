@@ -240,6 +240,8 @@
   "display.last_output": "This is the only display turned on: it cannot be turned off.",
   "display.layout_keep": "Keep and save this layout? The previous one will be restored in {seconds} s.",
   "display.layout_keep_unsaved": "Keep this layout? It will not be saved yet. The previous one will be restored in {seconds} s.",
+  "display.list_collapsed": "List collapsed",
+  "display.list_expanded": "List expanded",
   "display.mode_change": "Use mode {mode}",
   "display.mode_keep": "Keep and save mode {mode}? {previous} will be restored in {seconds} s.",
   "display.mode_keep_unsaved": "Keep mode {mode}? It will not be saved yet. {previous} will be restored in {seconds} s.",

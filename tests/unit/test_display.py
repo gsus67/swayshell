@@ -901,6 +901,10 @@ ShellRoot {
                 panel.openRow = open;
             }
             else if (verb === "flip") panel.rotate(panel.outputs[Number(value)], "180");
+            // «spoken:fila» dice lo que anuncia su cabecera y «activate:fila» la pulsa como un lector de pantalla.
+            else if (verb === "spoken")
+                console.info("DISPLAY_SPOKEN " + find(panel, value).Accessible.description);
+            else if (verb === "activate") find(panel, value).Accessible.pressAction();
             else if (verb === "expire") panel.revertLeft = 0;
             // «press» y «focus» llevan «objectName/índice de pantalla»; el panel solo muestra los
             // ajustes de la pantalla elegida, así que antes se elige. El lienzo se «pulsa» moviendo
@@ -2690,6 +2694,18 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual(self.logged(output, "DISPLAY_CAN"),
                          ["displayPower true", "displayVrr false", "displayScale1.2 none", "displayScale1.2 true",
                           "displayScale1.2 none", "displayAngle90 true"])
+
+    def test_a_screen_reader_opens_and_closes_a_row_and_hears_whether_it_is_open(self):
+        row, can = "displayRowScale", "can:displayScale1.2"
+        steps = ["idle", f"spoken:{row}", f"activate:{row}", f"spoken:{row}", can,
+                 f"activate:{row}", f"spoken:{row}", can]
+        output = self.check_writes([], steps, [], [])
+        states = {json.loads((ROOT / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
+                  [f"display.list_{state}"]: state
+                  for language in ("es", "en") for state in ("collapsed", "expanded")}
+        self.assertEqual([states.get(spoken) for spoken in self.logged(output, "DISPLAY_SPOKEN")],
+                         ["collapsed", "expanded", "collapsed"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScale1.2 true", "displayScale1.2 none"])
 
     def test_a_switched_off_screen_chosen_offers_only_to_switch_it_on(self):
         steps = self.OFF_KEPT + ["look", "can:displayPower"]

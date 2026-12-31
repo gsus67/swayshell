@@ -1080,6 +1080,9 @@ Item {
             activeFocusOnTab: setting.openable
             Accessible.role: setting.openable ? Accessible.Button : Accessible.StaticText
             Accessible.name: setting.label + ": " + setting.value
+            accessibleDescription: setting.openable
+                ? I18n.t(setting.open ? "display.list_expanded" : "display.list_collapsed") : ""
+            Accessible.onPressAction: setting.toggle(Qt.TabFocusReason)
 
             function press(event: var): void {
                 if (!event.isAutoRepeat)

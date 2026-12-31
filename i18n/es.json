@@ -240,6 +240,8 @@
   "display.last_output": "Es la única pantalla encendida: no se puede apagar.",
   "display.layout_keep": "¿Mantener y guardar esta disposición? Se restaurará la anterior en {seconds} s.",
   "display.layout_keep_unsaved": "¿Mantener esta disposición? Aún no se guardará. Se restaurará la anterior en {seconds} s.",
+  "display.list_collapsed": "Lista plegada",
+  "display.list_expanded": "Lista desplegada",
   "display.mode_change": "Usar el modo {mode}",
   "display.mode_keep": "¿Mantener y guardar el modo {mode}? Se restaurará {previous} en {seconds} s.",
   "display.mode_keep_unsaved": "¿Mantener el modo {mode}? Aún no se guardará. Se restaurará {previous} en {seconds} s.",
