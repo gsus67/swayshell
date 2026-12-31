@@ -1273,6 +1273,17 @@ el lanzador usa el icono genérico. `scripts/bundle-icons.py`, herramienta manua
 este anclaje. Lo comprueban `test_launcher_requests_connect_only_to_the_addresses_checked_as_public`
 y, con un `curl` real contra un servidor local, `test_real_curl_connects_to_the_checked_address_whatever_the_form_of_the_name`.
 
+La única salvedad es un servidor de tu red local que escribes tú: una IP privada (`10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16` o `fc00::/7`), o un nombre `.local` o `.lan` cuyas direcciones son
+todas de esas redes (las IPv6 de enlace local se descartan). Solo para ese nombre y ese puerto `curl`
+admite cualquier certificado (`--insecure`: autofirmado o de otro nombre, como el de muchos NAS), así que
+alguien dentro de tu red podría suplantarlo y darte otro icono; lo recibido se valida igual y no se
+ejecuta. La página sigue como mucho cinco redirecciones dentro del mismo origen (conserva la consulta que
+indique el servidor) y sus enlaces se resuelven contra la dirección final. No se envían cookies ni
+credenciales. El propio equipo (`localhost`, `127.0.0.1`), las direcciones de enlace local y los nombres
+sin esos sufijos no entran en la salvedad. Lo comprueba, con `curl` real y un certificado autofirmado,
+`test_a_local_server_with_a_self_signed_certificate_gives_its_icon_to_the_web_app`.
+
 Los SVG, también los empaquetados, se validan con una lista blanca: lo que no
 figura en ella se rechaza. Además deben ser XML bien formado para un lector con
 espacios de nombres: todo prefijo declarado (`xlink:href` exige `xmlns:xlink`) y
