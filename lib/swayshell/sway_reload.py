@@ -40,19 +40,25 @@ PROC = Path("/proc")
 
 
 @contextmanager
-def deferred_stop():
+def deferred_stop(on_signal=None):
     """Hold back the signals that would end the process between a write and its check.
 
     Yields the list of those received, so that the caller puts the previous files back
     and empties it. One left unanswered is delivered when the block ends.
-    Ignored signals stay ignored.
+    Ignored signals stay ignored. `on_signal` is told of each one as it arrives, and must not raise.
     """
     received = []
     previous = {}
+
+    def hold(number, _frame):
+        received.append(number)
+        if on_signal is not None:
+            on_signal(number)
+
     try:
         for signum in STOP_SIGNALS:
             if signal.getsignal(signum) != signal.SIG_IGN:
-                previous[signum] = signal.signal(signum, lambda number, _frame: received.append(number))
+                previous[signum] = signal.signal(signum, hold)
         yield received
     finally:
         # Blocked meanwhile: a handler already back must not raise and leave the others unrestored.

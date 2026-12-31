@@ -2205,8 +2205,10 @@ de instalación `app/shell/shell.qml` cuando apunta a este árbol, conservando
 el enlace de instalación igual que la unidad. Sin sesión ni servicio se
 puede generar el estado fuera de línea. La unidad ejecuta
 `apply --if-missing` antes de arrancar: genera `resolved.json` si falta, no es
-válido o tiene algún módulo externo (su código se comprueba en cada arranque),
-sin esperar un IPC que todavía no existe; no permite preparar con el servicio
+válido, tiene algún módulo externo (su código se comprueba en cada arranque) o se
+han editado a mano `config.json` o los temas después de publicarlo (si la edición
+no se puede validar, avisa y conserva el anterior), sin esperar un IPC que
+todavía no existe; no permite preparar con el servicio
 activo. Ese arranque puede modificar la configuración de Sway para añadir los
 atajos nuevos: si usa la base de swayshell y no se cambió ni añadió ningún
 atajo, los escribe una vez y, si hay sesión, la recarga. Si el archivo está

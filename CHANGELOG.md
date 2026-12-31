@@ -14,7 +14,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   registran los programas de Windows o se reinicia, primero acaba ese paso y después se restaura la
   versión anterior; una segunda pulsación tampoco corta la restauración. Antes la orden en curso podía
   morir a medias y dejar archivos de las dos versiones mezclados o `.git/index.lock`, que impedía la
-  restauración.
+  restauración. Tras Ctrl+C se avisa de que se está terminando ese paso.
+- **Interrumpir justo al apartar una copia con cambios ya dice dónde ha quedado** (#677). Al actualizar
+  una copia publicada que se había modificado, la interrupción espera a que se muestre la ruta de la copia
+  guardada.
+- **Las ediciones a mano de `config.json` y de los temas se aplican al arrancar** (#677). `apply
+  --if-missing` reconstruye los ajustes si esos archivos son posteriores a los publicados. Si la edición
+  no se puede validar, avisa y conserva los anteriores.
 - **El instalador y el desinstalador comprueban dos carpetas más antes de escribir o borrar** (#677).
   `~/.local/state/swayshell`, donde se anota la instalación terminada aunque `XDG_STATE_HOME` sea otra, y
   la de la extensión de Nautilus: si un enlace las saca de la carpeta personal, se detienen sin cambiar
@@ -24,7 +30,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Borrar la carpeta de módulos no cuesta el resto de los ajustes** (#677). En el siguiente arranque en el que
   haya que reconstruir la configuración, se dejan fuera los módulos que `config.json` nombra y ya no
   están, también los que solo figuran en `bar.overflow`, y lo demás se conserva; en `config.json` siguen
-  nombrados. Mientras sea así, los cambios de ajustes los señalan como desconocidos.
+  nombrados. Mientras sea así, cualquier cambio de ajustes se rechaza señalándolos como desconocidos; se
+  resuelve con `swayshellctl disable <id>` para cada uno.
 - **La retirada de módulos antiguos se guarda aunque falten otros** (#677). Si `config.json` nombraba a la
   vez módulos retirados y módulos que ya no están, la retirada no se guardaba y se repetía en cada
   arranque.

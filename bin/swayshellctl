@@ -291,7 +291,26 @@ def check_runtime_file(path):
         raise ConfigError(t("cli.runtime_regular"))
 
 
-def valid_runtime(path, modules_dir):
+def edited_since(path, config_dir):
+    """Whether config.json or a user theme changed after the runtime at `path` was published."""
+    themes = config_dir / "themes"
+    try:
+        published = path.lstat().st_mtime_ns
+        sources = [config_dir / "config.json", themes, *themes.glob("*.json")]
+    except OSError:
+        return False
+    for source in sources:
+        # A linked file (dotfiles) changes by editing its target or by pointing the link elsewhere.
+        for read in (source.lstat, source.stat):
+            try:
+                if read().st_mtime_ns > published:
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def valid_runtime(path, modules_dir, *, check_edits=True):
     check_runtime_file(path)
     try:
         data = load_json(path)
@@ -348,6 +367,8 @@ def valid_runtime(path, modules_dir):
         return False
     # External code is checked again even if its folder is gone: a removed or revoked module must not load.
     if any(entry.get("external") for entry in data["modules"].values()):
+        return False
+    if check_edits and edited_since(path, modules_dir.parent):
         return False
     try:
         modules_modified = modules_dir.lstat().st_mtime_ns
@@ -2310,9 +2331,12 @@ def execute(args, config_dir):
 
     with state_lock(state_dir):
         state_path = state_dir / "resolved.json"
-        if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules")
+        edited = False
+        if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules", check_edits=False)
                 and config_needs_no_retirement(config_path)):
-            return 0
+            edited = edited_since(state_path, config_dir)
+            if not edited:
+                return 0
         arrangement = saved = None
         preset = ARRANGEMENTS.get(args.action)
         if preset is not None:
@@ -2364,6 +2388,10 @@ def execute(args, config_dir):
                                               config_dir, args.action)
                 except ConfigError:
                     pass  # something else is wrong too: safe start
+            if recovered is None and edited:
+                # A mistake made by hand must not replace settings that still work.
+                print(t("cli.edit_rejected", error=plain_text(str(error), 180)), file=sys.stderr)
+                return 0
             if recovered is None:
                 print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
                 # The language config.json still fixes, else the system's (as in the installer), not the default's.

@@ -1022,6 +1022,8 @@ class ShellUpdateTests(unittest.TestCase):
                         self.assertEqual(finished, [phase])
                         self.assertEqual(status, 1, output)
                         self.assertIn("restored", output)
+                        # Only Ctrl+C has someone waiting at the terminal.
+                        self.assertEqual("Finishing the current step" in output, signum == signal.SIGINT, output)
                         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
                         self.assertIs(signal.getsignal(signum), unguarded)
                     finally:
@@ -2658,6 +2660,31 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertEqual(status, 1, output)
                 self.assertEqual(len(calls), 4, calls)
                 self.assertEqual(self.snapshot(), before)
+
+    def test_termination_right_after_the_swap_still_says_where_the_copy_went(self):
+        self.published_copy()
+        self.newer_version()
+        (self.clone / "first").write_text("personal edit")
+        guard, swaps = shell_update.recovery_guard, []
+
+        @contextmanager
+        def swap_then_interrupt():
+            with guard():
+                yield
+            if not swaps:
+                swaps.append(True)
+                os.kill(os.getpid(), signal.SIGINT)
+
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            with patch.object(shell_update, "recovery_guard", swap_then_interrupt):
+                status, output, _ = self.run_update("y")
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        self.assertEqual(status, 1, output)
+        backup, = (item for item in self.clone.parent.iterdir() if item != self.clone)
+        self.assertEqual((backup / "first").read_text(), "personal edit")
+        self.assertIn(str(backup), output)
 
     def test_published_copy_edited_during_the_prompt_is_not_replaced(self):
         self.published_copy()

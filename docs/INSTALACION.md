@@ -783,7 +783,10 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
 
 Al arrancar, la unidad ejecuta `swayshellctl apply --if-missing`. Conserva un
 `resolved.json` válido, o lo reconstruye desde `config.json` si falta, está
-dañado o tiene algún módulo externo. Si tampoco puede validar `config.json`, arranca en modo seguro con
+dañado, tiene algún módulo externo o se han editado a mano `config.json` o los
+temas después de publicarlo. Si la edición no se puede validar, avisa y conserva
+el `resolved.json` anterior. Si no hay uno válido y tampoco puede validar
+`config.json`, arranca en modo seguro con
 los valores por defecto y los módulos integrados. El idioma es el `es` o `en` que
 fije un `config.json` que sea JSON válido o, si no fija ninguno, el del sistema (la
 regla de la sección de instalación de arriba). El archivo del usuario se

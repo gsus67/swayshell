@@ -493,16 +493,24 @@ def update_signal_guard():
             signal.signal(signum, handler)
 
 
-def critical_step():
+def critical_step(notice):
     """Hold back termination until the command in progress has ended, then deliver it.
 
     An exception raised inside subprocess.run kills its child with SIGKILL, and a killed `git merge`
     leaves index.lock behind, which blocks the rollback. This only protects the updater: the command
     must also run in its own session, out of reach of the signals sent to the whole process group.
+    `notice` is printed on Ctrl+C, so that the wait does not look like a key that did nothing.
     """
     if threading.current_thread() is not threading.main_thread():
         return nullcontext()
-    return deferred_stop()
+
+    def announce(signum):
+        if signum == signal.SIGINT:
+            # Raising from a signal handler would kill the command being protected.
+            with suppress(OSError, RuntimeError, ValueError):
+                print(notice, flush=True)
+
+    return deferred_stop(announce)
 
 
 def has_own_commits(repo, current, target, installed):
@@ -611,7 +619,8 @@ def apply_adoption(adoption, directory):
         return
     fresh = directory / "swayshell-src"
     fresh.mkdir()
-    run_git(git_args("--git-dir", str(git_dir), "--work-tree", str(fresh), "checkout-index", "--all", "--index"))
+    run_git(git_args("--git-dir", str(git_dir), "--work-tree", str(fresh), "checkout-index", "--all", "--index"),
+            detached=True)
     os.chmod(fresh, stat.S_IMODE(worktree.stat().st_mode))
     os.rename(git_dir, fresh / ".git")
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -800,9 +809,13 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         raise UpdateError("startmenu.shell_update_changed")
     # Before an adoption moves or changes the copy, not only before the merge.
     check_state_links(directory)
+    # Translated now: the merge can restore or replace the catalogues.
+    stopping = t("startmenu.shell_update_finishing_step")
     if adoption:
         # Only now, confirmed and with everything downloaded, is the copy touched.
-        apply_adoption(adoption, repo.git_dir.parents[1])
+        # Held back: the person must be told where their copy went before the update stops.
+        with critical_step(stopping):
+            apply_adoption(adoption, repo.git_dir.parents[1])
         repo = locate(path)
         if repo != final or checkout_state(repo)[2] != current:
             raise UpdateError("startmenu.shell_update_changed")
@@ -813,22 +826,22 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     with update_signal_guard():
         try:
             progress("startmenu.shell_update_installing")
-            with critical_step():
+            with critical_step(stopping):
                 run_git(merge, error="startmenu.shell_update_merge_failed", detached=True)
             progress("startmenu.shell_update_applying")
-            with critical_step():
+            with critical_step(stopping):
                 run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
             handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
             try:
-                with critical_step():
+                with critical_step(stopping):
                     run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
                             "install.default_app_failed")
             except (UpdateError, OSError, ConfigError) as exc:
                 print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
                 print_lines(error_detail(exc), file=sys.stderr)
             progress("startmenu.shell_update_restarting")
-            with critical_step():
+            with critical_step(stopping):
                 run_cli(cli, restart, "startmenu.shell_update_restart_failed")
         except (UpdateError, OSError, ConfigError, KeyboardInterrupt) as failure:
             try:
