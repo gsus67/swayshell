@@ -239,8 +239,8 @@ class VpnTests(unittest.TestCase):
         # "missing" bytes: the file shrank after its size was checked.
         for modify_code, down_code, missing, message in (
             (0, 0, 0, ""), (1, 0, 0, "vpn.remember_failed"), (1, 4, 0, "vpn.remember_failed"),
-            (0, 0, 1, "vpn.import_failed"), (1, 0, 1, "vpn.remember_failed"),
-            (1, 4, 1, "vpn.remember_failed"),
+            (0, 0, 1, "vpn.import_failed"), (1, 0, 1, "vpn.import_failed vpn.remember_failed"),
+            (1, 4, 1, "vpn.import_failed vpn.remember_failed"),
         ):
             commands = []
 
@@ -295,8 +295,9 @@ class VpnTests(unittest.TestCase):
         both = "vpn.action_failed vpn.remember_failed"
         for active, read_code, missing, modify_code, message in (
             (True, 0, 0, 0, "vpn.action_failed"), (False, 0, 0, 0, ""),
-            (False, 1, 0, 0, "vpn.action_failed"), (True, 0, 1, 0, "vpn.action_failed"),
-            (False, 0, 1, 0, "vpn.import_failed"), (True, 0, 0, 1, both), (True, 0, 1, 1, both),
+            (False, 1, 0, 0, "vpn.action_failed"), (True, 0, 1, 0, "vpn.import_failed vpn.action_failed"),
+            (False, 0, 1, 0, "vpn.import_failed"), (True, 0, 0, 1, both),
+            (True, 0, 1, 1, f"vpn.import_failed {both}"),
         ):
             def nmcli(*arguments, capture=False, active=active, read_code=read_code,
                       modify_code=modify_code, **_):
@@ -552,7 +553,7 @@ class VpnTests(unittest.TestCase):
         for outcome, modify_code, message in (
             (subprocess.TimeoutExpired("nmcli", 18), 0, "vpn.import_failed"),
             (subprocess.CompletedProcess([], 3), 0, "vpn.import_failed"),
-            (subprocess.TimeoutExpired("nmcli", 18), 1, "vpn.remember_failed"),
+            (subprocess.TimeoutExpired("nmcli", 18), 1, "vpn.import_failed vpn.remember_failed"),
         ):
             commands = []
 
@@ -585,8 +586,9 @@ class VpnTests(unittest.TestCase):
         new = "0b9d6f0e-1c2a-4b3c-8d4e-5f6a7b8c9d0e"
         # The import times out, "down" fails and the profile may or may not remain active.
         for modify_code, active, message in (
-            (0, True, "vpn.action_failed"), (1, True, "vpn.action_failed vpn.remember_failed"),
-            (0, False, "vpn.import_failed"), (1, False, "vpn.remember_failed"),
+            (0, True, "vpn.import_failed vpn.action_failed"),
+            (1, True, "vpn.import_failed vpn.action_failed vpn.remember_failed"),
+            (0, False, "vpn.import_failed"), (1, False, "vpn.import_failed vpn.remember_failed"),
         ):
             commands = []
 

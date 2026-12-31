@@ -201,7 +201,8 @@ def _turn_off_new(existing):
             if str(error) != "vpn.remember_failed":
                 failed.add("vpn.action_failed")
     if failed:
-        raise VpnError(" ".join(sorted(failed)))
+        # The import failed too: say so along with what could not be done about its profile.
+        raise VpnError(" ".join(["vpn.import_failed", *sorted(failed)]))
 
 
 def _import_descriptor(descriptor, size, alias):
@@ -258,8 +259,11 @@ def _import_descriptor(descriptor, size, alias):
         raise
     if remaining:
         # The file shrank, but nmcli added a profile anyway: it must not stay connected.
-        # A failure of _keep_off is the one to report: without its UUID, that the choice could not be saved.
-        _keep_off(output)
+        # What _keep_off could not do is reported too: without its UUID, that the choice could not be saved.
+        try:
+            _keep_off(output)
+        except VpnError as error:
+            raise VpnError(f"vpn.import_failed {error}") from error
         raise VpnError("vpn.import_failed")
     return output
 

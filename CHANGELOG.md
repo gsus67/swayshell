@@ -21,7 +21,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la orden en curso. La importación funciona además desde archivos que no admiten la copia directa.
 - **VPN: avisos al importar** (#688). Si no se puede desconectar el perfil que haya quedado, se avisa de
   ello, junto con el aviso de que no se pudo guardar tu elección cuando también ocurre: tanto si la
-  importación falla o el archivo se acorta mientras se lee como si termina bien.
+  importación falla o el archivo se acorta mientras se lee como si termina bien. Si ha fallado o el
+  archivo se ha acortado, esos avisos van además precedidos del de que no se pudo importar.
 - **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
 - **Avisos de ruff** (#688). Se corrigen los tres avisos del código y las pruebas de la VPN, sin cambiar
   su comportamiento.
