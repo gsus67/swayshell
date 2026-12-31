@@ -33,7 +33,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   haya que reconstruir la configuración, se dejan fuera los módulos que `config.json` nombra y ya no
   están, también los que solo figuran en `bar.overflow`, y lo demás se conserva; en `config.json` siguen
   nombrados. Mientras sea así, cualquier cambio de ajustes se rechaza señalándolos como desconocidos; se
-  resuelve con `swayshellctl disable <id>` para cada uno.
+  resuelve con un solo `swayshellctl disable <id>` de cualquiera de ellos, que quita todos los ausentes.
 - **La retirada de módulos antiguos se guarda aunque falten otros** (#677). Si `config.json` nombraba a la
   vez módulos retirados y módulos que ya no están, la retirada no se guardaba y se repetía en cada
   arranque.
