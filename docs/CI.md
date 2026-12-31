@@ -116,7 +116,8 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   mensajes y nombres de sus commits y en su título y cuerpo; además, autor y
   confirmante de cada commit deben usar una dirección noreply de GitHub. El
   registro solo dice archivo y línea o hash del commit, nunca el valor. En las
-  imágenes PNG, JPEG y WEBP revisa los metadatos, no los píxeles comprimidos. La
+  imágenes PNG, JPEG y WEBP revisa los metadatos, no los píxeles comprimidos; un
+  texto comprimido de un PNG dañado o cortado también lo hace fallar. La
   lógica y las excepciones explícitas están en `tests/privacy_check.py` y las
   comprueba `tests/unit/test_privacy_check.py`. No revisa el contenido que un
   commit intermedio añade y otro posterior quita.

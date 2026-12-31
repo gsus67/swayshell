@@ -60,9 +60,11 @@ SESSIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     # Líneas de cola de commit con la sesión del asistente.
     (r"^[\s>*-]*(?:aider|amp|chatgpt|claude|codex|copilot|cursor|gemini|grok|opencode)"
      r"-(?:chat|conversation|session|thread)(?:-(?:id|url))?\s*:\s*\S"),
-    # Identificador de sesión suelto y orden para reanudarla.
+    # Identificador de sesión suelto y orden para reanudarla, con opciones o subcomandos en medio (con tope:
+    # sin él, una línea larga cuesta un tiempo cuadrático).
     r"session_01[A-Za-z0-9]{20,}",
-    r"(?:claude|codex)\s+(?:--resume|resume|--session-id|-r)[\s=]+[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+    (r"(?:claude|codex)\s(?:[^\n]{0,200}?\s)?(?:--resume|resume|--session-id|-r)[\s=]+[\"']?"
+     r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
 ))
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -73,15 +75,14 @@ JPEG_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
 
 
 def inflate(data: bytes) -> bytes:
-    """Abre un texto comprimido de un PNG; si está dañado o cortado se revisa tal cual."""
+    """Abre un texto comprimido de un PNG, con lo que lo siga; si está dañado o cortado, el control falla."""
     decompressor = zlib.decompressobj()
-    try:
-        text = decompressor.decompress(data, MAX_TEXT)
-    except zlib.error:
-        return data
+    text = decompressor.decompress(data, MAX_TEXT)
     if len(text) >= MAX_TEXT:
         raise ValueError("texto comprimido demasiado grande")
-    return text if decompressor.eof else data
+    if not decompressor.eof:
+        raise ValueError("texto comprimido cortado")
+    return text + b"\n" + decompressor.unused_data
 
 
 def png_parts(data: bytes) -> Iterator[bytes]:
@@ -90,6 +91,8 @@ def png_parts(data: bytes) -> Iterator[bytes]:
     while position + 12 <= len(data):
         end = position + 12 + int.from_bytes(data[position:position + 4], "big")
         if end > len(data):
+            if data[position + 4:position + 8] in {b"zTXt", b"iTXt"}:
+                raise ValueError("bloque de texto PNG cortado")
             break
         kind, body = data[position + 4:position + 8], data[position + 8:end - 4]
         position = end
@@ -228,7 +231,8 @@ def check_commits(root: Path, base: str, head: str) -> Iterator[str]:
         sha, author, committer, author_name, committer_name, message = fields[start:start + 6]
         for role, email in (("autor", author), ("confirmante", committer)):
             if not GITHUB_NOREPLY.fullmatch(email):
-                yield f"commit {sha}: el correo del {role} no es una dirección noreply de GitHub"
+                yield (f"commit {sha}: el correo del {role} no es una dirección noreply de GitHub (pon la tuya, de "
+                       "Settings > Emails, en git config user.email y rehaz el commit con --reset-author)")
         for reason in sorted({reason for _, reason in scan(f"{author_name}\n{committer_name}\n{message}")}):
             yield f"commit {sha}: {reason} en el mensaje o en los nombres"
 

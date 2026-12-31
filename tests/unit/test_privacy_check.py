@@ -98,6 +98,10 @@ class ScanTest(unittest.TestCase):
             "session_" + "01" + "A1b2" * 6,
             "claude" + " --resume " + uuid,
             "claude" + " -r " + uuid,
+            "claude" + " -p --resume " + uuid,
+            "claude" + " --model opus --resume " + uuid,
+            "codex" + " exec resume " + uuid,
+            "claude" + ' --resume="' + uuid + '"',
         )
         for text in samples:
             with self.subTest(text=text[:12]):
@@ -130,6 +134,7 @@ class ImageTest(unittest.TestCase):
         samples = {
             "tEXt": png((b"tEXt", b"Author\0" + value)),
             "zTXt": png((b"zTXt", b"Author\0\0" + packed)),
+            "tras el zlib": png((b"zTXt", b"Author\0\0" + zlib.compress(b"limpio") + value)),
             "iTXt": png((b"iTXt", b"Author\0\0\0\0\0" + value)),
             "iTXt comprimido": png((b"iTXt", b"Author\0\x01\0es\0Autor\0" + packed)),
             "eXIf": png((b"IDAT", b"x"), (b"eXIf", value)),
@@ -147,6 +152,18 @@ class ImageTest(unittest.TestCase):
         data = png((b"zTXt", b"k\0\0" + zlib.compress(b" " * privacy_check.MAX_TEXT)))
         with self.assertRaises(ValueError):
             privacy_check.without_pixels(data)
+
+    def test_damaged_compressed_text_fails_closed(self):
+        packed = zlib.compress(PERSON.encode())
+        samples = {
+            "zTXt sin final": png((b"zTXt", b"k\0\0" + packed[:-4])),
+            "iTXt sin final": png((b"iTXt", b"k\0\x01\0\0\0" + packed[:-4])),
+            "suma errónea": png((b"zTXt", b"k\0\0" + packed[:-1] + bytes([packed[-1] ^ 1]))),
+            "bloque cortado": png((b"zTXt", b"k\0\0" + packed))[:-8],
+        }
+        for name, data in samples.items():
+            with self.subTest(name=name), self.assertRaises((ValueError, zlib.error)):
+                privacy_check.without_pixels(data)
 
 
 class CheckTest(unittest.TestCase):
