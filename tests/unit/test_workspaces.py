@@ -71,8 +71,19 @@ ShellRoot {
         }
     }
 
-    function snapshot() {
-        const delegates = bar.children[1].children.filter(item => item.workspaceIndicator);
+    Item {
+        Workspaces.Widget {
+            id: otherBar
+            settings: ({count: 5})
+            screen: ({name: "OTHER"})
+            services: bar.services
+            width: implicitWidth
+            height: Theme.controlHeight
+        }
+    }
+
+    function snapshot(widget = bar) {
+        const delegates = widget.children[1].children.filter(item => item.workspaceIndicator);
         return {
             foreground: Theme.barForeground.toString(), muted: Theme.muted.toString(),
             accent: Theme.barAccent.toString(), warning: Theme.warning.toString(), flat: Theme.swayLook,
@@ -84,8 +95,12 @@ ShellRoot {
                             caption = line;
                     }
                 }
+                const line = button.children.find(item => item.objectName === "occupiedMark");
                 return {label: caption.text, ink: caption.color.toString(),
                     opacity: button.opacity * caption.opacity,
+                    mark: line !== undefined && line.visible && line.width > 0 && line.height > 0,
+                    markInk: line !== undefined ? line.color.toString() : "",
+                    markInside: line !== undefined && line.y >= 0 && line.y + line.height <= button.height,
                     accent: button.showWorkspaceMarker ? button.children[0].color.toString()
                         : button.border.width > 0 ? button.border.color.toString() : button.color.toString(),
                     accented: button.showWorkspaceMarker || button.color.a > 0 || button.border.width > 0};
@@ -110,18 +125,28 @@ ShellRoot {
                 number, name: String(number), monitor: {name: "TEST"}, active: number === 3,
                 urgent: false, occupied: occupied.has(String(number))
             }));
+            for (const [number, inUse, active] of [[1, true, false], [4, false, true]])
+                values.push({number, name: String(number), monitor: {name: "OTHER"}, active,
+                             urgent: false, occupied: inUse});
             bar.services = {workspaces: {values}};
             const snapshots = [];
-            for (const theme of ["cielo", "retro-terminal"]) {
+            for (const theme of ["cielo", "crystalshell", "eleven", "retro-terminal"]) {
                 Theme.themeName = theme;
-                for (const mode of ["transparent", "glass"]) {
-                    Theme.background = {mode, color: "auto", transparency: mode === "transparent" ? 100 : 60};
-                    for (const look of ["swayshell", "catppuccin"]) {
-                        Theme.barLook = look;
-                        snapshots.push(Object.assign({theme, mode}, snapshot()));
+                for (const panelMode of ["dark", "light"]) {
+                    Theme.panelMode = panelMode;
+                    for (const mode of ["solid", "transparent", "glass"]) {
+                        Theme.background = {mode, color: "auto",
+                                            transparency: mode === "transparent" ? 100 : 60};
+                        for (const look of ["swayshell", "catppuccin"]) {
+                            Theme.barLook = look;
+                            snapshots.push(Object.assign({theme, panelMode, mode, other: snapshot(otherBar).buttons},
+                                                         snapshot()));
+                        }
                     }
                 }
             }
+            Theme.themeName = "retro-terminal";
+            Theme.panelMode = "dark";
             Theme.barLook = "swayshell";
             bar.services = {workspaces: {values: values.map(workspace => {
                 if (workspace.number === 2)
@@ -154,25 +179,43 @@ ShellRoot {
                         if "RESULT " in line), None)
         self.assertIsNotNone(payload, output)
         result = json.loads(payload)
-        self.assertEqual(len(result["snapshots"]), 8)
+        self.assertEqual(len(result["snapshots"]), 48)
         expected_foregrounds = {"cielo": "#ffffff", "retro-terminal": "#cdd6f4"}
         for state in result["snapshots"]:
-            with self.subTest(theme=state["theme"], mode=state["mode"], flat=state["flat"]):
+            with self.subTest(theme=state["theme"], light=state["panelMode"], mode=state["mode"],
+                              flat=state["flat"]):
                 self.assertEqual([button["label"] for button in state["buttons"]], list("12345"))
                 empty, occupied, active, absent, floating = state["buttons"]
-                self.assertEqual(occupied["ink"], expected_foregrounds[state["theme"]])
+                if state["panelMode"] == "dark" and state["theme"] in expected_foregrounds:
+                    self.assertEqual(occupied["ink"], expected_foregrounds[state["theme"]])
+                self.assertEqual(occupied["ink"], state["foreground"])
                 self.assertEqual(floating["ink"], state["foreground"])
+                # In use is told by a line, not by the ink alone; the current one has its own marker.
+                self.assertEqual([button["mark"] for button in state["buttons"]],
+                                 [False, True, False, False, True])
+                for button in (occupied, floating):
+                    self.assertEqual(button["markInk"], button["ink"])
+                    self.assertTrue(button["markInside"])
+                # The other screen marks its own current and occupied workspaces.
+                self.assertEqual([button["mark"] for button in state["other"]],
+                                 [True, False, False, False, False])
+                self.assertEqual([button["accented"] for button in state["other"]],
+                                 [False, False, False, True, False])
+                self.assertEqual([button["accented"] for button in state["buttons"]],
+                                 [False, False, True, False, False])
                 self.assertEqual(occupied["opacity"], 1)
                 for button in (empty, absent):
                     self.assertEqual(button["ink"], state["muted"])
                     self.assertNotEqual(button["ink"], occupied["ink"])
-                    # Told apart by the muted ink alone: Theme.muted keeps 4.5:1 on the bar, a faded one would not.
+                    # The muted ink is never faded: Theme.muted keeps 4.5:1 on the bar, a faded one would not.
                     self.assertEqual(button["opacity"], 1)
                 self.assertTrue(active["accented"])
                 self.assertEqual(active["accent"], state["accent"])
                 self.assertFalse(occupied["accented"])
         updated = result["updated"]
         self.assertEqual(updated["buttons"][1]["ink"], updated["muted"])
+        self.assertFalse(updated["buttons"][1]["mark"])
+        self.assertFalse(updated["buttons"][2]["mark"])
         self.assertEqual(updated["buttons"][2]["ink"], updated["warning"])
         self.assertTrue(updated["buttons"][2]["accented"])
         self.assertEqual(updated["buttons"][2]["accent"], updated["accent"])

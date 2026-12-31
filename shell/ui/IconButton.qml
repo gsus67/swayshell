@@ -37,6 +37,8 @@ Rectangle {
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
     property bool compact: false
     property bool workspaceIndicator: false
+    // A workspace with windows: told by a line under its number, never by the ink alone.
+    property bool occupied: false
     // The owner paints the background, so the ink stays the normal one.
     property bool externalSurface: false
     // Zero keeps the theme's icon size.
@@ -251,6 +253,20 @@ Rectangle {
             color: Theme.barForeground
             visible: button.stateShape === "single" || button.stateShape === "double"
         }
+    }
+
+    // The muted ink of an empty workspace is too close to the foreground in some themes to tell it from one
+    // in use, so this line does. The current one needs none: it has its own marker or fill. The state mark
+    // takes this place while it shows.
+    Rectangle {
+        objectName: "occupiedMark"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height) / 2 - height) / 2))
+        width: Math.round(10 * Theme.barScale)
+        height: Math.max(2, Theme.scaled(2))
+        color: caption.color
+        visible: button.workspaceIndicator && button.occupied && !button.highlighted && !button.stateMarked
     }
 
     HoverHandler {

@@ -54,10 +54,11 @@ BarModule {
             required property var modelData
 
             readonly property var workspace: modelData.workspace
-            readonly property bool inUse: highlighted || workspace?.occupied === true
+            readonly property bool inUse: highlighted || occupied
 
             compact: true
             workspaceIndicator: true
+            occupied: workspace?.occupied === true
             width: widget.vertical ? buttonColumn.width : implicitWidth
             height: widget.vertical ? implicitHeight : buttonRow.height
             elideLabel: widget.vertical
@@ -67,8 +68,8 @@ BarModule {
             highlighted: workspace !== null && workspace.active
             urgent: workspace !== null && workspace.urgent
             border.width: highlighted && urgent && flatControl ? Theme.borderWidth : 0
-            // An empty workspace is told apart by the muted ink, never by fading the label: a faded ink
-            // would fall under the 4.5:1 that the bar keeps for Theme.muted.
+            // An empty workspace takes the muted ink, never a faded label: a faded ink would fall under the
+            // 4.5:1 that the bar keeps for Theme.muted. One in use also has a line (IconButton.occupied).
             contentColor: inUse ? Theme.barForeground : Theme.muted
             onClicked: if (!widget.suppressClick)
                 widget.services?.workspaces?.activate(modelData, widget.screen.name)

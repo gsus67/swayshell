@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La barra vuelve a distinguir las áreas en uso (#687).** Las áreas con ventanas y las vacías solo se
+  diferenciaban por el tono del número, casi igual en algunos temas. Ahora las que tienen ventanas llevan
+  además una línea bajo el número, en todos los temas, con barra sólida o de cristal y en cada pantalla.
+  El área actual mantiene su cuadrado de acento (o su relleno) y no lleva línea.
+
 ## v0.1.139
 
 - **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de
