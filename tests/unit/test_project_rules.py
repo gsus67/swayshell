@@ -884,6 +884,13 @@ URL ya es una); con el `curl` del sistema, solo por `https`, en el mismo origen,
 sin seguir redirecciones, comprobando antes que el nombre resuelve a direcciones
 públicas y con límite de tamaño; lo descargado se valida y no se ejecuta. Nada
 automático ni al arrancar; los accesos del catálogo usan su icono empaquetado.
+Única salvedad, el servidor de la red local que la persona escribe (una IP
+privada, o un nombre `.local` o `.lan` que solo resuelve a direcciones privadas):
+solo para ese nombre y puerto se admite cualquier certificado, también
+autofirmado, se conecta a sus direcciones privadas y la página sigue como mucho
+cinco redirecciones del mismo origen; sin cookies ni credenciales. La salvedad
+vale exclusivamente para coger el icono del sitio (la página y su manifiesto
+solo se leen para encontrarlo; no se guardan ni se ejecutan) y para nada más.
 """
 # The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
 APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}
@@ -954,8 +961,10 @@ APPROVED_PROCESS_REFERENCES = {
     ),
     ("shell/modules/startmenu/webicons.py", "<module>"): ("CURL = '/usr/bin/curl'",),
     # The favicon a person asks for when creating a web launcher: data, never executed. *options is only
-    # --noproxy and --resolve (test_the_pinned_request_only_adds_the_proxy_and_address_options).
-    ("shell/modules/startmenu/webicons.py", "download"): (
+    # --noproxy and --resolve (test_the_pinned_request_only_adds_the_proxy_and_address_options) and, for the
+    # local network server the person typed, --insecure and --write-out
+    # (test_only_the_local_server_typed_accepts_an_unverified_certificate).
+    ("shell/modules/startmenu/webicons.py", "_request"): (
         "[curl, '-q', '-fgsS', '--proto', '=https', '--max-time', '5', '--max-filesize', str(limit), *options, '--', url]",
     ),
     ("shell/modules/startmenu/exe_handler.py", "main"): (  # the repository's own run-exe.sh
