@@ -383,7 +383,8 @@ FocusScope {
                 {description: I18n.t("startmenu.game_run_exe_description")})] : []),
             Object.assign(iconEntry(item("proton-ge", "startmenu.game_proton_ge", "proton-ge",
                 "Proton-GE Flathub Steam"), "proton-ge"),
-                {description: I18n.t("startmenu.game_proton_ge_description")})
+                {description: I18n.t("startmenu.game_proton_ge_description")}),
+            ...(maintenanceData.distribution === "fedora" ? androidRows() : [])
         ],
         remove: [
             iconEntry(item("remove-packages", "startmenu.packages", "package", "paquetes packages", true),
@@ -447,7 +448,8 @@ FocusScope {
             ...(removals.umu_launcher ? [
                 iconEntry(item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher",
                     "umu-launcher"), "umu-launcher")
-            ] : [])
+            ] : []),
+            ...(removals.android ? [androidEntry("remove-android", "startmenu.android_remove")] : [])
         ]),
         "remove-ai": removalEntries([...(removals.ai ?? []).map(aiEntry), ...aiManualRemovals()]),
         "remove-development": removalEntries([
@@ -955,6 +957,26 @@ FocusScope {
         return Object.assign(entry, catalogLauncher(entry)
             ? {catalogAction: "open", detail: I18n.t("taskbar.open")}
             : {description: I18n.t("startmenu.windows_vm_description")});
+    }
+
+    // Our own themed icon; "installed" also needs the .apk handler, so a cut setup offers to install again.
+    function androidEntry(id: string, labelKey: string): var {
+        return Object.assign(appItem(id, labelKey, [], [], "Android Waydroid APK", "android"),
+            {appIcon: false, iconName: "swayshell-android"});
+    }
+
+    function androidRows(): var {
+        if (maintenanceData.android?.installed)
+            return maintenanceData.android.updatable
+                ? [Object.assign(androidEntry("update-android", "startmenu.android_update"),
+                    {description: I18n.t("startmenu.android_update_description")})]
+                : [];
+        return [
+            Object.assign(androidEntry("install-android", "startmenu.android"),
+                {description: I18n.t("startmenu.android_description")}),
+            Object.assign(androidEntry("install-android-gapps", "startmenu.android_gapps"),
+                {description: I18n.t("startmenu.android_gapps_description")})
+        ];
     }
 
     function removalEntries(entries: var): var {
@@ -1953,7 +1975,11 @@ FocusScope {
             else
                 wallpapers.run("apply", [wallpaperTarget, wallpaperMode, entry.path ?? search.text]);
         } else if (level === "install-gaming" || level === "compatibility") {
-            maintenance.run(entry.id, "");
+            // The Play Store variant is its own row and the same action with a value.
+            if (entry.id === "install-android-gapps")
+                maintenance.run("install-android", "gapps");
+            else
+                maintenance.run(entry.id, "");
         } else if (level === "ai") {
             maintenance.run("install-ai", entry.id);
         } else if (level === "install-messaging") {

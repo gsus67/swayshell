@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** las ofrece con o sin
+  Play Store; el doble clic instala un `.apk`, **Actualizar Android** actualiza y **Eliminar → Compatibilidad**
+  las quita, preguntando aparte antes de borrar los datos. Las imágenes vienen de `ota.waydro.id` y
+  SourceForge (excepción a la regla 1, solo al pulsar). Al quitarlas, la ventana avisa si conserva los datos o
+  si falla la simulación del borrado. Sin probar todavía en un equipo real.
+
 ## v0.1.146
 
 - **Desconectar la pantalla enfocada no debe cerrar la barra** (#641). Con Sway 1.12, Quickshell

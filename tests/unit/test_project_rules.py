@@ -891,6 +891,11 @@ autofirmado, se conecta a sus direcciones privadas y la página sigue como mucho
 cinco redirecciones del mismo origen; sin cookies ni credenciales. La salvedad
 vale exclusivamente para coger el icono del sitio (la página y su manifiesto
 solo se leen para encontrarlo; no se guardan ni se ejecutan) y para nada más.
+(h) Además, las aplicaciones Android (Waydroid), solo cuando la persona pulsa
+Instalar o Actualizar: se descarga Android desde `ota.waydro.id`,
+`sourceforge.net`, `downloads.sourceforge.net` y sus espejos
+`*.dl.sourceforge.net`, con la red de Android en la zona de confianza del
+cortafuegos.
 """
 # The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
 APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}
@@ -984,7 +989,7 @@ APPROVED_PROGRAM_PATHS = frozenset(
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
         make makepkg matchpathcon mise mkdir mount mv nautilus nmcli node notify-send npm ntfs-3g.probe nvim obs paccache pacman pacman-conf pactl paru
         pip3 pkexec pkg-config podman python3 quickshell restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 sealert semanage sestatus setenforce setsebool ss stat sudo sudoedit swaymsg systemctl systemd-escape systemd-run
-        thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database update-mime-database wg wrestool xdg-mime xdg-open
+        thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database update-mime-database waydroid wg wrestool xdg-mime xdg-open
         xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]  # noqa: SIM905
     + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "mount.ntfs", "restorecon", "semanage", "sestatus", "setenforce", "setsebool", "ss", "sshd", "ufw")]
     # sh: the login block of scripts/sway-autostart.py needs the system's own shell.

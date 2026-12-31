@@ -821,7 +821,9 @@ llaman, ni el tema de Foot (`swayshell-theme.ini`, el `foot.ini` generado y la
 línea `include=` de un `foot.ini` propio), ni el controlador de programas de
 Windows (el lanzador `swayshell-run-exe.desktop` nombra el script de la copia
 que lo instaló, y sus entradas de las aplicaciones predeterminadas son de esa
-copia; con `--dry-run` tampoco lo anuncia), ni toca el enlace `app`, y lo avisa
+copia; con `--dry-run` tampoco lo anuncia), ni el lanzador `swayshell-apk.desktop`
+de los archivos `.apk` y su asociación (nombra la copia que lo escribió),
+ni toca el enlace `app`, y lo avisa
 con la forma de terminar: desinstalar desde la copia a la que apunta `app` o,
 si esa copia ya no existe (enlace roto), borrar `app` y repetir `--uninstall`.
 
@@ -937,6 +939,25 @@ lanzador, la base de datos de aplicaciones queda sin actualizar. En estos tres
 casos, y ante cualquier otro fallo de este paso, avisa por el error estándar de
 que no pudo retirarlo del todo y la desinstalación continúa: este paso no la
 hace terminar con error.
+
+Después retira la asociación de los archivos `.apk`, con la misma excepción de
+otra copia: el lanzador `applications/swayshell-apk.desktop` de la carpeta de
+datos y, en las mismas listas de aplicaciones predeterminadas, solo su entrada
+del tipo `application/vnd.android.package-archive`. Un lanzador con ese nombre
+que no empiece por `[Desktop Entry]` y `X-Swayshell-Apk=true`, o que no sea un
+archivo normal, se conserva junto con las listas, sin avisarlo. Una lista que no
+se puede editar no impide limpiar las demás ni quitar el lanzador; este paso
+avisa al final y no hace terminar con error la desinstalación. `--dry-run`
+anuncia si quitaría algo.
+
+La desinstalación no quita Android: el paquete Waydroid, sus imágenes y las
+aplicaciones y los datos de Android se quedan. Para quitarlo, usa **Eliminar →
+Compatibilidad** antes de desinstalar swayshell (pregunta aparte antes de borrar
+las aplicaciones y los datos).
+
+Al volver a ejecutar `scripts/install.sh`, el lanzador de `.apk` se reescribe
+con la ruta de la copia actual solo si ya existe y es de swayshell; no se crea ni
+se cambia la aplicación predeterminada. Así se repara si trasladaste la copia.
 
 Si habías desactivado el controlador desde el menú, la marca
 `swayshell/exe-handler-opt-out`, en la carpeta de configuración, se mantiene

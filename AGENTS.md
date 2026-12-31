@@ -70,6 +70,11 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    cinco redirecciones del mismo origen; sin cookies ni credenciales. La salvedad
    vale exclusivamente para coger el icono del sitio (la página y su manifiesto
    solo se leen para encontrarlo; no se guardan ni se ejecutan) y para nada más.
+   (h) Además, las aplicaciones Android (Waydroid), solo cuando la persona pulsa
+   Instalar o Actualizar: se descarga Android desde `ota.waydro.id`,
+   `sourceforge.net`, `downloads.sourceforge.net` y sus espejos
+   `*.dl.sourceforge.net`, con la red de Android en la zona de confianza del
+   cortafuegos.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,

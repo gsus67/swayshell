@@ -775,6 +775,8 @@ Van en la ventana, además de las anteriores:
   (Heroic)**, **Roblox (Sober)** y la desinstalación de **Juegos** (incluido
   **umu-launcher**).
 - **LocalSend**, **Bitwarden** y **RustDesk**.
+- **Aplicaciones Android**, **Actualizar Android**, **Quitar las aplicaciones
+  Android** e **Instalar aplicación Android** (el doble clic en un `.apk`).
 - **Quitar compatibilidad con .exe y .msi**, **Quitar miniaturas de .exe**,
   **Abrir .exe y .msi con Proton por defecto**, **Quitar la asociación de .exe y
   .msi con Proton** y **Quitar la máquina virtual de Windows** (que pregunta
@@ -1678,3 +1680,34 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
 - **Eliminar → Compatibilidad** permite quitar el complemento Proton-GE, el
   registro local de miniaturas de `.exe` y el paquete `umu-launcher` cuando
   están instalados. Cada acción tiene su propia confirmación.
+
+### Aplicaciones Android (Waydroid)
+
+Solo en Fedora. **Instalar → Compatibilidad → Aplicaciones Android** instala
+Waydroid desde los repositorios de Fedora y descarga Android, sin Play Store ni
+sus servicios. **Aplicaciones Android con Play Store** es la opción aparte. Si
+quedaban imágenes de la otra variante, se descargan las elegidas y se conservan
+las aplicaciones y los datos.
+La ventana de progreso enseña antes el origen, el tamaño aproximado y los
+comandos, pregunta una sola vez y muestra el porcentaje de la descarga. Tras el
+«Sí», la descarga no se puede cancelar desde la ventana; si se corta, vuelve a
+pulsar la fila para repetirla.
+
+- **Origen.** `ota.waydro.id` y los servidores de SourceForge, solo al pulsar
+  Instalar o Actualizar. La red de Android queda en la zona de confianza del
+  cortafuegos.
+- **Límites.** Solo en equipos x86_64; en otra arquitectura lo dice y no empieza.
+  Hacen falta binder en el núcleo, un procesador con SSSE3 y 6 GB
+  libres en `/var/lib` siempre que haya que descargar, también al actualizar, al
+  cambiar de variante o repetir una descarga cortada: sin ese espacio no se borra
+  nada. Con solo una gráfica NVIDIA avisa y deja seguir. Si ya hay un
+  `swayshell-apk.desktop` que no es de swayshell, lo dice y no empieza.
+- **Aplicaciones.** Cada una sale en el menú y abre su propia ventana. El doble
+  clic en un `.apk` la instala. Las que solo traen código ARM se rechazan: el
+  procesador es x86 y no funcionarían.
+- **Actualizar Android** aparece en Compatibilidad cuando ya está instalado.
+  Cierra las aplicaciones Android abiertas. El actualizador interno de Android
+  queda desactivado (`waydroid.updater.disabled`).
+- **Eliminar → Compatibilidad → Quitar las aplicaciones Android** quita el
+  paquete, las entradas del menú y la asociación de `.apk`. Pregunta aparte antes
+  de borrar aplicaciones y datos; solo un «sí» explícito los borra.

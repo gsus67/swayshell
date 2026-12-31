@@ -252,14 +252,15 @@ def current_defaults(env):
     return {mime: xdg([XDG_MIME, "query", "default", mime], env, required=True) for mime in MIME_TYPES}
 
 
-def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS, inherited=None):
+def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS, desktop_id=DESKTOP_ID,
+                    inherited=None):
     """Keep other desktop IDs in their existing order, including explicit fallbacks.
 
     inherited maps a type to another application's ID that becomes its default. When removing
     (nothing staged), the line of our own type goes whole, whatever it names: the type ceases to
     exist, and a later install would take a leftover for the person's choice.
     """
-    own_id = DESKTOP_ID.encode()
+    own_id = desktop_id.encode()
     assigned = dict(inherited or {})
     if staged is not None:
         assigned.update(dict.fromkeys(mime_keys, own_id))

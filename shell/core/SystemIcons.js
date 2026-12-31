@@ -14,7 +14,8 @@ var FILES = {
     "video-x-generic": "video-x-generic.svg", "multimedia-video-player": "video-x-generic.svg",
     "computer": "computer.svg",
     "swayshell-windows-vm": "swayshell-windows-vm.svg", "org.swayshell.windowsvm": "swayshell-windows-vm.svg",
-    "application-x-executable": "application-x-executable.svg"
+    "application-x-executable": "application-x-executable.svg",
+    "swayshell-android": "swayshell-android.svg"
 };
 
 // Near-black colour icons, by packaged file or theme name: they vanish on a dark panel without a fill behind

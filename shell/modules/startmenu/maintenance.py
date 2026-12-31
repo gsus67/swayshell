@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android
 import cleanup
 import disks
 import exe_handler
@@ -328,6 +329,8 @@ COMPONENTS = {
     # Fedora only. gvfs and gvfs-smb: disks and network folders; nautilus-python: «Open terminal here».
     "nautilus": (NAUTILUS, "Nautilus", ("nautilus", "gvfs", "gvfs-smb", "nautilus-python",
                                         "papirus-icon-theme", "xdg-utils")),
+    # Fedora only; Android is downloaded later, by «waydroid init».
+    "waydroid": (android.WAYDROID, "Waydroid", ("waydroid",)),
 }
 # Nautilus may come from elsewhere without these: one file of nautilus-python and one of gvfs-smb.
 NAUTILUS_ADDONS = ("/usr/lib64/nautilus/extensions-4/libnautilus-python.so", "/usr/share/gvfs/mounts/smb.mount")
@@ -474,6 +477,10 @@ ACTIONS = {
     "mount-at-boot": "startmenu.disks_enable",
     "unmount-at-boot": "startmenu.disks_disable",
     "repair-icons": "startmenu.disks_icons",
+    "install-android": "startmenu.android",
+    "update-android": "startmenu.android_update",
+    "remove-android": "startmenu.android_remove",
+    "install-apk": "startmenu.android_apk",
 }
 # Instalar y desinstalar también van en la ventana. No piden componente: el que falte se instala en ella.
 # Quedan en la terminal los que eligen en una lista o piden texto, y la máquina virtual de Windows,
@@ -489,7 +496,7 @@ WINDOW_ACTIONS.update({action: (None, ACTIONS[action]) for action in (
     "install-ai", "remove-ai", "steam", "lutris", "battlenet", "proton-ge", "corsair-hub", *CLOUD_GAMES,
     *GAMING_FLATHUB_APPS, "remove-game", "remove-proton-ge", "remove-run-exe", "register-run-exe",
     "unregister-run-exe", "remove-umu-launcher", "remove-wine", "remove-windows-vm", *TOOL_FLATPAKS,
-    *("remove-" + name for name in TOOL_FLATPAKS),
+    *("remove-" + name for name in TOOL_FLATPAKS), *android.ACTIONS,
 )})
 
 
@@ -790,6 +797,7 @@ def capabilities(*, include_removals=False):
         "thunar": available(THUNAR),
         "nautilus": available(NAUTILUS),
         "files_nautilus": file_manager(xdg_environment()) == NAUTILUS,  # the icon of «This PC»
+        "android": android.state(),
         "files_launch": available(SYSTEMD_RUN),
         "component_install": foot and available(SUDO) and package_context(True) is not None,
         # «incomplete» keeps the install entry of a listed app whose add-ons are missing.
@@ -3576,8 +3584,28 @@ def removal_inventory():
         "localsend": any(localsend_removal(scope) for scope in FLATPAK_SCOPES),
         "bitwarden": any(tool_removal("bitwarden", scope) for scope in FLATPAK_SCOPES),
         "rustdesk": any(tool_removal("rustdesk", scope) for scope in FLATPAK_SCOPES),
+        "android": distribution() == "fedora" and android.state()["present"],
         "modules": removable_modules(xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"),
     }
+
+
+def execute_android(action, value):
+    if distribution() != "fedora":
+        say("startmenu.maintenance_unavailable")
+        return 1
+    host = android.Host(
+        elevate=window_command, held=interrupt_held,
+        install_command=lambda: component_command("waydroid"),
+        removal_command=lambda: native_removal("waydroid"),
+        preview=lambda commands: removal_preview(commands), say=say)
+    try:
+        return android.run(action, value, host)
+    except RemovalPreviewError as error:
+        say(error.message)
+        return 1
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+        say("startmenu.maintenance_unavailable")
+        return 1
 
 
 def execute(action, value):
@@ -3603,6 +3631,8 @@ def execute(action, value):
         if value:
             return 2
         return windows_vm.run(action, ensure=lambda: ensure_component("windows-vm"), language=current_language())
+    if action in android.ACTIONS:
+        return execute_android(action, value)
     if action in {"install-component", "install-default", "install-package", "remove-gaming",
                   "add-flathub", "task-manager", *FLOATING_TOOLS, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS, *TOOL_ACTIONS}:
@@ -3616,7 +3646,7 @@ def execute(action, value):
                 return execute_gaming_removal(value) if value in GAMING_REMOVABLE else 2
             if action == "install-component":
                 if (value not in COMPONENTS or (value == "yay" and not is_arch())
-                        or (value == "nautilus" and distribution() != "fedora")):
+                        or (value in {"nautilus", "waydroid"} and distribution() != "fedora")):
                     return 2
                 if value == "windows-vm" and component_available(value):
                     say("startmenu.windows_vm_installed")

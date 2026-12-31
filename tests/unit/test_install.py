@@ -69,7 +69,7 @@ CATALOG_MANAGED = {
     "yay", "xfconf-query", "google-chrome", "google-chrome-stable", "google-chrome-beta",
     "google-chrome-unstable", "brave", "brave-browser", "brave-browser-stable",
     "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
-    "nautilus",
+    "nautilus", "waydroid",
 }
 # Runs scripts/udev_helper_setup.py with its privileged programs and system paths replaced by REDIRECTED, which
 # setUp writes above this text: the program names them by full path, out of reach of a fake in PATH (#644).
@@ -434,7 +434,7 @@ class InstallTests(unittest.TestCase):
                     self.assert_rejected_before_writes(external, sentinel)
                     link.unlink()
             for relative in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer",
-                             "swayshell/swayshell-run-exe.sh"):
+                             "swayshell/swayshell-run-exe.sh", "applications/swayshell-apk.desktop"):
                 with self.subTest(file=relative):
                     link = data_home / relative
                     link.parent.mkdir(parents=True, exist_ok=True)
@@ -1805,6 +1805,42 @@ class InstallTests(unittest.TestCase):
                          "application/x-msdownload=mine.desktop;\ntext/plain=editor.desktop;\n")
         self.assertTrue(opt_out.exists())
 
+    def test_uninstall_announces_and_removes_the_apk_handler_and_only_its_entries(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install().returncode, 0)
+        launcher = self.home / ".local/share/applications/swayshell-apk.desktop"
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_bytes(b"[Desktop Entry]\nX-Swayshell-Apk=true\nType=Application\n")
+        associations = self.config_home / "mimeapps.list"
+        associations.write_text(
+            "[Default Applications]\n"
+            "application/vnd.android.package-archive=swayshell-apk.desktop;mine.desktop;\n"
+            "text/plain=editor.desktop;\n")
+        before = [launcher.read_bytes(), associations.read_bytes()]
+        dry = self.install("--uninstall", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(self.said("install.dry_uninstall_apk", dry.stdout), dry.stdout)
+        self.assertEqual([launcher.read_bytes(), associations.read_bytes()], before)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.said("install.android_handler_remove_failed", result.stderr), result.stderr)
+        self.assertFalse(launcher.exists())
+        self.assertEqual(associations.read_text(), "[Default Applications]\n"
+                         "application/vnd.android.package-archive=mine.desktop;\ntext/plain=editor.desktop;\n")
+
+    def test_install_rewrites_only_an_existing_apk_launcher_of_ours(self):
+        self.write_sway_config(b"# Sway config\n")
+        launcher = self.home / ".local/share/applications/swayshell-apk.desktop"
+        self.assertEqual(self.install().returncode, 0)
+        self.assertFalse(launcher.exists())
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_bytes(b"[Desktop Entry]\nX-Swayshell-Apk=true\nExec=/gone/android_handler.py open %f\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = launcher.read_text(encoding="utf-8")
+        self.assertNotIn("/gone/", content)
+        self.assertIn("shell/modules/startmenu/android_handler.py", content)
+
     def test_uninstall_keeps_the_windows_program_files_the_user_changed(self):
         self.write_sway_config(b"# Sway config\n")
         self.assertEqual(self.install().returncode, 0)
@@ -2173,7 +2209,8 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
                 # Nor is the Windows-program handler announced, removed or reported as failed.
                 for exe_key in ("install.dry_uninstall_exe", "install.dry_uninstall_exe_unchecked",
-                                "install.exe_handler_remove_failed"):
+                                "install.exe_handler_remove_failed", "install.dry_uninstall_apk",
+                                "install.dry_uninstall_apk_unchecked", "install.android_handler_remove_failed"):
                     for stream_text in (result.stdout, result.stderr):
                         self.assertFalse(self.said(exe_key, stream_text), stream_text)
                 # Nor the portal configuration: it is neither removed nor announced as kept.
