@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.139
+
 - **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de
   dispositivos instalado, la prueba de desinstalación llamaba al `sudo` real para quitarlo. Ahora esas
   pruebas usan un `sudo` y un `pkexec` falsos que fallan y buscan el ayudante, su acción de Polkit y sus
