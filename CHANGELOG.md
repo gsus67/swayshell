@@ -13,6 +13,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   dispositivos instalado, la prueba de desinstalación llamaba al `sudo` real para quitarlo. Ahora esas
   pruebas usan un `sudo` y un `pkexec` falsos que fallan y buscan el ayudante, su acción de Polkit y sus
   reglas udev en una carpeta temporal. El instalador no cambia.
+
+## v0.1.138
+
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
   22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
   llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
