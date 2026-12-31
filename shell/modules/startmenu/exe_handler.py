@@ -146,9 +146,9 @@ def current_defaults(env):
     return {mime: xdg([XDG_MIME, "query", "default", mime], env, required=True) for mime in MIME_TYPES}
 
 
-def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
+def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS, desktop_id=DESKTOP_ID):
     """Keep other desktop IDs in their existing order, including explicit fallbacks."""
-    own_id = DESKTOP_ID.encode()
+    own_id = desktop_id.encode()
     pending = dict.fromkeys(mime_keys, own_id) if staged is not None else {}
     if staged is not None:
         entries = dict(line.strip().split(b"=", 1) for line in staged.splitlines() if b"=" in line)

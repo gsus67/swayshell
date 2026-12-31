@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Aplicaciones Android con Waydroid (solo Fedora).** **Instalar → Compatibilidad** ofrece **Aplicaciones
+  Android** (sin servicios de Google) y, aparte, **Aplicaciones Android con Google**. Un solo «Sí» instala el
+  paquete de Fedora, descarga Android con la barra de porcentaje y lo arranca; cada aplicación sale en el
+  menú y abre su ventana. El doble clic en un `.apk` lo instala, y rechaza con su motivo los que solo traen
+  código ARM. Hay botón **Actualizar Android** y **Eliminar → Compatibilidad** lo quita, preguntando aparte
+  antes de borrar aplicaciones y datos. La descarga viene de `ota.waydro.id` y de los servidores de
+  SourceForge, excepción añadida a la regla 1 y solo al pulsar Instalar o Actualizar. Con solo una gráfica
+  NVIDIA avisa y deja seguir. Sin probar todavía en un equipo real.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y

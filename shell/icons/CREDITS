@@ -40,7 +40,7 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
     Adaptado: la hoja de estilo y sus clases se sustituyen por el atributo fill.
   xbox-cloud-gaming.png -> https://assets.play.xbox.com/playxbox/static/media/manifest-icon-512.8ee22594.png
 system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso (las excepciones son
-          computer.svg y swayshell-windows-vm.svg, dibujados para este proyecto):
+          computer.svg, swayshell-windows-vm.svg y swayshell-android.svg, dibujados para este proyecto):
   thunar.svg, mousepad.svg   Proyecto Xfce, GPL-2.0-or-later (licenses/GPL-2.0.txt)
   mpv.svg                    Proyecto mpv, GPL-2.0-or-later (licenses/GPL-2.0.txt)
   foot.svg                   Proyecto foot, MIT (licenses/MIT-foot.txt)
@@ -54,5 +54,7 @@ system/   Copias de iconos de apps preinstaladas y de iconos genéricos de últi
                              ninguna marca), MIT como el resto del proyecto (../../LICENSE)
   swayshell-windows-vm.svg   Icono propio de swayshell para su máquina virtual de Windows (una ventana con cuatro
                              cuadros azules; no usa archivos de Microsoft), MIT (../../LICENSE)
+  swayshell-android.svg      Icono propio de swayshell para las aplicaciones Android (un teléfono con una rejilla de
+                             aplicaciones; no usa marcas ni archivos de Google), MIT (../../LICENSE)
 vpn/      Icono propio de swayshell, dibujado para este proyecto (un escudo con una W; no copia ninguna marca):
   wireguard.svg              Sin dependencias ni descargas; se tiñe con el color del indicador.

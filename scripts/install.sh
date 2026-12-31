@@ -1593,6 +1593,17 @@ if $uninstall; then
         elif (( exe_status != 3 )); then
             message install.dry_uninstall_exe_unchecked
         fi
+        # And for the .apk handler of the Android applications.
+        apk_status=3
+        if ! $blocks_kept; then
+            apk_status=0
+            "$translator" -IB "$root/shell/modules/startmenu/android_handler.py" uninstall --check || apk_status=$?
+        fi
+        if (( apk_status == 0 )); then
+            message install.dry_uninstall_apk
+        elif (( apk_status != 3 )); then
+            message install.dry_uninstall_apk_unchecked
+        fi
         # The same check for the helper of the device permissions of the drivers (status 3: none).
         if ! $blocks_kept; then
             udev_status=0
@@ -1702,6 +1713,9 @@ if $uninstall; then
     # with the app of another copy it and its entries in the lists stay with that copy.
     if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" uninstall; then
         message install.exe_handler_remove_failed >&2
+    fi
+    if ! $blocks_kept && ! "$translator" -IB "$root/shell/modules/startmenu/android_handler.py" uninstall; then
+        message install.android_handler_remove_failed >&2
     fi
     # What the one-step setup of a module started is stopped with its authorized copy, which is kept in
     # the state folder. With the app of another copy it stays with that copy.

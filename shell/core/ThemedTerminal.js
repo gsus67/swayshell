@@ -66,7 +66,11 @@ const maintenanceTitles = {
     "rustdesk": ["startmenu.install", "startmenu.rustdesk"],
     "remove-rustdesk": ["startmenu.remove", "startmenu.rustdesk"],
     "localsend": ["startmenu.install", "startmenu.localsend"],
-    "roblox": ["startmenu.game_roblox"]
+    "roblox": ["startmenu.game_roblox"],
+    "install-android": ["startmenu.install", "startmenu.android"],
+    "update-android": ["startmenu.android_update"],
+    "remove-android": ["startmenu.android_remove"],
+    "install-apk": ["startmenu.android_apk"]
 };
 
 function rgb(color) {

@@ -2042,7 +2042,8 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
                 # Nor is the Windows-program handler announced, removed or reported as failed.
                 for exe_key in ("install.dry_uninstall_exe", "install.dry_uninstall_exe_unchecked",
-                                "install.exe_handler_remove_failed"):
+                                "install.exe_handler_remove_failed", "install.dry_uninstall_apk",
+                                "install.dry_uninstall_apk_unchecked", "install.android_handler_remove_failed"):
                     for stream_text in (result.stdout, result.stderr):
                         self.assertFalse(self.said(exe_key, stream_text), stream_text)
                 # Nor the portal configuration: it is neither removed nor announced as kept.

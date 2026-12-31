@@ -45,7 +45,9 @@ revisan y confirman la operación en una ventana de progreso. Las que eligen en
 una lista o piden escribir usan un terminal flotante, que también es la
 alternativa si la ventana no puede arrancar. Instalar
 ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
-aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
+aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine; en Fedora
+instala además las aplicaciones Android (Waydroid), con o sin Google, las
+actualiza, instala un `.apk` con doble clic y las quita.
 **Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.
 **Eliminar → Gaming** quita juegos y lanzadores, como Steam o Lutris, y
 **Eliminar → Compatibilidad** quita Proton-GE. **Eliminar → Módulos**
