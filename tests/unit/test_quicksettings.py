@@ -168,7 +168,7 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                 if exempt:
                     deferred[path.name] = exempt
         # A handler can also arm a Timer through a function: a new deferred call is reviewed here.
-        self.assertEqual(deferred, {"Backlight.qml": 1, "Panel.qml": 2})
+        self.assertEqual(deferred, {"Backlight.qml": 1, "Panel.qml": 3})
 
     def test_a_zero_timer_that_arms_a_timer_is_not_taken_for_a_deferred_call(self):
         for handler in ("later.start()", "restart()", "{ controls.checkGamma(); later.restart(); }",
@@ -971,6 +971,95 @@ ShellRoot {
         require(JSON.stringify(calls.slice(before.length)) === '["mute:usb","mute:usb","adjust:120"]',
             "gestos de volumen: " + calls.slice(before.length));
         calls = before;
+    }
+
+    // One click on an icon of the button is enough: the panel of its module or, with that module off,
+    // this button's panel told which part to show.
+    function checkIconClicks() {
+        const names = ["statusNetwork", "statusBluetooth", "statusVolume", "statusBattery"];
+        const ids = ["network", "bluetooth", "audio", "battery"];
+        const controls = bar.item.quickSettings;
+        let toggled = 0;
+        const count = () => toggled++;
+        const click = name => {
+            const area = find(bar.item, name + "Click");
+            require(area !== null, "icono sin clic propio: " + name);
+            const from = area.mapToItem(bar.item, 0, 0);
+            const start = bar.item.vertical ? from.x : from.y;
+            const length = bar.item.vertical ? area.width : area.height;
+            require(start <= 0 && start + length >= (bar.item.vertical ? bar.item.width : bar.item.height),
+                "el clic no llega al borde del botón: " + name);
+            keys.mouseClick(area, area.width / 2, area.height / 2, Qt.LeftButton);
+        };
+        bar.item.togglePanel.connect(count);
+        // As on the real bar: the button's own tap handler is active under the icons.
+        const hadPanel = bar.item.hasPanel;
+        bar.item.hasPanel = true;
+        opened = [];
+        names.forEach(click);
+        require(JSON.stringify(opened) === JSON.stringify(ids) && toggled === 0,
+            "un clic no abre cada panel: " + opened + ", " + toggled);
+        bar.item.services = Object.assign({}, root.services, {openModule: () => false});
+        names.forEach((name, index) => {
+            controls.section = "";
+            click(name);
+            require(controls.section === ids[index] && toggled === index + 1,
+                "módulo apagado sin su parte del panel: " + ids[index]);
+        });
+        // The click that ends a drag opens nothing.
+        controls.section = "";
+        bar.item.suppressClick = true;
+        click(names[0]);
+        require(controls.section === "" && toggled === ids.length, "un arrastre abre el panel");
+        bar.item.suppressClick = false;
+        bar.item.togglePanel.disconnect(count);
+        bar.item.hasPanel = hadPanel;
+        bar.item.services = root.services;
+        opened = [];
+    }
+
+    // A panel opened for a part shows it at the top, and takes the request so the next one does not.
+    function checkSection() {
+        const controls = bar.item.quickSettings;
+        controls.section = "network";
+        const extra = Qt.createComponent(PANEL_URL).createObject(window.contentItem,
+            {settings: {}, screen: null, services: root.services, width: 390, height: 200});
+        require(extra !== null && controls.section === "", "el panel no toma la parte pedida");
+        keys.wait(100);
+        const list = find(extra, "wifiList");
+        let view = list.parent;
+        while (view.contentY === undefined)
+            view = view.parent;
+        const wanted = Math.min(list.mapToItem(view.contentItem, 0, 0).y, view.contentHeight - view.height);
+        require(list.visible && wanted > 0 && Math.abs(view.contentY - wanted) < 1,
+            "la lista Wi-Fi no queda a la vista: " + view.contentY + " de " + wanted);
+        extra.destroy();
+        // Its opening checked the gamma again: the Night Light tile waits for that.
+        for (let tries = 0; tries < 100 && controls.probingGamma; tries++)
+            keys.wait(50);
+        keys.wait(50);
+    }
+
+    // With the list of the asked part hidden, the panel scrolls to the switch of that function.
+    function checkHiddenSection() {
+        const controls = bar.item.quickSettings;
+        controls.section = "bluetooth";
+        const extra = Qt.createComponent(PANEL_URL).createObject(window.contentItem,
+            {settings: {}, screen: null, services: panel.item.services, width: 390, height: 200});
+        require(extra !== null, "sin panel para la parte oculta");
+        keys.wait(100);
+        const control = find(extra, "bluetooth");
+        let view = control.parent;
+        while (view.contentY === undefined)
+            view = view.parent;
+        const wanted = Math.min(control.mapToItem(view.contentItem, 0, 0).y, view.contentHeight - view.height);
+        require(!find(extra, "bluetoothList").visible && control.visible && wanted > 0
+            && Math.abs(view.contentY - wanted) < 1,
+            "el interruptor de Bluetooth no queda a la vista: " + view.contentY + " de " + wanted);
+        extra.destroy();
+        for (let tries = 0; tries < 100 && controls.probingGamma; tries++)
+            keys.wait(50);
+        keys.wait(50);
     }
 
     function record(call) { calls = calls.concat([call]); }
@@ -2344,6 +2433,8 @@ ShellRoot {
             require(bar.item.tooltip.includes(I18n.t("quicksettings.displays")), "descripción sin pantallas");
             bar.item.services = root.services;
             checkVolumeGestures();
+            checkIconClicks();
+            checkSection();
             // The power profiles are only in the battery panel: the row opens it.
             const batteryLink = find(panel.item, "battery");
             require(batteryLink.actionable && batteryLink.activeFocusOnTab, "batería sin acceso a su panel");
@@ -2498,6 +2589,7 @@ ShellRoot {
             bluetooth.powered = false;
             require(!manage.visible && find(panel.item, "bluetoothSearch") === null,
                 "gestión de Bluetooth abierta con el adaptador apagado");
+            checkHiddenSection();
             bluetooth.powered = true;
             require(manage.visible && find(panel.item, "bluetoothSearch") === null
                 && manage.label === I18n.t("bluetooth.manage"), "encender el adaptador reabre la gestión");
