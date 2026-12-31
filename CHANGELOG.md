@@ -97,6 +97,44 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
 - **Avisos de ruff** (#688). Se corrigen los tres avisos del código y las pruebas de la VPN, sin cambiar
   su comportamiento.
+- **Interrumpir una actualización ya no mata la orden en curso** (#677). Si al actualizar llega la orden de
+  terminar, se cierra la terminal o se pulsa Ctrl+C mientras se une la versión nueva, se aplica, se
+  registran los programas de Windows o se reinicia, primero acaba ese paso y después se restaura la
+  versión anterior; una segunda pulsación tampoco corta la restauración. Antes la orden en curso podía
+  morir a medias y dejar archivos de las dos versiones mezclados o `.git/index.lock`, que impedía la
+  restauración. Tras Ctrl+C se avisa de que se está terminando ese paso.
+- **Interrumpir justo al apartar una copia con cambios ya dice dónde ha quedado** (#677). Al actualizar
+  una copia publicada que se había modificado, la interrupción espera a que se muestre la ruta de la copia
+  guardada.
+- **Las ediciones a mano de `config.json` y de los temas se aplican al arrancar** (#677). `apply
+  --if-missing` reconstruye los ajustes si esos archivos son posteriores a los publicados. Si la edición
+  no se puede validar, avisa y conserva los anteriores, salvo que haya módulos externos (en la carpeta
+  de módulos, activados o no, o publicados): entonces no se reutiliza lo publicado y, si la edición
+  no se puede validar, arranca en modo seguro.
+- **El instalador y el desinstalador comprueban dos carpetas más antes de escribir o borrar** (#677).
+  `~/.local/state/swayshell`, donde se anota la instalación terminada aunque `XDG_STATE_HOME` sea otra, y
+  la de la extensión de Nautilus: si un enlace las saca de la carpeta personal, se detienen sin cambiar
+  nada.
+- **La carpeta de módulos queda de solo lectura para el shell desde el primer arranque** (#677). Si no existía,
+  el aislamiento de `swayshell.service` la omitía; ahora se crea antes de aplicarlo.
+- **Borrar la carpeta de módulos no cuesta el resto de los ajustes** (#677). En el siguiente arranque en el que
+  haya que reconstruir la configuración, se dejan fuera los módulos que `config.json` nombra y ya no
+  están, también los que solo figuran en `bar.overflow`, y lo demás se conserva; en `config.json` siguen
+  nombrados. Mientras sea así, cualquier cambio de ajustes se rechaza señalándolos como desconocidos; se
+  resuelve con un solo `swayshellctl disable <id>` de cualquiera de ellos, que quita todos los ausentes.
+- **La retirada de módulos antiguos se guarda aunque falten otros** (#677). Si `config.json` nombraba a la
+  vez módulos retirados y módulos que ya no están, la retirada no se guardaba y se repetía en cada
+  arranque.
+- **Cerrar la terminal no hace fallar la restauración** (#677). Si la terminal de una actualización ya está
+  cerrada, lo que se escriba al restaurar la versión anterior, también al aplicar y reiniciar, se descarta
+  en lugar de hacer fallar la orden.
+- **Tampoco si se cierra mientras se restaura** (#677). Los avisos de dónde quedan las copias guardadas y el
+  error de las unidades ya no cortan una restauración en curso.
+- **Una edición a mano anterior a una restauración se sigue aplicando al arrancar** (#677). Restaurar
+  reescribía los ajustes publicados con fecha nueva; ahora conserva la que tenían.
+- **El agente de autenticación ya no ejecuta código a través del enlace `app`** (#677). El agente corre sin
+  aislamiento y el shell podía sustituir ese enlace; ahora localiza el repositorio por
+  `~/.local/bin/swayshellctl`.
 
 ## v0.1.140
 

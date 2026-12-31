@@ -291,7 +291,26 @@ def check_runtime_file(path):
         raise ConfigError(t("cli.runtime_regular"))
 
 
-def valid_runtime(path, modules_dir):
+def edited_since(path, config_dir):
+    """Whether config.json or a user theme changed after the runtime at `path` was published."""
+    themes = config_dir / "themes"
+    try:
+        published = path.lstat().st_mtime_ns
+        sources = [config_dir / "config.json", themes, *themes.glob("*.json")]
+    except OSError:
+        return False
+    for source in sources:
+        # A linked file (dotfiles) changes by editing its target or by pointing the link elsewhere.
+        for read in (source.lstat, source.stat):
+            try:
+                if read().st_mtime_ns > published:
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def valid_runtime(path, modules_dir, *, check_edits=True):
     check_runtime_file(path)
     try:
         data = load_json(path)
@@ -349,12 +368,31 @@ def valid_runtime(path, modules_dir):
     # External code is checked again even if its folder is gone: a removed or revoked module must not load.
     if any(entry.get("external") for entry in data["modules"].values()):
         return False
+    if check_edits and edited_since(path, modules_dir.parent):
+        return False
     try:
         modules_modified = modules_dir.lstat().st_mtime_ns
     except FileNotFoundError:
         return True
-    # External content and trust must be revalidated even after in-place edits.
-    return not any(modules_dir.iterdir()) and modules_modified <= path.lstat().st_mtime_ns
+    # External content and trust must be revalidated even after in-place edits. An empty folder newer
+    # than the runtime (the unit creates a missing one) only matters if external code is published.
+    return not any(modules_dir.iterdir()) and (
+        modules_modified <= path.lstat().st_mtime_ns
+        or all(entry.get("external") is False for entry in data["modules"].values()))
+
+
+def absent_modules(raw, modules_dir):
+    """Ids config.json names that are gone because the modules folder is missing or empty."""
+    try:
+        if any(modules_dir.iterdir()):
+            return set()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return set()
+    installed = {path.name for path in (ROOT / "shell/modules").iterdir() if path.is_dir()}
+    # The retired ones are not missing: they are removed for good, and saved.
+    return referenced_module_ids(retire_bar_modules(raw)) - installed
 
 
 @contextmanager
@@ -2293,9 +2331,12 @@ def execute(args, config_dir):
 
     with state_lock(state_dir):
         state_path = state_dir / "resolved.json"
-        if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules")
+        edited = False
+        if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules", check_edits=False)
                 and config_needs_no_retirement(config_path)):
-            return 0
+            edited = edited_since(state_path, config_dir)
+            if not edited:
+                return 0
         arrangement = saved = None
         preset = ARRANGEMENTS.get(args.action)
         if preset is not None:
@@ -2315,6 +2356,7 @@ def execute(args, config_dir):
                 toggles = [(key, False) for key in QUICKSETTINGS_TILES]
             else:
                 arrangement = (preset, args.operation, saved)
+        raw = None
         try:
             raw = read_optional(config_path, fresh)
             if preset is not None and args.operation == "tiles" and isinstance(raw.get("modules"), dict):
@@ -2337,10 +2379,31 @@ def execute(args, config_dir):
         except ConfigError as error:
             if not prepare:
                 raise
-            print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
-            # The language config.json still fixes, else the system's (as in the installer), not the default's.
-            runtime, report, changed = configuration({**fresh, "lang": configured_language(config_dir)}, defaults,
-                                                     config_dir, args.action, safe=True)
+            recovered = None
+            # A deleted modules folder (the unit creates it again, empty) must not cost the other settings.
+            absent = absent_modules(raw, config_dir / "modules")
+            if absent:
+                try:
+                    recovered = configuration(remove_module_references(raw, absent), defaults,
+                                              config_dir, args.action)
+                except ConfigError:
+                    pass  # something else is wrong too: safe start
+            if recovered is None and edited:
+                # A mistake made by hand must not replace settings that still work.
+                print(t("cli.edit_rejected", error=plain_text(str(error), 180)), file=sys.stderr)
+                return 0
+            if recovered is None:
+                print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
+                # The language config.json still fixes, else the system's (as in the installer), not the default's.
+                runtime, report, changed = configuration({**fresh, "lang": configured_language(config_dir)},
+                                                         defaults, config_dir, args.action, safe=True)
+            else:
+                print(t("resolve.unknown_modules", ids=plain_text(", ".join(sorted(absent)), 180)),
+                      file=sys.stderr)
+                # They are only left out of what is published: config.json keeps them. Only the retired
+                # modules are removed from it, or their removal would be repeated at every start.
+                retired = retire_bar_modules(raw)
+                runtime, report, changed = recovered[0], recovered[1], retired if retired is not raw else None
         undo = None
         spent, restored = [], []
         theme = None

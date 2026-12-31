@@ -27,6 +27,7 @@ change_appearance = CLI["change_appearance"]
 change_screen_off = CLI["change_screen_off"]
 validate_config = CLI["validate_config"]
 from swayshell.config import remove_module_references, screen_off_minutes
+from swayshell.i18n import catalog
 
 
 class SettingsTests(unittest.TestCase):
@@ -1692,6 +1693,56 @@ class SettingsTests(unittest.TestCase):
                 config.write_text(json.dumps({"textScale": value}))
                 self.assertNotEqual(self.run_cli("apply")[0], 0)
                 self.assertEqual(runtime.read_text(), before)
+
+    def test_prepare_keeps_the_runtime_when_the_modules_folder_has_just_been_created(self):
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        before = runtime.read_text()
+        (self.root / "config/swayshell/config.json").write_text("{")
+        folder = self.root / "config/swayshell/modules"
+        folder.mkdir(exist_ok=True)
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(folder, ns=(later, later))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        self.assertEqual(runtime.read_text(), before)
+
+    def edit_by_hand(self, path, content):
+        """Write `path` as a person would after the last publication, without depending on the clock."""
+        runtime = self.root / "state/swayshell/resolved.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(path, ns=(later, later))
+
+    def test_prepare_applies_a_config_edited_by_hand(self):
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        config = self.root / "config/swayshell/config.json"
+        self.edit_by_hand(config, json.dumps(json.loads(config.read_text()) | {"textScale": 115}))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        self.assertEqual(json.loads(runtime.read_text())["textScale"], 115)
+
+    def test_prepare_applies_a_theme_edited_by_hand(self):
+        theme = self.root / "config/swayshell/themes/propio.json"
+        data = json.loads((ROOT / "themes/cielo.json").read_text())
+        theme.parent.mkdir(parents=True)
+        theme.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("appearance", "theme", "propio")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        before = json.loads(runtime.read_text())["revision"]
+        self.edit_by_hand(theme, json.dumps(data | {"radius": 3}))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        self.assertNotEqual(json.loads(runtime.read_text())["revision"], before)
+
+    def test_prepare_keeps_the_runtime_when_the_edit_is_invalid(self):
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        before = runtime.read_text()
+        self.edit_by_hand(self.root / "config/swayshell/config.json", "{")
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        self.assertEqual(runtime.read_text(), before)
+        self.assertTrue(any(catalog(language)["cli.edit_rejected"].split("{")[0] in self.err.getvalue()
+                            for language in ("es", "en")), self.err.getvalue())
 
     def test_prepare_refreshes_a_runtime_without_a_complete_dock(self):
         self.assertEqual(self.run_cli("appearance", "dock.position", "left")[0], 0, self.err.getvalue())

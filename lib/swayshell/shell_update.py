@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import shlex
 import signal
 import stat
@@ -13,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from pathlib import Path
 from swayshell import task_progress, units
 from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
+from swayshell.sway_reload import deferred_stop
 from swayshell.units import recovery_guard
 
 GIT = "/usr/bin/git"
@@ -110,7 +112,9 @@ def git_args(*args):
     return [GIT, *OPTIONS, *args]
 
 
-def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), alternates=None, show_stdout=True):
+def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), alternates=None, show_stdout=True,
+            detached=False):
+    """`detached` keeps a command that writes the checkout out of reach of Ctrl+C and of a closed terminal."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(
         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null",
@@ -123,7 +127,7 @@ def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), a
     try:
         result = subprocess.run(  # noqa: S603 - absolute Git, isolated configuration and validated arguments
             args, cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True,
-            check=False, timeout=120,
+            check=False, timeout=120, start_new_session=detached,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         output = (*text_lines(getattr(exc, "stderr", None)), *error_detail(exc))
@@ -463,8 +467,10 @@ def check_state_links(directory):
 def save_checkpoint(repo, current, directory, installed):
     check_state_links(directory)
     runtime = directory / "resolved.json"
+    published = runtime.exists()
     data = {"worktree": str(repo.worktree), "commit": current, "installed": installed,
-            "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
+            "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if published else None,
+            "runtimeModified": runtime.stat().st_mtime_ns if published else None}
     atomic_json(directory / "last-working.json", data)
     return data
 
@@ -487,6 +493,26 @@ def update_signal_guard():
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
+
+
+def critical_step(notice):
+    """Hold back termination until the command in progress has ended, then deliver it.
+
+    An exception raised inside subprocess.run kills its child with SIGKILL, and a killed `git merge`
+    leaves index.lock behind, which blocks the rollback. This only protects the updater: the command
+    must also run in its own session, out of reach of the signals sent to the whole process group.
+    `notice` is printed on Ctrl+C, so that the wait does not look like a key that did nothing.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return nullcontext()
+
+    def announce(signum):
+        if signum == signal.SIGINT:
+            # Raising from a signal handler would kill the command being protected.
+            with suppress(OSError, RuntimeError, ValueError):
+                print(notice, flush=True)
+
+    return deferred_stop(announce)
 
 
 def has_own_commits(repo, current, target, installed):
@@ -520,6 +546,9 @@ def _restore_checkpoint(repo, data, directory):
         runtime = base64.b64decode(data["runtime"], validate=True) if data.get("runtime") is not None else None
     except (ValueError, TypeError) as exc:
         raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+    modified = data.get("runtimeModified")  # absent from the checkpoints of earlier versions
+    if modified is not None and (type(modified) is not int or not 0 <= modified < 2 ** 63):
+        raise UpdateError("startmenu.shell_update_no_checkpoint")
     runtime_path = directory / "resolved.json"
     # Refused before touching the checkout: atomic_bytes follows links, and this state file is ours.
     if runtime_path.is_symlink():
@@ -529,18 +558,23 @@ def _restore_checkpoint(repo, data, directory):
     if ancestry.returncode:
         backup = "swayshell-backup-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run_git(git_args(*repo.args, "branch", "--", backup, current),
-                error="startmenu.shell_update_recovery_failed")
+                error="startmenu.shell_update_recovery_failed", detached=True)
         own = has_own_commits(repo, current, target, data.get("installed"))
         if own:
             keep_in_sight(t("startmenu.shell_update_backup", branch=backup))
         elif own is None:
             keep_in_sight(t("startmenu.shell_update_backup_unknown", branch=backup))
     # --keep refuses to overwrite concurrent tracked edits; never clean user files.
-    run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed")
+    # Git replaces the ignored signals of recovery_guard with its own handlers: detach it too.
+    run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed",
+            detached=True)
     if runtime is None:
         runtime_path.unlink(missing_ok=True)
     else:
         atomic_bytes(runtime_path, runtime)
+        # Its date says when it was published: what was edited since then is still applied at startup.
+        if modified is not None:
+            os.utime(runtime_path, ns=(modified, modified))
 
 
 @dataclass(frozen=True)
@@ -593,7 +627,8 @@ def apply_adoption(adoption, directory):
         return
     fresh = directory / "swayshell-src"
     fresh.mkdir()
-    run_git(git_args("--git-dir", str(git_dir), "--work-tree", str(fresh), "checkout-index", "--all", "--index"))
+    run_git(git_args("--git-dir", str(git_dir), "--work-tree", str(fresh), "checkout-index", "--all", "--index"),
+            detached=True)
     os.chmod(fresh, stat.S_IMODE(worktree.stat().st_mode))
     os.rename(git_dir, fresh / ".git")
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -679,6 +714,7 @@ def print_header(channel):
 def keep_in_sight(sentence):
     """Print it and add it to the progress window's final sentence: Details stays folded."""
     task_progress.note(sentence, keep=True)
+    discard_closed_output()  # also reached during a recovery, which a failed print would cut short
     print(sentence)
 
 
@@ -782,9 +818,13 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         raise UpdateError("startmenu.shell_update_changed")
     # Before an adoption moves or changes the copy, not only before the merge.
     check_state_links(directory)
+    # Translated now: the merge can restore or replace the catalogues.
+    stopping = t("startmenu.shell_update_finishing_step")
     if adoption:
         # Only now, confirmed and with everything downloaded, is the copy touched.
-        apply_adoption(adoption, repo.git_dir.parents[1])
+        # Held back: the person must be told where their copy went before the update stops.
+        with critical_step(stopping):
+            apply_adoption(adoption, repo.git_dir.parents[1])
         repo = locate(path)
         if repo != final or checkout_state(repo)[2] != current:
             raise UpdateError("startmenu.shell_update_changed")
@@ -795,19 +835,23 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     with update_signal_guard():
         try:
             progress("startmenu.shell_update_installing")
-            run_git(merge, error="startmenu.shell_update_merge_failed")
+            with critical_step(stopping):
+                run_git(merge, error="startmenu.shell_update_merge_failed", detached=True)
             progress("startmenu.shell_update_applying")
-            run_cli(cli, apply, "startmenu.shell_update_apply_failed")
+            with critical_step(stopping):
+                run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
             handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
             try:
-                run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
-                        "install.default_app_failed")
+                with critical_step(stopping):
+                    run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
+                            "install.default_app_failed")
             except (UpdateError, OSError, ConfigError) as exc:
                 print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
                 print_lines(error_detail(exc), file=sys.stderr)
             progress("startmenu.shell_update_restarting")
-            run_cli(cli, restart, "startmenu.shell_update_restart_failed")
+            with critical_step(stopping):
+                run_cli(cli, restart, "startmenu.shell_update_restart_failed")
         except (UpdateError, OSError, ConfigError, KeyboardInterrupt) as failure:
             try:
                 try:
@@ -859,6 +903,7 @@ def restore_version(repo, checkpoint, directory, command, *, republish=False):
 
     `republish` is for a manual rollback: the saved runtime predates what was changed or revoked since.
     """
+    discard_closed_output()  # nothing printed on the way back may cut the recovery short
     # This process may predate the version being left: learn its units while they are still there.
     abandoned = units.source_hashes(repo.worktree)
     # An older sway-keys.sh rejects the panel actions that the bindings written for this one still send.
@@ -879,6 +924,7 @@ def restore_version(repo, checkpoint, directory, command, *, republish=False):
     try:
         units.restore(repo.worktree, abandoned)
     except ConfigError as error:
+        discard_closed_output()
         print(error)
         failure = error
     if republish:
@@ -903,6 +949,19 @@ def health_check(repo):
             "startmenu.shell_update_health_failed")
 
 
+def discard_closed_output():
+    """Send the output to /dev/null once its terminal is closed: writing to it fails."""
+    poller = select.poll()
+    for descriptor in (1, 2):
+        poller.register(descriptor, select.POLLOUT)
+    closed = [descriptor for descriptor, events in poller.poll(0) if events & (select.POLLHUP | select.POLLERR)]
+    if closed:
+        null = os.open(os.devnull, os.O_WRONLY)
+        for descriptor in closed:
+            os.dup2(null, descriptor)
+        os.close(null)
+
+
 def run_cli(cli, command, error):
     try:
         if cli.resolve(strict=True) != cli:
@@ -919,7 +978,11 @@ def run_cli(cli, command, error):
         timeout = units.RESTART_BUDGET + 60 if command[-1] == "restart" else 120
         # --help only proves that the CLI starts: its text is noise on screen.
         quiet = command[-1] == "--help"
-        result = subprocess.run(command, check=False, timeout=timeout, capture_output=quiet)  # noqa: S603 - validated absolute checkout CLI, fixed action
+        # The command inherits the output: in a closed terminal its first message would make it fail.
+        discard_closed_output()
+        # Its own session: a signal to the updater's process group must not cut apply or restart short.
+        result = subprocess.run(command, check=False, timeout=timeout, capture_output=quiet,  # noqa: S603 - validated absolute checkout CLI, fixed action
+                                start_new_session=True)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         output = (*text_lines(getattr(exc, "stderr", None)), *error_detail(exc))
         raise UpdateError(error, command_lines(command, output)) from exc

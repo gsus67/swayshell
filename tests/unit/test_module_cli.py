@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import chdir, contextmanager, redirect_stdout
+from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -449,6 +449,104 @@ class ModuleCliTests(unittest.TestCase):
                 asset.unlink(missing_ok=True)
                 with self.assertRaises(ConfigError):
                     self.run_cli("enable", "demo")
+
+    def test_emptied_modules_folder_drops_the_published_external_module(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        runtime = self.state_dir / "resolved.json"
+        self.assertIn("demo", load_json(runtime)["modules"])
+        shutil.rmtree(target)
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(self.modules_dir, ns=(later, later))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+        self.assertNotIn("demo", load_json(runtime)["modules"])
+
+    def test_deleted_modules_folder_keeps_the_other_settings(self):
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        config_path = self.config_dir / "config.json"
+        config = load_json(config_path)
+        config["lang"] = "es"
+        config.setdefault("bar", {})["height"] = 40
+        config["modules"]["clock"] = {"enabled": False}
+        config["layout"] = {"left": [["workspaces"]], "right": [["demo"]]}
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        written = config_path.read_bytes()
+        runtime = self.state_dir / "resolved.json"
+        shutil.rmtree(self.modules_dir)
+        self.modules_dir.mkdir()  # as swayshell.service does before applying
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(self.modules_dir, ns=(later, later))
+        # The second start has no published file to fall back on.
+        for start in ("after deleting", "without a published file"):
+            with self.subTest(start=start):
+                self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+                published = load_json(runtime)
+                self.assertNotIn("demo", published["modules"])
+                self.assertNotIn("clock", published["modules"])
+                self.assertEqual(published["lang"], "es")
+                self.assertEqual(published["bar"]["height"], 40)
+                self.assertEqual(config_path.read_bytes(), written)
+            runtime.unlink()
+
+    def test_deleted_modules_folder_still_saves_the_retirement(self):
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        config_path = self.config_dir / "config.json"
+        config = load_json(config_path)
+        config["modules"]["about"] = {"enabled": True}
+        config["layout"] = {"left": [["workspaces"]], "right": [["demo", "settings"]]}
+        config.setdefault("bar", {})["overflow"] = ["other"]  # named nowhere else, and missing too
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        runtime = self.state_dir / "resolved.json"
+        shutil.rmtree(self.modules_dir)
+        self.modules_dir.mkdir()
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(self.modules_dir, ns=(later, later))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+        saved = load_json(config_path)
+        self.assertNotIn("about", saved["modules"])
+        self.assertIn("demo", saved["modules"])
+        self.assertEqual(saved["layout"]["right"], [["demo"]])
+        self.assertEqual(saved["bar"]["overflow"], ["other"])
+        self.assertEqual(load_json(runtime)["bar"]["overflow"], [])
+
+    def test_invalid_hand_edit_with_an_external_module_starts_in_safe_mode(self):
+        # With anything in the modules folder the published settings are not reused: external code
+        # is checked again at every start, so there is nothing to keep when the edit does not validate.
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        config_path = self.config_dir / "config.json"
+        runtime = self.state_dir / "resolved.json"
+        valid = json.dumps({"version": 1, "bar": {"height": 40}})
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                config_path.write_text(valid, encoding="utf-8")
+                if enabled:
+                    self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+                    self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+                else:
+                    self.assertEqual(self.run_cli("apply")[0], 0)
+                published = load_json(runtime)
+                self.assertEqual(published["bar"]["height"], 40)
+                self.assertEqual("demo" in published["modules"], enabled)
+                config_path.write_text("{", encoding="utf-8")
+                later = runtime.stat().st_mtime_ns + 1_000_000_000
+                os.utime(config_path, ns=(later, later))
+                errors = StringIO()
+                with redirect_stderr(errors):
+                    self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+                published = load_json(runtime)
+                self.assertNotEqual(published["bar"]["height"], 40)
+                self.assertNotIn("demo", published["modules"])
+                self.assertEqual(config_path.read_text(encoding="utf-8"), "{")
+                endings = []
+                for language in ("es", "en"):
+                    with using_language(language):
+                        endings.append(t("cli.safe_start", error="\0").partition("\0")[2])
+                self.assertTrue(any(ending in errors.getvalue() for ending in endings), errors.getvalue())
 
     def test_verified_copy_or_private_record_tampering_disables_loading(self):
         for change in ("copy", "record-mode", "record-symlink"):
