@@ -185,6 +185,10 @@ Usa las herramientas disponibles y registra su versión y resultado en el PR.
 La configuración de CI está en `.github/workflows/`; `ruff` está fijado a
 `0.17.7` en `security.yml`.
 
+Autor y confirmante de cada commit deben usar una dirección noreply de GitHub
+(la tuya está en Settings > Emails; ponla en `git config user.email`). El job
+`privacy` rechaza cualquier otra.
+
 ```sh
 gitleaks detect --no-banner --redact --source .
 osv-scanner scan --recursive .

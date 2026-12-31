@@ -157,6 +157,15 @@ def registered():
         return False
 
 
+def foreign_launcher():
+    """Whether something else has the name of our launcher: configure() would not replace it."""
+    try:
+        managed_file(desktop_path(), DESKTOP_MARKER)
+    except FileExistsError:
+        return True
+    return False
+
+
 def configure():
     """Open .apk files with us; only after Android was installed at the person's request."""
     env = xdg_environment()

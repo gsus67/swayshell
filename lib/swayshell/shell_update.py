@@ -451,14 +451,21 @@ def update_lock():
         os.close(descriptor)
 
 
+def check_state_links(directory):
+    """Refuse linked state files: a restore would refuse them and leave the new version in place."""
+    runtime = directory / "resolved.json"
+    if runtime.is_symlink():
+        raise UpdateError("startmenu.shell_update_state_link", (t("cli.state_symlink", path=runtime),))
+    if (directory / "last-working.json").is_symlink():
+        raise UpdateError("startmenu.shell_update_recovery_failed")
+
+
 def save_checkpoint(repo, current, directory, installed):
+    check_state_links(directory)
     runtime = directory / "resolved.json"
     data = {"worktree": str(repo.worktree), "commit": current, "installed": installed,
             "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
-    target = directory / "last-working.json"
-    if target.is_symlink():
-        raise UpdateError("startmenu.shell_update_recovery_failed")
-    atomic_json(target, data)
+    atomic_json(directory / "last-working.json", data)
     return data
 
 
@@ -513,6 +520,10 @@ def _restore_checkpoint(repo, data, directory):
         runtime = base64.b64decode(data["runtime"], validate=True) if data.get("runtime") is not None else None
     except (ValueError, TypeError) as exc:
         raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+    runtime_path = directory / "resolved.json"
+    # Refused before touching the checkout: atomic_bytes follows links, and this state file is ours.
+    if runtime_path.is_symlink():
+        raise UpdateError("startmenu.shell_update_recovery_failed", (t("cli.state_symlink", path=runtime_path),))
     current = commit(repo.args, "HEAD")
     ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, target), accepted=(0, 1))
     if ancestry.returncode:
@@ -526,7 +537,6 @@ def _restore_checkpoint(repo, data, directory):
             keep_in_sight(t("startmenu.shell_update_backup_unknown", branch=backup))
     # --keep refuses to overwrite concurrent tracked edits; never clean user files.
     run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed")
-    runtime_path = directory / "resolved.json"
     if runtime is None:
         runtime_path.unlink(missing_ok=True)
     else:
@@ -615,8 +625,12 @@ def rollback_checkout(path, directory, *, assume_yes=False):
         raise UpdateError("startmenu.shell_update_no_checkpoint")
     repo = locate(path)
     state = checkout_state(repo)
+    checkpoint = directory / "last-working.json"
     try:
-        data = json.loads((directory / "last-working.json").read_text(encoding="utf-8"))
+        # Only a regular file: not a link, nor a pipe that would block the read.
+        if not stat.S_ISREG(checkpoint.lstat().st_mode):
+            raise UpdateError("startmenu.shell_update_no_checkpoint")
+        data = json.loads(checkpoint.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise UpdateError("startmenu.shell_update_no_checkpoint", error_detail(exc)) from exc
     if not assume_yes and not confirm("startmenu.shell_update_rollback_confirm"):
@@ -626,7 +640,8 @@ def rollback_checkout(path, directory, *, assume_yes=False):
         raise UpdateError("startmenu.shell_update_changed")
     progress("startmenu.shell_update_restoring")
     with recovery_guard():
-        restore_version(repo, data, directory, [str(repo.worktree / "bin/swayshellctl"), "restart"])
+        restore_version(repo, data, directory, [str(repo.worktree / "bin/swayshellctl"), "restart"],
+                        republish=True)
     print(t("startmenu.shell_update_restored"))
     return 0
 
@@ -765,6 +780,8 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
     run_git(git_args(*repo.args, *fetch), error="startmenu.shell_update_fetch_failed")
     if not unchanged():
         raise UpdateError("startmenu.shell_update_changed")
+    # Before an adoption moves or changes the copy, not only before the merge.
+    check_state_links(directory)
     if adoption:
         # Only now, confirmed and with everything downloaded, is the copy touched.
         apply_adoption(adoption, repo.git_dir.parents[1])
@@ -829,8 +846,19 @@ def announce_and_restore(repo, checkpoint, directory, command):
         restore_version(repo, checkpoint, directory, command)
 
 
-def restore_version(repo, checkpoint, directory, command):
-    """Return to the checkpoint, its installed user units included, and restart it."""
+def has_external_modules(runtime_path):
+    try:
+        modules = json.loads(runtime_path.read_text(encoding="utf-8"))["modules"]
+        return any(entry.get("external") for entry in modules.values())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def restore_version(repo, checkpoint, directory, command, *, republish=False):
+    """Return to the checkpoint, its installed user units included, and restart it.
+
+    `republish` is for a manual rollback: the saved runtime predates what was changed or revoked since.
+    """
     # This process may predate the version being left: learn its units while they are still there.
     abandoned = units.source_hashes(repo.worktree)
     # An older sway-keys.sh rejects the panel actions that the bindings written for this one still send.
@@ -853,6 +881,14 @@ def restore_version(repo, checkpoint, directory, command):
     except ConfigError as error:
         print(error)
         failure = error
+    if republish:
+        try:
+            run_cli(cli, [str(cli), "apply"], "startmenu.shell_update_restart_failed")
+        except UpdateError:
+            # The saved runtime stays as the last one that worked, unless it would load external code unchecked.
+            # `restart` then builds it again.
+            if has_external_modules(directory / "resolved.json"):
+                (directory / "resolved.json").unlink(missing_ok=True)
     # Restart even then: the running processes may still hold the abandoned version.
     run_cli(cli, command, "startmenu.shell_update_restart_failed")
     if failure:

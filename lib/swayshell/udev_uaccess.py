@@ -123,6 +123,7 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_RULES_FILES = 8
 MAX_DEVICES = 16
 MAX_LINES = 4000
+MAX_LINE_CHARS = 4096
 CHANGE_TIMEOUT_SECONDS = 120
 # What every event of the rule refuses, the same as the helper (a test compares them): see
 # scripts/udev_uaccess_helper.py.
@@ -168,7 +169,11 @@ FORBIDDEN_KEYS = frozenset({"RUN", "PROGRAM", "IMPORT", "ENV", "GOTO", "OWNER", 
 # Keys that only narrow what the vendor's rule matches: the generated rule is the device's, so they are not carried over.
 IGNORED_KEYS = frozenset({"ACTION", "DRIVER", "DRIVERS", "KERNEL", "KERNELS", "SYMLINK", "TAG"})
 ATTRIBUTES = {"idVendor": "vendor", "idProduct": "product"}
-TOKEN = re.compile(r'\s*([A-Za-z_]+)(?:\{([^{}"]*)\})?\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"\s*(?:,|$)')
+ASSIGNMENT_TEXT = r'([A-Za-z_]+)(?:\{([^{}"]*)\})?\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"\s*(?:,|$)'
+TOKEN = re.compile(r'\s*' + ASSIGNMENT_TEXT)
+# To search inside a line of the script: a match starts only at the start of a word, never on the spaces before
+# it or in the middle of one, so that a long run of either does not make the search quadratic.
+SCRIPT_TOKEN = re.compile(r'(?<![A-Za-z_])' + ASSIGNMENT_TEXT)
 FORBIDDEN_TOKEN = re.compile(r'\b(RUN|PROGRAM|IMPORT|ENV|GOTO|OWNER|GROUP)\b(?:\{[^{}"]*\})?\s*'
                              r'(?:==|!=|\+=|-=|:=|=)\s*["\']')
 MODE_ASSIGNMENT = re.compile(r'\bMODE\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"')
@@ -244,6 +249,8 @@ def logical_lines(text, source):
         number, pending = 0, ""
     if pending:
         joined.append((number, pending))
+    if any(len(line) > MAX_LINE_CHARS for _number, line in joined):
+        raise Rejected(t("udev.line_too_long", file=plain_text(source, 80)))
     return joined
 
 
@@ -349,8 +356,8 @@ def analyse_script(text, source):
         # Wherever it sits in the line (inside quotes of an `echo`, for example), a MODE is checked.
         for mode in MODE_ASSIGNMENT.finditer(line):
             check_mode(mode.group(1), mode.group(2), {"file": plain_text(source, 80), "line": number})
-        tokens =[(match.group(1), match.group(2), match.group(3), match.group(4))
-                  for match in TOKEN.finditer(line)]
+        tokens = [(match.group(1), match.group(2), match.group(3), match.group(4))
+                  for match in SCRIPT_TOKEN.finditer(line)]
         if not tokens:
             raise Rejected(t("udev.unrecognised", file=plain_text(source, 80), line=number))
         devices.append(device_of(tokens, source, number))
@@ -451,6 +458,9 @@ def interface_classes(directory, device_name):
     try:
         children = sorted(entry for entry in os.listdir(directory) if entry.startswith(device_name + ":"))
     except OSError:
+        return classes | {UNREADABLE_CLASS}, keyboard
+    if not children:
+        # An unauthorized or unconfigured device has no interfaces, whatever its class: unread.
         return classes | {UNREADABLE_CLASS}, keyboard
     if len(children) > MAX_SYSFS_ENTRIES:
         return classes | {UNREADABLE_CLASS}, keyboard

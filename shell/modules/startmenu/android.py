@@ -116,8 +116,6 @@ def blocker():
                   if line.startswith("flags")), [])
     if "ssse3" not in flags:
         return "startmenu.android_no_ssse3"
-    if not images() and shutil.disk_usage("/var/lib").free < FREE_BYTES_NEEDED:
-        return "startmenu.android_no_space"
     return ""
 
 
@@ -146,6 +144,16 @@ def regenerate_command():
 
 def prepare_command(stale=()):
     return [SUDO, "--", PYTHON, "-I", "-c", PREPARE_SCRIPT, str(STATE / "waydroid.cfg"), *stale]
+
+
+def show_preparation(stale=()):
+    """Say and show what runs as root in prepare_command(), with its program left out."""
+    command = prepare_command(stale)
+    command[command.index(PREPARE_SCRIPT)] = "…"
+    print(t("startmenu.android_prepare", path=STATE / "waydroid.cfg"))
+    if any(os.path.lexists(image) for image in stale):
+        print(t("startmenu.android_delete_images"))
+    print(t("startmenu.terminal_command", command=" ".join(command)))
 
 
 def configuration():
@@ -328,6 +336,10 @@ def install(variant, host):
     if problem := blocker():
         host.say(problem)
         return 1
+    # configure() would refuse it at the end, with Android already downloaded and started.
+    if android_handler.foreign_launcher():
+        host.say("startmenu.android_launcher_taken")
+        return 1
     package = None
     if not os.path.isfile(WAYDROID) and (package := host.install_command()) is None:
         host.say("startmenu.maintenance_unavailable")
@@ -340,6 +352,10 @@ def install(variant, host):
     # there: with the dates it noted, Waydroid would download nothing.
     replace = other or (configured and (not present or download_cut()))
     download_needed = replace or not present or not configured
+    # Before anything is deleted: without room for the new images, the old ones stay.
+    if download_needed and shutil.disk_usage("/var/lib").free < FREE_BYTES_NEEDED:
+        host.say("startmenu.android_no_space")
+        return 1
     prepare = download_needed or not updater_disabled()
     stale = [str(STATE / "images" / name) for name in ("system.img", "vendor.img")] if replace else []
     second = init_command(variant) if download_needed else regenerate_command() if prepare else None
@@ -353,9 +369,11 @@ def install(variant, host):
             print(t("startmenu.android_replace"))
         if prepare:
             print(t("startmenu.android_updater_off"))
-        for command in (package, second):
-            if command:
-                print(t("startmenu.terminal_command", command=" ".join(command)))
+        if package:
+            print(t("startmenu.terminal_command", command=" ".join(package)))
+        if prepare:
+            show_preparation(stale)
+            print(t("startmenu.terminal_command", command=" ".join(second)))
         print(t("startmenu.android_firewall"))
         print(t("startmenu.android_arm"))
         if only_nvidia():
@@ -400,6 +418,7 @@ def update(host):
         print(t("startmenu.android_update_source"))
         if not updater_disabled():
             print(t("startmenu.android_updater_off"))
+            show_preparation()
         print(t("startmenu.terminal_command", command=" ".join(command)))
     if not confirm("startmenu.android_update_confirm", review=shown.getvalue()):
         return None

@@ -151,6 +151,9 @@ ShellRoot {
                 } else if (phase === 2 && root.find(panel, "systemmenuAbout")?.item) {
                     const about = root.find(panel, "systemmenuAbout").item;
                     root.check(about.embedded && about.view === "system", "About shows this computer");
+                    const inner = root.find(about, "informationClose");
+                    root.check(inner && !inner.visible && inner.width === 0, "About adds no second close button");
+                    root.check(panel.ownsCloseButton !== true, "The host keeps the close button of the menu");
                     about.back();
                     root.check(!panel.showingAbout, "Back returns to the menu");
                     if (++opened < 2) {

@@ -129,6 +129,13 @@ class SettingsPageSourceTests(unittest.TestCase):
         # Only the time zone page closes the window, and it is not built when embedded.
         self.assertEqual(source.count("Window.window?.close()"), 1)
 
+    def test_the_page_has_no_close_button_of_its_own(self):
+        # The page is only loaded embedded in Start, which has the close button: one here would never show.
+        source = read("shell/modules/settings/Panel.qml")
+        for name in ("CloseButton", "ownsCloseButton", "closeRequested"):
+            with self.subTest(name=name):
+                self.assertNotIn(name, source)
+
     def test_the_new_page_adds_no_text_to_translate(self):
         spanish = json.loads(read("i18n/es.json"))
         english = json.loads(read("i18n/en.json"))
@@ -145,6 +152,14 @@ class SettingsDocsTests(unittest.TestCase):
             for path in sorted((ROOT / "docs").glob("*.md")) + [ROOT / "README.md"]:
                 with self.subTest(module=module, path=path.name):
                     self.assertIsNone(pattern.search(" ".join(path.read_text(encoding="utf-8").split())))
+
+    def test_docs_describe_the_close_button_of_a_panel(self):
+        modules = " ".join(read("docs/MODULOS.md").split())
+        self.assertIn("`PanelHost` añade una franja con un botón ×", modules)
+        for member in ("readonly property bool ownsCloseButton: true", "property Item hostCloseButton: null",
+                       "function tabFromClose(back: bool): void", "signal closeRequested()"):
+            with self.subTest(member=member):
+                self.assertIn(member, modules)
 
     def test_docs_say_where_settings_is(self):
         modules = " ".join(read("docs/MODULOS.md").split())

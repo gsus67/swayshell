@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from tests.unit.probe_process import popen_in_group, run_in_group
 
+from swayshell import lock_exec
 from swayshell import wallpapers as bg
 from swayshell.config import ConfigError, configured_lock_backend, validate_config
 
@@ -39,6 +40,16 @@ class LockIntegrationTests(unittest.TestCase):
         environment = patch.dict(os.environ, {"XDG_CONFIG_HOME": temporary.name})
         environment.start()
         self.addCleanup(environment.stop)
+
+    def test_the_guard_only_serves_a_live_process_of_this_user(self):
+        with patch.object(os, "execv") as execv:
+            for arguments in ([], [str(os.getpid())], ["0", "/usr/bin/true"], ["-1", "/usr/bin/true"]):
+                self.assertEqual(lock_exec.main(arguments), 1)
+            with patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+                self.assertEqual(lock_exec.main([str(os.getpid()), "/usr/bin/true"]), 1)
+            execv.assert_not_called()
+            lock_exec.main([str(os.getpid()), "/usr/bin/true"])
+            execv.assert_called_once_with("/usr/bin/true", ["/usr/bin/true"])
 
     def test_lock_backend_configuration_defaults_and_validates(self):
         self.assertEqual(validate_config({})["lock"], {"backend": "swaylock"})

@@ -100,6 +100,7 @@ class InitTest(AndroidTest):
     def test_init_without_images_is_a_failure(self):
         self.patch(android, "WAYDROID", str(self.waydroid))
         self.patch(android, "blocker", return_value="")
+        self.patch(android.shutil, "disk_usage").return_value.free = android.FREE_BYTES_NEEDED
         self.patch(android, "only_nvidia", return_value=False)
         self.patch(android, "confirm", return_value=True)
         download = self.patch(android, "download", return_value=0)
@@ -124,8 +125,10 @@ class VariantTest(AndroidTest):
             image.write_bytes(b"old")
         self.patch(android, "WAYDROID", str(self.waydroid))
         self.patch(android, "blocker", return_value="")
+        self.disk = self.patch(android.shutil, "disk_usage")
+        self.disk.return_value.free = android.FREE_BYTES_NEEDED
         self.patch(android, "only_nvidia", return_value=False)
-        self.patch(android, "confirm", return_value=True)
+        self.confirm = self.patch(android, "confirm", return_value=True)
         self.patch(android, "stop_session")
         self.patch(android, "configure_session", return_value=True)
         self.patch(android.android_handler, "configure")
@@ -191,6 +194,56 @@ class VariantTest(AndroidTest):
                 self.assertEqual(commands, [android.prepare_command([str(image) for image in self.images])])
                 self.assertEqual(self.download.call_args.args[1], android.init_command("gapps"))
                 self.assertNotIn(android.t("startmenu.android_replace"), printed)
+
+    def test_without_room_the_old_images_are_not_deleted(self):
+        self.disk.return_value.free = android.FREE_BYTES_NEEDED - 1
+        for stored, dates in (("VANILLA", ("5", "5")), ("GAPPS", ("5", "0"))):
+            with self.subTest(stored):
+                self.store(stored, dates=dates)
+                self.said.clear()
+                self.assertEqual(android.install("gapps", self.host()), 1)
+                self.assertEqual(self.said, ["startmenu.android_no_space"])
+                self.confirm.assert_not_called()
+                self.elevated.assert_not_called()
+                self.download.assert_not_called()
+                self.assertTrue(all(image.exists() for image in self.images))
+
+    def test_nothing_to_download_needs_no_room(self):
+        self.disk.return_value.free = 0
+        self.store("GAPPS")
+        self.install("gapps")
+        self.assertEqual(self.said, [])
+
+    def test_a_launcher_of_another_stops_before_anything(self):
+        launcher = android_handler.desktop_path()
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("[Desktop Entry]\nExec=/usr/bin/true\n", encoding="utf-8")
+        self.store("VANILLA")
+        self.assertEqual(android.install("gapps", self.host()), 1)
+        self.assertEqual(self.said, ["startmenu.android_launcher_taken"])
+        self.confirm.assert_not_called()
+        self.elevated.assert_not_called()
+        self.download.assert_not_called()
+
+    def test_the_root_step_is_shown_before_the_question(self):
+        notice = android.t("startmenu.android_delete_images")
+        for dates, off, deletes in ((("5", "0"), True, True), (("5", "5"), False, False)):
+            with self.subTest(deletes):
+                self.store("GAPPS", off=off, dates=dates)
+                self.confirm.reset_mock()
+                self.install("gapps")
+                review = self.confirm.call_args.kwargs["review"]
+                self.assertIn(android.t("startmenu.android_prepare", path=self.state / "waydroid.cfg"), review)
+                self.assertIn(f"-I -c … {self.state / 'waydroid.cfg'}", review)
+                self.assertEqual(notice in review, deletes)
+
+    def test_an_update_shows_the_root_step_too(self):
+        self.store("GAPPS", off=False)
+        self.patch(android, "installed", return_value=True)
+        self.confirm.return_value = False
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(android.update(self.host()))
+        self.assertIn(f"-I -c … {self.state / 'waydroid.cfg'}", self.confirm.call_args.kwargs["review"])
 
     def test_the_updater_is_turned_off_without_downloading(self):
         self.store("VANILLA", off=False)
