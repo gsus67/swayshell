@@ -43,6 +43,14 @@ class SwayLiveColorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
+    def test_colors_of_a_config_sway_does_not_read_are_not_sent_to_the_session(self):
+        # Sway reads ~/.sway/config first: what was written in the other one does not apply.
+        own = self.root / ".sway/config"
+        own.parent.mkdir()
+        own.write_bytes(b"# mine\n")
+        self.colors_only()
+        self.assertFalse(self.log.exists())
+
     def test_new_client_colors_reach_the_running_session_without_a_reload(self):
         self.colors_only()
         quiet, commands = self.log.read_text().splitlines()

@@ -1,5 +1,7 @@
 #!/bin/sh
 # Panel shortcuts, screenshot and MPRIS actions used by the base Sway bindings.
+# `test -O` is not in POSIX, but Fedora's /bin/sh (and dash) have it.
+# shellcheck disable=SC3067
 set -eu
 umask 077
 
@@ -76,12 +78,16 @@ if [ "$1" = clip ]; then
     # screenshots folder. Without pipefail a pipeline hides grim's status, so each
     # step is checked on its own and wl-copy never receives empty data.
     command -v wl-copy >/dev/null 2>&1 || exit 0
-    runtime=${XDG_RUNTIME_DIR:-}
-    { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
-    clip=$(mktemp "$runtime/swayshell-clip-XXXXXX")
+    # Only an absolute folder of this user: a relative one depends on where Sway started.
+    case ${XDG_RUNTIME_DIR:-} in
+        /*) runtime=$XDG_RUNTIME_DIR ;;
+        *) runtime=/tmp ;;
+    esac
+    { [ -d "$runtime" ] && [ -O "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
+    clip=$(mktemp -- "$runtime/swayshell-clip-XXXXXX")
     trap 'rm -f -- "$clip"' EXIT
     trap 'exit 1' HUP INT TERM
-    grim - >"$clip"
+    grim -- - >"$clip"
     [ -s "$clip" ] || exit 1
     wl-copy --type image/png <"$clip"
     exit
@@ -97,8 +103,12 @@ fi
 # line by line, never executed or sourced, and only "$HOME/..." or an absolute path
 # under $HOME without ".." is accepted; anything else falls back to ~/Pictures.
 pictures=$HOME/Pictures
-userdirs=${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs
-if [ -r "$userdirs" ]; then
+case ${XDG_CONFIG_HOME:-} in
+    /*) config_home=$XDG_CONFIG_HOME ;;
+    *) config_home=$HOME/.config ;;
+esac
+userdirs=$config_home/user-dirs.dirs
+if [ -O "$config_home" ] && [ -f "$userdirs" ] && [ -O "$userdirs" ] && [ -r "$userdirs" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
         case $line in
             'XDG_PICTURES_DIR="'*'"') ;;
@@ -134,14 +144,14 @@ if [ ! -d "$directory" ]; then
     [ -d "$pictures" ] || (umask 022 && mkdir -p -- "$pictures")
     mkdir -m 0700 -- "$directory" || [ -d "$directory" ]
 fi
-file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
+file=$(mktemp -- "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
 saved=false
 trap 'if [ "$saved" = false ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 if [ -n "$geometry" ]; then
-    grim -g "$geometry" "$file"
+    grim -g "$geometry" -- "$file"
 else
-    grim "$file"
+    grim -- "$file"
 fi
 saved=true
 if command -v notify-send >/dev/null 2>&1; then

@@ -1126,7 +1126,9 @@ def read_config(executor, path):
         expanded = expand_config(text, Path(loaded), path, partial=True, limit=MAX_REVIEW_BYTES)
     except (OSError, RuntimeError):
         raise DisplayError(ERROR_CONFIG_UNREADABLE) from None
-    included = f"include {shlex.quote(str(path))}" in map(str.strip, text.splitlines())
+    # Las dos formas que escribe scripts/sway-autostart.py, según los caracteres de la ruta.
+    written = {f"include {shlex.quote(str(path))}", f"include /.'{path}'"}
+    included = not written.isdisjoint(map(str.strip, text.splitlines()))
     if not included and not expanded["managed"]:
         raise DisplayError(ERROR_NOT_INCLUDED)
     return expanded["config"]
