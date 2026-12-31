@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Instalar y Eliminar muestran iconos locales.** Las categorías usan dibujos propios; Chromium y las
+  entradas de Wine usan iconos empaquetados. Las aplicaciones que aún no tienen fichero conservan su
+  símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y

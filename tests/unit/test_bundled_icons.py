@@ -17,6 +17,13 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
 MODULE = ROOT / "shell/modules/startmenu"
 BUNDLE = ROOT / "shell/icons/web"
+# Entries still waiting for their file: entry, destination, official URL and licence.
+PENDING = BUNDLE / "PENDIENTES.tsv"
+
+
+def pending_icons():
+    return [line.split("\t") for line in PENDING.read_text(encoding="utf-8").splitlines()]
+
 
 # AI entries whose official icon has not been downloaded yet (run scripts/bundle-icons.py <id>).
 # The ratchet below fails when an id listed here is packaged, so the list can only shrink.
@@ -43,7 +50,7 @@ class BundledIconsTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def bundled(self):
-        return sorted(BUNDLE.iterdir()) if BUNDLE.is_dir() else []
+        return sorted(path for path in BUNDLE.iterdir() if path != PENDING) if BUNDLE.is_dir() else []
 
     def test_every_packaged_icon_is_svg_or_png_of_at_least_64px(self):
         detect = self.webicons["_detect_icon"]
@@ -62,7 +69,7 @@ class BundledIconsTests(unittest.TestCase):
                     self.assertGreaterEqual(min(size), minimum, f"{path.name}: raster {size} menor de {minimum}px")
 
     def test_packaged_ids_belong_to_a_known_icon_entry(self):
-        known = set(self.maintenance["ALL_WEB_ICON_URLS"])
+        known = {*self.maintenance["ALL_WEB_ICON_URLS"], *self.maintenance["OWN_ICONS"]}
         for path in self.bundled():
             self.assertIn(path.stem, known, path.name)
 
@@ -82,11 +89,24 @@ class BundledIconsTests(unittest.TestCase):
             self.assertIn(entry_id, ai)
             self.assertIn(entry_id, self.maintenance["AI_URLS"])
 
-    def test_every_icon_entry_has_a_packaged_icon(self):
-        entries = set(self.maintenance["ALL_WEB_ICON_URLS"])
+    def test_every_icon_entry_has_a_packaged_icon_or_is_listed_as_pending(self):
+        entries = {*self.maintenance["ALL_WEB_ICON_URLS"], *self.maintenance["OWN_ICONS"]}
         packaged = {path.stem for path in self.bundled()}
-        self.assertEqual(entries - packaged, set(), "entradas sin icono en shell/icons/web")
-        self.assertEqual(set(self.webicons["bundled_icons"](sorted(entries))), entries)
+        pending = {row[0] for row in pending_icons()}
+        # An exact match: a pending entry that gets its file has to leave the list.
+        self.assertEqual(entries - packaged, pending, "entradas sin icono en shell/icons/web")
+        self.assertEqual(set(self.webicons["bundled_icons"](sorted(entries))), entries - pending)
+
+    def test_pending_icons_name_their_destination_source_and_licence(self):
+        urls = self.maintenance["ALL_WEB_ICON_URLS"]
+        rows = pending_icons()
+        self.assertEqual(len(rows), len({row[0] for row in rows}), "entradas repetidas")
+        for row in rows:
+            with self.subTest(row=row):
+                entry_id, destination, url, licence = row
+                self.assertIn(destination, (f"shell/icons/web/{entry_id}.svg", f"shell/icons/web/{entry_id}.png"))
+                self.assertEqual(url, urls[entry_id])
+                self.assertTrue(licence.strip())
 
     def test_signal_icon_is_a_sharp_full_colour_raster(self):
         data = (BUNDLE / "signal.png").read_bytes()

@@ -8,6 +8,10 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   bitwarden.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.bitwarden.desktop.png
     Bitwarden, icono oficial distribuido por Flathub.
   chatgpt.png -> https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-180x180.9e0103ce69.png
+  chromium.png -> copia de system/chromium.png
+    Autores de Chromium, BSD-3-Clause (licenses/BSD-3-Clause-chromium.txt).
+  menu-*.svg, toolchain.svg -> dibujos propios de swayshell, no oficiales (licencia del repositorio, MIT).
+    Las entradas que aún no tienen fichero figuran en web/PENDIENTES.tsv.
   claude.png -> https://claude.ai/images/claude_app_icon.png
   codex.png -> https://openvsx.eclipsecontent.org/openai/chatgpt/alpine-arm64/26.51209.41427/blossom.dark.png
   corsair-hub.png -> https://www.corsair.com/web-hub/index.html
