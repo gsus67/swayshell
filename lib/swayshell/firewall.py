@@ -404,7 +404,7 @@ RICH_RULE_NEUTRAL = frozenset((
 RICH_RULE_LIMIT = frozenset(("limit", "value", "burst"))
 # The protocols that reach no service of the computer: the only ones whose accept leaves the zone filtering.
 RICH_RULE_NARROW_PROTOCOLS = frozenset(("ah", "esp", "gre", "icmp", "icmpv6", "igmp", "ipv6-icmp"))
-# The most ports that the accepts restricted only by port may open, all together: beyond it, when in doubt, open.
+# The most (protocol, port) pairs the accepts restricted only by port may open in total: beyond it, the zone is open.
 RICH_RULE_MAX_PORTS = 1024
 
 
@@ -434,8 +434,8 @@ def _rich_rule_narrows(element, word, value):
 
 
 def _rich_rule_parts(rule):
-    """(priority, action, has family, has conditions, narrowed by traffic, narrowed by address, ports, networks)
-    of one rich rule; None when it cannot be read.
+    """(priority, action, has family, has conditions, narrowed by traffic, narrowed by address, ports, networks,
+    protocol) of one rich rule; None when it cannot be read.
 
     `ports` are those the rule names and `networks` the addresses that narrow it, to add each up with those of other
     rules.
@@ -454,7 +454,7 @@ def _rich_rule_parts(rule):
     inverted = False
     by_address = False
     by_traffic = False
-    ports = range(0)
+    port = {}
     networks = []
     for token in tokens[1:]:
         word, separator, value = token.partition("=")
@@ -481,8 +481,8 @@ def _rich_rule_parts(rule):
                     if word == "address":
                         networks.append(ipaddress.ip_network(value, strict=False))
             else:
-                if element == "port" and word == "port":
-                    ports = _rich_rule_ports(value)
+                if element == "port":
+                    port[word] = value
                 by_traffic = by_traffic or _rich_rule_narrows(element, word, value)
         elif not action and word in RICH_RULE_NEUTRAL:
             element = ""
@@ -492,9 +492,9 @@ def _rich_rule_parts(rule):
         else:
             # Not understood: the whole list is not recognized.
             return None
-    # An inverted address accepts everything but what it names.
-    by_address = by_address and not inverted
-    return priority, action, family, conditional, by_traffic, by_address, ports, networks
+    by_address = by_address and not inverted  # An inverted address accepts everything but what it names.
+    ports, protocol = _rich_rule_ports(port.get("port", "")), port.get("protocol", "")
+    return priority, action, family, conditional, by_traffic, by_address, ports, networks, protocol
 
 
 def _covers_a_whole_family(networks):
@@ -513,7 +513,7 @@ def rich_rules_reject_the_rest(rules):
     reject or drop without conditions (no family, address, service, port or rate limit), and no accept evaluated
     before it unless its conditions, by their values, leave traffic out (see _rich_rule_narrows: a /0 address, an
     inverted one or a whole protocol such as tcp do not). The ports opened by the accepts that nothing but the port
-    restricts are added up: more than RICH_RULE_MAX_PORTS of them leave the zone open. The addresses of the accepts
+    restricts are added up by protocol: over RICH_RULE_MAX_PORTS leaves the zone open. The addresses of the accepts
     are added up too: those that nothing but the address restricts leave the zone open when together they are every
     IPv4 or IPv6 address, and when those of the accepts with ports are, alone or with the former, their ports count as
     opened to everyone. A list that cannot be read in full is not recognized: it fails closed.
@@ -528,7 +528,7 @@ def rich_rules_reject_the_rest(rules):
         parts = _rich_rule_parts(rule)
         if parts is None:
             return False
-        priority, action, family, conditional, by_traffic, by_address, ports, networks = parts
+        priority, action, family, conditional, by_traffic, by_address, ports, networks, protocol = parts
         if action in {"reject", "drop"} and not family and not conditional:
             rejects.append(priority)
         elif action != "accept":
@@ -539,7 +539,7 @@ def rich_rules_reject_the_rest(rules):
             address_accepts.append((priority, networks))
         elif ports:
             # None: the ports are open to any address.
-            port_accepts.append((priority, ports, networks if by_address else None))
+            port_accepts.append((priority, (protocol, ports), networks if by_address else None))
     if not rejects:
         return False
     first = min(rejects)
@@ -555,9 +555,9 @@ def rich_rules_reject_the_rest(rules):
     before = [(ports, networks) for priority, ports, networks in port_accepts if not after_the_reject(priority)]
     everyone = _covers_a_whole_family([*allowed, *(n for _, networks in before for n in networks or ())])
     opened = set()
-    for ports, networks in before:
+    for (protocol, ports), networks in before:
         if networks is None or (everyone and networks):
-            opened.update(ports)
+            opened.update((protocol, number) for number in ports)
     return len(opened) <= RICH_RULE_MAX_PORTS and all(map(after_the_reject, accepts))
 
 

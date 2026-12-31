@@ -22,7 +22,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de las que aceptan con puerto, y sus citas de líneas del código están al día.
 - **VPN: avisos y lectores de pantalla** (#688). El panel anuncia sus avisos a los lectores de pantalla.
 - **Cortafuegos: rangos de puertos amplios** (#688). Una zona con destino `ACCEPT` cuyas reglas que
-  aceptan, limitadas solo por puerto, abren en conjunto más de 1024 puertos se trata como abierta.
+  aceptan, limitadas solo por puerto, abren en conjunto más de 1024 puertos se trata como abierta. El
+  mismo número en TCP y en UDP cuenta dos veces.
 - **VPN: importaciones fallidas** (#688). Solo se desconecta el perfil WireGuard nuevo que lleva el nombre
   del archivo importado, no los que otros programas creen a la vez; si hay varios y no se pueden
   distinguir, no se toca ninguno y se avisa.
