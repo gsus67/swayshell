@@ -1693,6 +1693,18 @@ class SettingsTests(unittest.TestCase):
                 self.assertNotEqual(self.run_cli("apply")[0], 0)
                 self.assertEqual(runtime.read_text(), before)
 
+    def test_prepare_keeps_the_runtime_when_the_modules_folder_has_just_been_created(self):
+        self.assertEqual(self.run_cli("appearance", "textScale", "130")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        before = runtime.read_text()
+        (self.root / "config/swayshell/config.json").write_text("{")
+        folder = self.root / "config/swayshell/modules"
+        folder.mkdir(exist_ok=True)
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(folder, ns=(later, later))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        self.assertEqual(runtime.read_text(), before)
+
     def test_prepare_refreshes_a_runtime_without_a_complete_dock(self):
         self.assertEqual(self.run_cli("appearance", "dock.position", "left")[0], 0, self.err.getvalue())
         runtime = self.root / "state/swayshell/resolved.json"

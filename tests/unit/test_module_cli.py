@@ -450,6 +450,18 @@ class ModuleCliTests(unittest.TestCase):
                 with self.assertRaises(ConfigError):
                     self.run_cli("enable", "demo")
 
+    def test_emptied_modules_folder_drops_the_published_external_module(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        runtime = self.state_dir / "resolved.json"
+        self.assertIn("demo", load_json(runtime)["modules"])
+        shutil.rmtree(target)
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(self.modules_dir, ns=(later, later))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+        self.assertNotIn("demo", load_json(runtime)["modules"])
+
     def test_verified_copy_or_private_record_tampering_disables_loading(self):
         for change in ("copy", "record-mode", "record-symlink"):
             with self.subTest(change=change):

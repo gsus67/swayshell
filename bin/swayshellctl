@@ -350,8 +350,11 @@ def valid_runtime(path, modules_dir):
         modules_modified = modules_dir.lstat().st_mtime_ns
     except FileNotFoundError:
         return True
-    # External content and trust must be revalidated even after in-place edits.
-    return not any(modules_dir.iterdir()) and modules_modified <= path.lstat().st_mtime_ns
+    # External content and trust must be revalidated even after in-place edits. An empty folder newer
+    # than the runtime (the unit creates a missing one) only matters if external code is published.
+    return not any(modules_dir.iterdir()) and (
+        modules_modified <= path.lstat().st_mtime_ns
+        or all(entry.get("external") is False for entry in data["modules"].values()))
 
 
 @contextmanager

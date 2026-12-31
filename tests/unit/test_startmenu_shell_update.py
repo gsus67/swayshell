@@ -939,7 +939,8 @@ class ShellUpdateTests(unittest.TestCase):
         real_git, real_cli = shell_update.run_git, shell_update.run_cli
 
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            for phase in ("merge", "apply", "restart"):
+            # "install" is the registration of Windows programs.
+            for phase in ("merge", "apply", "install", "restart"):
                 with self.subTest(signal=signum, phase=phase):
                     entered, finished = [], []
 
@@ -1005,7 +1006,9 @@ class ShellUpdateTests(unittest.TestCase):
         finally:
             if not ended:
                 os.killpg(pid, signal.SIGKILL)
-                os.waitpid(pid, 0)
+                deadline = time.monotonic() + 60
+                while not os.waitpid(pid, os.WNOHANG)[0] and time.monotonic() < deadline:
+                    time.sleep(0.01)
         self.assertTrue(ended, "the update did not end")
         self.assertEqual(sent, hits)
         return os.waitstatus_to_exitcode(code), captured.read_text()

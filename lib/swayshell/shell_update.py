@@ -803,8 +803,9 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
             health_check(repo)
             handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
             try:
-                run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
-                        "install.default_app_failed")
+                with critical_step():
+                    run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
+                            "install.default_app_failed")
             except (UpdateError, OSError, ConfigError) as exc:
                 print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
                 print_lines(error_detail(exc), file=sys.stderr)
