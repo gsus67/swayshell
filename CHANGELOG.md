@@ -29,6 +29,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   con lo que dice Sway, sin consultar los datos que el escritorio conservaba de una pantalla desconectada.
   Eso quita un motivo de cierre inesperado al desconectar una pantalla; no los evita todos. Al renombrar
   un área, la barra también vuelve a leer la lista y muestra el nombre nuevo sin perder la marca.
+- **Reloj de 24 h o de 12 h.** **Inicio → Actualizar → Zona horaria** tiene
+  arriba el selector «24 h / 12 h». El cambio se ve al momento en la barra y en el historial de
+  notificaciones, se usa en la información del equipo la próxima vez que se abre y se conserva
+  al reiniciar. Sigue en 24 h mientras no se toque.
+- **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
+  **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
+  **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y
+  el tamaño de texto se aplican también a él.
+- **Este equipo aplica los ajustes de Thunar, una sola vez** (vista de iconos, barra de menú oculta, ruta
+  y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
+  **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
+  de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
 - **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
   `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
   arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
