@@ -75,7 +75,9 @@ FocusScope {
                     width: ListView.view.width - modulesScrollBar.gutterWidth
                     height: Theme.menuRowHeight
                     label: (modelData.name ?? moduleId) + (modelData.external ? I18n.t("cli.module_external") : "")
-                    contextLabel: ["missing", "error"].includes(modelData.status) ? modelData.reason : moduleId
+                    contextLabel: modelData.status === "missing"
+                        ? modelData.reason + ": " + (modelData.missing ?? []).join(", ")
+                        : modelData.status === "error" ? modelData.reason : moduleId
                     switchVisible: configurable
                     switchChecked: snapshot.checked(modelData)
                     switchInteractive: snapshot.canToggle(modelData)

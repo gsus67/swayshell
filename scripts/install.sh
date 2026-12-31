@@ -363,14 +363,14 @@ detect_package_manager() {
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [file-roller]=file-roller [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
-            [rm]=coreutils [install]=coreutils [sudo]=sudo
+            [rm]=coreutils [install]=coreutils [false]=coreutils [sudo]=sudo
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils [ntfs-3g]=ntfs-3g [ntfs-3g.probe]=ntfs-3g
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [ss]=iproute [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=pulseaudio-utils [swaylock]=swaylock
-            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
             [getenforce]=libselinux-utils [getsebool]=libselinux-utils [matchpathcon]=libselinux-utils
@@ -408,14 +408,14 @@ detect_package_manager() {
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [file-roller]=file-roller [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
-            [rm]=coreutils [install]=coreutils [sudo]=sudo
+            [rm]=coreutils [install]=coreutils [false]=coreutils [sudo]=sudo
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils [ntfs-3g]=ntfs-3g [ntfs-3g.probe]=ntfs-3g
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [ss]=iproute2 [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl [ddcutil]=ddcutil
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=libpulse [swaylock]=swaylock
-            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=selinux-python
             [getenforce]=libselinux [getsebool]=libselinux [matchpathcon]=libselinux

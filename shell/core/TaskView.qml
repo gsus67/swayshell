@@ -18,6 +18,23 @@ Item {
     readonly property string log: task.log || ""
     readonly property int questionId: question ? question.id : 0
 
+    // Height of the window around the view, 0 without one. The two boxes give up what does not fit in it, so
+    // that only they scroll, down to a few lines each.
+    property real availableHeight: 0
+    readonly property bool reviewShown: reviewBox.text !== ""
+    readonly property bool detailsShown: details && log !== ""
+    readonly property real boxesWanted: (reviewShown ? Theme.scaled(140) : 0)
+        + (detailsShown ? Theme.scaled(168) : 0)
+    readonly property real boxesRoom: availableHeight - Theme.spacing * 4 - heading.height - track.height
+        - status.height - buttons.height - body.spacing * (3 + (reviewShown ? 1 : 0) + (detailsShown ? 1 : 0))
+
+    function boxHeight(size: int): real {
+        const full = Theme.scaled(size);
+        if (availableHeight <= 0 || boxesWanted <= boxesRoom)
+            return full;
+        return Math.max(Theme.scaled(56), Math.floor(full * boxesRoom / boxesWanted));
+    }
+
     signal answered(int id, var value)
     signal cancelRequested()
     signal closeRequested()
@@ -71,7 +88,7 @@ Item {
         property bool newest: false
         property string fontFamily: Theme.fontFamily
         radius: Theme.controlRadius
-        color: Theme.surface
+        color: Theme.panelInsetSurface
         border.width: Theme.borderWidth
         border.color: scroll.activeFocus ? Theme.accent : Theme.clear
         onNewestChanged: scroll.follow()
@@ -140,12 +157,14 @@ Item {
         spacing: Theme.spacing
 
         Plain {
+            id: heading
             width: body.width
             text: view.task.title || ""
             font.bold: true
         }
 
         ProgressTrack {
+            id: track
             width: body.width
             percent: view.phase === "done" ? 100 : view.task.percent ?? -1
             // While a question waits for the person, nothing is being worked on.
@@ -172,14 +191,15 @@ Item {
             id: reviewBox
             objectName: "reviewText"
             width: body.width
-            height: Theme.scaled(140)
-            visible: text !== ""
+            height: view.boxHeight(140)
+            visible: view.reviewShown
             // A task that only printed what will change must still show it before the person accepts.
             text: view.question ? view.question.text || view.log : ""
             newest: view.question !== null && !view.question.text
         }
 
         Row {
+            id: buttons
             spacing: Theme.spacing
 
             IconButton {
@@ -225,8 +245,8 @@ Item {
         TextBox {
             objectName: "detailsLog"
             width: body.width
-            height: Theme.scaled(168)
-            visible: view.details && view.log !== ""
+            height: view.boxHeight(168)
+            visible: view.detailsShown
             text: view.log
             newest: true
             fontFamily: "monospace"
