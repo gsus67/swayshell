@@ -173,7 +173,7 @@ offer_notifier() {
     packages=' libnotify'
     offer_packages
 }
-# Ctrl+Print failed: say so.
+# Ctrl+Print or the area selector failed: say so.
 clip_failed() {
     announce screenshot.failed
     offer_notifier "$1"
@@ -217,9 +217,19 @@ if [ "$select_area" = true ]; then
         exec 9>>"$runtime/swayshell-capture.lock"
         flock -n 9 || exit 0
     fi
-    geometry=$(slurp) || exit 0
-    [ -n "$geometry" ] || exit 0
+    status=0
+    geometry=$(slurp 2>&1) || status=$?
+    # Closed before any failure notice: an install terminal must not keep this lock.
     exec 9>&-
+    if [ "$status" -ne 0 ]; then
+        # Escape and a real failure share the exit status; only the message differs.
+        case $geometry in *'selection cancelled'*) exit 0 ;; esac
+        clip_failed ''
+    fi
+    # Warnings come before the area, which is the last line.
+    geometry=${geometry##*'
+'}
+    [ -n "$geometry" ] || exit 0
 fi
 
 # The pictures folder comes from XDG_PICTURES_DIR. The file is data: it is parsed

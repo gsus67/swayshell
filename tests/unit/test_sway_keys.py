@@ -37,7 +37,7 @@ class SwayKeysTests(unittest.TestCase):
                   '[ "${FAIL_GRIM:-0}" = 0 ] || exit 1\n'
                   'for last; do :; done\nprintf PNGDATA > "$last"\n')
         self.stub("notify-send", 'printf "notify <%s>\\n" "$@" >> "$LOG"\n')
-        self.stub("slurp", '[ "${CANCEL:-0}" = 0 ] || exit 1\n'
+        self.stub("slurp", '[ "${CANCEL:-0}" = 0 ] || { echo "selection cancelled" >&2; exit 1; }\n'
                   'printf "%s\\n" "10,20 300x200"\n')
         self.stub("wl-copy", 'printf "wl-copy <%s>\\n" "$@" >> "$LOG.wl-copy"\n'
                   'printf "stdin <%s>\\n" "$(cat)" >> "$LOG.wl-copy"\n')
@@ -656,6 +656,21 @@ class SwayKeysTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertFalse(self.clipboard.exists())
         self.assertFalse((self.home / "Pictures").exists())
+
+    def test_a_failed_selector_is_announced_and_captures_nothing(self):
+        self.stub("slurp", 'echo "failed to create display" >&2\nexit 1\n')
+        self.env.update(LC_MESSAGES="en_US.UTF-8", LANG="en_US.UTF-8")
+        self.assertEqual(self.run_helper("full").returncode, 1)
+        self.assertEqual(self.log.read_text(), "notify <-->\nnotify <Screenshot failed>\n")
+        self.assertEqual(self.captures(), [])
+        self.assertFalse(self.clipboard.exists())
+        self.assertFalse((self.home / "Pictures").exists())
+
+    def test_a_selector_warning_does_not_spoil_the_chosen_area(self):
+        self.stub("slurp", 'echo "some warning" >&2\nprintf "%s\\n" "10,20 300x200"\n')
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("grim <-g>\ngrim <10,20 300x200>\n", self.log.read_text())
 
     def test_missing_capture_dependencies_without_notify_send_exit_quietly(self):
         self.env["PATH"] = str(self.bin)

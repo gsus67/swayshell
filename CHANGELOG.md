@@ -28,6 +28,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   solo falta `libnotify` y la captura falla, se ofrece instalarlo. Si faltan paquetes y no se
   puede ofrecer instalarlos, un aviso los nombra (cuando `libnotify` está) y se hace la
   captura que siga siendo posible.
+- **Un selector de área que falla ya avisa** (#655). Cancelar con Escape sigue sin decir
+  nada; cualquier otro fallo de `slurp` avisa «No se pudo capturar la pantalla».
+- **La lista de atajos muestra las tres capturas** (#655): «Capturar un área», «Capturar la
+  pantalla completa» y «Copiar la pantalla».
 
 ## v0.1.142
 
