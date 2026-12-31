@@ -140,10 +140,23 @@ class WindowRulesTests(unittest.TestCase):
         result = self.window_rules()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text().splitlines()
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertTrue(calls[0].startswith("-q for_window "), calls)
+        self.assertEqual(calls[1], "-q bindsym button2 kill")
         self.assertNotIn("get_version", calls[0])
         self.assertIn(b"border csd", self.config.read_bytes())
+
+    def test_a_middle_click_of_the_user_replaces_ours(self):
+        ours = b"bindsym button2 kill\n"
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertIn(ours, self.config.read_bytes())
+        own = b"bindsym button2 floating toggle\n"
+        self.config.write_bytes(own + self.config.read_bytes())
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertNotIn(ours, self.config.read_bytes())
+        self.assertIn(own, self.config.read_bytes())
+        self.assertNotIn("button2", self.log.read_text())
 
     def test_a_file_that_already_has_the_rules_is_not_written_again(self):
         self.assertEqual(self.window_rules().returncode, 0)

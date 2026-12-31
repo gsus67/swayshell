@@ -212,11 +212,15 @@ OPEN_TASK_VIEW = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshell-
 OPEN_SEARCH = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"
 NEXT_WINDOW = b"bindsym Mod1+Tab focus next"
 PREVIOUS_WINDOW = b"bindsym Mod1+Shift+Tab focus prev"
+# A Sway title bar cannot hold buttons: a middle click on it closes its window. Without
+# --whole-window or --border the click does not act on the content or the edges of a window.
+TITLE_CLOSE = b"bindsym button2 kill"
 DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MANAGER,
                     b"mod4+tab": OPEN_TASK_VIEW, b"mod4+p": OPEN_SEARCH,
                     b"mod1+tab": NEXT_WINDOW, b"mod1+shift+tab": PREVIOUS_WINDOW}
-# Sway accepts several names for one modifier; compare combinations by a single one.
-MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4"}
+# Sway accepts several names for one modifier or button; compare combinations by a single one.
+MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4",
+                    b"btn_middle": b"button2"}
 # Super+Space and Alt+F4 only reach who never changed or added a shortcut. They go in the managed block,
 # after the base, so that the base leaves everybody else's keys exactly as they were.
 NEW_SHORTCUTS_MARK = b"# swayshell new shortcuts"
@@ -462,6 +466,16 @@ def missing_default_bindings(content, source, keybindings):
     include = f"\ninclude {shlex.quote(str(keybindings))}".encode()
     existing, _ = bound_combos(content + include, source)
     return [line for combo, line in DEFAULT_BINDINGS.items() if combo_key(combo) not in existing]
+
+
+def title_close_binding(content, source):
+    """The block line for the middle click, or none when `content` already binds that button.
+
+    `content` leaves out the keybindings file of Settings, which unbinds a line of the block
+    before it binds that button again.
+    """
+    taken, _ = bound_combos(content, source)
+    return [] if combo_key(b"button2") in taken else [TITLE_CLOSE]
 
 
 def shortcuts_untouched(content, source, keybindings):
@@ -783,7 +797,12 @@ def update_client_colors(path, colors=None, *, preview=False, wallpaper=None):
     if wallpaper is not None and set_theme_wallpaper(lines, begin, end, target, wallpaper):
         effective = [*effective, wallpaper]
     seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER, *LEGACY_PANEL_EFFECTS}
-    rules = WINDOW_RULES
+    own = [line for line in lines[begin + 1:end]
+           if line.rstrip(b"\r\n") != TITLE_CLOSE and not line.startswith(b"include ")]
+    close = title_close_binding(b"".join([*lines[:begin], *own, *lines[end + 1:]]), target)
+    if not close:
+        seen.add(TITLE_CLOSE)  # A binding of the user replaces ours.
+    rules = (*WINDOW_RULES, *close)
     commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors or ())
     fresh = [line + b"\n" for line in colors or ()]
     block = []
@@ -803,6 +822,13 @@ def update_client_colors(path, colors=None, *, preview=False, wallpaper=None):
         if rule in rules:
             seen.add(rule)
         block.append(line)
+    if close and TITLE_CLOSE not in seen:
+        # Ahead of keybindings.conf, so that what Settings changes comes after it.
+        include = next((index for index, line in enumerate(block) if line.startswith(b"include ")
+                        and line.rstrip(b"\r\n") != SYSTEMD_SESSION_INCLUDE), None)
+        if include is not None:
+            block.insert(include, TITLE_CLOSE + b"\n")
+            seen.add(TITLE_CLOSE)
     block.extend(rule + b"\n" for rule in rules if rule not in seen)
     if not placed:
         block.extend(fresh)
@@ -837,6 +863,10 @@ def default_sway_configs():
     return (xdg_dir("XDG_CONFIG_HOME", ".config").with_name("sway") / "config", Path.home() / ".sway/config")
 
 
+def has_line(path, line):
+    return path.is_file() and line in path.read_bytes().splitlines()
+
+
 def apply_window_rules(path):
     swaymsg = shutil.which("swaymsg")
     if not swaymsg:
@@ -849,9 +879,17 @@ def apply_window_rules(path):
     # The running session is ready. Persist the rules in our block for subsequent reloads. Nothing
     # is asked of Sway to find the file: the block lives where the installer wrote it, and a file
     # that already has the rules is not written again.
+    added = False
     with config_lock():
         for config in default_sway_configs() if path is None else (path,):
+            had = has_line(config, TITLE_CLOSE)
             update_client_colors(config)
+            added = added or (not had and has_line(config, TITLE_CLOSE))
+    if added:
+        # New in the block: the running session gets it too, without a reload.
+        subprocess.run(  # noqa: S603 - fixed Sway IPC command
+            [swaymsg, "-q", TITLE_CLOSE.decode()], check=True, timeout=3,
+        )
 
 
 def require_valid_reload(target, restore=None, *, replaced=None, notify=False, stopped=()):
@@ -984,6 +1022,7 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         wallpaper += (listener_lines(b"\n".join([converted, *preserved])) if upgrade is None
                       else upgraded_listener_lines(upgrade))
         bindings = missing_default_bindings(converted, target, keybindings)
+        bindings += title_close_binding(converted, target)
         # Once given they stay, even if other shortcuts are changed later.
         if (NEW_SHORTCUTS_MARK in (original or b"").splitlines()
                 or shortcuts_untouched(converted, target, keybindings)):

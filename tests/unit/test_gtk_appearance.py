@@ -61,6 +61,7 @@ class GtkAppearanceTests(unittest.TestCase):
             self.assertEqual((directory / "settings.ini.swayshell.bak").read_bytes(), ini)
             self.assertEqual((directory / "settings.ini").read_bytes(),
                              b"# personal\n[Settings]\ngtk-application-prefer-dark-theme=1\n"
+                             b"gtk-decoration-layout=menu:close\n"
                              b"gtk-font-name=Sans 11\ngtk-icon-theme-name=Old\n[Other]\nuntouched=1\n")
             for path in directory.iterdir():
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
@@ -605,8 +606,18 @@ class GtkAppearanceTests(unittest.TestCase):
                                      b"[Other]\r\ngtk-application-prefer-dark-theme=leave me\r\n[Settings]\r\n"
                                      b"gtk-application-prefer-dark-theme=" + flag + b"\r\n"
                                      b"# swayshell-provisional-icons=" + icons + b"\r\n"
-                                     b"gtk-icon-theme-name=" + icons + b"\r\ngtk-theme-name=Adwaita\r\n")
+                                     b"gtk-icon-theme-name=" + icons + b"\r\n"
+                                     b"gtk-decoration-layout=menu:close\r\ngtk-theme-name=Adwaita\r\n")
                     self.assertEqual(path.with_suffix(".ini.swayshell.bak").read_bytes(), ini)
+
+    def test_close_button_is_declared_unless_the_user_chose_a_layout(self):
+        ours, theirs = b"gtk-decoration-layout=menu:close\n", b"gtk-decoration-layout = close:menu\n"
+        new, _ = self.gtk["ini_settings"](b"", True, None)
+        self.assertIn(ours, new)
+        self.assertEqual(self.gtk["ini_settings"](new, True, None)[0], new)
+        kept, _ = self.gtk["ini_settings"](b"[Settings]\n" + theirs, True, None)
+        self.assertIn(theirs, kept)
+        self.assertNotIn(ours, kept)
 
     def test_css_error_does_not_block_color_scheme_or_the_other_gtk_version(self):
         broken = self.root / "gtk-3.0/gtk.css"

@@ -569,7 +569,12 @@ def ini_settings(current, dark, icon_theme):
         if icon_theme in plain and len(written) == len(names):
             items.append((PROVISIONAL_ICONS, icon_theme))
         items.append((b"gtk-icon-theme-name", icon_theme))
-    setting = b"".join(key + b"=" + value + newline for key, value in items)
+    # Headerbars with a close button. Sway does not minimize or maximize, so no button for those.
+    # A layout already in the file is the user's and stays. Last, so a second run writes the same.
+    layout = re.compile(rb"^[ \t]*gtk-decoration-layout[ \t]*=", re.MULTILINE)
+    if not any(layout.search(sections[index]) for index in settings):
+        items.append((b"gtk-decoration-layout", b"menu:close"))
+    setting =b"".join(key + b"=" + value + newline for key, value in items)
     removed = [key for key, _ in items] + ([PROVISIONAL_ICONS] if icon_theme else [])
     keys = b"|".join(re.escape(key) for key in removed)
     managed = re.compile(rb"^[ \t]*(?:" + keys + rb")[ \t]*=[^\r\n]*(?:\r?\n|$)", re.MULTILINE)

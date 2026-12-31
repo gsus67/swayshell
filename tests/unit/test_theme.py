@@ -92,8 +92,8 @@ class ThemeTests(unittest.TestCase):
             expected = b"\n".join((legacy_border, autostart["BEGIN"], autostart["FLOAT_ABOUT"], autostart["FLOAT_MAINTENANCE"],
                                   autostart["END"], b""))
             self.assertEqual(path.read_bytes(), expected.replace(autostart["END"], b"\n".join((
-                rule, border, autostart["TILE_WINDOWS_VM"], autostart["TILE_WINDOWS_VM_X11"], *colors,
-                autostart["END"],
+                rule, border, autostart["TILE_WINDOWS_VM"], autostart["TILE_WINDOWS_VM_X11"],
+                autostart["TITLE_CLOSE"], *colors, autostart["END"],
             ))))
 
     def test_sway_refresh_removes_the_panel_effects_of_earlier_releases(self):
@@ -120,7 +120,8 @@ class ThemeTests(unittest.TestCase):
             with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "config"
                 clean = autostart["with_block"](b"set $mod Mod4\n", Path("keys"), old, wallpaper, bindings=[])
-                expected = autostart["with_block"](b"set $mod Mod4\n", Path("keys"), new, wallpaper, bindings=[])
+                expected = autostart["with_block"](b"set $mod Mod4\n", Path("keys"), new, wallpaper,
+                                                   bindings=[autostart["TITLE_CLOSE"]])
                 end = clean.index(autostart["END"])
                 path.write_bytes(clean if legacy is None else clean[:end] + legacy + b"\n" + clean[end:])
                 autostart["update_client_colors"](path, new)

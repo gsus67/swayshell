@@ -509,18 +509,21 @@ class InstallTests(unittest.TestCase):
             'for_window [app_id="^swayshell-windows-vm$"] floating disable',
             'for_window [class="^swayshell-windows-vm$"] floating disable',
         ]
+        close = "bindsym button2 kill"
         versions = []
         for _ in range(2):
             result = self.cli("apply", "--if-missing")
             self.assertEqual(result.returncode, 0, result.stderr)
             rules = self.sway_config.read_text().splitlines()
-            self.assertEqual(rules, ["# BEGIN swayshell (scripts/install.sh)", *expected,
+            self.assertEqual(rules, ["# BEGIN swayshell (scripts/install.sh)", *expected, close,
                                      "# END swayshell (scripts/install.sh)"])
             version = self.sway_config.stat()
             versions.append((version.st_ino, version.st_mtime_ns))
         # The second start finds the rules in place and does not write the user's file again.
         self.assertEqual(versions[0], versions[1])
-        self.assertEqual((self.home / "swaymsg.log").read_text().splitlines(), ["-q " + "; ".join(expected)] * 2)
+        sent = "-q " + "; ".join(expected)
+        # The middle click reaches the running session only when it is new in the block.
+        self.assertEqual((self.home / "swaymsg.log").read_text().splitlines(), [sent, "-q " + close, sent])
 
     def test_files_sends_open_thispc_to_the_active_shell(self):
         self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\n')
@@ -2354,6 +2357,21 @@ class InstallTests(unittest.TestCase):
                 installed = self.sway_config.read_bytes()
                 self.assertNotIn(forward, installed)
                 self.assertIn(backward, installed)
+
+    def test_autostart_adds_the_middle_click_close_only_on_a_free_button(self):
+        generated = b"bindsym button2 kill"
+        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+        self.sway_config.write_bytes(b"# mine\n")
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.sway_config.read_bytes().splitlines().count(generated), 1)
+        for button in (b"button2", b"--whole-window BTN_MIDDLE"):
+            with self.subTest(button=button):
+                self.sway_config.write_bytes(b"bindsym " + button + b" floating toggle\n")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(generated, self.sway_config.read_bytes())
 
     def test_autostart_adds_the_search_palette_only_on_a_free_combination(self):
         generated = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshell-keys search"

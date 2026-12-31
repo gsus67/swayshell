@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cerrar ventanas con el ratón.** Un clic central en la barra de título de Sway, que no admite
+  botones, cierra esa ventana; también al actualizar, y solo si tu configuración no usa ya ese botón.
+  Las aplicaciones GTK con barra propia conservan su botón de cerrar, que se declara en
+  `settings.ini` si no habías elegido otra disposición.
+
 ## v0.1.137
 
 - **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
