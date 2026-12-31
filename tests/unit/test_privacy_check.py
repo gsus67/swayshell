@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +29,26 @@ EMAIL_REASON = "correo electrónico"
 SESSION_REASON = "dato de sesión de un asistente de IA"
 
 
+def png(*chunks: tuple[bytes, bytes], tail: bytes = b"") -> bytes:
+    body = b"".join(
+        len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+        for kind, data in chunks)
+    return privacy_check.PNG_SIGNATURE + body + tail
+
+
+def jpeg(comment: bytes = b"", pixels: bytes = b"", tail: bytes = b"") -> bytes:
+    segments = b"".join(
+        b"\xff" + marker + (len(data) + 2).to_bytes(2, "big") + data
+        for marker, data in ((b"\xfe", comment), (b"\xda", b"\x00")))
+    return b"\xff\xd8" + segments + pixels + b"\xff\x00\xff\xd0" + pixels + b"\xff\xd9" + tail
+
+
+def webp(*chunks: tuple[bytes, bytes]) -> bytes:
+    body = b"".join(
+        kind + len(data).to_bytes(4, "little") + data + b"\0" * (len(data) % 2) for kind, data in chunks)
+    return b"RIFF" + (len(body) + 4).to_bytes(4, "little") + b"WEBP" + body
+
+
 class ScanTest(unittest.TestCase):
     def test_emails_are_found(self):
         for text in (PERSON, f"<{PERSON}>", f"mailto:{PERSON}", f"_{PERSON}_", PERSON.replace(AT, "%40"),
@@ -39,9 +60,16 @@ class ScanTest(unittest.TestCase):
         for text in ("a" + AT + "example.com", "a" + AT + "sub.example.org", "a" + AT + "example.invalid",
                      NOREPLY, "noreply" + AT + "anthropic.com", "git" + AT + "github.com:alguien/repo.git",
                      "icono" + AT + "2x.png", "getty" + AT + "tty1.service", "user" + AT + "1000.service",
-                     "uses: actions/checkout" + AT + "3d3c42e5", "npm i paquete" + AT + "1.2.3"):
+                     "uses: actions/checkout" + AT + "3d3c42e5", "npm i paquete" + AT + "1.2.3",
+                     "paquete" + AT + "1.2.3-beta.rc", "python" + AT + "3.12.rb", "openssl" + AT + "3.rb",
+                     "a" + AT + "override.conf", "git" + AT + "gitlab.com:x/y"):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([], privacy_check.scan(text))
+
+    def test_long_local_part_and_numeric_domain_are_found(self):
+        for text in ("x" * 100 + AT + "correo-real.es", "persona" + AT + "163.com"):
+            with self.subTest(text=text[-12:].replace(AT, " at ")):
+                self.assertEqual([(1, EMAIL_REASON)], privacy_check.scan(text))
 
     def test_third_party_credit_is_allowed_only_in_its_file(self):
         name, domains = next((name, domains) for name, domains in privacy_check.ALLOWED_IN_FILE.items()
@@ -69,6 +97,7 @@ class ScanTest(unittest.TestCase):
             "Codex" + "-Thread-ID: " + ITEM,
             "session_" + "01" + "A1b2" * 6,
             "claude" + " --resume " + uuid,
+            "claude" + " -r " + uuid,
         )
         for text in samples:
             with self.subTest(text=text[:12]):
@@ -80,6 +109,44 @@ class ScanTest(unittest.TestCase):
                      "Co-Authored-By: Claude <noreply" + AT + "anthropic.com>"):
             with self.subTest(text=text.replace(AT, " at ")):
                 self.assertEqual([], privacy_check.scan(text))
+
+
+class ImageTest(unittest.TestCase):
+    def reasons(self, data: bytes) -> list[str]:
+        text = privacy_check.without_pixels(data).decode("utf-8", errors="replace")
+        return [reason for _, reason in privacy_check.scan(text)]
+
+    def test_compressed_pixels_are_not_searched(self):
+        pixels = f" {PERSON} ".encode()
+        for name, data in (("png", png((b"IDAT", pixels), (b"fdAT", pixels), (b"IEND", b""))),
+                           ("jpeg", jpeg(pixels=pixels)),
+                           ("webp", webp((b"VP8 ", pixels), (b"VP8L", pixels)))):
+            with self.subTest(name=name):
+                self.assertEqual([], self.reasons(data))
+
+    def test_image_metadata_is_searched(self):
+        value = PERSON.encode()
+        packed = zlib.compress(value)
+        samples = {
+            "tEXt": png((b"tEXt", b"Author\0" + value)),
+            "zTXt": png((b"zTXt", b"Author\0\0" + packed)),
+            "iTXt": png((b"iTXt", b"Author\0\0\0\0\0" + value)),
+            "iTXt comprimido": png((b"iTXt", b"Author\0\x01\0es\0Autor\0" + packed)),
+            "eXIf": png((b"IDAT", b"x"), (b"eXIf", value)),
+            "tras IEND": png((b"IEND", b""), tail=value),
+            "PNG cortado": png(tail=value),
+            "comentario JPEG": jpeg(comment=value),
+            "tras JPEG": jpeg(tail=value),
+            "EXIF WEBP": webp((b"VP8 ", b"x"), (b"EXIF", value)),
+        }
+        for name, data in samples.items():
+            with self.subTest(name=name):
+                self.assertEqual([EMAIL_REASON], self.reasons(data))
+
+    def test_oversized_compressed_text_fails_closed(self):
+        data = png((b"zTXt", b"k\0\0" + zlib.compress(b" " * privacy_check.MAX_TEXT)))
+        with self.assertRaises(ValueError):
+            privacy_check.without_pixels(data)
 
 
 class CheckTest(unittest.TestCase):
@@ -129,6 +196,19 @@ class CheckTest(unittest.TestCase):
     def test_file_reports_name_and_line_only(self):
         self.commit("cambio", files={"notas.md": f"uno\n{PERSON}\n{CHAT}\n"})
         self.assert_finding(self.run_check(), "notas.md:2: " + EMAIL_REASON, "notas.md:3: " + SESSION_REASON)
+
+    def test_image_files_report_only_their_metadata(self):
+        (self.repo / "limpia.png").write_bytes(png((b"IDAT", f" {PERSON} ".encode())))
+        (self.repo / "autor.png").write_bytes(png((b"tEXt", b"Author\0" + PERSON.encode())))
+        self.commit("cambio")
+        result = self.run_check()
+        self.assert_finding(result, "autor.png:")
+        self.assertNotIn("limpia.png", result.stderr)
+
+    def test_very_long_line_is_checked_in_time(self):
+        self.commit("cambio", files={"largo.txt": "a" * 500_000 + AT})
+        result = self.run_check()  # con coste cuadrático agotaría el plazo
+        self.assertEqual(0, result.returncode, result.stderr)
 
     def test_file_name_with_an_address_is_not_printed(self):
         self.commit("cambio", files={PERSON: f"{PERSON}\n"})
