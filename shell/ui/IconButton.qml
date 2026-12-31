@@ -45,6 +45,9 @@ Rectangle {
     property real iconScale: 1
     // Decodes the image this much larger, so magnified it stays sharp.
     property real iconDetail: 1
+    // A fallback glyph keeps the exact centre, even on a half pixel, for an owner that paints around the
+    // icon. An image is still placed on a whole pixel, so it stays sharp.
+    property bool exactGlyphCenter: false
     // Optional second line under the label.
     property string detail: ""
     readonly property bool accentFilled: highlighted && !flatControl && !externalSurface
@@ -128,7 +131,19 @@ Rectangle {
     Row {
         id: captionRow
         objectName: "captionRow"
-        anchors.centerIn: parent
+        // centerIn rounds to a whole pixel, so the exact centre is bound by hand.
+        readonly property bool exactCenter: button.exactGlyphCenter && !button.hasImage
+        anchors.centerIn: exactCenter ? undefined : parent
+        Binding on x {
+            when: captionRow.exactCenter
+            value: (button.width - captionRow.width) / 2
+            restoreMode: Binding.RestoreNone
+        }
+        Binding on y {
+            when: captionRow.exactCenter
+            value: (button.height - captionRow.height) / 2
+            restoreMode: Binding.RestoreNone
+        }
         scale: button.iconScale
         spacing: button.hasIcon && button.label ? (button.compact ? Theme.barPadding / 2 : Theme.spacing / 2) : 0
 

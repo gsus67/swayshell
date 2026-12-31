@@ -161,9 +161,11 @@ aplicaciones ancladas de Inicio primero, mientras no reordenes los iconos
 [arrastrándolos](#reordenar-con-el-ratón). Clic enfoca la ventana o lanza el
 anclado; clic central cierra esa ventana; clic derecho ancla o desancla si existe
 una entrada en el catálogo. Con las ventanas agrupadas (`taskbarGrouping`
-`combined`, el valor por defecto), un botón con varias ventanas de la misma
-aplicación pasa a la siguiente en cada clic cuando una de ellas ya tiene el
-foco. Si la aplicación está en el catálogo, el clic central abre otra ventana en
+`combined`, el valor por defecto), un clic en un botón con varias ventanas de la
+misma aplicación abre un panel con una tarjeta por ventana para elegir cuál: queda
+abierto hasta elegir, pulsar Esc, hacer clic fuera o volver a pulsar el icono
+(también se cierra si cambia el número de iconos, p. ej. al abrirse otra
+aplicación), y admite flechas, Tab, Intro y Espacio. Si la aplicación está en el catálogo, el clic central abre otra ventana en
 lugar de cerrarlas; si no, las cierra. Para cerrarlas está el menú. La
 aplicación decide si admite otra ventana. Los anclados se comparten con Inicio y
 persisten en su archivo privado de preferencias. Al pasar el puntero por un icono,
@@ -464,8 +466,8 @@ mientras no reordenes los iconos
 Reserva su espacio, así que no tapa las ventanas en mosaico; la pantalla completa
 lo cubre. Las acciones son las de la [barra de tareas](#barra-de-tareas-integrada):
 clic enfoca o lanza, clic central cierra y clic derecho abre el menú, que se
-despliega alejándose del borde. Un grupo de varias ventanas alterna entre ellas
-y abre otra con el clic central, como en la barra de tareas. Al pasar el puntero aparece el mismo aviso
+despliega alejándose del borde. Un clic en un grupo de varias ventanas abre su
+panel de tarjetas para elegir una, y el clic central abre otra, como en la barra de tareas. Al pasar el puntero aparece el mismo aviso
 de tarjetas que en la barra de tareas (un clic enfoca la ventana y ✕ la cierra),
 y el indicador junto al borde distingue ventanas abiertas, activas y
 urgentes. Si no caben todas, la rueda recorre el resto. Sin ancladas ni ventanas
@@ -1103,21 +1105,24 @@ de pantallas, aunque `display` esté desactivado.
 panel; el derecho y la rueda no hacen nada.
 
 El panel lee el estado al abrirse y vuelve a leerlo cuando Sway emite un evento
-`output` o `input`; no hay lecturas periódicas. Tiene dos pestañas, que se
-cambian con el ratón o con el teclado (Tab y Intro): «Uso diario» (el lienzo de
-la disposición y «Identificar») y
-«Ajustes» (lo del monitor elegido). El monitor elegido es el que se agarra en el
-lienzo o el que se pulsa en la fila de botones numerados («1: eDP-1»), que está
-en las dos pestañas y también alcanza las pantallas apagadas. «Ajustes» enseña su
-nombre, fabricante y modelo como texto plano y ofrece, con botones:
-encender o apagar el monitor (nunca el último encendido: el botón no se puede
-pulsar y se dice por qué, y el CLI también lo rechaza), la orientación
-(0°, 90°, 180° y 270°, con un icono cada una), la resolución y, si la
-resolución en uso tiene varias, la frecuencia, solo de entre los modos que
-anuncia Sway; la escala (1, 1.2, 1.5 y 2) y la sincronización adaptable (VRR),
-solo si Sway informa de cómo la tiene la pantalla: si no lo dice, o si responde
-que no la admite, el botón no se puede pulsar, se explica en un texto y no hay
-error ni se finge un cambio. De un monitor apagado solo se ofrece encenderlo.
+`output` o `input`; no hay lecturas periódicas. Es una sola vista: la fila de
+botones numerados de los monitores («1: eDP-1»), que también alcanza las
+pantallas apagadas; el lienzo de la disposición; lo del monitor elegido y, al
+final, «Identificar» y «Escenas». El monitor elegido es el que se agarra en el
+lienzo o el que se pulsa en esa fila. De él se enseñan el nombre, el fabricante y
+el modelo como texto plano y el botón de encender o apagar (nunca el último
+encendido: el botón no se puede pulsar y se dice por qué, y el CLI también lo
+rechaza), y una fila por ajuste con su valor actual: resolución, frecuencia,
+escala (1, 1.2, 1.5 y 2) y orientación (0°, 90°, 180° y 270°, con un icono cada
+una). La lista de opciones de una fila solo se despliega al pulsarla (una a la
+vez; Esc o elegir una opción la pliega), la resolución y la frecuencia salen solo
+de entre los modos que anuncia Sway, con la resolución preferida del monitor y la
+frecuencia más alta de la resolución en uso marcadas como recomendadas, y una fila
+sin nada que elegir solo dice el valor. Debajo van el brillo y la sincronización
+adaptable (VRR), que solo se ofrece si Sway informa de cómo la tiene la
+pantalla: si no lo dice, o si responde que no la admite, el botón no se puede
+pulsar, se explica en un texto y no hay error ni se finge un cambio. De un
+monitor apagado solo se ofrece encenderlo.
 Todo lo que pueda dejar una pantalla sin imagen (modo, escala, sincronización
 adaptable, encendido y apagado, giro y posición) pasa por la confirmación con
 cuenta atrás de 15 s, vuelve a lo anterior si se cancela o se agota, y se guarda
@@ -1413,7 +1418,7 @@ está conectado no cuenta. Si todos están, aplica como `apply` solo en las pant
 que difieren y apaga los monitores encendidos que no son de la escena (si ya está todo
 como la escena, responde `unchanged` sin ordenar nada),
 de modo que se comprueba que quede alguna pantalla encendida y con imagen y, si algo
-falla, se repone lo anterior. El panel (pestaña de uso diario) tiene una sección
+falla, se repone lo anterior. El panel tiene al final una sección
 «Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la actual
 con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s y vuelta
 atrás que el resto de cambios de disposición, y con el guardado de `outputs.conf` si se
@@ -2199,7 +2204,8 @@ unidad está activa y el IPC no responde, falla antes de escribir. Usa la ruta
 de instalación `app/shell/shell.qml` cuando apunta a este árbol, conservando
 el enlace de instalación igual que la unidad. Sin sesión ni servicio se
 puede generar el estado fuera de línea. La unidad ejecuta
-`apply --if-missing` antes de arrancar: genera `resolved.json` solo si falta,
+`apply --if-missing` antes de arrancar: genera `resolved.json` si falta, no es
+válido o tiene algún módulo externo (su código se comprueba en cada arranque),
 sin esperar un IPC que todavía no existe; no permite preparar con el servicio
 activo. Ese arranque puede modificar la configuración de Sway para añadir los
 atajos nuevos: si usa la base de swayshell y no se cambió ni añadió ningún
