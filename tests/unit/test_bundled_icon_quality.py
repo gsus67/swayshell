@@ -20,7 +20,7 @@ BUNDLE = ROOT / "shell/icons/web"
 SHAPES = {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line"}
 WHITE = {"#fff", "#ffffff", "white"}
 # Single-colour marks that must follow the theme text colour instead of keeping their own tile.
-MONOCHROME = {"chatgpt", "grok", "opencode", "hermes", "codex", "pi", "install-mise", "update-mise"}
+MONOCHROME = {"chatgpt", "grok", "opencode", "hermes", "codex", "pi", "install-mise", "update-mise", "jq"}
 
 
 def tag(element):
