@@ -227,6 +227,8 @@ BarModule {
                         widget.showMenu(button);
                     }
                 }
+                // Rounded to a whole pixel, the glyph would stand closer to the edges of its group.
+                exactGlyphCenter: true
                 Keys.onMenuPressed: widget.showMenu(button)
                 Keys.onPressed: event => {
                     if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {

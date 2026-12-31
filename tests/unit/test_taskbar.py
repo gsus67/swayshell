@@ -273,9 +273,13 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_an_icon_with_several_windows_shows_them_stacked_behind_it(self):
-        data = self.probe(STACK_PROBE)
+        # One taskbar with an icon that loads and one that paints the fallback glyph.
+        data = self.probe(STACK_PROBE, files={"probe.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
         for theme in ("retro-terminal", "eleven", "crystalshell"):
-            for surface in ("taskbar", "bottom", "top", "left", "right"):
+            self.assertEqual(data[theme]["taskbar"]["images"], [False] * 3)
+            self.assertEqual(data[theme]["pictured"]["images"], [True] * 3)
+            for surface in ("taskbar", "pictured", "bottom", "top", "left", "right"):
                 with self.subTest(theme=theme, surface=surface):
                     seen = data[theme][surface]
                     # One window: nothing; two: one card; three or more: two.
@@ -291,13 +295,15 @@ class TaskbarTests(unittest.TestCase):
                     # Rounded themes show a bend of a pixel at least; square ones none.
                     self.assertTrue(seen["curved"], seen)
         # Eleven's taskbar, icon active: two pixels from the icon and from the border of its background.
-        self.assertGreaterEqual(data["eleven"]["taskbar"]["gap"], 1.99)
-        self.assertGreaterEqual(data["eleven"]["taskbar"]["tail"], 1.99)
-        # The other bars too: the first edge stands two pixels off the icon.
-        for theme in ("retro-terminal", "crystalshell"):
-            with self.subTest(theme=theme):
-                self.assertGreaterEqual(data[theme]["taskbar"]["gap"], 1.99, data[theme])
-                self.assertGreaterEqual(data[theme]["taskbar"]["tail"], 0.99, data[theme])
+        # The other bars too: the first edge stands two pixels off the icon, be it an image or a glyph.
+        for surface in ("taskbar", "pictured"):
+            with self.subTest(surface=surface):
+                self.assertGreaterEqual(data["eleven"][surface]["gap"], 1.99)
+                self.assertGreaterEqual(data["eleven"][surface]["tail"], 1.99)
+                for theme in ("retro-terminal", "crystalshell"):
+                    with self.subTest(theme=theme):
+                        self.assertGreaterEqual(data[theme][surface]["gap"], 1.99, data[theme])
+                        self.assertGreaterEqual(data[theme][surface]["tail"], 0.99, data[theme])
         # [gap after the icon, air after the last edge] with 6, 7 and 8 free pixels beside the icon.
         self.assertEqual(data["spaced"], [[2, 1], [2, 1], [2, 2]])
         magnified = data["magnified"]
@@ -719,13 +725,26 @@ ShellRoot {
         id: mock
         property var items: [root.entry(10, 1), root.entry(20, 2), root.entry(30, 4, true)]
         property var workspaces: []
+        // Outside the folder of the shell it does not open: the buttons paint the fallback glyph.
         function icon(item) { return Qt.resolvedUrl("../probe.svg"); }
+    }
+    // The same applications with an icon that loads.
+    QtObject {
+        id: imageMock
+        property var items: mock.items
+        property var workspaces: []
+        function icon(item) { return Qt.resolvedUrl("probe.svg"); }
     }
     Window {
         visible: true; width: 600; height: 600
         Taskbar.Widget {
             id: widget
             y: 200; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Widget {
+            id: withImages
+            y: 100; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: imageMock})
             width: implicitWidth; height: implicitHeight
         }
         Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
@@ -853,6 +872,7 @@ ShellRoot {
             border.radius ** 2 - (border.radius - border.border.width) ** 2));
         return {
             curved: Theme.controlRadius > 0 ? bend >= 0.99 : border.radius === 0,
+            images: buttons.map(button => button.hasImage),
             // Of the active button, the last one.
             gap: seen[2].gap,
             tail: seen[2].tail,
@@ -903,7 +923,10 @@ ShellRoot {
                 return;
             }
             const position = positions[at - 1];
-            if (at === 1) result[theme].taskbar = look(widget, "taskbar", Theme.barForeground, Theme.barAccent);
+            if (at === 1) {
+                result[theme].taskbar = look(widget, "taskbar", Theme.barForeground, Theme.barAccent);
+                result[theme].pictured = look(withImages, "taskbar", Theme.barForeground, Theme.barAccent);
+            }
             result[theme][position] = look(dock, "dock", Theme.text, Theme.accent);
             if (at < 4) dock.position = positions[at];
         } else if (phase === 15) {
