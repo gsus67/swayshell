@@ -52,8 +52,13 @@ Item {
         Item {
             id: card
             required property int index
+            // The card at the back keeps air to the border of the box: where it would reach it, its
+            // edge is a pixel thinner.
+            readonly property int trim: stack.line > 1
+                && stack.front + (index + 1) * stack.step >= Math.floor(stack.width) ? 1 : 0
+            readonly property int line: stack.line - trim
             // Outer side of what this card shows.
-            readonly property int edge: stack.front + (index + 1) * stack.step
+            readonly property int edge: stack.front + (index + 1) * stack.step - trim
             objectName: "stackLayer"
             x: Math.max(0, edge - stack.side)
             y: stack.tileY + (index + 1) * stack.step
@@ -69,17 +74,18 @@ Item {
             // Only the side edge is painted: the rest of the card is clipped away.
             Item {
                 id: strip
-                x: card.width - stack.line
-                width: stack.line
+                x: card.width - card.line
+                width: card.line
                 height: card.height
                 clip: true
                 Rectangle {
                     x: -strip.x
                     width: card.width
                     height: card.height
-                    radius: stack.radius
+                    // A short edge turns less, or it reads as a bump instead of a card.
+                    radius: Math.min(stack.radius, Math.floor(card.height / 4))
                     color: Theme.clear
-                    border.width: stack.line
+                    border.width: card.line
                     border.color: stack.ink
                 }
             }
