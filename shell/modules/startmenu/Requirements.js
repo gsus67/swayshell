@@ -2,7 +2,7 @@
 // Shared with tests/unit/startmenu.test.js.
 const TERMINAL_ACTIONS = ["xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "bitwarden", "remove-bitwarden", "rustdesk", "remove-rustdesk", "localsend",
     "register-run-exe", "unregister-run-exe", "windows-vm", "stop-windows-vm", "repair-windows-vm",
-    "remove-windows-vm"];
+    "remove-windows-vm", "install-android", "install-android-gapps", "update-android"];
 
 // Returns the i18n key that disables the entry, "" when it is available and null
 // when the entry runs no terminal action. ssh-server also elevates with sudo.

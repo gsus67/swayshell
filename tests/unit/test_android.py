@@ -346,9 +346,16 @@ class InstalledTest(AndroidTest):
         self.patch(android, "WAYDROID", str(self.waydroid))
         self.assertTrue(android.state()["installed"])
         self.waydroid.unlink()
-        self.assertEqual(android.state(), {"installed": False, "present": True})
+        self.assertEqual(android.state(), {"installed": False, "updatable": False, "present": True})
         self.assertEqual(android.update(self.host()), 1)
         self.assertEqual(self.said, ["startmenu.android_apk_not_installed"])
+
+    def test_only_images_of_the_approved_site_are_updatable(self):
+        for root, expected in ((android.CHANNEL_ROOT, True), ("https://example.invalid/", False)):
+            with self.subTest(root):
+                (self.state / "waydroid.cfg").write_text(
+                    f"[waydroid]\nsystem_ota = {root}system\nvendor_ota = {root}vendor\n", encoding="utf-8")
+                self.assertIs(android.state()["updatable"], expected)
 
 
 class RemoveMessageTest(AndroidTest):
@@ -415,6 +422,19 @@ class TextTest(unittest.TestCase):
             for key in ("downloading", "preparing", "starting"):
                 with self.subTest(f"{language} {key}"):
                     self.assertTrue(texts[f"startmenu.android_{key}"].endswith("…"))
+
+    def test_the_update_row_is_only_offered_when_it_can_update(self):
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        rows = panel[panel.index("function androidRows()"):panel.index("function removalEntries(")]
+        self.assertIn("maintenanceData.android.updatable", rows)
+
+    def test_the_texts_say_what_to_do_next(self):
+        for language, again, remove in (("es", "vuelve a abrirlo", "Eliminar → Compatibilidad"),
+                                        ("en", "open it again", "Remove → Compatibility")):
+            texts = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest(language):
+                self.assertIn(again, texts["startmenu.android_apk_open_failed"])
+                self.assertIn(remove, texts["startmenu.android_update_description"])
 
     def test_the_update_row_has_a_description(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")

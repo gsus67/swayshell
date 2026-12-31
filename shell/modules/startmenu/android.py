@@ -109,6 +109,7 @@ def state():
     """Read from files only, for the menu."""
     return {
         "installed": installed(),
+        "updatable": official_channels(),  # update() refuses images from another source
         "present": os.path.isfile(WAYDROID) or bool(own_data_paths()) or android_handler.registered(),
     }
 

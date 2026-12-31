@@ -45,6 +45,11 @@ for (const action of ["windows-vm", "stop-windows-vm", "repair-windows-vm", "rem
     assert.equal(Requirements.actionReason(action, ready), "", action);
     assert.equal(Requirements.actionReason(action, {...ready, foot: false}), "startmenu.foot_missing", action);
 }
+for (const action of ["install-android", "install-android-gapps", "update-android"]) {
+    assert.equal(Requirements.actionReason(action, ready), "", action);
+    assert.equal(Requirements.actionReason(action, {...ready, launching: true}), "settings.working", action);
+    assert.equal(Requirements.actionReason(action, {...ready, foot: false}), "startmenu.foot_missing", action);
+}
 assert.equal(Requirements.actionReason("tool-git", ready), "");
 assert.equal(Requirements.actionReason("tool-gimp", {...ready, foot: false}), "startmenu.foot_missing");
 assert.equal(Requirements.actionReason("task-manager", ready), null);
