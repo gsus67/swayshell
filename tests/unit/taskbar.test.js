@@ -137,18 +137,26 @@ assert.equal(model.moveCommand(2, 'Notes "draft"\\archive'),
 assert.equal(model.moveCommand(2, 'a"; kill; "b'), '[con_id=2] move container to workspace ' + JSON.stringify('a"; kill; "b'));
 for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
 assert.equal(JSON.stringify([windows, catalog]), before);
-// Repeated clicks on a focused group walk its windows; creation order survives floating raises.
-const focus = (active, order = [7, 8, 9]) => model.focusTarget({window: {id: active},
-    windows: order.map(id => ({id, active: id === active}))}).id;
-assert.deepEqual([focus(7), focus(8), focus(9)], [8, 9, 7]);
-assert.equal(focus(9, [9, 7, 8]), 7);
-assert.equal(focus(7, [8, 9, 7]), 8);
-const idle = {window: {id: 8}, windows: [{id: 8}, {id: 7}]};
-assert.equal(model.focusTarget(idle), idle.window);
-const alone = {window: {id: 4, active: true}, windows: [{id: 4, active: true}]};
-assert.equal(model.focusTarget(alone), alone.window);
-assert.equal(model.focusTarget({window: {id: 3}}).id, 3);
-assert.equal(model.focusTarget({application: editor, window: null, windows: []}), null);
+// A click asks which window only when the entry holds several, focused or not.
+assert.equal(model.asksWindow({windows: [{id: 7, active: true}, {id: 8}]}), true);
+assert.equal(model.asksWindow({windows: [{id: 7}, {id: 8}]}), true);
+assert.equal(model.asksWindow({window: {id: 4}, windows: [{id: 4}]}), false);
+assert.equal(model.asksWindow({window: {id: 3}}), false);
+assert.equal(model.asksWindow({application: editor, window: null, windows: []}), false);
+// The rows that stay are moved, never removed and added again.
+const rows = [], edits = [];
+const cardRows = {
+    get count() { return rows.length; },
+    get: row => rows[row],
+    remove: row => edits.push('-' + rows.splice(row, 1)[0].windowId),
+    insert: (row, value) => { edits.push('+' + value.windowId); rows.splice(row, 0, value); },
+    move: (from, to) => rows.splice(to, 0, ...rows.splice(from, 1)),
+};
+model.syncRows(cardRows, ['2', '3']);
+model.syncRows(cardRows, ['3', '2', '4']);
+model.syncRows(cardRows, ['4']);
+assert.deepEqual(rows.map(row => row.windowId), ['4']);
+assert.deepEqual(edits, ['+2', '+3', '+4', '-2', '-3']);
 // Web shortcuts: the entry really written by maintenance.py must claim the window Chromium opens.
 const written = require('node:child_process').execFileSync('python3', ['-B', '-c', `
 import os, runpy, sys, tempfile

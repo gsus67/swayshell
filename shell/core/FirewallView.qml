@@ -7,6 +7,8 @@ Item {
 
     required property var firewall
     signal closeRequested()
+    // The window around the view has its own close button, so the view shows none.
+    property bool windowHasClose: false
 
     property int currentTab: 0
     property bool activityPending: false
@@ -787,6 +789,7 @@ Item {
                 IconButton {
                     id: closeButton
                     objectName: "firewallClose"
+                    visible: !view.windowHasClose
                     icon: Icons.glyph("discard")
                     label: I18n.t("firewall.close")
                     color: Theme.surfaceGlass

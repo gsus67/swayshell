@@ -28,9 +28,9 @@ Item {
     // "active", value, previous} en modo, escala, sincronización adaptable y encendido. `control` es
     // el objectName de quien lo pidió.
     property var pending: null
-    // La pestaña a la vista: 0 es el uso diario (disposición e identificar) y 1 los ajustes del
-    // monitor elegido.
-    property int tab: 0
+    // La fila de ajustes con la lista desplegada: el prefijo de sus opciones, o "".
+    property string openRow: ""
+    onChosenChanged: openRow = ""
     // Los monitores que han respondido que no admiten la sincronización adaptable: [{name, make,
     // model, serial}]. Solo se sabe tras probarla: no se sondea al abrir. Se vacía al reiniciar la
     // shell y se quita el monitor que deja de estar conectado: al volver a conectarlo se prueba otra vez.
@@ -1003,18 +1003,136 @@ Item {
         Accessible.name: text
     }
 
-    component TabButton: IconButton {
-        required property int index
-        width: (tabs.width - tabs.spacing) / 2
+    // El kernel ordena los modos con el preferido de la pantalla primero.
+    function recommended(output: var): string {
+        return output.modes?.[0] ?? "";
+    }
+
+    // El preferido suele anunciar una frecuencia baja: en Frecuencia se recomienda la más alta.
+    function fastest(output: var): string {
+        return rates(output).reduce((best, mode) => Number(rateOf(mode)) > Number(rateOf(best)) ? mode : best, "");
+    }
+
+    function marked(text: string, preferred: bool): string {
+        return preferred ? I18n.t("display.recommended_value", {value: text}) : text;
+    }
+
+    // Una fila «etiqueta — valor»: sus opciones solo se despliegan al pulsarla, y solo una fila a la vez.
+    component Setting: Column {
+        id: setting
+        required property string prefix
+        required property string headerName
+        required property string label
+        required property string value
+        // Con una sola opción no hay nada que elegir: la fila solo dice cuál es.
+        property bool openable: true
+        readonly property bool open: openable && panel.openRow === prefix
+        default property alias options: list.data
+        spacing: Math.round(Theme.spacing / 4)
+
+        function toggle(reason: int): void {
+            if (!openable)
+                return;
+            if (open) {
+                close(reason);
+                return;
+            }
+            panel.openRow = prefix;
+            // La lista y las filas se colocan al pintar: se fuerza para enfocar ya la elegida.
+            rows.layOut(contents);
+            const found = rows.controls(list);
+            (found.find(option => option.highlighted) ?? found[0])?.forceActiveFocus(reason);
+        }
+
+        function close(reason: int): void {
+            header.forceActiveFocus(reason);
+            panel.openRow = "";
+        }
+
+        // Desplaza la lista lo justo para que la opción enfocada quede a la vista.
+        function follow(option: Item): void {
+            viewport.contentY = Math.max(0, Math.min(viewport.contentY, option.y),
+                                         option.y + option.height - viewport.height);
+        }
+
+        function step(forward: bool): void {
+            panel.Window.activeFocusItem?.nextItemInFocusChain(forward)?.forceActiveFocus(Qt.TabFocusReason);
+        }
+
+        Keys.onUpPressed: step(false)
+        Keys.onDownPressed: step(true)
+        // Sin lista abierta, Esc sigue su camino y cierra el panel.
+        Keys.onEscapePressed: event => {
+            if (open)
+                close(Qt.TabFocusReason);
+            else
+                event.accepted = false;
+        }
+
+        ListRow {
+            id: header
+            objectName: setting.headerName
+            property string prefix: setting.prefix
+            width: parent.width
+            label: setting.label
+            caption: false
+            labelColor: Theme.muted
+            detail: setting.value
+            plainDetail: true
+            detailIcon: setting.openable ? Icons.glyph(setting.open ? "chevron-up" : "chevron-down") : ""
+            actionable: setting.openable
+            focusHighlight: true
+            activeFocusOnTab: setting.openable
+            Accessible.role: setting.openable ? Accessible.Button : Accessible.StaticText
+            Accessible.name: setting.label + ": " + setting.value
+            accessibleDescription: setting.openable
+                ? I18n.t(setting.open ? "display.list_expanded" : "display.list_collapsed") : ""
+            Accessible.onPressAction: setting.toggle(Qt.TabFocusReason)
+
+            function press(event: var): void {
+                if (!event.isAutoRepeat)
+                    setting.toggle(Qt.TabFocusReason);
+            }
+
+            Keys.onReturnPressed: event => press(event)
+            Keys.onEnterPressed: event => press(event)
+            Keys.onSpacePressed: event => press(event)
+
+            TapHandler { onTapped: setting.toggle(Qt.MouseFocusReason) }
+        }
+
+        StableFlickable {
+            id: viewport
+            objectName: "displayOptions"
+            width: parent.width
+            // Media fila de más deja ver que la lista sigue.
+            height: Math.min(list.implicitHeight, Math.round(Theme.rowHeight * 4.5))
+            visible: setting.open
+            contentHeight: list.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            ScrollBar.vertical: ThemedScrollBar { id: optionBar }
+
+            Column {
+                id: list
+                x: Theme.spacing
+                width: viewport.width - Theme.spacing - optionBar.gutterWidth
+                spacing: Math.round(Theme.spacing / 4)
+            }
+        }
+    }
+
+    component Option: IconButton {
+        id: option
+        required property var owner
+        width: parent?.width ?? 0
         elideLabel: true
         ignoreAutoRepeat: true
-        highlighted: panel.tab === index
-        color: highlighted ? Theme.panelInsetAccent : Theme.panelInsetSurface
         checkable: true
         checked: highlighted
         groupChoice: true
-        Accessible.role: Accessible.PageTab
-        onClicked: panel.tab = index
+        onActiveFocusChanged: if (activeFocus) owner.follow(option)
+        onClicked: owner.close(Qt.TabFocusReason)
     }
 
     Component.onCompleted: refresh()
@@ -1473,15 +1591,6 @@ Item {
             }
         }
 
-        Row {
-            id: tabs
-            width: parent.width
-            spacing: Math.round(Theme.spacing / 4)
-
-            TabButton { index: 0; objectName: "displayTabDaily"; label: I18n.t("display.tab_daily") }
-            TabButton { index: 1; objectName: "displayTabSettings"; label: I18n.t("display.tab_settings") }
-        }
-
         Text {
             width: parent.width
             visible: panel.outputsRead && panel.outputs.length === 0
@@ -1506,7 +1615,7 @@ Item {
             }
 
             Grid {
-                id: choices
+                id: monitorGrid
                 width: parent.width - panel.labelWidth - parent.spacing
                 columns: 2
                 spacing: Math.round(Theme.spacing / 4)
@@ -1519,7 +1628,7 @@ Item {
                         required property int index
                         objectName: "displayChoose"
                         ignoreAutoRepeat: true
-                        width: (choices.width - choices.spacing) / 2
+                        width: (monitorGrid.width - monitorGrid.spacing) / 2
                         elideLabel: true
                         label: I18n.t("display.monitor_label", {number: index + 1, name: modelData.name})
                         description: I18n.t("display.choose_monitor", {name: modelData.name})
@@ -1534,25 +1643,12 @@ Item {
             }
         }
 
-        Text {
-            width: parent.width
-            visible: panel.tab === 0 && panel.arrangeable
-            text: I18n.t("display.position")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            color: Theme.muted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.labelFontSize
-            Accessible.role: Accessible.Heading
-            Accessible.name: text
-        }
-
         Item {
             id: canvas
             objectName: "displayCanvas"
             width: parent.width
-            height: Math.round(width / 2)
-            visible: panel.tab === 0 && panel.arrangeable
+            height: Math.round(width * 0.4)
+            visible: panel.arrangeable
             activeFocusOnTab: true
             readonly property bool interactive: !panel.busy && !panel.unsettled
             readonly property var view: Geometry.fit(panel.placed, width, height)
@@ -1728,9 +1824,367 @@ Item {
             }
         }
 
+        RefocusRepeater {
+            id: rows
+            // Solo los ajustes del monitor elegido.
+            model: panel.outputs.filter(output => output.name === panel.chosen)
+            // La pantalla que tenía el foco, o su pregunta, se ha desconectado.
+            onRebuilt: (lost, reason) => {
+                if (lost && !panel.focusInside())
+                    panel.focusRows(reason);
+            }
+
+            Column {
+                id: entry
+                required property var modelData
+                readonly property bool asking: panel.confirming && panel.sameMonitor(modelData, panel.pending)
+                // Los ajustes que solo tiene un monitor encendido.
+                readonly property bool settings: modelData.active
+                width: contents.width
+                spacing: Math.round(Theme.spacing / 2)
+
+                // Las filas se recrean al releer: hay que volver a mostrar la pregunta.
+                onAskingChanged: if (asking) revealConfirmationLater.start()
+                Component.onCompleted: if (asking) revealConfirmationLater.start()
+
+                function showQuestion(): void {
+                    // Filas y columnas se recolocan al pintar: se fuerza para medir ya.
+                    rows.layOut(contents);
+                    panel.reveal(prompt, buttons);
+                }
+
+                // Si el teclado sigue en la pregunta, vuelve a `control`; si se fue a otro sitio, no.
+                function giveBackFocus(control: string, scene: string): void {
+                    for (let item = panel.focusedItem; item; item = item.parent) {
+                        if (item === buttons) {
+                            // El lienzo y las escenas no son de la fila: lo movido con ellos se devuelve a ellos.
+                            const found = rows.controls(entry);
+                            // Una opción de una lista ya plegada se devuelve a su fila.
+                            const target = control === "displayCanvas" ? (canvas.visible ? canvas : undefined)
+                                : control === "displayScene" ? panel.sceneButton(scene)
+                                : found.find(item => item.objectName === control)
+                                    ?? found.find(item => item.prefix && control.startsWith(item.prefix));
+                            // Si ya no está a la vista, el teclado va al primer control del monitor.
+                            (target ?? found[0])?.forceActiveFocus();
+                            return;
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing
+
+                    Text {
+                        objectName: "displayOutputName"
+                        width: parent.width - powerButton.width - parent.spacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        readonly property string device: panel.deviceName(entry.modelData)
+                        text: device
+                            ? I18n.t("display.output_name", {
+                                name: entry.modelData.name,
+                                device: device
+                            })
+                            : entry.modelData.name
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+
+                    IconButton {
+                        id: powerButton
+                        objectName: "displayPower"
+                        ignoreAutoRepeat: true
+                        icon: Icons.glyph("power")
+                        label: I18n.t(entry.modelData.active ? "display.power_off" : "display.power_on")
+                        description: I18n.t(entry.modelData.active ? "display.power_off_description"
+                            : "display.power_on_description", {name: entry.modelData.name})
+                        interactive: !panel.busy && !panel.unsettled && panel.switchable(entry.modelData)
+                        onClicked: panel.switchOutput(entry.modelData)
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: !entry.modelData.active
+                    text: I18n.t("display.output_off")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Text {
+                    objectName: "displayLastOutput"
+                    width: parent.width
+                    visible: entry.settings && !panel.switchable(entry.modelData)
+                    text: I18n.t("display.last_output")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                // Solo las resoluciones y frecuencias que la pantalla anuncia.
+                Setting {
+                    id: resolutionRow
+                    readonly property var choices: panel.sizes(entry.modelData)
+                    width: parent.width
+                    visible: entry.settings && choices.length > 0
+                    prefix: "displayResolution"
+                    headerName: "displayRowResolution"
+                    label: I18n.t("display.resolution")
+                    value: panel.sizeOf(entry.modelData.mode)
+                    openable: choices.length > 1
+
+                    Repeater {
+                        model: resolutionRow.choices
+
+                        Option {
+                            required property string modelData
+                            readonly property bool preferred:
+                                modelData === panel.sizeOf(panel.recommended(entry.modelData))
+                            owner: resolutionRow
+                            objectName: "displayResolution" + modelData
+                            label: panel.marked(modelData, preferred)
+                            // Es el nombre accesible: repite la marca para que el lector de pantalla la diga.
+                            description: panel.marked(I18n.t("display.mode_change", {mode: modelData}), preferred)
+                            highlighted: panel.sizeOf(entry.modelData.mode) === modelData
+                            interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
+                                && panel.revertible(entry.modelData)
+                            onClicked: panel.setSize(entry.modelData, modelData)
+                        }
+                    }
+                }
+
+                Setting {
+                    id: rateRow
+                    readonly property var choices: panel.rates(entry.modelData)
+                    readonly property string rate: panel.rateOf(entry.modelData.mode)
+                    width: parent.width
+                    visible: entry.settings && (choices.length > 1 || rate !== "")
+                    prefix: "displayMode"
+                    headerName: "displayRowRate"
+                    label: I18n.t("display.refresh_rate")
+                    value: rate === "" ? entry.modelData.mode : I18n.t("display.rate_value", {rate: rate})
+                    openable: choices.length > 1
+
+                    Repeater {
+                        model: rateRow.choices
+
+                        Option {
+                            required property string modelData
+                            readonly property bool preferred: modelData === panel.fastest(entry.modelData)
+                            owner: rateRow
+                            objectName: "displayMode" + modelData
+                            label: panel.marked(panel.rateOf(modelData) === "" ? modelData
+                                : I18n.t("display.rate_value", {rate: panel.rateOf(modelData)}), preferred)
+                            description: panel.marked(I18n.t("display.mode_change", {mode: modelData}), preferred)
+                            highlighted: entry.modelData.mode === modelData
+                            interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
+                                && panel.revertible(entry.modelData)
+                            onClicked: panel.setMode(entry.modelData, modelData, objectName)
+                        }
+                    }
+                }
+
+                Setting {
+                    id: scaleRow
+                    width: parent.width
+                    visible: entry.settings
+                    prefix: "displayScale"
+                    headerName: "displayRowScale"
+                    label: I18n.t("display.scale")
+                    value: I18n.t("display.scale_value",
+                                  {scale: Math.round(entry.modelData.exact_scale * 100) / 100})
+
+                    Repeater {
+                        model: panel.scales
+
+                        Option {
+                            required property real modelData
+                            owner: scaleRow
+                            objectName: "displayScale" + modelData
+                            label: I18n.t("display.scale_value", {scale: modelData})
+                            description: I18n.t("display.scale_change", {scale: modelData})
+                            highlighted: Math.abs(entry.modelData.exact_scale - modelData) < 0.01
+                            interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
+                            onClicked: panel.setScale(entry.modelData, modelData)
+                        }
+                    }
+                }
+
+                Setting {
+                    id: angleRow
+                    width: parent.width
+                    visible: entry.settings
+                    prefix: "displayAngle"
+                    headerName: "displayRowAngle"
+                    label: I18n.t("display.rotation")
+                    value: panel.angle(entry.modelData.transform) + "°"
+
+                    Repeater {
+                        model: ["0", "90", "180", "270"]
+
+                        Option {
+                            required property string modelData
+                            owner: angleRow
+                            objectName: "displayAngle" + modelData
+                            icon: Icons.glyph("orientation-" + modelData)
+                            label: modelData + "°"
+                            description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
+                            highlighted: panel.angle(entry.modelData.transform) === modelData
+                            interactive: !panel.busy && !panel.unsettled
+                            onClicked: panel.rotate(entry.modelData, modelData)
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    visible: entry.settings
+                    spacing: Theme.spacing
+
+                    Caption { text: I18n.t("display.brightness") }
+
+                    // Portátil: brightnessctl. Externos: DDC/CI con ddcutil. Sin acceso o sin herramienta,
+                    // el control queda desactivado y la nota dice por qué.
+                    ThemedSlider {
+                        id: brightnessSlider
+                        objectName: "displayBrightness"
+                        readonly property var reading: panel.brightnessOf(entry.modelData)
+                        width: parent.width - panel.labelWidth - parent.spacing
+                        height: implicitHeight
+                        anchors.verticalCenter: parent.verticalCenter
+                        from: 1
+                        to: 100
+                        stepSize: 1
+                        live: false
+                        enabled: reading?.state === "ok"
+                        value: reading?.percent ?? from
+                        Accessible.name: I18n.t("display.brightness_change", {name: entry.modelData.name})
+
+                        // Tras escribir, o si se rechaza, vuelve a mostrar lo leído.
+                        function syncReading(): void {
+                            value = Qt.binding(() => reading?.percent ?? from);
+                        }
+
+                        function commit(): void {
+                            if (enabled)
+                                panel.setBrightness(reading, Math.round(value));
+                        }
+
+                        onMoved: if (!pressed) commit()
+                        onPressedChanged: if (!pressed) commit()
+
+                        Connections {
+                            target: brightnessWriter
+                            function onExited() { brightnessSlider.syncReading(); }
+                        }
+                    }
+                }
+
+                Text {
+                    objectName: "displayBrightnessNote"
+                    width: parent.width
+                    visible: entry.settings && brightnessSlider.reading?.state !== "ok"
+                    text: panel.brightnessNote(brightnessSlider.reading)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Text {
+                    objectName: "displayBrightnessError"
+                    width: parent.width
+                    // Solo bajo el monitor al que se le intentó cambiar el brillo.
+                    readonly property bool mine: panel.brightnessError !== null
+                        && panel.brightnessError.name === entry.modelData.name
+                    visible: entry.settings && mine
+                    text: mine ? I18n.t(panel.brightnessError.key) : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.critical
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                IconButton {
+                    objectName: "displayVrr"
+                    width: parent.width
+                    visible: entry.settings
+                    elideLabel: true
+                    ignoreAutoRepeat: true
+                    icon: Icons.glyph(entry.modelData.vrr === true ? "checkbox-on" : "checkbox-off")
+                    label: I18n.t(entry.modelData.vrr === true ? "display.adaptive_sync_on" : "display.adaptive_sync_off")
+                    description: I18n.t("display.adaptive_sync_toggle", {name: entry.modelData.name})
+                    checkable: true
+                    checked: entry.modelData.vrr === true
+                    interactive: !panel.busy && !panel.unsettled && panel.vrrAvailable(entry.modelData)
+                    onClicked: panel.setVrr(entry.modelData, entry.modelData.vrr !== true)
+                }
+
+                Text {
+                    objectName: "displayVrrNote"
+                    width: parent.width
+                    visible: entry.settings && !panel.vrrAvailable(entry.modelData)
+                    text: I18n.t("display.adaptive_sync_unsupported")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Text {
+                    id: prompt
+                    width: parent.width
+                    visible: entry.asking
+                    text: entry.asking ? panel.question() : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                ConfirmationButtons {
+                    id: buttons
+                    objectName: "displayConfirm"
+                    anchors.right: parent.right
+                    active: entry.asking
+                    question: prompt.text
+                    // Guardar necesita ver lo aplicado: se espera a la relectura.
+                    canConfirm: active && !panel.stale
+                    onCanceled: panel.revert()
+                    onConfirmed: panel.keep()
+                }
+            }
+        }
+
+        // Identificar y las escenas, al final y discretas.
         Row {
             width: parent.width
-            visible: panel.tab === 0
             spacing: Math.round(Theme.spacing / 4)
 
             IconButton {
@@ -1740,6 +2194,8 @@ Item {
                 visible: panel.outputs.length > 1
                 elideLabel: true
                 ignoreAutoRepeat: true
+                contentColor: Theme.muted
+                labelFontSize: Theme.labelFontSize
                 label: I18n.t("display.identify")
                 description: I18n.t("display.identify_description")
                 onClicked: panel.identifying = true
@@ -1752,6 +2208,9 @@ Item {
                 ignoreAutoRepeat: true
                 checkable: true
                 checked: panel.scenesOpen
+                contentColor: Theme.muted
+                labelFontSize: Theme.labelFontSize
+                icon: Icons.glyph(panel.scenesOpen ? "chevron-up" : "chevron-down")
                 label: I18n.t("display.scenes")
                 description: I18n.t("display.scenes")
                 onClicked: panel.toggleScenes()
@@ -1761,7 +2220,7 @@ Item {
         Text {
             width: parent.width
             objectName: "displayScenesEmpty"
-            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesRead && panel.scenesError === ""
+            visible: panel.scenesOpen && panel.scenesRead && panel.scenesError === ""
                 && (panel.scenes ?? []).length === 0
             text: I18n.t("display.scenes_empty")
             textFormat: Text.PlainText
@@ -1777,7 +2236,7 @@ Item {
         Text {
             objectName: "displayScenesError"
             width: parent.width
-            visible: panel.tab === 0 && panel.scenesOpen && panel.scenesError !== ""
+            visible: panel.scenesOpen && panel.scenesError !== ""
             text: I18n.t(panel.scenesError)
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
@@ -1799,7 +2258,6 @@ Item {
                 readonly property bool asking: panel.sceneAsk?.kind === "delete" && panel.sceneAsk.name === modelData.name
                 width: contents.width
                 spacing: Math.round(Theme.spacing / 4)
-                visible: panel.tab === 0
 
                 RowLayout {
                     width: parent.width
@@ -1904,7 +2362,7 @@ Item {
 
         RowLayout {
             width: parent.width
-            visible: panel.tab === 0 && panel.scenesOpen
+            visible: panel.scenesOpen
             spacing: Theme.spacing
 
             ThemedField {
@@ -1955,7 +2413,7 @@ Item {
         ConfirmationButtons {
             id: replaceConfirmation
             objectName: "displaySceneReplaceConfirmation"
-            active: panel.tab === 0 && panel.scenesOpen && panel.sceneAsk?.kind === "replace"
+            active: panel.scenesOpen && panel.sceneAsk?.kind === "replace"
             canConfirm: !panel.busy && !panel.unsettled
             question: I18n.t("display.scene_replace_confirm", {name: panel.sceneAsk?.name ?? ""})
             onCanceled: {
@@ -1965,396 +2423,6 @@ Item {
             onConfirmed: {
                 sceneField.forceActiveFocus();
                 panel.confirmScene();
-            }
-        }
-
-        RefocusRepeater {
-            id: rows
-            // Solo los ajustes del monitor elegido.
-            model: panel.outputs.filter(output => output.name === panel.chosen)
-            // La pantalla que tenía el foco, o su pregunta, se ha desconectado.
-            onRebuilt: (lost, reason) => {
-                if (lost && !panel.focusInside())
-                    panel.focusRows(reason);
-            }
-
-            Column {
-                id: entry
-                required property var modelData
-                readonly property bool asking: panel.confirming && panel.sameMonitor(modelData, panel.pending)
-                // Los ajustes del monitor solo están en su pestaña; la pregunta, en las dos.
-                readonly property bool listed: panel.tab === 1
-                // Y los que solo tiene un monitor encendido.
-                readonly property bool settings: listed && modelData.active
-                width: contents.width
-                spacing: Math.round(Theme.spacing / 2)
-
-                // Las filas se recrean al releer: hay que volver a mostrar la pregunta.
-                onAskingChanged: if (asking) revealConfirmationLater.start()
-                Component.onCompleted: if (asking) revealConfirmationLater.start()
-
-                function showQuestion(): void {
-                    // Filas y columnas se recolocan al pintar: se fuerza para medir ya.
-                    rows.layOut(contents);
-                    panel.reveal(prompt, buttons);
-                }
-
-                // Si el teclado sigue en la pregunta, vuelve a `control`; si se fue a otro sitio, no.
-                function giveBackFocus(control: string, scene: string): void {
-                    for (let item = panel.focusedItem; item; item = item.parent) {
-                        if (item === buttons) {
-                            // El lienzo y las escenas no son de la fila: lo movido con ellos se devuelve a ellos.
-                            const target = control === "displayCanvas" ? (canvas.visible ? canvas : undefined)
-                                : control === "displayScene" ? panel.sceneButton(scene)
-                                : rows.controls(entry).find(found => found.objectName === control);
-                            // Si su pestaña ya no está a la vista, el teclado va a la pestaña en que se está.
-                            (target ?? rows.controls(tabs).find(found => found.highlighted))?.forceActiveFocus();
-                            return;
-                        }
-                    }
-                }
-
-                Row {
-                    width: parent.width
-                    visible: entry.listed
-                    spacing: Theme.spacing
-
-                    Text {
-                        objectName: "displayOutputName"
-                        width: parent.width - powerButton.width - parent.spacing
-                        anchors.verticalCenter: parent.verticalCenter
-                        readonly property string device: panel.deviceName(entry.modelData)
-                        text: device
-                            ? I18n.t("display.output_name", {
-                                name: entry.modelData.name,
-                                device: device
-                            })
-                            : entry.modelData.name
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        color: Theme.text
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.bodyFontSize
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: text
-                    }
-
-                    IconButton {
-                        id: powerButton
-                        objectName: "displayPower"
-                        ignoreAutoRepeat: true
-                        icon: Icons.glyph("power")
-                        label: I18n.t(entry.modelData.active ? "display.power_off" : "display.power_on")
-                        description: I18n.t(entry.modelData.active ? "display.power_off_description"
-                            : "display.power_on_description", {name: entry.modelData.name})
-                        interactive: !panel.busy && !panel.unsettled && panel.switchable(entry.modelData)
-                        onClicked: panel.switchOutput(entry.modelData)
-                    }
-                }
-
-                Text {
-                    width: parent.width
-                    visible: entry.listed && !entry.modelData.active
-                    text: I18n.t("display.output_off")
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                Text {
-                    objectName: "displayLastOutput"
-                    width: parent.width
-                    visible: entry.settings && !panel.switchable(entry.modelData)
-                    text: I18n.t("display.last_output")
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                Row {
-                    width: parent.width
-                    visible: entry.settings
-                    spacing: Theme.spacing
-
-                    Caption { text: I18n.t("display.brightness") }
-
-                    // Portátil: brightnessctl. Externos: DDC/CI con ddcutil. Sin acceso o sin herramienta,
-                    // el control queda desactivado y la nota dice por qué.
-                    ThemedSlider {
-                        id: brightnessSlider
-                        objectName: "displayBrightness"
-                        readonly property var reading: panel.brightnessOf(entry.modelData)
-                        width: parent.width - panel.labelWidth - parent.spacing
-                        height: implicitHeight
-                        anchors.verticalCenter: parent.verticalCenter
-                        from: 1
-                        to: 100
-                        stepSize: 1
-                        live: false
-                        enabled: reading?.state === "ok"
-                        value: reading?.percent ?? from
-                        Accessible.name: I18n.t("display.brightness_change", {name: entry.modelData.name})
-
-                        // Tras escribir, o si se rechaza, vuelve a mostrar lo leído.
-                        function syncReading(): void {
-                            value = Qt.binding(() => reading?.percent ?? from);
-                        }
-
-                        function commit(): void {
-                            if (enabled)
-                                panel.setBrightness(reading, Math.round(value));
-                        }
-
-                        onMoved: if (!pressed) commit()
-                        onPressedChanged: if (!pressed) commit()
-
-                        Connections {
-                            target: brightnessWriter
-                            function onExited() { brightnessSlider.syncReading(); }
-                        }
-                    }
-                }
-
-                Text {
-                    objectName: "displayBrightnessNote"
-                    width: parent.width
-                    visible: entry.settings && brightnessSlider.reading?.state !== "ok"
-                    text: panel.brightnessNote(brightnessSlider.reading)
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                Text {
-                    objectName: "displayBrightnessError"
-                    width: parent.width
-                    // Solo bajo el monitor al que se le intentó cambiar el brillo.
-                    readonly property bool mine: panel.brightnessError !== null
-                        && panel.brightnessError.name === entry.modelData.name
-                    visible: entry.settings && mine
-                    text: mine ? I18n.t(panel.brightnessError.key) : ""
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: Theme.critical
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                Row {
-                    width: parent.width
-                    visible: entry.settings
-                    spacing: Theme.spacing
-
-                    Caption { text: I18n.t("display.rotation") }
-
-                    Grid {
-                        id: angles
-                        width: parent.width - panel.labelWidth - parent.spacing
-                        columns: 4
-                        spacing: Math.round(Theme.spacing / 4)
-
-                        Repeater {
-                            model: ["0", "90", "180", "270"]
-
-                            IconButton {
-                                required property string modelData
-                                objectName: "displayAngle" + modelData
-                                ignoreAutoRepeat: true
-                                width: (angles.width - 3 * angles.spacing) / 4
-                                elideLabel: true
-                                icon: Icons.glyph("orientation-" + modelData)
-                                label: modelData + "°"
-                                description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
-                                highlighted: panel.angle(entry.modelData.transform) === modelData
-                                checkable: true
-                                checked: highlighted
-                                groupChoice: true
-                                interactive: !panel.busy && !panel.unsettled
-                                onClicked: panel.rotate(entry.modelData, modelData)
-                            }
-                        }
-                    }
-                }
-
-                // Solo las resoluciones y frecuencias que la pantalla anuncia.
-                Row {
-                    width: parent.width
-                    visible: entry.settings && resolutions.count > 0
-                    spacing: Theme.spacing
-
-                    Caption { text: I18n.t("display.resolution") }
-
-                    Grid {
-                        id: resolutions
-                        readonly property int count: panel.sizes(entry.modelData).length
-                        width: parent.width - panel.labelWidth - parent.spacing
-                        columns: 3
-                        spacing: Math.round(Theme.spacing / 4)
-
-                        Repeater {
-                            model: panel.sizes(entry.modelData)
-
-                            IconButton {
-                                required property string modelData
-                                objectName: "displayResolution" + modelData
-                                ignoreAutoRepeat: true
-                                width: (resolutions.width - 2 * resolutions.spacing) / 3
-                                elideLabel: true
-                                label: modelData
-                                description: I18n.t("display.mode_change", {mode: modelData})
-                                highlighted: panel.sizeOf(entry.modelData.mode) === modelData
-                                checkable: true
-                                checked: highlighted
-                                groupChoice: true
-                                interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
-                                    && panel.revertible(entry.modelData)
-                                onClicked: panel.setSize(entry.modelData, modelData)
-                            }
-                        }
-                    }
-                }
-
-                Row {
-                    width: parent.width
-                    visible: entry.settings && pace.count > 1
-                    spacing: Theme.spacing
-
-                    Caption { text: I18n.t("display.refresh_rate") }
-
-                    Grid {
-                        id: pace
-                        readonly property int count: panel.rates(entry.modelData).length
-                        width: parent.width - panel.labelWidth - parent.spacing
-                        columns: 3
-                        spacing: Math.round(Theme.spacing / 4)
-
-                        Repeater {
-                            model: panel.rates(entry.modelData)
-
-                            IconButton {
-                                required property string modelData
-                                objectName: "displayMode" + modelData
-                                ignoreAutoRepeat: true
-                                width: (pace.width - 2 * pace.spacing) / 3
-                                elideLabel: true
-                                label: panel.rateOf(modelData) === "" ? modelData
-                                    : I18n.t("display.rate_value", {rate: panel.rateOf(modelData)})
-                                description: I18n.t("display.mode_change", {mode: modelData})
-                                highlighted: entry.modelData.mode === modelData
-                                checkable: true
-                                checked: highlighted
-                                groupChoice: true
-                                interactive: !panel.busy && !panel.unsettled && entry.modelData.mode !== ""
-                                    && panel.revertible(entry.modelData)
-                                onClicked: panel.setMode(entry.modelData, modelData, objectName)
-                            }
-                        }
-                    }
-                }
-
-                Row {
-                    width: parent.width
-                    visible: entry.settings
-                    spacing: Theme.spacing
-
-                    Caption { text: I18n.t("display.scale") }
-
-                    Grid {
-                        id: zoom
-                        width: parent.width - panel.labelWidth - parent.spacing
-                        columns: 4
-                        spacing: Math.round(Theme.spacing / 4)
-
-                        Repeater {
-                            model: panel.scales
-
-                            IconButton {
-                                required property real modelData
-                                objectName: "displayScale" + modelData
-                                ignoreAutoRepeat: true
-                                width: (zoom.width - 3 * zoom.spacing) / 4
-                                elideLabel: true
-                                label: I18n.t("display.scale_value", {scale: modelData})
-                                description: I18n.t("display.scale_change", {scale: modelData})
-                                highlighted: Math.abs(entry.modelData.exact_scale - modelData) < 0.01
-                                checkable: true
-                                checked: highlighted
-                                groupChoice: true
-                                interactive: !panel.busy && !panel.unsettled && panel.scaleRevertible(entry.modelData)
-                                onClicked: panel.setScale(entry.modelData, modelData)
-                            }
-                        }
-                    }
-                }
-
-                IconButton {
-                    objectName: "displayVrr"
-                    width: parent.width
-                    visible: entry.settings
-                    elideLabel: true
-                    ignoreAutoRepeat: true
-                    icon: Icons.glyph(entry.modelData.vrr === true ? "checkbox-on" : "checkbox-off")
-                    label: I18n.t(entry.modelData.vrr === true ? "display.adaptive_sync_on" : "display.adaptive_sync_off")
-                    description: I18n.t("display.adaptive_sync_toggle", {name: entry.modelData.name})
-                    checkable: true
-                    checked: entry.modelData.vrr === true
-                    interactive: !panel.busy && !panel.unsettled && panel.vrrAvailable(entry.modelData)
-                    onClicked: panel.setVrr(entry.modelData, entry.modelData.vrr !== true)
-                }
-
-                Text {
-                    objectName: "displayVrrNote"
-                    width: parent.width
-                    visible: entry.settings && !panel.vrrAvailable(entry.modelData)
-                    text: I18n.t("display.adaptive_sync_unsupported")
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                Text {
-                    id: prompt
-                    width: parent.width
-                    visible: entry.asking
-                    text: entry.asking ? panel.question() : ""
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                ConfirmationButtons {
-                    id: buttons
-                    objectName: "displayConfirm"
-                    anchors.right: parent.right
-                    active: entry.asking
-                    question: prompt.text
-                    // Guardar necesita ver lo aplicado: se espera a la relectura.
-                    canConfirm: active && !panel.stale
-                    onCanceled: panel.revert()
-                    onConfirmed: panel.keep()
-                }
             }
         }
     }

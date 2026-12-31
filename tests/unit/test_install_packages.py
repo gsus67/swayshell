@@ -430,6 +430,39 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertFalse(self.source.exists())
         self.assertFalse((self.home / "verifier-ran").exists())
 
+    def test_a_signature_that_cannot_be_checked_does_not_block_the_other_or_allow_unsigned(self):
+        keyring = self.home / "trusted.gpg"
+        keyring.touch()
+        minisign_key = {"SWAYSHELL_MINISIGN_KEY": "trusted-test-key"}
+        gpg_key = {"SWAYSHELL_GPG_KEYRING": str(keyring)}
+        both, tools = ("minisig", "asc"), ("minisign", "gpg")
+        environment = dict(self.env)
+        for signatures, installed, keys, args, verified in (
+            (("asc",), tools, {}, ("--allow-unsigned",), ""),
+            (("minisig",), tools, {}, ("--allow-unsigned",), ""),
+            (both, tools, gpg_key, (), "gpg\n"),
+            (both, ("gpg",), gpg_key, (), "gpg\n"),
+            (both, tools, minisign_key, (), "minisign\n"),
+            (both, tools, {**minisign_key, **gpg_key}, (), "minisign\ngpg\n"),
+        ):
+            with self.subTest(signatures=signatures, installed=installed, keys=sorted(keys)):
+                self.env = {**environment, **keys}
+                for tool in tools:
+                    (self.bin / tool).unlink(missing_ok=True)
+                for tool in installed:
+                    self.stub(tool, f'printf "{tool}\\n" >> "$LOG"\n')
+                for extension in both:
+                    signature = self.release_assets / ("SHA256SUMS." + extension)
+                    signature.unlink(missing_ok=True)
+                    if extension in signatures:
+                        signature.write_text("fixture")
+                shutil.rmtree(self.source, ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                result = self.bootstrap("--yes", *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log.read_text(), verified + "installer <--yes>\n")
+                self.assertEqual("Firma omitida" in result.stderr, not verified, result.stderr)
+
     def test_signature_transport_failure_cannot_downgrade_to_checksum_only(self):
         self.fake_git()
         self.stub("minisign")

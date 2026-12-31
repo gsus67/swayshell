@@ -113,6 +113,7 @@ with using_language(configured_language()):
             screenshot.copied) echo 'Screenshot copied' ;;
             screenshot.copy_failed) echo 'Screenshot saved; it could not be copied' ;;
             screenshot.failed) echo 'Screenshot failed' ;;
+            screenshot.copied_not_saved) echo 'Screenshot copied; it could not be saved' ;;
             *) echo 'Screenshot saved' ;;
         esac ;;
         *) case $1 in
@@ -121,6 +122,7 @@ with using_language(configured_language()):
             screenshot.copied) echo 'Captura copiada' ;;
             screenshot.copy_failed) echo 'Captura guardada; no se pudo copiar' ;;
             screenshot.failed) echo 'No se pudo capturar la pantalla' ;;
+            screenshot.copied_not_saved) echo 'Captura copiada; no se pudo guardar' ;;
             *) echo 'Captura guardada' ;;
         esac ;;
     esac
@@ -210,15 +212,39 @@ if [ -r "$userdirs" ]; then
 fi
 directory=$pictures/Screenshots
 # Existing folders keep their permissions: a missing parent is created with normal
-# ones and only the final folder is private.
-if [ ! -d "$directory" ]; then
-    [ -d "$pictures" ] || (umask 022 && mkdir -p -- "$pictures")
-    mkdir -m 0700 -- "$directory" || [ -d "$directory" ]
-fi
-file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
+# ones and only the final folder is private. Called as a condition, where set -e
+# does not apply, so every step returns its own failure.
+new_file() {
+    if [ ! -d "$directory" ]; then
+        [ -d "$pictures" ] || (umask 022 && mkdir -p -- "$pictures") || return 1
+        mkdir -m 0700 -- "$directory" || [ -d "$directory" ] || return 1
+    fi
+    file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
+}
+announce() {
+    if command -v notify-send >/dev/null 2>&1; then
+        title=$(message "$1")
+        notify-send -- "$title" || :
+    fi
+}
+file=
 saved=false
-trap 'if [ "$saved" = false ]; then rm -f -- "$file"; fi' EXIT
+trap 'if [ "$saved" = false ] && [ -n "$file" ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
+if ! new_file; then
+    # Nothing can be saved: Print still copies the area, through a private temporary
+    # file that the EXIT trap removes.
+    key=screenshot.failed
+    if [ "$1" = full ]; then
+        { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
+        file=$(mktemp "$runtime/swayshell-clip-XXXXXX") &&
+            grim -g "$geometry" "$file" && [ -s "$file" ] &&
+            wl-copy --type image/png <"$file" &&
+            key=screenshot.copied_not_saved
+    fi
+    announce "$key"
+    exit 1
+fi
 captured=true
 if [ "$1" = full ]; then
     grim -g "$geometry" "$file" || captured=false
@@ -226,10 +252,7 @@ else
     grim "$file" || captured=false
 fi
 if [ "$captured" = false ]; then
-    if command -v notify-send >/dev/null 2>&1; then
-        title=$(message screenshot.failed)
-        notify-send -- "$title" || :
-    fi
+    announce screenshot.failed
     exit 1
 fi
 saved=true

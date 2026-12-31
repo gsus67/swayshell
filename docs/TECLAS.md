@@ -53,7 +53,9 @@ Las capturas solo funcionan con la sesión desbloqueada. Print abre la selecció
 de área con `slurp`, guarda la captura de `grim` y la copia como `image/png` con
 `wl-copy` (paquete `wl-clipboard`), lista para pegarla aunque el selector ya se
 haya cerrado, y avisa con «Captura copiada». Si la copia falla, el archivo se
-conserva y el aviso es «Captura guardada; no se pudo copiar». Escape cancela: no se crea ningún
+conserva y el aviso es «Captura guardada; no se pudo copiar». Si no se puede guardar, Print
+copia la imagen igualmente y avisa con «Captura copiada; no se pudo guardar», y Shift+Print
+avisa con «No se pudo capturar la pantalla». Escape cancela: no se crea ningún
 archivo ni cambia el portapapeles. Mientras hay una selección abierta, volver a
 pulsar Print no abre otra. Shift+Print no abre selector: guarda la pantalla
 completa sin tocar el portapapeles.

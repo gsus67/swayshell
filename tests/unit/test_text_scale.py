@@ -80,7 +80,7 @@ class BarAndPanelScalingTests(unittest.TestCase):
                 "height: Theme.scaled(Theme.eleven ? 3 : 2)",
                 "width: Theme.scaled(button.highlighted ? (Theme.eleven ? 16 : 12) : 6)")
         for path, scaled in (("modules/quicksettings/ElevenStatusIcons.qml", (icon,)),
-                             ("modules/tasks/Widget.qml", (icon, "iconSize + Theme.scaled(16)", *pill)),
+                             ("modules/tasks/Widget.qml", (icon, "iconSize + Theme.scaled(20)", *pill)),
                              ("modules/quicksettings/Widget.qml", ("Math.max(Theme.scaled(44),",)),
                              ("modules/systemmenu/Widget.qml", ("minimumWidth: Theme.scaled(40)",)),
                              ("modules/startmenu/Widget.qml", ("Theme.scaled(44)", "Theme.scaled(40)"))):

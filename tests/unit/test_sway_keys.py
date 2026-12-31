@@ -198,6 +198,40 @@ class SwayKeysTests(unittest.TestCase):
                     self.assertEqual(len(self.captures()), saved)
                     self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
+    def test_unsaveable_capture_is_announced_and_print_still_copies_it(self):
+        self.stub("grim", 'for last; do :; done\nprintf PNGDATA > "$last"\n')
+        pictures = self.home / "Pictures"
+        for blocked in ("mkdir", "mktemp"):
+            if blocked == "mkdir":
+                pictures.write_text("not a folder")
+            else:
+                # A folder without write permission; a stub because root ignores the mode.
+                pictures.unlink()
+                self.stub("mktemp", 'case $1 in */Screenshots/*) exit 1 ;; esac\n'
+                          'exec /usr/bin/mktemp "$@"\n')
+            for python in (True, False):
+                if python:
+                    (self.bin / "python3").unlink(missing_ok=True)
+                else:
+                    self.stub("python3", "exit 1\n")
+                for action, locale, title in (
+                        ("full", "en_US.UTF-8", "Screenshot copied; it could not be saved"),
+                        ("full", "es_ES.UTF-8", "Captura copiada; no se pudo guardar"),
+                        ("region", "en_US.UTF-8", "Screenshot failed"),
+                        ("region", "es_ES.UTF-8", "No se pudo capturar la pantalla")):
+                    with self.subTest(blocked=blocked, python=python, action=action, locale=locale):
+                        self.env.update(LC_MESSAGES=locale, LANG=locale)
+                        self.log.unlink(missing_ok=True)
+                        self.clipboard.unlink(missing_ok=True)
+                        self.assertNotEqual(self.run_helper(action).returncode, 0)
+                        self.assertIn(f"notify <{title}>\n", self.log.read_text())
+                        if action == "full":
+                            self.assertIn("stdin <PNGDATA>\n", self.clipboard.read_text())
+                        else:
+                            self.assertFalse(self.clipboard.exists())
+                        self.assertEqual(self.captures(), [])
+                        self.assertEqual(list(self.runtime.glob("swayshell-clip-*")), [])
+
     def test_a_second_press_while_selecting_opens_no_other_selector(self):
         with (self.runtime / "swayshell-capture.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
