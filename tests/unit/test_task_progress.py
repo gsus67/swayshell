@@ -58,6 +58,45 @@ while time.monotonic() < deadline:
     time.sleep(0.02)
 '''
 
+# Stands for the window closed after its first Yes: the one opened again for the next question answers as told.
+REOPENED_WINDOW = '''
+import json, os, sys, time
+from pathlib import Path
+directory = Path(os.environ["SWAYSHELL_TASK_DIR"])
+second, record = sys.argv[1], Path(sys.argv[2])
+opened = json.loads(record.read_text()) if record.exists() else []
+record.write_text(json.dumps([*opened, None]))
+(directory / "ready").write_text("1")
+deadline = time.monotonic() + 20
+while time.monotonic() < deadline:
+    state = json.loads((directory / "state.json").read_text())
+    question = state["question"]
+    if question and question["id"] == len(opened) + 1:
+        record.write_text(json.dumps([*opened, question["id"]]))
+        if opened and second == "close":
+            time.sleep(0.6)  # long enough for the runner to see the question on screen
+        else:
+            value = not opened or second == "yes"
+            (directory / "answers.json").write_text(json.dumps({"id": question["id"], "value": value}))
+        break
+    time.sleep(0.02)
+'''
+
+# Stands for an engine that asks again some time after the first Yes.
+TWO_QUESTIONS_ENGINE = '''
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from swayshell import task_progress
+marker = Path(sys.argv[2])
+if not task_progress.ask("First?"):
+    sys.exit(1)
+time.sleep(0.6)
+if not task_progress.ask("Second?"):
+    sys.exit(1)
+marker.write_text("done")
+'''
+
 # Stands for an engine: progress, one question, then the exit status it is told to give.
 FAKE_ENGINE = '''
 import sys, time
@@ -144,7 +183,10 @@ class TaskStateTest(unittest.TestCase):
                 (self.directory / name).write_text("1")
                 self.answer_later(True)
                 self.assertIsNone(self.ask("Continue?"))
-                (self.directory / name).unlink()
+                # The question consumes the closed mark; a cancelled task stays cancelled.
+                self.assertFalse((self.directory / "closed").exists())
+                self.assertEqual((self.directory / "cancel").exists(), name == "cancel")
+                (self.directory / name).unlink(missing_ok=True)
 
     def test_a_cut_list_says_so_before_it_can_be_accepted(self):
         text = "".join(f"  file-{number:05}\n" for number in range(5000))
@@ -326,6 +368,22 @@ class TaskRunnerTest(unittest.TestCase):
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.leftovers(), [])
 
+    def test_a_question_asked_with_the_window_closed_opens_it_again(self):
+        engine = [sys.executable, "-I", "-c", TWO_QUESTIONS_ENGINE, str(ROOT / "lib"), str(self.marker)]
+        for second in ("yes", "no", "close"):
+            with self.subTest(second=second):
+                self.marker.unlink(missing_ok=True)
+                self.record.unlink(missing_ok=True)
+                window = [sys.executable, "-I", "-c", REOPENED_WINDOW, second, str(self.record)]
+                started = time.monotonic()
+                self.assertTrue(task_runner.run_task("Title", engine, window, ready_timeout=10))
+                self.assertLess(time.monotonic() - started, 15)
+                # One window per question: closing the second one does not open a third.
+                self.assertEqual(self.states(), [1, 2])
+                # Only an explicit Yes goes on: opening the window again never answers by itself.
+                self.assertEqual(self.marker.exists(), second == "yes")
+                self.assertEqual(self.leftovers(), [])
+
     def test_a_state_that_cannot_be_written_never_cuts_the_engine_short(self):
         for name, error in (("update", OSError(errno.ENOSPC, "full")), ("read", ConfigError("state.json"))):
             with self.subTest(name):
@@ -381,6 +439,7 @@ class TaskRoutingTest(unittest.TestCase):
     def test_declared_actions_run_in_the_window(self):
         for engine, action in (("maintenance", "add-flathub"), ("maintenance", "shell-update"),
                                ("maintenance", "shell-update-main"), ("maintenance", "shell-rollback"),
+                               ("maintenance", "install-package"), ("maintenance", "remove-game"),
                                *(("cleanup", action) for action in
                                  ("tmp", "cache", "packages", "orphans", "coredumps", "journal"))):
             with self.subTest(action=action):
@@ -393,6 +452,7 @@ class TaskRoutingTest(unittest.TestCase):
     def test_anything_else_keeps_its_terminal(self):
         for label, options, engine, action in (
                 ("undeclared", {}, "maintenance", "upgrade"),
+                ("picks from a list in a terminal", {}, "maintenance", "install-messaging"),
                 ("needs a password in a terminal", {"installed": False}, "maintenance", "shell-update")):
             with self.subTest(label):
                 self.assertEqual(self.route(engine, action, **options), [("foot", self.FOOT)])
@@ -433,6 +493,189 @@ class EngineTest(unittest.TestCase):
                 [["dnf5", "upgrade"]], "Packages", "startmenu.source_fedora", list))
         text, = asked
         self.assertIn("dnf5 upgrade", text)
+
+    def test_maintenance_elevates_with_polkit_and_answers_the_manager_only_in_the_window(self):
+        import maintenance
+
+        args = [maintenance.SUDO, "--", maintenance.DNF5, "install", "--", "btop"]
+        command = maintenance.window_command(args)
+        self.assertEqual(command[0], maintenance.SYSTEMD_RUN)
+        self.assertEqual(command[command.index(maintenance.PKEXEC) + 1:],
+                         [maintenance.DNF5, "--assumeyes", "install", "--", "btop"])
+        self.assertNotIn(maintenance.SUDO, command)
+        with patch.dict(os.environ):
+            del os.environ[task_progress.TASK_ENV]
+            self.assertEqual(maintenance.window_command(args), args)
+
+    def test_flatpak_permissions_are_listed_and_without_them_nothing_is_installed(self):
+        import maintenance
+
+        install = [maintenance.FLATPAK, "install", "--user", "--", "flathub", "org.example.App"]
+        metadata = "[Application]\nname=org.example.App\n\n[Context]\nshared=network;\nfilesystems=home;\n"
+        with patch.object(maintenance, "flathub_scope", return_value="--user"), \
+                patch.object(maintenance, "probe", return_value=metadata):
+            shown = maintenance.flatpak_permissions([install])
+        self.assertIn("org.example.App", shown)
+        self.assertIn("filesystems=home;", shown)
+        self.assertNotIn("name=org.example.App", shown)
+
+        with patch.object(maintenance, "flathub_scope", return_value="--user"), \
+                patch.object(maintenance, "probe", return_value=""), \
+                self.assertRaises(maintenance.CatalogError):
+            maintenance.flatpak_permissions([install])
+
+    def test_a_removal_picked_in_the_window_needs_no_terminal(self):
+        import maintenance
+
+        for action in maintenance.REMOVAL_LISTS:
+            with self.subTest(action=action):
+                self.assertIn(action, maintenance.WINDOW_ACTIONS)
+                self.assertFalse(maintenance.needs_terminal(action, "picked"))
+                self.assertTrue(maintenance.needs_terminal(action, ""))
+
+        with patch.object(maintenance, "web_app_entries", return_value={"app-id": "Example"}), \
+                patch.object(maintenance, "confirm_command", return_value=0) as confirm:
+            self.assertEqual(maintenance.removal_rows("remove-web-apps"), [{"ref": "app-id", "name": "Example"}])
+            self.assertEqual(maintenance.execute("remove-web-apps", "app-id"), 0)
+            self.assertEqual(maintenance.execute("remove-web-apps", "not-installed"), 1)
+        confirm.assert_called_once()
+        self.assertEqual(maintenance.execute("remove-user-packages", "bad;name"), 2)
+
+    def test_web_shortcuts_with_the_same_name_can_be_told_apart(self):
+        import maintenance
+
+        # Long enough for the row to cut the address before the part that differs.
+        urls = [f"https://example.org/{'a' * 200}/{end}" for end in ("one", "two")]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"XDG_DATA_HOME": directory}):
+            applications = Path(directory) / "applications"
+            applications.mkdir(mode=0o700)
+            for url in urls:
+                (applications / maintenance.web_app_id(url)).write_text(
+                    "[Desktop Entry]\nType=Application\nName=Example\n"
+                    f"{maintenance.WEB_MARKER}=true\n{maintenance.WEB_MARKER}URL={url}\n",
+                    encoding="utf-8")
+            rows = {row["ref"]: row for row in maintenance.removal_rows("remove-web-apps")}
+
+        self.assertEqual(set(rows), {maintenance.web_app_id(url) for url in urls})
+        for url in urls:
+            row = rows[maintenance.web_app_id(url)]
+            self.assertEqual(row["name"], "Example")
+            self.assertTrue(row["summary"].endswith(f" · {url}"), row["summary"])
+        self.assertEqual(len({row["summary"][:20] for row in rows.values()}), 2)
+
+    def test_a_web_app_and_a_program_given_in_the_window_need_no_terminal(self):
+        import maintenance
+
+        for action in ("install-web-apps", "run-exe"):
+            with self.subTest(action=action):
+                self.assertIn(action, maintenance.WINDOW_ACTIONS)
+                self.assertFalse(maintenance.needs_terminal(action, "given"))
+                self.assertTrue(maintenance.needs_terminal(action, ""))
+
+        with patch.object(maintenance, "ensure_component", return_value=0), \
+                patch.object(maintenance, "valid_web_url", return_value=True), \
+                patch.object(maintenance, "install_web_app", return_value=0) as create, \
+                patch("builtins.input") as asked:
+            self.assertEqual(maintenance.execute("install-web-apps", "https://example.org/ My app"), 0)
+        create.assert_called_once_with("install-web-apps", "My app", "https://example.org/")
+        asked.assert_not_called()
+
+        # A refused name or address stays said in the window, and Chromium is not offered first.
+        for value, issue in (("http://example.org/ My app", "startmenu.web_app_url_invalid"),
+                             ("example.org My app", "startmenu.web_app_url_invalid"),
+                             ("https://example.org/ My /app", "startmenu.web_app_name_invalid")):
+            with self.subTest(value=value), patch.object(maintenance, "ensure_component") as offered, \
+                    patch.object(maintenance, "install_web_app") as create, \
+                    patch.object(maintenance, "say") as said:
+                self.assertEqual(maintenance.execute("install-web-apps", value), 1)
+                said.assert_called_once_with(issue)
+                offered.assert_not_called()
+                create.assert_not_called()
+        self.assertEqual(maintenance.execute("run-exe", "relative.exe"), 2)
+
+        with patch.object(maintenance.task_progress, "active", return_value="/state"), \
+                patch.object(maintenance, "execute", return_value=0) as run:
+            maintenance.main(["run", "en", "run-exe", "/home/u/app.exe"])
+        run.assert_called_once_with("run-exe", "/home/u/app.exe")
+
+        with tempfile.NamedTemporaryFile(suffix=".exe") as program, \
+                patch.object(maintenance, "ensure_component", return_value=0), \
+                patch.object(maintenance.exe_thumbnail, "registered", return_value=True), \
+                patch.object(maintenance, "gaming_catalog",
+                             return_value={"run-exe": (["/usr/bin/python3"], "startmenu.source_umu")}), \
+                patch.object(maintenance, "select_executable") as picker, \
+                patch.object(maintenance, "confirm_command", return_value=0) as opened:
+            chosen = str(Path(program.name).resolve())
+            self.assertEqual(maintenance.execute("run-exe", chosen), 0)
+        picker.assert_not_called()
+        self.assertEqual(opened.call_args.args[0], ["/usr/bin/python3", chosen])
+
+    def test_removal_preview_lists_what_each_package_removal_takes(self):
+        import maintenance
+
+        table = "Package\nRemoving:\n foo x86_64\n\nTransaction Summary:\n Removing: 1 package\n"
+        dnf = [maintenance.SUDO, "--", maintenance.DNF5, "remove", "--", "foo"]
+        pacman = [maintenance.SUDO, "--", maintenance.PACMAN, "-Rns", "--", "foo"]
+        calls = []
+
+        def probe(*args, **_options):
+            calls.append(args)
+            return table if args[0] == maintenance.DNF5 else "foo\nbar\n"
+
+        with patch.object(maintenance, "probe", probe):
+            self.assertEqual(maintenance.removal_preview([dnf, pacman]), "Package\nRemoving:\n foo x86_64\nfoo\nbar")
+            self.assertEqual(maintenance.removal_preview([["flatpak", "uninstall"]]), "")
+        self.assertEqual(calls, [
+            (maintenance.DNF5, "--color=never", "remove", "--assumeno", "--", "foo"),
+            (maintenance.PACMAN, "-Rs", "--print", "--print-format", "%n", "--", "foo"),
+        ])
+
+    def test_a_removal_with_an_empty_or_failed_preview_never_runs(self):
+        import maintenance
+
+        for manager, operation, message in (
+                (maintenance.DNF5, "remove", "startmenu.removal_preview_failed"),
+                (maintenance.PACMAN, "-Rns", "startmenu.arch_removal_preview_failed")):
+            args = [maintenance.SUDO, "--", manager, operation, "--", "foo"]
+            for failure in (subprocess.TimeoutExpired(manager, 15), subprocess.CompletedProcess([], 0, ""),
+                            subprocess.CompletedProcess([], 2, "error")):
+                # One result only: the preview. A second call would be the removal itself.
+                with self.subTest(manager=manager, failure=failure), \
+                        patch("subprocess.run", side_effect=[failure]) as run, \
+                        patch.object(task_progress, "ask", side_effect=AssertionError("asked")), \
+                        patch("sys.stdout", io.StringIO()) as out:
+                    self.assertEqual(maintenance.confirm_commands(
+                        [args], "Packages", "startmenu.source_installed", lambda args=args: [args]), 1)
+                    run.assert_called_once()
+                    self.assertIn(t(message), out.getvalue())
+
+    def test_a_preview_that_fails_after_the_yes_stops_the_removal(self):
+        import maintenance
+
+        args = [maintenance.SUDO, "--", maintenance.DNF5, "remove", "--", "foo"]
+        table = "Removing:\n foo\n\nTransaction Summary:\n"
+        with patch.object(maintenance, "probe", side_effect=[table, ""]), \
+                patch.object(task_progress, "ask", return_value=True), \
+                patch("subprocess.run", side_effect=AssertionError("removed")), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(maintenance.confirm_commands(
+                [args], "Packages", "startmenu.source_installed", lambda: [args]), 1)
+        self.assertIn(t("startmenu.removal_preview_failed"), out.getvalue())
+
+    def test_only_the_yes_button_deletes_the_vm_disk_in_the_window(self):
+        import windows_vm
+
+        for answer in (True, False, None):
+            def ask(*_args, answer=answer):
+                task_progress.update(self.directory, declined=answer is False)
+                return answer
+
+            with self.subTest(answer=answer), patch.object(task_progress, "ask", ask), \
+                    patch("builtins.input", side_effect=AssertionError("no terminal")):
+                self.assertIs(windows_vm._delete_data_accepted(), answer is True)
+                # Keeping the disk is not a cancellation: the removal goes on.
+                self.assertFalse(task_progress.read(self.directory)["declined"])
 
     def test_cleanup_shows_what_it_will_delete_before_asking(self):
         import cleanup
@@ -753,6 +996,106 @@ def environment(directory):
     return env
 
 
+PACKAGE_WINDOW_FIXTURE = '''
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property int step: 0
+    property int finished: 0
+    property var seen: ({})
+
+    PackageWindow { id: catalog }
+    Connections {
+        target: catalog.testMaintenance
+        function onLaunchFinished() { root.finished++; }
+    }
+
+    Timer {
+        interval: 30
+        running: true
+        repeat: true
+        onTriggered: {
+            const service = catalog.testMaintenance;
+            const idle = !service.launching && !catalog.loading;
+            if (root.step === 0) {
+                catalog.openRemoval("remove-user-packages", Quickshell.screens[0], {foot: true});
+                root.step = 1;
+            } else if (root.step === 1 && idle && catalog.entries.length === 2) {
+                catalog.toggle("a");
+                catalog.install();
+                root.step = 2;
+            } else if (root.step === 2 && root.finished >= 1 && idle && catalog.entries.length === 1) {
+                // The list was read again on its own once the removal ended.
+                catalog.toggle("a");
+                catalog.toggle("b");
+                service.refresh();
+                root.step = 3;
+            } else if (root.step === 3 && idle && catalog.entries.length === 1) {
+                root.seen.kept = catalog.selectedRefs;
+                catalog.install();
+                root.step = 4;
+            } else if (root.step === 4 && root.finished >= 2 && idle) {
+                catalog.openList("install-web-apps", Quickshell.screens[0], {foot: true});
+                // A late answer of the file selector is not for this list.
+                catalog.pickExecutable();
+                catalog.testDialog.selectedFile = "@PROGRAM@";
+                catalog.testDialog.accepted();
+                catalog.pickExecutable();
+                catalog.testDialog.rejected();
+                root.seen.stale = [catalog.visible, service.launching, catalog.message];
+                // An answered selector is destroyed.
+                root.seen.destroyed = catalog.testDialog === null;
+                catalog.testSearch.text = "My app";
+                catalog.testAddress.text = "https://example.com/a b";
+                catalog.install();
+                root.seen.refused = catalog.message;
+                root.seen.launched = service.launching;
+                catalog.testAddress.text = "https://example.com/a";
+                root.seen.cleared = catalog.message;
+                catalog.install();
+                root.step = 5;
+            } else if (root.step === 5 && root.finished >= 3 && idle) {
+                root.seen.fields = [catalog.testSearch.text, catalog.testAddress.text];
+                catalog.openList("run-exe", Quickshell.screens[0], {foot: true});
+                catalog.testUrl = "https://example.com/a.exe";
+                catalog.testDialog.accepted();
+                root.seen.remote = [catalog.message, catalog.visible];
+                // The dialog drops a file that is not there: the handler is given this address instead.
+                catalog.message = "";
+                catalog.testUrl = "file:///x/%FF.exe";
+                catalog.pickExecutable();
+                catalog.testDialog.accepted();
+                root.seen.undecodable = [catalog.message, catalog.visible];
+                catalog.testUrl = "";
+                catalog.pickExecutable();
+                catalog.testDialog.selectedFile = "@PROGRAM@";
+                catalog.testDialog.accepted();
+                root.step = 6;
+            } else if (root.step === 6 && root.finished >= 4 && idle) {
+                // Accepted without a choice: the previous one is not kept, nothing is launched again.
+                catalog.openList("run-exe", Quickshell.screens[0], {foot: true});
+                catalog.testDialog.accepted();
+                root.seen.unchanged = [catalog.message, catalog.visible, service.launching];
+                // The same program, picked again, does run.
+                catalog.pickExecutable();
+                catalog.testDialog.selectedFile = "@PROGRAM@";
+                catalog.testDialog.accepted();
+                root.step = 7;
+            } else if (root.step === 7 && root.finished >= 5) {
+                root.step = 8;
+                root.seen.closed = !catalog.visible;
+                console.info("RESULT " + JSON.stringify(root.seen));
+                Qt.quit();
+            }
+        }
+    }
+}
+'''
+
+
 @unittest.skipUnless(QS, "quickshell is not installed")
 class TaskWindowTest(unittest.TestCase):
     def run_quickshell(self, path, env):
@@ -778,6 +1121,91 @@ class TaskWindowTest(unittest.TestCase):
         line = next((line for line in output.splitlines() if "RESULT " in line), None)
         self.assertIsNotNone(line, output[-2500:])
         return json.loads(line.split("RESULT ", 1)[1])
+
+    def test_the_package_window_sends_only_what_is_still_picked(self):
+        def patch_source(path, old, new):
+            source = path.read_text(encoding="utf-8")
+            self.assertIn(old, source)
+            path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "shell"
+            root.mkdir()
+            for name in ("i18n", "themes"):
+                (base / name).symlink_to(ROOT / name, target_is_directory=True)
+            (root / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            for name in ("core", "modules"):
+                shutil.copytree(ROOT / "shell" / name, root / name,
+                                ignore=shutil.ignore_patterns("__pycache__"))
+
+            # Stands for the engine: "a" is gone from the second reading on.
+            reads = base / "reads"
+            (root / "modules/startmenu/maintenance.py").write_text(
+                "import json, sys\nfrom pathlib import Path\n"
+                f"reads = Path({str(reads)!r})\n"
+                "if sys.argv[1] == 'probe':\n"
+                "    print(json.dumps({'foot': True}))\n"
+                "else:\n"
+                "    rows = [{'ref': 'b', 'name': 'B'}]\n"
+                "    if not reads.exists():\n"
+                "        rows.insert(0, {'ref': 'a', 'name': 'A'})\n"
+                "    reads.touch()\n"
+                "    print(json.dumps(rows))\n",
+                encoding="utf-8")
+
+            # Stands for systemd: records the action, the value and whether it is waited for, and runs
+            # nothing. A waited unit is announced and lasts a moment.
+            sent = base / "sent"
+            launcher = base / "systemd-run"
+            launcher.write_text(
+                "#!/usr/bin/python3\nimport json, sys, time\n"
+                f"with open({str(sent)!r}, 'a') as log:\n"
+                "    log.write(json.dumps([*sys.argv[-2:], '--wait' in sys.argv]) + '\\n')\n"
+                "if '--wait' in sys.argv:\n"
+                "    print('Running as unit: run-u1.service', file=sys.stderr, flush=True)\n"
+                "    time.sleep(0.5)\n",
+                encoding="utf-8")
+            launcher.chmod(0o700)
+
+            patch_source(root / "core/MaintenanceService.qml", '"/usr/bin/systemd-run"', json.dumps(str(launcher)))
+            window = root / "core/PackageWindow.qml"
+            patch_source(window, "    id: window\n",
+                         "    id: window\n"
+                         "    property alias testSearch: search\n"
+                         "    property alias testAddress: address\n"
+                         "    property alias testMaintenance: maintenance\n"
+                         "    property alias testDialog: executableDialog.item\n"
+                         "    property string testUrl\n")
+            patch_source(window, "const url = String(selectedFile);",
+                         "const url = window.testUrl || String(selectedFile);")
+            # The file is given to the dialog, which is never shown.
+            patch_source(window, "        executableDialog.item.open();\n", "")
+            # No applications are listed for their icons.
+            patch_source(window, "active: window.visible", "active: false")
+
+            program = base / "a.exe"
+            program.touch()
+            (root / "shell.qml").write_text(
+                PACKAGE_WINDOW_FIXTURE.replace("@PROGRAM@", program.as_uri()), encoding="utf-8")
+            output = self.run_quickshell(root / "shell.qml", environment(directory))
+            line = next((line for line in output.splitlines() if "RESULT " in line), None)
+            self.assertIsNotNone(line, output[-2500:])
+            values = [json.loads(entry) for entry in sent.read_text(encoding="utf-8").splitlines()]
+
+        self.assertEqual(json.loads(line.split("RESULT ", 1)[1]), {
+            "kept": ["b"], "stale": [True, False, ""], "destroyed": True, "refused":"startmenu.web_app_url_invalid", "launched": False, "cleared": "",
+            "fields": ["My app", "https://example.com/a"], "remote": ["startmenu.exe_path_invalid", True],
+            "undecodable": ["startmenu.exe_path_invalid", True],
+            "unchanged": ["startmenu.exe_path_invalid", True, False], "closed": True,
+        })
+        self.assertEqual(values, [
+            ["remove-user-packages", "a", True],
+            ["remove-user-packages", "b", True],
+            ["install-web-apps", "https://example.com/a My app", False],
+            ["run-exe", str(program), False],
+            ["run-exe", str(program), False],
+        ])
 
     def test_the_keyboard_answers_reads_and_leaves_the_window(self):
         result = self.run_fixture(KEYS_FIXTURE)
@@ -1058,11 +1486,14 @@ class TaskWiringTest(unittest.TestCase):
         import maintenance
 
         everything = ["add-flathub", "shell-rollback", "shell-update", "shell-update-main"]
+        installs = [action for action, (component, _) in maintenance.WINDOW_ACTIONS.items() if component is None]
+        for action in ("install-package", "install-ai", "remove-game", "remove-windows-vm"):
+            self.assertIn(action, installs)
         with patch.object(maintenance.exe_thumbnail, "registered", lambda: True):
             with patch.object(maintenance, "component_available", lambda name: name == "flatpak"):
-                self.assertEqual(maintenance.window_actions(), ["add-flathub"])
+                self.assertEqual(maintenance.window_actions(), sorted(["add-flathub", *installs]))
             with patch.object(maintenance, "component_available", lambda _name: True):
-                self.assertEqual(maintenance.window_actions(), everything)
+                self.assertEqual(maintenance.window_actions(), sorted([*everything, *installs]))
 
     def test_icon_tools_are_only_needed_with_exe_thumbnails_on(self):
         import maintenance

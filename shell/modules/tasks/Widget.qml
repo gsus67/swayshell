@@ -177,6 +177,11 @@ BarModule {
                 highlighted: modelData.active ?? modelData.window?.active === true
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
+                readonly property int windowCount: modelData.windows?.length ?? 0
+                // A group also says how many windows it holds.
+                Accessible.name: windowCount > 1 ? I18n.t("taskbar.window_count",
+                        {name: Theme.plainText(description, accessibleNameLimit), count: windowCount})
+                    : Theme.plainText(description, accessibleNameLimit)
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, widget.taskbar?.grouping)
                 // Rebuild this button belongs to; -1 until it is built.
                 property int built: -1
@@ -258,6 +263,12 @@ BarModule {
                     visible: Theme.eleven
                     color: button.hovered || button.activeFocus ? Theme.barHover
                         : button.highlighted ? Theme.barSoftFill : Theme.clear
+                }
+                WindowStack {
+                    objectName: "taskbarStack"
+                    count: button.windowCount
+                    iconSize: widget.iconSize > 0 ? widget.iconSize : Theme.barIconInk
+                    ink: button.accentFilled ? Theme.accentText : Theme.barForeground
                 }
                 Rectangle {
                     objectName: "taskbarIndicator"

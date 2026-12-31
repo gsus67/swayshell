@@ -163,13 +163,21 @@ anclado; clic central cierra esa ventana; clic derecho ancla o desancla si exist
 una entrada en el catálogo. Con las ventanas agrupadas (`taskbarGrouping`
 `combined`, el valor por defecto), un clic en un botón con varias ventanas de la
 misma aplicación abre un panel con una tarjeta por ventana para elegir cuál: queda
-abierto hasta elegir, pulsar Esc, hacer clic fuera o volver a pulsar el icono, y
-admite flechas, Tab, Intro y Espacio. Si la aplicación está en el catálogo, el clic central abre otra ventana en
+abierto hasta elegir, pulsar Esc, hacer clic fuera o volver a pulsar el icono
+(también se cierra si cambia el número de iconos, p. ej. al abrirse otra
+aplicación), y admite flechas, Tab, Intro y Espacio. Si la aplicación está en el catálogo, el clic central abre otra ventana en
 lugar de cerrarlas; si no, las cierra. Para cerrarlas está el menú. La
 aplicación decide si admite otra ventana. Los anclados se comparten con Inicio y
 persisten en su archivo privado de preferencias. Al pasar el puntero por un icono,
 un aviso muestra una tarjeta por ventana (hasta cinco): icono, título como texto
-plano en hasta dos líneas, botón ✕ y su imagen, o el icono si no está a la vista.
+plano en hasta dos líneas, botón ✕ y su imagen. El shell solo captura pantallas
+enteras: de una ventana que no está a la vista enseña la última imagen que tomó
+mientras lo estaba (solo en memoria, tras un cambio de foco o de disposición;
+nunca con la sesión bloqueada ni con un aviso o el menú de un icono abiertos),
+marcada con un pequeño reloj, o el icono si nunca la vio. Antes y después de
+cada captura, `pgrep` comprueba que `swaylock` no esté en marcha: sin `pgrep`, o
+si no responde, no se guardan miniaturas. `"bar": {"thumbnails": false}`
+desactiva las imágenes.
 Un clic en la tarjeta enfoca la ventana; ✕ la cierra sin enfocarla.
 El indicador distingue ventanas abiertas, activas y urgentes;
 el icono procede de la entrada de aplicación y del tema de iconos, con respaldo
@@ -190,6 +198,15 @@ Con Eleven y CrystalShell, su panel muestra además el historial de
 notificaciones y «No molestar», si el servicio de notificaciones está activo:
 Eleven los pone sobre el calendario y CrystalShell debajo, en una tarjeta aparte
 (ver [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-eleven-y-crystalshell)).
+
+El ajuste `use-12-hour` (`false` por defecto) cambia el reloj de 24 h a 12 h en
+la barra, en el historial de notificaciones y en la fecha de actualización de la
+información del equipo. Se elige con «24 h / 12 h» en la pantalla de Zona
+horaria, o con:
+
+```sh
+swayshellctl apply --setting clock use-12-hour true
+```
 
 El ajuste `show-week-numbers` (`false` por defecto) añade al calendario el número
 de semana ISO 8601. Solo afecta a Eleven y CrystalShell (ver
@@ -1068,21 +1085,29 @@ Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
 configuración y pruebas QML con sysfs sintético corren con unittest.
 
-### Pantallas y teclado (opcional, `display`)
+### Teclado (opcional, `keyboard`)
 
-`display` («Pantallas y teclado») viene activado en la configuración inicial
+`keyboard` («Teclado») viene desactivado (sección derecha, sin red); se activa
+con `swayshellctl enable keyboard`. El widget no consulta nada: se suscribe a los
+eventos de Sway y muestra la distribución de teclado en el tooltip a partir del
+primer cambio de distribución (`xkb_layout`) o de mapa de teclado (`xkb_keymap`,
+por ejemplo al recargar la configuración) que Sway anuncia (antes, el tooltip no
+la indica). El clic izquierdo abre el panel, que lee la distribución activa al
+abrirse y cuando Sway emite un evento `output` o `input`, y el botón «Cambiar»
+pasa a la siguiente. Usa `status` y `layout-next` del `display_cli.py` del módulo
+de pantallas, aunque `display` esté desactivado.
+
+### Pantallas (opcional, `display`)
+
+`display` («Pantallas») viene activado en la configuración inicial
 (`config/config.default.json`), aunque su manifiesto declare
-`defaultEnabled: false` (sección derecha, sin red). El widget no consulta
-nada: se suscribe a los eventos de Sway y muestra la distribución de teclado en
-el tooltip a partir del primer cambio de distribución (`xkb_layout`) o de mapa
-de teclado (`xkb_keymap`, por ejemplo al recargar la configuración) que Sway
-anuncia (antes, el tooltip no la indica). El clic izquierdo abre el panel; el
-derecho y la rueda no hacen nada.
+`defaultEnabled: false` (sección derecha, sin red). El clic izquierdo abre el
+panel; el derecho y la rueda no hacen nada.
 
 El panel lee el estado al abrirse y vuelve a leerlo cuando Sway emite un evento
 `output` o `input`; no hay lecturas periódicas. Tiene dos pestañas, que se
-cambian con el ratón o con el teclado (Tab y Intro): «Uso diario» (la
-distribución de teclado, el lienzo de la disposición y «Identificar») y
+cambian con el ratón o con el teclado (Tab y Intro): «Uso diario» (el lienzo de
+la disposición y «Identificar») y
 «Ajustes» (lo del monitor elegido). El monitor elegido es el que se agarra en el
 lienzo o el que se pulsa en la fila de botones numerados («1: eDP-1»), que está
 en las dos pestañas y también alcanza las pantallas apagadas. «Ajustes» enseña su

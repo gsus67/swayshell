@@ -25,6 +25,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
+KEYBOARD_DIR = ROOT / "shell/modules/keyboard"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
@@ -237,6 +238,25 @@ def run_main(argv, executor):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_keyboard_is_its_own_module_off_by_default(self):
+        data = json.loads((KEYBOARD_DIR / "module.json").read_text(encoding="utf-8"))
+        validate_manifest(data, KEYBOARD_DIR)
+        self.assertEqual((data["id"], data["widget"], data["panel"]), ("keyboard", "Widget.qml", "Panel.qml"))
+        self.assertIs(data["defaultEnabled"], False)
+        self.assertIs(data["network"], False)
+        defaults = json.loads((ROOT / "config/config.default.json").read_text(encoding="utf-8"))
+        self.assertNotIn("keyboard", defaults["modules"])
+        # Pantallas ya no enseña ni cambia la distribución.
+        self.assertNotIn("DisplayEvents", (MODULE_DIR / "Widget.qml").read_text(encoding="utf-8"))
+        for word in ("layout-next", "panel.keyboard", "display.keyboard"):
+            self.assertNotIn(word, (MODULE_DIR / "Panel.qml").read_text(encoding="utf-8"))
+        used = set()
+        for name in ("Widget.qml", "Panel.qml"):
+            used.update(re.findall(r'I18n\.t\("([^"]+)"', (KEYBOARD_DIR / name).read_text(encoding="utf-8")))
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
+            self.assertFalse(used - catalog.keys(), (lang, sorted(used - catalog.keys())))
+
     def test_manifest_is_valid_optional_and_offline(self):
         data = json.loads((MODULE_DIR / "module.json").read_text())
         manifest = validate_manifest(data, MODULE_DIR)
@@ -261,8 +281,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_new_catalog_keys_cover_cli_errors_and_qml(self):
         catalogs = {lang: json.loads((ROOT / f"i18n/{lang}.json").read_text()) for lang in ("es", "en")}
-        self.assertEqual(catalogs["es"]["module.display.name"], "Pantallas y teclado")
-        self.assertEqual(catalogs["en"]["module.display.name"], "Displays and keyboard")
+        self.assertEqual(catalogs["es"]["module.display.name"], "Pantallas")
+        self.assertEqual(catalogs["en"]["module.display.name"], "Displays")
         used = set(re.findall(r'"(display\.error_\w+)"', (MODULE_DIR / "display_cli.py").read_text()))
         for name in ("Widget.qml", "Panel.qml"):
             used.update(re.findall(r'I18n\.t\("([^"]+)"', (MODULE_DIR / name).read_text()))
@@ -388,7 +408,7 @@ class ManifestTests(unittest.TestCase):
         widget = (MODULE_DIR / "Widget.qml").read_text()
         events = (ROOT / "shell/core/DisplayEvents.qml").read_text()
         self.assertIn("readonly property string error: writeError || readError", panel)
-        self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.outputsRead = true;\s*'
+        self.assertRegex(panel, r'panel\.checkAsked\(\);\s*panel\.outputsRead = true;\s*'
                                 r'panel\.readError = "";')
         self.assertIn("Component.onCompleted: refresh()", panel)
         self.assertRegex(panel, r"DisplayEvents \{\s*onChanged: panel\.refresh\(\)")
@@ -819,7 +839,7 @@ ShellRoot {
                 || (verb === "outputs" && panel.outputs.length < Number(value))
                 || (verb === "gone" && panel.outputs.length > Number(value))
                 || (verb === "calm" && panel.identifying)
-                || (verb === "layout" && panel.keyboard?.active !== value)
+                || (verb === "reads" && driver.lines("reads.log") < Number(value))
                 || (verb === "serial" && panel.outputs[1]?.serial !== value)
                 || (verb === "lit" && panel.brightness.length === 0)
                 // La segunda pantalla aún anuncia más modos que esos.
@@ -1014,6 +1034,57 @@ ShellRoot {
 '''
 
 
+# Carga el panel del teclado, pulsa su botón y termina al ver la distribución nueva.
+KEYBOARD_DRIVER = '''
+import QtQuick
+import Quickshell
+import "modules/display" as Display
+
+ShellRoot {
+    id: root
+    property bool pressed: false
+
+    function find(item: var, name: string): var {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found !== null)
+                return found;
+        }
+        return null;
+    }
+
+    Display.Panel {
+        id: panel
+        settings: ({})
+        services: ({})
+        screen: null
+        width: implicitWidth
+        height: implicitHeight
+    }
+
+    Timer {
+        interval: 40
+        repeat: true
+        running: true
+        onTriggered: {
+            const active = panel.keyboard?.active;
+            if (!root.pressed && active === "Spanish") {
+                root.pressed = true;
+                console.info("KEYBOARD_ACTIVE " + active);
+                root.find(panel, "keyboardNext").clicked();
+            } else if (root.pressed && active === "German") {
+                running = false;
+                console.info("KEYBOARD_ACTIVE " + active);
+                console.info("DISPLAY_DONE");
+                Qt.quit();
+            }
+        }
+    }
+}
+'''
+
 # Carga solo el widget, anota cada texto de ayuda y termina al ver la última distribución.
 WIDGET_DRIVER = '''
 import QtQuick
@@ -1033,7 +1104,7 @@ ShellRoot {
         screen: null
         // El texto sin distribución no cuenta: también cambia al cargarse el catálogo.
         onTooltipChanged: {
-            if (tooltip === I18n.t("display.open_unread"))
+            if (tooltip === I18n.t("keyboard.open_unread"))
                 return;
             console.info("DISPLAY_TOOLTIP " + tooltip);
             Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/step-" + (++marks)]);
@@ -1756,10 +1827,30 @@ class PanelRestoreTests(unittest.TestCase):
     def test_event_without_output_changes_keeps_the_rows(self):
         keyboard = {"layouts": ["Spanish", "German"], "active": "German", "index": 1}
         output, earlier = self.announce(
-            IPC_EVENT_INPUT, "xkb_layout", lambda state: state.update(keyboard=keyboard), "layout:German")
+            IPC_EVENT_INPUT, "xkb_layout", lambda state: state.update(keyboard=keyboard), "reads:2")
         self.assertEqual((earlier, self.reads), ([1], 2), self.requests)
         # Reasignar `outputs` recrearía las filas y quitaría el foco.
         self.assertIn("DISPLAY_CHANGES 0\n", output)
+
+    def test_the_keyboard_panel_shows_the_layout_and_switches_it(self):
+        def switch(root, emit):
+            deadline = time.monotonic() + 15
+            while "layout-next" not in (root / "writes.log").read_text() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            with (root / "lock").open("a") as lock:
+                lock_within(lock, timeout=10)
+                state = json.loads((root / "state.json").read_text())
+                state["keyboard"] = {"layouts": ["Spanish", "German"], "active": "German", "index": 1}
+                (root / "state.json").write_text(json.dumps(state))
+            emit(IPC_EVENT_INPUT, {"change": "xkb_layout"})
+
+        keyboard = {"layouts": ["Spanish", "German"], "active": "Spanish", "index": 0}
+        panel = {"Panel.qml": (KEYBOARD_DIR / "Panel.qml").read_text(encoding="utf-8")}
+        writes, output = self.run_panel([], [], react=switch, driver=KEYBOARD_DRIVER, files=panel,
+                                        extra={"keyboard": keyboard})
+        self.assertEqual(writes, [["layout-next"]])
+        self.assertIn("KEYBOARD_ACTIVE Spanish", output)
+        self.assertIn("KEYBOARD_ACTIVE German", output)
 
     def test_widget_reads_nothing_and_shows_only_valid_layout_announcements(self):
         events = (
@@ -1781,7 +1872,10 @@ class PanelRestoreTests(unittest.TestCase):
                 emit(IPC_EVENT_INPUT, {"change": change, "input": {"type": "keyboard", **keyboard}})
                 time.sleep(0.05)
 
-        writes, output = self.run_panel([], [], react=switch, driver=WIDGET_DRIVER, view="Widget.qml")
+        # El widget del teclado, puesto en la carpeta del caso.
+        widget = {"Widget.qml": (KEYBOARD_DIR / "Widget.qml").read_text(encoding="utf-8")}
+        writes, output = self.run_panel([], [], react=switch, driver=WIDGET_DRIVER, view="Widget.qml",
+                                        files=widget)
         self.assertEqual((writes, self.reads), ([], 0))
         self.assertIn("input", self.subscriptions)
         tooltips = [line.split("DISPLAY_TOOLTIP ", 1)[1] for line in output.splitlines()
@@ -3032,7 +3126,7 @@ class CommandTests(unittest.TestCase):
 
     def test_every_status_field_is_documented(self):
         docs = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
-        section = docs.split("### Pantallas y teclado", 1)[1].split("\n### ", 1)[0]
+        section = docs.split("### Pantallas (", 1)[1].split("\n### ", 1)[0]
         fields = section.split("`status` devuelve", 1)[1].split("\n\n", 1)[0]
         for name in run_main(["status"], FakeSway())[1]["outputs"][0]:
             with self.subTest(name=name):
@@ -3622,7 +3716,7 @@ class BrightnessTests(unittest.TestCase):
 
     def test_the_brightness_commands_are_documented(self):
         docs = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
-        section = docs.split("### Pantallas y teclado", 1)[1].split("\n### ", 1)[0]
+        section = docs.split("### Pantallas (", 1)[1].split("\n### ", 1)[0]
         for name in ("brightness", "brightness-set"):
             with self.subTest(name=name):
                 self.assertIn(f"| `{name}", section)

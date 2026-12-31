@@ -232,6 +232,11 @@ Rectangle {
                 highlighted: modelData.active ?? modelData.window?.active === true
                 urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
+                readonly property int windowCount: modelData.windows?.length ?? 0
+                // A group also says how many windows it holds.
+                Accessible.name: windowCount > 1 ? I18n.t("taskbar.window_count",
+                        {name: Theme.plainText(description, accessibleNameLimit), count: windowCount})
+                    : Theme.plainText(description, accessibleNameLimit)
                 readonly property string noticeKey: TaskbarModel.noticeKey(modelData, dock.taskbar?.grouping)
                 // Rebuild this button belongs to; -1 until it is built.
                 property int built: -1
@@ -302,6 +307,14 @@ Rectangle {
                     z: -1
                     radius: Theme.controlRadius
                     color: button.hovered || button.activeFocus ? Theme.panelOutline : Theme.clear
+                }
+                WindowStack {
+                    objectName: "dockStack"
+                    count: button.windowCount
+                    iconSize: dock.iconSize * button.iconScale
+                    ink: Theme.text
+                    towardsLeft: dock.position === "right"
+                    downwards: dock.position === "top"
                 }
                 // Sits on the side of the button that faces the screen edge.
                 Rectangle {

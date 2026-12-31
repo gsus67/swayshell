@@ -11,12 +11,84 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Un clic en un icono con varias ventanas muestra sus miniaturas** (barra de tareas y Dock), en lugar
   de activar una o ir rotando entre ellas. El panel queda abierto hasta elegir una ventana, pulsar Esc,
-  hacer clic fuera o volver a pulsar el icono; con el teclado, flechas o Tab e Intro o Espacio. Una
-  ventana sin imagen aparece con su icono y su título. Con una ventana o ninguna, el clic hace lo de antes.
+  hacer clic fuera o volver a pulsar el icono; también se cierra si cambia el número de iconos (p. ej. al
+  abrirse otra aplicación). Con el teclado, flechas o Tab e Intro o Espacio. Una ventana sin imagen aparece
+  con su icono y su título. Con una ventana o ninguna, el clic hace lo de antes.
 - **Las miniaturas quedan centradas sobre su icono** (al pasar el ratón y al hacer clic; debajo, con la
   barra arriba), sean cuantas sean las ventanas: el panel crece igual a ambos lados y solo se desplaza
   para no salirse de la pantalla. Al cerrar una ventana con ✕ desde el panel abierto con un clic, este
   no encoge ni se mueve, y si las miniaturas no caben aparece una barra de desplazamiento.
+- **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
+  22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
+  llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
+  algún shard falla o se cancela.
+- **La barra recupera las áreas de trabajo al volver la pantalla.** Si el escritorio arrancaba con el
+  monitor apagado o desconectado, al volver se veían del 1 al 5 sin marcar la actual ni las ocupadas, y
+  faltaban las demás. Ahora se vuelven a leer solas, y la barra marca el área que muestra cada pantalla
+  con lo que dice Sway, sin consultar los datos que el escritorio conservaba de una pantalla desconectada.
+  Eso quita un motivo de cierre inesperado al desconectar una pantalla; no los evita todos. Al renombrar
+  un área, la barra también vuelve a leer la lista y muestra el nombre nuevo sin perder la marca.
+- **Reloj de 24 h o de 12 h.** **Inicio → Actualizar → Zona horaria** tiene
+  arriba el selector «24 h / 12 h». El cambio se ve al momento en la barra y en el historial de
+  notificaciones, se usa en la información del equipo la próxima vez que se abre y se conserva
+  al reiniciar. Sigue en 24 h mientras no se toque.
+- **Instalar y desinstalar en la ventana de progreso.** Paquetes del catálogo, componentes, herramientas,
+  AI, juegos, mensajería, LocalSend, Bitwarden, RustDesk, mise, controladores Mesa (Fedora), compatibilidad
+  con `.exe` y la desinstalación de la máquina virtual de Windows usan la misma ventana que actualizar: una
+  pregunta con **Sí** y **No**, barra de progreso y la salida técnica en **Detalles**. La clave se pide con
+  Polkit y, al desinstalar paquetes, la pregunta muestra lo que se quitará con ellos. Lo que se va a
+  desinstalar (paquetes, Flatpak y aplicaciones web) se marca en la ventana de paquetes; ahí se escriben
+  también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
+  la terminal instalar desde AUR (su receta se revisa a mano; quitar paquetes de AUR va en la ventana),
+  `yay` y quitar juegos o mensajería sin haber elegido cuál.
+- **Poner o quitar etiquetas en un PR ya no reinicia el CI.** `unit.yml`, `security.yml`, `codeql.yml` y
+  `osv.yml` dejan de reaccionar a `labeled` y `unlabeled`, que cancelaban las pruebas en curso y podían dejar
+  `unit` en rojo. `patch` sigue sin omitir ninguna comprobación.
+- **Iconos con varias ventanas apilados.** En la barra de tareas y en el dock, cuando un icono agrupa dos o
+  más ventanas asoman detrás los bordes de una tarjeta (dos ventanas) o de dos (tres o más), con los colores y
+  las esquinas del tema. Con una sola ventana no aparece, no mueve ni agranda el icono y se distingue de la
+  marca de ventana abierta o enfocada. El nombre accesible del icono dice cuántas ventanas tiene.
+- **Miniaturas de ventanas que no están a la vista.** El aviso de la barra de tareas y del dock solo podía
+  recortar miniaturas de lo que se ve en pantalla. Ahora guarda en memoria, nunca en disco, la última imagen de
+  cada ventana mientras estaba a la vista y la enseña si está en otro espacio de trabajo, en el scratchpad o
+  tapada por una flotante. La toma tras un cambio de foco o de disposición, sin sondeos y sin cambiar de área
+  ni de foco; guarda como mucho 24 imágenes de hasta 480×360 y olvida las de las ventanas cerradas. La imagen
+  no se actualiza mientras la ventana está oculta, y lleva un pequeño reloj en la esquina y una descripción
+  accesible. Una ventana que aún no se ha visto muestra su icono y su título, sin el texto «No está a la
+  vista». No se toma ninguna imagen con la sesión bloqueada (tampoco con swaylock de la propia cuenta, y lo
+  pendiente se toma cuando termina) ni con un aviso o el menú de un icono abiertos. Otros avisos, paneles o
+  el dock que estén sobre la ventana al tomar la imagen pueden salir en ella, y en una pantalla girada no
+  hay miniaturas. Se pueden desactivar con `"bar": {"thumbnails": false}`.
+- **La máquina Windows vuelve a resolver nombres.** Una imagen descargada con una máscara de
+  permisos restrictiva (077) queda con la raíz del contenedor en 0500 y el servidor de nombres no puede entrar
+  en ella: hay red, pero no se abre ninguna dirección. La descarga y la creación usan ahora la máscara 022. En una
+  máquina creada antes, swayshell corrige la raíz del contenedor y hace releer el servidor de nombres
+  cada vez que la instala, la abre, la repara o le cambia los recursos, también si ya estaba encendida;
+  la corrección no necesita volver a descargar la imagen ni toca el disco de Windows.
+- **Teclado, en su propio módulo.** La distribución de teclado y el botón para cambiarla salen del panel de
+  pantallas a un módulo nuevo, **Teclado** (`keyboard`), con su icono y su panel. Viene desactivado: quien
+  lo quiera lo activa con `swayshellctl enable keyboard` o desde la lista de módulos. El módulo `display`
+  pasa a llamarse **Pantallas**; lo demás de su panel no cambia.
+- **Botón combinado de la barra: un solo clic.** Cada icono (red, Bluetooth, volumen, pantalla y
+  batería) abre directamente lo suyo; si su módulo está apagado, el panel de ajustes rápidos se abre
+  desplazado hasta esa parte o, si está oculta (como la lista de Bluetooth con el adaptador apagado),
+  hasta su interruptor.
+- **Las aplicaciones web ya no aparecen como el navegador en la barra de tareas y el dock** cuando este
+  se ejecuta con XWayland: tienen su propio icono, nombre, agrupación y anclado. Sirve para los accesos
+  ya creados desde v0.1.121; los anteriores hay que eliminarlos y volver a crearlos.
+- **Navegadores en el menú de inicio.** **Instalar → Navegadores** ofrece Firefox y Chromium (repositorios
+  oficiales), LibreWolf y Vivaldi (repositorios oficiales en Arch, Flathub en Fedora) y Brave, Zen, Chrome
+  y Edge (Flathub). Chrome, Edge y, en Fedora, Vivaldi no están verificados en Flathub y se avisa antes de
+  instalarlos; Edge solo aparece en x86_64. **Eliminar → Navegadores** quita los que instaló swayshell.
+- **Ciberseguridad en el menú de inicio.** **Instalar → Ciberseguridad** ofrece Nmap, Wireshark, Hydra,
+  Medusa, John the Ripper y arp-scan, solo desde los repositorios oficiales. No instala nada por sí mismo:
+  cada herramienta se instala al elegirla y confirmarlo, con el aviso de usarla solo en redes y equipos
+  propios o autorizados. **Eliminar → Ciberseguridad** quita las que instaló swayshell.
+- **Icono de las aplicaciones web de la red local.** Un acceso a un equipo de tu red (una IP privada o un
+  nombre `.local` o `.lan`, como un NAS) ya guarda su icono, también con certificado autofirmado y cuando la
+  portada redirige a otra ruta del mismo servidor. Esa excepción vale solo para el nombre y el puerto que
+  escribes; los sitios públicos se comprueban como antes. Si el acceso quedó con el icono genérico, créalo
+  otra vez con la misma URL.
 
 ## v0.1.137
 

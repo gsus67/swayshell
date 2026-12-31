@@ -263,6 +263,7 @@ class I18nTests(unittest.TestCase):
     def test_startmenu_visible_strings_omit_package_manager_and_aur_helper_names(self):
         neutral_keys = (
             "startmenu.ai_package_install",
+            "startmenu.ai_package_install_window",
             "startmenu.ai_installer_required",
             "startmenu.aur_helper_missing",
             "startmenu.aur_build_helper",

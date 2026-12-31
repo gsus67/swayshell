@@ -20,6 +20,11 @@ Controls.Popup {
     // Their ids, as text: a tree read or a new title gives new objects for the same windows.
     readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
     readonly property ListModel rows: ListModel {}
+    // After the new cards have been built.
+    readonly property Timer keyboardLater: Timer {
+        interval: 0
+        onTriggered: picker.keepKeyboard()
+    }
     // The card that last had the keyboard.
     property int current: 0
     // A window was closed from the popup: Sway moves the others, and their cards keep their picture.
@@ -61,7 +66,7 @@ Controls.Popup {
         for (let i = 0; i < cards.count; ++i)
             if (cards.itemAt(i)?.hasKeyboard) current = i;
         if (!windowIds) close();
-        else if (visible) Qt.callLater(picker.keepKeyboard);
+        else if (visible) keyboardLater.restart();
     }
     function focusCard(index: int): void {
         cards.itemAt(Math.max(0, Math.min(rows.count - 1, index)))?.forceActiveFocus(Qt.TabFocusReason);
@@ -130,7 +135,11 @@ Controls.Popup {
             const step = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1
                 : event.key === Qt.Key_Up ? -picker.columns : event.key === Qt.Key_Down ? picker.columns : 0;
             if (!step) return;
-            picker.focusCard(picker.current + step);
+            // Up and Down stay put without a row that way; a shorter row below gives its last card.
+            const row = Math.floor(picker.current / picker.columns);
+            const last = Math.floor((picker.rows.count - 1) / picker.columns);
+            if (!(event.key === Qt.Key_Up && row === 0) && !(event.key === Qt.Key_Down && row === last))
+                picker.focusCard(picker.current + step);
             event.accepted = true;
         }
         Grid {

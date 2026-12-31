@@ -22,6 +22,34 @@ from swayshell.resolve import resolve
 
 QS = shutil.which("quickshell") or shutil.which("qs")
 
+# The only file reading and commands of ThumbnailCache.qml, without its comment lines.
+THUMBNAIL_CACHE_ALLOWED = (
+    r"""    function lockerArguments(): var {
+        const uid = /^Uid:\s+\d+\s+(\d+)/m.exec(identity.text());
+        return (uid ? ["-u", uid[1]] : []).concat(["-x", "swaylock"]);
+    }
+""",
+    """    FileView {
+        id: identity
+        path: "/proc/self/status"
+        blockLoading: true
+        printErrors: false
+    }
+""",
+    """    Process {
+        id: lockerWait
+        command: ["/usr/bin/pidwait"].concat(cache.lockerArguments())
+        stdinEnabled: false
+        onExited: (code, status) => {
+            if (status === 0 && (code === 0 || code === 1)) cache.schedule();
+        }
+    }
+""",
+    'executable: "/usr/bin/pgrep"\n',
+    "readonly property alias waiter: lockerWait\n",
+    "lockerWait.running = true;\n",
+)
+
 
 class TaskbarTests(unittest.TestCase):
     def test_new_window_reports_missing_desktop_bindings(self):
@@ -279,6 +307,28 @@ class TaskbarTests(unittest.TestCase):
                 else:
                     self.assertAlmostEqual(case["off"], 0, delta=1)
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_up_and_down_in_the_picker_never_move_sideways(self):
+        # Five cards in columns of three. Up, Right, Up, Down, Down, Left, Down, Up, Right, Right, Down.
+        self.assertEqual(self.probe(ARROW_PROBE), [0, 1, 1, 4, 4, 3, 3, 0, 1, 2, 4])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_an_icon_with_several_windows_shows_them_stacked_behind_it(self):
+        data = self.probe(STACK_PROBE)
+        for theme in ("retro-terminal", "eleven", "crystalshell"):
+            for surface in ("taskbar", "bottom", "top", "left", "right"):
+                with self.subTest(theme=theme, surface=surface):
+                    seen = data[theme][surface]
+                    # One window: nothing; two: one card; three or more: two.
+                    self.assertEqual(seen["layers"], [0, 1, 2])
+                    self.assertTrue(seen["inside"], seen)
+                    self.assertTrue(seen["clear"], seen)
+                    self.assertTrue(seen["still"], seen)
+                    self.assertTrue(seen["ink"], seen)
+                    self.assertTrue(seen["names"], seen)
+        self.assertEqual(data["magnified"], {"inside": True, "clear": True, "grown": True})
+        self.assertTrue(data["filled"])
+
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
             with self.subTest(name=name):
@@ -289,13 +339,20 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_shows_a_thumbnail_or_the_icon_of_each_window(self):
-        data = self.probe(THUMBNAIL_PROBE)
-        missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
+        # Quickshell only opens images inside the folder of the shell.
+        data = self.probe(THUMBNAIL_PROBE, files={"probe.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>')})
+        # Only the remembered picture is marked as an earlier one, also for assistive technology.
+        self.assertEqual(data["old"], 1)
+        self.assertEqual(data["descriptions"], ["Earlier picture of the window", ""])
         self.assertEqual(data["group"]["titles"], ["<b>Notes</b>", "Other"])
-        self.assertEqual(data["group"]["missing"], [missing] * 2)
-        self.assertEqual(data["single"], {"titles": ["<b>Notes</b>"], "missing": [missing]})
+        # The window seen before shows its last picture; the one never seen, its icon.
+        self.assertEqual((data["group"]["remembered"], data["group"]["fallback"]), (1, 1))
+        self.assertEqual(data["single"], {"titles": ["<b>Notes</b>"], "remembered": 1, "fallback": 0})
         # A pinned application with no window has nothing to show.
-        self.assertEqual(data["closed"], {"titles": [], "missing": []})
+        self.assertEqual(data["closed"], {"titles": [], "remembered": 0, "fallback": 0})
+        # No picture is taken for later while the notice is shown.
+        self.assertEqual(data["notices"], 1)
         # The cards name their windows: no header and no help text around them.
         self.assertEqual(data["lines"], {"group": [], "closed": ["Viewer"]})
         # Hovering asks for the current geometry.
@@ -413,11 +470,80 @@ class TaskbarTests(unittest.TestCase):
 
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
-                     "modules/tasks/TaskPicker.qml", "core/OutputCapture.qml"):
+                     "modules/tasks/TaskPicker.qml", "core/OutputCapture.qml", "core/ThumbnailCache.qml",
+                     "core/ThumbnailGrabber.qml"):
             with self.subTest(name=name):
                 source = (ROOT / "shell" / name).read_text(encoding="utf-8")
-                for forbidden in ("grabToImage", "saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
+                for forbidden in ("saveToFile", "/tmp"):  # noqa: S108 - searched, not used
                     self.assertNotIn(forbidden, source)
+                if name == "core/ThumbnailCache.qml":
+                    source = "".join(line for line in source.splitlines(keepends=True)
+                                     if not line.lstrip().startswith("//"))
+                    for allowed in THUMBNAIL_CACHE_ALLOWED:
+                        self.assertEqual(source.count(allowed), 1, allowed)
+                        source = source.replace(allowed, "")
+                    # Nothing else reaches the reader or the waiter, and no other path is named.
+                    for forbidden in ("setText", "identity", "lockerWait", "waiter"):
+                        self.assertNotIn(forbidden, source)
+                    self.assertNotRegex(source, r"""["'`](?:file:)?/""")
+                for forbidden in ("Process", "FileView"):
+                    self.assertNotIn(forbidden, source)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_last_pictures_follow_events_and_stay_bounded_to_open_windows(self):
+        data = self.probe(THUMBNAIL_CACHE_PROBE)
+        self.assertEqual(data["shown"], {"shots": 1, "frames": ["2"], "size": [480, 360]})
+        # The same geometry again takes nothing.
+        self.assertEqual(data["same"]["shots"], 1)
+        # Off screen: the picture stays.
+        self.assertEqual((data["hidden"]["shots"], data["hidden"]["frames"]), (1, ["2"]))
+        self.assertEqual(data["paused"]["shots"], 1)
+        self.assertEqual((data["resumed"]["shots"], data["resumed"]["frames"]), (2, ["2", "3"]))
+        self.assertEqual(data["outdated"]["shots"], 2)
+        self.assertEqual(data["reread"]["shots"], 3)
+        # A notice that closes with nothing changed takes nothing.
+        self.assertEqual(data["unchanged"]["shots"], 3)
+        # Only the swaylock of this user holds the pictures.
+        self.assertEqual(data["asked"], ["-u", str(os.geteuid()), "-x", "swaylock"])
+        # With swaylock running nothing is taken; what was due is taken once it ends, with no other event.
+        self.assertEqual(data["swaylock"]["shots"], 3)
+        self.assertEqual(data["unlocked"]["shots"], 4)
+        self.assertEqual(data["closed"]["frames"], ["3"])
+        # Thumbnails off: nothing kept and nothing taken.
+        self.assertEqual((data["off"]["shots"], data["off"]["frames"]), (4, []))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_only_a_locker_search_without_matches_lets_pictures_be_taken(self):
+        data = self.probe(THUMBNAIL_LOCKER_FAILURE_PROBE)
+        # An error of pgrep, or one that does not start: nothing is taken.
+        self.assertEqual(data["error"], {"shots": 0, "frames": []})
+        self.assertEqual(data["unstarted"], {"shots": 0, "frames": []})
+        # The same on the second ask: the picture is dropped, and the next event tries again.
+        self.assertEqual(data["confirm"], {"shots": 1, "frames": []})
+        self.assertEqual(data["next"], {"shots": 2, "frames": ["2"]})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_an_open_icon_menu_holds_the_pictures(self):
+        data = self.probe(THUMBNAIL_MENU_PROBE)
+        self.assertEqual(data, {"open": 1, "closed": 0})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_lock_screen_holds_the_pictures_and_a_failed_read_is_retried_twice(self):
+        # The unreadable tree of the probe is reported by the service: that warning is expected.
+        data = self.probe(THUMBNAIL_SERVICE_PROBE, expected=("swayshell: taskbar: SyntaxError: JSON.parse",))
+        # Unlocked, locked, a notice without the lock, neither.
+        self.assertEqual(data["paused"], [False, True, True, False])
+        # A failed command, an unreadable tree, a third failure: no third retry.
+        self.assertEqual(data["failed"], [[1, True], [2, True], [2, False]])
+        self.assertEqual(data["read"], 0)
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        self.assertIn("locked: sessionLockScreen.locked || sessionLockScreen.lockPending", shell)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_titles_that_never_stop_changing_do_not_hold_the_pictures(self):
+        data = self.probe(THUMBNAIL_BUSY_TITLE_PROBE)
+        # A move holds the captures until a tree read holds it; a title pending another read does not.
+        self.assertEqual(data, {"moved": True, "titles": False, "during": True, "next": False})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_and_menu_fit_the_screen_and_are_clear_of_the_bar(self):
@@ -531,7 +657,7 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(LAUNCH_ORIGIN_PROBE, fake_launcher=True)
         self.assertEqual(data["checks"], [True] * 9)
 
-    def probe(self, source, fake_launcher=False, files=None):
+    def probe(self, source, fake_launcher=False, files=None, expected=()):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             shell = base / "shell"
@@ -571,11 +697,147 @@ class TaskbarTests(unittest.TestCase):
                 self.fail(f"Probe timed out: {error.stdout!r} {error.stderr!r}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
+        unexpected = "\n".join(line for line in output.splitlines()
+                               if not any(warning in line for warning in expected))
         for error in ("ReferenceError", "TypeError", "Binding loop", "Error:"):
-            self.assertNotIn(error, output)
+            self.assertNotIn(error, unexpected)
         payload = next((line.split("TASKBAR ", 1)[1] for line in output.splitlines() if "TASKBAR " in line), None)
         self.assertIsNotNone(payload, output)
         return json.loads(payload)
+
+
+STACK_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    property int phase: 0
+    readonly property var themes: ["retro-terminal", "eleven", "crystalshell"]
+    readonly property var positions: ["bottom", "top", "left", "right"]
+    function entry(first, count) {
+        const windows = [];
+        for (let i = 0; i < count; ++i) windows.push({id: first + i, title: "Notes"});
+        return {window: windows[0], windows: windows};
+    }
+    QtObject {
+        id: mock
+        property var items: [root.entry(10, 1), root.entry(20, 2), root.entry(30, 4)]
+        property var workspaces: []
+        function icon(item) { return Qt.resolvedUrl("../probe.svg"); }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Widget {
+            id: widget
+            y: 200; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
+        // Buttons that the icon fills, or all but: [side of the button, side of the icon].
+        Repeater {
+            id: tight
+            model: [[32, 32], [34, 32], [35, 32], [32, 40]]
+            Item {
+                required property var modelData
+                width: modelData[0]
+                height: modelData[0]
+                Taskbar.WindowStack { objectName: "tightStack"; count: 3; iconSize: parent.modelData[1] }
+            }
+        }
+    }
+    function filled() {
+        return [0, 1, 2, 3].every(index => {
+            const button = tight.itemAt(index);
+            const cards = layers(find(button, "tightStack"));
+            return cards.length === 2 && cards.every(card => {
+                const box = card.mapToItem(button, 0, 0, card.width, card.height);
+                return box.x >= 0 && box.y >= 0
+                    && box.x + box.width <= button.width && box.y + box.height <= button.height;
+            });
+        });
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function layers(stack) {
+        return Array.from(stack.children).filter(child => child.objectName === "stackLayer");
+    }
+    // What each card paints stays in its button and clear of the mark of an open or focused window.
+    function cards(button, stackName, markName) {
+        const stack = find(button, stackName);
+        const mark = find(button, markName);
+        const shown = stack.visible ? layers(stack) : [];
+        const boxes = [];
+        for (const card of shown)
+            for (const strip of Array.from(card.children).filter(child => child.clip))
+                boxes.push(strip.mapToItem(button, 0, 0, strip.width, strip.height));
+        return {
+            count: shown.length,
+            inside: boxes.every(box => box.x >= 0 && box.y >= 0
+                && box.x + box.width <= button.width && box.y + box.height <= button.height),
+            clear: boxes.every(box => box.x + box.width <= mark.x || box.x >= mark.x + mark.width
+                || box.y + box.height <= mark.y || box.y >= mark.y + mark.height)
+        };
+    }
+    function look(view, prefix, ink) {
+        const buttons = [0, 1, 2].map(index => find(view, prefix + "Item-" + index));
+        const seen = buttons.map(button => cards(button, prefix + "Stack", prefix + "Indicator"));
+        const rows = buttons.map(button => find(button, "captionRow"));
+        const border = layers(find(buttons[1], prefix + "Stack"))[0].children[0].children[0];
+        return {
+            layers: seen.map(item => item.count),
+            inside: seen.every(item => item.inside),
+            clear: seen.every(item => item.clear),
+            still: rows.every(row => row.x === rows[0].x && row.y === rows[0].y && row.width === rows[0].width
+                && row.scale === rows[0].scale) && buttons.every(button => button.width === buttons[0].width),
+            ink: Qt.colorEqual(border.border.color, ink) && border.radius <= Theme.controlRadius,
+            names: buttons[0].Accessible.name === "Notes"
+                && [[1, 2], [2, 4]].every(pair => buttons[pair[0]].Accessible.name
+                    === I18n.t("taskbar.window_count", {name: "Notes", count: pair[1]}))
+                && buttons[2].Accessible.name.indexOf("4") >= 0
+        };
+    }
+    function step() {
+        const theme = themes[Math.floor(phase / 5)];
+        const at = phase % 5;
+        if (theme !== undefined) {
+            if (at === 0) {
+                Theme.themeName = theme;
+                result[theme] = {};
+                dock.position = positions[0];
+                return;
+            }
+            const position = positions[at - 1];
+            if (at === 1) result[theme].taskbar = look(widget, "taskbar", Theme.barForeground);
+            result[theme][position] = look(dock, "dock", Theme.text);
+            if (at < 4) dock.position = positions[at];
+        } else if (phase === 15) {
+            dock.position = "bottom";
+            dock.pointing = true;
+            dock.pointerAt = 2.5 * dock.slotSize;
+        } else {
+            const button = find(dock, "dockItem-2");
+            const seen = cards(button, "dockStack", "dockIndicator");
+            result.magnified = {inside: seen.inside, clear: seen.clear, grown: button.iconScale > 1.3};
+            result.filled = filled();
+            console.log("TASKBAR " + JSON.stringify(result));
+            Qt.quit();
+        }
+    }
+    Timer {
+        interval: 200; running: true; repeat: true
+        onTriggered: { root.step(); root.phase++; }
+    }
+}
+"""
 
 
 PROBE = """
@@ -1518,6 +1780,8 @@ ShellRoot {
     QtObject {
         id: mock
         property var previews: ({})
+        property var frames: ({2: {source: String(Qt.resolvedUrl("probe.svg")), width: 48, height: 48}})
+        property int notices: 0
         function refreshTree() { root.refreshed++; }
     }
     Window {
@@ -1531,8 +1795,9 @@ ShellRoot {
     }
     function read() {
         const titles = collect(tip.contentItem, "thumbnailTitle", []);
-        const missing = collect(tip.contentItem, "thumbnailMissing", []).filter(text => text.visible);
-        return {titles: titles.map(text => text.text), missing: missing.map(text => text.text)};
+        const shown = name => collect(tip.contentItem, name, []).filter(item => item.visible).length;
+        return {titles: titles.map(text => text.text), remembered: shown("thumbnailRemembered"),
+            fallback: shown("thumbnailFallback")};
     }
     function lines() {
         return Array.from(tip.contentItem.children).filter(child => child.textFormat !== undefined)
@@ -1548,8 +1813,13 @@ ShellRoot {
                 tip.pointed = true;
             } else if (step === 1) {
                 root.result.group = root.read();
+                root.result.old = root.collect(tip.contentItem, "thumbnailOld", [])
+                    .filter(item => item.visible).length;
+                root.result.descriptions = root.collect(tip.contentItem, "thumbnail", [])
+                    .map(item => item.Accessible.description);
                 root.result.lines = {group: root.lines()};
                 root.result.refreshed = root.refreshed;
+                root.result.notices = mock.notices;
                 root.result.plain = root.collect(tip.contentItem, "thumbnailTitle", [])
                     .every(text => text.textFormat === Text.PlainText);
                 tip.entry = {window: notes, windows: [notes]};
@@ -1559,6 +1829,295 @@ ShellRoot {
             } else {
                 root.result.closed = root.read();
                 root.result.lines.closed = root.lines();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_MENU_PROBE = """
+import QtQuick
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({})
+    QtObject {
+        id: mock
+        property int notices: 0
+        property var workspaces: []
+        property var items: []
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.ContextMenu { id: menu; taskbar: mock } }
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                menu.open();
+            } else if (step === 1) {
+                root.result.open = mock.notices;
+                menu.close();
+            } else {
+                root.result.closed = mock.notices;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_SERVICE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var result: ({paused: [], failed: []})
+    TaskbarService { id: taskbar }
+    // Longer than the wait before a read: there is no Sway here, so none is started.
+    Timer {
+        interval: 200; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.result.paused.push(taskbar.paused);
+                taskbar.locked = true;
+                root.result.paused.push(taskbar.paused);
+                taskbar.locked = false;
+                taskbar.notices = 1;
+                root.result.paused.push(taskbar.paused);
+                taskbar.notices = 0;
+                root.result.paused.push(taskbar.paused);
+            }
+            if (step < 3) {
+                taskbar.treeReader.finished(step === 1 ? 0 : 1, "not json");
+                root.result.failed.push([taskbar.retries, taskbar.reading]);
+            } else {
+                taskbar.treeReader.finished(0, JSON.stringify({id: 1, type: "root", nodes: []}));
+                root.result.read = taskbar.retries;
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_BUSY_TITLE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var result: ({})
+    TaskbarService { id: taskbar }
+    // There is no Sway here: the start and the end of each read are given by hand, in one turn, so
+    // the read that the last event asked for is still pending.
+    Timer {
+        interval: 200; running: true
+        onTriggered: {
+            const cache = taskbar.thumbnailCache;
+            const tree = JSON.stringify({id: 1, type: "root", nodes: []});
+            taskbar.swayEvent("move");
+            root.result.moved = cache.outdated;
+            // The read of the move starts; a title changes before it ends.
+            taskbar.moved = false;
+            taskbar.swayEvent("title");
+            taskbar.treeReader.finished(0, tree);
+            root.result.titles = cache.outdated;
+            // A move during a read is not in its tree.
+            taskbar.moved = false;
+            taskbar.swayEvent("move");
+            taskbar.treeReader.finished(0, tree);
+            root.result.during = cache.outdated;
+            // The next read holds it, though titles keep changing.
+            taskbar.moved = false;
+            taskbar.swayEvent("title");
+            taskbar.treeReader.finished(0, tree);
+            root.result.next = cache.outdated;
+            console.log("TASKBAR " + JSON.stringify(root.result));
+            Qt.quit();
+        }
+    }
+}
+"""
+
+
+THUMBNAIL_CACHE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var result: ({})
+    property int shots: 0
+    // Stands in for the capture of an output: there is no compositor here.
+    Component {
+        id: fake
+        Item {
+            id: shot
+            property var screen: null
+            property var cuts: []
+            signal grabbed(int windowId, var result, int width, int height)
+            signal finished()
+            Component.onCompleted: root.shots++
+            Timer {
+                interval: 1; running: true
+                onTriggered: {
+                    for (const cut of shot.cuts)
+                        shot.grabbed(cut.id, {url: "shot:" + cut.id}, cut.width, cut.height);
+                    shot.finished();
+                }
+            }
+        }
+    }
+    ThumbnailCache { id: cache; grabber: fake; settleTime: 10; enabled: true; ids: [2, 3] }
+    // Stands in for pgrep: `false` finds no swaylock, `true` finds one.
+    Component.onCompleted: cache.locker.executable = "/usr/bin/false"
+    function show(id) {
+        const crops = {};
+        crops[id] = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 960, height: 720};
+        cache.focused = id;
+        cache.crops = crops;
+    }
+    function read() { return {shots: root.shots, frames: Object.keys(cache.frames)}; }
+    Timer {
+        interval: 200; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.show(2);
+            } else if (step === 1) {
+                root.result.shown = root.read();
+                const frame = cache.frames[2];
+                root.result.shown.size = frame ? [frame.width, frame.height] : null;
+                root.show(2);
+            } else if (step === 2) {
+                root.result.same = root.read();
+                cache.focused = 0;
+                cache.crops = {};
+            } else if (step === 3) {
+                root.result.hidden = root.read();
+                cache.paused = true;
+                root.show(3);
+            } else if (step === 4) {
+                root.result.paused = root.read();
+                cache.paused = false;
+            } else if (step === 5) {
+                root.result.resumed = root.read();
+                cache.outdated = true;
+                cache.paused = true;
+                cache.paused = false;
+            } else if (step === 6) {
+                // The tree of an event is still to be read: nothing is taken, not even after a pause.
+                root.result.outdated = root.read();
+                cache.outdated = false;
+            } else if (step === 7) {
+                // Once read, the same scene is taken again.
+                root.result.reread = root.read();
+                cache.paused = true;
+                cache.paused = false;
+            } else if (step === 8) {
+                root.result.unchanged = root.read();
+                cache.locker.executable = "/usr/bin/true";
+                // Stands in for pidwait: it ends some time after the swaylock it waits for was found.
+                cache.waiter.command = ["/usr/bin/sleep", "0.25"];
+                root.show(2);
+            } else if (step === 9) {
+                root.result.swaylock = root.read();
+                cache.locker.executable = "/usr/bin/false";
+            } else if (step === 10) {
+                root.result.unlocked = root.read();
+                root.result.asked = cache.lockerArguments();
+                cache.ids = [3];
+                root.result.closed = root.read();
+                cache.enabled = false;
+                root.show(2);
+            } else {
+                root.result.off = root.read();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# pgrep ending with anything but 1: `ls` ends with 2 and a missing program never starts.
+THUMBNAIL_LOCKER_FAILURE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var result: ({})
+    property int shots: 0
+    // What pgrep becomes while a picture is taken, so only the second ask gets it.
+    property string swap: ""
+    Component {
+        id: fake
+        Item {
+            id: shot
+            property var screen
+            property var cuts: []
+            signal grabbed(int id, var result, int width, int height)
+            signal finished()
+            Component.onCompleted: root.shots++
+            Timer {
+                interval: 1; running: true
+                onTriggered: {
+                    if (root.swap) cache.locker.executable = root.swap;
+                    for (const cut of shot.cuts)
+                        shot.grabbed(cut.id, {url: "shot:" + cut.id}, cut.width, cut.height);
+                    shot.finished();
+                }
+            }
+        }
+    }
+    ThumbnailCache { id: cache; grabber: fake; settleTime: 10; enabled: true; ids: [2] }
+    // Each call is a new scene, as an event gives.
+    function show(executable, x) {
+        cache.locker.executable = executable;
+        cache.crops = {2: {output: Quickshell.screens[0].name, x: x, y: 0, width: 100, height: 100}};
+    }
+    function read() { return {shots: root.shots, frames: Object.keys(cache.frames)}; }
+    Timer {
+        interval: 200; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                root.show("/usr/bin/ls", 0);
+            } else if (step === 1) {
+                root.result.error = root.read();
+                cache.locker.timeoutMs = 50;
+                root.show("/nonexistent/pgrep", 1);
+            } else if (step === 2) {
+                root.result.unstarted = root.read();
+                cache.locker.timeoutMs = 2000;
+                root.swap = "/usr/bin/ls";
+                root.show("/usr/bin/false", 2);
+            } else if (step === 3) {
+                root.result.confirm = root.read();
+                root.swap = "";
+                root.show("/usr/bin/false", 3);
+            } else {
+                root.result.next = root.read();
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
@@ -2471,6 +3030,72 @@ ShellRoot {
                 result.closed = [root.actions, picker.visible, texts("thumbnailTitle"),
                     picker.implicitWidth === size[0] && picker.implicitHeight === size[1]];
                 picker.close();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# The card with the keyboard after each arrow, with five cards in columns of three.
+ARROW_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import QtTest
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: []
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        property var previews: ({})
+        property string grouping: "combined"
+        function icon(item) { return ""; }
+        function activate(item) {}
+        function dispatch(id, action) {}
+    }
+    Window {
+        id: window
+        visible: true; width: 1200; height: 600
+        Item { TestEvent { id: events } }
+        Taskbar.Widget {
+            id: widget
+            x: 500; y: 20; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+    }
+    function find(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) find(child, name, found);
+        return found;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            const picker = widget.picker;
+            if (step === 0) {
+                window.requestActivate();
+                // Inside the window, so that keys reach it offscreen.
+                picker.popupType = Controls.Popup.Item;
+                const windows = [1, 2, 3, 4, 5].map(id => ({id: id, title: "Note " + id}));
+                mock.items = [{application: {id: "editor.desktop", name: "Editor"}, window: windows[0],
+                    windows: windows, pinned: false}];
+            } else if (step === 1) {
+                root.find(widget, "taskbarItem-0", [])[0].clicked();
+            } else if (step === 2) {
+                for (const key of [Qt.Key_Up, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Down, Qt.Key_Left,
+                        Qt.Key_Down, Qt.Key_Up, Qt.Key_Right, Qt.Key_Right, Qt.Key_Down]) {
+                    events.keyClick(key, Qt.NoModifier, 0);
+                    root.result.push(picker.current);
+                }
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
             }
             step++;
         }

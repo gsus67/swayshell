@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell.I3
 import qs.core
 
-// Eventos de Sway para el módulo de pantallas (los módulos no pueden importar Quickshell).
+// Eventos de Sway para los módulos Pantallas y Teclado (los módulos no pueden importar Quickshell).
 // Solo se suscribe: no ejecuta ni consulta nada.
 Item {
     id: root
