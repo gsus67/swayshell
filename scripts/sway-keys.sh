@@ -75,9 +75,17 @@ fi
 # Print sends `full` and Shift+Print `region`: the names stay so that bindings already
 # loaded work without a Sway reload. `full` selects an area, saves it and copies it;
 # `region` saves the whole screen.
-runtime=${XDG_RUNTIME_DIR:-}
+# Only an absolute folder of this user: a relative one depends on where Sway started.
+# Locks have fixed names, so they are only used there; private temporary files, with
+# random names, fall back to /tmp.
+case ${XDG_RUNTIME_DIR:-} in
+    /*) runtime=$XDG_RUNTIME_DIR ;;
+    *) runtime= ;;
+esac
+{ [ -d "$runtime" ] && [ -O "$runtime" ] && [ -w "$runtime" ]; } || runtime=
+temporary=${runtime:-/tmp}
 locks=false
-if [ -d "$runtime" ] && [ -w "$runtime" ] && command -v flock >/dev/null 2>&1; then locks=true; fi
+if [ -n "$runtime" ] && command -v flock >/dev/null 2>&1; then locks=true; fi
 
 # An update does not run the installer, so the key itself offers what is missing,
 # in a terminal where sudo and dnf ask before doing anything.
@@ -188,12 +196,10 @@ if [ "$1" = clip ]; then
     # Full screen to the clipboard through a private temporary file, never the
     # screenshots folder. Without pipefail a pipeline hides grim's status, so each
     # step is checked on its own and wl-copy never receives empty data.
-<<<<<<< HEAD
-    { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
-    clip=$(mktemp "$runtime/swayshell-clip-XXXXXX") || clip_failed ''
+    clip=$(mktemp -- "$temporary/swayshell-clip-XXXXXX") || clip_failed ''
     trap 'rm -f -- "$clip"' EXIT
     trap 'exit 1' HUP INT TERM
-    { grim - >"$clip" && [ -s "$clip" ] && wl-copy --type image/png <"$clip"; } ||
+    { grim -- - >"$clip" && [ -s "$clip" ] && wl-copy --type image/png <"$clip"; } ||
         clip_failed "$clip"
     exit 0
 fi
@@ -203,22 +209,6 @@ copy=false
 if [ "$1" = full ]; then
     if command -v slurp >/dev/null 2>&1; then select_area=true; fi
     if command -v wl-copy >/dev/null 2>&1; then copy=true; fi
-=======
-    command -v wl-copy >/dev/null 2>&1 || exit 0
-    # Only an absolute folder of this user: a relative one depends on where Sway started.
-    case ${XDG_RUNTIME_DIR:-} in
-        /*) runtime=$XDG_RUNTIME_DIR ;;
-        *) runtime=/tmp ;;
-    esac
-    { [ -d "$runtime" ] && [ -O "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
-    clip=$(mktemp -- "$runtime/swayshell-clip-XXXXXX")
-    trap 'rm -f -- "$clip"' EXIT
-    trap 'exit 1' HUP INT TERM
-    grim -- - >"$clip"
-    [ -s "$clip" ] || exit 1
-    wl-copy --type image/png <"$clip"
-    exit
->>>>>>> origin/release/v0.1.142
 fi
 geometry=
 if [ "$select_area" = true ]; then
@@ -272,7 +262,6 @@ if [ -O "$config_home" ] && [ -f "$userdirs" ] && [ -O "$userdirs" ] && [ -r "$u
 fi
 directory=$pictures/Screenshots
 # Existing folders keep their permissions: a missing parent is created with normal
-<<<<<<< HEAD
 # ones and only the final folder is private. Called as a condition, where set -e
 # does not apply, so every step returns its own failure.
 new_file() {
@@ -280,14 +269,14 @@ new_file() {
         [ -d "$pictures" ] || (umask 022 && mkdir -p -- "$pictures") || return 1
         mkdir -m 0700 -- "$directory" || [ -d "$directory" ] || return 1
     fi
-    file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
+    file=$(mktemp -- "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
 }
 # Writes the selected area, or the whole screen, to $1; an empty image is a failure.
 capture() {
     if [ -n "$geometry" ]; then
-        grim -g "$geometry" "$1" || return 1
+        grim -g "$geometry" -- "$1" || return 1
     else
-        grim "$1" || return 1
+        grim -- "$1" || return 1
     fi
     [ -s "$1" ]
 }
@@ -298,8 +287,7 @@ give_up() {
     file=
     key=screenshot.failed
     if [ "$copy" = true ]; then
-        { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
-        file=$(mktemp "$runtime/swayshell-clip-XXXXXX") &&
+        file=$(mktemp -- "$temporary/swayshell-clip-XXXXXX") &&
             capture "$file" &&
             wl-copy --type image/png <"$file" &&
             key=screenshot.copied_not_saved
@@ -309,27 +297,11 @@ give_up() {
     exit 1
 }
 file=
-=======
-# ones and only the final folder is private.
-if [ ! -d "$directory" ]; then
-    [ -d "$pictures" ] || (umask 022 && mkdir -p -- "$pictures")
-    mkdir -m 0700 -- "$directory" || [ -d "$directory" ]
-fi
-file=$(mktemp -- "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
->>>>>>> origin/release/v0.1.142
 saved=false
 trap 'if [ "$saved" = false ] && [ -n "$file" ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
-<<<<<<< HEAD
 new_file || give_up
 capture "$file" || give_up
-=======
-if [ -n "$geometry" ]; then
-    grim -g "$geometry" -- "$file"
-else
-    grim -- "$file"
-fi
->>>>>>> origin/release/v0.1.142
 saved=true
 # The file stays even if the clipboard fails; "copied" is only announced when it worked.
 key=screenshot.saved

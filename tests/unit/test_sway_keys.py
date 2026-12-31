@@ -86,12 +86,8 @@ class SwayKeysTests(unittest.TestCase):
         self.env["CANCEL"] = "1"  # A call to slurp would cancel the capture.
         result = self.run_helper("region")
         self.assertEqual(result.returncode, 0, result.stderr)
-<<<<<<< HEAD
         file, = self.captures()
-        self.assertTrue(self.log.read_text().startswith(f"grim <{file}>\nnotify <"))
-=======
-        self.assertIn("grim <-g>\ngrim <10,20 300x200>\ngrim <-->\n", self.log.read_text())
->>>>>>> origin/release/v0.1.142
+        self.assertTrue(self.log.read_text().startswith(f"grim <-->\ngrim <{file}>\nnotify <"))
 
     def test_notification_uses_configured_language_before_locale(self):
         config = self.home / ".config/swayshell/config.json"
@@ -165,7 +161,7 @@ class SwayKeysTests(unittest.TestCase):
         result = self.run_helper("full")
         self.assertEqual(result.returncode, 0, result.stderr)
         file, = self.captures()
-        self.assertIn(f"grim <-g>\ngrim <10,20 300x200>\ngrim <{file}>\n", self.log.read_text())
+        self.assertIn(f"grim <-g>\ngrim <10,20 300x200>\ngrim <-->\ngrim <{file}>\n", self.log.read_text())
         self.assertEqual(file.read_text(), "PNGDATA")
         self.assertEqual(self.clipboard.read_text(),
                          "wl-copy <--type>\nwl-copy <image/png>\nstdin <PNGDATA>\n")
@@ -212,7 +208,7 @@ class SwayKeysTests(unittest.TestCase):
             else:
                 # A folder without write permission; a stub because root ignores the mode.
                 pictures.unlink()
-                self.stub("mktemp", 'case $1 in */Screenshots/*) exit 1 ;; esac\n'
+                self.stub("mktemp", 'case "$*" in */Screenshots/*) exit 1 ;; esac\n'
                           'exec /usr/bin/mktemp "$@"\n')
             for python in (True, False):
                 if python:
@@ -495,6 +491,43 @@ class SwayKeysTests(unittest.TestCase):
         result = self.run_helper("clip")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(Path(f"{self.log}.wl-copy").read_text(), "")
+
+    def test_print_never_uses_a_relative_runtime_folder(self):
+        # Neither the locks nor the copy of a capture that cannot be saved.
+        runtime = self.home / "runtime"
+        runtime.mkdir()
+        self.env["XDG_RUNTIME_DIR"] = "runtime"
+        self.stub("wl-copy", 'cat >/dev/null\nls runtime >> "$LOG.wl-copy"\n')
+        self.assertEqual(self.run_helper("full").returncode, 0)
+        self.assertEqual(list(runtime.iterdir()), [])
+        shutil.rmtree(self.home / "Pictures")
+        (self.home / "Pictures").write_text("not a folder")
+        self.clipboard.unlink()
+        self.assertNotEqual(self.run_helper("full").returncode, 0)
+        self.assertEqual(self.clipboard.read_text(), "")  # Copied, with nothing listed there.
+        self.assertEqual(list(runtime.iterdir()), [])
+
+    def test_the_install_offer_never_locks_in_a_relative_runtime_folder(self):
+        runtime = self.home / "runtime"
+        runtime.mkdir()
+        self.stub("dnf5", "exit 99\n")
+        self.stub("foot", "exit 0\n")
+        (self.bin / "slurp").unlink()
+        (self.bin / "flock").symlink_to("/usr/bin/flock")
+        self.env.update(PATH=str(self.bin), XDG_RUNTIME_DIR="runtime")
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(runtime.iterdir()), [])
+
+    def test_no_lock_in_a_runtime_folder_of_another_user(self):
+        shared = Path("/tmp")  # noqa: S108 - writable by all, owned by root
+        if shared.stat().st_uid == os.getuid():
+            self.skipTest("/tmp belongs to the user running the tests")
+        self.env["XDG_RUNTIME_DIR"] = str(shared)
+        self.stub("flock", 'printf "flock\\n" >> "$LOG"\n')
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("flock\n", self.log.read_text())
 
     def test_relative_config_home_reads_the_default_user_dirs(self):
         self.write_user_dirs('XDG_PICTURES_DIR="$HOME/Fotos"\n')

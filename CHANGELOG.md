@@ -9,13 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-<<<<<<< HEAD
 - **Print captura un área y la deja en el portapapeles.** Se selecciona con el ratón, la
   imagen queda copiada como `image/png` para pegarla y además se guarda en `Screenshots`;
   un aviso dice «Captura copiada». Escape no crea archivos ni cambia el portapapeles, y
   pulsar otra vez durante la selección no abre un segundo selector. Si no se puede guardar
   (carpeta sin escritura o `Pictures` que no es una carpeta), Print copia la imagen igualmente
-  y avisa «Captura copiada; no se pudo guardar», y Shift+Print avisa del fallo (#656).
+  y avisa «Captura copiada; no se pudo guardar», y Shift+Print avisa del fallo (#655).
   Shift+Print pasa a guardar la pantalla completa en un
   archivo, sin copiarla, y Ctrl+Print sigue copiando la pantalla completa. `grim`, `slurp`, `wl-clipboard` y `libnotify`
   pasan a la instalación base; si faltan al pulsar una de estas teclas (por ejemplo, tras
@@ -23,13 +22,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación. Si la captura del área falla, un aviso lo dice. **Si tienes atajos propios
   que llaman a `swayshell-keys`, revísalos:** `full` ahora selecciona un área, la guarda y la
   copia, y `region` guarda la pantalla completa sin abrir el selector.
-- **Más fallos de captura avisan** (#656). Un archivo que no se puede escribir (por ejemplo,
+- **Más fallos de captura avisan** (#655). Un archivo que no se puede escribir (por ejemplo,
   con el disco lleno) o una imagen vacía cuentan como fallo y ya no se anuncian como captura
   guardada. Ctrl+Print, que fallaba en silencio, avisa «No se pudo capturar la pantalla». Si
   solo falta `libnotify` y la captura falla, se ofrece instalarlo. Si faltan paquetes y no se
   puede ofrecer instalarlos, un aviso los nombra (cuando `libnotify` está) y se hace la
   captura que siga siendo posible.
-=======
+
 ## v0.1.142
 
 - **Correcciones de una auditoría en los scripts de sesión, apariencia y atajos** (#694). La
@@ -159,7 +158,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   además como urgente cuando lo es; una vacía sin más no dice nada.
 - **La documentación de los espacios de trabajo, corregida (#687).** La de módulos ya no afirma que cada
   barra muestre los de todas las pantallas: muestra solo los de la suya.
->>>>>>> origin/release/v0.1.142
 
 ## v0.1.140
 
