@@ -179,7 +179,7 @@ FocusScope {
         "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
         "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
         "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove",
-        "remove-creation": "remove"
+        "remove-creation": "remove", "remove-browsers": "remove"
     })
     // [tool, glyph] and [tool, glyph, desktop ids]; the icon of an installed app comes from its own launcher.
     readonly property var developmentTools: [
@@ -196,6 +196,16 @@ FocusScope {
         ["blender", "tool-blender", ["blender.desktop"]],
         ["handbrake", "tool-handbrake", ["fr.handbrake.ghb.desktop", "ghb.desktop"]],
         ["ffmpeg", "tool-ffmpeg", []]
+    ]
+    readonly property var browserTools: [
+        ["firefox", "tool-firefox", ["org.mozilla.firefox.desktop", "firefox.desktop"]],
+        ["chromium", "tool-chromium", ["chromium-browser.desktop", "chromium.desktop", "org.chromium.Chromium.desktop"]],
+        ["brave", "tool-brave", ["com.brave.Browser.desktop", "brave-browser.desktop"]],
+        ["librewolf", "tool-librewolf", ["io.gitlab.librewolf-community.desktop", "librewolf.desktop"]],
+        ["zen", "tool-zen", ["app.zen_browser.zen.desktop", "zen-browser.desktop", "zen.desktop"]],
+        ["chrome", "tool-chrome", ["com.google.Chrome.desktop", "google-chrome.desktop"]],
+        ["vivaldi", "tool-vivaldi", ["com.vivaldi.Vivaldi.desktop", "vivaldi-stable.desktop"]],
+        ["edge", "tool-edge", ["com.microsoft.Edge.desktop", "microsoft-edge.desktop"]]
     ]
     property var defaultEntries: []
     readonly property bool showingShortcuts: page === "shortcuts" && !filtering && !search.preeditText
@@ -324,13 +334,16 @@ FocusScope {
             item("ai", "startmenu.ai", "robot", "AI", true),
             item("tools", "startmenu.tools", "tools", "Tools Herramientas", true),
             item("development", "startmenu.development", "setup", "Development", true),
-            item("creation", "startmenu.creation", "video", "Creation Streaming", true)
+            item("creation", "startmenu.creation", "video", "Creation Streaming", true),
+            item("browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true)
         ],
         development: [
             appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
             ...developmentTools.map(tool => developmentEntry(tool, false))
         ],
-        creation: creationTools.map(tool => creationEntry(tool, false)),
+        creation: creationTools.map(tool => toolAppEntry("creation", tool, false)),
+        browsers: browserTools.filter(tool => tool[0] !== "edge" || maintenanceData.edge_supported)
+            .map(tool => toolAppEntry("browsers", tool, false)),
         tools: [
             Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
             bitwardenEntry("bitwarden"),
@@ -369,6 +382,8 @@ FocusScope {
                 ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
             ...(removals.creation?.length
                 ? [item("remove-creation", "startmenu.creation", "video", "Creation Streaming", true)] : []),
+            ...(removals.browsers?.length
+                ? [item("remove-browsers", "startmenu.browsers", "web", "Web browsers Navegadores", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
         "install-messaging": messagingApps,
@@ -411,7 +426,9 @@ FocusScope {
                 .map(tool => developmentEntry(tool, true))
         ]),
         "remove-creation": removalEntries(creationTools.filter(tool => removals.creation?.includes(tool[0]))
-            .map(tool => creationEntry(tool, true))),
+            .map(tool => toolAppEntry("creation", tool, true))),
+        "remove-browsers": removalEntries(browserTools.filter(tool => removals.browsers?.includes(tool[0]))
+            .map(tool => toolAppEntry("browsers", tool, true))),
         "remove-tools": removalEntries([
             ...(removals.localsend ? [
                 Object.assign(localsendEntry("remove-localsend"), {removalAction: "remove-localsend"})
@@ -845,12 +862,12 @@ FocusScope {
             "startmenu.tool_" + name.replace("-", "_"), glyph, name), toolFields(name, removing));
     }
 
-    function creationEntry(tool: var, removing: bool): var {
+    function toolAppEntry(group: string, tool: var, removing: bool): var {
         const [name, glyph, ids] = tool;
         const entry = Object.assign(appItem((removing ? "remove-tool-" : "tool-") + name,
             "startmenu.tool_" + name.replace("-", "_"), ids, [], name, glyph), toolFields(name, removing));
         // Without a launcher (FFmpeg) there is nothing to open: it stays a plain action row.
-        return ids.length ? catalogEntry("creation", entry, name) : entry;
+        return ids.length ? catalogEntry(group, entry, name) : entry;
     }
 
     function bitwardenEntry(id: string): var {
@@ -1257,7 +1274,7 @@ FocusScope {
             ?? ({timezone: "update", drivers: "update",
                 "install-messaging": "install", "install-gaming": "install",
                 compatibility: "install", ai: "install",
-                development: "install", tools: "install", creation: "install",
+                development: "install", tools: "install", creation: "install", browsers: "install",
                 shortcuts: "system", settings: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
                 security: "system", firewall: "security", disks: "security",
                 autologin: "security",
