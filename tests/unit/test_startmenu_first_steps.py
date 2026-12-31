@@ -277,7 +277,7 @@ class LoginQueryTests(unittest.TestCase):
         # No Thunar launcher in the catalog, as when the user hid it: the probe decides.
         queries = self.run_guide("files")
         self.assertEqual([line.split()[0] for line in queries], ["probe", "launch"], queries)
-        self.assertIn("/usr/bin/thunar computer:///", queries[1])
+        self.assertIn("gtk-appearance.py files computer:///", queries[1])
 
     def test_a_missing_thunar_is_reported_only_after_asking(self):
         self.assertEqual(self.run_guide("no-thunar"), ["probe"])

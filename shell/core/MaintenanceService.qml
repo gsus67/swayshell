@@ -43,7 +43,8 @@ Scope {
     }
 
     function openComputer(): void {
-        launch(["/usr/bin/thunar", "computer:///"], true);
+        // The script opens the chosen file manager, and itself reports that there is none.
+        launch(["/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"), "files", "computer:///"], true);
     }
 
     function openTaskManager(): void {
@@ -70,8 +71,9 @@ Scope {
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair.join("="));
         // The swayshell unit has NoNewPrivileges. Start foot in its own user unit.
+        // The file manager's unit lasts while what it opened does («Open terminal here»).
         terminal.command = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
-            "-p", "Type=exec", ...session, "--", ...args];
+            "-p", "Type=exec", ...(files ? ["-p", "ExitType=cgroup"] : []), ...session, "--", ...args];
         terminal.files = files;
         terminal.running = true;
     }

@@ -971,7 +971,7 @@ APPROVED_PROGRAM_PATHS = frozenset(
         btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
         fwupdmgr fzf g++ gcc gdbus getenforce getsebool gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
-        make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm ntfs-3g.probe nvim obs paccache pacman pacman-conf pactl paru
+        make makepkg matchpathcon mise mkdir mount mv nautilus nmcli node notify-send npm ntfs-3g.probe nvim obs paccache pacman pacman-conf pactl paru
         pip3 pkexec pkg-config podman python3 quickshell restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 sealert semanage sestatus setenforce setsebool ss stat sudo sudoedit swaymsg systemctl systemd-escape systemd-run
         thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database wg wrestool xdg-mime xdg-open
         xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]  # noqa: SIM905
@@ -2248,6 +2248,24 @@ class ProjectRulesTests(unittest.TestCase):
                          ("nunca por tubería", "por tubería")):
             self.assertIn(old, agents, old)
             self.assertNotEqual(approved, rule_one(agents.replace(old, new, 1)), new)
+
+    def test_rule_5_exception_covers_only_what_nautilus_needs(self):
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        rule = " ".join(agents.split("\n5. ", 1)[1].split("\n6. ", 1)[0].split())
+        for text in ("Excepción aprobada por el usuario", "`nautilus`", "`nautilus-python`",
+                     "`org.gnome.Nautilus.desktop`", "solo en Fedora"):
+            self.assertIn(text, rule)
+        tree = ast.parse((ROOT / MAINTENANCE).read_text(encoding="utf-8"))
+        table = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                     and any(isinstance(target, ast.Name) and target.id == "COMPONENTS" for target in node.targets))
+        entries = {key.value: value for key, value in zip(table.keys, table.values)
+                   if isinstance(key, ast.Constant)}
+        self.assertEqual(("nautilus", "gvfs", "gvfs-smb", "nautilus-python", "papirus-icon-theme", "xdg-utils"),
+                         ast.literal_eval(entries.pop("nautilus").elts[2]))
+        other = [node.value for value in entries.values() for node in ast.walk(value)
+                 if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+        self.assertEqual([], [value for value in other if "nautilus" in value.lower() or "gnome" in value.lower()],
+                         "AGENTS.md rule 5")
 
     def test_the_python_code_runs_only_approved_programs(self):
         found = [item for name, source in python_sources() for item in unapproved_programs(name, source)]

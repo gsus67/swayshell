@@ -346,6 +346,10 @@ personalizada «Abrir terminal aquí» basta con crear `~/.config/Thunar/uca.xml
 con el comando `foot -D %f`, y ese archivo no lo toca ni lo genera el
 instalador.
 
+El instalador no instala Nautilus. En Fedora se instala, si lo quieres, desde
+**Inicio → Predeterminadas → Archivos**; ver
+[Explorador de archivos](STARTMENU.md#explorador-de-archivos).
+
 También ofrece, en grupos con su propia confirmación, las herramientas que
 el shell ejecuta para que cada función esté disponible (los nombres de paquete
 son los de Fedora y Arch):
