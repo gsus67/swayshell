@@ -284,12 +284,11 @@ FocusScope {
                 Accessible.name: text
             }
 
-            IconButton {
+            CloseButton {
                 id: closeButton
                 objectName: "securityClose"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                label: "×"
                 description: I18n.t("common.close_window")
                 onClicked: rootItem.controller.close()
             }

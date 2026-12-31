@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Botón × para cerrar en todos los paneles.** Los paneles de la barra, el menú Inicio, la vista de
+  tareas y los paneles de módulos externos tienen arriba a la derecha el mismo botón en todos los temas,
+  con nombre accesible y foco por teclado; cierra como Escape o el clic fuera. Las ventanas que ya tenían
+  su × usan ahora ese mismo componente, con el mismo tamaño. Los paneles ganan una franja superior para
+  que el botón no tape su contenido.
+
 ## v0.1.137
 
 - **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en

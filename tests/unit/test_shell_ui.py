@@ -1467,6 +1467,7 @@ ShellRoot {
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (root / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
             # Exercise the production host logic/Binding with a plain Loader:
             # PanelWindow needs a Wayland backend unavailable on offscreen Qt.
             host_source = (ROOT / "shell/core/PanelHost.qml").read_text()
