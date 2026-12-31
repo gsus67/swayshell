@@ -611,7 +611,7 @@ class FlowTests(FlowCase):
 
 
 class ImagePermissionTests(FlowCase):
-    """swayshell.service corre con 0077: lo que crea Podman no debe heredarlo.
+    """Con una máscara restrictiva (0077), lo que crea Podman no debe heredarla.
 
     Con esa máscara la raíz de la imagen quedaba 0500 y dnsmasq, como «nobody»,
     respondía REFUSED a cualquier nombre.
@@ -673,11 +673,13 @@ class ImagePermissionTests(FlowCase):
             argv = [f"of={path}" if arg == "of=/etc/resolv.dnsmasq" else arg
                     for arg in windows_vm.reload_dns_argv()[3:]]
             self.assertIn(f"of={path}", argv)
-            missing = subprocess.run(argv, check=False, capture_output=True, timeout=30)
+            missing = subprocess.run(  # noqa: S603 - fixed dd arguments, private temporary file
+                argv, check=False, capture_output=True, timeout=30)
             self.assertEqual(missing.returncode, 1)
             self.assertFalse(path.exists())
             path.write_bytes(b"nameserver 192.0.2.1\n")
-            present = subprocess.run(argv, check=False, capture_output=True, timeout=30)
+            present = subprocess.run(  # noqa: S603 - fixed dd arguments, private temporary file
+                argv, check=False, capture_output=True, timeout=30)
             self.assertEqual(present.returncode, 0)
             self.assertEqual(path.read_bytes(), b"nameserver 192.0.2.1\n")
 

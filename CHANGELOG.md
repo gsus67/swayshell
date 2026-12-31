@@ -9,12 +9,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La máquina Windows vuelve a resolver nombres.** La imagen se descargaba con los permisos restringidos
-  del servicio y, dentro del contenedor, el servidor de nombres no podía entrar en la raíz: había red, pero
-  no se abría ninguna dirección. La descarga y la creación usan ahora los permisos normales. En una
+- **La máquina Windows vuelve a resolver nombres.** Una imagen descargada con una máscara de
+  permisos restrictiva (077) queda con la raíz del contenedor en 0500 y el servidor de nombres no puede entrar
+  en ella: hay red, pero no se abre ninguna dirección. La descarga y la creación usan ahora la máscara 022. En una
   máquina creada antes, swayshell corrige la raíz del contenedor y hace releer el servidor de nombres
   cada vez que la instala, la abre, la repara o le cambia los recursos, también si ya estaba encendida;
   la corrección no necesita volver a descargar la imagen ni toca el disco de Windows.
+- **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
+  progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
+  tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.
+  El aviso que pide la clave de administrador toma también el tema y el idioma elegidos. Las dos ventanas
+  siguen además los cambios de tema mientras están abiertas. Con la pregunta y los detalles a la vista, los
+  cuadros de texto se ajustan al alto de la ventana para que solo ellos se desplacen.
 - **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
   «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
   confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se

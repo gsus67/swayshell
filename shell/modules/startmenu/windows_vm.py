@@ -748,7 +748,7 @@ def _step(runner, argv, **options):
 
 
 def _create(runner, argv):
-    """_step para descargar y crear: swayshell.service corre con 0077 y Podman lo heredaría."""
+    """_step para descargar y crear: con máscara 077, la imagen queda con «/» en 0500."""
     previous = os.umask(0o022)
     try:
         return _step(runner, argv)
@@ -760,7 +760,7 @@ def _fix_root(runner):
     """Tras cada arranque. Si falla, Windows sigue arrancando."""
     for argv in (fix_root_argv(), reload_dns_argv()):
         try:
-            runner(argv, check=False, timeout=30)
+            runner(argv, check=False, capture_output=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired):
             pass
 
