@@ -232,7 +232,7 @@ function asksWindow(item) {
 }
 
 // Keeps a ListModel of `windowId` rows in step with `ids`. The rows that stay are never rebuilt: a
-// thumbnail built while its popup is shown would capture the popup itself.
+// thumbnail built while its popup is shown takes no picture until the popup is shown again.
 function syncRows(model, ids) {
     for (let row = model.count - 1; row >= 0; --row)
         if (!ids.includes(model.get(row).windowId)) model.remove(row);

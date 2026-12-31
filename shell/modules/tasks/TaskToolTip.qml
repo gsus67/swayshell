@@ -29,8 +29,8 @@ PlainToolTip {
     readonly property var windows: ordered.slice(0, 5)
     // Their ids, as text: a tree read or a new title gives new objects for the same windows.
     readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
-    // One row for each id. Kept in step by hand: a thumbnail built while the notice is shown would
-    // capture the notice itself, so those of the windows that stay are never rebuilt.
+    // One row for each id. Kept in step by hand: a thumbnail built while the notice is shown takes no
+    // picture until it is shown again, so those of the windows that stay are never rebuilt.
     readonly property ListModel thumbnails: ListModel {}
     onWindowIdsChanged: syncThumbnails()
     Component.onCompleted: syncThumbnails()

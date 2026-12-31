@@ -26,7 +26,9 @@ Item {
     readonly property string cropKey: crop ? [crop.output, crop.x, crop.y, crop.width, crop.height].join() : ""
     // A frame is on its way.
     readonly property bool pending: capture.active && !captured
-    property bool stale: false
+    // Built while the owner is shown, a capture would include it too: it also waits for the next time.
+    property bool stale: true
+    Component.onCompleted: stale = showing
     onCropKeyChanged: if (capture.item && !kept) stale = true
     onShowingChanged: if (!showing) stale = false
 

@@ -14,7 +14,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   hacer clic fuera o volver a pulsar el icono; también se cierra si cambia el número de iconos (p. ej. al
   abrirse otra aplicación). Con el teclado, flechas o Tab e Intro o Espacio. Una ventana que no está a la
   vista enseña su última imagen guardada y, si aún no se ha visto, su icono y su título; con el panel abierto
-  no se toman imágenes. Con una ventana o ninguna, el clic hace lo de antes. El color de acento marca solo la
+  no se toman imágenes para guardar, y la tarjeta de una ventana que se abra entonces no se captura hasta la
+  próxima apertura. Con una ventana o ninguna, el clic hace lo de antes. El color de acento marca solo la
   ventana que abrirá Intro; la que está bajo el puntero se distingue con un realce neutro.
 - **Las miniaturas quedan centradas sobre su icono** (al pasar el ratón y al hacer clic; debajo, con la
   barra arriba), sean cuantas sean las ventanas: el panel crece igual a ambos lados y solo se desplaza

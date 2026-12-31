@@ -399,6 +399,16 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["reopened"], dict.fromkeys(("w3", "w4", "w5", "w6", "w7"), True))
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_window_opened_while_the_panel_is_shown_waits_for_the_next_time(self):
+        data = self.probe(NOTICE_OPENED_PROBE)
+        both, three = ("w2", "w3"), ("w2", "w3", "w4")
+        for popup in ("notice", "picker"):
+            with self.subTest(popup=popup):
+                self.assertEqual(data[popup]["open"], dict.fromkeys(both, True))
+                self.assertEqual(data[popup]["opened"], {**dict.fromkeys(both, True), "w4": False})
+                self.assertEqual(data[popup]["reopened"], dict.fromkeys(three, True))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_does_not_shrink_while_windows_are_closed_from_it(self):
         data = self.probe(NOTICE_SIZE_PROBE)
         checks = ("tallOpened", "oneRow", "tallOneRow", "picturesOneRow", "twoCards", "tallTwoCards",
@@ -2431,6 +2441,84 @@ ShellRoot {
                 tip.pointed = true;
             } else {
                 root.result.reopened = root.captures();
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# The app opens a window while its notice and its picker are on screen.
+NOTICE_OPENED_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({notice: {}, picker: {}})
+    QtObject {
+        id: mock
+        property var previews: ({})
+        function dispatch(id, action) {}
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+        Item { id: anchor; width: 40; height: 40; property var modelData: null }
+        Item { Taskbar.TaskPicker { id: picker; taskbar: mock; popupType: Controls.Popup.Item } }
+    }
+    function group(ids) {
+        const windows = ids.map(id => ({id: id, title: "w" + id}));
+        return {window: windows[0], windows: windows};
+    }
+    function collect(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) collect(child, name, found);
+        return found;
+    }
+    // Whether each card has a capture, by its title.
+    function captures(popup) {
+        const found = {};
+        for (const card of collect(popup.contentItem, "thumbnail", []))
+            found[card.title] = collect(card, "thumbnailCapture", [])[0].active;
+        return found;
+    }
+    function record(key) {
+        result.notice[key] = captures(tip);
+        result.picker[key] = captures(picker);
+    }
+    Timer {
+        interval: 60; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 0) {
+                const previews = {};
+                for (const id of [2, 3, 4])
+                    previews[id] = {output: Quickshell.screens[0].name, x: 0, y: 0, width: 100, height: 100};
+                mock.previews = previews;
+                tip.entry = root.group([2, 3]);
+                anchor.modelData = root.group([2, 3]);
+                // Offscreen, hover is unreliable: set it by hand.
+                tip.overNotice = false;
+                tip.pointed = true;
+                picker.toggle(anchor);
+            } else if (step === 1) {
+                root.record("open");
+                tip.entry = root.group([2, 3, 4]);
+                anchor.modelData = root.group([2, 3, 4]);
+            } else if (step === 2) {
+                root.record("opened");
+                tip.pointed = false;
+                picker.close();
+            } else if (step === 3) {
+                tip.pointed = true;
+                picker.toggle(anchor);
+            } else {
+                root.record("reopened");
                 console.log("TASKBAR " + JSON.stringify(root.result));
                 Qt.quit();
             }
