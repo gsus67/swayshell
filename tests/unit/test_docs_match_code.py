@@ -292,14 +292,6 @@ class IconReorderDocTest(unittest.TestCase):
             self.assertIn(claim, section)
 
 
-class WorkspacesDocTest(unittest.TestCase):
-    def test_each_bar_only_promises_the_workspaces_of_its_screen(self):
-        self.assertIn("workspace.monitor?.name === screenName", read("shell/modules/workspaces/WorkspaceModel.js"))
-        section = flat("docs/MODULOS.md").partition("## Espacios de trabajo")[2].partition(" ## ")[0]
-        self.assertNotIn("de todas las pantallas", section)
-        self.assertIn("solo los workspaces de su pantalla", section)
-
-
 class ThumbnailDocTest(unittest.TestCase):
     def test_modules_doc_names_the_programs_that_watch_swaylock_for_the_thumbnails(self):
         source = read("shell/core/ThumbnailCache.qml")

@@ -1370,10 +1370,10 @@ ShellRoot {
                                      for line in output.splitlines() if "BAR_SIZES " in line))
             sizes = report["sizes"]
             for name in ("retro-terminal", "cielo"):
-                self.assertEqual(sizes[f"{name}-26"], [False, 12, 27, 16, 13, 21, 19, 19])
-                self.assertEqual(sizes[f"{name}-48"], [False, 23, 27, 16, 13, 21, 19, 19])
-            self.assertEqual(sizes["eleven-26"], [True, 12, 27, 16, 13, 21, 19, 19])
-            self.assertEqual(sizes["eleven-48"], [True, 15, 41, 24, 20, 32, 29, 29])
+                self.assertEqual(sizes[f"{name}-26"], [False, 12, 27, 16, 13, 21, 19, 10])
+                self.assertEqual(sizes[f"{name}-48"], [False, 23, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["eleven-26"], [True, 12, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["eleven-48"], [True, 15, 41, 24, 20, 32, 29, 15])
             self.assertEqual(sizes["retro-terminal-catppuccin"], [False, 23, 40, 40, 31, 44, 44, 0])
             self.assertEqual(sizes["eleven-catppuccin"], [True, 23, 40, 40, 31, 44, 44, 0])
             self.assertEqual((report["family"], report["chosen"]), ("sans-serif", "DejaVu Serif"))
@@ -1438,16 +1438,16 @@ ShellRoot {
             sizes = json.loads(next(line.split("BAR_SCALE ", 1)[1]
                                     for line in output.splitlines() if "BAR_SCALE " in line))
             # [padding, icon slot, icon canvas, icon ink, status slot, workspace slot, workspace marker]
-            self.assertEqual(sizes["retro-terminal-26-100"], [8, 27, 16, 13, 21, 19, 19])
-            self.assertEqual(sizes["retro-terminal-26-150"], [12, 41, 24, 20, 32, 29, 29])
-            self.assertEqual(sizes["cielo-26-130"], [10, 35, 21, 17, 27, 25, 25])
+            self.assertEqual(sizes["retro-terminal-26-100"], [8, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["retro-terminal-26-150"], [12, 41, 24, 20, 32, 29, 15])
+            self.assertEqual(sizes["cielo-26-130"], [10, 35, 21, 17, 27, 25, 13])
             # Eleven below 32 px is not enlarged at 100 % but follows the text size above it.
-            self.assertEqual(sizes["eleven-24-100"], [8, 27, 16, 13, 21, 19, 19])
-            self.assertEqual(sizes["eleven-24-150"], [12, 41, 24, 20, 32, 29, 29])
+            self.assertEqual(sizes["eleven-24-100"], [8, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["eleven-24-150"], [12, 41, 24, 20, 32, 29, 15])
             # From the height it already grows with: the text size is counted once, not twice (72 / 32).
             # The padding follows only the text size, so the taller bar leaves it at 8 (12 = 8 * 1.5).
-            self.assertEqual(sizes["eleven-48-100"], [8, 41, 24, 20, 32, 29, 29])
-            self.assertEqual(sizes["eleven-48-150"], [12, 61, 36, 29, 47, 43, 43])
+            self.assertEqual(sizes["eleven-48-100"], [8, 41, 24, 20, 32, 29, 15])
+            self.assertEqual(sizes["eleven-48-150"], [12, 61, 36, 29, 47, 43, 23])
             # The other look derives its slots from the bar height, which is already scaled,
             # and scales its padding, the spacing between controls and the 4 px margin of the controls
             # and their icons with the text size (the control is 39 - 6 = 33 px, its icon 33 - 6 = 27 px).
@@ -2109,11 +2109,10 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         self.assertRegex(source, r"button\.onBarHover \? Theme\.barHoverInk\(button\.stateInk\)\s*:\s*button\.stateInk")
         self.assertRegex(source, r"stateMarked:\s*onBarHover && !showWorkspaceMarker && stateShape !== \"\"\s*"
                                  r"&& !Theme\.barHoverFits\(stateInk\)")
-        # The mark takes the ink of the caption, which under the pointer is the foreground when stateMarked (the
-        # one ink the bar keeps at 4.5:1 over barHover; 3:1 is enough for a line),
+        # The mark is the foreground, the one ink the bar keeps at 4.5:1 over barHover (3:1 is enough for a line),
         # and its form (double, single, dot; none for muted) tells the state without color.
         self.assertRegex(source, r'objectName: "stateMark"[\s\S]*?visible: button\.stateMarked[\s\S]*?'
-                                 r'color: caption\.color')
+                                 r'color: Theme\.barForeground')
         # Each module hands its state ink and its kind to the button (BarModule passes them on to IconButton,
         # whose stateInk the caption follows and whose stateKind gives the form of the mark); the offscreen probe
         # in test_bar_modules_theme loads temperature, battery, vpn and both menus and checks what is drawn.

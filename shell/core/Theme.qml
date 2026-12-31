@@ -119,8 +119,7 @@ Singleton {
     readonly property int barIconInk: swayLook ? Math.round(13 * barScale) : Math.max(10, Math.round(barIconSlot * 0.78))
     readonly property int barStatusSlot: swayLook ? Math.round(21 * barScale) : controlHeight
     readonly property int workspaceSlot: swayLook ? Math.round(19 * barScale) : controlHeight
-    // Side of the accent square of the current workspace, which holds its number.
-    readonly property int workspaceMarkerSize: swayLook ? Math.round(19 * barScale) : 0
+    readonly property int workspaceMarkerSize: swayLook ? Math.round(10 * barScale) : 0
     readonly property string barFontFamily: fontFamily
     // Eleven and Crystal float their menu and panels away from the bar, outlined in a neutral tone.
     readonly property bool floatingPanels: eleven || crystal
