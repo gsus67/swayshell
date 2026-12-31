@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.137
+
 - **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
   `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
   arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
