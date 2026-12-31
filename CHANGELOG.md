@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.140
+
 - **El doble clic en un `.exe` de un disco NTFS lo abre con Proton** (#669). El gestor de archivos intentaba
   ejecutarlo como programa de Linux, porque en esos discos todos los archivos tienen permiso de
   ejecución. Ahora los `.exe` tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
