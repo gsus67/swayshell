@@ -49,10 +49,18 @@ PlainToolTip {
     readonly property int pictureHeight: holding ? heldPictureHeight : Math.min(
         Theme.scaled(windows.length === 1 ? 180 : windows.length === 2 ? 144 : 120),
         Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
-    contentWidth: windows.length > 0 ? Math.max(cards.implicitWidth, holding ? heldWidth : 0)
+    contentWidth: windows.length > 0 ? Math.max(cards.full.width, holding ? heldWidth : 0)
         : Math.min(naturalTextWidth, maximumTextWidth)
-    // From the item itself: implicitContentHeight does not give its height once contentHeight is set.
-    contentHeight: Math.max(contentItem.implicitHeight, holding ? heldHeight : 0)
+    // From the cards and lines themselves: the column and the grid may not be laid out yet.
+    readonly property real fullHeight: {
+        let height = 0;
+        for (let i = 0; i < contentItem.children.length; ++i) {
+            const child = contentItem.children[i];
+            height += child === cards ? cards.full.height : child.implicitHeight;
+        }
+        return height;
+    }
+    contentHeight: Math.max(fullHeight, holding ? heldHeight : 0)
     leftPadding: windows.length > 0 ? topPadding : Theme.spacing
     rightPadding: leftPadding
     background: Rectangle {
@@ -107,7 +115,7 @@ PlainToolTip {
             held = false;
         }
     }
-    // Positioners lay out only on screen, and the size is needed before: it centres the notice on the icon.
+    // Positioners lay out only on screen: the cards are placed before the notice is shown.
     function layOut(): void {
         cards.forceLayout();
         contentItem.forceLayout();
@@ -184,6 +192,14 @@ PlainToolTip {
             spacing: tooltip.cardGap
             horizontalItemAlignment: Grid.AlignHCenter
             visible: tooltip.windows.length > 0
+            // Read again after each layout: cards that change places change the columns.
+            property int layouts: 0
+            onPositioningComplete: ++layouts
+            readonly property size full: {
+                layouts;
+                const area = TaskbarModel.gridSize(children, columns, spacing);
+                return Qt.size(area.width, area.height);
+            }
             Repeater {
                 model: tooltip.thumbnails
                 WindowThumbnail {
@@ -210,7 +226,7 @@ PlainToolTip {
             model: tooltip.lines
             Text {
                 required property string modelData
-                width: parent?.width ?? 0
+                width: tooltip.contentWidth
                 text: modelData
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere

@@ -34,7 +34,7 @@ Controls.Popup {
     property real heldHeight: 0
     property int heldPictureHeight: 0
     // With more cards than the screen holds, they scroll beside a bar of their own.
-    readonly property bool scrolls: maximumHeight > 0 && grid.implicitHeight > maximumHeight - 2 * padding
+    readonly property bool scrolls: maximumHeight > 0 && grid.full.height > maximumHeight - 2 * padding
     readonly property real gutter: scrolls ? scrollBar.implicitWidth + Theme.menuRowSpacing : 0
 
     readonly property int columns: Math.max(1, Math.min(windows.length, 3))
@@ -122,7 +122,7 @@ Controls.Popup {
     // Centred on its icon. Inside a window it is pushed only as far as needed to stay in it; as a window
     // of its own the compositor slides it, because Qt does not know where the bar is on the screen.
     margins: popupType === Controls.Popup.Item ? Theme.scaled(6) : -1
-    contentWidth: Math.max(grid.implicitWidth + gutter, holding ? heldWidth : 0)
+    contentWidth: Math.max(grid.full.width + gutter, holding ? heldWidth : 0)
     contentHeight: Math.max(view.implicitHeight, holding ? heldHeight : 0)
     background: Rectangle {
         color: Theme.panelBackground
@@ -132,11 +132,11 @@ Controls.Popup {
     }
     contentItem: Flickable {
         id: view
-        implicitWidth: grid.implicitWidth + picker.gutter
+        implicitWidth: grid.full.width + picker.gutter
         implicitHeight: picker.maximumHeight > 0
-            ? Math.min(grid.implicitHeight, picker.maximumHeight - 2 * picker.padding) : grid.implicitHeight
-        contentWidth: grid.implicitWidth
-        contentHeight: grid.implicitHeight
+            ? Math.min(grid.full.height, picker.maximumHeight - 2 * picker.padding) : grid.full.height
+        contentWidth: grid.full.width
+        contentHeight: grid.full.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         Controls.ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
@@ -158,6 +158,14 @@ Controls.Popup {
             x: Math.round(Math.max(0, view.width - picker.gutter - width) / 2)
             columns: picker.columns
             spacing: picker.cardGap
+            // Read again after each layout: cards that change places change the columns.
+            property int layouts: 0
+            onPositioningComplete: ++layouts
+            readonly property size full: {
+                layouts;
+                const area = TaskbarModel.gridSize(children, columns, spacing);
+                return Qt.size(area.width, area.height);
+            }
             Repeater {
                 id: cards
                 model: picker.rows
@@ -166,6 +174,7 @@ Controls.Popup {
                     required property string windowId
                     required property int index
                     activeFocusOnTab: true
+                    keyboard: true
                     onHasKeyboardChanged: {
                         if (!hasKeyboard) return;
                         picker.current = index;

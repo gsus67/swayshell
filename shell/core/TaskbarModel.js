@@ -244,6 +244,23 @@ function syncRows(model, ids) {
     });
 }
 
+// The size of a grid, from its cards: a popup is placed by its size, which must not wait for the grid
+// to lay them out. Items with no size, such as a Repeater, take no cell.
+function gridSize(items, columns, gap) {
+    const widths = [], heights = [];
+    let cell = 0;
+    for (let i = 0; i < items.length; ++i) {
+        const width = items[i].implicitWidth, height = items[i].implicitHeight;
+        if (!width || !height) continue;
+        const column = cell % columns, row = Math.floor(cell / columns);
+        widths[column] = Math.max(widths[column] ?? 0, width);
+        heights[row] = Math.max(heights[row] ?? 0, height);
+        ++cell;
+    }
+    const total = sizes => sizes.reduce((sum, size) => sum + size, 0) + gap * Math.max(0, sizes.length - 1);
+    return {width: total(widths), height: total(heights)};
+}
+
 // Middle click opens another window of a known app that already has several; otherwise it closes.
 function opensWindow(item) {
     return !!item.application && (item.windows?.length ?? 0) > 1;

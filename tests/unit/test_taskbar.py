@@ -316,6 +316,22 @@ class TaskbarTests(unittest.TestCase):
                     self.assertAlmostEqual(case["off"], 0, delta=1)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_popup_windows_are_anchored_by_their_full_size(self):
+        data = self.probe(ANCHOR_PROBE)
+        self.assertEqual(len(data["cases"]), 2 * 4 * 2)
+        for name, case in data["cases"].items():
+            with self.subTest(case=name):
+                self.assertIsNotNone(case)
+                self.assertEqual(case["sent"], case["shown"])
+                self.assertAlmostEqual(case["off"], 0, delta=1)
+                self.assertTrue(case["clear"], case)
+        # A second click only closes it; a click on another group opens that one.
+        for surface in ("widget", "dock"):
+            with self.subTest(surface=surface):
+                self.assertEqual(data[surface], {"open": [True, True], "again": False, "other": [True, True]})
+        self.assertEqual(data["actions"], [])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_up_and_down_in_the_picker_never_move_sideways(self):
         # Five cards in columns of three. Up, Right, Up, Down, Down, Left, Down, Up, Right, Right, Down.
         self.assertEqual(self.probe(ARROW_PROBE), [0, 1, 1, 4, 4, 3, 3, 0, 1, 2, 4])
@@ -3273,6 +3289,169 @@ ShellRoot {
                 }
                 root.current = {name: [test.surface, test.edge, test.kind, test.count, test.place].join(" "),
                     edge: test.edge, kind: test.kind, popup: popup, button: icon, opened: popup.implicitWidth};
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+# Popups as windows, as on screen: the geometry given to their anchor as they open, which the compositor
+# does not place again, and the clicks on the icons.
+ANCHOR_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var result: ({cases: {}, actions: [], widget: {}, dock: {}})
+    property var cases: []
+    property var current: null
+    property var sent: null
+    Component.onCompleted: {
+        const list = [];
+        for (const surface of ["widget", "dock"])
+            for (const edge of ["bottom", "top", "left", "right"])
+                for (const kind of ["notice", "picker"])
+                    list.push({surface: surface, edge: edge, kind: kind});
+        cases = list;
+    }
+    function group(app, first) {
+        const windows = [0, 1, 2].map(i => ({id: first + i, title: "w" + (first + i)}));
+        return {application: {id: app + ".desktop", name: app}, window: windows[0], windows: windows,
+            pinned: false};
+    }
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        property var previews: ({})
+        property string grouping: "combined"
+        function icon(item) { return ""; }
+        function activate(item) { root.result.actions.push("activate"); }
+        function dispatch(id, action) { root.result.actions.push(action); }
+    }
+    Window {
+        id: window
+        visible: true; width: 1200; height: 800
+        Item { TestEvent { id: events } }
+        Taskbar.Widget {
+            id: widget
+            x: 560; y: 360; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 560; y: 460; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) find(child, name, found);
+        return found;
+    }
+    function button(surface, index) {
+        return find(surface, (surface === dock ? "dockItem-" : "taskbarItem-") + index, [])[0];
+    }
+    function notice(surface) {
+        const data = button(surface, 0).data;
+        for (let i = 0; i < data.length; ++i)
+            if (data[i]?.objectName === (surface === dock ? "dockToolTip" : "taskbarToolTip")) return data[i];
+        return null;
+    }
+    function measure() {
+        const popup = current.popup, icon = current.button, edge = current.edge, at = sent;
+        const across = edge === "left" || edge === "right";
+        result.cases[current.name] = !at ? null : {
+            off: across ? at.y + at.height / 2 - icon.height / 2 : at.x + at.width / 2 - icon.width / 2,
+            clear: edge === "bottom" ? at.y + at.height <= 0 : edge === "top" ? at.y >= icon.height
+                : edge === "left" ? at.x >= icon.width : at.x + at.width <= 0,
+            sent: [at.width, at.height], shown: [popup.implicitWidth, popup.implicitHeight]};
+    }
+    function click(item) {
+        events.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+    }
+    Timer {
+        interval: 80; running: true; repeat: true
+        property int step: 0
+        // Even steps measure the popup and place the next case; odd steps open it. Then the clicks.
+        onTriggered: {
+            const clicks = step - 2 * root.cases.length - 1;
+            if (clicks < 0) {
+                const test = root.cases[Math.floor(step / 2)];
+                const surface = test?.surface === "dock" ? dock : widget;
+                if (step % 2 === 0) {
+                    if (root.current) {
+                        root.measure();
+                        if (root.current.kind === "picker") root.current.popup.close();
+                        else {
+                            root.current.popup.pointed = false;
+                            root.current.popup.release();
+                        }
+                        root.current = null;
+                    }
+                    if (test) {
+                        widget.barPosition = test.edge;
+                        dock.position = test.edge;
+                        widget.dismissed = "";
+                        dock.dismissed = "";
+                        mock.items = [root.group("editor", 1)];
+                    } else {
+                        widget.barPosition = "bottom";
+                        dock.position = "bottom";
+                        mock.items = [root.group("editor", 1), root.group("viewer", 4)];
+                        window.requestActivate();
+                    }
+                } else {
+                    const icon = root.button(surface, 0);
+                    const popup = test.kind === "picker" ? surface.picker : root.notice(surface);
+                    const record = () => {
+                        root.sent = {x: popup.x, y: popup.y,
+                            width: popup.implicitWidth, height: popup.implicitHeight};
+                        popup.aboutToShow.disconnect(record);
+                    };
+                    root.sent = null;
+                    popup.aboutToShow.connect(record);
+                    root.current = {name: [test.surface, test.edge, test.kind].join(" "),
+                        edge: test.edge, kind: test.kind, popup: popup, button: icon};
+                    if (test.kind === "picker") icon.clicked();
+                    else {
+                        popup.delay = 0;
+                        // Offscreen, hover is unreliable: set it by hand.
+                        popup.overNotice = false;
+                        popup.pointed = true;
+                    }
+                }
+            } else {
+                const docked = clicks >= 6;
+                const surface = docked ? dock : widget;
+                const seen = root.result[docked ? "dock" : "widget"];
+                const picker = surface.picker;
+                const first = root.button(surface, 0), second = root.button(surface, 1);
+                const phase = clicks % 6;
+                if (clicks >= 12) {
+                    console.log("TASKBAR " + JSON.stringify(root.result));
+                    Qt.quit();
+                    return;
+                }
+                if (phase === 0) {
+                    root.click(first);
+                } else if (phase === 1) {
+                    seen.open = [picker.visible, picker.parent === first];
+                    root.click(first);
+                } else if (phase === 2) {
+                    seen.again = picker.visible;
+                } else if (phase === 3) {
+                    root.click(first);
+                } else if (phase === 4) {
+                    root.click(second);
+                } else {
+                    seen.other = [picker.visible, picker.parent === second];
+                    picker.close();
+                }
             }
             step++;
         }

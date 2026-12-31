@@ -43,12 +43,13 @@ Rectangle {
     implicitWidth: Math.max(minimumWidth, imageWidth) + 2 * padding
     implicitHeight: header.height + picture.height + 3 * padding
     radius: Theme.controlRadius
-    // Under the pointer or holding the keyboard.
-    readonly property bool lit: hover.hovered || activeFocus
+    // In a popup with the keyboard the accent marks only the card Enter would open.
+    property bool keyboard: false
+    readonly property bool lit: activeFocus || (hover.hovered && !keyboard)
     color: lit ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
-        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
+        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, hover.hovered ? 0.1 : 0.04)
     border.width: lit ? Math.max(2, Theme.borderWidth) : Math.max(1, Theme.borderWidth)
-    border.color: lit ? Theme.accent : Theme.panelOutline
+    border.color: lit ? Theme.accent : hover.hovered ? Theme.muted : Theme.panelOutline
     Accessible.role: Accessible.Button
     Accessible.name: title || I18n.t("taskbar.activate")
     Accessible.description: old ? I18n.t("taskbar.last_picture") : ""
