@@ -21,7 +21,8 @@ Item {
     readonly property int boxX: Math.round((width - side) / 2)
     readonly property int boxY: Math.round((height - side) / 2)
     // Room each card shows: a painted edge and a one pixel gap before it.
-    readonly property int step: Math.max(2, Math.min(Theme.scaled(4),
+    // At least 3, so that the edge never gets down to a single pixel.
+    readonly property int step: Math.max(3, Math.min(Theme.scaled(4),
         Math.floor((Math.min(width, height) - side) / 4)))
     readonly property int line: step - 1
     // Where the card in front ends: centered in the free room beside the icon, which an icon
@@ -52,8 +53,10 @@ Item {
             y: stack.tileY + (index + 1) * stack.step
             width: edge - x
             height: Math.max(stack.line, stack.tileHeight - 2 * (index + 1) * stack.step)
-            opacity: index === 0 ? (stack.lifted ? 1 : 0.75) : (stack.lifted ? 0.7 : 0.45)
+            // The ink must keep 3:1 (tests/unit/test_theme.py), so no card goes under 0.8.
+            opacity: stack.lifted ? 1 : index === 0 ? 0.9 : 0.8
             Behavior on opacity {
+                enabled: Theme.panelAnimation
                 NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
             }
 

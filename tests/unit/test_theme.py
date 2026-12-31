@@ -1561,6 +1561,36 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                         self.assertGreaterEqual(self.channels_contrast(self.ink_on(fill), fill),
                                                 self.TEXT_CONTRAST)
 
+    def test_window_stack_cards_keep_3_to_1_in_every_theme_and_mode(self):
+        # The cards behind a grouped icon take the ink of the button at less than full opacity: what is
+        # seen is that ink blended with what is under it.
+        source = (ROOT / "shell/modules/tasks/WindowStack.qml").read_text(encoding="utf-8")
+        self.assertIn("enabled: Theme.panelAnimation", source)
+        opacities = re.search(r"opacity: stack\.lifted \? ([\d.]+) : index === 0 \? ([\d.]+) : ([\d.]+)", source)
+        self.assertIsNotNone(opacities)
+        lifted, front, back = map(float, opacities.groups())
+        resting = min(front, back)
+        self.assertGreaterEqual(resting, 0.75)
+        for name in self.bundled_theme_names():
+            for mode, palette, accents in self.theme_palettes(name):
+                base, text = self.channels(palette["base"]), self.channels(palette["text"])
+                # Under the pointer: the outline of the dock (16 %), a bit darker than the bar hover (15 %).
+                hover = self.blend(text, 0.16, base)
+                # The quiet fill of the active button of the Eleven taskbar.
+                soft = self.blend(text, 0.09, base)
+                cases = [("ink", text, base, resting), ("ink under the pointer", text, hover, lifted)]
+                for accent, value in accents.items():
+                    color = self.channels(value)
+                    cases += [(f"{accent} active", color, base, resting),
+                              (f"{accent} under the pointer", color, hover, lifted),
+                              (f"{accent} fill", self.ink_on(color), color, resting)]
+                    if name == "eleven":
+                        cases.append((f"{accent} soft fill", color, soft, resting))
+                for case, ink, under, opacity in cases:
+                    with self.subTest(theme=name, mode=mode, case=case):
+                        seen = self.blend(ink, opacity, under)
+                        self.assertGreaterEqual(self.channels_contrast(seen, under), self.NON_TEXT_CONTRAST)
+
     # Smallest CIELAB distance (dE76) between two named accents of a theme: folders are painted with them too,
     # so every pair has to look like two colors, not two shades of one.
     ACCENT_DISTANCE = 45
