@@ -281,7 +281,7 @@ class ProportionTests(unittest.TestCase):
             with self.subTest(parent=parent):
                 self.assertIn(parent, panel_source)
         self.assertIn('active: panel.page === "autologin"', panel_source)
-        self.assertIn("sourceComponent: SecurityPage {}", panel_source)
+        self.assertIn("sourceComponent: SecurityPage {", panel_source)
         settings_source = (ROOT / "shell/modules/settings/Panel.qml").read_text(encoding="utf-8")
         for duplicate in ('key: "security"', 'SecurityPage', '"startmenu.firewall"',
                           '"startmenu.disks"', '"startmenu.autologin"'):

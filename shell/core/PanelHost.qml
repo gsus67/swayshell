@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.core
+import qs.ui
 import "BarGeometry.js" as BarGeometry
 
 Scope {
@@ -156,6 +157,10 @@ Scope {
             id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
+            // A strip above the content for the close button, so it never covers a panel's own controls. A panel
+            // with `ownsCloseButton` puts it in its own header row instead and gets no strip.
+            readonly property int headerHeight: host.panelItem?.ownsCloseButton === true
+                ? contentInset : Math.max(contentInset, Theme.borderWidth) + Theme.rowHeight
             // Eleven and Crystal panels, the Start menu included, stay next to the widget that opened
             // them, the theme's panel gap away from the screen edges, or centred when there is no room for it.
             readonly property real along: {
@@ -175,7 +180,7 @@ Scope {
             width: geometry.width
             height: geometry.height
             implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 0
-            implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 0
+            implicitHeight: host.panelItem ? host.panelItem.implicitHeight + headerHeight + contentInset : 0
             Keys.onEscapePressed: host.close()
             // Only the drawing moves: x and y stay put.
             opacity: entrance.progress
@@ -208,6 +213,7 @@ Scope {
 
                 anchors.fill: parent
                 anchors.margins: Math.min(panel.contentInset, panel.width / 2, panel.height / 2)
+                anchors.topMargin: Math.min(panel.headerHeight, panel.height - anchors.margins)
                 clip: Theme.panelRadius > 0 || panel.width < panel.implicitWidth || panel.height < panel.implicitHeight
                 active: false
 
@@ -228,6 +234,37 @@ Scope {
                     host.targetScreen?.name ?? "") ?? []).includes(host.shownId)
                 acceptedButtons: Qt.BackButton | Qt.ExtraButton4
                 onClicked: host.services.openModule("quicksettings", host.targetScreen.name)
+            }
+
+            // The same as a click outside, for every panel. After the content, so Tab reaches it last.
+            CloseButton {
+                id: closeButton
+                objectName: "panelClose"
+                visible: host.panelItem?.ownsCloseButton !== true
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: panel.headerHeight - Theme.rowHeight
+                onClicked: host.close()
+                // A panel that moves Tab by itself takes it and the arrows back from here.
+                Keys.onPressed: event => {
+                    const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
+                    const arrow = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key);
+                    if ((!tab && !arrow) || typeof host.panelItem?.tabFromClose !== "function")
+                        return;
+                    dismiss.forceActiveFocus();
+                    // An arrow only gives the keyboard back: the choice is where it was.
+                    if (tab)
+                        host.panelItem.tabFromClose(event.key === Qt.Key_Backtab
+                            || !!(event.modifiers & Qt.ShiftModifier));
+                    event.accepted = true;
+                }
+            }
+
+            Binding {
+                target: content.item
+                property: "hostCloseButton"
+                value: closeButton
+                when: host.panelItem?.hasOwnProperty("hostCloseButton") === true
             }
 
             Rectangle {

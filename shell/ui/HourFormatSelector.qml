@@ -10,6 +10,8 @@ Row {
     required property var snapshot
     // Where Tab goes past either end; null keeps Qt's own order.
     property Item outsideFocus: null
+    // Where Shift+Tab goes from the first option, when it is not where Tab goes from the last one.
+    property Item outsideBacktabFocus: outsideFocus
     readonly property Item first: hours24
     readonly property Item last: hours12
     // The option holding the keyboard, for a host that forwards keys itself.
@@ -42,9 +44,10 @@ Row {
     }
 
     function leave(reason: int): bool {
-        if (outsideFocus)
-            outsideFocus.forceActiveFocus(reason);
-        return outsideFocus !== null;
+        const target = reason === Qt.BacktabFocusReason ? outsideBacktabFocus : outsideFocus;
+        if (target)
+            target.forceActiveFocus(reason);
+        return target !== null;
     }
 
     // An inline component does not see the ids of this file: the row is handed to it.

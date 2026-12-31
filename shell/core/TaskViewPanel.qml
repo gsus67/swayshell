@@ -54,7 +54,22 @@ Item {
         flick.contentY = Math.max(0, Math.min(wanted, flick.contentHeight - flick.height));
     }
 
+    // The host's close button, next in the Tab order after the last window and before the first one.
+    property Item hostCloseButton: null
+
+    function tabFromClose(back: bool): void {
+        if (windows.length) chosenId = windows[back ? windows.length - 1 : 0].id;
+    }
+
     Keys.onPressed: event => {
+        if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && view.hostCloseButton) {
+            const back = event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier);
+            if (view.selectedId === (view.windows[back ? 0 : view.windows.length - 1]?.id ?? 0)) {
+                view.hostCloseButton.forceActiveFocus(Qt.TabFocusReason);
+                event.accepted = true;
+                return;
+            }
+        }
         const moves = {[Qt.Key_Left]: -1, [Qt.Key_Backtab]: -1, [Qt.Key_Right]: 1, [Qt.Key_Tab]: 1,
                        [Qt.Key_Up]: -view.columns, [Qt.Key_Down]: view.columns};
         if (moves[event.key] !== undefined) {
@@ -131,7 +146,9 @@ Item {
                             Rectangle {
                                 id: tile
                                 required property var modelData
+                                // Not while the close button has the keyboard: only one thing is highlighted.
                                 readonly property bool selected: view.selectedId === modelData.id
+                                    && !view.hostCloseButton?.activeFocus
                                 readonly property string title: Theme.plainText(modelData.title || modelData.appId, 256)
                                 objectName: "taskViewWindow-" + modelData.id
                                 width: view.tileWidth

@@ -30,8 +30,8 @@ from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
     default_settings, discover_themes, first_steps_dismissed, identifier,
-    load_json, load_theme, load_theme_strict, migrate_config, remove_module_references, retire_bar_modules,
-    sync_directory, validate_config, validate_layout, valid_theme_name, xdg_dir,
+    load_json, load_theme, load_theme_strict, migrate_config, referenced_module_ids, remove_module_references,
+    retire_bar_modules, sync_directory, validate_config, validate_layout, valid_theme_name, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, current_language, t, using_language
 from swayshell.manifest import (
@@ -346,6 +346,9 @@ def valid_runtime(path, modules_dir):
     except ConfigError:
         print(t("cli.runtime_regenerate"), file=sys.stderr)
         return False
+    # External code is checked again even if its folder is gone: a removed or revoked module must not load.
+    if any(entry.get("external") for entry in data["modules"].values()):
+        return False
     try:
         modules_modified = modules_dir.lstat().st_mtime_ns
     except FileNotFoundError:
@@ -506,6 +509,23 @@ def parse_setting_cli_value(label, rule, raw_value):
     return raw_value
 
 
+def prune_missing_modules(data, config_dir, requested):
+    """`data` without any module whose folder is gone, when one of `requested` is such a module.
+
+    A folder deleted by hand stops every later change, so dropping only that one is not enough if there
+    are more. The others are named. Unchanged when nothing requested is missing.
+    """
+    roots = (ROOT / "shell/modules", config_dir / "modules")
+    missing = {value for value in referenced_module_ids(data)
+               if not any(os.path.lexists(root / value) for root in roots)}
+    if not missing & set(requested):
+        return data
+    others = sorted(missing - set(requested))
+    if others:
+        print(t("cli.module_missing_dropped", ids=plain_text(", ".join(others), 240)), file=sys.stderr)
+    return remove_module_references(data, missing)
+
+
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
                   layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None,
@@ -593,6 +613,10 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         if changed is None:
             changed = deepcopy(raw)
         changed.setdefault("version", 1)
+        turned_off = {identifier(value) for value, enabled in toggles if not enabled}
+        pruned = prune_missing_modules(changed, config_dir, turned_off)
+        dropped = referenced_module_ids(changed) - referenced_module_ids(pruned)
+        changed = pruned
         for value, enabled in toggles:
             identifier(value)
             if value not in modules and value in optional_toggles and (not enabled or value not in errors):
@@ -601,6 +625,8 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
                 # A retired tile restored by an undo cannot get here: its config entry names the module,
                 # and resolve() rejects a config that names one this install lacks.
                 continue
+            if not enabled and value in dropped:
+                continue  # Its folder was deleted by hand: turning it off has dropped its references.
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
             if enabled and modules[value].get("external") and not modules[value].get("trusted"):
@@ -1384,14 +1410,22 @@ def module_setup_finished(module_id, state_dir):
 
 def stop_module_setup(module_id, config_dir, state_dir):
     """Stop what the setup of a module started; a failure is said and does not block the change."""
-    key = module_setup.stop(module_id, config_dir, state_dir)
+    try:
+        key = module_setup.stop(module_id, config_dir, state_dir)
+    except (ConfigError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return
     if key:
         print(module_setup.message(key), file=sys.stderr)
 
 
 def finish_module_setup(module_id, config_dir, state_dir):
     """Run the user step again; a failure leaves it pending and is said."""
-    key = module_setup.finish(module_id, config_dir, state_dir)
+    try:
+        key = module_setup.finish(module_id, config_dir, state_dir)
+    except (ConfigError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return
     if key:
         print(module_setup.message(key), file=sys.stderr)
 
@@ -1454,20 +1488,20 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
         if not yes and (overwrite or not ask_window) and not confirm(prompt_key, id=module_id):
             print(t("cli.module_cancelled"))
             return 1
-        reviewed = module_fingerprint(reviewed_root) if enable and (official or ask_window) else None
-        expected = sha256
-        if ask_window:
-            if sha256 is not None and reviewed["sha256"] != sha256:
-                raise ConfigError(t("cli.module_sha_mismatch"))
-            # Nothing is installed unless the person presses Yes, and then only the content that was shown.
-            if not ask_trust_window(module, origin=str(shown), commit=origin["commit"] if origin else "",
-                                    sha256=reviewed["sha256"]):
-                print(t("cli.module_cancelled"))
-                return 1
-            expected = reviewed["sha256"]
+        # Only the content that was shown is installed and authorized: a local folder may change while the person
+        # answers.
+        reviewed = module_fingerprint(reviewed_root)
+        if sha256 is not None and reviewed["sha256"] != sha256:
+            raise ConfigError(t("cli.module_sha_mismatch"))
+        expected = reviewed["sha256"]
+        # Nothing is installed unless the person presses Yes in the window.
+        if ask_window and not ask_trust_window(module, origin=str(shown), commit=origin["commit"] if origin else "",
+                                               sha256=expected):
+            print(t("cli.module_cancelled"))
+            return 1
         failure = None
         # Before the authorized code is replaced, and only if the hash is not going to refuse the install.
-        replacing = overwrite and (expected is None or module_fingerprint(source_root)["sha256"] == expected)
+        replacing = overwrite and module_fingerprint(source_root)["sha256"] == expected
         stopped = replacing and module_setup_finished(module_id, state_dir)
         try:
             if replacing:
@@ -1477,9 +1511,8 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
                                                      overwrite=overwrite, origin=origin, expected_sha256=expected)
                 revoke_trust(state_dir / "module-trust", module_id)
                 try:
-                    record_module_origin(state_dir / "module-origin", module_id, origin,
-                                         module_fingerprint(reviewed_root)["sha256"] if origin else "")
-                    if reviewed is not None:
+                    record_module_origin(state_dir / "module-origin", module_id, origin, expected)
+                    if enable and (official or ask_window):
                         authorize_module(installed_path, state_dir / "module-trust", reviewed)
                 except (ConfigError, OSError) as error:
                     failure = error
@@ -1499,7 +1532,7 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False, pa
     # with --enable: an official module, or one the person accepted with --window. Any other one goes on to the
     # question in a terminal.
     if (enable and not official and not ask_window
-            and module_trust(module_id, config_dir, state_dir, show_info=False, expected_sha256=sha256) != 0):
+            and module_trust(module_id, config_dir, state_dir, show_info=False, expected_sha256=expected) != 0):
         print(t("cli.module_installed_not_enabled", id=module_id), file=sys.stderr)
         return 1
     if enable:
@@ -1570,6 +1603,9 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
             if read_module_source(target) != previous:
                 raise ConfigError(t("cli.module_update_conflict", id=module_id))
             was_trusted = read_trust(state_dir / "module-trust", module_id) == previous_fingerprint
+            # .source.json comes with the module folder: only the installer's own record says it is official.
+            recorded = read_module_origin(state_dir / "module-origin", module_id, previous_fingerprint["sha256"])
+            official = official and recorded is not None and recorded.get("url") == OFFICIAL_MODULES_URL
             install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
             if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
                 revoke_trust(state_dir / "module-trust", module_id)
@@ -1722,9 +1758,14 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False, ask=N
     target = modules_dir / module_id
     if target.is_symlink():
         raise ConfigError(t("cli.module_remove_symlink", id=module_id))
-    if not target.is_dir():
+    # Deleted by hand but still in config.json: its references stop every change, so it can still be removed.
+    missing = not os.path.lexists(target)
+    if missing:
+        raw = read_optional(config_dir / "config.json", {})
+        missing = remove_module_references(raw, {module_id}) is not raw
+    if not missing and not target.is_dir():
         raise ConfigError(t("cli.module_not_installed", id=module_id))
-    if target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
+    if not missing and target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
         raise ConfigError(t("cli.module_not_installed", id=module_id))
     if not yes and not (ask() if ask is not None else
                         confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240))):
@@ -1737,16 +1778,18 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False, ask=N
             raise ConfigError(t("manifest.root_symlink"))
         if target.is_symlink():
             raise ConfigError(t("cli.module_remove_symlink", id=module_id))
-        if not target.is_dir():
+        missing = missing and not os.path.lexists(target)
+        if not missing and not target.is_dir():
             raise ConfigError(t("cli.module_not_installed", id=module_id))
-        if target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
+        if not missing and target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
             raise ConfigError(t("cli.module_not_installed", id=module_id))
         trust_dir = state_dir / "module-trust"
         code = trust_dir / "code"
         if trust_dir.is_symlink() or code.is_symlink():
             raise ConfigError(t("manifest.root_symlink"))
         backup = modules_dir / f".{module_id}.rm.{uuid4().hex}"
-        os.rename(target, backup)
+        if not missing:
+            os.rename(target, backup)
         try:
             config_path = config_dir / "config.json"
             state_path = state_dir / "resolved.json"
@@ -1756,7 +1799,9 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False, ask=N
             fresh["bar"] = {"background": bundled["bar"]["background"]}
             has_config = config_path.exists() or config_path.is_symlink()
             raw = read_optional(config_path, fresh)
-            pruned = remove_module_references(raw, {module_id})
+            # Removing one deleted by hand also drops the others deleted that way: any of them stops it.
+            pruned = (prune_missing_modules(raw, config_dir, {module_id}) if missing
+                      else remove_module_references(raw, {module_id}))
             updated_config = pruned if (has_config and pruned is not raw) else None
             needs_publish = (
                 updated_config is not None
@@ -1770,18 +1815,16 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False, ask=N
                     updated_config = retired
                 publish(state_path, runtime, config_path, updated_config, executable)
         except (Exception, KeyboardInterrupt):
-            os.rename(backup, target)
-            sync_directory(modules_dir)
+            if not missing:
+                os.rename(backup, target)
+                sync_directory(modules_dir)
             raise
-        shutil.rmtree(backup)
-        sync_directory(modules_dir)
+        if not missing:
+            shutil.rmtree(backup)
+            sync_directory(modules_dir)
         revoke_trust(trust_dir, module_id)
         revoke_trust(state_dir / "module-origin", module_id)
-        snapshots = code / module_id
-        if snapshots.is_symlink():
-            snapshots.unlink()
-        elif snapshots.exists():
-            shutil.rmtree(snapshots)
+        module_setup.discard_snapshots(module_id, state_dir)
     print(t("cli.module_removed", id=module_id))
     return 0
 
