@@ -664,7 +664,22 @@ class ImagePermissionTests(FlowCase):
                          ["/usr/bin/podman", "exec", "swayshell-windows", "chmod", "555", "/"])
         self.assertEqual(windows_vm.reload_dns_argv(),
                          ["/usr/bin/podman", "exec", "swayshell-windows",
-                          "touch", "-c", "/etc/resolv.dnsmasq"])
+                          "dd", "if=/dev/null", "of=/etc/resolv.dnsmasq",
+                          "conv=nocreat,notrunc", "status=none"])
+
+    def test_the_reload_command_neither_creates_nor_truncates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "resolv.dnsmasq"
+            argv = [f"of={path}" if arg == "of=/etc/resolv.dnsmasq" else arg
+                    for arg in windows_vm.reload_dns_argv()[3:]]
+            self.assertIn(f"of={path}", argv)
+            missing = subprocess.run(argv, check=False, capture_output=True, timeout=30)
+            self.assertEqual(missing.returncode, 1)
+            self.assertFalse(path.exists())
+            path.write_bytes(b"nameserver 192.0.2.1\n")
+            present = subprocess.run(argv, check=False, capture_output=True, timeout=30)
+            self.assertEqual(present.returncode, 0)
+            self.assertEqual(path.read_bytes(), b"nameserver 192.0.2.1\n")
 
     def test_install_downloads_and_creates_with_a_readable_mask(self):
         self.assertEqual(self.install()[0], 0)

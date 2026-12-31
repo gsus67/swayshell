@@ -166,8 +166,12 @@ def fix_root_argv():
 
 
 def reload_dns_argv():
-    """Un dnsmasq ya arrancado no relee sus servidores hasta que cambia el archivo («-c»: no lo crea)."""
-    return [PODMAN, "exec", NAME, "touch", "-c", "/etc/resolv.dnsmasq"]
+    """Un dnsmasq ya arrancado relee sus servidores al cerrarse el archivo abierto para escribir.
+
+    «dd» no escribe nada: conserva el contenido y, si el archivo falta, no lo crea.
+    """
+    return [PODMAN, "exec", NAME, "dd", "if=/dev/null", "of=/etc/resolv.dnsmasq",
+            "conv=nocreat,notrunc", "status=none"]
 
 
 def stop_argv():

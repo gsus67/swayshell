@@ -11,9 +11,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **La máquina Windows vuelve a resolver nombres.** La imagen se descargaba con los permisos restringidos
   del servicio y, dentro del contenedor, el servidor de nombres no podía entrar en la raíz: había red, pero
-  no se abría ninguna dirección. La descarga y la creación usan ahora los permisos normales, y lo ya
-  descargado se corrige solo cada vez que la máquina se instala, se abre, se repara o cambia de recursos
-  desde swayshell, también si ya estaba encendida, sin volver a descargar ni tocar el disco de Windows.
+  no se abría ninguna dirección. La descarga y la creación usan ahora los permisos normales. En una
+  máquina creada antes, swayshell corrige la raíz del contenedor y hace releer el servidor de nombres
+  cada vez que la instala, la abre, la repara o le cambia los recursos, también si ya estaba encendida;
+  la corrección no necesita volver a descargar la imagen ni toca el disco de Windows.
 - **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
   «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
   confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se
