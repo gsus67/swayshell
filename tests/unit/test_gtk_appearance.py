@@ -704,6 +704,10 @@ class GtkAppearanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.gtk["thunar_for_window_command"]()
                 self.assertFalse(self.gtk["apply_sway_thunar_opacity"](0.8))
+        for name in ("a:b", "a#b", "a~b"):
+            path = str(Path(f"/opt/{name}/gtk-appearance.py").resolve())
+            with self.subTest(name=name), patch.dict(scope, {"__file__": path}):
+                self.assertIn(f"\"'{path}'\" apply-opacity", self.gtk["thunar_for_window_command"]())
 
     def test_files_sets_the_icon_view_and_sidebar_before_opening_home(self):
         with patch("os.access", return_value=True), patch("subprocess.run") as run, patch("os.execv") as launch, \

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shell/modules/star
 from default_apps import NAUTILUS, file_manager, xdg_environment
 from swayshell.config import atomic_bytes, configured_language, xdg_dir
 from swayshell.i18n import t, using_language
-from swayshell.wallpapers import UNSAFE_CONFIG_PATH, UNSAFE_TEXT
+from swayshell.wallpapers import UNSAFE_TEXT
 
 BEGIN = b"/* BEGIN swayshell */"
 END = b"/* END swayshell */"
@@ -26,6 +26,8 @@ GSETTINGS = "/usr/bin/gsettings"
 SWAYMSG = "/usr/bin/swaymsg"
 NOTIFY = "/usr/bin/notify-send"
 THUNAR_SWAY_CRITERIA = '[app_id="^[Tt]hunar$"]'
+# Same set as UNSAFE_INCLUDE_PATH in sway-autostart.py: `:`, `#` and `~` are literal between quotes.
+UNSAFE_RULE_PATH = re.compile(r"[\\$\x60;,*?\[\]{}]")
 THUNAR_OPACITY_STATE = "thunar-opacity"
 THUNAR_SETTINGS_STATE = "thunar-settings"  # present once THUNAR_SETTINGS have been applied
 MIN_OPACITY = 0.1
@@ -406,7 +408,7 @@ def thunar_opacity_path():
 
 def thunar_for_window_command():
     script = str(Path(__file__).resolve())
-    if UNSAFE_TEXT.search(script) or UNSAFE_CONFIG_PATH.search(script):
+    if UNSAFE_TEXT.search(script) or UNSAFE_RULE_PATH.search(script):
         raise ValueError("Invalid GTK appearance helper path")
     # Sway takes the outer quotes off before /bin/sh reads the command: the inner ones stay.
     return (
