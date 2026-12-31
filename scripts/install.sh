@@ -381,7 +381,8 @@ detect_package_manager() {
             # Start menu tools: mapped, never offered here. HandBrake is not in Fedora (the menu uses Flatpak).
             [gcc]=gcc [make]=make [pip3]=python3-pip [node]=nodejs [nvim]=neovim [rg]=ripgrep [jq]=jq [gh]=gh
             [obs]=obs-studio [kdenlive]=kdenlive [audacity]=audacity [gimp]=gimp [inkscape]=inkscape
-            [krita]=krita [blender]=blender [ghb]=HandBrake-gui [ffmpeg]=ffmpeg-free [firefox]=firefox)
+            [krita]=krita [blender]=blender [ghb]=HandBrake-gui [ffmpeg]=ffmpeg-free [firefox]=firefox
+            [nmap]=nmap [wireshark]=wireshark [hydra]=hydra [medusa]=medusa [john]=john [arp-scan]=arp-scan)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -427,7 +428,8 @@ detect_package_manager() {
             [gcc]=gcc [make]=make [pip3]=python-pip [node]=nodejs [nvim]=neovim [rg]=ripgrep [jq]=jq [gh]=github-cli
             [obs]=obs-studio [kdenlive]=kdenlive [audacity]=audacity [gimp]=gimp [inkscape]=inkscape
             [krita]=krita [blender]=blender [ghb]=handbrake [ffmpeg]=ffmpeg [firefox]=firefox
-            [librewolf]=librewolf [vivaldi-stable]=vivaldi)
+            [librewolf]=librewolf [vivaldi-stable]=vivaldi
+            [nmap]=nmap [wireshark]=wireshark-qt [hydra]=hydra [medusa]=medusa [john]=john [arp-scan]=arp-scan)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }
