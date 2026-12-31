@@ -17,6 +17,8 @@ from typing import ClassVar
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")
+SWAY = shutil.which("sway")
+SWAYMSG = shutil.which("swaymsg")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import run_in_group
@@ -1307,6 +1309,62 @@ ShellRoot {
         return sway, states, output
 
 
+@unittest.skipUnless(NODE and SWAY and SWAYMSG, "node, sway y swaymsg requeridos")
+class SwayWorkspaceNameTests(unittest.TestCase):
+    # Un Sway sin pantalla y con su propio socket: nunca el de la sesión de quien ejecuta la prueba.
+    def test_quoted_names_reach_sway_unchanged(self):
+        names = ["a\\b", "a\\\\b", "c\\", "d\\\\", "\\", 'e\\"f', "g\\'h", 'i"j', "k'l", 'm"\'n',
+                 'o"; exit; "p', "q; exit, r", "s  t"]
+        quoted = json.loads(subprocess.run(  # noqa: S603 - resolved node, fixed local model script
+            [NODE, "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const model = vm.createContext({});
+                vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), model);
+                const names = JSON.parse(fs.readFileSync(0, 'utf8'));
+                console.log(JSON.stringify(names.map(name => model.quoteName(name))));
+            """, str(ROOT / "shell/core/TaskbarModel.js")],
+            input=json.dumps(names), text=True, capture_output=True, check=True, timeout=5,
+        ).stdout)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "config").write_text("xwayland disable\n", encoding="utf-8")
+            sock = str(root / "sway.sock")
+            env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": directory, "XDG_RUNTIME_DIR": directory,
+                   "XDG_CONFIG_HOME": directory, "SWAYSOCK": sock, "WLR_BACKENDS": "headless",
+                   "WLR_LIBINPUT_NO_DEVICES": "1", "WLR_RENDERER": "pixman"}
+
+            def message(*arguments):
+                return subprocess.run(  # noqa: S603 - resolved swaymsg, private socket
+                    [SWAYMSG, "-s", sock, *arguments], env=env, capture_output=True, text=True, timeout=5,
+                )
+
+            log = root / "sway.log"
+            with log.open("wb") as output:
+                sway = subprocess.Popen(  # noqa: S603 - resolved sway, private headless instance
+                    [SWAY, "-c", str(root / "config")], env=env, stdout=output, stderr=output,
+                )
+            try:
+                deadline = time.monotonic() + 10
+                while message("-t", "get_version").returncode != 0:
+                    self.assertTrue(sway.poll() is None and time.monotonic() < deadline,
+                                    log.read_text(errors="replace"))
+                    time.sleep(0.05)
+                for name, argument in zip(names, quoted, strict=True):
+                    with self.subTest(name=name):
+                        reply = message("--", "workspace " + argument)
+                        self.assertEqual(reply.returncode, 0, reply.stdout + reply.stderr)
+                        listed = json.loads(message("-t", "get_workspaces").stdout)
+                        self.assertEqual([item["name"] for item in listed if item["focused"]], [name])
+            finally:
+                sway.terminate()
+                try:
+                    sway.wait(5)
+                except subprocess.TimeoutExpired:
+                    sway.kill()
+                    sway.wait(5)
+
+
 @unittest.skipUnless(NODE, "node requerido para ejercitar el modelo usado por QML")
 class WorkspaceTests(unittest.TestCase):
     def buttons(self, workspaces, count=5, screen="DP-1"):
@@ -1359,7 +1417,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual([b["number"] for b in extras], [-1, 6, 9, 9, 12])
         self.assertEqual([b["label"] for b in extras], ["chat", "6", "9", "9: web", "12"])
 
-    def click(self, screen, existing=False):
+    def click(self, screen, existing=False, name="3: web"):
         source = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
         handler = re.search(r"function activate\([^\n]+\{(.*?)^    \}", source, re.DOTALL | re.MULTILINE)
         self.assertIsNotNone(handler)
@@ -1369,15 +1427,18 @@ class WorkspaceTests(unittest.TestCase):
                 const vm = require('vm');
                 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const calls = [];
+                const model = vm.createContext({});
+                vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), model);
                 vm.runInNewContext('(function () {' + input.handler + '})()', {
                     output: input.screen,
-                    entry: {number: 3, workspace: input.existing ? {name: '3: web'} : null},
-                    service: {listed: [{name: '3: web', output: 'DP-1'}]},
+                    entry: {number: 3, workspace: input.existing ? {name: input.name} : null},
+                    service: {listed: [{name: input.name, output: 'DP-1'}]},
                     SwayIpc: {dispatch: command => calls.push(command)},
+                    Model: model,
                 }, {timeout: 1000});
                 console.log(JSON.stringify(calls));
-            """],
-            input=json.dumps({"handler": handler.group(1), "screen": screen, "existing": existing}),
+            """, str(ROOT / "shell/core/TaskbarModel.js")],
+            input=json.dumps({"handler": handler.group(1), "screen": screen, "existing": existing, "name": name}),
             text=True, capture_output=True, check=True, timeout=5,
         )
         return json.loads(result.stdout)
@@ -1397,6 +1458,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.click("DP-1", existing=True), ['workspace "3: web"'])
         # Un área que ya no está en esa salida no se activa.
         self.assertEqual(self.click("HDMI-1", existing=True), [])
+        # Sway no deshace escapes: la barra invertida va tal cual.
+        self.assertEqual(self.click("DP-1", existing=True, name="a\\\\b"), ['workspace "a\\\\b"'])
 
     def test_each_monitor_only_binds_its_own_workspaces_and_extras(self):
         local = {"number": 2, "name": "2", "monitor": {"name": "DP-1"}}

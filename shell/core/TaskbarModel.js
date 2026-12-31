@@ -320,13 +320,31 @@ function menuWidth(menu, maximum) {
     return Math.min(maximum, Math.ceil(width));
 }
 
+// A workspace name as Sway reads it: it strips the quotes but keeps every backslash, so escaping (as
+// JSON.stringify does) would name another workspace. A quote after an odd run of backslashes is literal; any
+// other quote of the open kind goes inside the other kind. An odd run at the end would also keep the closing
+// quote, so its last backslash goes outside.
+function quoteName(name) {
+    let quote = '"', text = quote, escaped = false;
+    for (const character of name) {
+        if (character === quote && !escaped) {
+            const other = quote === '"' ? "'" : '"';
+            text += quote + other;
+            quote = other;
+        }
+        text += character;
+        escaped = character === "\\" && !escaped;
+    }
+    return escaped ? text.slice(0, -1) + quote + "\\" : text + quote;
+}
+
 function moveCommand(id, workspace) {
     if (!Number.isSafeInteger(id) || id <= 0) return "";
     if (Number.isSafeInteger(workspace) && workspace > 0)
         return "[con_id=" + id + "] move container to workspace number " + workspace;
     if (typeof workspace === "string" && workspace.length > 0 && workspace.length <= 128
             && !/[\x00-\x1f\x7f-\x9f]/.test(workspace))
-        return "[con_id=" + id + "] move container to workspace " + JSON.stringify(workspace);
+        return "[con_id=" + id + "] move container to workspace " + quoteName(workspace);
     return "";
 }
 

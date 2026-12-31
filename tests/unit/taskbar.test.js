@@ -140,9 +140,14 @@ for (const bad of [0, -1, '2', '2; kill', NaN, Infinity, 1.5]) {
     if (typeof bad !== 'string') assert.equal(model.moveCommand(2, bad), '');
 }
 assert.equal(model.moveCommand(2, 'Notes'), '[con_id=2] move container to workspace "Notes"');
-assert.equal(model.moveCommand(2, 'Notes "draft"\\archive'),
-    '[con_id=2] move container to workspace "Notes \\"draft\\"\\\\archive"');
-assert.equal(model.moveCommand(2, 'a"; kill; "b'), '[con_id=2] move container to workspace ' + JSON.stringify('a"; kill; "b'));
+// Sway keeps backslashes and only strips quotes: nothing is escaped.
+for (const [name, quoted] of [
+    ['a\\b', '"a\\b"'], ['a\\\\b', '"a\\\\b"'], ['a\\', '"a"\\'], ['a\\\\', '"a\\\\"'], ['\\', '""\\'],
+    ['a\\"b', '"a\\"b"'], ["a\\'b", '"a\\\'b"'], ["a'b", '"a\'b"'],
+    ['Notes "draft"\\archive', '"Notes "\'"draft"\\archive\''],
+    ['a"; kill; "b', '"a"\'"; kill; "b\''],
+    ['a"\'b', '"a"\'"\'"\'b"'],
+]) assert.equal(model.moveCommand(2, name), '[con_id=2] move container to workspace ' + quoted);
 for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
 assert.equal(JSON.stringify([windows, catalog]), before);
 // A click asks which window only when the entry holds several, focused or not.

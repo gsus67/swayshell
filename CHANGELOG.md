@@ -16,6 +16,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **El área nueva sale como actual al momento y una lectura fallida se repite** (#641). Al ir a un
   área nueva ya no queda ninguna sin marcar mientras se lee el árbol, y si `get_tree` falla se
   vuelve a pedir hasta dos veces.
+- **Un área con barra invertida o comillas en el nombre ya no crea otra al pulsarla** (#641). El
+  nombre se cita como lo lee Sway, sin escapes, al ir al área y al mover allí una ventana.
 
 ## v0.1.144
 

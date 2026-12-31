@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.I3
+import "TaskbarModel.js" as Model
 
 // Publish plain workspace data and keep Sway IPC operations inside the service.
 Scope {
@@ -196,12 +197,10 @@ Scope {
             }
             try {
                 const tree = JSON.parse(data);
-                if (tree?.type === "root") {
-                    service.retries = 0;
-                    service.applyTree(tree);
-                } else {
-                    service.retry();
-                }
+                if (tree?.type !== "root")
+                    return service.retry();
+                service.retries = 0;
+                service.applyTree(tree);
             } catch (error) {
                 // Keep the previous snapshot if the response is incomplete.
                 service.retry();
@@ -214,7 +213,7 @@ Scope {
             const found = service.listed.find(workspace => workspace.name === entry.workspace.name
                 && workspace.output === output);
             if (found)
-                SwayIpc.dispatch("workspace " + JSON.stringify(found.name));
+                SwayIpc.dispatch("workspace " + Model.quoteName(found.name));
         } else if (typeof output === "string" && /^[A-Za-z0-9._-]+$/.test(output)
                    && Number.isInteger(entry.number) && entry.number > 0) {
             // One command: two swaymsg processes could run out of order.
