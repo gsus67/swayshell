@@ -12,6 +12,8 @@ ICONS = SHELL / "icons"
 SYSTEM = ICONS / "system"
 SOURCE = (SHELL / "core/SystemIcons.js").read_text(encoding="utf-8")
 PAIR = re.compile(r'"([^"]+)":\s*"([^"]+)"')
+# Only the repository's own licence paths: a "licenses/" inside a URL is not a file.
+LOCAL_LICENCE = re.compile(r"(?<![\w/.])licenses/([\w.-]+)")
 
 
 def packaged_map():
@@ -32,9 +34,25 @@ class PackagedIconsTests(unittest.TestCase):
         for file in sorted(set(packaged_map().values())):
             with self.subTest(file=file):
                 self.assertIn(file, credits, f"{file} is not listed in shell/icons/CREDITS")
-        for licence in sorted(set(re.findall(r"licenses/([\w.-]+)", credits))):
+        licences = sorted(set(LOCAL_LICENCE.findall(credits)))
+        self.assertTrue(licences, "CREDITS names no local licence")
+        for licence in licences:
             with self.subTest(licence=licence):
                 self.assertTrue((ICONS / "licenses" / licence).is_file(), f"licence {licence} is missing")
+
+    def test_licence_paths_are_read_from_local_references_only(self):
+        text = "(https://creativecommons.org/licenses/by/3.0/), (licenses/GPL-2.0.txt) y licenses/MIT-imv.txt"
+        self.assertEqual(LOCAL_LICENCE.findall(text), ["GPL-2.0.txt", "MIT-imv.txt"])
+
+    def test_the_start_menu_backs_application_icons_with_a_theme_fill(self):
+        # A dark logo such as Inkscape's needs a fill behind it on a dark panel; the logo stays as it is.
+        row = (SHELL / "ui/ListRow.qml").read_text(encoding="utf-8")
+        self.assertIn("property color iconBackdrop: Theme.clear", row)
+        fill = row[row.index('objectName: "iconBackdrop"'):row.index("id: leadingImage")]
+        self.assertIn("color: row.iconBackdrop", fill, "the fill must be painted behind the icon")
+        panel = (SHELL / "modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        self.assertRegex(panel, r"iconBackdrop: entry\.appIcon && !entry\.thumbnail\s*"
+                                r"\? Qt\.rgba\(Theme\.text\.r, Theme\.text\.g, Theme\.text\.b, ")
 
     def test_no_orphan_packaged_files(self):
         shipped = {path.name for path in SYSTEM.iterdir() if path.is_file()}

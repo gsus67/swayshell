@@ -14,6 +14,8 @@ Item {
     property url iconSource: ""
     property string iconTone: ""
     property bool iconThumbnail: false
+    // Fill behind the image icon, so a dark logo stands out on a dark surface.
+    property color iconBackdrop: Theme.clear
     readonly property bool hasLeadingIcon: icon !== "" || leadingImage.status === Image.Ready
     property string detailIcon: ""
     property string contextLabel: ""
@@ -111,6 +113,14 @@ Item {
             visible: false
             radius: Theme.controlRadius
             layer.enabled: imageSlot.layer.enabled
+        }
+
+        Rectangle {
+            objectName: "iconBackdrop"
+            anchors.fill: parent
+            anchors.margins: -2
+            radius: Theme.controlRadius
+            color: row.iconBackdrop
         }
 
         IconImage {

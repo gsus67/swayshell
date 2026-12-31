@@ -2647,6 +2647,8 @@ FocusScope {
                         : entry.webIcon?.source ?? ""
                     iconTone: String(iconSource) === entry.webIcon?.source ? entry.webIcon.tone : ""
                     iconThumbnail: !!entry.thumbnail
+                    iconBackdrop: entry.appIcon && !entry.thumbnail
+                        ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.light ? 0.06 : 0.25) : Theme.clear
                     plainDetail: !!entry.displayOnly
                     detail: {
                         if (entry.detail) return entry.detail;

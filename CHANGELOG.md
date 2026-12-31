@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los iconos oscuros se distinguen en el menú Inicio.** Los iconos de aplicaciones llevan detrás un
+  fondo sutil del tema, así el de Inkscape se ve sobre un panel oscuro sin alterar el logotipo. La
+  comprobación de licencias de `shell/icons/CREDITS` ya solo lee rutas locales, no la URL de CC BY (#667).
 - **Créditos e iconos de Instalar corregidos.** `scripts/bundle-icons.py` ya no sustituye por descargas
   web los iconos tomados de paquetes de Fedora ni `chromium.png` salvo que se nombren, ni siquiera con
   `--force`. Los dibujos de navegadores y desarrollo pasan a formas macizas, legibles en pequeño. El
