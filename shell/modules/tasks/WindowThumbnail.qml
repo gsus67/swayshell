@@ -118,7 +118,7 @@ Rectangle {
             objectName: "thumbnailTitle"
             anchors.left: mark.right
             anchors.leftMargin: thumbnail.padding
-            anchors.right: closer.left
+            anchors.right: closerSlot.left
             anchors.rightMargin: thumbnail.padding
             anchors.verticalCenter: parent.verticalCenter
             text: thumbnail.title
@@ -129,20 +129,24 @@ Rectangle {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
         }
-        IconButton {
-            id: closer
-            objectName: "thumbnailClose"
+        Item {
+            id: closerSlot
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.rowHeight
             height: Theme.rowHeight
             opacity: hover.hovered || thumbnail.hasKeyboard ? 1 : 0
-            label: "✕"
-            description: thumbnail.title
-                ? I18n.t("taskbar.close_named", {title: thumbnail.title}) : I18n.t("taskbar.close")
-            // The end of a long title is what tells two windows apart.
-            accessibleNameLimit: 600
-            onClicked: thumbnail.closeRequested()
+            IconButton {
+                id: closer
+                objectName: "thumbnailClose"
+                anchors.fill: parent
+                label: "✕"
+                description: thumbnail.title
+                    ? I18n.t("taskbar.close_named", {title: thumbnail.title}) : I18n.t("taskbar.close")
+                // The end of a long title is what tells two windows apart.
+                accessibleNameLimit: 600
+                onClicked: thumbnail.closeRequested()
+            }
         }
     }
 
