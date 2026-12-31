@@ -2988,7 +2988,8 @@ def install_chatgpt_rpm(args, target):
             runnable = window_command(command)
             visible = ["…" if task_progress.active() is not None and arg == RPM_INSTALL_SCRIPT else arg
                        for arg in runnable]
-            print(t("startmenu.ai_package_install"))
+            print(t("startmenu.ai_package_install" if task_progress.active() is None
+                    else "startmenu.ai_package_install_window"))
             print(t("startmenu.terminal_command", command=shlex.join(visible)))
             if not confirm_ai_install("chatgpt"):
                 return None

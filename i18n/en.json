@@ -1752,6 +1752,7 @@
   "startmenu.ai_repos_changed": "The official Fedora repositories changed after confirmation; installation cancelled.",
   "startmenu.ai_rpm_tools_missing": "curl and sudo are required",
   "startmenu.ai_package_install": "The package manager will install the package, and sudo will request permissions in this terminal.",
+  "startmenu.ai_package_install_window": "The package manager will install the package, and the password will be requested in a window.",
   "startmenu.ai_hermes_desktop": "Run: hermes desktop",
   "startmenu.ai_npm_missing": "npm is required",
   "startmenu.ai_script_tools_missing": "curl and Bash are required",

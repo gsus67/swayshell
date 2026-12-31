@@ -1752,6 +1752,7 @@
   "startmenu.ai_repos_changed": "Los repositorios oficiales de Fedora cambiaron tras la confirmación; instalación cancelada.",
   "startmenu.ai_rpm_tools_missing": "Se requieren curl y sudo",
   "startmenu.ai_package_install": "El gestor de paquetes instalará el paquete y sudo solicitará permisos en esta terminal.",
+  "startmenu.ai_package_install_window": "El gestor de paquetes instalará el paquete y se pedirá la contraseña en una ventana.",
   "startmenu.ai_hermes_desktop": "Ejecuta: hermes desktop",
   "startmenu.ai_npm_missing": "Se requiere npm",
   "startmenu.ai_script_tools_missing": "Se requieren curl y Bash",
