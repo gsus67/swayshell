@@ -126,6 +126,10 @@ class InstallTests(unittest.TestCase):
             "systemctl",
             # Bluetooth is left out of the log: these tests are about the shell's own units.
             'case "$*" in *" bluetooth.service") exit 0 ;; esac\n'
+            # Left out of the log too, and active unless a test says otherwise: whether the installer asks
+            # depends on the host having the session script of sway-systemd.
+            'if [ "$*" = "--user is-active --quiet sway-session.target" ]; then '
+            '[ ! -f "$HOME/target-inactive" ]; exit $?; fi\n'
             'printf "%s\\n" "$*" >> "$HOME/systemctl.log"\n'
             'if [ "$*" = "is-active --quiet display-manager.service" ]; then '
             '[ -f "$HOME/display-manager" ]; exit $?; fi\n'
@@ -2810,9 +2814,20 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
         self.assertIn(b"exec dbus-update-activation-environment --systemd "
-                      b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY\n", managed)
+                      b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY XDG_SESSION_TYPE=wayland\n",
+                      managed)
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_apply_gives_the_session_type_to_an_earlier_managed_block(self):
+        self.write_sway_config(b"set $mod Mod4\n")
+        self.assertEqual(self.install().returncode, 0)
+        installed = self.sway_config.read_bytes()
+        stale = installed.replace(b" XDG_SESSION_TYPE=wayland\n", b"\n")
+        self.assertNotEqual(stale, installed)
+        self.sway_config.write_bytes(stale)
+        self.assertEqual(self.cli("apply").returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), installed)
 
     SYSTEMD_INCLUDE = b"include /etc/sway/config.d/*-systemd-*.conf\n"
 
@@ -4404,9 +4419,10 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(block.count(b"KMS_START_SCRIPT"), 1)
         self.assertIn(b'[ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ]', block)
         # Inside the single quotes of the script of /bin/sh the quotes of the launcher's argument are '\\''.
-        self.assertIn(b"""(kmscon-launch-gui sh -c '\\''XDG_CURRENT_DESKTOP=sway sway 4>&-; echo "$?" >&4'\\'' 4>&1 >&3 3>&-)""", block)
+        self.assertIn(b"""(kmscon-launch-gui sh -c '\\''XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland sway 4>&-; echo "$?" >&4'\\'' 4>&1 >&3 3>&-)""", block)
         # The desktop name is exported once, for tty1 alone: the kmscon branch gives it to sway only.
         self.assertEqual(block.count(b"export XDG_CURRENT_DESKTOP=sway"), 1)
+        self.assertEqual(block.count(b"export XDG_SESSION_TYPE=wayland"), 1)
         self.assertNotIn(b"exec kmscon-launch-gui", block)
         # The login shell is replaced by a non-interactive sh that does it all: no traps, no shell-specific code.
         self.assertIn(b"exec /bin/sh -c '", block)
@@ -4500,6 +4516,20 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(profile.read_bytes(), content)
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(profile.read_bytes(), b"# before\nexport AFTER=1\n")
+
+    def test_apply_after_an_update_refreshes_only_an_existing_login_block(self):
+        self.assertEqual(self.install().returncode, 0)
+        profile = self.home / ".bash_login"
+        profile.write_bytes(b"# before\n" + self.OLD_TTY_LOGIN + b"export AFTER=1\n")
+        other = self.home / ".profile"
+        other.write_bytes(b"# user profile\n")
+        result = self.cli("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = profile.read_bytes()
+        self.assertEqual(content.count(b"export XDG_SESSION_TYPE=wayland"), 1)
+        self.assertTrue(content.startswith(b"# before\n# BEGIN swayshell (Sway on tty1)\n"), content)
+        self.assertTrue(content.endswith(b"# END swayshell (Sway on tty1)\nexport AFTER=1\n"), content)
+        self.assertEqual(other.read_bytes(), b"# user profile\n")
 
     def test_the_login_block_that_trapped_signals_in_the_login_shell_is_replaced_where_it_is(self):
         # The block of the commits before the login shell was replaced by an sh: it is found by its markers.
@@ -4620,6 +4650,56 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(profile.read_bytes(), b"")
         self.assertEqual((self.home / ".bash_profile").read_bytes(), b"# mine\n")
+
+    def refresh_login(self):
+        return run_in_group([sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--refresh-login"],
+                            env=self.env, timeout=60)
+
+    def test_the_login_refresh_fails_when_one_profile_cannot_be_updated(self):
+        good = self.home / ".bash_login"
+        good.write_bytes(self.OLD_TTY_LOGIN)
+        bad = self.home / ".profile"
+        damaged = b"# BEGIN swayshell (Sway on tty1)\nexport KEEP=1\n"
+        bad.write_bytes(damaged)
+        result = self.refresh_login()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(bad), result.stderr)
+        self.assertEqual(bad.read_bytes(), damaged)
+        self.assertIn(b"kmscon-launch-gui sh -c", good.read_bytes())
+
+    def test_the_login_refresh_warns_about_a_zdotdir_it_cannot_know(self):
+        (self.home / ".zshenv").write_text('export ZDOTDIR="$HOME/zsh"\n', encoding="utf-8")
+        for shell, zdotdir, warned in (("/bin/zsh", None, True), ("/bin/bash", None, False),
+                                       ("/bin/zsh", str(self.home / "zsh"), False)):
+            with self.subTest(shell=shell, zdotdir=zdotdir):
+                self.env["SHELL"] = shell
+                self.env.pop("ZDOTDIR", None)
+                if zdotdir is not None:
+                    self.env["ZDOTDIR"] = zdotdir
+                result = self.refresh_login()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("ZDOTDIR" in result.stderr, warned, result.stderr)
+
+    def test_install_leaves_the_units_to_a_session_target_that_is_not_active_yet(self):
+        self.set_sway_session()
+        (self.home / "target-inactive").touch()
+        # A copy of the project that runs a fake session script: the host may not have sway-systemd.
+        self.executable("session.sh", "exit 0\n")
+        installer = self.release_source() / "scripts/install.sh"
+        installer.write_text(installer.read_text(encoding="utf-8").replace(
+            "/usr/libexec/sway-systemd/session.sh", str(self.tools / "session.sh")), encoding="utf-8")
+        direct = ["--user restart swayshell-polkit.service", "--user start swayshell.service"]
+        for swaymsg_fails in (False, True):
+            with self.subTest(swaymsg_fails=swaymsg_fails):
+                if swaymsg_fails:
+                    self.executable("swaymsg", 'case "$*" in *session.sh*) exit 1 ;; esac\n')
+                self.log.unlink(missing_ok=True)
+                result = self.run_command(installer)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self.log.read_text(encoding="utf-8").splitlines()
+                self.assertIn("--user stop swayshell.service swayshell-polkit.service", calls)
+                # Without the script running, the installer starts them itself.
+                self.assertEqual([call for call in calls if call in direct], direct if swaymsg_fails else [])
 
     def test_an_install_without_a_login_block_leaves_the_profiles_alone(self):
         profile = self.home / ".profile"
@@ -4901,11 +4981,15 @@ class InstallTests(unittest.TestCase):
             elif flags == ("--no-reload",):
                 calls = swaymsg_log.read_text().splitlines() if swaymsg_log.exists() else []
                 self.assertNotIn("reload", calls)
+                self.assertFalse([line for line in calls if "session.sh" in line])
         calls = swaymsg_log.read_text().splitlines()
         self.assertEqual([line for line in calls if line == "reload"], ["reload"])
+        session = ("-q exec test ! -x /usr/libexec/sway-systemd/session.sh"
+                   " || exec /usr/libexec/sway-systemd/session.sh")
+        self.assertEqual([line for line in calls if "session.sh" in line], [session])
         for line in calls:
             self.assertTrue(
-                line == "reload" or line.startswith("-q for_window ") or line == "-r -t get_version",
+                line in {"reload", "-r -t get_version", session} or line.startswith("-q for_window "),
                 line,
             )
         self.assertFalse((self.home / "pkill-called").exists())

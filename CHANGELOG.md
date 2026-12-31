@@ -18,6 +18,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
   la terminal instalar desde AUR (su receta se revisa a mano; quitar paquetes de AUR va en la ventana),
   `yay` y quitar juegos o mensajería sin haber elegido cuál.
+- **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
+  `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
+  arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
+  existentes la reciben al actualizar; cierra y abre la sesión. Al instalar desde una sesión de Sway
+  se lanza además el script de `sway-systemd`, para que `sway-session.target` y los portales no queden
+  inactivos hasta el siguiente inicio.
 - **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
   progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
   tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.

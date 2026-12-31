@@ -296,12 +296,13 @@ class LaunchTests(unittest.TestCase):
         path = "/home/test/apps/--foo ; ${HOME} %n.desktop"
         command = self.launcher["launch_command"](path, "/usr/bin/systemd-run", {
             "WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/sway test.sock", "TMPDIR": "/private/tmp",
+            "XDG_SESSION_TYPE": "wayland",
         })
         self.assertEqual(command, [
             "/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
             "-p", "Type=forking", "-p", "GuessMainPID=no", "-p", "ExitType=cgroup",
             "-p", "TimeoutStartSec=8s", "--setenv=WAYLAND_DISPLAY=wayland-1",
-            "--setenv=SWAYSOCK=/run/user/sway test.sock", "--",
+            "--setenv=SWAYSOCK=/run/user/sway test.sock", "--setenv=XDG_SESSION_TYPE=wayland", "--",
             "/usr/bin/gio", "launch", "--", path,
         ])
 
