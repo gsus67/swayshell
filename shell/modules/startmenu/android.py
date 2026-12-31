@@ -588,6 +588,7 @@ def remove(host):
             return result
     elif command is not None:
         print(t("startmenu.android_data_kept"))
+        task_progress.note(t("startmenu.android_data_kept"), keep=True)
     # data_command() leaves links alone, so what they point to is still on the disk: say where.
     kept = [t("startmenu.android_removed_link_kept", path=path, target=os.path.realpath(path))
             for path in data_paths() if path.is_symlink()]

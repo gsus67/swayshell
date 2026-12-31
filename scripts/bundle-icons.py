@@ -77,7 +77,8 @@ CANDIDATES = {
 }
 # Single-colour marks shipped on a solid tile: light glyph on a dark tile ("light") or dark glyph on a
 # white tile ("dark"). They become a black glyph with alpha so the shell can ink them like text.
-GLYPH_ON_TILE = {"chatgpt": "light", "codex": "light", "grok": "light", "opencode": "light", "hermes": "dark"}
+GLYPH_ON_TILE = {"chatgpt": "light", "codex": "light", "grok": "light", "opencode": "light", "hermes": "dark",
+                 "jq": "dark"}
 # Not downloaded from the web: taken from a Fedora package or copied from shell/icons/system.
 LOCAL_COPIES = frozenset({"audacity", "blender", "chromium", "firefox", "gimp", "inkscape", "kdenlive", "krita",
                           "neovim", "obs-studio", "wireshark"})

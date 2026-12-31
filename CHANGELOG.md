@@ -9,37 +9,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** ofrece **Aplicaciones
-  Android** (sin Play Store) y, aparte, **Aplicaciones Android con Play Store**. Un solo «Sí» instala el
-  paquete de Fedora, descarga Android con la barra de porcentaje y lo arranca; cada aplicación sale en el
-  menú y abre su ventana. El doble clic en un `.apk` lo instala, y rechaza con su motivo los que solo traen
-  código ARM. Hay botón **Actualizar Android** y **Eliminar → Compatibilidad** lo quita, preguntando aparte
-  antes de borrar aplicaciones y datos. La descarga viene de `ota.waydro.id` y de los servidores de
-  SourceForge, excepción añadida a la regla 1 y solo al pulsar Instalar o Actualizar. Con solo una gráfica
-  NVIDIA avisa y deja seguir. Si las imágenes que quedaron son de la otra variante (con o sin Play Store),
-  se sustituyen. El actualizador interno de Android se desactiva. Al instalar un `.apk` de una aplicación
-  que ya estaba, no se afirma que se haya actualizado. Antes de descargar (y de borrar imágenes), al
-  instalar y al actualizar, se comprueba que haya espacio; un `swayshell-apk.desktop` ajeno detiene la
-  instalación al empezar, con su motivo; y antes del «Sí» se muestra el paso que edita `waydroid.cfg` o
-  borra imágenes como administrador. Si `waydroid.cfg` no se puede interpretar, al instalar se escribe de
-  nuevo y Android se vuelve a descargar. Si al actualizar no había imágenes nuevas, se dice así. Si el doble
-  clic no consigue abrir el instalador, se avisa de que no se pudo abrir, sin culpar al `.apk`. Al quitarlo,
-  la sesión y el contenedor (`waydroid-container.service`) se paran antes de borrar nada, con el comando a la
-  vista antes del «Sí»; si el contenedor no se puede parar, no se quita ni se borra nada. Una carpeta de datos
-  enlazada no se sigue como administrador ni se borra (se dice la ruta y adónde apunta), y un
-  `mimeapps.list` enlazado tampoco se sigue: se limpia lo demás y se avisa. Los avisos de trabajo en curso
-  acaban en «…» y, al quitarlo en una terminal, también se dice que Android está quitado. En un equipo que no
-  es x86_64 se avisa de que hace falta uno. Si al final de instalar solo falla la asociación de los `.apk`,
-  el aviso lo dice así, con Android ya instalado. Una carpeta de datos enlazada, que al quitarlo se conserva,
-  tampoco cuenta ya como Android presente. El aviso de que no se pudo abrir el `.apk` dice qué hacer después;
-  si las imágenes vienen de otro origen no se ofrece **Actualizar Android**; la confirmación de actualizar
-  explica que para cambiar entre con y sin Play Store hay que quitarlo antes; y las filas de instalar y
-  actualizar dicen por qué esperan. Las descripciones de esas filas caben en una línea y dejan ver la
-  diferencia con y sin Play Store. Si se cancela la descarga antes de que Waydroid guarde de dónde
-  descargó, al volver a instalar se descarga de nuevo, con la variante elegida (#679). Sin probar todavía en un equipo real. Al volver a instalar, un lanzador de `.apk` que ya
-  era de swayshell se reescribe con la ruta de la copia actual (no se crea si no existe), su ruta está entre
-  los destinos que el instalador comprueba y la guía dice qué hace la desinstalación con él y con Android
-  (#679).
+- **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** las ofrece con o sin
+  Play Store; el doble clic instala un `.apk`, **Actualizar Android** actualiza y **Eliminar → Compatibilidad**
+  las quita, preguntando aparte antes de borrar los datos. Las imágenes vienen de `ota.waydro.id` y
+  SourceForge (excepción a la regla 1, solo al pulsar). Al quitarlas, la ventana avisa si conserva los datos o
+  si falla la simulación del borrado. Sin probar todavía en un equipo real.
+
+## v0.1.145
+
+- **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen
+  Browser muestran el icono de su web, empaquetado con el repositorio y con sus marcas en
+  `shell/icons/CREDITS`. Las demás entradas pendientes siguen con glifo porque su web no dio un icono
+  propio. El de jq va sin su fondo blanco y toma el color del texto del tema, para que no se vea como un
+  cuadrado blanco en tema oscuro.
 
 ## v0.1.144
 

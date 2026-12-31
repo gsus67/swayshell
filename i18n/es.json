@@ -1723,7 +1723,7 @@
   "startmenu.android_other_source": "Waydroid está configurado con otro origen de Android, así que no se actualiza desde aquí.",
   "startmenu.android_update_source": "Origen: ota.waydro.id y los servidores de SourceForge.",
   "startmenu.android_update_variant": "Actualizar no cambia entre con y sin Play Store: para cambiar, quítalo antes en Eliminar → Compatibilidad.",
-  "startmenu.android_update_confirm":"¿Actualizar Android? Se cerrarán las aplicaciones Android abiertas. [S/n]",
+  "startmenu.android_update_confirm": "¿Actualizar Android? Se cerrarán las aplicaciones Android abiertas. [S/n]",
   "startmenu.android_updated": "Android actualizado.",
   "startmenu.android_up_to_date": "No había imágenes nuevas de Android: no se ha actualizado nada.",
   "startmenu.android_apk_confirm": "¿Instalar «{name}» en Android? [S/n]",

@@ -20,6 +20,7 @@ MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
 import android
 import android_handler
+import maintenance
 
 
 def manifest(package):
@@ -369,6 +370,17 @@ class InstalledTest(AndroidTest):
                 (self.state / "waydroid.cfg").write_text(
                     f"[waydroid]\nsystem_ota = {root}system\nvendor_ota = {root}vendor\n", encoding="utf-8")
                 self.assertIs(android.state()["updatable"], expected)
+
+
+class MaintenanceErrorTest(unittest.TestCase):
+    def test_a_failed_removal_preview_gives_its_own_message(self):
+        for error in (maintenance.RemovalPreviewError, maintenance.ArchRemovalPreviewError):
+            with (self.subTest(error.__name__),
+                  patch.object(maintenance, "distribution", return_value="fedora"),
+                  patch.object(maintenance.android, "run", side_effect=error),
+                  patch.object(maintenance, "say") as say):
+                self.assertEqual(maintenance.execute_android("remove-android", ""), 1)
+                say.assert_called_once_with(error.message)
 
 
 class RemoveMessageTest(AndroidTest):
@@ -736,6 +748,11 @@ class RemoveTest(AndroidTest):
 
     def test_an_explicit_yes_deletes_the_data(self):
         self.assertEqual(self.remove("s"), [STOP_CONTAINER, ["remove-waydroid"], self.delete_data()])
+
+    def test_keeping_the_data_is_said_at_the_end_of_the_window_too(self):
+        note = self.patch(android.task_progress, "note")
+        self.remove("")
+        note.assert_any_call(android.t("startmenu.android_data_kept"), keep=True)
 
     def delete_data(self):
         return ["/usr/bin/sudo", "--", "/usr/bin/rm", "-rf", "--one-file-system", "--",

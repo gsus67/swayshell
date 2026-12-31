@@ -3600,7 +3600,10 @@ def execute_android(action, value):
         preview=lambda commands: removal_preview(commands), say=say)
     try:
         return android.run(action, value, host)
-    except (OSError, subprocess.SubprocessError, RemovalPreviewError, RuntimeError, ValueError):
+    except RemovalPreviewError as error:
+        say(error.message)
+        return 1
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
         say("startmenu.maintenance_unavailable")
         return 1
 
