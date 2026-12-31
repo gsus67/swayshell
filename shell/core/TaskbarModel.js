@@ -88,7 +88,8 @@ function workspaceGroups(values) {
 // the chrome-<name>-<profile> name the entry declares, without its leading and trailing underscores.
 function webApplication(window, catalog) {
     const instance = (window.instance ?? "").toLowerCase().replace(/^_+|_+$/g, "");
-    const browser = /^(chromium|google-chrome|brave)/i.exec(window.appId ?? "");
+    // The class is chromium, chrome or brave, alone or after a vendor name, plus any suffix.
+    const browser = /^(?:[a-z]+-)?(chromium|chrome|brave)\b/i.exec(window.appId ?? "");
     if (!instance || !browser) return null;
     const prefix = browser[1].toLowerCase() === "brave" ? "brave" : "chrome";
     const matches = catalog.filter(app => {

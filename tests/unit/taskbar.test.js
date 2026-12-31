@@ -170,7 +170,7 @@ assert.deepEqual(grouped.map(item => [item.application?.id, item.pinned, item.wi
 const pathApp = {id: 'path.desktop', startupClass: 'chrome-www.xbox.com__play-Default'};
 const slashApp = {id: 'slash.desktop', startupClass: 'chrome-example.org__a_b_-Profile_1'};
 assert.equal(model.application(x11('www.xbox.com__play'), [browser, webApp, pathApp]), pathApp);
-assert.equal(model.application(x11('example.org__a_b', 'Google-chrome'), [slashApp]), slashApp);
+assert.equal(model.application(x11('example.org__a_b', 'Vendor-chrome-beta'), [slashApp]), slashApp);
 const braveApp = {id: 'brave.desktop', startupClass: 'brave-web.whatsapp.com__-Default'};
 assert.equal(model.application(x11('web.whatsapp.com', 'Brave-browser'), [webApp, braveApp]), braveApp);
 assert.equal(model.application(webX11, [browser, braveApp]), browser);
