@@ -11,8 +11,7 @@ saldría en verde.
 
 Por qué se parte un módulo: `test_install` pesa 715 s él solo (más de un tercio de la suite) y su única clase no se
 puede repartir entera: el shard que lo recibía tardaba 24-30 min en CI y a veces se cancelaba por tiempo (#529).
-Repartido, los cuatro shards tardaron en CI (#530, con la instalación de las dependencias) 10 min 48 s, 15 min 48 s,
-12 min 19 s y 12 min 42 s.
+`test_display` (251 s) se parte porque, con 8 shards, él solo casi llenaría uno.
 Cada módulo de `SPLIT_MODULES` se reparte por pruebas (`Clase.test_y`, descubiertas leyendo el código fuente con
 `ast`, sin importarlo) y su peso de `WEIGHTS` se divide a partes iguales entre ellas.
 
@@ -39,7 +38,7 @@ UNIT = "tests/unit"
 # Módulos que se reparten prueba a prueba en lugar de ir enteros a un shard (#529): los que pesan tanto que un shard
 # con ellos solos se pasa del tiempo que se quiere para todos. `test_ci_shards` exige que ningún shard supere a la
 # media más un 5 %, así que un módulo nuevo y lento hace fallar esa prueba hasta que se añade aquí.
-SPLIT_MODULES = frozenset({"tests.unit.test_install"})
+SPLIT_MODULES = frozenset({"tests.unit.test_display", "tests.unit.test_install"})
 
 # Módulos lentos (20 s o más) y su duración medida en local, módulo a módulo, en #500: 2030 s en total.
 # Se mantiene a mano: un módulo que ya no existe en `tests/unit` hace fallar `test_ci_shards`.

@@ -19,21 +19,20 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 # isort: split
 from tests import ci_shards
 
-SHARDS = 4  # shards del workflow unit.yml (#500); `test_the_workflow_matrix_has_this_many_shards` lo comprueba
+SHARDS = 8  # shards del workflow unit.yml; `test_the_workflow_matrix_has_this_many_shards` lo comprueba
 SCRIPT = ROOT / "tests" / "ci_shards.py"
-TOTALS = range(1, 7)
-# Proporción entre el tiempo en CI y el local (suma de WEIGHTS). Los módulos, en general, tardan un 45 % más (medido
-# con tres shards en el run 52066292146 de #500). `test_install` es bastante más lento en CI: con 715 s locales, el
-# paso de pruebas tardó 25 min 16 s (2,1 veces) en el segundo intento del run 52201005503, y en el primero el job se
-# canceló a los 30 min con las pruebas sin terminar (al menos 2,46 veces). 2,5 es una elección prudente por encima de
-# lo medido. El factor va con el módulo, esté partido o entero, para que volver a juntarlo haga fallar la prueba.
-CI_SLOWDOWN = 1.45
+TOTALS = range(1, 10)
+# Proporción entre el tiempo en CI y el local (suma de WEIGHTS), calibrada con el run 52865974623: con 4 shards, el
+# más lento tardó 22,35 min con unos 9 min locales de carga, y las proporciones anteriores (1,45 y 2,5) preveían unos
+# 16 min, así que la prueba no avisó. Las dos se suben en la misma medida (cerca de 1,45 veces): 2,1 en general y 3,6
+# para `test_install`, que en CI es bastante más lento que el resto (#500, #529). El factor va con el módulo, esté
+# partido o entero, para que volver a juntarlo haga fallar la prueba.
+CI_SLOWDOWN = 2.1
 SLOW_MODULE = "tests.unit.test_install"
-SLOW_SLOWDOWN = 2.5
-# 18 min: el 60 % del límite de 30 min del job. Medido en #530 con el reparto actual y la instalación incluida, los
-# cuatro shards tardaron 10 min 48 s, 15 min 48 s, 12 min 19 s y 12 min 42 s: los 15 min que se pensaron al principio
-# no eran realistas (el peor ya los pasaba), y 18 min sigue dejando margen frente al límite.
-CI_BUDGET_SECONDS = 18 * 60
+SLOW_SLOWDOWN = 3.6
+# 15 min: la mitad del límite de 30 min del job. Con 8 shards la estimación del más lento ronda los 12 min; con 4
+# pasa de 22 min, así que la prueba da la alarma con la matriz que de verdad se quedó corta.
+CI_BUDGET_SECONDS = 15 * 60
 
 
 def expected_ci_seconds(shard, units):
@@ -487,7 +486,7 @@ class AssignmentTest(unittest.TestCase):
     def test_no_shard_is_expected_to_pass_the_time_budget_of_a_job(self):
         # #529: el shard con `test_install` entero tardaba 24-30 min en CI y se cancelaba por tiempo. Con el peso
         # medido en local y las proporciones de CI (una en general y otra para `test_install`, partido o entero),
-        # ninguno pasa de 18 min (la prueba da la alarma antes de que lo haga el workflow si la suite crece sin que
+        # ninguno pasa de 15 min (la prueba da la alarma antes de que lo haga el workflow si la suite crece sin que
         # crezca la matriz).
         units = ci_shards.units()
         for index, shard in enumerate(ci_shards.assign(units, SHARDS), start=1):
@@ -600,8 +599,9 @@ class CommandLineTest(unittest.TestCase):
         )
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertEqual(done.stdout.splitlines(), ci_shards.assign(ci_shards.units(), SHARDS)[1])
-        failed = subprocess.run(
-            [sys.executable, "-B", "tests/ci_shards.py", "500", "500"],
+        total = str(len(ci_shards.units()) + 1)  # más shards que unidades: el último queda vacío
+        failed = subprocess.run(  # noqa: S603 - this interpreter and the repository script
+            [sys.executable, "-B", "tests/ci_shards.py", total, total],
             cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
         )
         self.assertEqual((failed.returncode, failed.stdout), (1, ""))
