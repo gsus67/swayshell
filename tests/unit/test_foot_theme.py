@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -130,6 +132,16 @@ class FootThemeTests(unittest.TestCase):
     def test_eight_digit_palette_colors_drop_the_alpha_prefix(self):
         palette = dict(PALETTE, base="#ff202020")
         self.assertIn("background=202020\n", theme_ini(palette))
+
+    def test_values_that_would_break_the_fragment_are_refused(self):
+        for change in ({"critical": "zzzzzz"}, {"base": "#202020\nshell=x"}, {"font": "Mono\nshell=x"},
+                       {"font": "Mono:size=99"}, {"spacing": "8"}, {"spacing": 65}, {"spacing": -1}):
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError):
+                    theme_ini(dict(PALETTE, **change))
+                with redirect_stderr(StringIO()):
+                    self.assertEqual(apply_foot_theme(self.config_dir, dict(PALETTE, **change)), ("palette", False))
+                self.assertFalse(self.foot_dir.exists())
 
     def test_apply_writes_the_fragment_and_a_stub_only_when_foot_ini_is_missing(self):
         self.assertEqual(apply_foot_theme(self.config_dir, PALETTE), ("written", True))

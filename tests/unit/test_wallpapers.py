@@ -84,8 +84,14 @@ class WallpaperTests(unittest.TestCase):
         (directory / "config.json").write_text(
             json.dumps({"idle": {"screenOff": minutes}}), encoding="utf-8")
 
-    def refresh(self, value):
-        """Run refresh_listener on the temporary Sway config with the live tools mocked."""
+    def refresh(self, value, current=(101,), older=()):
+        """Run refresh_listener on the temporary Sway config with the live tools mocked.
+
+        `current` are the PIDs running the configured listener and `older` the ones of earlier versions.
+        """
+        def running(variants):
+            return list(current) if len(variants) == 1 else sorted([*current, *older])
+
         lock = bg.lock_listener_command()
         variants = bg.managed_variants("/usr/bin/swayidle", lock, "/usr/bin/swaymsg")
         environment = {"XDG_CONFIG_HOME": str(self.home / ".config"),
@@ -93,13 +99,15 @@ class WallpaperTests(unittest.TestCase):
         with patch.dict(os.environ, environment), \
                 patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
                 patch("swayshell.wallpapers.stop_managed_listener", return_value=[]) as stop, \
+                patch("swayshell.wallpapers.managed_listener_pids", side_effect=running), \
                 patch("swayshell.wallpapers.apply_live", return_value=True) as live:
             result = bg.refresh_listener(value, home=self.home)
         return result, stop, live, variants
 
     def seed_listener(self, screen_off):
         self.sway_config.write_bytes(
-            self.original_sway.replace(END, self.expected_listener(screen_off) + b"\n" + END))
+            self.original_sway.replace(
+                END, bg.IDLE_MARKER + b"\n" + self.expected_listener(screen_off) + b"\n" + END))
 
     @staticmethod
     def write_process(proc, pid, argv, uid=None):
@@ -266,8 +274,10 @@ class WallpaperTests(unittest.TestCase):
         original.unlink()
         self.assertEqual([image["path"] for image in bg.catalog(self.home, assets, self.library)], [str(stored)])
 
+    # Without swayidle no listener line is added, whatever the host has installed.
+    @patch("swayshell.wallpapers.executable", return_value=None)
     @patch("swayshell.wallpapers.apply_live", return_value=True)
-    def test_both_writes_backup_and_restore(self, live):
+    def test_both_writes_backup_and_restore(self, live, _):
         image = self.image("forest with spaces.png")
         self.assertEqual(self.change("apply", "both", "fit", str(image)), "wallpaper.saved")
         copied, = list(self.library.iterdir())
@@ -300,8 +310,9 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(live.call_args_list[-1].args, (["reload"],))
         self.assertEqual(live.call_count, 4)
 
+    @patch("swayshell.wallpapers.executable", return_value=None)
     @patch("swayshell.wallpapers.apply_live", return_value=False)
-    def test_restore_keeps_managed_default_wallpaper(self, live):
+    def test_restore_keeps_managed_default_wallpaper(self, live, _):
         expected_default = os.fsencode(f'output * bg "{self.assets / "swayshell-maple-1.png"}" fill')
         self.assertEqual(bg.default_desktop_line(), expected_default)
         self.assertEqual(bg.default_desktop_line(self.home / "missing.png"), b"output * bg #000000 solid_color")
@@ -319,8 +330,9 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(self.sway_config.read_bytes(), original)
         self.assertEqual(live.call_args.args, (["reload"],))
 
+    @patch("swayshell.wallpapers.executable", return_value=None)
     @patch("swayshell.wallpapers.apply_live", return_value=False)
-    def test_offline_saves_and_lock_target_does_not_touch_sway(self, live):
+    def test_offline_saves_and_lock_target_does_not_touch_sway(self, live, _):
         self.assertEqual(self.change("apply", "lock", "solid", "#001122"), "wallpaper.saved")
         self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
         live.assert_not_called()
@@ -696,6 +708,25 @@ class WallpaperTests(unittest.TestCase):
         stop.assert_not_called()
         live.assert_not_called()
 
+    def test_refresh_listener_relaunches_a_listener_that_is_not_running_as_configured(self):
+        self.seed_listener(5)
+        saved = self.sway_config.read_bytes()
+        for current, older in (((), ()), ((101,), (102,))):
+            with self.subTest(current=current, older=older):
+                result, stop, live, variants = self.refresh("5", current=current, older=older)
+                self.assertTrue(result)
+                stop.assert_called_once_with(variants)
+                live.assert_called_once()
+                self.assertEqual(live.call_args.args[0][0], "exec")
+                self.assertEqual(self.sway_config.read_bytes(), saved)
+        self.check_reload.assert_not_called()
+
+    def test_refresh_listener_does_not_wait_forever_for_the_configuration_lock(self):
+        self.seed_listener(5)
+        with patch("swayshell.wallpapers.config_lock", wraps=config_lock) as lock:
+            self.refresh("5")
+        lock.assert_called_once_with(10)
+
     @patch("swayshell.wallpapers.apply_live", return_value=True)
     def test_restore_puts_both_files_back_when_sway_rejects_the_configuration(self, live):
         self.change("apply", "both", "solid", "#AABBCC")
@@ -940,6 +971,90 @@ class WallpaperTests(unittest.TestCase):
                 stopped = bg.stop_managed_listener([managed], proc=proc)
             self.assertEqual(stopped, [101])
             self.assertEqual(killed, [(101, signal.SIGTERM)])
+
+    def test_stop_managed_listener_never_signals_a_pid_that_changed_hands(self):
+        lock = bg.lock_listener_command()
+        managed = bg.listener_arguments("/usr/bin/swayidle", lock, screen_off=10, swaymsg="/usr/bin/swaymsg")
+        other = b"sleep\0infinity\0"
+        with TemporaryDirectory() as directory:
+            proc = Path(directory)
+            self.write_process(proc, 101, managed)
+            cmdline = proc / "101/cmdline"
+            original = cmdline.read_bytes()
+            killed, sleeps = [], []
+
+            def kill(pid, signal_number):
+                killed.append((pid, signal_number))
+
+            # Reused between the listing and the first signal: none is sent.
+            cmdline.write_bytes(other)
+            with patch("swayshell.wallpapers.managed_listener_pids", return_value=[101]), \
+                    patch("swayshell.wallpapers.os.kill", side_effect=kill):
+                self.assertEqual(bg.stop_managed_listener([managed], proc=proc), [])
+            self.assertEqual(killed, [])
+
+            # Reused right after SIGTERM, and during the last wait: never SIGKILL.
+            for changes_at in (0, 20):
+                with self.subTest(changes_at=changes_at):
+                    cmdline.write_bytes(original)
+                    killed.clear()
+                    sleeps.clear()
+
+                    def sleep(_, changes_at=changes_at):
+                        sleeps.append(None)
+                        if len(sleeps) == changes_at:
+                            cmdline.write_bytes(other)
+
+                    def term(pid, signal_number, changes_at=changes_at):
+                        kill(pid, signal_number)
+                        if not changes_at:
+                            cmdline.write_bytes(other)
+
+                    with patch("swayshell.wallpapers.os.kill", side_effect=term), \
+                            patch("swayshell.wallpapers.time.sleep", side_effect=sleep):
+                        bg.stop_managed_listener([managed], proc=proc)
+                    self.assertEqual(killed, [(101, signal.SIGTERM)])
+
+            # A listener that ignores SIGTERM is still killed.
+            cmdline.write_bytes(original)
+            killed.clear()
+            with patch("swayshell.wallpapers.os.kill", side_effect=kill), \
+                    patch("swayshell.wallpapers.time.sleep"):
+                bg.stop_managed_listener([managed], proc=proc)
+            self.assertEqual(killed, [(101, signal.SIGTERM), (101, signal.SIGKILL)])
+
+    def test_the_command_line_of_a_process_keeps_its_empty_arguments(self):
+        managed = bg.listener_arguments(
+            "/usr/bin/swayidle", bg.lock_listener_command(), screen_off=10, swaymsg="/usr/bin/swaymsg")
+        with TemporaryDirectory() as directory:
+            proc = Path(directory)
+            self.write_process(proc, 101, ["a", "", "b", ""])
+            self.write_process(proc, 102, [*managed, ""])
+            self.assertEqual(bg.process_command(101, proc=proc), ["a", "", "b", ""])
+            self.assertEqual(bg.managed_listener_pids([managed], proc=proc), [])
+
+    def test_a_dangling_sway_config_does_not_hide_the_one_sway_loads(self):
+        legacy = self.home / ".sway/config"
+        legacy.parent.mkdir()
+        legacy.symlink_to(self.base / "gone")
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative"}):
+            self.assertEqual(bg.sway_config_path(self.home), self.home / ".config/sway/config")
+        self.assertEqual(bg.sway_config_path(self.home), self.xdg / "sway/config")
+        with self.assertRaisesRegex(bg.WallpaperError, "^wallpaper.invalid_config$"):
+            # An existing link whose target cannot be resolved.
+            loop = self.base / "loop"
+            loop.symlink_to(loop)
+            bg.ConfigEdit.prepare(loop, lambda original: original)
+
+    def test_the_menu_reads_the_sway_config_behind_a_dangling_link(self):
+        legacy = self.home / ".sway/config"
+        legacy.parent.mkdir()
+        legacy.symlink_to(self.base / "gone")
+        with patch.object(Path, "home", return_value=self.home), \
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config")}), \
+                patch.object(wallpaper_cli, "current_wallpapers", return_value={}) as current:
+            wallpaper_cli.execute("current", [])
+        self.assertEqual(current.call_args.args[0], self.sway_config)
 
     @patch("swayshell.wallpapers.run_command", return_value=True)
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")

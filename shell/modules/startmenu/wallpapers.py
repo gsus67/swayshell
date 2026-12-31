@@ -1,7 +1,6 @@
 """Entry point for the menu's wallpaper and screen-lock operations."""
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +21,7 @@ from swayshell.wallpapers import (  # noqa: E402 - lib goes on sys.path first
     lock_session,
     lock_session_fallback,
     session_command,
+    sway_config_path,
     write_lock_state,
 )
 
@@ -45,8 +45,7 @@ def execute(action, arguments):
     assets = ROOT / "assets/wallpapers"
     library = xdg_dir("XDG_DATA_HOME", ".local/share") / "wallpapers"
     config_home = xdg_dir("XDG_CONFIG_HOME", ".config").parent
-    legacy = home / ".sway/config"
-    sway_config = legacy if os.path.lexists(legacy) else config_home / "sway/config"
+    sway_config = sway_config_path(home)
     lock_config = config_home / "swaylock/config"
     if action == "current" and not arguments:
         return {"current": current_wallpapers(sway_config, lock_config, home=home)}
