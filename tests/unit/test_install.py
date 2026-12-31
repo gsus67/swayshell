@@ -68,7 +68,7 @@ CATALOG_MANAGED = {
     "yay", "xfconf-query", "google-chrome", "google-chrome-stable", "google-chrome-beta",
     "google-chrome-unstable", "brave", "brave-browser", "brave-browser-stable",
     "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
-    "nautilus",
+    "nautilus", "waydroid",
 }
 # Catalog browsers without a distribution package (executable -> catalog key): the start menu gets them
 # from Flathub when the person asks. A test checks that the catalog still declares them that way.

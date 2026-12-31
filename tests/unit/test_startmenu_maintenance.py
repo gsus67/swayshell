@@ -120,6 +120,25 @@ class MaintenanceTests(unittest.TestCase):
                 for mock in (*forbidden.values(), run, popen, prompt):
                     mock.assert_not_called()
 
+    def test_android_removal_is_offered_only_on_fedora(self):
+        inventory = self.helper["removal_inventory"]
+        functions = inventory.__globals__
+        nothing = {name: lambda *_args: None for name in (
+            "package_context", "gaming_removal", "ai_removal_command", "localsend_removal", "tool_removal")}
+        for system, offered in (("fedora", True), ("arch", False)):
+            with (
+                self.subTest(system=system),
+                patch.dict(functions, {
+                    **nothing, "os_release": lambda *, system=system: {"ID": system},
+                    "flatpak_catalog": lambda _remote: [], "web_app_entries": dict, "removable_tools": set,
+                    "owns_umu_zipapp": lambda: False, "removable_modules": lambda _directory: [],
+                }),
+                patch.object(functions["exe_thumbnail"], "registered", return_value=False),
+                patch.object(functions["windows_vm"], "read_state", return_value=None),
+                patch.object(functions["android"], "state", return_value={"present": True}),
+            ):
+                self.assertIs(inventory()["android"], offered)
+
     def test_aur_catalog_runs_only_on_arch(self):
         execute_catalog = self.helper["execute_catalog"]
         for action in ("install-aur", "remove-aur"):

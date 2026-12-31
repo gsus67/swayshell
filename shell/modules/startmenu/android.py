@@ -48,7 +48,7 @@ SESSION_TIMEOUT = 180
 RELAUNCH_SECONDS = 10
 UPDATER_OFF = "waydroid.updater.disabled"
 # Runs as root. Turns off the updater inside Android (rule 3) in the properties Waydroid applies. With
-# image paths, they are of another variant: they go, and what Waydroid noted of their download too.
+# image paths, they are of no use: they go, and what Waydroid noted of their download too.
 PREPARE_SCRIPT = """
 import configparser, os, sys, tempfile
 path, stale = sys.argv[1], sys.argv[2:]
@@ -90,7 +90,7 @@ def images():
 
 def installed():
     """Ready to use: the images are there and the .apk files open with us."""
-    return images() and android_handler.registered()
+    return os.path.isfile(WAYDROID) and images() and android_handler.registered()
 
 
 def data_directory():
@@ -328,8 +328,9 @@ def install(variant, host):
     present = images()
     configured = (STATE / "waydroid.cfg").is_file()
     kind = stored_type()
-    # Images of the other variant are replaced; so is a configuration of another site that has none.
-    replace = (bool(kind) and kind != SYSTEM_TYPES[variant]) or (configured and not kind and not present)
+    # Images of the other variant are replaced. A configuration without images goes too: with the dates
+    # it noted, Waydroid would download nothing.
+    replace = (bool(kind) and kind != SYSTEM_TYPES[variant]) or (configured and not present)
     download_needed = replace or not present or not configured
     prepare = download_needed or not updater_disabled()
     stale = [str(STATE / "images" / name) for name in ("system.img", "vendor.img")] if replace else []
@@ -380,7 +381,7 @@ def install(variant, host):
 
 
 def update(host):
-    if not installed() or not os.path.isfile(WAYDROID):
+    if not installed():
         host.say("startmenu.android_apk_not_installed")
         return 1
     if not official_channels():
@@ -418,7 +419,7 @@ def install_apk(value, host):
     except android_handler.ApkError as error:
         host.say(error.key)
         return 1
-    if not installed() or not os.path.isfile(WAYDROID):
+    if not installed():
         host.say("startmenu.android_apk_not_installed")
         return 1
     name = "".join(char for char in os.path.basename(value) if char.isprintable())

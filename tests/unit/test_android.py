@@ -165,6 +165,19 @@ class VariantTest(AndroidTest):
         self.assertEqual(commands, [])
         self.download.assert_not_called()
 
+    def test_missing_images_are_downloaded_again_without_the_stored_dates(self):
+        for missing in (self.images, self.images[:1]):
+            with self.subTest(len(missing)):
+                self.store("GAPPS")
+                for image in missing:
+                    image.unlink()
+                self.elevated.reset_mock()
+                self.download.reset_mock()
+                commands, printed = self.install("gapps")
+                self.assertEqual(commands, [android.prepare_command([str(image) for image in self.images])])
+                self.assertEqual(self.download.call_args.args[1], android.init_command("gapps"))
+                self.assertNotIn(android.t("startmenu.android_replace"), printed)
+
     def test_the_updater_is_turned_off_without_downloading(self):
         self.store("VANILLA", off=False)
         commands, _printed = self.install("")
@@ -182,13 +195,27 @@ class VariantTest(AndroidTest):
         path = self.state / "waydroid.cfg"
         path.write_text("[waydroid]\nsystem_datetime = 5\n[properties]\nro.kept = 1\n", encoding="utf-8")
         subprocess.run([sys.executable, "-I", "-c", android.PREPARE_SCRIPT, str(path), str(self.images[0]),
-                        str(self.state / "images/missing.img")], check=True)
+                        str(self.state / "images/missing.img")], check=True)  # noqa: S603
         self.assertFalse(self.images[0].exists())
         parser = android.configuration()
         self.assertFalse(parser.has_section("waydroid"))
         self.assertEqual(parser["properties"]["ro.kept"], "1")
         self.assertTrue(android.updater_disabled())
         self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+
+class InstalledTest(AndroidTest):
+    def test_without_the_package_it_is_offered_for_installation_again(self):
+        (self.state / "images").mkdir()
+        for name in ("system.img", "vendor.img"):
+            (self.state / "images" / name).touch()
+        self.patch(android.android_handler, "registered", return_value=True)
+        self.patch(android, "WAYDROID", str(self.waydroid))
+        self.assertTrue(android.state()["installed"])
+        self.waydroid.unlink()
+        self.assertEqual(android.state(), {"installed": False, "present": True})
+        self.assertEqual(android.update(self.host()), 1)
+        self.assertEqual(self.said, ["startmenu.android_apk_not_installed"])
 
 
 class BlockerTest(AndroidTest):

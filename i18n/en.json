@@ -1721,7 +1721,7 @@
   "startmenu.android_replace": "The Android images that are there are of the other variant: they are replaced. Applications and data are kept.",
   "startmenu.android_updater_off": "The updater inside Android is turned off: Android is only updated from here.",
   "startmenu.android_apk_unconfirmed": "“{name}” was sent to Android, but Waydroid cannot confirm that it was applied: check the version in the application.",
-  "startmenu.android_data_confirm":"Delete Android applications and data too? They cannot be recovered. [y/N]",
+  "startmenu.android_data_confirm": "Delete Android applications and data too? They cannot be recovered. [y/N]",
   "startmenu.android_data_kept": "Android data is kept; if you install it again, it is reused.",
   "startmenu.android_remove_confirm": "Remove Android apps and Waydroid? [Y/n]",
   "startmenu.android_removed": "Android removed.",

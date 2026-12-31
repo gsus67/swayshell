@@ -1721,7 +1721,7 @@
   "startmenu.android_replace": "Las imágenes de Android que hay son de la otra variante: se sustituyen. Las aplicaciones y los datos se conservan.",
   "startmenu.android_updater_off": "Se desactiva el actualizador interno de Android: solo se actualiza desde aquí.",
   "startmenu.android_apk_unconfirmed": "«{name}» se envió a Android, pero Waydroid no permite confirmar que se haya aplicado: comprueba la versión en la aplicación.",
-  "startmenu.android_data_confirm":"¿Borrar también las aplicaciones y los datos de Android? No se pueden recuperar. [s/N]",
+  "startmenu.android_data_confirm": "¿Borrar también las aplicaciones y los datos de Android? No se pueden recuperar. [s/N]",
   "startmenu.android_data_kept": "Los datos de Android se conservan; si vuelves a instalarlo, se reutilizan.",
   "startmenu.android_remove_confirm": "¿Quitar las aplicaciones Android y Waydroid? [S/n]",
   "startmenu.android_removed": "Android quitado.",

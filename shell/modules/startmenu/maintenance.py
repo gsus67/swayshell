@@ -3542,7 +3542,7 @@ def removal_inventory():
         "localsend": any(localsend_removal(scope) for scope in FLATPAK_SCOPES),
         "bitwarden": any(tool_removal("bitwarden", scope) for scope in FLATPAK_SCOPES),
         "rustdesk": any(tool_removal("rustdesk", scope) for scope in FLATPAK_SCOPES),
-        "android": android.state()["present"],
+        "android": distribution() == "fedora" and android.state()["present"],
         "modules": removable_modules(xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"),
     }
 
