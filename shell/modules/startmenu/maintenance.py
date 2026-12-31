@@ -53,7 +53,13 @@ from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import CORE_MODULES, MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
-from webicons import IMAGE_EXTENSIONS, bundled_icon_file, bundled_icons, favicon
+from webicons import (
+    IMAGE_EXTENSIONS,
+    LocalSite,
+    bundled_icon_file,
+    bundled_icons,
+    favicon,
+)
 
 SUDO = "/usr/bin/sudo"
 TIMEDATECTL = "/usr/bin/timedatectl"
@@ -237,6 +243,9 @@ FLATPAK_REF = re.compile(
 WEB_URL = re.compile(r"https://(?:[a-zA-Z0-9._~:/?#\[\]!&'()*+,;=@-]|%[a-fA-F0-9]{2})+")
 HOST_LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 WEB_MARKER = "X-Swayshell-WebApp"
+# The private networks of a home or office: not loopback, link-local (cloud metadata) or shared space.
+LOCAL_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+LOCAL_SUFFIXES = (".local", ".lan")
 WEB_ID = re.compile(r"io\.github\.swayshell\.WebApp\.app[a-f0-9]{32}\.desktop")
 MESSAGING = (
     ("Telegram", "org.telegram.desktop"),
@@ -1897,6 +1906,37 @@ def valid_favicon_url(url):
     return bool(public_addresses(parsed.hostname or "", parsed.port or 443))
 
 
+def local_addresses(host, port):
+    """The addresses of a local network server: a private address, or a .local or .lan name that resolves
+    only to private ones. Else (). Only for these does the favicon download accept any certificate."""
+    host = host.rstrip(".").lower()
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return (host,) if any(ip in network for network in LOCAL_NETWORKS) else ()
+    if not host.endswith(LOCAL_SUFFIXES):
+        return ()
+    try:
+        results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return ()
+    addresses = []
+    for _, _, _, _, sockaddr in results:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0].split("%", 1)[0])
+        except ValueError:
+            return ()
+        if ip.version == 6 and ip.is_link_local:
+            continue  # mDNS answers with them too; they are never connected to.
+        if not any(ip in network for network in LOCAL_NETWORKS):
+            return ()
+        if str(ip) not in addresses:
+            addresses.append(str(ip))
+    return tuple(addresses)
+
+
 def valid_web_name(name):
     return (0 < len(name) <= 80 and name == name.strip() and any(char.isalnum() for char in name)
             and all(char.isalnum() or char in " .,!&'()+_-" for char in name))
@@ -2082,7 +2122,13 @@ def launcher_icon(url):
     """
     if entry_id := PACKAGED_LAUNCHER_ICONS.get(url):
         return bundled_icon_file(entry_id)
-    return favicon(CURL, url, valid_favicon_url, public_addresses) if available(CURL) else ("", b"")
+    if not available(CURL):
+        return "", b""
+    parsed = urlsplit(url)
+    port = parsed.port or 443
+    if addresses := local_addresses(parsed.hostname, port):
+        return favicon(CURL, url, valid_web_url, LocalSite(parsed.hostname, port, addresses))
+    return favicon(CURL, url, valid_favicon_url, public_addresses)
 
 
 def web_app_mutation(arguments):

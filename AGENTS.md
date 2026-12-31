@@ -63,6 +63,13 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    sin seguir redirecciones, comprobando antes que el nombre resuelve a direcciones
    públicas y con límite de tamaño; lo descargado se valida y no se ejecuta. Nada
    automático ni al arrancar; los accesos del catálogo usan su icono empaquetado.
+   Única salvedad, el servidor de la red local que la persona escribe (una IP
+   privada, o un nombre `.local` o `.lan` que solo resuelve a direcciones privadas):
+   solo para ese nombre y puerto se admite cualquier certificado, también
+   autofirmado, se conecta a sus direcciones privadas y la página sigue como mucho
+   cinco redirecciones del mismo origen; sin cookies ni credenciales. La salvedad
+   vale exclusivamente para coger el icono del sitio (la página y su manifiesto
+   solo se leen para encontrarlo; no se guardan ni se ejecutan) y para nada más.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
