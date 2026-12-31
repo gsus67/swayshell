@@ -403,9 +403,15 @@ import qs.core
 import "modules/workspaces" as Workspaces
 
 ShellRoot {
-    Item {
+    // Without a window the button's Column never lays the narrowed name out again.
+    FloatingWindow {
+        implicitWidth: 400
+        implicitHeight: 100
+
         Workspaces.Widget {
             id: bar
+            x: 100
+            y: 40
             width: implicitWidth
             height: Theme.controlHeight
             settings: ({count: 1})
@@ -432,7 +438,8 @@ ShellRoot {
             console.log("RESULT " + JSON.stringify({least: Math.round(10 * Theme.barScale),
                 buttons: Array.from(buttons).map(button => {
                     const mark = button.children.find(item => item.objectName === "stateMark");
-                    return {visible: mark.visible, line: mark.width, caption: button.children[1].width};
+                    return {visible: mark.visible, line: mark.width, caption: button.children[1].width,
+                        button: button.width};
                 })}));
             Qt.quit();
         }
@@ -448,6 +455,8 @@ ShellRoot {
         self.assertTrue(named["visible"])
         self.assertEqual(digit["line"], result["least"])
         self.assertEqual(named["line"], math.ceil(named["caption"]))
+        # The name really is elided to the narrowed button.
+        self.assertLessEqual(named["line"], math.ceil(named["button"]))
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_in_use_line_spans_a_long_workspace_name(self):
@@ -458,9 +467,15 @@ import qs.core
 import "modules/workspaces" as Workspaces
 
 ShellRoot {
-    Item {
+    // Without a window the button's Column never lays the narrowed name out again.
+    FloatingWindow {
+        implicitWidth: 400
+        implicitHeight: 100
+
         Workspaces.Widget {
             id: bar
+            x: 100
+            y: 40
             width: implicitWidth
             height: Theme.controlHeight
             settings: ({count: 1})
