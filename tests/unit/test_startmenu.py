@@ -281,7 +281,7 @@ class ProportionTests(unittest.TestCase):
             with self.subTest(parent=parent):
                 self.assertIn(parent, panel_source)
         self.assertIn('active: panel.page === "autologin"', panel_source)
-        self.assertIn("sourceComponent: SecurityPage {}", panel_source)
+        self.assertIn("sourceComponent: SecurityPage {", panel_source)
         settings_source = (ROOT / "shell/modules/settings/Panel.qml").read_text(encoding="utf-8")
         for duplicate in ('key: "security"', 'SecurityPage', '"startmenu.firewall"',
                           '"startmenu.disks"', '"startmenu.autologin"'):
@@ -1738,12 +1738,12 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertTrue(record.is_file(), output)
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), [literal])
         self.assertFalse(marker.exists())
-        for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging"):
+        for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging",
+                       "remove-user-packages"):
             self.assertFalse((self.root / f"{action}.args.json").exists(), action)
         for action, value, title, entrypoint in (
             ("timezone", "America/Mexico_City", "Time zone", "run"),
             ("install-package", "example", "Install · Packages", "run"),
-            ("remove-user-packages", "", "Remove · Installed by you", "run"),
             ("steam", "", "Steam", "run"),
             ("shell-update", "", "Update swayshell", "run"),
             ("add-flathub", "", "Add Flathub", "run"),
@@ -3555,7 +3555,7 @@ ShellRoot {
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
+                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers,cybersecurity",
                     "wrong Install subentries");
                 for (const [index, label] of [[1, "Web apps"], [2, "Flatpak"], [3, "Messaging"]]) {
                     const row = root.findButton(panel, label);
@@ -3593,18 +3593,18 @@ ShellRoot {
                     {distribution: "arch", manager: "arch", native_installer: true, aur_supported: true,
                         flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers,cybersecurity",
                     "Arch with an AUR helper must keep Flatpak");
                 root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation"
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers,cybersecurity"
                     && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {native_installer: false, aur_supported: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
+                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation,browsers,cybersecurity",
                     "systems without a native installer must hide native package and AUR entries");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {native_installer: true});
                 host.press(Qt.Key_Escape);
@@ -3641,6 +3641,8 @@ ShellRoot {
                     const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
                         && (entry.id !== "development" || panel.removals.mise || panel.removals.development?.length)
                         && (entry.id !== "creation" || panel.removals.creation?.length)
+                        && (entry.id !== "browsers" || panel.removals.browsers?.length)
+                        && (entry.id !== "cybersecurity" || panel.removals.cybersecurity?.length)
                         && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden
                             || panel.removals.rustdesk || panel.removals.windows_vm));
                     const remove = panel.pages.remove;
@@ -3698,6 +3700,9 @@ ShellRoot {
                 host.press(Qt.Key_Return);
                 phase = 17;
             } else if (phase === 17 && !host.isOpen) {
+                root.require(catalog.visible && catalog.catalog === "remove-user-packages",
+                    "the packages to remove are not picked in the package window");
+                catalog.visible = false;
                 widget.widget.togglePanel();
                 phase = 917;
             } else if (phase === 917 && host.isOpen && panel.maintenanceData.terminal) {

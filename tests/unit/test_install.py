@@ -70,6 +70,27 @@ CATALOG_MANAGED = {
     "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
     "nautilus",
 }
+# Runs scripts/udev_helper_setup.py with its privileged programs and system paths replaced by REDIRECTED, which
+# setUp writes above this text: the program names them by full path, out of reach of a fake in PATH (#644).
+UDEV_HELPER_SHIM = """\
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("udev_helper_setup", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+for name, value in REDIRECTED.items():
+    getattr(module, name)  # a renamed constant must fail here, not fall back to the real system
+    setattr(module, name, value)
+# The default of this argument was bound to the real folder when the function was defined.
+module.installed_paths.__defaults__ = (module.RULES_DIRECTORY,)
+sys.exit(module.main(sys.argv[2:]))
+"""
+# Catalog browsers without a distribution package (executable -> catalog key): the start menu gets them
+# from Flathub when the person asks. A test checks that the catalog still declares them that way.
+FLATHUB_BROWSERS = {"zen-browser": "zen", "microsoft-edge-stable": "edge"}
+# Catalog browsers packaged by Arch only (executable -> (catalog key, Arch package)): Flathub on Fedora.
+ARCH_ONLY_BROWSERS = {"librewolf": ("librewolf", "librewolf"), "vivaldi-stable": ("vivaldi", "vivaldi")}
 # Executable name -> key of the installer package maps when they differ.
 PACKAGE_KEY = {
     "ntfs-3g.probe": "ntfs-3g", "mount.ntfs": "ntfs-3g",
@@ -112,7 +133,8 @@ class InstallTests(unittest.TestCase):
         pacman = self.package_db / "pacman"
         pacman.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         pacman.chmod(0o700)
-        self.env["PATH"] = os.pathsep.join((str(self.tools), str(self.package_db), os.defpath))
+        self.isolate_privileges()
+        self.env["PATH"] = os.pathsep.join((str(self.tools), str(self.guard), str(self.package_db), os.defpath))
         self.executable("quickshell", "exit 1\n")
         self.executable("sway", "exit 0\n")
         self.executable("swaybg", "exit 0\n")
@@ -155,6 +177,44 @@ class InstallTests(unittest.TestCase):
         path = self.tools / name
         path.write_text("#!/bin/sh\n" + script, encoding="utf-8")
         path.chmod(0o700)
+
+    def isolate_privileges(self):
+        """Keep the installer off the real sudo and pkexec and off the udev helper of this computer.
+
+        The `python3` of this folder, which the installer takes from PATH, runs udev_helper_setup.py through
+        UDEV_HELPER_SHIM; every other call goes unchanged to the interpreter the PATH would have given.
+        """
+        self.guard = self.home / "guard"
+        self.guard.mkdir()
+        self.system = self.home / "system"
+        self.privileged_log = self.home / "privileged.log"
+        shim = self.guard / "udev_helper_shim.py"
+        redirected = {
+            "SUDO": str(self.guard / "sudo"),
+            "PKEXEC": str(self.guard / "pkexec"),
+            "HELPER_TARGET": str(self.system / "usr/libexec/swayshell/udev-uaccess"),
+            "POLICY_TARGET": str(self.system / "usr/share/polkit-1/actions/org.swayshell.udev-uaccess.policy"),
+            "RULES_DIRECTORY": str(self.system / "etc/udev/rules.d"),
+        }
+        shim.write_text(f"REDIRECTED = {redirected!r}\n{UDEV_HELPER_SHIM}", encoding="utf-8")
+        refuse = f'printf "%s\\n" "$0" "$@" >> {shlex.quote(str(self.privileged_log))}\nexit 1\n'
+        python = shlex.quote(shutil.which("python3", path=os.defpath) or sys.executable)
+        scripts = {
+            "sudo": refuse,
+            "pkexec": refuse,
+            "python3": (
+                'options=\n'
+                'while :; do case ${1-} in -I|-B|-IB) options="$options $1"; shift ;; *) break ;; esac; done\n'
+                'case ${1-} in\n'
+                f'  */scripts/udev_helper_setup.py) exec {python} $options {shlex.quote(str(shim))} "$@" ;;\n'
+                'esac\n'
+                f'exec {python} $options "$@"\n'
+            ),
+        }
+        for name, script in scripts.items():
+            path = self.guard / name
+            path.write_text("#!/bin/sh\n" + script, encoding="utf-8")
+            path.chmod(0o700)
 
     def run_command(self, path, *args, cwd=None):
         # No stdin and no controlling terminal: the installer also asks through /dev/tty.
@@ -883,7 +943,7 @@ class InstallTests(unittest.TestCase):
         # and must then run it as "$translator -I ..." (or "-I -B" / "-IB", which also skip the bytecode),
         # never as a bare `python3` found again later.
         calls = self.home / "python3.log"
-        self.executable("python3", f'printf "%s\\n" "$1" >> "{calls}"\nexec "{sys.executable}" "$@"\n')
+        self.executable("python3", f'printf "%s\\n" "$1" >> "{calls}"\nexec "{self.guard / "python3"}" "$@"\n')
         self.set_sway_session()
         self.write_sway_config(b"# Sway config\n")
         result = self.install_with_login_answer(b"\n")
@@ -1566,6 +1626,29 @@ class InstallTests(unittest.TestCase):
         self.assertIn(agent.name, result.stderr)
         self.assertTrue(agent.is_file())
         self.assertTrue((self.config_dir / "app").is_symlink())
+
+    def test_uninstall_reaches_neither_the_real_sudo_nor_the_installed_udev_helper(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.assertEqual(self.install("--yes", "--no-reload").returncode, 0)
+        # The redirected system is empty: whatever this computer has installed, there is nothing to remove.
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for key in ("install.dry_uninstall_udev_helper", "install.dry_uninstall_udev_helper_unchecked"):
+            self.assertFalse(self.said(key, result.stdout), result.stdout)
+        # A helper installed there is the one that is found, and removing it only reaches the fake sudo.
+        helper = self.system / "usr/libexec/swayshell/udev-uaccess"
+        helper.parent.mkdir(parents=True)
+        helper.write_bytes(b"")
+        result = self.install("--uninstall", "--dry-run")
+        self.assertTrue(self.said("install.dry_uninstall_udev_helper", result.stdout), result.stdout)
+        self.privileged_log.unlink(missing_ok=True)
+        result = self.install("--uninstall", "--yes")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(self.said("install.udev_helper_remove_failed", result.stderr), result.stderr)
+        calls = self.privileged_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(calls[:5], [str(self.guard / "sudo"), "--", "/usr/bin/python3", "-I", "-c"])
+        self.assertEqual(calls[-1], "remove")
+        self.assertTrue(helper.exists())
 
     def test_uninstall_dry_run_announces_both_units_and_the_copies(self):
         self.write_sway_config(b"# Sway config\n")
@@ -5366,11 +5449,33 @@ class InstallTests(unittest.TestCase):
         used = self.used_executables()
         self.assertIn("qrencode", used)
         self.assertIn("wl-copy", used)
-        for name in sorted(used - BASE_SYSTEM - CATALOG_MANAGED):
+        for name in sorted(used - BASE_SYSTEM - CATALOG_MANAGED - FLATHUB_BROWSERS.keys()):
             key = PACKAGE_KEY.get(name, name)
-            for package_map in maps:
+            # The first map is Fedora's.
+            for package_map in maps[1:] if name in ARCH_ONLY_BROWSERS else maps:
                 with self.subTest(executable=name):
                     self.assertIn(key, package_map, "no package for " + name)
+
+    def test_browsers_without_a_package_come_from_flathub(self):
+        catalog = runpy.run_path(str(ROOT / "shell/modules/startmenu/maintenance.py"))
+        for name, key in FLATHUB_BROWSERS.items():
+            with self.subTest(executable=name):
+                paths, *packages = catalog["BROWSER_TOOLS"][key]
+                self.assertIn("/usr/bin/" + name, paths)
+                self.assertEqual(packages, [(), ()])
+                self.assertIn(key, catalog["TOOL_FALLBACK_FLATPAKS"])
+
+    def test_browsers_packaged_by_arch_only_come_from_flathub_on_fedora(self):
+        catalog = runpy.run_path(str(ROOT / "shell/modules/startmenu/maintenance.py"))
+        fedora_map, arch_map = self.package_maps()
+        for name, (key, package) in ARCH_ONLY_BROWSERS.items():
+            with self.subTest(executable=name):
+                paths, *packages = catalog["BROWSER_TOOLS"][key]
+                self.assertIn("/usr/bin/" + name, paths)
+                self.assertEqual(packages, [(), (package,)])
+                self.assertIn(key, catalog["TOOL_FALLBACK_FLATPAKS"])
+                self.assertEqual(arch_map.get(name), package)
+                self.assertNotIn(name, fedora_map)
 
     def test_file_operation_tools_have_correct_packages_on_both_distributions(self):
         maps = self.package_maps()

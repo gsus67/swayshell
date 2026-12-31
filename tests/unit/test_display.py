@@ -25,6 +25,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
+KEYBOARD_DIR = ROOT / "shell/modules/keyboard"
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
@@ -237,6 +238,25 @@ def run_main(argv, executor):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_keyboard_is_its_own_module_off_by_default(self):
+        data = json.loads((KEYBOARD_DIR / "module.json").read_text(encoding="utf-8"))
+        validate_manifest(data, KEYBOARD_DIR)
+        self.assertEqual((data["id"], data["widget"], data["panel"]), ("keyboard", "Widget.qml", "Panel.qml"))
+        self.assertIs(data["defaultEnabled"], False)
+        self.assertIs(data["network"], False)
+        defaults = json.loads((ROOT / "config/config.default.json").read_text(encoding="utf-8"))
+        self.assertNotIn("keyboard", defaults["modules"])
+        # Pantallas ya no enseña ni cambia la distribución.
+        self.assertNotIn("DisplayEvents", (MODULE_DIR / "Widget.qml").read_text(encoding="utf-8"))
+        for word in ("layout-next", "panel.keyboard", "display.keyboard"):
+            self.assertNotIn(word, (MODULE_DIR / "Panel.qml").read_text(encoding="utf-8"))
+        used = set()
+        for name in ("Widget.qml", "Panel.qml"):
+            used.update(re.findall(r'I18n\.t\("([^"]+)"', (KEYBOARD_DIR / name).read_text(encoding="utf-8")))
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
+            self.assertFalse(used - catalog.keys(), (lang, sorted(used - catalog.keys())))
+
     def test_manifest_is_valid_optional_and_offline(self):
         data = json.loads((MODULE_DIR / "module.json").read_text())
         manifest = validate_manifest(data, MODULE_DIR)
@@ -261,8 +281,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_new_catalog_keys_cover_cli_errors_and_qml(self):
         catalogs = {lang: json.loads((ROOT / f"i18n/{lang}.json").read_text()) for lang in ("es", "en")}
-        self.assertEqual(catalogs["es"]["module.display.name"], "Pantallas y teclado")
-        self.assertEqual(catalogs["en"]["module.display.name"], "Displays and keyboard")
+        self.assertEqual(catalogs["es"]["module.display.name"], "Pantallas")
+        self.assertEqual(catalogs["en"]["module.display.name"], "Displays")
         used = set(re.findall(r'"(display\.error_\w+)"', (MODULE_DIR / "display_cli.py").read_text()))
         for name in ("Widget.qml", "Panel.qml"):
             used.update(re.findall(r'I18n\.t\("([^"]+)"', (MODULE_DIR / name).read_text()))
@@ -388,7 +408,7 @@ class ManifestTests(unittest.TestCase):
         widget = (MODULE_DIR / "Widget.qml").read_text()
         events = (ROOT / "shell/core/DisplayEvents.qml").read_text()
         self.assertIn("readonly property string error: writeError || readError", panel)
-        self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.outputsRead = true;\s*'
+        self.assertRegex(panel, r'panel\.checkAsked\(\);\s*panel\.outputsRead = true;\s*'
                                 r'panel\.readError = "";')
         self.assertIn("Component.onCompleted: refresh()", panel)
         self.assertRegex(panel, r"DisplayEvents \{\s*onChanged: panel\.refresh\(\)")
@@ -416,10 +436,10 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('I18n.t("display.output_off")', panel)
         # Los ajustes de un monitor encendido (`entry.settings`) no salen en uno apagado, que solo
         # ofrece encenderlo; el aviso de apagado y el botón de encender sí.
-        self.assertIn("readonly property bool settings: listed && modelData.active", panel)
+        self.assertIn("readonly property bool settings: modelData.active", panel)
         self.assertGreaterEqual(panel.count("visible: entry.settings"), 8)
         self.assertNotIn("visible: entry.modelData.active\n", panel)
-        self.assertIn("visible: entry.listed && !entry.modelData.active\n", panel)
+        self.assertIn("visible: !entry.modelData.active\n", panel)
         # Solo se muestran los ajustes del monitor elegido, y la posición ya no son cuatro botones.
         self.assertNotIn("entry.modelData.active && panel.arrangeable", panel)
         self.assertIn("model: panel.outputs.filter(output => output.name === panel.chosen)", panel)
@@ -819,7 +839,7 @@ ShellRoot {
                 || (verb === "outputs" && panel.outputs.length < Number(value))
                 || (verb === "gone" && panel.outputs.length > Number(value))
                 || (verb === "calm" && panel.identifying)
-                || (verb === "layout" && panel.keyboard?.active !== value)
+                || (verb === "reads" && driver.lines("reads.log") < Number(value))
                 || (verb === "serial" && panel.outputs[1]?.serial !== value)
                 || (verb === "lit" && panel.brightness.length === 0)
                 // La segunda pantalla aún anuncia más modos que esos.
@@ -844,13 +864,22 @@ ShellRoot {
                     "displayMode");
             }
             else if (verb === "retry") find(panel, "displayRetry").clicked();
-            else if (verb === "tab") panel.tab = Number(value);
-            // «look»: cuántos controles de cada clase se ven en la pestaña actual.
-            else if (verb === "look")
+            // «open:prefijo» despliega las opciones de esa fila (solo una a la vez).
+            else if (verb === "open") panel.openRow = value;
+            // «look»: cuántos controles de cada clase ofrece la vista. Las opciones solo se ven con su
+            // fila desplegada: se despliega cada una para contarlas y luego queda como estaba.
+            else if (verb === "look") {
+                const open = panel.openRow;
                 console.info("DISPLAY_LOOK " + ["displayCanvas", "displayIdentify", "displayChoose", "displayPower",
-                    "displayAngle*", "displayResolution*", "displayMode*", "displayScale*", "displayVrr",
-                    "displayLastOutput", "displayVrrNote", "displayConfirm"]
-                    .map(name => name + "=" + findAll(panel, name).length).join(" "));
+                    "displayRow*", "displayAngle*", "displayResolution*", "displayMode*", "displayScale*",
+                    "displayVrr", "displayLastOutput", "displayVrrNote", "displayConfirm"]
+                    .map(name => {
+                        const row = name.match(/^display(Resolution|Mode|Scale|Angle)/);
+                        if (row) panel.openRow = row[0];
+                        return name + "=" + findAll(panel, name).length;
+                    }).join(" "));
+                panel.openRow = open;
+            }
             // «can:control»: si el control está a la vista y se puede pulsar («none» si no se ve).
             else if (verb === "can")
                 console.info("DISPLAY_CAN " + value + " " + (findAll(panel, value)[0]?.interactive ?? "none"));
@@ -859,16 +888,28 @@ ShellRoot {
                 // Si se están numerando las pantallas y si existe la carga de las ventanas.
                 console.info("DISPLAY_IDENTIFYING " + panel.identifying + " "
                     + find(panel, "displayIdentifyWindows").active);
-            else if (verb === "offered")
+            else if (verb === "offered") {
                 // «reintento cambios»: si se ofrece reintentar y si se ofrece algún cambio.
+                const open = panel.openRow;
                 console.info("DISPLAY_OFFERED " + (find(panel, "displayRetry") !== null) + " "
-                    + [0, 1].some(tab => {
-                        panel.tab = tab;
+                    + ["displayScale", "displayMode", "displayResolution", "displayAngle"].some(row => {
+                        panel.openRow = row;
                         return ["displayScale*", "displayMode*", "displayResolution*", "displayAngle90", "displayVrr",
                                 "displayPower", "displayCanvas"]
                             .some(name => findAll(panel, name).some(item => item.interactive));
                     }));
+                panel.openRow = open;
+            }
             else if (verb === "flip") panel.rotate(panel.outputs[Number(value)], "180");
+            // «spoken:fila» dice lo que anuncia su cabecera y «activate:fila» la pulsa como un lector de pantalla.
+            else if (verb === "spoken")
+                console.info("DISPLAY_SPOKEN " + find(panel, value).Accessible.description);
+            else if (verb === "activate") find(panel, value).Accessible.pressAction();
+            // «named:control»: lo que se lee en el botón y el nombre que oye el lector de pantalla.
+            else if (verb === "named") {
+                const control = find(panel, value);
+                console.info("DISPLAY_NAMED " + JSON.stringify([control.label, control.Accessible.name]));
+            }
             else if (verb === "expire") panel.revertLeft = 0;
             // «press» y «focus» llevan «objectName/índice de pantalla»; el panel solo muestra los
             // ajustes de la pantalla elegida, así que antes se elige. El lienzo se «pulsa» moviendo
@@ -879,9 +920,9 @@ ShellRoot {
                 const [name, index] = value.split("/");
                 const output = panel.outputs[Number(index)];
                 if (panel.pending === null) panel.selectedName = output.name;
-                // Los ajustes del monitor están en su pestaña; el lienzo y lo demás, en la primera.
-                if (/^display(Scale|Mode|Resolution|Angle|Vrr|Power)/.test(name)) panel.tab = 1;
-                else if (name !== "displayConfirm") panel.tab = 0;
+                // Las opciones solo se ven con su fila desplegada: se despliega antes.
+                const row = name.match(/^display(Resolution|Mode|Scale|Angle)/);
+                if (row) panel.openRow = row[0];
                 const control = findAll(panel, name)[0];
                 if (!control) {
                     waiting();
@@ -979,8 +1020,8 @@ ShellRoot {
                 console.info("DISPLAY_PLACES " + panel.outputs.map(output => output.name + ":" + output.x + "," + output.y).join(" "));
             else if (verb === "next") panel.apply(["layout-next"]);
             // «modes:N» espera (arriba) a que la segunda pantalla anuncie como mucho N modos, y «lit» a la
-            // lectura del brillo; ninguno hace nada más. «bright» dice cómo se ve su control en la pestaña de
-            // ajustes del monitor elegido; «slide:N» lo mueve a N y lo suelta.
+            // lectura del brillo; ninguno hace nada más. «bright» dice cómo se ve el control de brillo del
+            // monitor elegido; «slide:N» lo mueve a N y lo suelta.
             else if (verb === "modes" || verb === "lit") {}
             // «names»: el texto que se ve con el nombre de cada monitor de la lista.
             else if (verb === "names")
@@ -1014,6 +1055,57 @@ ShellRoot {
 '''
 
 
+# Carga el panel del teclado, pulsa su botón y termina al ver la distribución nueva.
+KEYBOARD_DRIVER = '''
+import QtQuick
+import Quickshell
+import "modules/display" as Display
+
+ShellRoot {
+    id: root
+    property bool pressed: false
+
+    function find(item: var, name: string): var {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found !== null)
+                return found;
+        }
+        return null;
+    }
+
+    Display.Panel {
+        id: panel
+        settings: ({})
+        services: ({})
+        screen: null
+        width: implicitWidth
+        height: implicitHeight
+    }
+
+    Timer {
+        interval: 40
+        repeat: true
+        running: true
+        onTriggered: {
+            const active = panel.keyboard?.active;
+            if (!root.pressed && active === "Spanish") {
+                root.pressed = true;
+                console.info("KEYBOARD_ACTIVE " + active);
+                root.find(panel, "keyboardNext").clicked();
+            } else if (root.pressed && active === "German") {
+                running = false;
+                console.info("KEYBOARD_ACTIVE " + active);
+                console.info("DISPLAY_DONE");
+                Qt.quit();
+            }
+        }
+    }
+}
+'''
+
 # Carga solo el widget, anota cada texto de ayuda y termina al ver la última distribución.
 WIDGET_DRIVER = '''
 import QtQuick
@@ -1033,7 +1125,7 @@ ShellRoot {
         screen: null
         // El texto sin distribución no cuenta: también cambia al cargarse el catálogo.
         onTooltipChanged: {
-            if (tooltip === I18n.t("display.open_unread"))
+            if (tooltip === I18n.t("keyboard.open_unread"))
                 return;
             console.info("DISPLAY_TOOLTIP " + tooltip);
             Quickshell.execDetached(["/usr/bin/touch", Quickshell.env("DISPLAY_FIXTURE") + "/step-" + (++marks)]);
@@ -1562,7 +1654,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_brightness_is_read_on_open_and_not_after_a_successful_write_and_a_laptop_slider_writes_the_device(self):
         writes, output = self.run_panel(
-            [], ["idle", "lit", "tab:1", "bright", "slide:25", "writes:1", "wait:5", "bright", "wait:25", "close"],
+            [], ["idle", "lit", "bright", "slide:25", "writes:1", "wait:5", "bright", "wait:25", "close"],
             extra={"brightness": [self.LAPTOP]})
         self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"]])
         # La escritura devuelve el porcentaje real: se muestra sin repetir la lectura (que incluye ddcutil detect).
@@ -1575,7 +1667,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_moving_the_slider_during_a_write_queues_only_the_last_value(self):
         writes, output = self.run_panel(
-            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "slide:60", "slide:80", "writes:2", "wait:60",
+            [], ["idle", "lit", "slide:25", "writes:1", "slide:60", "slide:80", "writes:2", "wait:60",
                  "bright", "close"], extra=self.SLOW)
         self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"],
                                   ["brightness-set", "backlight", "intel_backlight", "80"]])
@@ -1586,7 +1678,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_an_older_reading_that_ends_after_a_change_does_not_overwrite_it(self):
         writes, output = self.run_panel(
-            [], ["idle", "lit", "tab:1", "reread", "slide:25", "writes:1", "wait:60", "bright", "close"],
+            [], ["idle", "lit", "reread", "slide:25", "writes:1", "wait:60", "bright", "close"],
             extra=self.SLOW)
         self.assertEqual(writes, [["brightness-set", "backlight", "intel_backlight", "25"]])
         self.assertEqual(self.bright(output), [("true 25", "-", "-")])
@@ -1596,7 +1688,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_a_reading_requested_during_a_write_waits_for_it_and_is_done_once(self):
         _, output = self.run_panel(
-            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "reread", "wait:60", "bright", "close"],
+            [], ["idle", "lit", "slide:25", "writes:1", "reread", "wait:60", "bright", "close"],
             extra=self.SLOW)
         self.assertEqual(self.brightness_io, self.READ_WRITE_READ)
         self.assertEqual(self.brightness_reads, 2)
@@ -1640,7 +1732,7 @@ class PanelRestoreTests(unittest.TestCase):
                   "HDMI-A-1": {"make": "Dell", "model": "Unknown", "serial": "S1"}}
         # La lista enseña los ajustes de un monitor cada vez: se elige uno y luego el otro.
         writes, output = self.run_panel(
-            [], ["idle", "tab:1", "choose:0", "names", "choose:1", "names", "close"], fields=fields)
+            [], ["idle", "choose:0", "names", "choose:1", "names", "close"], fields=fields)
         names = [json.loads(line) for line in self.logged(output, "DISPLAY_NAMES")]
         self.assertEqual(names, [["eDP-1"], ["HDMI-A-1 Dell"]])
         self.assertEqual(writes, [])
@@ -1653,7 +1745,7 @@ class PanelRestoreTests(unittest.TestCase):
     def test_an_external_monitor_without_access_shows_the_control_disabled_with_the_reason(self):
         external = {"name": "HDMI-A-1", "kind": "ddc", "state": "denied", "percent": None, "ref": ""}
         writes, output = self.run_panel(
-            [], ["idle", "lit", "choose:1", "tab:1", "bright", "slide:50", "wait:10", "close"],
+            [], ["idle", "lit", "choose:1", "bright", "slide:50", "wait:10", "close"],
             extra={"brightness": [self.LAPTOP, external]})
         [(slider, note, error)] = self.bright(output)
         self.assertEqual((writes, slider, error), ([], "false 1", "-"))
@@ -1662,15 +1754,15 @@ class PanelRestoreTests(unittest.TestCase):
     def test_a_missing_tool_names_it_and_an_unanswered_monitor_says_it_has_no_control(self):
         absent = {"name": "HDMI-A-1", "kind": "ddc", "state": "missing", "percent": None, "ref": ""}
         _, output = self.run_panel(
-            [], ["idle", "lit", "choose:1", "tab:1", "bright", "close"], extra={"brightness": [self.LAPTOP, absent]})
+            [], ["idle", "lit", "choose:1", "bright", "close"], extra={"brightness": [self.LAPTOP, absent]})
         self.assertIn(self.bright(output)[0][1], self.texts("display.brightness_missing", tool="ddcutil"))
-        _, output = self.run_panel([], ["idle", "wait:25", "choose:1", "tab:1", "bright", "close"])
+        _, output = self.run_panel([], ["idle", "wait:25", "choose:1", "bright", "close"])
         self.assertIn(self.bright(output)[0][1], self.texts("display.brightness_unsupported"))
 
     def test_a_monitor_whose_reading_failed_says_so_and_is_not_said_to_lack_control(self):
         failed = {"name": "HDMI-A-1", "kind": "ddc", "state": "error", "percent": None, "ref": ""}
         _, output = self.run_panel(
-            [], ["idle", "lit", "choose:1", "tab:1", "bright", "close"], extra={"brightness": [self.LAPTOP, failed]})
+            [], ["idle", "lit", "choose:1", "bright", "close"], extra={"brightness": [self.LAPTOP, failed]})
         [(slider, note, error)] = self.bright(output)
         self.assertEqual((slider, error), ("false 1", "-"))
         self.assertIn(note, self.texts("display.brightness_read_error"))
@@ -1678,7 +1770,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_a_refused_write_shows_the_error_and_restores_the_reading(self):
         _, output = self.run_panel(
-            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "wait:5", "bright", "close"],
+            [], ["idle", "lit", "slide:25", "writes:1", "wait:5", "bright", "close"],
             extra={"brightness": [self.LAPTOP], "brightness_error": "display.error_brightness_denied"})
         [(slider, note, error)] = self.bright(output)
         self.assertEqual((slider, note), ("true 40", "-"))
@@ -1689,7 +1781,7 @@ class PanelRestoreTests(unittest.TestCase):
     def test_a_brightness_error_shows_only_under_the_monitor_it_belongs_to(self):
         external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
         _, output = self.run_panel(
-            [], ["idle", "lit", "tab:1", "slide:25", "writes:1", "wait:5", "errors",
+            [], ["idle", "lit", "slide:25", "writes:1", "wait:5", "errors",
                  "choose:1", "errors", "choose:0", "errors", "close"],
             extra={"brightness": [self.LAPTOP, external], "brightness_error": "display.error_brightness_denied"})
         # El panel solo enseña los ajustes del monitor elegido: un control de brillo cada vez.
@@ -1703,7 +1795,7 @@ class PanelRestoreTests(unittest.TestCase):
 
     def test_a_failed_brightness_read_is_not_blamed_on_the_monitors(self):
         _, output = self.run_panel(
-            [], ["idle", "wait:25", "choose:1", "tab:1", "bright", "close"],
+            [], ["idle", "wait:25", "choose:1", "bright", "close"],
             extra={"brightness": [self.LAPTOP], "brightness_read_error": True})
         self.assertEqual(self.brightness_reads, 1)
         [(slider, note, error)] = self.bright(output)
@@ -1756,10 +1848,30 @@ class PanelRestoreTests(unittest.TestCase):
     def test_event_without_output_changes_keeps_the_rows(self):
         keyboard = {"layouts": ["Spanish", "German"], "active": "German", "index": 1}
         output, earlier = self.announce(
-            IPC_EVENT_INPUT, "xkb_layout", lambda state: state.update(keyboard=keyboard), "layout:German")
+            IPC_EVENT_INPUT, "xkb_layout", lambda state: state.update(keyboard=keyboard), "reads:2")
         self.assertEqual((earlier, self.reads), ([1], 2), self.requests)
         # Reasignar `outputs` recrearía las filas y quitaría el foco.
         self.assertIn("DISPLAY_CHANGES 0\n", output)
+
+    def test_the_keyboard_panel_shows_the_layout_and_switches_it(self):
+        def switch(root, emit):
+            deadline = time.monotonic() + 15
+            while "layout-next" not in (root / "writes.log").read_text() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            with (root / "lock").open("a") as lock:
+                lock_within(lock, timeout=10)
+                state = json.loads((root / "state.json").read_text())
+                state["keyboard"] = {"layouts": ["Spanish", "German"], "active": "German", "index": 1}
+                (root / "state.json").write_text(json.dumps(state))
+            emit(IPC_EVENT_INPUT, {"change": "xkb_layout"})
+
+        keyboard = {"layouts": ["Spanish", "German"], "active": "Spanish", "index": 0}
+        panel = {"Panel.qml": (KEYBOARD_DIR / "Panel.qml").read_text(encoding="utf-8")}
+        writes, output = self.run_panel([], [], react=switch, driver=KEYBOARD_DRIVER, files=panel,
+                                        extra={"keyboard": keyboard})
+        self.assertEqual(writes, [["layout-next"]])
+        self.assertIn("KEYBOARD_ACTIVE Spanish", output)
+        self.assertIn("KEYBOARD_ACTIVE German", output)
 
     def test_widget_reads_nothing_and_shows_only_valid_layout_announcements(self):
         events = (
@@ -1781,7 +1893,10 @@ class PanelRestoreTests(unittest.TestCase):
                 emit(IPC_EVENT_INPUT, {"change": change, "input": {"type": "keyboard", **keyboard}})
                 time.sleep(0.05)
 
-        writes, output = self.run_panel([], [], react=switch, driver=WIDGET_DRIVER, view="Widget.qml")
+        # El widget del teclado, puesto en la carpeta del caso.
+        widget = {"Widget.qml": (KEYBOARD_DIR / "Widget.qml").read_text(encoding="utf-8")}
+        writes, output = self.run_panel([], [], react=switch, driver=WIDGET_DRIVER, view="Widget.qml",
+                                        files=widget)
         self.assertEqual((writes, self.reads), ([], 0))
         self.assertIn("input", self.subscriptions)
         tooltips = [line.split("DISPLAY_TOOLTIP ", 1)[1] for line in output.splitlines()
@@ -2403,12 +2518,12 @@ class PanelRestoreTests(unittest.TestCase):
             for name, (steps, writes, restored) in cases.items()})
         for name, result in done.items():
             with self.subTest(case=name):
-                # La pestaña de ajustes sigue a la vista: el teclado pasa al primer control de la fila.
+                # El teclado pasa al primer control del monitor que queda.
                 self.assertIn("DISPLAY_FOCUS eDP-1 displayPower true", result())
 
     def test_disconnecting_a_screen_hides_the_canvas_and_the_choosers_without_losing_the_keyboard(self):
         # Con una sola pantalla se ocultan el lienzo, el botón de identificar y los de elegir monitor:
-        # si uno tenía el teclado, pasa a la primera pestaña en vez de salirse del panel.
+        # si uno tenía el teclado, pasa al primer control del monitor en vez de salirse del panel.
         done = self.at_once({
             control: partial(self.check_writes, [], ["idle", f"focus:{control}/0", "wait:5", "ready", "gone:1",
                                                      "wait:5", "focused"],
@@ -2416,7 +2531,7 @@ class PanelRestoreTests(unittest.TestCase):
             for control in ("displayCanvas", "displayIdentify", "displayChoose")})
         for control, result in done.items():
             with self.subTest(control=control):
-                self.assertIn("DISPLAY_FOCUS - displayTabDaily true", result())
+                self.assertIn("DISPLAY_FOCUS eDP-1 displayPower true", result())
 
     def test_a_screen_changing_keeps_the_keyboard_on_the_monitor_button_of_that_screen(self):
         # Al releer se recrean los botones de elegir monitor: el teclado vuelve al de la misma pantalla.
@@ -2543,8 +2658,8 @@ class PanelRestoreTests(unittest.TestCase):
                 self.assertIn(f"DISPLAY_STATE {cases[behaviour]}", result())
 
     # Los controles que cuenta el paso «look», sin el prefijo «display» ni el asterisco.
-    LOOKED = ("Canvas", "Identify", "Choose", "Power", "Angle", "Resolution", "Mode", "Scale", "Vrr", "LastOutput",
-              "VrrNote", "Confirm")
+    LOOKED = ("Canvas", "Identify", "Choose", "Power", "Row", "Angle", "Resolution", "Mode", "Scale", "Vrr",
+              "LastOutput", "VrrNote", "Confirm")
     SWITCH_OFF: ClassVar[list[str]] = ["disable", "HDMI-A-1"]
     SWITCH_ON: ClassVar[list[str]] = ["enable", "HDMI-A-1"]
     # Lo que repone un apagado: HDMI-A-1 encendido con lo que tenía; y un encendido: apagado otra vez.
@@ -2572,22 +2687,35 @@ class PanelRestoreTests(unittest.TestCase):
     def look(self, **counts):
         return {name: counts.get(name, 0) for name in self.LOOKED}
 
-    def test_daily_use_and_settings_tabs_show_only_their_own_controls(self):
-        steps = ["idle", "look", "tab:1", "look", "can:displayPower", "can:displayVrr", "can:displayScale1.2", "tab:0",
-                 "look"]
+    def test_one_view_shows_the_screen_and_opens_one_list_of_options_at_a_time(self):
+        scale = "can:displayScale1.2"
+        steps = ["idle", "look", "can:displayPower", "can:displayVrr", scale, "open:displayScale", scale,
+                 "open:displayAngle", scale, "can:displayAngle90"]
         output = self.check_writes([], steps, [], [])
-        daily = self.look(Canvas=1, Identify=1, Choose=2)
-        settings = self.look(Choose=2, Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1, VrrNote=1)
-        self.assertEqual(self.looks(output), [daily, settings, daily])
-        # Sin que la pantalla diga cómo tiene la sincronización adaptable, no se ofrece.
+        self.assertEqual(self.looks(output), [self.look(Canvas=1, Identify=1, Choose=2, Power=1, Row=3, Angle=4,
+                                                        Resolution=3, Scale=4, Vrr=1, VrrNote=1)])
+        # Sin que la pantalla diga cómo tiene la sincronización adaptable, no se ofrece. Las opciones solo
+        # se ven con su fila desplegada, y al desplegar otra se pliega la anterior.
         self.assertEqual(self.logged(output, "DISPLAY_CAN"),
-                         ["displayPower true", "displayVrr false", "displayScale1.2 true"])
+                         ["displayPower true", "displayVrr false", "displayScale1.2 none", "displayScale1.2 true",
+                          "displayScale1.2 none", "displayAngle90 true"])
+
+    def test_a_screen_reader_opens_and_closes_a_row_and_hears_whether_it_is_open(self):
+        row, can = "displayRowScale", "can:displayScale1.2"
+        steps = ["idle", f"spoken:{row}", f"activate:{row}", f"spoken:{row}", can,
+                 f"activate:{row}", f"spoken:{row}", can]
+        output = self.check_writes([], steps, [], [])
+        states = {json.loads((ROOT / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
+                  [f"display.list_{state}"]: state
+                  for language in ("es", "en") for state in ("collapsed", "expanded")}
+        self.assertEqual([states.get(spoken) for spoken in self.logged(output, "DISPLAY_SPOKEN")],
+                         ["collapsed", "expanded", "collapsed"])
+        self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayScale1.2 true", "displayScale1.2 none"])
 
     def test_a_switched_off_screen_chosen_offers_only_to_switch_it_on(self):
-        steps = self.OFF_KEPT + ["tab:1", "look", "can:displayPower", "tab:0", "look"]
+        steps = self.OFF_KEPT + ["look", "can:displayPower"]
         output = self.check_writes([], steps, [self.SWITCH_OFF, self.SAVE], [])
-        self.assertEqual(self.looks(output), [self.look(Choose=2, Power=1),
-                                              self.look(Identify=1, Choose=2)])
+        self.assertEqual(self.looks(output), [self.look(Identify=1, Choose=2, Power=1)])
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayPower true"])
         self.assertNotIn("TypeError", output)
 
@@ -2616,17 +2744,17 @@ class PanelRestoreTests(unittest.TestCase):
         output = self.check_writes([], steps, [self.SWITCH_OFF, self.SAVE], [])
         # Sin orden, y con el botón sin poder pulsarse y su razón a la vista.
         self.assertIn("DISPLAY_WRITTEN 2", output)
-        self.assertEqual(self.looks(output), [self.look(Choose=2, Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1,
-                                                        LastOutput=1, VrrNote=1)])
+        self.assertEqual(self.looks(output), [self.look(Identify=1, Choose=2, Power=1, Row=3, Angle=4, Resolution=3,
+                                                        Scale=4, Vrr=1, LastOutput=1, VrrNote=1)])
         self.assertEqual(self.logged(output, "DISPLAY_CAN"), ["displayPower false"])
 
     def test_a_screen_that_goes_away_or_a_list_that_empties_leaves_the_settings_without_errors(self):
-        both_gone = ["idle", "tab:1", "unplug:1", "wait:5", "unplug:0", "wait:5", "look", "tab:0", "look", "state"]
+        both_gone = ["idle", "unplug:1", "wait:5", "unplug:0", "wait:5", "look", "state"]
         cases = {
             # La apagada elegida se desconecta: pasa a elegirse la que queda, que es la última encendida.
-            "chosen switched off": self.OFF_KEPT + ["tab:1", "unplug:1", "wait:5", "look"],
+            "chosen switched off": self.OFF_KEPT + ["unplug:1", "wait:5", "look"],
             "the whole list": both_gone,
-            "while asking": ["idle", "press:displayScale1.2/1", "confirm", "tab:1", "unplug:1", "wait:5", "look"],
+            "while asking": ["idle", "press:displayScale1.2/1", "confirm", "unplug:1", "wait:5", "look"],
         }
         done = self.at_once({name: partial(self.run_panel, [], steps + ["close"]) for name, steps in cases.items()})
         outputs = {name: result()[1] for name, result in done.items()}
@@ -2635,8 +2763,9 @@ class PanelRestoreTests(unittest.TestCase):
                 for error in ("TypeError", "ReferenceError", "is not a function"):
                     self.assertNotIn(error, output)
         self.assertEqual(self.looks(outputs["chosen switched off"]),
-                         [self.look(Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1, LastOutput=1, VrrNote=1)])
-        self.assertEqual(self.looks(outputs["the whole list"]), [self.look(), self.look()])
+                         [self.look(Power=1, Row=3, Angle=4, Resolution=3, Scale=4, Vrr=1, LastOutput=1,
+                                    VrrNote=1)])
+        self.assertEqual(self.looks(outputs["the whole list"]), [self.look()])
         self.assertIn('DISPLAY_STATE  []', outputs["the whole list"])
 
     def test_adaptive_sync_is_ordered_confirmed_reverted_and_saved_like_any_other_change(self):
@@ -2663,8 +2792,8 @@ class PanelRestoreTests(unittest.TestCase):
             ["unsupported"], self.ASKS_VRR + ["wait:25", "idle", "look", "can:displayVrr", "state"],
             [self.VRR_ON], [], fields={"eDP-1": {"vrr": False}})
         # Sin cuenta atrás ni pregunta ni error: el botón deja de poder pulsarse y se dice por qué.
-        self.assertEqual(self.looks(refused), [self.look(Choose=2, Power=1, Angle=4, Resolution=3, Scale=4, Vrr=1,
-                                                         VrrNote=1)])
+        self.assertEqual(self.looks(refused), [self.look(Canvas=1, Identify=1, Choose=2, Power=1, Row=3, Angle=4,
+                                                         Resolution=3, Scale=4, Vrr=1, VrrNote=1)])
         self.assertEqual(self.logged(refused, "DISPLAY_CAN"), ["displayVrr false"])
         self.assertIn("DISPLAY_STATE  []", refused)
         unstated = self.check_writes([], self.ASKS_VRR + ["wait:5", "written"], [], [])
@@ -2674,7 +2803,7 @@ class PanelRestoreTests(unittest.TestCase):
         slower = ["mode", "HDMI-A-1", "1920x1080@50Hz"]
         smaller = ["mode", "HDMI-A-1", "1280x720@60Hz"]
         back_to = back({}, {"mode": "1920x1080@60Hz"})
-        choose = ["idle", "choose:1", "tab:1"]
+        choose = ["idle", "choose:1"]
         cases = {
             "rate": (choose + ["press:displayMode1920x1080@50Hz/1", "confirm", "expire", "writes:2", "idle"],
                      [slower, back_to]),
@@ -2687,10 +2816,35 @@ class PanelRestoreTests(unittest.TestCase):
         for name, result in done.items():
             with self.subTest(case=name):
                 result()
-        listing = self.check_writes([], ["idle", "choose:1", "tab:1", "look"], [], [], fields=self.RATES)
+        listing = self.check_writes([], ["idle", "choose:1", "look"], [], [], fields=self.RATES)
         # Dos resoluciones y las dos frecuencias de la que se usa.
-        self.assertEqual(self.looks(listing), [self.look(Choose=2, Power=1, Angle=4, Resolution=2, Mode=2, Scale=4,
-                                                         Vrr=1, VrrNote=1)])
+        self.assertEqual(self.looks(listing), [self.look(Canvas=1, Identify=1, Choose=2, Power=1, Row=4, Angle=4,
+                                                         Resolution=2, Mode=2, Scale=4, Vrr=1, VrrNote=1)])
+
+    def test_the_recommended_mark_is_on_the_preferred_resolution_and_the_highest_rate(self):
+        # La pantalla anuncia primero su modo preferido, que no es el de mayor frecuencia.
+        fields = {"HDMI-A-1": {"mode": "1920x1080@60Hz",
+                               "modes": ["1920x1080@60Hz", "1920x1080@144Hz", "1280x720@60Hz"]}}
+        steps = ["idle", "choose:1",
+                 "open:displayResolution", "named:displayResolution1920x1080", "named:displayResolution1280x720",
+                 "open:displayMode", "named:displayMode1920x1080@60Hz", "named:displayMode1920x1080@144Hz"]
+        output = self.check_writes([], steps, [], [], fields=fields)
+
+        def option(texts, label, mode, recommended):
+            spoken = texts["display.mode_change"].replace("{mode}", mode)
+            if not recommended:
+                return [label, spoken]
+            return [texts["display.recommended_value"].replace("{value}", text) for text in (label, spoken)]
+
+        expected = []
+        for language in ("es", "en"):
+            texts = json.loads((ROOT / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
+            slow, fast = (texts["display.rate_value"].replace("{rate}", rate) for rate in ("60", "144"))
+            expected.append([option(texts, "1920x1080", "1920x1080", True),
+                             option(texts, "1280x720", "1280x720", False),
+                             option(texts, slow, "1920x1080@60Hz", False),
+                             option(texts, fast, "1920x1080@144Hz", True)])
+        self.assertIn([json.loads(line) for line in self.logged(output, "DISPLAY_NAMED")], expected)
 
     def window_driver(self):
         # Para que haya foco, el panel tiene que estar en una ventana.
@@ -2707,19 +2861,20 @@ class PanelRestoreTests(unittest.TestCase):
             "confirm": ["answer:confirm", "writes:2"],
             "countdown": ["expire", "writes:2"],
         }
-        # control: (orden, orden que la deshace)
+        # control: (orden, orden que la deshace, dónde queda el teclado). Elegir una opción pliega su
+        # lista: el teclado vuelve a la fila que la abrió.
         controls = {
-            "displayScale1.2": (["scale", "HDMI-A-1", "1.2"], back({}, {"scale": 1})),
-            "displayResolutionb2": (self.B, self.BACK_B),
-            "displayAngle90": (["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK),
-            "displayCanvas": (["move", "HDMI-A-1", "3840", "0"], self.LAYOUT_BACK),
+            "displayScale1.2": (["scale", "HDMI-A-1", "1.2"], back({}, {"scale": 1}), "displayRowScale"),
+            "displayResolutionb2": (self.B, self.BACK_B, "displayRowResolution"),
+            "displayAngle90": (["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK, "displayRowAngle"),
+            "displayCanvas": (["move", "HDMI-A-1", "3840", "0"], self.LAYOUT_BACK, "displayCanvas"),
         }
         calls = {
             (control, answer): partial(
                 self.check_writes, [], ["idle", f"press:{control}/1", "confirm", "wait:5", "focused", *steps,
                                         "idle", "wait:5", "focused"],
                 [write, self.SAVE if answer == "confirm" else undo], [], driver)
-            for control, (write, undo) in controls.items() for answer, steps in answers.items()}
+            for control, (write, undo, _) in controls.items() for answer, steps in answers.items()}
         moved = ("the focus moved elsewhere is left there", None)
         calls[moved] = partial(
             self.check_writes, [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayResolutionb2/1", "expire",
@@ -2737,7 +2892,7 @@ class PanelRestoreTests(unittest.TestCase):
                 owner = "-" if control == "displayCanvas" else "HDMI-A-1"
                 self.assertEqual(
                     [line.split("DISPLAY_FOCUS ", 1)[1] for line in output.splitlines() if "DISPLAY_FOCUS " in line],
-                    ["HDMI-A-1 cancel true", f"{owner} {control} true"])
+                    ["HDMI-A-1 cancel true", f"{owner} {controls[control][2]} true"])
 
     # Hace de ventana del número: PanelWindow necesita un compositor Wayland, que las pruebas no tienen.
     # Anota cuándo aparece cada una, con su pantalla y el número que muestra, y cuándo desaparece.
@@ -3032,7 +3187,7 @@ class CommandTests(unittest.TestCase):
 
     def test_every_status_field_is_documented(self):
         docs = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
-        section = docs.split("### Pantallas y teclado", 1)[1].split("\n### ", 1)[0]
+        section = docs.split("### Pantallas (", 1)[1].split("\n### ", 1)[0]
         fields = section.split("`status` devuelve", 1)[1].split("\n\n", 1)[0]
         for name in run_main(["status"], FakeSway())[1]["outputs"][0]:
             with self.subTest(name=name):
@@ -3622,7 +3777,7 @@ class BrightnessTests(unittest.TestCase):
 
     def test_the_brightness_commands_are_documented(self):
         docs = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
-        section = docs.split("### Pantallas y teclado", 1)[1].split("\n### ", 1)[0]
+        section = docs.split("### Pantallas (", 1)[1].split("\n### ", 1)[0]
         for name in ("brightness", "brightness-set"):
             with self.subTest(name=name):
                 self.assertIn(f"| `{name}", section)

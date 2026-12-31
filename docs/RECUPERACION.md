@@ -20,6 +20,11 @@ previo. Se conserva una sola versión anterior; cancelar, consultar una versión
 ya actualizada o ejecutar rollback no reemplaza ese checkpoint. No es una copia
 completa de datos ni acredita que la sesión gráfica anterior funcionara.
 
+Con `update --rollback`, la configuración actual se vuelve a publicar antes de
+reiniciar: la copia guardada no devuelve un módulo externo que hayas quitado o
+revocado después. Los detalles están en
+[Actualizaciones](ACTUALIZACIONES.md).
+
 Antes de desplazar commits posteriores o divergentes se crea una rama local
 `swayshell-backup-*`. Conserva el nombre que muestra la herramienta; puedes
 consultar las ramas existentes sin cambiar archivos:

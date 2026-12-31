@@ -704,6 +704,26 @@ def remove_module_references(data, module_ids):
     return data if cleaned == data else cleaned
 
 
+def referenced_module_ids(data):
+    """The module ids that remove_module_references can drop from `data`."""
+    if not isinstance(data, dict):
+        return set()
+    modules, layout, bar = (data.get(key) for key in ("modules", "layout", "bar"))
+    found = set(modules) if isinstance(modules, dict) else set()
+    sections = list(layout.values()) if isinstance(layout, dict) else []
+    groups = []
+    if isinstance(bar, dict):
+        sections += [bar.get(key) for key in (*SECTIONS, "groups")]
+        groups.append(bar.get("overflow"))
+    for section in sections:
+        if isinstance(section, list):
+            groups += section
+    for group in groups:
+        if isinstance(group, list):
+            found.update(item for item in group if isinstance(item, str))
+    return found
+
+
 def retire_bar_modules(data):
     """Remove retired module overrides and placements while preserving unrelated settings."""
     return remove_module_references(data, RETIRED_MODULES)
@@ -761,7 +781,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
                                       or default_bar.get("style") in ("islands", "flat")):
         bar["look"] = "catppuccin"
     bar.update(default_bar)
-    requested_bar = object_fields(data.get("bar", {}), bar.keys() | {"color", "background", "groups", *SECTIONS}, "bar")
+    requested_bar = object_fields(data.get("bar", {}), bar.keys()
+                                  | {"color", "background", "groups", "thumbnails", *SECTIONS}, "bar")
     section_layout = {key: requested_bar[key] for key in SECTIONS if key in requested_bar}
     if section_layout and "layout" in data:
         raise ConfigError(t("config.layout_sources"))
@@ -859,6 +880,9 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.taskbar_grouping"))
     if type(bar["dragReorder"]) is not bool:
         raise ConfigError(t("config.drag_reorder"))
+    # Optional: absent means on.
+    if "thumbnails" in bar and type(bar["thumbnails"]) is not bool:
+        raise ConfigError(t("config.thumbnails"))
     for key, minimum, maximum in (("height", 24, 96), ("margin", 0, 48)):
         if type(bar[key]) is not int or not minimum <= bar[key] <= maximum:
             raise ConfigError(t("config.bar_range", key=key))

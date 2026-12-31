@@ -92,8 +92,10 @@ nueva etiqueta. La actualización del menú requiere una copia Git y no se
 aplica al árbol extraído de un release.
 
 El bootstrap consulta las firmas publicadas aunque falte el verificador:
-si hay firma y falta `minisign` o `gpg`, aborta. `--allow-unsigned` permite
-omitir explícitamente ese caso; no permite firmas inválidas ni errores de red.
+si hay firmas y ninguna se puede verificar, porque falta `minisign` o `gpg` o
+su clave de confianza, aborta. Con las dos publicadas basta con verificar una.
+`--allow-unsigned` permite omitir explícitamente ese caso; no permite firmas
+inválidas ni errores de red.
 `--require-signature` exige una firma verificada incluso ante un 404 y tiene
 prioridad sobre `--allow-unsigned`. SHA256SUMS del mismo origen solo detecta
 corrupción; no autentica el release.
@@ -224,8 +226,9 @@ el tarball inicial, descarga la firma disponible y verifica `SHA256SUMS` con
 Las variables deben contener una clave pública previamente confiada o la
 ruta absoluta a un llavero público confiado, respectivamente.
 
-El bootstrap consulta ambas firmas y exige la clave pública de confianza si
-hay verificador. Un fallo de verificación o de transporte aborta; un 404
+El bootstrap consulta ambas firmas y verifica las que tengan verificador y
+clave pública de confianza; si hay firmas publicadas, exige verificar al menos
+una salvo `--allow-unsigned`. Un fallo de verificación o de transporte aborta; un 404
 solo se acepta sin `--require-signature`. Sin firmas publicadas, muestra la
 advertencia de SHA-256. La firma no sustituye la comparación del checksum.
 
@@ -455,11 +458,11 @@ las aplicaciones predeterminadas usa el idioma configurado en swayshell,
 luego `LANG` y, si ese idioma no está disponible, español.
 
 **mise** es una dependencia. Si falta, el instalador interactivo de terminal la
-ofrece en una terminal flotante cuando hay una sesión de Sway. En los demás
-casos (fuera de Sway, con `--yes` o desde la ventana del instalador) solo avisa:
-instálala desde **Instalar → Desarrollo → mise**. La terminal muestra los
-comandos y espera confirmación. swayshell no la busca ni la propone al
-arrancar.
+ofrece en una terminal flotante cuando hay una sesión de Sway; esa terminal
+muestra los comandos y espera confirmación. En los demás casos (fuera de Sway,
+con `--yes` o desde la ventana del instalador) solo avisa: instálala desde
+**Instalar → Desarrollo → mise**, donde la ventana de progreso muestra los
+comandos y pide confirmación. swayshell no la busca ni la propone al arrancar.
 
 Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
 falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
@@ -779,8 +782,8 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
 ## Recuperación de la configuración
 
 Al arrancar, la unidad ejecuta `swayshellctl apply --if-missing`. Conserva un
-`resolved.json` válido, o lo reconstruye desde `config.json` si falta o está
-dañado. Si tampoco puede validar `config.json`, arranca en modo seguro con
+`resolved.json` válido, o lo reconstruye desde `config.json` si falta, está
+dañado o tiene algún módulo externo. Si tampoco puede validar `config.json`, arranca en modo seguro con
 los valores por defecto y los módulos integrados. El idioma es el `es` o `en` que
 fije un `config.json` que sea JSON válido o, si no fija ninguno, el del sistema (la
 regla de la sección de instalación de arriba). El archivo del usuario se

@@ -866,9 +866,9 @@ aquí figuran (nombre · método · fuente):
 `bash` es el instalador oficial descargado por HTTPS a un archivo temporal
 privado y ejecutado con `/usr/bin/bash` como el usuario (nunca por tubería);
 `rpm`, el paquete descargado e instalado con `dnf5`, ejecutado como root por
-un programa fijo del repositorio lanzado con `sudo`, si `rpm -K` no falla y
-confirma `signatures OK` (un RPM sin firma solo valida los resúmenes y se
-rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
+un programa fijo del repositorio lanzado con `sudo` en la terminal o con
+`pkexec` (diálogo de Polkit) en la ventana, si `rpm -K` no falla y confirma
+`signatures OK` (un RPM sin firma solo valida los resúmenes y se rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
 comprueba qué clave concreta lo firmó. `npm` es `npm install -g` con `--ignore-scripts` y
 `--prefix ~/.local` (instalar y actualizar). Todas piden confirmación antes de ejecutar o instalar
 nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
@@ -884,6 +884,13 @@ URL ya es una); con el `curl` del sistema, solo por `https`, en el mismo origen,
 sin seguir redirecciones, comprobando antes que el nombre resuelve a direcciones
 públicas y con límite de tamaño; lo descargado se valida y no se ejecuta. Nada
 automático ni al arrancar; los accesos del catálogo usan su icono empaquetado.
+Única salvedad, el servidor de la red local que la persona escribe (una IP
+privada, o un nombre `.local` o `.lan` que solo resuelve a direcciones privadas):
+solo para ese nombre y puerto se admite cualquier certificado, también
+autofirmado, se conecta a sus direcciones privadas y la página sigue como mucho
+cinco redirecciones del mismo origen; sin cookies ni credenciales. La salvedad
+vale exclusivamente para coger el icono del sitio (la página y su manifiesto
+solo se leen para encontrarlo; no se guardan ni se ejecutan) y para nada más.
 """
 # The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
 APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}
@@ -954,8 +961,10 @@ APPROVED_PROCESS_REFERENCES = {
     ),
     ("shell/modules/startmenu/webicons.py", "<module>"): ("CURL = '/usr/bin/curl'",),
     # The favicon a person asks for when creating a web launcher: data, never executed. *options is only
-    # --noproxy and --resolve (test_the_pinned_request_only_adds_the_proxy_and_address_options).
-    ("shell/modules/startmenu/webicons.py", "download"): (
+    # --noproxy and --resolve (test_the_pinned_request_only_adds_the_proxy_and_address_options) and, for the
+    # local network server the person typed, --insecure and --write-out
+    # (test_only_the_local_server_typed_accepts_an_unverified_certificate).
+    ("shell/modules/startmenu/webicons.py", "_request"): (
         "[curl, '-q', '-fgsS', '--proto', '=https', '--max-time', '5', '--max-filesize', str(limit), *options, '--', url]",
     ),
     ("shell/modules/startmenu/exe_handler.py", "main"): (  # the repository's own run-exe.sh
@@ -968,7 +977,9 @@ APPROVED_PROGRAM_PATHS = frozenset(
     # (.github/workflows/security.yml) only admits the multi-line literal form, so keep it.
     [f"/usr/bin/{name}" for name in """
         audacity bash blender brave brave-browser brave-browser-beta brave-browser-nightly brave-browser-stable brightnessctl
-        btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
+        btop bwrap chromium chromium-browser cp curl ddcutil dnf dnf5 env fastfetch ffmpeg find findmnt firefox firewall-cmd flatpak foot
+        librewolf microsoft-edge-stable vivaldi-stable zen-browser
+        arp-scan hydra john medusa nmap wireshark
         fwupdmgr fzf g++ gcc gdbus getenforce getsebool gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
         make makepkg matchpathcon mise mkdir mount mv nautilus nmcli node notify-send npm ntfs-3g.probe nvim obs paccache pacman pacman-conf pactl paru

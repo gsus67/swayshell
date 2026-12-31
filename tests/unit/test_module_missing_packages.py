@@ -86,6 +86,11 @@ class ModulePackagesEngineTests(unittest.TestCase):
         with self.assertRaises(ConfigError) as refused:
             validate_manifest(data, Path("many"))
         self.assertEqual(str(refused.exception), module_packages.t("manifest.package_limit", limit=100))
+        # Each optional package is one more query to the package database too.
+        data["packages"] = {"optional": data["packages"]["required"]}
+        with self.assertRaises(ConfigError) as refused:
+            validate_manifest(data, Path("many"))
+        self.assertEqual(str(refused.exception), module_packages.t("manifest.package_limit", limit=100))
 
     def test_an_invalid_name_runs_nothing(self):
         for value in ("", "-y", "openrgb --repofrompath=x", "openrgb /tmp/x.rpm"):

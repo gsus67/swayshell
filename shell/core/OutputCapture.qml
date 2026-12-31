@@ -24,7 +24,11 @@ Item {
     // A frame cut for other geometry shows the wrong part, and a new one would include the notice
     // itself: nothing is shown until the owner is shown again.
     readonly property string cropKey: crop ? [crop.output, crop.x, crop.y, crop.width, crop.height].join() : ""
-    property bool stale: false
+    // A frame is on its way.
+    readonly property bool pending: capture.active && !captured
+    // Built while the owner is shown, a capture would include it too: it also waits for the next time.
+    property bool stale: true
+    Component.onCompleted: stale = showing
     onCropKeyChanged: if (capture.item && !kept) stale = true
     onShowingChanged: if (!showing) stale = false
 

@@ -284,12 +284,11 @@ FocusScope {
                 Accessible.name: text
             }
 
-            IconButton {
+            CloseButton {
                 id: closeButton
                 objectName: "securityClose"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                label: "×"
                 description: I18n.t("common.close_window")
                 onClicked: rootItem.controller.close()
             }
@@ -637,6 +636,7 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "firewall"
                     firewall: rootItem.controller.firewall
+                    windowHasClose: true
                     permissiveBusy: rootItem.controller.permissiveBusy
                     windowWorking: rootItem.controller.firewallBlocked
                     // Ligado a la ventana (no al marco) para no crear un ciclo con implicitHeight.

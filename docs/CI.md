@@ -1,7 +1,7 @@
 # Integración continua
 
 Todos los PR ejecutan todas las verificaciones de `.github/workflows/`
-(`codeql.yml`, `osv.yml`, `security.yml` y `unit.yml`), independientemente de
+(`codeql.yml`, `osv.yml`, `privacy.yml`, `security.yml` y `unit.yml`), independientemente de
 sus etiquetas. `release.yml` no es una verificación: solo se dispara al subir
 un tag `v*` (véase más abajo) y no se ejecuta en los PR:
 
@@ -11,12 +11,13 @@ un tag `v*` (véase más abajo) y no se ejecuta en los PR:
   (solo las reglas de seguridad) y `ruff check .`
   (todas las reglas de `ruff.toml`, incluidas `S` y el orden de las
   importaciones).
+- **Privacidad**: `privacy`, en `privacy.yml`.
 - **Análisis y pruebas**: `Analyze (python)` de
   `codeql.yml`, `osv-scan` de `osv.yml` y `unit` de `unit.yml`, incluida la
   suite completa de pruebas unitarias. `unit` es el resumen que exige que
-  pasen los cuatro shards `unit-shard (1/4)`, `unit-shard (2/4)`,
-  `unit-shard (3/4)` y `unit-shard (4/4)` (véase más abajo). `unit` conserva el nombre del check
-  como resumen estable: falla si algún shard falla, se cancela o se omite.
+  pasen los ocho shards, de `unit-shard (1/8)` a `unit-shard (8/8)` (véase
+  más abajo). `unit` conserva el nombre del check como resumen estable: falla si
+  algún shard falla, se cancela o se omite.
 
 Los `push` a `main` también ejecutan todas las verificaciones. Las
 revisiones programadas semanales (`codeql.yml`, `osv.yml` y `security.yml`)
@@ -26,28 +27,30 @@ Estos son los flujos de trabajo de `.github/workflows/`; los de verificación
 validan cada cambio y algunos ejecutan revisiones semanales:
 
 - `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS. La
-  suite (26-30 minutos en un solo job) se reparte en una matriz de 4 shards
+  suite (26-30 minutos en un solo job) se reparte en una matriz de 8 shards
   (`unit-shard`) que corren en paralelo, cada uno en su contenedor de Fedora y
   con el usuario sin privilegios de siempre. `tests/ci_shards.py` descubre los
   módulos `tests/unit/test*.py`, pesa los lentos de forma explícita (`WEIGHTS`)
   y reparte el resto de forma determinista: cada módulo corre en exactamente un
   shard y uno nuevo entra solo, sin tocar el workflow. Los módulos de
-  `SPLIT_MODULES` (`test_install`, más de un tercio de la suite, #529) se
-  reparten prueba a prueba (`módulo.Clase.test_x`, leídas del código con `ast`)
+  `SPLIT_MODULES` (`test_install`, más de un tercio de la suite, #529, y
+  `test_display`) se reparten prueba a prueba (`módulo.Clase.test_x`, leídas del código con `ast`)
   y también entran solas las clases y pruebas nuevas; `test_ci_shards` exige que
-  la unión de los cuatro shards sea exactamente el conjunto de pruebas de
-  `tests/unit`, sin repeticiones; además exige que ningún shard pase de 18 min
-  en CI (el 60 % del límite de 30), calculados con el peso local de cada unidad
-  por 1,45 (en general, medido en #500) o por 2,5 (pruebas de `test_install`,
-  partido o entero: elección prudente por encima de lo medido, 2,1 veces en el
-  paso de pruebas y un intento cancelado a los 30 min). Medido en #530, con la
-  instalación de las dependencias incluida, los cuatro shards tardaron 10 min 48
-  s, 15 min 48 s, 12 min 19 s y 12 min 42 s. Un shard sin unidades falla. El
-  trabajo `unit` espera a los cuatro y falla si alguno no termina en éxito,
+  la unión de los ocho shards sea exactamente el conjunto de pruebas de
+  `tests/unit`, sin repeticiones; además exige que ningún shard pase de 15 min
+  en CI (la mitad del límite de 30), calculados con el peso local de cada unidad
+  por 2,1 (en general) o por 3,6 (pruebas de `test_install`, partido o entero,
+  que en CI es bastante más lento que el resto). Los factores están calibrados
+  con el run 52865974623: con 4 shards el más lento tardó 22,35 min con unos
+  9 min locales de carga, y los anteriores (1,45 y 2,5) preveían unos 16 min,
+  así que la prueba no avisó. Con 8 shards la estimación del más lento ronda los
+  12 min; con 4 pasa de 22 min y la prueba falla. El equilibrio depende de
+  los tiempos de `WEIGHTS`, medidos en local en #500. Un shard sin unidades
+  falla. El trabajo `unit` espera a los ocho y falla si alguno no termina en éxito,
   también si se cancela o se omite (`if: always()` impide que un shard fallido
   deje el resumen omitido, que no bloquearía la integración). Tras añadir un
   módulo muy lento, añádelo a `WEIGHTS` para mantener el equilibrio; `python3
-  tests/ci_shards.py SHARD 4` muestra las unidades (módulos o pruebas) de un
+  tests/ci_shards.py SHARD 8` muestra las unidades (módulos o pruebas) de un
   shard.
 - `security.yml`: detección de secretos con Gitleaks, Ruff sobre Python
   (`ruff check --select S .` y `ruff check .`, con las reglas de `ruff.toml`), revisión de scripts shell con ShellCheck y
@@ -108,6 +111,22 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   «sin coincidencias»), hace fallar el paso. Lo comprueba
   `tests/unit/test_forbidden_words_job.py`, que ejecuta el script del
   workflow sobre árboles de prueba y sobre el propio repositorio.
+- `privacy.yml`: falla si hay un correo electrónico o un enlace o dato de
+  sesión de un asistente de IA en los archivos versionados o, en un PR, en los
+  mensajes y nombres de sus commits y en su título y cuerpo; además, autor y
+  confirmante de cada commit deben usar una dirección noreply de GitHub. El
+  registro solo dice archivo y línea o hash del commit, nunca el valor; por eso
+  el título y el cuerpo se leen del JSON del evento y no pasan por el `env:` del
+  paso, que GitHub Actions imprime. En los textos, las únicas direcciones
+  `noreply` admitidas son las de la lista exacta del script y las de
+  `users.noreply.github.com`. En las
+  imágenes PNG, JPEG y WEBP revisa los metadatos, no los píxeles comprimidos; un
+  texto o perfil de color comprimido de un PNG dañado o cortado también lo hace
+  fallar. La
+  lógica y las excepciones explícitas están en `tests/privacy_check.py` y las
+  comprueba `tests/unit/test_privacy_check.py`. Solo detecta las formas de
+  enlace y de identificador de sesión que enumera el script; otras no se ven.
+  No revisa el contenido que un commit intermedio añade y otro posterior quita.
 - `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
@@ -117,4 +136,7 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   `SHA256SUMS` en la release de GitHub.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
-La etiqueta `patch` no omite comprobaciones ni modifica esta política.
+La etiqueta `patch` no omite comprobaciones ni modifica esta política. Poner o
+quitar una etiqueta en un PR no lanza, reinicia ni cancela ninguna verificación:
+`pull_request` solo reacciona a `opened`, `synchronize` y `reopened` (y en
+`privacy.yml`, además, a `edited`, para volver a revisar el título y el cuerpo).

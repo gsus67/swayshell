@@ -15,7 +15,8 @@ PlainToolTip {
     readonly property var allWindows: entry?.windows?.length ? entry.windows
         : entry?.window ? [entry.window] : []
     // Ids with a preview, as text: a tree read that changes none does not rebuild the thumbnails.
-    readonly property string previewed: allWindows.filter(window => taskbar?.previews?.[window.id])
+    readonly property string previewed: allWindows
+        .filter(window => taskbar?.previews?.[window.id] || taskbar?.frames?.[window.id])
         .map(window => window.id).join(" ")
     // With more than five windows, those with a preview go first, so they are not left out.
     readonly property var ordered: {
@@ -28,21 +29,13 @@ PlainToolTip {
     readonly property var windows: ordered.slice(0, 5)
     // Their ids, as text: a tree read or a new title gives new objects for the same windows.
     readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
-    // One row for each id. Kept in step by hand: a thumbnail built while the notice is shown would
-    // capture the notice itself, so those of the windows that stay are never rebuilt.
+    // One row for each id. Kept in step by hand: a thumbnail built while the notice is shown takes no
+    // picture until it is shown again, so those of the windows that stay are never rebuilt.
     readonly property ListModel thumbnails: ListModel {}
     onWindowIdsChanged: syncThumbnails()
     Component.onCompleted: syncThumbnails()
     function syncThumbnails(): void {
-        const ids = windowIds ? windowIds.split(" ") : [];
-        for (let row = thumbnails.count - 1; row >= 0; --row)
-            if (!ids.includes(thumbnails.get(row).windowId)) thumbnails.remove(row);
-        ids.forEach((id, index) => {
-            let row = index;
-            while (row < thumbnails.count && thumbnails.get(row).windowId !== id) ++row;
-            if (row === thumbnails.count) thumbnails.insert(index, {windowId: id});
-            else if (row !== index) thumbnails.move(row, index, 1);
-        });
+        TaskbarModel.syncRows(thumbnails, windowIds ? windowIds.split(" ") : []);
     }
     readonly property int columns: Math.max(1, Math.min(windows.length, 3))
     // The screen of the icon: the cards shrink rather than leave it.
@@ -56,10 +49,18 @@ PlainToolTip {
     readonly property int pictureHeight: holding ? heldPictureHeight : Math.min(
         Theme.scaled(windows.length === 1 ? 180 : windows.length === 2 ? 144 : 120),
         Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
-    contentWidth: windows.length > 0 ? Math.max(cards.implicitWidth, holding ? heldWidth : 0)
+    contentWidth: windows.length > 0 ? Math.max(cards.full.width, holding ? heldWidth : 0)
         : Math.min(naturalTextWidth, maximumTextWidth)
-    // From the item itself: implicitContentHeight does not give its height once contentHeight is set.
-    contentHeight: Math.max(contentItem.implicitHeight, holding ? heldHeight : 0)
+    // From the cards and lines themselves: the column and the grid may not be laid out yet.
+    readonly property real fullHeight: {
+        let height = 0;
+        for (let i = 0; i < contentItem.children.length; ++i) {
+            const child = contentItem.children[i];
+            height += child === cards ? cards.full.height : child.implicitHeight;
+        }
+        return height;
+    }
+    contentHeight: Math.max(fullHeight, holding ? heldHeight : 0)
     leftPadding: windows.length > 0 ? topPadding : Theme.spacing
     rightPadding: leftPadding
     background: Rectangle {
@@ -105,6 +106,7 @@ PlainToolTip {
         if (chosen) return;
         if (pointed || (visible && overNotice)) {
             linger.stop();
+            layOut();
             held = true;
         } else if (visible) {
             linger.restart();
@@ -113,6 +115,15 @@ PlainToolTip {
             held = false;
         }
     }
+    // Positioners lay out only on screen: the cards are placed before the notice is shown.
+    function layOut(): void {
+        cards.forceLayout();
+        contentItem.forceLayout();
+    }
+    onAboutToShow: layOut()
+    // Inside a window it is pushed only as far as needed to stay in it; as a window of its own the
+    // compositor slides it, because Qt does not know where the bar is on the screen.
+    margins: popupType === Controls.Popup.Item ? Theme.scaled(6) : -1
     function release(): void {
         linger.stop();
         held = false;
@@ -125,7 +136,18 @@ PlainToolTip {
     }
     // A window was closed from the notice: Sway moves the others, and their cards keep their picture.
     property bool holding: false
-    onVisibleChanged: if (!visible) holding = false
+    onVisibleChanged: {
+        if (!visible) holding = false;
+        countNotice(visible);
+    }
+    // While it is on screen no picture is taken for later: it would be in it.
+    property bool counted: false
+    function countNotice(shown: bool): void {
+        if (shown === counted || typeof taskbar?.notices !== "number") return;
+        counted = shown;
+        taskbar.notices += shown ? 1 : -1;
+    }
+    Component.onDestruction: countNotice(false)
     // Meanwhile the notice does not shrink: placed again, it could slip from under the pointer.
     property real heldWidth: 0
     property real heldHeight: 0
@@ -170,6 +192,14 @@ PlainToolTip {
             spacing: tooltip.cardGap
             horizontalItemAlignment: Grid.AlignHCenter
             visible: tooltip.windows.length > 0
+            // Read again after each layout: cards that change places change the columns.
+            property int layouts: 0
+            onPositioningComplete: ++layouts
+            readonly property size full: {
+                layouts;
+                const area = TaskbarModel.gridSize(children, columns, spacing);
+                return Qt.size(area.width, area.height);
+            }
             Repeater {
                 model: tooltip.thumbnails
                 WindowThumbnail {
@@ -179,6 +209,7 @@ PlainToolTip {
                     maximumWidth: Math.min(tooltip.widestPicture, 2 * tooltip.pictureHeight)
                     padding: tooltip.cardPadding
                     crop: tooltip.taskbar?.previews?.[windowId] ?? null
+                    frame: tooltip.taskbar?.frames?.[windowId] ?? null
                     iconSource: tooltip.iconSource
                     // Read from the current list: a new title changes the text and nothing else.
                     title: Theme.plainText(tooltip.windows.find(
@@ -195,7 +226,7 @@ PlainToolTip {
             model: tooltip.lines
             Text {
                 required property string modelData
-                width: parent?.width ?? 0
+                width: tooltip.contentWidth
                 text: modelData
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere

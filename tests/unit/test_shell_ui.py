@@ -204,7 +204,8 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(source, r"readonly property bool loading: maintenance\.loading \|\| "
                                  r"\(reader\.running && readerCatalog === catalog && visible\)")
         # La lectura recuerda su catálogo al lanzarse, antes de arrancar el proceso.
-        self.assertRegex(source, r"readerCatalog = catalog;\s*reader\.arguments = \[catalog\];\s*"
+        self.assertRegex(source, r"readerCatalog = catalog;\s*"
+                                 r"reader\.arguments = removal \? \[\"removable\", catalog\] : \[catalog\];\s*"
                                  r"reader\.running = true;")
         # Cerrar o cambiar de catálogo detiene la lectura obsoleta y la invalida.
         self.assertRegex(source, r"function stopReader\(\): void \{\s*readerCatalog = \"\";\s*"
@@ -216,6 +217,19 @@ class ShellSourceTests(unittest.TestCase):
         # Un resultado de otro catálogo se ignora y se relanza la lectura vigente.
         self.assertRegex(source, r"if \(window\.readerCatalog !== window\.catalog\) \{\s*"
                                  r"Qt\.callLater\(window\.reload\);\s*return;\s*\}")
+
+    def test_package_window_drops_the_file_selector_of_the_previous_list(self):
+        source = strip_qml_comments((ROOT / "shell/core/PackageWindow.qml").read_text(encoding="utf-8"))
+        self.assertRegex(source, r"function openList\([^)]*\): void \{\s*closeExecutableDialog\(\);")
+        self.assertRegex(source, r"if \(window\.exePicker\) \{\s*window\.message = ")
+        self.assertRegex(source, r"onRejected: \{\s*if \(window\.exePicker\)\s*window\.visible = false;")
+
+    def test_package_window_marks_the_focused_field_and_the_picked_rows(self):
+        source = strip_qml_comments((ROOT / "shell/core/PackageWindow.qml").read_text(encoding="utf-8"))
+        for field in ("search", "address"):
+            self.assertIn(f"border.color: {field}.activeFocus ? Theme.accent : Theme.muted", source)
+        self.assertIn('accessibleDescription: window.selectedRefs.includes(modelData.ref) '
+                      '? I18n.t("startmenu.selected") : ""', source)
 
     def test_services_guard_every_json_parse_against_invalid_data(self):
         for name in ("SystemInfoService", "WorkspaceService"):
@@ -1467,6 +1481,7 @@ ShellRoot {
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (root / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
             # Exercise the production host logic/Binding with a plain Loader:
             # PanelWindow needs a Wayland backend unavailable on offscreen Qt.
             host_source = (ROOT / "shell/core/PanelHost.qml").read_text()

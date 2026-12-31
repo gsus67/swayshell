@@ -9,9 +9,156 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Instalador: avisos de Bluetooth.** Con un adaptador PCIe o UART que sigue sin controlador tras instalar
-  su firmware, avisa de que hay que reiniciar. Si el adaptador está bloqueado por rfkill, lo dice e indica
-  cómo desbloquearlo; no lo desbloquea.
+- **Instalador: avisos de Bluetooth** (#557). Con un adaptador PCIe o UART que sigue sin controlador tras
+  instalar su firmware, avisa de que hay que reiniciar. Si el adaptador está bloqueado por rfkill, lo dice e
+  indica cómo desbloquearlo; no lo desbloquea.
+
+## v0.1.139
+
+- **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de
+  dispositivos instalado, la prueba de desinstalación llamaba al `sudo` real para quitarlo. Ahora esas
+  pruebas usan un `sudo` y un `pkexec` falsos que fallan y buscan el ayudante, su acción de Polkit y sus
+  reglas udev en una carpeta temporal. El instalador no cambia.
+- **Firmas en el bootstrap.** `--allow-unsigned` vuelve a permitir omitir una firma publicada cuando el
+  verificador está instalado pero no hay clave de confianza. Si un release publica `.minisig` y `.asc`,
+  basta con poder verificar una; antes la otra detenía la instalación. Una firma que sí se comprueba y
+  falla sigue deteniéndola.
+- **Permisos de dispositivos (udev), correcciones de una auditoría.** La acción de Polkit se instala antes
+  que el ayudante; si el ayudante nuevo falla después de sustituir al anterior se retira, y si falla antes
+  se conserva el anterior. `restorecon` solo se ejecuta donde hay SELinux. Un `instalar-permisos.sh` o un
+  `.rules` con líneas enormes ya no bloquea la revisión: se rechazan las de más de 4096 caracteres. Al
+  preparar un módulo sin terminal, `pkexec` va en una unidad de usuario que se detiene si se agota el tiempo
+  o se interrumpe (también con SIGTERM o SIGHUP); desde una terminal se ejecuta directamente, para que pueda
+  pedir la clave ahí; si ya corre como root no se puede cortar y se espera a que acabe. Un dispositivo USB
+  sin ninguna interfaz se rechaza, sea cual sea su clase.
+- **Un clic en un icono con varias ventanas muestra sus miniaturas** (barra de tareas y Dock), en lugar
+  de activar una o ir rotando entre ellas. El panel queda abierto hasta elegir una ventana, pulsar Esc,
+  hacer clic fuera o volver a pulsar el icono; también se cierra si cambia el número de iconos (p. ej. al
+  abrirse otra aplicación). Con el teclado, flechas o Tab e Intro o Espacio. Una ventana que no está a la
+  vista enseña su última imagen guardada y, si aún no se ha visto, su icono y su título; con el panel abierto
+  no se toman imágenes para guardar, y la tarjeta de una ventana que se abra entonces no se captura hasta la
+  próxima apertura. Con una ventana o ninguna, el clic hace lo de antes. El color de acento marca solo la
+  ventana que abrirá Intro; la que está bajo el puntero se distingue con un realce neutro.
+- **Las miniaturas quedan centradas sobre su icono** (al pasar el ratón y al hacer clic; debajo, con la
+  barra arriba), sean cuantas sean las ventanas: el panel crece igual a ambos lados y solo se desplaza
+  para no salirse de la pantalla. Al cerrar una ventana con ✕ desde el panel abierto con un clic, este
+  no encoge ni se mueve, y si las miniaturas no caben aparece una barra de desplazamiento.
+- **Pantallas, panel compacto.** Una sola vista: primero los monitores y, del elegido, las filas
+  Resolución, Frecuencia, Escala y Orientación, con la lista solo al pulsar la fila. Se marcan como
+  recomendadas la resolución preferida del monitor y la frecuencia más alta de la resolución en uso, y
+  el lector de pantalla también lo dice. Identificar y Escenas quedan al final.
+- **Los iconos con varias ventanas se distinguen de un vistazo.** En la barra y en el dock, junto al icono
+  asoma por un lado el canto de una tarjeta (dos ventanas) o de dos, cada una más corta que la anterior (tres
+  o más). En la aplicación activa toman el color de acento o, si su botón va relleno, la tinta de contraste;
+  si el acento no se distingue del fondo, toman el color del texto, tanto en reposo como con el puntero o el
+  foco del teclado, y con estos dos se ven del todo opacos. El icono no se mueve ni cambia de tamaño: es el
+  mismo que con una sola ventana. En los botones estrechos los cantos son más finos (de un píxel) y, si a un lado solo cabe uno,
+  con tres ventanas o más el segundo asoma por el otro lado.
+  Con la ampliación del dock se ven siempre los que corresponden, aunque pisen un poco el borde del icono.
+- **Más aire en la barra de tareas.** Para que los cantos de los iconos agrupados no queden pegados al icono,
+  cada botón de la barra de tareas es más ancho, también en Crystal y retro-terminal (4 px con el tamaño de
+  texto normal).
+- **Módulos externos: solo se instala y autoriza lo que se mostró.** Si la carpeta cambiaba mientras se
+  contestaba la confirmación, ahora no se instala nada. `module update` conserva sin preguntar la
+  autorización de un módulo que cambia solo si el registro del instalador dice que es oficial; el
+  `.source.json` de la carpeta ya no basta. **Puede que haya que autorizarlo de nuevo:** un módulo oficial
+  sin ese registro pierde la autorización en su próxima actualización con cambios. La clonación no aplica
+  atributos, hooks ni cambios de fin de línea de la máquina, y el límite de 100 paquetes vale también para
+  los opcionales.
+- **Un módulo externo quitado o revocado no vuelve.** Al arrancar se comprueba de nuevo aunque su carpeta ya
+  no exista, y `update --rollback` vuelve a publicar la configuración actual antes de reiniciar.
+- **Retirar un módulo cuya parada falla ya no la pierde.** Se guarda la copia necesaria para volver a
+  intentar `module setup <id> --remove`, y se borra cuando la parada termina bien.
+- **Carpeta borrada a mano, enlaces y bloqueo.** `disable <id>` y `module remove <id>` funcionan aunque la
+  carpeta del módulo ya no esté; si faltan otras, también se quitan de la configuración y se dice cuáles.
+  No se escribe en archivos de estado a través de un enlace simbólico, el punto de vuelta atrás tiene que
+  ser un archivo regular, una actualización no empieza si `resolved.json` o `last-working.json` es un
+  enlace (en una instalación sin Git, antes de tocar la copia) y el bloqueo de pantalla solo atiende a un
+  proceso del mismo usuario.
+- **Botón × para cerrar en todos los paneles.** Los paneles de la barra, el menú Inicio, la vista de
+  tareas y los paneles de módulos externos tienen arriba a la derecha el mismo botón en todos los temas,
+  con nombre accesible y foco por teclado; cierra como Escape o el clic fuera. Las ventanas que ya tenían
+  su × usan ahora ese mismo componente, con el mismo tamaño. Los paneles ganan una franja superior para
+  que el botón no tape su contenido; Inicio, Ajustes y Acerca de lo ponen en su fila de cabecera y no
+  ganan altura.
+- **CI: un PR con correos o datos de sesión de un asistente de IA ya no pasa.** El nuevo control
+  `privacy` revisa los archivos versionados, los mensajes, autores y confirmantes de los commits del
+  PR (solo direcciones noreply de GitHub) y su título y cuerpo. El registro dice dónde está el
+  hallazgo, sin mostrar el valor.
+
+## v0.1.138
+
+- **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
+  22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
+  llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
+  algún shard falla o se cancela.
+- **La barra recupera las áreas de trabajo al volver la pantalla.** Si el escritorio arrancaba con el
+  monitor apagado o desconectado, al volver se veían del 1 al 5 sin marcar la actual ni las ocupadas, y
+  faltaban las demás. Ahora se vuelven a leer solas, y la barra marca el área que muestra cada pantalla
+  con lo que dice Sway, sin consultar los datos que el escritorio conservaba de una pantalla desconectada.
+  Eso quita un motivo de cierre inesperado al desconectar una pantalla; no los evita todos. Al renombrar
+  un área, la barra también vuelve a leer la lista y muestra el nombre nuevo sin perder la marca.
+- **Reloj de 24 h o de 12 h.** **Inicio → Actualizar → Zona horaria** tiene
+  arriba el selector «24 h / 12 h». El cambio se ve al momento en la barra y en el historial de
+  notificaciones, se usa en la información del equipo la próxima vez que se abre y se conserva
+  al reiniciar. Sigue en 24 h mientras no se toque.
+- **Instalar y desinstalar en la ventana de progreso.** Paquetes del catálogo, componentes, herramientas,
+  AI, juegos, mensajería, LocalSend, Bitwarden, RustDesk, mise, controladores Mesa (Fedora), compatibilidad
+  con `.exe` y la desinstalación de la máquina virtual de Windows usan la misma ventana que actualizar: una
+  pregunta con **Sí** y **No**, barra de progreso y la salida técnica en **Detalles**. La clave se pide con
+  Polkit y, al desinstalar paquetes, la pregunta muestra lo que se quitará con ellos. Lo que se va a
+  desinstalar (paquetes, Flatpak y aplicaciones web) se marca en la ventana de paquetes; ahí se escriben
+  también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
+  la terminal instalar desde AUR (su receta se revisa a mano; quitar paquetes de AUR va en la ventana),
+  `yay` y quitar juegos o mensajería sin haber elegido cuál.
+- **Poner o quitar etiquetas en un PR ya no reinicia el CI.** `unit.yml`, `security.yml`, `codeql.yml` y
+  `osv.yml` dejan de reaccionar a `labeled` y `unlabeled`, que cancelaban las pruebas en curso y podían dejar
+  `unit` en rojo. `patch` sigue sin omitir ninguna comprobación.
+- **Iconos con varias ventanas apilados.** En la barra de tareas y en el dock, cuando un icono agrupa dos o
+  más ventanas asoman detrás los bordes de una tarjeta (dos ventanas) o de dos (tres o más), con los colores y
+  las esquinas del tema. Con una sola ventana no aparece, no mueve ni agranda el icono y se distingue de la
+  marca de ventana abierta o enfocada. El nombre accesible del icono dice cuántas ventanas tiene.
+- **Miniaturas de ventanas que no están a la vista.** El aviso de la barra de tareas y del dock solo podía
+  recortar miniaturas de lo que se ve en pantalla. Ahora guarda en memoria, nunca en disco, la última imagen de
+  cada ventana mientras estaba a la vista y la enseña si está en otro espacio de trabajo, en el scratchpad o
+  tapada por una flotante. La toma tras un cambio de foco o de disposición, sin sondeos y sin cambiar de área
+  ni de foco; guarda como mucho 24 imágenes de hasta 480×360 y olvida las de las ventanas cerradas. La imagen
+  no se actualiza mientras la ventana está oculta, y lleva un pequeño reloj en la esquina y una descripción
+  accesible. Una ventana que aún no se ha visto muestra su icono y su título, sin el texto «No está a la
+  vista». No se toma ninguna imagen con la sesión bloqueada (tampoco con swaylock de la propia cuenta, y lo
+  pendiente se toma cuando termina) ni con un aviso o el menú de un icono abiertos. Otros avisos, paneles o
+  el dock que estén sobre la ventana al tomar la imagen pueden salir en ella, y en una pantalla girada no
+  hay miniaturas. Se pueden desactivar con `"bar": {"thumbnails": false}`.
+- **La máquina Windows vuelve a resolver nombres.** Una imagen descargada con una máscara de
+  permisos restrictiva (077) queda con la raíz del contenedor en 0500 y el servidor de nombres no puede entrar
+  en ella: hay red, pero no se abre ninguna dirección. La descarga y la creación usan ahora la máscara 022. En una
+  máquina creada antes, swayshell corrige la raíz del contenedor y hace releer el servidor de nombres
+  cada vez que la instala, la abre, la repara o le cambia los recursos, también si ya estaba encendida;
+  la corrección no necesita volver a descargar la imagen ni toca el disco de Windows.
+- **Teclado, en su propio módulo.** La distribución de teclado y el botón para cambiarla salen del panel de
+  pantallas a un módulo nuevo, **Teclado** (`keyboard`), con su icono y su panel. Viene desactivado: quien
+  lo quiera lo activa con `swayshellctl enable keyboard` o desde la lista de módulos. El módulo `display`
+  pasa a llamarse **Pantallas**; lo demás de su panel no cambia.
+- **Botón combinado de la barra: un solo clic.** Cada icono (red, Bluetooth, volumen, pantalla y
+  batería) abre directamente lo suyo; si su módulo está apagado, el panel de ajustes rápidos se abre
+  desplazado hasta esa parte o, si está oculta (como la lista de Bluetooth con el adaptador apagado),
+  hasta su interruptor.
+- **Las aplicaciones web ya no aparecen como el navegador en la barra de tareas y el dock** cuando este
+  se ejecuta con XWayland: tienen su propio icono, nombre, agrupación y anclado. Sirve para los accesos
+  ya creados desde v0.1.121; los anteriores hay que eliminarlos y volver a crearlos.
+- **Navegadores en el menú de inicio.** **Instalar → Navegadores** ofrece Firefox y Chromium (repositorios
+  oficiales), LibreWolf y Vivaldi (repositorios oficiales en Arch, Flathub en Fedora) y Brave, Zen, Chrome
+  y Edge (Flathub). Chrome, Edge y, en Fedora, Vivaldi no están verificados en Flathub y se avisa antes de
+  instalarlos; Edge solo aparece en x86_64. **Eliminar → Navegadores** quita los que instaló swayshell.
+- **Ciberseguridad en el menú de inicio.** **Instalar → Ciberseguridad** ofrece Nmap, Wireshark, Hydra,
+  Medusa, John the Ripper y arp-scan, solo desde los repositorios oficiales. No instala nada por sí mismo:
+  cada herramienta se instala al elegirla y confirmarlo, con el aviso de usarla solo en redes y equipos
+  propios o autorizados. **Eliminar → Ciberseguridad** quita las que instaló swayshell.
+- **Icono de las aplicaciones web de la red local.** Un acceso a un equipo de tu red (una IP privada o un
+  nombre `.local` o `.lan`, como un NAS) ya guarda su icono, también con certificado autofirmado y cuando la
+  portada redirige a otra ruta del mismo servidor. Esa excepción vale solo para el nombre y el puerto que
+  escribes; los sitios públicos se comprueban como antes. Si el acceso quedó con el icono genérico, créalo
+  otra vez con la misma URL.
 
 ## v0.1.137
 

@@ -4,13 +4,16 @@ import qs.core
 import qs.ui
 
 // One window of the hover notice: a card with a header (icon, title and a button that closes the
-// window) over its part of a capture of its output, or else over its icon. A click elsewhere on the
-// card picks the window.
+// window) over its part of a capture of its output, or else over the last picture taken of it, or
+// else over its icon. A click elsewhere on the card picks the window, and so do Space and Enter while
+// the card has the keyboard.
 Rectangle {
     id: thumbnail
     objectName: "thumbnail"
     // {output, x, y, width, height} from TaskbarModel.previews(), or null when it cannot be captured.
     property var crop: null
+    // {source, width, height}: the last picture taken while it was on screen, or null.
+    property var frame: null
     property string iconSource: ""
     property string title: ""
     // The notice is on screen.
@@ -24,24 +27,39 @@ Rectangle {
     property int padding: 6
     signal picked()
     signal closeRequested()
+    // The card, or its close button, has the keyboard.
+    readonly property bool hasKeyboard: activeFocus || closer.activeFocus
 
     // A window with no known size takes a usual proportion.
-    readonly property real ratio: preview.cut && preview.cut.width > 0 && preview.cut.height > 0
-        ? preview.cut.width / preview.cut.height : 1.6
+    readonly property var shape: preview.cut ?? frame
+    readonly property real ratio: shape && shape.width > 0 && shape.height > 0
+        ? shape.width / shape.height : 1.6
     readonly property int imageWidth: Math.min(maximumWidth, Math.round(pictureHeight * ratio))
     readonly property int imageHeight: Math.round(imageWidth / ratio)
     readonly property int iconSize: Theme.scaled(16)
+    // The picture shown is of an earlier moment and no current one is coming.
+    readonly property bool old: remembered.visible && !preview.pending
 
     implicitWidth: Math.max(minimumWidth, imageWidth) + 2 * padding
     implicitHeight: header.height + picture.height + 3 * padding
     radius: Theme.controlRadius
-    color: hover.hovered ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
-        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
-    border.width: hover.hovered ? Math.max(2, Theme.borderWidth) : Math.max(1, Theme.borderWidth)
-    border.color: hover.hovered ? Theme.accent : Theme.panelOutline
+    // In a popup with the keyboard the accent marks only the card Enter would open.
+    property bool keyboard: false
+    readonly property bool lit: activeFocus || (hover.hovered && !keyboard)
+    color: lit ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
+        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, hover.hovered ? 0.1 : 0.04)
+    border.width: lit ? Math.max(2, Theme.borderWidth) : Math.max(1, Theme.borderWidth)
+    border.color: lit ? Theme.accent : hover.hovered ? Theme.muted : Theme.panelOutline
     Accessible.role: Accessible.Button
     Accessible.name: title || I18n.t("taskbar.activate")
+    Accessible.description: old ? I18n.t("taskbar.last_picture") : ""
     Accessible.onPressAction: thumbnail.picked()
+    Keys.onPressed: event => {
+        if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
+            return;
+        event.accepted = true;
+        if (!event.isAutoRepeat) thumbnail.picked();
+    }
 
     HoverHandler {
         id: hover
@@ -147,41 +165,31 @@ Rectangle {
             radius: Theme.controlRadius
             color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
         }
-        // Stands in for the picture until there is one.
-        Column {
+        // Stands in for a window never seen: its title is in the header.
+        AppIcon {
+            objectName: "thumbnailFallback"
             anchors.centerIn: parent
-            width: parent.width - 2 * thumbnail.padding
-            spacing: thumbnail.padding
-            visible: !preview.captured
-            AppIcon {
-                anchors.horizontalCenter: parent.horizontalCenter
-                source: thumbnail.iconSource
-                size: Math.min(Theme.scaled(48), Math.round(picture.height * 0.45), picture.width)
-            }
-            Text {
-                objectName: "thumbnailMissing"
-                width: parent.width
-                // Only for a window that cannot be captured, not while its frame arrives.
-                visible: preview.screen === null
-                text: I18n.t("taskbar.no_preview")
-                textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelFontSize
-            }
+            source: thumbnail.iconSource
+            size: Math.min(Theme.scaled(48), Math.round(picture.height * 0.45), picture.width)
+            visible: !preview.captured && !remembered.visible
         }
-        // Around the capture, never over it.
+        // Around the picture, never over it.
         Rectangle {
             anchors.fill: preview
             anchors.margins: -Theme.borderWidth
             color: Theme.clear
             border.width: Theme.borderWidth
             border.color: Theme.panelOutline
-            visible: preview.captured
+            visible: preview.captured || remembered.visible
+        }
+        // The last picture, for a window off screen. The source lives in the image cache only.
+        Image {
+            id: remembered
+            objectName: "thumbnailRemembered"
+            anchors.fill: preview
+            source: thumbnail.frame?.source ?? ""
+            fillMode: Image.PreserveAspectFit
+            visible: !preview.captured && status === Image.Ready
         }
         OutputCapture {
             id: preview
@@ -191,6 +199,25 @@ Rectangle {
             crop: thumbnail.crop
             showing: thumbnail.showing
             keeping: thumbnail.keeping
+        }
+        // A small clock in the corner: nothing else tells an earlier picture from a current one.
+        Rectangle {
+            objectName: "thumbnailOld"
+            anchors.right: preview.right
+            anchors.bottom: preview.bottom
+            anchors.margins: Theme.borderWidth
+            width: thumbnail.iconSize
+            height: width
+            radius: width / 2
+            color: Theme.base
+            visible: thumbnail.old
+            IconGlyph {
+                anchors.centerIn: parent
+                slotSize: thumbnail.iconSize
+                inkSize: Math.round(thumbnail.iconSize * 0.75)
+                text: Icons.glyph("timezone")
+                color: Theme.text
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 module qs.ui
 IconButton 1.0 IconButton.qml
+CloseButton 1.0 CloseButton.qml
 ListRow 1.0 ListRow.qml
 IconGlyph 1.0 IconGlyph.qml
 IconImage 1.0 IconImage.qml
@@ -14,3 +15,4 @@ SecurityPage 1.0 SecurityPage.qml
 StableFlickable 1.0 StableFlickable.qml
 RefocusRepeater 1.0 RefocusRepeater.qml
 WifiJoinForm 1.0 WifiJoinForm.qml
+HourFormatSelector 1.0 HourFormatSelector.qml

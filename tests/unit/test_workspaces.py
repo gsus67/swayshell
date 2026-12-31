@@ -2,11 +2,16 @@ import json
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
@@ -133,7 +138,8 @@ ShellRoot {
 """, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
             for variable in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(variable, None)
             result = run_in_group(
@@ -170,6 +176,389 @@ ShellRoot {
         self.assertEqual(updated["buttons"][2]["ink"], updated["warning"])
         self.assertTrue(updated["buttons"][2]["accented"])
         self.assertEqual(updated["buttons"][2]["accent"], updated["accent"])
+
+
+class LateOutputIpc:
+    """Servidor i3-ipc falso de un arranque sin salidas: GET_WORKSPACES responde [] hasta move()."""
+
+    RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = range(5)
+    EVENT_WORKSPACE, EVENT_WINDOW = 0x80000000, 0x80000003
+
+    def __init__(self, path):
+        self.requests = []  # tipos pedidos, en orden de llegada
+        self.layout = {}  # número de área -> salida
+        self.focused = None  # número del área enfocada
+        self.shown = {}  # salida -> número del área que muestra
+        self.names = {}  # número de área -> nombre, si se renombró
+        self.no_tree = False  # GET_TREE responde sin árbol: solo cuentan los eventos
+        self.panel = False  # un panel tiene el foco de teclado: ningún nodo del árbol está «focused»
+        self.subscribers = []  # (conexión, temas) de cada suscripción
+        self._lock = threading.Lock()
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(str(path))
+        self.server.listen()
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def close(self):
+        try:
+            self.server.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.server.close()
+
+    def _accept(self):
+        while True:
+            try:
+                client = self.server.accept()[0]
+            except OSError:
+                return
+            client.settimeout(30)
+            threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+
+    @staticmethod
+    def _send(client, kind, data):
+        payload = json.dumps(data).encode()
+        client.sendall(struct.pack("=6sII", b"i3-ipc", len(payload), kind) + payload)
+
+    @staticmethod
+    def _rect():
+        return {"x": 0, "y": 0, "width": 1920, "height": 1080}
+
+    def _workspace(self, number):
+        return {"id": 100 + number, "num": number, "name": self.names.get(number, str(number)),
+                "output": self.layout[number],
+                "focused": number == self.focused, "visible": number == self.shown[self.layout[number]],
+                "urgent": False, "rect": self._rect()}
+
+    def _outputs(self):
+        return [{"id": index, "name": name, "active": True, "focused": name == self.layout[self.focused],
+                 "current_workspace": str(self.shown[name]), "scale": 1.0, "rect": self._rect()}
+                for index, name in enumerate(sorted(set(self.layout.values())), 1)]
+
+    def _tree(self):
+        # Como Sway: cada lista «focus» ordena los hijos por foco reciente, haya o no un nodo «focused».
+        numbers = sorted(self.layout, key=lambda number: number != self.focused)
+        ids = {name: index for index, name in enumerate(dict.fromkeys(self.layout[n] for n in numbers), 1)}
+        return {"type": "root", "focus": list(ids.values()), "nodes": [
+            {"type": "output", "id": ids[name], "name": name,
+             "focus": [100 + number for number in sorted(numbers, key=lambda n: n != self.shown[name])
+                       if self.layout[number] == name],
+             "nodes": [
+                 {"type": "workspace", "id": 100 + number, "name": self.names.get(number, str(number)),
+                  "focused": number == self.focused and not self.panel}
+                 for number, output in self.layout.items() if output == name]}
+            for name in sorted(ids)]}
+
+    def _serve(self, client):
+        try:
+            with client, client.makefile("rb") as reader:
+                while len(header := reader.read(14)) == 14:
+                    _, length, kind = struct.unpack("=6sII", header)
+                    payload = reader.read(length)
+                    with self._lock:
+                        self.requests.append(kind)
+                        if kind == self.SUBSCRIBE:
+                            self._send(client, kind, {"success": True})
+                            self.subscribers.append((client, json.loads(payload)))
+                        elif kind == self.GET_WORKSPACES:
+                            self._send(client, kind, [self._workspace(number) for number in self.layout])
+                        elif kind == self.GET_OUTPUTS:
+                            self._send(client, kind, self._outputs())
+                        elif kind == self.GET_TREE:
+                            self._send(client, kind, {} if self.no_tree else self._tree())
+                        else:
+                            self._send(client, kind, [{"success": True}])
+        except OSError:
+            pass  # el shell ya terminó
+        finally:
+            with self._lock:
+                self.subscribers = [item for item in self.subscribers if item[0] is not client]
+
+    def move(self, layout, focused):
+        """Cambian las salidas: como Sway, solo anuncia cada área con un evento «move»."""
+        with self._lock:
+            self.layout, self.focused = dict(layout), focused
+            # Cada salida muestra su primera área, y la enfocada la suya.
+            self.shown = {output: number for number, output in reversed(self.layout.items())}
+            self.shown[self.layout[focused]] = focused
+            for number in self.layout:
+                current = {**self._workspace(number), "type": "workspace"}
+                self._emit("workspace", self.EVENT_WORKSPACE,
+                           {"change": "move", "current": current, "old": None})
+
+    def move_to_output(self, number, output):
+        """«move workspace to output»: el área vacía que mostraba el destino se cierra antes del «move»."""
+        with self._lock:
+            closed = self.shown[output]
+            self._emit("workspace", self.EVENT_WORKSPACE,
+                       {"change": "empty", "current": {**self._workspace(closed), "type": "workspace"},
+                        "old": None})
+            del self.layout[closed]
+            source, self.layout[number] = self.layout[number], output
+            self.shown[output] = number
+            if self.shown[source] == number:
+                self.shown[source] = next(n for n, name in self.layout.items() if name == source)
+            current = {**self._workspace(number), "type": "workspace"}
+            self._emit("workspace", self.EVENT_WORKSPACE,
+                       {"change": "move", "current": current, "old": None})
+
+    def focus(self, number):
+        with self._lock:
+            old = {**self._workspace(self.focused), "type": "workspace"}
+            self.focused = number
+            self.shown[self.layout[number]] = number
+            current = {**self._workspace(number), "type": "workspace"}
+            self._emit("workspace", self.EVENT_WORKSPACE,
+                       {"change": "focus", "current": current, "old": old})
+
+    def rename(self, number, name):
+        with self._lock:
+            self.names[number] = name
+            current = {**self._workspace(number), "type": "workspace"}
+            self._emit("workspace", self.EVENT_WORKSPACE,
+                       {"change": "rename", "current": current, "old": None})
+
+    def move_window(self):
+        with self._lock:
+            self._emit("window", self.EVENT_WINDOW, {"change": "move", "container": {}})
+
+    def _emit(self, topic, kind, data):
+        for client, topics in self.subscribers:
+            if topic in topics:
+                try:
+                    self._send(client, kind, data)
+                except OSError:
+                    pass  # conexión ya cerrada: las demás reciben el evento igual
+
+    def count(self, kind):
+        with self._lock:
+            return self.requests.count(kind)
+
+    def listings(self):
+        with self._lock:
+            return [kind for kind in self.requests if kind in (self.GET_WORKSPACES, self.GET_OUTPUTS)]
+
+
+class WorkspaceRelistTests(unittest.TestCase):
+    LAYOUT: ClassVar[dict[int, str]] = {1: "TEST", 3: "TEST", 4: "TEST", 6: "TEST"}
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_move_events_relist_workspaces_of_a_late_output(self):
+        for moves in (True, False):
+            with self.subTest(moves=moves):
+                baseline = []  # listas y árboles pedidos antes del evento
+
+                def plug(sway, baseline=baseline, moves=moves):
+                    baseline.extend((sway.listings(), sway.count(sway.GET_TREE)))
+                    if moves:
+                        sway.move(self.LAYOUT, 3)
+                    else:
+                        sway.move_window()
+
+                sway, states, output = self.run_service([plug])
+                listed, trees = baseline
+                values = states[-1][1]
+                extra = sway.listings()[len(listed):]
+                if not moves:
+                    # El evento llegó (se releyó el árbol), pero el «move» de una ventana no pide listas.
+                    self.assertGreater(sway.count(sway.GET_TREE), trees, output)
+                    self.assertEqual(values, [])
+                    self.assertEqual(extra, [], output)
+                    continue
+                self.assertEqual(sorted(value["number"] for value in values), [1, 3, 4, 6], output)
+                self.assertEqual([value["number"] for value in values if value["focused"]], [3])
+                self.assertEqual([value["number"] for value in values if value["active"]], [3])
+                self.assertTrue(all(value["monitor"] == {"name": "TEST"} for value in values), values)
+                # Los cuatro «move» se agrupan en una sola petición de las áreas; las salidas no se piden.
+                self.assertEqual(extra, [sway.GET_WORKSPACES], output)
+
+    def test_service_does_not_read_the_monitors_quickshell_keeps(self):
+        service = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
+        for forbidden in ("refreshMonitors", "workspace.active", "I3.monitors"):
+            self.assertNotIn(forbidden, service)
+
+    @staticmethod
+    def marks(values, flag):
+        return sorted((value["monitor"]["name"], value["number"]) for value in values if value[flag])
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_each_output_marks_the_workspace_it_shows(self):
+        both = {**self.LAYOUT, 6: "OTHER"}
+        _, states, output = self.run_service([
+            lambda sway: sway.move(both, 3),
+            lambda sway: sway.focus(6),  # TEST sigue mostrando la 3, ya sin el foco
+            lambda sway: sway.focus(4),
+            lambda sway: sway.move(self.LAYOUT, 4),  # la otra salida se va
+            lambda sway: sway.move(both, 4),  # y vuelve
+        ])
+        seen = iter((self.marks(values, "active"), self.marks(values, "focused")) for _, values in states)
+        # Estos estados aparecen en este orden (puede haber intermedios) y el último se mantiene.
+        for active, focused in (
+            ([("OTHER", 6), ("TEST", 3)], [("TEST", 3)]),
+            ([("OTHER", 6), ("TEST", 3)], [("OTHER", 6)]),
+            ([("OTHER", 6), ("TEST", 4)], [("TEST", 4)]),
+            ([("TEST", 4)], [("TEST", 4)]),
+            ([("OTHER", 6), ("TEST", 4)], [("TEST", 4)]),
+        ):
+            self.assertIn((active, focused), seen, output)
+        self.assertEqual(self.marks(states[-1][1], "active"), [("OTHER", 6), ("TEST", 4)], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_a_move_that_closes_the_empty_workspace_of_the_other_output(self):
+        both = {**self.LAYOUT, 6: "OTHER"}
+        # run_service comprueba que el shell termina con código 0: no se cierra por la secuencia.
+        _, states, output = self.run_service([
+            lambda sway: sway.move(both, 3),
+            lambda sway: sway.focus(6),  # Quickshell anota la 6 como el área de OTHER
+            lambda sway: sway.focus(3),
+            lambda sway: sway.move_to_output(3, "OTHER"),  # «empty» de la 6 y «move» de la 3
+        ])
+        before = [values for _, values in states if len(values) == len(both)]
+        self.assertTrue(before, output)
+        self.assertEqual(self.marks(before[-1], "active"), [("OTHER", 6), ("TEST", 3)], output)
+        name, values = states[-1]
+        self.assertEqual(name, "OTHER", output)
+        self.assertEqual(sorted(value["number"] for value in values), [1, 3, 4], output)
+        self.assertEqual(self.marks(values, "focused"), [("OTHER", 3)], output)
+        self.assertEqual(self.marks(values, "active"), [("OTHER", 3), ("TEST", 1)], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_focus_follows_an_output_that_leaves_and_returns(self):
+        both = {**self.LAYOUT, 6: "OTHER"}
+        _, states, output = self.run_service([
+            lambda sway: sway.move(both, 3),
+            lambda sway: sway.focus(6),
+            lambda sway: sway.move(self.LAYOUT, 3),  # la salida se va sin ningún evento «focus»
+            lambda sway: sway.move(both, 6),  # y vuelve, también sin él
+        ])
+        seen = iter((name, [value["number"] for value in values if value["focused"]])
+                    for name, values in states)
+        # Los cuatro estados aparecen en este orden (puede haber intermedios) y el último se mantiene.
+        for expected in (("TEST", [3]), ("OTHER", [6]), ("TEST", [3]), ("OTHER", [6])):
+            self.assertIn(expected, seen, output)
+        self.assertEqual(states[-1][0], "OTHER", output)
+        self.assertEqual([value["number"] for value in states[-1][1] if value["focused"]], [6], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_tree_without_a_focused_node_follows_the_focus_lists(self):
+        both = {**self.LAYOUT, 6: "OTHER"}
+
+        def unplug_with_panel(sway):
+            sway.panel = True
+            sway.move(self.LAYOUT, 3)  # la salida enfocada se va sin ningún evento «focus»
+            sway.move_window()
+
+        _, states, output = self.run_service([
+            lambda sway: sway.move(both, 3),
+            lambda sway: sway.focus(6),
+            unplug_with_panel,
+        ])
+        self.assertIn("OTHER", [name for name, _ in states], output)
+        self.assertEqual(states[-1][0], "TEST", output)
+        self.assertEqual([value["number"] for value in states[-1][1] if value["focused"]], [3], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_renaming_the_focused_workspace_keeps_it_focused(self):
+        def rename(sway):
+            sway.no_tree = True  # sin releer el árbol: el foco debe aguantar el cambio de nombre
+            sway.rename(3, "3:web")
+
+        _, states, output = self.run_service([lambda sway: sway.move(self.LAYOUT, 3), rename])
+        focused = [(value["number"], value["name"]) for value in states[-1][1] if value["focused"]]
+        self.assertEqual(focused, [(3, "3:web")], output)
+
+    def run_service(self, steps):
+        """Ejecuta el servicio, aplica cada paso y devuelve el servidor, los estados leídos y la salida."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            shutil.copytree(ROOT / "shell/core", shell / "core")
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            # swaymsg falso: pide el árbol al servidor falso, así la prueba no depende de tener Sway.
+            swaymsg = root / "swaymsg"
+            swaymsg.write_text(f"""#!{sys.executable} -I
+import os, socket, struct, sys
+
+connection = socket.socket(socket.AF_UNIX)
+connection.connect(os.environ["SWAYSOCK"])
+connection.sendall(struct.pack("=6sII", b"i3-ipc", 0, {LateOutputIpc.GET_TREE}))
+reader = connection.makefile("rb")
+length = struct.unpack("=6sII", reader.read(14))[1]
+sys.stdout.buffer.write(reader.read(length))
+""", encoding="utf-8")
+            swaymsg.chmod(0o700)
+            service = shell / "core/WorkspaceService.qml"
+            source = service.read_text(encoding="utf-8")
+            self.assertIn('"/usr/bin/swaymsg"', source)
+            service.write_text(source.replace('"/usr/bin/swaymsg"', json.dumps(str(swaymsg))),
+                               encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    WorkspaceService { id: service }
+
+    Timer {
+        interval: 200
+        running: true
+        repeat: true
+        onTriggered: console.log("STATE " + JSON.stringify([service.focusedOutput, service.values]))
+    }
+
+    Timer {
+        interval: """ + str(3000 + 1000 * len(steps)) + """
+        running: true
+        onTriggered: Qt.quit()
+    }
+}
+""", encoding="utf-8")
+            sway = LateOutputIpc(root / "sway.sock")
+            self.addCleanup(sway.close)
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "SWAYSOCK": str(root / "sway.sock"), "I3SOCK": str(root / "sway.sock"),
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
+            env.pop("WAYLAND_DISPLAY", None)
+            applied = []  # pasos ya aplicados
+            finished = threading.Event()
+
+            def drive():
+                # Empieza cuando el shell ya recibió las listas vacías y el árbol y están suscritas
+                # las dos conexiones: la de Quickshell y la del servicio.
+                deadline = time.monotonic() + 10
+                while not finished.is_set() and time.monotonic() < deadline:
+                    if (len(sway.subscribers) >= 2 and len(sway.listings()) >= 2
+                            and sway.count(sway.GET_TREE)):
+                        for step in steps:
+                            if finished.wait(0.8):
+                                return
+                            step(sway)
+                            applied.append(step)
+                        return
+                    finished.wait(0.01)
+
+            driver = threading.Thread(target=drive, daemon=True)
+            driver.start()
+            try:
+                result = run_in_group(
+                    [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env, timeout=20,
+                )
+            finally:
+                finished.set()
+                driver.join(5)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        for error in ("ReferenceError", "TypeError", "Binding loop"):
+            self.assertNotIn(error, output)
+        self.assertEqual(len(applied), len(steps), output)
+        states = [json.loads(line.split("STATE ", 1)[1]) for line in output.splitlines()
+                  if "STATE " in line]
+        self.assertTrue(states, output)
+        return sway, states, output
 
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el modelo usado por QML")
@@ -239,8 +628,10 @@ class WorkspaceTests(unittest.TestCase):
                     entry: {number: 3, workspace: input.existing ? {name: '3: web'} : null},
                     I3: {
                         workspaces: {values: [
-                            {name: '3: web', monitor: {name: 'HDMI-1'}, activate: () => calls.push('remote')},
-                            {name: '3: web', monitor: {name: 'DP-1'}, activate: () => calls.push('activate')},
+                            {name: '3: web', lastIpcObject: {output: 'HDMI-1'},
+                                activate: () => calls.push('remote')},
+                            {name: '3: web', lastIpcObject: {output: 'DP-1'},
+                                activate: () => calls.push('activate')},
                         ]},
                         dispatch: command => calls.push(command),
                     },

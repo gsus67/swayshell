@@ -9,6 +9,45 @@ Scope {
     property var values: []
     // Window id → part of its output that shows it. Apart from `values`: geometry never rebuilds the task list.
     property var previews: ({})
+    // bar.thumbnails: off, no window is captured.
+    property bool thumbnails: true
+    // Keeps the last picture of each window for when it is off screen: for the hover notices and the window picker.
+    property bool remember: false
+    readonly property var frames: cache.frames
+    // Hover notices, window pickers and icon menus on screen.
+    property int notices: 0
+    // The lock screen of the shell has the session, or is about to.
+    property bool locked: false
+    readonly property alias paused: cache.paused
+    // Reads again after a failed one, so far.
+    property int retries: 0
+    readonly property alias reading: refresh.running
+    readonly property alias treeReader: reader
+    readonly property alias thumbnailCache: cache
+    // An event that may move windows arrived after the last read was started.
+    property bool moved: false
+
+    // A Sway event: its tree is read soon.
+    function swayEvent(change: var): void {
+        // These move nothing: cancelling for a busy title would put off every capture.
+        if (!["title", "mark", "urgent"].includes(change)) {
+            moved = true;
+            cache.outdated = true;
+        }
+        retries = 0;
+        refresh.start();
+    }
+
+    // A failed read would hold every capture until the next event: read again, but only twice.
+    function retry(): void {
+        if (retries >= 2) return;
+        retries++;
+        refresh.start();
+    }
+    onThumbnailsChanged: {
+        if (!thumbnails) previews = {};
+        refresh.restart();
+    }
     property string grouping: "combined"
     readonly property var workspaces: I3.workspaces.values.filter(workspace => workspace.name)
         .map(workspace => ({number: workspace.number, name: workspace.name}))
@@ -31,8 +70,7 @@ Scope {
     }
 
     function activate(item: var): void {
-        const target = Model.focusTarget(item);
-        if (target) dispatch(target.id, "focus");
+        if (item.window) dispatch(item.window.id, "focus");
         else if (item.application) applications.launch(item.application);
     }
 
@@ -100,9 +138,26 @@ Scope {
             Model.iconNames(item.window?.appId), "application-x-executable", true);
     }
 
+    ThumbnailCache {
+        id: cache
+        enabled: service.remember && service.thumbnails
+        crops: service.previews
+        ids: service.values.map(window => window.id)
+        focused: service.values.find(window => window.active)?.id ?? 0
+        paused: service.notices > 0 || service.locked
+    }
+
     I3IpcListener {
         subscriptions: ["window", "workspace", "output"]
-        onIpcEvent: refresh.start()
+        onIpcEvent: event => {
+            let change;
+            try {
+                change = JSON.parse(event.data).change;
+            } catch (error) {
+                change = undefined;
+            }
+            service.swayEvent(change);
+        }
     }
 
     Timer {
@@ -110,7 +165,10 @@ Scope {
         interval: 75
         onTriggered: {
             if (reader.busy) restart();
-            else if (I3.socketPath) reader.run(["--raw", "--type", "get_tree"]);
+            else if (I3.socketPath) {
+                service.moved = false;
+                reader.run(["--raw", "--type", "get_tree"]);
+            }
         }
     }
 
@@ -122,21 +180,32 @@ Scope {
         declared: true
         Component.onCompleted: refresh.restart()
         onFinished: (code, data) => {
-            if (code !== 0) return;
+            if (code !== 0) {
+                service.retry();
+                return;
+            }
             try {
                 const tree = JSON.parse(data);
                 const next = Model.windows(tree);
-                if (next !== null) {
-                    service.previews = Model.previews(tree);
+                if (next === null) {
+                    service.retry();
+                } else {
+                    service.retries = 0;
+                    service.previews = service.thumbnails ? Model.previews(tree) : {};
                     // A new list may rebuild the buttons under the pointer, which would ask again.
-                    if (JSON.stringify(next) === JSON.stringify(service.values)) return;
-                    if (next.some(window => !service.values.some(previous => previous.id === window.id)))
-                        applications.refresh();
-                    service.update(next);
+                    if (JSON.stringify(next) !== JSON.stringify(service.values)) {
+                        if (next.some(window => !service.values.some(previous => previous.id === window.id)))
+                            applications.refresh();
+                        service.update(next);
+                    }
+                    // Only a move during the read is missing from this tree: titles that never stop
+                    // changing keep another read pending and must not hold the captures.
+                    if (!service.moved) cache.outdated = false;
                 }
             } catch (error) {
                 // Retain the last complete snapshot, and say why this one was dropped.
                 console.warn("swayshell: taskbar: " + error);
+                service.retry();
             }
         }
     }

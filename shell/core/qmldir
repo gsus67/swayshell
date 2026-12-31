@@ -60,6 +60,7 @@ ApplicationService 1.0 ApplicationService.qml
 ConfigurationService 1.0 ConfigurationService.qml
 ConfigurationWriterService 1.0 ConfigurationWriterService.qml
 MaintenanceService 1.0 MaintenanceService.qml
+FollowedUnit 1.0 FollowedUnit.qml
 ModuleRemoval 1.0 ModuleRemoval.qml
 WindowsVmState 1.0 WindowsVmState.qml
 LayoutCopy 1.0 LayoutCopy.qml
@@ -78,6 +79,8 @@ EntryMotion 1.0 EntryMotion.qml
 TaskViewPanel 1.0 TaskViewPanel.qml
 IdentifyWindows 1.0 IdentifyWindows.qml
 OutputCapture 1.0 OutputCapture.qml
+ThumbnailCache 1.0 ThumbnailCache.qml
+ThumbnailGrabber 1.0 ThumbnailGrabber.qml
 
 PolkitAgentController 1.0 PolkitAgentController.qml
 ProgressTrack 1.0 ProgressTrack.qml

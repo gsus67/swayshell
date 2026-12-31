@@ -9,6 +9,7 @@ starts: it is called after the person installs or enables the module, or asks to
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -129,8 +130,37 @@ def setup_copy(module_id, state_dir):
     return snapshot
 
 
+def write_marker(module_id, state_dir, text):
+    path = marker(module_id, state_dir)
+    # A state file of ours: a link in its place is not followed to write wherever it points.
+    if path.is_symlink():
+        raise ConfigError(t("cli.state_symlink", path=path))
+    atomic_bytes(path, text.encode("ascii"))
+
+
 def mark_unfinished(module_id, state_dir, sha256):
-    atomic_bytes(marker(module_id, state_dir), f"unfinished {sha256}".encode("ascii"))
+    write_marker(module_id, state_dir, f"unfinished {sha256}")
+
+
+def discard_snapshots(module_id, state_dir):
+    """Delete a removed module's authorized copies, but the one a setup still has to be stopped with."""
+    code = state_dir / "module-trust" / "code"
+    snapshots = code / module_id
+    if code.is_symlink():
+        return
+    if snapshots.is_symlink():
+        snapshots.unlink()
+    elif snapshots.is_dir():
+        keep = marked(module_id, state_dir).split(" ")[-1]
+        if re.fullmatch("[0-9a-f]{64}", keep) and (snapshots / keep).is_dir():
+            for entry in snapshots.iterdir():
+                if entry.name != keep:
+                    if entry.is_dir() and not entry.is_symlink():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink()
+        else:
+            shutil.rmtree(snapshots)
 
 
 def status(module_id, config_dir, state_dir):
@@ -181,7 +211,7 @@ def finish(module_id, config_dir, state_dir, *, runner=subprocess.run):
     mark_unfinished(module_id, state_dir, code[1])
     if not all(run_module_action(code[0], entry, action, runner) for action in entry["apply"]):
         return "module_setup.unfinished"
-    atomic_bytes(marker(module_id, state_dir), code[1].encode("ascii"))
+    write_marker(module_id, state_dir, code[1])
     return ""
 
 
@@ -232,6 +262,9 @@ def stop(module_id, config_dir, state_dir, *, runner=subprocess.run):
                                for action in entry["remove"]):
         return "module_setup.stop_failed"
     marker(module_id, state_dir).unlink(missing_ok=True)
+    # The copy kept for a removed module has done its job.
+    if not os.path.lexists(config_dir / "modules" / module_id):
+        discard_snapshots(module_id, state_dir)
     return ""
 
 

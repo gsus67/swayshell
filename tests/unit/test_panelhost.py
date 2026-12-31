@@ -282,6 +282,205 @@ ShellRoot {
             self.assertEqual(report["own"],
                              {"opened": ["quicksettings", "quicksettings"], "received": [left, back]})
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar el botón de cerrar")
+    def test_quickshell_every_panel_has_a_close_button(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (shell / "TestPanel.qml").write_text("""
+import QtQuick
+
+Item {
+    required property var settings
+    required property var screen
+    required property var services
+    implicitWidth: 240
+    implicitHeight: 120
+}
+""", encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    ProbeHost { id: host; services: ({}) }
+
+    function open() {
+        host.toggle({id: "test", panel: Qt.resolvedUrl("TestPanel.qml"), settings: {}},
+                    Quickshell.screens[0], 100, 30, "top");
+        for (const child of host.panelContainer.children)
+            if (child.objectName === "panelClose")
+                return child;
+        throw new Error("the panel has no close button");
+    }
+
+    function report() {
+        let button = open();
+        const content = host.panelItem.mapToItem(host.panelContainer, 0, 0);
+        const found = {name: button.Accessible.name, expected: I18n.t("common.close"),
+            role: button.Accessible.role === Accessible.Button, tab: button.activeFocusOnTab,
+            clear: content.y >= button.y + button.height};
+        host.click(button, button.width / 2, button.height / 2);
+        found.clicked = !host.isOpen;
+        for (const [name, key] of [["entered", Qt.Key_Return], ["spaced", Qt.Key_Space],
+                                   ["escaped", Qt.Key_Escape]]) {
+            button = open();
+            button.forceActiveFocus();
+            found[name + "Focus"] = button.activeFocus;
+            host.press(key);
+            found[name] = !host.isOpen;
+        }
+        return found;
+    }
+
+    // Every path ends the process: a failure is reported, never left running.
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            try {
+                console.log("CLOSE " + JSON.stringify(root.report()));
+            } catch (error) {
+                console.log("CLOSE_ERROR " + error);
+            }
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, timeout=20,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("CLOSE_ERROR", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("CLOSE ", 1)[1]
+                                     for line in output.splitlines() if "CLOSE " in line))
+            self.assertEqual(report.pop("name"), report.pop("expected"))
+            self.assertEqual(report, dict.fromkeys(
+                ("role", "tab", "clear", "clicked", "enteredFocus", "entered",
+                 "spacedFocus", "spaced", "escapedFocus", "escaped"), True))
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar la vista de tareas")
+    def test_quickshell_arrows_return_from_the_close_button_to_the_thumbnails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    QtObject {
+        id: fakeTaskbar
+        property var applications: ({entries: []})
+        property var values: [
+            {id: 5, title: "Web", appId: "web", workspace: "1", workspaceNumber: 1, active: false},
+            {id: 7, title: "Editor", appId: "editor", workspace: "2", workspaceNumber: 2, active: true}
+        ]
+        function activate(item) {}
+        function icon(item) { return ""; }
+    }
+
+    ProbeHost { id: host; services: ({taskbar: fakeTaskbar}) }
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function report() {
+        host.toggle({id: "taskview", panel: Qt.resolvedUrl("core/TaskViewPanel.qml"), settings: {}},
+                    Quickshell.screens[0], 100, 30, "top");
+        const view = host.panelItem;
+        const button = find(host.panelContainer, "panelClose");
+        const lit = () => [5, 7].filter(id => find(view, "taskViewWindow-" + id).selected);
+        const found = [];
+        for (const key of [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down]) {
+            for (let tabs = 0; tabs < 3 && !button.activeFocus; tabs++)
+                host.press(Qt.Key_Tab);
+            const onButton = [button.activeFocus, lit()];
+            host.press(key);
+            found.push(onButton.concat([button.activeFocus, lit(), host.isOpen]));
+        }
+        // Once back, the arrows move among the thumbnails again.
+        host.press(Qt.Key_Left);
+        found.push(lit());
+        return found;
+    }
+
+    // Every path ends the process: a failure is reported, never left running.
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            try {
+                console.log("ARROWS " + JSON.stringify(root.report()));
+            } catch (error) {
+                console.log("ARROWS_ERROR " + error);
+            }
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("SWAYSOCK", None)
+            result = run_in_group(
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, timeout=20,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("ARROWS_ERROR", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("ARROWS ", 1)[1]
+                                     for line in output.splitlines() if "ARROWS " in line))
+            # On the button no thumbnail is lit; an arrow takes the keyboard back to the last choice.
+            self.assertEqual(report, [[True, [], False, [7], True]] * 4 + [[5]])
+
+    def test_the_close_glyph_is_only_drawn_by_the_shared_close_button(self):
+        drawn = [str(path.relative_to(ROOT)) for path in sorted((ROOT / "shell").rglob("*.qml"))
+                 if 'label: "×"' in path.read_text(encoding="utf-8")]
+        self.assertEqual(drawn, ["shell/ui/CloseButton.qml"])
+
     @unittest.skipUnless(QS, "quickshell requerido para probar los paneles flotantes")
     def test_quickshell_only_eleven_and_crystal_float_panels(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -328,6 +527,10 @@ ShellRoot {
         for (const child of host.panelContainer.children) {
             if (child.objectName === "panelShadow")
                 found.shadows++;
+            // Size, then the distance to the right and to the top edge of the panel.
+            if (child.objectName === "panelClose")
+                found.close = [child.width, child.height,
+                    host.panelContainer.width - child.x - child.width, child.y];
             if (child.objectName === "panelOutline") {
                 const line = child.border.color;
                 found.outline = {width: child.border.width, accent: String(line) === accent,
@@ -414,38 +617,41 @@ ShellRoot {
             for name in ("eleven", "gotas"):
                 with self.subTest(theme=name):
                     report = reports[name]
-                    # 800x600, 48 px bar, 248x128 panel: next to its control, 12 px away from bar and edges.
+                    # 800x600, 48 px bar, 248x156 panel (close button strip included): next to its control,
+                    # 12 px away from bar and edges.
                     self.assertEqual(report["look"]["gap"], 12)
-                    self.assertEqual(report["top"], [12, 60, 248, 128])
-                    self.assertEqual(report["bottom"], [12, 412, 248, 128])
-                    self.assertEqual(report["left"], [60, 12, 248, 128])
-                    self.assertEqual(report["right"], [492, 12, 248, 128])
+                    self.assertEqual(report["top"], [12, 60, 248, 156])
+                    self.assertEqual(report["bottom"], [12, 384, 248, 156])
+                    self.assertEqual(report["left"], [60, 12, 248, 156])
+                    self.assertEqual(report["right"], [492, 12, 248, 156])
+                    self.assertEqual(report["look"]["close"], [28, 28, 4, 4])
                     self.assertEqual(report["menus"], report["anchored"])
-                    self.assertEqual(report["centered"], [276, 236, 248, 128])
-                    self.assertEqual(report["anchored"], [[176, 60, 248, 128], [176, 412, 248, 128],
-                                                          [60, 236, 248, 128], [492, 236, 248, 128]])
-                    self.assertEqual(report["farEnd"], [[540, 60, 248, 128], [540, 412, 248, 128],
-                                                        [60, 460, 248, 128], [492, 460, 248, 128]])
+                    self.assertEqual(report["centered"], [276, 222, 248, 156])
+                    self.assertEqual(report["anchored"], [[176, 60, 248, 156], [176, 384, 248, 156],
+                                                          [60, 222, 248, 156], [492, 222, 248, 156]])
+                    self.assertEqual(report["farEnd"], [[540, 60, 248, 156], [540, 384, 248, 156],
+                                                        [60, 432, 248, 156], [492, 432, 248, 156]])
                     self.assertEqual(report["look"]["radius"], 8)
                     self.assertGreater(report["look"]["shadows"], 0)
                     outline = report["look"]["outline"]
                     self.assertEqual((outline["width"], outline["accent"]), (1, False))
                     self.assertLess(outline["spread"], 0.05)
 
-            # 800x600, 48 px bar, 256x136 panel: under its control, 8 px away from bar and edges.
+            # 800x600, 48 px bar, 256x164 panel: under its control, 8 px away from bar and edges.
             crystal = reports["crystal"]
             self.assertEqual(crystal["look"]["gap"], 8)
             self.assertEqual(crystal["look"]["radius"], 16)
-            self.assertEqual(crystal["top"], [8, 56, 256, 136])
-            self.assertEqual(crystal["bottom"], [8, 408, 256, 136])
-            self.assertEqual(crystal["left"], [56, 8, 256, 136])
-            self.assertEqual(crystal["right"], [488, 8, 256, 136])
+            self.assertEqual(crystal["top"], [8, 56, 256, 164])
+            self.assertEqual(crystal["bottom"], [8, 380, 256, 164])
+            self.assertEqual(crystal["left"], [56, 8, 256, 164])
+            self.assertEqual(crystal["right"], [488, 8, 256, 164])
+            self.assertEqual(crystal["look"]["close"], [28, 28, 8, 8])
             self.assertEqual(crystal["menus"], crystal["anchored"])
-            self.assertEqual(crystal["centered"], [272, 232, 256, 136])
-            self.assertEqual(crystal["anchored"], [[172, 56, 256, 136], [172, 408, 256, 136],
-                                                   [56, 232, 256, 136], [488, 232, 256, 136]])
-            self.assertEqual(crystal["farEnd"], [[536, 56, 256, 136], [536, 408, 256, 136],
-                                                 [56, 456, 256, 136], [488, 456, 256, 136]])
+            self.assertEqual(crystal["centered"], [272, 218, 256, 164])
+            self.assertEqual(crystal["anchored"], [[172, 56, 256, 164], [172, 380, 256, 164],
+                                                   [56, 218, 256, 164], [488, 218, 256, 164]])
+            self.assertEqual(crystal["farEnd"], [[536, 56, 256, 164], [536, 380, 256, 164],
+                                                 [56, 428, 256, 164], [488, 428, 256, 164]])
             # Too wide for both margins: centred. Wider than the screen: cut to it.
             self.assertEqual(crystal["tight"], [4, 792])
             self.assertEqual(crystal["wide"], [0, 800])
@@ -456,11 +662,12 @@ ShellRoot {
 
             other = reports["other"]
             self.assertEqual(other["look"]["gap"], 8)
-            self.assertEqual(other["top"], [0, 56, 240, 120])
-            self.assertEqual(other["bottom"], [0, 424, 240, 120])
-            self.assertEqual(other["left"], [56, 0, 240, 120])
+            self.assertEqual(other["top"], [0, 56, 240, 149])
+            self.assertEqual(other["bottom"], [0, 395, 240, 149])
+            self.assertEqual(other["left"], [56, 0, 240, 149])
+            self.assertEqual(other["look"]["close"], [28, 28, 1, 1])
             self.assertEqual(other["menus"], other["anchored"])
-            self.assertEqual(other["centered"], [280, 240, 240, 120])
+            self.assertEqual(other["centered"], [280, 225.5, 240, 149])
             self.assertEqual(other["look"]["shadows"], 0)
             self.assertEqual((other["look"]["outline"]["width"], other["look"]["outline"]["accent"]), (1, True))
 
@@ -1109,12 +1316,12 @@ ShellRoot {{
                     root.require(host.panelContainer.visible, "panel item must be visible when open");
                     root.require(host.panelContainer.x === 280 && host.panelContainer.y === 30,
                                  "unexpected panel position: " + host.panelContainer.x + "," + host.panelContainer.y);
-                    root.require(host.panelContainer.width === 240 && host.panelContainer.height === 120,
+                    root.require(host.panelContainer.width === 240 && host.panelContainer.height === 149,
                                  "unexpected panel size: " + host.panelContainer.width + "x" + host.panelContainer.height);
                     host.click(host.panelContainer, 10, 10);
                     root.require(host.isOpen, "clicking inside panel must not close it");
                     host.panelItem.dynamicHeight = 260;
-                    root.require(host.panelContainer.height === 260 && host.panelContainer.visible && host.isOpen,
+                    root.require(host.panelContainer.height === 289 && host.panelContainer.visible && host.isOpen,
                                  "panel did not resize dynamically");
                     host.click(host.backdropArea, 5, 5);
                     phase = 2;
@@ -1122,9 +1329,9 @@ ShellRoot {{
                     root.require(!host.panelContainer.visible && host.panelItem === null,
                                  "closing did not hide and unload panel");
                     for (const [position, along, edge, x, y] of [
-                        ["left", 585, 36, 36, 480],
+                        ["left", 585, 36, 36, 451],
                         ["right", 15, 764, 524, 0],
-                        ["bottom", 15, 564, 0, 444],
+                        ["bottom", 15, 564, 0, 415],
                     ]) {{
                         host.toggle({{id: "test", panel: {json.dumps(panel_qml.as_uri())}, settings: {{}}}},
                                     Quickshell.screens[0], along, edge, position);
@@ -1147,7 +1354,7 @@ ShellRoot {{
                                 Quickshell.screens[0], 40, 30, "left");
                     phase = 3;
                 }} else if (phase === 3 && host.isOpen) {{
-                    root.require(host.panelContainer.x === 280 && host.panelContainer.y === 240,
+                    root.require(host.panelContainer.x === 280 && host.panelContainer.y === 225.5,
                                  "the start menu must center on both axes when opened");
                     host.press(Qt.Key_Escape);
                     phase = 4;

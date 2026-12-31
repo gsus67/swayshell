@@ -8,6 +8,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from swayshell.config import ConfigError, load_json, xdg_dir
 from swayshell.distro import is_arch
 from swayshell.i18n import t
 
@@ -46,13 +47,26 @@ def command_output(args):
         return ""
 
 
+def format_date_time(moment):
+    """The report's date and time; the 12-hour clock, only when chosen, is written as the bar writes it."""
+    try:
+        config = load_json(xdg_dir("XDG_CONFIG_HOME", ".config") / "config.json")
+        if config["modules"]["clock"]["settings"]["use-12-hour"] is True:
+            # strftime's %I pads with a zero and %p ignores the chosen language.
+            suffix = t("clock.am") if moment.hour < 12 else t("clock.pm")
+            return f"{moment:%Y-%m-%d} {moment.hour % 12 or 12}:{moment:%M} {suffix}"
+    except (OSError, ConfigError, KeyError, TypeError):
+        pass
+    return f"{moment:%Y-%m-%d %H:%M}"
+
+
 def latest_update(distribution):
     if distribution == "fedora":
         times = command_output(["/usr/bin/rpm", "-qa", "--qf", "%{INSTALLTIME}\n"])
         timestamp = max((int(value) for value in times.splitlines() if value.isascii() and value.isdecimal()),
                         default=0)
         if timestamp:
-            return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+            return format_date_time(datetime.fromtimestamp(timestamp))
     elif distribution == "arch":
         try:
             with Path("/var/log/pacman.log").open("rb") as log:
@@ -60,7 +74,7 @@ def latest_update(distribution):
                 for line in reversed(log.read().splitlines()):
                     match = re.match(rb"^\[([0-9T:+-]+)\] \[ALPM\] upgraded ", line)
                     if match:
-                        return datetime.fromisoformat(match[1].decode()).strftime("%Y-%m-%d %H:%M")
+                        return format_date_time(datetime.fromisoformat(match[1].decode()))
         except (OSError, ValueError):
             pass
     return t("startmenu.info_unknown")
