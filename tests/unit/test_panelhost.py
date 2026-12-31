@@ -378,6 +378,104 @@ ShellRoot {
                 ("role", "tab", "clear", "clicked", "enteredFocus", "entered",
                  "spacedFocus", "spaced", "escapedFocus", "escaped"), True))
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar la vista de tareas")
+    def test_quickshell_arrows_return_from_the_close_button_to_the_thumbnails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    QtObject {
+        id: fakeTaskbar
+        property var applications: ({entries: []})
+        property var values: [
+            {id: 5, title: "Web", appId: "web", workspace: "1", workspaceNumber: 1, active: false},
+            {id: 7, title: "Editor", appId: "editor", workspace: "2", workspaceNumber: 2, active: true}
+        ]
+        function activate(item) {}
+        function icon(item) { return ""; }
+    }
+
+    ProbeHost { id: host; services: ({taskbar: fakeTaskbar}) }
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function report() {
+        host.toggle({id: "taskview", panel: Qt.resolvedUrl("core/TaskViewPanel.qml"), settings: {}},
+                    Quickshell.screens[0], 100, 30, "top");
+        const view = host.panelItem;
+        const button = find(host.panelContainer, "panelClose");
+        const lit = () => [5, 7].filter(id => find(view, "taskViewWindow-" + id).selected);
+        const found = [];
+        for (const key of [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down]) {
+            for (let tabs = 0; tabs < 3 && !button.activeFocus; tabs++)
+                host.press(Qt.Key_Tab);
+            const onButton = [button.activeFocus, lit()];
+            host.press(key);
+            found.push(onButton.concat([button.activeFocus, lit(), host.isOpen]));
+        }
+        // Once back, the arrows move among the thumbnails again.
+        host.press(Qt.Key_Left);
+        found.push(lit());
+        return found;
+    }
+
+    // Every path ends the process: a failure is reported, never left running.
+    Timer {
+        interval: 500
+        running: true
+        onTriggered: {
+            try {
+                console.log("ARROWS " + JSON.stringify(root.report()));
+            } catch (error) {
+                console.log("ARROWS_ERROR " + error);
+            }
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("SWAYSOCK", None)
+            result = run_in_group(
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, timeout=20,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("ARROWS_ERROR", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("ARROWS ", 1)[1]
+                                     for line in output.splitlines() if "ARROWS " in line))
+            # On the button no thumbnail is lit; an arrow takes the keyboard back to the last choice.
+            self.assertEqual(report, [[True, [], False, [7], True]] * 4 + [[5]])
+
     def test_the_close_glyph_is_only_drawn_by_the_shared_close_button(self):
         drawn = [str(path.relative_to(ROOT)) for path in sorted((ROOT / "shell").rglob("*.qml"))
                  if 'label: "×"' in path.read_text(encoding="utf-8")]

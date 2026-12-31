@@ -636,6 +636,7 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "firewall"
                     firewall: rootItem.controller.firewall
+                    windowHasClose: true
                     permissiveBusy: rootItem.controller.permissiveBusy
                     windowWorking: rootItem.controller.firewallBlocked
                     // Ligado a la ventana (no al marco) para no crear un ciclo con implicitHeight.

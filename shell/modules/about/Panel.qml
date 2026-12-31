@@ -220,7 +220,8 @@ FocusScope {
         id: header
         objectName: "informationHeader"
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: Theme.menuPadding }
-        height: Math.max(Theme.menuHeaderHeight, headerTitle.implicitHeight + Theme.spacing)
+        height: Math.max(Theme.menuHeaderHeight, headerTitle.implicitHeight + Theme.spacing,
+                         closeButton.visible ? closeButton.implicitHeight : 0)
         radius: Theme.controlRadius
         color: Theme.panelInsetSurface
         border.color: Theme.accent
@@ -256,8 +257,8 @@ FocusScope {
         CloseButton {
             id: closeButton
             objectName: "informationClose"
-            anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
-            width: visible ? height : 0
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            width: visible ? implicitWidth : 0
             visible: panel.ownsCloseButton
             onClicked: panel.closeRequested()
         }

@@ -245,13 +245,17 @@ Scope {
                 anchors.right: parent.right
                 anchors.margins: panel.headerHeight - Theme.rowHeight
                 onClicked: host.close()
-                // A panel that moves Tab by itself takes it back from here.
+                // A panel that moves Tab by itself takes it and the arrows back from here.
                 Keys.onPressed: event => {
                     const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
-                    if (!tab || typeof host.panelItem?.tabFromClose !== "function")
+                    const arrow = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key);
+                    if ((!tab && !arrow) || typeof host.panelItem?.tabFromClose !== "function")
                         return;
                     dismiss.forceActiveFocus();
-                    host.panelItem.tabFromClose(event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier));
+                    // An arrow only gives the keyboard back: the choice is where it was.
+                    if (tab)
+                        host.panelItem.tabFromClose(event.key === Qt.Key_Backtab
+                            || !!(event.modifiers & Qt.ShiftModifier));
                     event.accepted = true;
                 }
             }

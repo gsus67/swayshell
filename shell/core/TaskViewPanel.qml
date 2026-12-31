@@ -146,7 +146,9 @@ Item {
                             Rectangle {
                                 id: tile
                                 required property var modelData
+                                // Not while the close button has the keyboard: only one thing is highlighted.
                                 readonly property bool selected: view.selectedId === modelData.id
+                                    && !view.hostCloseButton?.activeFocus
                                 readonly property string title: Theme.plainText(modelData.title || modelData.appId, 256)
                                 objectName: "taskViewWindow-" + modelData.id
                                 width: view.tileWidth
