@@ -12,7 +12,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen
   Browser muestran el icono de su web, empaquetado con el repositorio y con sus marcas en
   `shell/icons/CREDITS`. Las demás entradas pendientes siguen con glifo porque su web no dio un icono
-  propio.
+  propio. El de jq va sin su fondo blanco y toma el color del texto del tema, para que no se vea como un
+  cuadrado blanco en tema oscuro, y los créditos separan con espacios la flecha de todas sus entradas.
 
 ## v0.1.144
 

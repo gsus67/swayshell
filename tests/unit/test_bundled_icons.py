@@ -157,6 +157,16 @@ class BundledIconsTests(unittest.TestCase):
                 self.assertNotIn(entry_id, pending)
                 self.assertRegex(credits, rf"(?m)^  {entry_id}\.{extension} -> {re.escape(urls[entry_id])}\n    Marca ")
 
+    def test_every_credit_arrow_is_surrounded_by_spaces(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        for line in credits.splitlines():
+            if "->" in line:
+                with self.subTest(line=line):
+                    self.assertEqual(line.count("->"), line.count(" -> "))
+
+    def test_bundle_script_takes_the_white_tile_off_the_jq_mark(self):
+        self.assertEqual(self.bundle_script()["GLYPH_ON_TILE"].get("jq"), "dark")
+
     def test_entries_left_with_a_glyph_say_their_website_gave_no_icon(self):
         rows = {row[0]: row[3] for row in pending_icons()}
         for entry_id in ("git", "nodejs", "gh", "ffmpeg", "librewolf", "chrome", "edge", "nmap", "john", "ripgrep",

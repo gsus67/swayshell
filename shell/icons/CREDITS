@@ -44,14 +44,15 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   grok.png -> https://grok.com/images/android-chrome-512x512.png
   handbrake.png -> https://handbrake.fr/
     Marca del proyecto HandBrake.
-  hermes.png ->https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/icon-master.svg
+  hermes.png -> https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/icon-master.svg
   heroic.svg -> https://raw.githubusercontent.com/Heroic-Games-Launcher/HeroicGamesLauncher/main/src/frontend/assets/brand/heroic-app-icon.svg
   install-aur.png -> https://archlinux.org/static/archlinux_common_style/apple-touch-icon-144x144.png
   install-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
   install-mise.svg -> https://mise.jdx.dev/
   jq.png -> https://jqlang.org/
     Marca del proyecto jq.
-  localsend.png ->https://raw.githubusercontent.com/localsend/localsend/main/app/assets/img/logo-512.png
+    Adaptado: se quita el fondo blanco y queda el trazo en negro sobre transparente.
+  localsend.png -> https://raw.githubusercontent.com/localsend/localsend/main/app/assets/img/logo-512.png
   lutris.svg -> https://raw.githubusercontent.com/lutris/lutris/master/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg
     Adaptado: se quitan los metadatos y las referencias url() de style pasan a atributos.
   mesa.svg -> https://docs.mesa3d.org/_static/logo.svg
@@ -59,7 +60,7 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   pi.svg -> https://pi.dev/
   python.png -> https://www.python.org/
     Marca de la Python Software Foundation.
-  remove-flatpak.png ->https://flatpak.org/img/apple-touch-icon.png
+  remove-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
   roblox.png -> https://images.rbxcdn.com/905bd722ee0a6ceda3caacde54c0b081.png
   run-exe.svg -> https://raw.githubusercontent.com/wine-mirror/wine/master/dlls/wineandroid.drv/wine.svg
     Adaptado: se quitan los filtros de desenfoque, los metadatos y los datos de editor, y las
@@ -73,7 +74,7 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   update-mise.svg -> https://mise.jdx.dev/
   vivaldi.png -> https://vivaldi.com/
     Marca de Vivaldi Technologies.
-  whatsapp.svg ->https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
+  whatsapp.svg -> https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
     Adaptado: la hoja de estilo y sus clases se sustituyen por el atributo fill.
   xbox-cloud-gaming.png -> https://assets.play.xbox.com/playxbox/static/media/manifest-icon-512.8ee22594.png
   zen.svg -> https://zen-browser.app/
