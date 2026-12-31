@@ -68,6 +68,7 @@ Item {
             ElevenNotifications {
                 notifications: calendar.services.notifications
                 today: calendar.today
+                twelveHour: calendar.settings["use-12-hour"] === true
             }
         }
 
