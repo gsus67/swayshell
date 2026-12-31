@@ -599,7 +599,7 @@
   "manifest.name_key": "nameKey must be module.{id}.name",
   "manifest.network_enabled": "network and defaultEnabled must be booleans",
   "manifest.network_opt_in": "network requires defaultEnabled=false",
-  "manifest.package_limit": "packages.required: at most {limit} packages",
+  "manifest.package_limit": "packages: at most {limit} packages in each list",
   "manifest.package_name": "packages.{key}: invalid package name",
   "manifest.qml_file": "QML file missing or a symlink",
   "manifest.qml_filename": "invalid QML filename",

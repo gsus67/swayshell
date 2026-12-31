@@ -599,7 +599,7 @@
   "manifest.name_key": "nameKey debe ser module.{id}.name",
   "manifest.network_enabled": "network y defaultEnabled deben ser booleanos",
   "manifest.network_opt_in": "network requiere defaultEnabled=false",
-  "manifest.package_limit": "packages.required: como máximo {limit} paquetes",
+  "manifest.package_limit": "packages: como máximo {limit} paquetes en cada lista",
   "manifest.package_name": "packages.{key}: nombre de paquete inválido",
   "manifest.qml_file": "archivo QML ausente o enlace simbólico",
   "manifest.qml_filename": "nombre de archivo QML inválido",

@@ -12,7 +12,11 @@ import sys
 
 def requester_alive(pid):
     try:
-        with open(f"/proc/{int(pid)}/stat", "rb") as stat:
+        number = int(pid)
+        # Only a process of this user can have asked for this user's screen to be locked.
+        if number <= 0 or os.stat(f"/proc/{number}").st_uid != os.geteuid():
+            return False
+        with open(f"/proc/{number}/stat", "rb") as stat:
             # The state follows the program name, which may itself contain ")" or spaces.
             state = stat.read().rsplit(b")", 1)[1].split()[0]
     except (OSError, ValueError, IndexError):
@@ -22,6 +26,8 @@ def requester_alive(pid):
 
 
 def main(arguments):
+    if len(arguments) < 2:
+        return 1
     pid, *command = arguments
     if not requester_alive(pid):
         return 1

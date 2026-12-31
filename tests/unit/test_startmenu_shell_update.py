@@ -1898,6 +1898,47 @@ class ShellUpdateTests(unittest.TestCase):
         prompt.assert_not_called()
         self.assertFalse(any("fetch" in args for args in self.calls))
 
+    def test_manual_rollback_does_not_follow_links_in_place_of_state_files(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        (directory / "resolved.json").write_bytes(b'{"old": true}\n')
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        updated = self.git(self.clone, "rev-parse", "HEAD")
+        outside = self.root / "outside"
+        for name in ("resolved.json", "last-working.json"):
+            with self.subTest(name=name):
+                path = directory / name
+                content = path.read_bytes()
+                outside.write_bytes(content)
+                path.unlink()
+                path.symlink_to(outside)
+                status, output = self.rollback()
+                self.assertEqual(status, 1, output)
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), updated)
+                self.assertEqual(outside.read_bytes(), content)
+                path.unlink()
+                path.write_bytes(content)
+
+    def test_a_rollback_that_cannot_publish_drops_a_saved_runtime_with_external_code(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b'{"modules": {"demo": {"external": true}}}\n')
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        run_cli = shell_update.run_cli
+
+        def refuse_apply(cli, command, error):
+            if command[-1] == "apply":
+                raise shell_update.UpdateError(error)
+            return run_cli(cli, command, error)
+
+        with patch.object(shell_update, "run_cli", refuse_apply):
+            status, output = self.rollback()
+        self.assertEqual(status, 0, output)
+        self.assertFalse(runtime.exists())
+
     def test_checkpoint_is_atomic_private_and_manual_rollback_preserves_config(self):
         import stat
         directory = self.root / "state/swayshell"
@@ -2143,6 +2184,8 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(installed.read_bytes(), self.NEW_UNIT)
         status, output = self.rollback()
         self.assertEqual(status, 0, output)
+        # The saved runtime is published again before the restart: it predates later changes.
+        self.assertEqual(self.actions.read_text().splitlines()[-2:], ["apply", "restart"])
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
         self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
         self.assertIn(f"User unit updated: {self.UNIT}", output)

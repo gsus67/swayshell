@@ -9,6 +9,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Módulos externos: solo se instala y autoriza lo que se mostró.** Si la carpeta cambiaba mientras se
+  contestaba la confirmación, ahora no se instala nada. `module update` solo vuelve a autorizar solo un
+  módulo oficial cuando lo dice el registro del instalador, no el `.source.json` de la carpeta. La clonación
+  no aplica atributos, hooks, enlaces simbólicos ni cambios de fin de línea de la máquina, y el límite de
+  100 paquetes vale también para los opcionales.
+- **Un módulo externo quitado o revocado no vuelve.** Al arrancar se comprueba de nuevo aunque su carpeta ya
+  no exista, y `update --rollback` vuelve a publicar la configuración actual antes de reiniciar.
+- **Retirar un módulo cuya parada falla ya no la pierde.** Se guarda la copia necesaria para volver a
+  intentar `module setup <id> --remove`, y se borra cuando la parada termina bien.
+- **Carpeta borrada a mano, enlaces y bloqueo.** `disable <id>` y `module remove <id>` funcionan aunque la
+  carpeta del módulo ya no esté. No se escribe en archivos de estado a través de un enlace simbólico, el
+  punto de vuelta atrás tiene que ser un archivo regular y el bloqueo de pantalla solo atiende a un proceso
+  del mismo usuario.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
