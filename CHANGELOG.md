@@ -11,8 +11,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **La barra recupera las áreas de trabajo al volver la pantalla.** Si el escritorio arrancaba con el
   monitor apagado o desconectado, al volver se veían del 1 al 5 sin marcar la actual ni las ocupadas, y
-  faltaban las demás. Ahora se vuelven a leer solas. También se evita un posible cierre inesperado del
-  escritorio al desconectar una pantalla.
+  faltaban las demás. Ahora se vuelven a leer solas. Además, el escritorio ya no consulta los datos que
+  conservaba de una pantalla desconectada, lo que podía cerrarlo inesperadamente.
 - **Instalar un módulo instala también los programas que necesita.** Antes la ventana de módulos decía
   «Instalado y activado» y un módulo al que le faltaba un paquete quedaba oculto sin avisar. Ahora la
   confirmación dice qué programas se instalarán (al instalar, activar o autorizar), tras el «Sí» se

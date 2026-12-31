@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
@@ -137,7 +138,8 @@ ShellRoot {
 """, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
             for variable in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(variable, None)
             result = run_in_group(
@@ -186,6 +188,7 @@ class LateOutputIpc:
         self.requests = []  # tipos pedidos, en orden de llegada
         self.layout = {}  # número de área -> salida
         self.focused = None  # número del área enfocada
+        self.panel = False  # un panel tiene el foco de teclado: ningún nodo del árbol está «focused»
         self.subscribers = []  # (conexión, temas) de cada suscripción
         self._lock = threading.Lock()
         self.server = socket.socket(socket.AF_UNIX)
@@ -230,11 +233,17 @@ class LateOutputIpc:
                 for index, name in enumerate(sorted(set(self.layout.values())), 1)]
 
     def _tree(self):
-        return {"type": "root", "nodes": [
-            {"type": "output", "name": name, "nodes": [
-                {"type": "workspace", "name": str(number), "focused": number == self.focused}
-                for number, output in self.layout.items() if output == name]}
-            for name in sorted(set(self.layout.values()))]}
+        # Como Sway: cada lista «focus» ordena los hijos por foco reciente, haya o no un nodo «focused».
+        numbers = sorted(self.layout, key=lambda number: number != self.focused)
+        ids = {name: index for index, name in enumerate(dict.fromkeys(self.layout[n] for n in numbers), 1)}
+        return {"type": "root", "focus": list(ids.values()), "nodes": [
+            {"type": "output", "id": ids[name], "name": name,
+             "focus": [100 + number for number in numbers if self.layout[number] == name],
+             "nodes": [
+                 {"type": "workspace", "id": 100 + number, "name": str(number),
+                  "focused": number == self.focused and not self.panel}
+                 for number, output in self.layout.items() if output == name]}
+            for name in sorted(ids)]}
 
     def _serve(self, client):
         try:
@@ -300,7 +309,7 @@ class LateOutputIpc:
 
 
 class WorkspaceRelistTests(unittest.TestCase):
-    LAYOUT = {1: "TEST", 3: "TEST", 4: "TEST", 6: "TEST"}
+    LAYOUT: ClassVar[dict[int, str]] = {1: "TEST", 3: "TEST", 4: "TEST", 6: "TEST"}
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_move_events_relist_workspaces_of_a_late_output(self):
@@ -308,7 +317,7 @@ class WorkspaceRelistTests(unittest.TestCase):
             with self.subTest(moves=moves):
                 baseline = []  # listas y árboles pedidos antes del evento
 
-                def plug(sway):
+                def plug(sway, baseline=baseline, moves=moves):
                     baseline.extend((sway.listings(), sway.count(sway.GET_TREE)))
                     if moves:
                         sway.move(self.LAYOUT, 3)
@@ -347,6 +356,24 @@ class WorkspaceRelistTests(unittest.TestCase):
             self.assertIn(expected, seen, output)
         self.assertEqual(states[-1][0], "OTHER", output)
         self.assertEqual([value["number"] for value in states[-1][1] if value["focused"]], [6], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_tree_without_a_focused_node_follows_the_focus_lists(self):
+        both = {**self.LAYOUT, 6: "OTHER"}
+
+        def unplug_with_panel(sway):
+            sway.panel = True
+            sway.move(self.LAYOUT, 3)  # la salida enfocada se va sin ningún evento «focus»
+            sway.move_window()
+
+        _, states, output = self.run_service([
+            lambda sway: sway.move(both, 3),
+            lambda sway: sway.focus(6),
+            unplug_with_panel,
+        ])
+        self.assertIn("OTHER", [name for name, _ in states], output)
+        self.assertEqual(states[-1][0], "TEST", output)
+        self.assertEqual([value["number"] for value in states[-1][1] if value["focused"]], [3], output)
 
     def run_service(self, steps):
         """Ejecuta el servicio, aplica cada paso y devuelve el servidor, los estados leídos y la salida."""
@@ -401,7 +428,8 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
-                   "SWAYSOCK": str(root / "sway.sock"), "I3SOCK": str(root / "sway.sock")}
+                   "SWAYSOCK": str(root / "sway.sock"), "I3SOCK": str(root / "sway.sock"),
+                   "QT_LOGGING_RULES": "qml.debug=true;js.debug=true"}
             env.pop("WAYLAND_DISPLAY", None)
             applied = []  # pasos ya aplicados
             finished = threading.Event()

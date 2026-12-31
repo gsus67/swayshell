@@ -11,7 +11,7 @@ Scope {
     property var focus: null // {name, output}
     property int focusEvents: 0
     property int focusEventsAtRead: 0
-    readonly property string focusedOutput: focus?.output ?? I3.focusedMonitor?.name ?? ""
+    readonly property string focusedOutput: focus?.output ?? "" // never I3.focusedMonitor, dangling too
     readonly property var values: I3.workspaces.values.map(workspace => ({
         number: workspace.number,
         name: workspace.name,
@@ -51,7 +51,12 @@ Scope {
                     pending.push([child, name]);
             }
         }
-        return null;
+        // A panel with keyboard focus leaves no node focused: follow the "focus" lists instead.
+        const first = node => (node?.focus ?? []).map(id => (node.nodes ?? []).find(child => child.id === id))
+            .find(child => child !== undefined && child.name !== "__i3");
+        const output = first(tree);
+        const workspace = first(output);
+        return workspace ? {name: workspace.name, output: output.name} : null;
     }
 
     I3IpcListener {
@@ -65,9 +70,10 @@ Scope {
             }
             if (event.type === "workspace" && change === "focus") {
                 const current = JSON.parse(event.data).current;
-                service.focus = current?.name && current.output
-                    ? {name: current.name, output: current.output} : null;
-                service.focusEvents++;
+                if (current?.name && current.output) {
+                    service.focus = {name: current.name, output: current.output};
+                    service.focusEvents++;
+                }
             }
             // Quickshell drops the "move" of a workspace it does not know, as when an output returns.
             if (event.type === "workspace" && change === "move")
@@ -115,7 +121,7 @@ Scope {
                     service.occupiedNames = service.occupiedWorkspaceNames(tree);
                     // A focus event received during the read is newer than this tree.
                     if (service.focusEvents === service.focusEventsAtRead)
-                        service.focus = service.focusedWorkspace(tree);
+                        service.focus = service.focusedWorkspace(tree) ?? service.focus;
                 }
             } catch (error) {
                 // Keep the previous snapshot if the response is incomplete.
