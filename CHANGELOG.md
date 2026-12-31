@@ -29,6 +29,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Quitar la asociación de los `.exe` ya no se queda a medias por una lista que no se puede editar** (#669).
   Si una lista secundaria de aplicaciones predeterminadas es un enlace o no se puede leer, se retiran
   igualmente el tipo propio, el lanzador y las líneas de las demás listas; el error se avisa al final.
+- **El menú Inicio y los paneles ya no tienen botón ×** (#684). Los paneles que se abren desde la
+  barra se cierran con Escape o al pulsar fuera, así que pierden la franja superior que ocupaba el
+  botón. Solo lo conservan las ventanas, como el catálogo de paquetes o el gestor de módulos.
 
 ## v0.1.139
 
