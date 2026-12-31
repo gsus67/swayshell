@@ -184,6 +184,10 @@ class CoreTests(unittest.TestCase):
                     validate_config({"bar": {key: value}})
 
     def test_bar_drag_reorder_defaults_to_true_and_must_be_boolean(self):
+        self.assertNotIn("thumbnails", validate_config({})["bar"])
+        self.assertIs(validate_config({"bar": {"thumbnails": False}})["bar"]["thumbnails"], False)
+        with self.assertRaisesRegex(ConfigError, r"bar\.thumbnails"):
+            validate_config({"bar": {"thumbnails": "no"}})
         self.assertIs(validate_config({})["bar"]["dragReorder"], True)
         self.assertIs(validate_config({"bar": {"dragReorder": False}})["bar"]["dragReorder"], False)
         self.assertIs(validate_config({}, {"bar": {"dragReorder": False}})["bar"]["dragReorder"], False)

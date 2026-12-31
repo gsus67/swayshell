@@ -32,6 +32,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Poner o quitar etiquetas en un PR ya no reinicia el CI.** `unit.yml`, `security.yml`, `codeql.yml` y
   `osv.yml` dejan de reaccionar a `labeled` y `unlabeled`, que cancelaban las pruebas en curso y podían dejar
   `unit` en rojo. `patch` sigue sin omitir ninguna comprobación.
+- **Iconos con varias ventanas apilados.** En la barra de tareas y en el dock, cuando un icono agrupa dos o
+  más ventanas asoman detrás los bordes de una tarjeta (dos ventanas) o de dos (tres o más), con los colores y
+  las esquinas del tema. Con una sola ventana no aparece, no mueve ni agranda el icono y se distingue de la
+  marca de ventana abierta o enfocada. El nombre accesible del icono dice cuántas ventanas tiene.
+- **Miniaturas de ventanas que no están a la vista.** El aviso de la barra de tareas y del dock solo podía
+  recortar miniaturas de lo que se ve en pantalla. Ahora guarda en memoria, nunca en disco, la última imagen de
+  cada ventana mientras estaba a la vista y la enseña si está en otro espacio de trabajo, en el scratchpad o
+  tapada por una flotante. La toma tras un cambio de foco o de disposición, sin sondeos y sin cambiar de área
+  ni de foco; guarda como mucho 24 imágenes de hasta 480×360 y olvida las de las ventanas cerradas. La imagen
+  no se actualiza mientras la ventana está oculta, y lleva un pequeño reloj en la esquina y una descripción
+  accesible. Una ventana que aún no se ha visto muestra su icono y su título, sin el texto «No está a la
+  vista». No se toma ninguna imagen con la sesión bloqueada (tampoco con swaylock de la propia cuenta, y lo
+  pendiente se toma cuando termina) ni con un aviso o el menú de un icono abiertos. Otros avisos, paneles o
+  el dock que estén sobre la ventana al tomar la imagen pueden salir en ella, y en una pantalla girada no
+  hay miniaturas. Se pueden desactivar con `"bar": {"thumbnails": false}`.
 - **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
   progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
   tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.

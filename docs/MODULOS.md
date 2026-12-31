@@ -168,7 +168,14 @@ lugar de cerrarlas; si no, las cierra. Para cerrarlas está el menú. La
 aplicación decide si admite otra ventana. Los anclados se comparten con Inicio y
 persisten en su archivo privado de preferencias. Al pasar el puntero por un icono,
 un aviso muestra una tarjeta por ventana (hasta cinco): icono, título como texto
-plano en hasta dos líneas, botón ✕ y su imagen, o el icono si no está a la vista.
+plano en hasta dos líneas, botón ✕ y su imagen. El shell solo captura pantallas
+enteras: de una ventana que no está a la vista enseña la última imagen que tomó
+mientras lo estaba (solo en memoria, tras un cambio de foco o de disposición;
+nunca con la sesión bloqueada ni con un aviso o el menú de un icono abiertos),
+marcada con un pequeño reloj, o el icono si nunca la vio. Antes y después de
+cada captura, `pgrep` comprueba que `swaylock` no esté en marcha: sin `pgrep`, o
+si no responde, no se guardan miniaturas. `"bar": {"thumbnails": false}`
+desactiva las imágenes.
 Un clic en la tarjeta enfoca la ventana; ✕ la cierra sin enfocarla.
 El indicador distingue ventanas abiertas, activas y urgentes;
 el icono procede de la entrada de aplicación y del tema de iconos, con respaldo
