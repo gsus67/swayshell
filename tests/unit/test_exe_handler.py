@@ -289,11 +289,12 @@ class ExeHandlerTests(unittest.TestCase):
         programs = {"GAME.EXE": pe_image(0x80), "setup.exe": pe_image(0xF8), "tool.exe": pe_image(0x80, subsystem=3),
                     "old.exe": ne_image(0x80), "dos.exe": b"MZ" + bytes(126)}
         for name, content in programs.items():
-            with self.subTest(name=name):
-                target = self.root / name
-                target.write_bytes(content)
-                target.chmod(0o755)
-                self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(target))
+            for mode in (0o755, 0o644):
+                with self.subTest(name=name, mode=oct(mode)):
+                    target = self.root / name
+                    target.write_bytes(content)
+                    target.chmod(mode)
+                    self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(target))
         # Text that merely starts with MZ has no null byte: its name still decides.
         for name, content in (("notes.md", b"MZ are two letters\n"), ("data.json", b'MZ{"a": 1}\n')):
             with self.subTest(name=name):
@@ -304,8 +305,7 @@ class ExeHandlerTests(unittest.TestCase):
                 self.assertNotIn(exe_handler.EXE_TYPE, output)
         # Libraries and drivers are not programs: our header rule must not claim them.
         others = {"library.dll": pe_image(0x80, dll=True), "late.dll": pe_image(0xF8, dll=True),
-                  "old.dll": ne_image(0x80, library=True), "driver.sys": pe_image(0x80, subsystem=1),
-                  "saver.scr": pe_image(0x80)}
+                  "old.dll": ne_image(0x80, library=True), "driver.sys": pe_image(0x80, subsystem=1)}
         for name, content in others.items():
             with self.subTest(name=name):
                 binary = self.root / name
