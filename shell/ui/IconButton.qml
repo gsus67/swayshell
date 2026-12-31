@@ -39,6 +39,8 @@ Rectangle {
     property bool workspaceIndicator: false
     // A workspace with windows: told by a line under its number, never by the ink alone.
     property bool occupied: false
+    // A state the owner only draws (a marker, a line), in words for a screen reader.
+    property string stateDescription: ""
     // The owner paints the background, so the ink stays the normal one.
     property bool externalSurface: false
     // Zero keeps the theme's icon size.
@@ -119,7 +121,8 @@ Rectangle {
     Accessible.name: Theme.plainText(description || label, accessibleNameLimit)
     Accessible.checkable: checkable && !staticDisplay
     Accessible.checked: checkable && checked
-    Accessible.description: usable || staticDisplay ? "" : I18n.t("ui.control_unavailable")
+    Accessible.description: [stateDescription,
+        usable || staticDisplay ? "" : I18n.t("ui.control_unavailable")].filter(text => text !== "").join(", ")
     Accessible.onPressAction: if (usable) clicked()
 
     Rectangle {

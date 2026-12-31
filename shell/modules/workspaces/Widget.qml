@@ -65,6 +65,8 @@ BarModule {
             radius: Theme.controlRadius
             label: Theme.plainText(modelData.label, 16)
             description: workspace ? Theme.plainText(workspace.name, 128) : label
+            stateDescription: highlighted ? I18n.t("workspaces.current")
+                : occupied ? I18n.t("workspaces.in_use") : ""
             highlighted: workspace !== null && workspace.active
             urgent: workspace !== null && workspace.urgent
             border.width: highlighted && urgent && flatControl ? Theme.borderWidth : 0

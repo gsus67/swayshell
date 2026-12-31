@@ -50,7 +50,8 @@ class WorkspaceAppearanceTests(unittest.TestCase):
             shell.mkdir()
             for name in ("core", "ui", "modules"):
                 (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
-            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            for name in ("themes", "i18n"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
             (shell / "shell.qml").write_text("""
 import QtQuick
 import Quickshell
@@ -103,7 +104,8 @@ ShellRoot {
                     markInside: line !== undefined && line.y >= 0 && line.y + line.height <= button.height,
                     accent: button.showWorkspaceMarker ? button.children[0].color.toString()
                         : button.border.width > 0 ? button.border.color.toString() : button.color.toString(),
-                    accented: button.showWorkspaceMarker || button.color.a > 0 || button.border.width > 0};
+                    accented: button.showWorkspaceMarker || button.color.a > 0 || button.border.width > 0,
+                    spoken: button.Accessible.description};
             })
         };
     }
@@ -155,7 +157,8 @@ ShellRoot {
                     return Object.assign({}, workspace, {urgent: true});
                 return workspace;
             })}};
-            console.log("RESULT " + JSON.stringify({snapshots, updated: snapshot()}));
+            console.log("RESULT " + JSON.stringify({snapshots, updated: snapshot(),
+                current: I18n.t("workspaces.current"), inUse: I18n.t("workspaces.in_use")}));
             Qt.quit();
         }
     }
@@ -180,6 +183,17 @@ ShellRoot {
         self.assertIsNotNone(payload, output)
         result = json.loads(payload)
         self.assertEqual(len(result["snapshots"]), 48)
+        # A screen reader is told what the marker and the line only draw: current, in use or neither.
+        current, in_use = result["current"], result["inUse"]
+        self.assertNotIn(current, ("", "workspaces.current"))
+        self.assertNotIn(in_use, ("", "workspaces.in_use", current))
+        for state in result["snapshots"]:
+            self.assertEqual([button["spoken"] for button in state["buttons"]],
+                             ["", in_use, current, "", in_use])
+            self.assertEqual([button["spoken"] for button in state["other"]],
+                             [in_use, "", "", current, ""])
+        self.assertEqual([button["spoken"] for button in result["updated"]["buttons"]],
+                         ["", "", current, "", in_use])
         expected_foregrounds = {"cielo": "#ffffff", "retro-terminal": "#cdd6f4"}
         for state in result["snapshots"]:
             with self.subTest(theme=state["theme"], light=state["panelMode"], mode=state["mode"],
