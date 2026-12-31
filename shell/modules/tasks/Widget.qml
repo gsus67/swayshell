@@ -158,8 +158,6 @@ BarModule {
                 compact: true
                 externalSurface: Theme.eleven
                 iconSize: widget.iconSize
-                // A group's icon shrinks where the button leaves no room beside it.
-                iconScale: windowCount > 1 ? Math.min(1, windowStack.iconRoom / windowStack.iconSize) : 1
                 icon: Icons.glyph("application")
                 iconSource: widget.taskbar?.icon(modelData) ?? ""
                 highlighted: modelData.active ?? modelData.window?.active === true
@@ -245,8 +243,9 @@ BarModule {
                         : button.highlighted ? Theme.barSoftFill : Theme.clear
                 }
                 WindowStack {
-                    id: windowStack
                     objectName: "taskbarStack"
+                    // Inside the hover and focus background: Eleven's surface, else the button.
+                    anchors.margins: Theme.eleven ? Theme.scaled(2) : 0
                     count: button.windowCount
                     iconSize: widget.iconSize > 0 ? widget.iconSize : Theme.barIconInk
                     ink: button.accentFilled ? Theme.accentText

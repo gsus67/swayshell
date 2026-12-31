@@ -4,8 +4,8 @@ import qs.core
 
 // The windows behind an icon that stands for several: beside it, the side edge of one more card
 // (two windows) or of two (three or more), each one shorter than the one before. Paint only: it
-// takes no room and no input and stays inside the button. The edges stay out of the icon's box as
-// long as the owner paints that icon no wider than iconRoom.
+// takes no room and no input and stays inside its own box, which the owner fits to the button's
+// background. It paints only the edges that fit beside the icon, which is never made smaller.
 Item {
     id: stack
     property int count: 0
@@ -16,25 +16,26 @@ Item {
     property bool lifted: false
     // The cards peek to the right; turned away from an indicator on that side.
     property bool towardsLeft: false
-    readonly property int layers: Math.max(0, Math.min(2, count - 1))
-    // Widest icon that leaves two edges and their gaps free beside it: 5 pixels on each side.
-    readonly property int iconRoom: Math.max(0, Math.floor(width) - 10)
+    readonly property int layers: Math.max(0, Math.min(capacity, count - 1))
     readonly property int side: Math.max(0, Math.min(Math.round(iconSize), Math.floor(Math.min(width, height))))
     readonly property int boxX: Math.round((width - side) / 2)
     readonly property int boxY: Math.round((height - side) / 2)
-    // Room each card shows: a painted edge and a one pixel gap before it.
-    // At least 3, so that the edge never gets down to a single pixel.
-    readonly property int step: Math.max(3, Math.min(Theme.scaled(4),
-        Math.floor((Math.min(width, height) - side) / 4)))
+    // Free pixels beside the icon, on the side the cards peek from.
+    readonly property int room: Math.max(0, Math.floor(width) - boxX - side)
+    // Room each card shows: a painted edge and a one pixel gap before it. Narrow buttons get down
+    // to a one pixel edge, and then to a single card or none.
+    readonly property int step: Math.max(2, Math.min(Theme.scaled(4), Math.floor(room / 2)))
+    readonly property int capacity: Math.min(2, Math.floor(room / step))
     readonly property int line: step - 1
     // Where the card in front ends: the edges are centered in the free room beside the icon.
-    readonly property int front: Math.min(Math.floor(width) - 2 * step,
-        boxX + side + Math.max(0, Math.floor((Math.floor(width) - boxX - side - 2 * step) / 2)))
+    readonly property int front: Math.min(Math.floor(width) - capacity * step,
+        boxX + side + Math.max(0, Math.floor((room - capacity * step) / 2)))
     // Height of the card in front: a step above and below the icon.
     readonly property int tileY: Math.max(0, boxY - step)
     readonly property int tileHeight: Math.min(side + 2 * step, Math.floor(height) - tileY)
-    // Square themes keep square cards; a corner never turns further than two steps.
-    readonly property int radius: Math.min(Theme.controlRadius, 2 * step)
+    // Square themes keep square cards; a corner never turns further than two steps (one for the
+    // thinnest edge, which a wider corner would hide).
+    readonly property int radius: Math.min(Theme.controlRadius, step > 2 ? 2 * step : step)
     anchors.fill: parent
     visible: layers > 0
     transform: Scale {

@@ -288,7 +288,8 @@ class TaskbarTests(unittest.TestCase):
                     self.assertTrue(seen["names"], seen)
                     self.assertTrue(seen["tiered"], seen)
                     self.assertTrue(seen["active"], seen)
-        self.assertEqual(data["magnified"], dict.fromkeys(("inside", "clear", "apart", "grown"), True))
+        self.assertEqual(data["magnified"],
+                         dict.fromkeys(("inside", "clear", "apart", "grown", "same"), True))
         self.assertTrue(data["filled"])
 
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
@@ -698,10 +699,11 @@ ShellRoot {
             width: implicitWidth; height: implicitHeight
         }
         Taskbar.Dock { id: dock; y: 300; taskbar: mock; width: implicitWidth; height: implicitHeight }
-        // Buttons that the icon fills, or all but: [side of the button, side of the icon].
+        // Narrow buttons: [side of the button, side of the icon, cards that fit beside it].
         Repeater {
             id: tight
-            model: [[32, 32], [34, 32], [35, 32], [32, 40], [48, 44], [28, 24]]
+            model: [[32, 32, 0], [35, 32, 0], [32, 40, 0], [48, 44, 1], [28, 24, 1], [21, 13, 2],
+                [40, 32, 2]]
             Item {
                 required property var modelData
                 width: modelData[0]
@@ -709,18 +711,19 @@ ShellRoot {
                 Taskbar.WindowStack {
                     objectName: "tightStack"
                     count: 3
-                    iconSize: Math.min(parent.modelData[1], iconRoom)
+                    iconSize: parent.modelData[1]
                 }
             }
         }
     }
     function filled() {
-        return [0, 1, 2, 3, 4, 5].every(index => {
+        return [0, 1, 2, 3, 4, 5, 6].every(index => {
             const button = tight.itemAt(index);
             const stack = find(button, "tightStack");
             const cards = layers(stack);
             const iconRight = (button.width + stack.iconSize) / 2;
-            return stack.iconSize > 0 && cards.length === 2 && cards.every(card => {
+            const fit = button.modelData[2];
+            return stack.visible === (fit > 0) && cards.length === fit && cards.every(card => {
                 const box = card.mapToItem(button, 0, 0, card.width, card.height);
                 const strip = Array.from(card.children).find(child => child.clip);
                 const painted = strip.mapToItem(button, 0, 0, strip.width, strip.height);
@@ -745,8 +748,16 @@ ShellRoot {
     function cards(button, stackName, markName) {
         const stack = find(button, stackName);
         const mark = find(button, markName);
+        // What the icon paints: the glyph's slot is wider than its ink.
         const row = find(button, "captionRow");
-        const icon = row.mapToItem(button, 0, 0, row.width, row.height);
+        const glyph = find(button, "glyph");
+        const icon = glyph.visible
+            ? glyph.mapToItem(button, (glyph.width - glyph.inkSize) / 2, 0, glyph.inkSize, glyph.height)
+            : row.mapToItem(button, 0, 0, row.width, row.height);
+        // The hover and focus background: the themed surface where there is one, else the button.
+        const surface = find(button, stackName === "dockStack" ? "dockSurface" : "taskbarSurface");
+        const back = surface?.visible ? surface.mapToItem(button, 0, 0, surface.width, surface.height)
+            : Qt.rect(0, 0, button.width, button.height);
         const shown = stack.visible ? layers(stack) : [];
         const boxes = [];
         for (const card of shown)
@@ -754,8 +765,8 @@ ShellRoot {
                 boxes.push(strip.mapToItem(button, 0, 0, strip.width, strip.height));
         return {
             count: shown.length,
-            inside: boxes.every(box => box.x >= 0 && box.y >= 0
-                && box.x + box.width <= button.width && box.y + box.height <= button.height),
+            inside: boxes.every(box => box.x >= back.x && box.y >= back.y
+                && box.x + box.width <= back.x + back.width && box.y + box.height <= back.y + back.height),
             apart: boxes.every(box => box.x >= icon.x + icon.width - 0.01
                 || box.x + box.width <= icon.x + 0.01),
             clear: boxes.every(box => box.x + box.width <= mark.x || box.x >= mark.x + mark.width
@@ -809,7 +820,9 @@ ShellRoot {
             const seen = cards(button, "dockStack", "dockIndicator");
             // A group grows less than a lone icon, which reaches 44/32.
             result.magnified = {inside: seen.inside, clear: seen.clear, apart: seen.apart,
-                grown: button.iconScale > 1.15};
+                grown: button.iconScale > 1.15,
+                // As much as a lone icon at that place.
+                same: Math.abs(button.iconScale - dock.magnification(button.x / dock.slotSize)) < 0.001};
             result.filled = filled();
             console.log("TASKBAR " + JSON.stringify(result));
             Qt.quit();
