@@ -436,8 +436,8 @@ predeterminado es 5 y admite de 1 a 10. Por ejemplo, en `config.json`:
 {"modules": {"workspaces": {"settings": {"count": 7}}}}
 ```
 
-Cada barra muestra el rango fijo y, después, los workspaces existentes fuera
-del rango (incluidos los que solo tienen nombre), de todas las pantallas.
+Cada barra muestra solo los workspaces de su pantalla: el rango fijo y, después,
+los existentes fuera del rango (incluidos los que solo tienen nombre).
 Las áreas en uso (con ventanas) llevan el número con la tinta normal de la barra y
 una línea debajo; las vacías, existan o no, el número atenuado. El área actual se
 resalta con un cuadrado de acento o un relleno y no lleva esa línea, y una urgente

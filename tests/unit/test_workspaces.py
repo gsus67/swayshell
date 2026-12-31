@@ -22,6 +22,11 @@ from tests.unit.probe_process import run_in_group
 
 
 class WorkspaceAppearanceTests(unittest.TestCase):
+    def test_spanish_screen_reader_states_name_the_workspace(self):
+        texts = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+        self.assertEqual(texts["workspaces.current"], "Espacio de trabajo actual")
+        self.assertEqual(texts["workspaces.in_use"], "Espacio de trabajo en uso")
+
     def test_widget_uses_occupancy_and_theme_tokens(self):
         service = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
         widget = (ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8")

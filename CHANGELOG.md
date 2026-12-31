@@ -18,6 +18,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **El lector de pantalla dice qué área es la actual y cuáles están en uso (#687).** Antes solo se veía:
   el cuadrado de acento y la línea no tenían texto. Ahora cada área se describe como actual o en uso, y
   además como urgente cuando lo es; una vacía sin más no dice nada.
+- **Dos textos de los espacios de trabajo corregidos (#687).** El lector de pantalla dice «Espacio de
+  trabajo actual» y «Espacio de trabajo en uso», y la documentación de módulos ya no afirma que cada barra
+  muestre los de todas las pantallas: muestra solo los de la suya.
 
 ## v0.1.139
 
