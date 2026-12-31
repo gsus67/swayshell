@@ -1103,21 +1103,23 @@ de pantallas, aunque `display` esté desactivado.
 panel; el derecho y la rueda no hacen nada.
 
 El panel lee el estado al abrirse y vuelve a leerlo cuando Sway emite un evento
-`output` o `input`; no hay lecturas periódicas. Tiene dos pestañas, que se
-cambian con el ratón o con el teclado (Tab y Intro): «Uso diario» (el lienzo de
-la disposición y «Identificar») y
-«Ajustes» (lo del monitor elegido). El monitor elegido es el que se agarra en el
-lienzo o el que se pulsa en la fila de botones numerados («1: eDP-1»), que está
-en las dos pestañas y también alcanza las pantallas apagadas. «Ajustes» enseña su
-nombre, fabricante y modelo como texto plano y ofrece, con botones:
-encender o apagar el monitor (nunca el último encendido: el botón no se puede
-pulsar y se dice por qué, y el CLI también lo rechaza), la orientación
-(0°, 90°, 180° y 270°, con un icono cada una), la resolución y, si la
-resolución en uso tiene varias, la frecuencia, solo de entre los modos que
-anuncia Sway; la escala (1, 1.2, 1.5 y 2) y la sincronización adaptable (VRR),
-solo si Sway informa de cómo la tiene la pantalla: si no lo dice, o si responde
-que no la admite, el botón no se puede pulsar, se explica en un texto y no hay
-error ni se finge un cambio. De un monitor apagado solo se ofrece encenderlo.
+`output` o `input`; no hay lecturas periódicas. Es una sola vista: la fila de
+botones numerados de los monitores («1: eDP-1»), que también alcanza las
+pantallas apagadas; el lienzo de la disposición; lo del monitor elegido y, al
+final, «Identificar» y «Escenas». El monitor elegido es el que se agarra en el
+lienzo o el que se pulsa en esa fila. De él se enseñan el nombre, el fabricante y
+el modelo como texto plano y el botón de encender o apagar (nunca el último
+encendido: el botón no se puede pulsar y se dice por qué, y el CLI también lo
+rechaza), y una fila por ajuste con su valor actual: resolución, frecuencia,
+escala (1, 1.2, 1.5 y 2) y orientación (0°, 90°, 180° y 270°, con un icono cada
+una). La lista de opciones de una fila solo se despliega al pulsarla (una a la
+vez; Esc o elegir una opción la pliega), la resolución y la frecuencia salen solo
+de entre los modos que anuncia Sway, con la recomendada marcada, y una fila sin
+nada que elegir solo dice el valor. Debajo van el brillo y la sincronización
+adaptable (VRR), que solo se ofrece si Sway informa de cómo la tiene la
+pantalla: si no lo dice, o si responde que no la admite, el botón no se puede
+pulsar, se explica en un texto y no hay error ni se finge un cambio. De un
+monitor apagado solo se ofrece encenderlo.
 Todo lo que pueda dejar una pantalla sin imagen (modo, escala, sincronización
 adaptable, encendido y apagado, giro y posición) pasa por la confirmación con
 cuenta atrás de 15 s, vuelve a lo anterior si se cancela o se agota, y se guarda
@@ -1413,7 +1415,7 @@ está conectado no cuenta. Si todos están, aplica como `apply` solo en las pant
 que difieren y apaga los monitores encendidos que no son de la escena (si ya está todo
 como la escena, responde `unchanged` sin ordenar nada),
 de modo que se comprueba que quede alguna pantalla encendida y con imagen y, si algo
-falla, se repone lo anterior. El panel (pestaña de uso diario) tiene una sección
+falla, se repone lo anterior. El panel tiene al final una sección
 «Escenas», plegada al abrir: al desplegarla lista las escenas y deja guardar la actual
 con un nombre, recuperar una (con la misma pregunta con cuenta atrás de 15 s y vuelta
 atrás que el resto de cambios de disposición, y con el guardado de `outputs.conf` si se
