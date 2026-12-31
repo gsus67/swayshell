@@ -1539,7 +1539,7 @@ class DesktopEntryTests(unittest.TestCase):
             f"with open({str(self.root / 'launches.log')!r}, 'a') as log:\n"
             "    log.write(json.dumps([name, sys.argv[-1]]) + '\\n')\n"
             "args = sys.argv[sys.argv.index('--') + 1:]\n"
-            "if args[0] == '/usr/bin/thunar': name = 'files'\n"
+            "if args[-1] == 'computer:///': name = 'files'\n"
             "if name in ('mount-at-boot', 'unmount-at-boot'):\n"
             f"    with open({str(disk_log)!r}, 'a') as log: log.write(json.dumps([name, sys.argv[-1]]) + '\\n')\n"
             "    sys.exit(1)  # A failed launch keeps the panel open for the next action.\n"
@@ -1795,7 +1795,9 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn("colors-dark.background=f8fafc", information)
         self.assertIn(f"colors-dark.bright0={palette['muted'][1:]}", information)
         arguments = json.loads((self.root / "files.args.json").read_text())
-        self.assertEqual(arguments[arguments.index("--") + 1:], ["/usr/bin/thunar", "computer:///"])
+        command = arguments[arguments.index("--") + 1:]
+        self.assertEqual(command[:2] + command[3:], ["/usr/bin/python3", "-B", "files", "computer:///"])
+        self.assertTrue(command[2].endswith("scripts/gtk-appearance.py"), command[2])
         arguments = json.loads((self.root / "task-manager.args.json").read_text())
         command = arguments[arguments.index("--") + 1:]
         self.assertEqual(command[:5], ["/usr/bin/foot", "-a", "swayshell-task-manager", "-T", "Task Manager"])
@@ -3968,10 +3970,12 @@ ShellRoot {
                 root.require(panel.menuEntries[0].id === "all-apps" && panel.menuEntries[0].submenu
                     && computer.id === "thispc" && computer.label === "This PC",
                     "All applications must lead Applications, followed by This PC");
-                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {thunar: false});
-                root.require(!panel.interactive(computer) && panel.statusMessage.includes("Thunar")
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {thunar: false, nautilus: false});
+                root.require(!panel.interactive(computer)
+                    && panel.statusMessage.includes("No file manager is installed")
                     && root.findButton(panel, "thispc", "objectName")?.opacity < 1,
-                    "This PC must stay visible and report the missing Thunar");
+                    "This PC must stay visible and report that no file manager is installed");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {thunar: true});
                 host.press(Qt.Key_Return);
                 phase = 43;

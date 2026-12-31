@@ -33,6 +33,17 @@ class DefaultAppsTests(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative"}), patch.object(Path, "home", return_value=self.dotfiles):
             self.assertEqual(self.helper["xdg_environment"]()["XDG_CONFIG_HOME"], str(self.dotfiles / ".config"))
 
+    def test_a_third_file_manager_leaves_thunar_opening_folders(self):
+        (self.config / "mimeapps.list").write_text("[Default Applications]\ninode/directory=other.desktop;\n")
+        with patch.object(os, "access", return_value=True):
+            self.assertEqual(self.helper["file_manager"](self.env), self.helper["THUNAR"])
+
+    def test_files_marks_the_system_default_when_the_person_never_chose(self):
+        apps = [{"id": "thunar.desktop"}, {"id": self.helper["NAUTILUS_ID"]}]
+        current = self.helper["current_default"]
+        with patch.dict(current.__globals__, {"xdg": Mock(return_value=self.helper["NAUTILUS_ID"])}):
+            self.assertEqual(current("files", self.env, apps), self.helper["NAUTILUS_ID"])
+
     def test_stow_terminal_link_survives_atomic_update(self):
         link = self.config / "sway-xdg-terminals.list"
         destination = self.dotfiles / link.name

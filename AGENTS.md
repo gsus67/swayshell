@@ -71,6 +71,14 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
 4. **Ningún error es menor.** Todo hallazgo se corrige.
 5. **Sin texto ni dependencias de otras distribuciones o entornos de escritorio**
    (solo Fedora y Sway; en particular, nada del entorno de escritorio del autor).
+   Excepción aprobada por el usuario, limitada a las piezas de GNOME que necesita
+   Nautilus, el segundo explorador elegible: los paquetes `nautilus` y
+   `nautilus-python` de Fedora (con lo que `dnf5` arrastre como dependencias
+   suyas), el id `org.gnome.Nautilus.desktop`, los nombres de color de libadwaita
+   y el menú «Abrir terminal aquí» (`scripts/nautilus-terminal.py`). Thunar sigue
+   por defecto; Nautilus solo se instala a petición de la persona y solo en
+   Fedora. No autoriza otras aplicaciones ni dependencias de GNOME, ni texto que
+   lo ponga de referencia (regla 9).
 6. **Sin merge con CI en rojo ni sin revisión independiente.**
 7. **Toda revisión comprueba las reglas 1 y 2.**
 8. **El código específico de otra distribución (Arch) no puede ejecutarse en
