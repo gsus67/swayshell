@@ -1881,6 +1881,7 @@
   "about.keys.include_missing": "Ejecuta el instalador de swayshell y recarga Sway para habilitar la edición de atajos.",
   "about.keys.type": "Escribe un atajo, p. ej. Super+Shift+T",
   "about.keys.restore_default": "Restaurar valor predeterminado",
+  "about.keys.middle_click": "Clic central",
   "about.keys.file_unavailable": "No se pudo leer el archivo de reasignaciones.",
   "network.hotspot_default_ssid": "SwayShell",
   "network.password_show": "Mostrar",

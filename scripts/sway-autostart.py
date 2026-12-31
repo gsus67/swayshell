@@ -909,15 +909,16 @@ def apply_window_rules(path):
             if had != has and not title_close_rebound(config):
                 added = added or has
                 removed = removed or had
-    if added:
+    if removed:
+        # Gone from the block: a binding of the user ahead of it was overridden by ours when Sway
+        # read the file, and only reading it again brings it back.
+        subprocess.run(  # noqa: S603 - fixed Sway IPC command
+            [swaymsg, "-q", "reload"], check=True, timeout=3,
+        )
+    elif added:
         # New in the block: the running session gets it too, without a reload.
         subprocess.run(  # noqa: S603 - fixed Sway IPC command
             [swaymsg, "-q", TITLE_CLOSE.decode()], check=True, timeout=3,
-        )
-    elif removed:
-        # Gone from the block: the session stops closing with it. Sway refuses when it is not bound.
-        subprocess.run(  # noqa: S603 - fixed Sway IPC command
-            [swaymsg, "-q", "unbindsym button2"], check=False, timeout=3,
         )
 
 

@@ -1881,6 +1881,7 @@
   "about.keys.include_missing": "Run the swayshell installer and reload Sway to enable shortcut editing.",
   "about.keys.type": "Type a shortcut, e.g. Super+Shift+T",
   "about.keys.restore_default": "Restore default",
+  "about.keys.middle_click": "Middle click",
   "about.keys.file_unavailable": "The shortcut overrides file could not be read.",
   "network.hotspot_default_ssid": "SwayShell",
   "network.password_show": "Show",

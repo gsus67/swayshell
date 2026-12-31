@@ -156,16 +156,20 @@ class WindowRulesTests(unittest.TestCase):
         self.assertEqual(self.window_rules().returncode, 0)
         self.assertNotIn(ours, self.config.read_bytes())
         self.assertIn(own, self.config.read_bytes())
-        # "unbindsym button2" may be sent; binding the button again may not.
+        # The session may reload; binding the button again may not.
         self.assertNotIn("-q bindsym button2", self.log.read_text())
 
-    def test_removing_our_middle_click_tells_the_session(self):
+    def test_removing_our_middle_click_reloads_so_that_the_earlier_binding_returns(self):
         self.assertEqual(self.window_rules().returncode, 0)
         own = b"bindsym button2 floating toggle\n"
         self.config.write_bytes(own + self.config.read_bytes())
         self.log.unlink()
         self.assertEqual(self.window_rules().returncode, 0)
-        self.assertIn("-q unbindsym button2", self.log.read_text().splitlines())
+        self.assertEqual(self.log.read_text().splitlines()[1:], ["-q reload"])
+        # The reload may start us again: with the line already gone it does not reload twice.
+        self.log.unlink()
+        self.assertEqual(self.window_rules().returncode, 0)
+        self.assertNotIn("reload", self.log.read_text())
 
     def test_a_later_binding_keeps_the_session_button(self):
         self.assertEqual(self.window_rules().returncode, 0)
@@ -174,6 +178,7 @@ class WindowRulesTests(unittest.TestCase):
         self.log.unlink()
         self.assertEqual(self.window_rules().returncode, 0)
         self.assertNotIn("button2", self.log.read_text())
+        self.assertNotIn("reload", self.log.read_text())
 
     def test_a_middle_click_of_settings_is_not_replaced_in_the_session(self):
         keybindings = self.root / "keybindings.conf"

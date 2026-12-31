@@ -385,3 +385,13 @@ const closeBase = keys.parseConfig('bindsym Mod1+F4 kill').bindings;
 const closeText = keys.renderOverrides(closeBase,
     [{mode: 'default', from: 'Mod1+F4', to: 'Mod4+y', command: 'kill', flags: []}]);
 assert.match(closeText, /^bindsym --no-warn Mod1\+F4 nop\nunbindsym Mod1\+F4$/m);
+const clickBase = keys.parseConfig('bindsym button2 kill').bindings;
+const clickText = keys.renderOverrides(clickBase,
+    [{mode: 'default', from: 'button2', to: 'Mod4+y', command: 'kill', flags: []}]);
+assert.match(clickText, /^bindsym --no-warn button2 nop\nunbindsym button2$/m);
+// The middle button is shown by its translated name.
+const keyNames = {button2: 'Clic central'};
+assert.equal(keys.displayCombo('button2', keyNames), 'Clic central');
+assert.equal(keys.displayCombo('Mod4+button2', keyNames), 'Super + Clic central');
+assert.equal(keys.displayDraft([], 'button2', keyNames), 'Clic central');
+assert.equal(keys.displayCombo('Mod4+q', keyNames), 'Super + Q');

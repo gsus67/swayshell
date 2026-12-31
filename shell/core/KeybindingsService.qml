@@ -15,8 +15,9 @@ Item {
     readonly property string keysPath: configDir + "/keybindings.conf"
     readonly property bool busy: reader.busy || reloader.busy || loadingFile
     readonly property bool editable: managed && fileReadable && !busy
-    readonly property string draft: draftCombo !== null ? Sway.displayCombo(draftCombo)
-        : typedText || Sway.displayDraft(draftModifiers, draftKey)
+    readonly property var keyNames: ({button2: I18n.t("about.keys.middle_click")})
+    readonly property string draft: draftCombo !== null ? Sway.displayCombo(draftCombo, keyNames)
+        : typedText || Sway.displayDraft(draftModifiers, draftKey, keyNames)
     readonly property var draftCombo: typedText ? Sway.typedCombo(typedText, draftModifiers)
         : Sway.editedCombo(draftModifiers, draftKey)
     readonly property bool canConfirm: draftCombo !== null
@@ -139,7 +140,7 @@ Item {
         if (plan.conflicts.length > 0) {
             editIndex = -1;
             pending = plan;
-            return message("about.keys.conflict", {combo: Sway.displayCombo(combo),
+            return message("about.keys.conflict", {combo: Sway.displayCombo(combo, keyNames),
                 command: commandLabel(plan.conflicts[0])});
         }
         saveOverrides(Sway.upsertOverride(overrides, plan, superPair));
@@ -149,7 +150,7 @@ Item {
         if (!editable || restorePlan === null) return;
         const plan = restorePlan;
         if (plan.conflicts.length > 0) {
-            const combo = Sway.displayCombo(plan.conflicts[0].to);
+            const combo = Sway.displayCombo(plan.conflicts[0].to, keyNames);
             editIndex = -1;
             pending = plan;
             message("about.keys.conflict", {combo, command: commandLabel(plan.conflicts[0])});
