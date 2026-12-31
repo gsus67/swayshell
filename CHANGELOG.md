@@ -16,7 +16,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   solo con ese módulo activado.
 - **Abrir Pantallas funciona aunque su botón no quepa en la barra** (#214). Un panel pedido desde
   otra parte del escritorio se abre al final de la barra cuando en ella no hay un botón visible que
-  pueda abrirlo, porque no cabe o porque no está colocado.
+  pueda abrirlo: porque no cabe, porque no está colocado, porque su módulo está oculto (sin nada que
+  mostrar) o porque su botón no se pudo cargar y solo muestra el aviso. Esto incluye los paneles de
+  los módulos ocultos, también con sus atajos y órdenes.
 - **La página Pantalla de Ajustes se desplaza** (#214) cuando no cabe, con el texto grande o en una
   pantalla baja: la vista sigue al foco del teclado, deja también a la vista, si cabe, la línea que
   describe el control, y Re Pág y Av Pág la mueven desde cualquier punto de Ajustes, pestañas

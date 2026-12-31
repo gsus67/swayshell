@@ -813,13 +813,15 @@ ShellRoot {
 
                 onTriggered: {
                     const hosts = leftSection.hosts(false);
+                    const failing = rightSection.hosts(false);
                     const ready = hosts.length === 2 && hosts.every(host => host.eligible)
-                        && hosts[0].visible && !hosts[1].visible;
+                        && hosts[0].visible && !hosts[1].visible
+                        && failing.length === 1 && failing[0].failed && failing[0].visible;
                     if (!ready && ++ticks < 160)
                         return;
                     console.log("RESULT " + JSON.stringify([ready, request("display", "TEST"),
                         request("alpha", "TEST"), request("absent", "TEST"), request("nopanel", "TEST"),
-                        request("display", "OTHER")]));
+                        request("display", "OTHER"), request("broken", "TEST")]));
                     Qt.quit();
                 }
             }
@@ -846,8 +848,12 @@ ShellRoot {
     property var runtime: {
         const layout = Resolved.emptyLayout();
         layout.left = [["alpha"], ["display"]];
+        layout.right = [["broken"]];
+        const broken = entry("broken", "panel");
+        broken.widget = String(Qt.resolvedUrl("Missing.qml"));
         return {layout: layout, modules: {alpha: entry("alpha", "panel"), display: entry("display", "panel"),
-                                          absent: entry("absent", "panel"), nopanel: entry("nopanel", "")}};
+                                          absent: entry("absent", "panel"), nopanel: entry("nopanel", ""),
+                                          broken: broken}};
     }
     property var services: ({})
     signal panelRequested(string moduleId, string output)
@@ -858,7 +864,6 @@ ShellRoot {
     }
     Window {
         id: bar
-        visible: true
         property var modelData: ({name: "TEST", width: 300, height: 600})
         property string position: "top"
         property int outerMargin: 0
@@ -880,7 +885,8 @@ ShellRoot {
             for error in ("ReferenceError", "TypeError", "Binding loop"):
                 self.assertNotIn(error, output)
             payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line), "[]")
-            self.assertEqual(json.loads(payload), [True, ["display"], ["alpha"], ["absent"], [], []], output)
+            self.assertEqual(json.loads(payload),
+                             [True, ["display"], ["alpha"], ["absent"], [], [], ["broken"]], output)
 
     def test_switching_the_bar_look_styles_existing_controls(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -728,11 +728,13 @@ ShellRoot {
                     const target = root.runtime.modules[moduleId];
                     if (bar.modelData.name !== output || !target || target.panel === "")
                         return;
-                    const openers = [moduleId, bar.presenter(moduleId)];
+                    const presenter = bar.presenter(moduleId);
                     const sections = [leftSection, centerLeftSection, centerSection, centerRightSection,
                                       rightSection];
+                    // A failed widget shows its warning but cannot open its own panel.
                     if (sections.some(section => section.hosts(false)
-                            .some(host => host.visible && openers.includes(host.entry.id))))
+                            .some(host => host.visible && (host.entry.id === moduleId
+                                    ? host.contractValid : host.entry.id === presenter))))
                         return;
                     const inset = (bar.vertical ? bar.width : bar.height) + bar.outerMargin + Theme.panelGap;
                     const extent = bar.vertical ? bar.modelData.width : bar.modelData.height;

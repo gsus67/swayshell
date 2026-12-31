@@ -648,6 +648,9 @@ la flecha de la bandeja, no se oculta nada.
 - Los paneles de los módulos sin botón propio en la barra (ocultos por este o
   recortados por falta de sitio) siguen abriéndose con sus atajos y órdenes,
   anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.
+  Si en la barra no hay ningún botón visible que pueda abrirlo (tampoco este ni la
+  flecha), el panel se abre igualmente, al final de la barra; así se abren también
+  los paneles de los módulos ocultos porque no tienen nada que mostrar.
 - El panel de Ajustes rápidos tiene una fila **Red** (punto de acceso, cable y
   DNS) y la fila de la batería (perfiles de energía) abre su panel, ambas solo
   mientras el módulo no tiene botón propio en la barra de esa pantalla y este
