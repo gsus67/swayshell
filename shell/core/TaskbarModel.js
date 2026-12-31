@@ -174,16 +174,22 @@ function pruneOrder(order, items) {
     return result.length === order.length ? order : result;
 }
 
-// A click on the focused group moves to its next window. Ids give a stable order:
-// Sway reorders floating windows in the tree when they are focused.
-function focusTarget(item) {
-    const windows = item.windows ?? [];
-    const current = windows.find(window => window.active);
-    if (!current || windows.length < 2) return item.window;
-    // Compare ids, not objects: a delegate's model data may hand out copies.
-    const ids = windows.map(window => window.id).sort((a, b) => a - b);
-    const next = ids[(ids.indexOf(current.id) + 1) % ids.length];
-    return windows.find(window => window.id === next);
+// A click on an entry that holds several windows asks which one.
+function asksWindow(item) {
+    return (item.windows?.length ?? 0) > 1;
+}
+
+// Keeps a ListModel of `windowId` rows in step with `ids`. The rows that stay are never rebuilt: a
+// thumbnail built while its popup is shown would capture the popup itself.
+function syncRows(model, ids) {
+    for (let row = model.count - 1; row >= 0; --row)
+        if (!ids.includes(model.get(row).windowId)) model.remove(row);
+    ids.forEach((id, index) => {
+        let row = index;
+        while (row < model.count && model.get(row).windowId !== id) ++row;
+        if (row === model.count) model.insert(index, {windowId: id});
+        else if (row !== index) model.move(row, index, 1);
+    });
 }
 
 // Middle click opens another window of a known app that already has several; otherwise it closes.

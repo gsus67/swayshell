@@ -31,8 +31,7 @@ Scope {
     }
 
     function activate(item: var): void {
-        const target = Model.focusTarget(item);
-        if (target) dispatch(target.id, "focus");
+        if (item.window) dispatch(item.window.id, "focus");
         else if (item.application) applications.launch(item.application);
     }
 

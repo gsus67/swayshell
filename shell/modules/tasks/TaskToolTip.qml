@@ -34,15 +34,7 @@ PlainToolTip {
     onWindowIdsChanged: syncThumbnails()
     Component.onCompleted: syncThumbnails()
     function syncThumbnails(): void {
-        const ids = windowIds ? windowIds.split(" ") : [];
-        for (let row = thumbnails.count - 1; row >= 0; --row)
-            if (!ids.includes(thumbnails.get(row).windowId)) thumbnails.remove(row);
-        ids.forEach((id, index) => {
-            let row = index;
-            while (row < thumbnails.count && thumbnails.get(row).windowId !== id) ++row;
-            if (row === thumbnails.count) thumbnails.insert(index, {windowId: id});
-            else if (row !== index) thumbnails.move(row, index, 1);
-        });
+        TaskbarModel.syncRows(thumbnails, windowIds ? windowIds.split(" ") : []);
     }
     readonly property int columns: Math.max(1, Math.min(windows.length, 3))
     // The screen of the icon: the cards shrink rather than leave it.

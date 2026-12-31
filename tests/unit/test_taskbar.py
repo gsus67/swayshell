@@ -243,6 +243,24 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(MIDDLE_PROBE, fake_launcher=True)
         self.assertEqual(data, {"single": "", "unknown": "", "group": "editor.desktop"})
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_click_on_a_group_opens_the_picker_and_never_rotates(self):
+        data = self.probe(PICKER_PROBE)
+        missing = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))["taskbar.no_preview"]
+        expected = {
+            "single": [["activate", 1], False],
+            "group": [[], True, True, ["Notes", "Other"], [missing] * 2, False],
+            "again": [[], False],
+            "picked": [[["focus", 2]], False],
+            "keyboard": [[["focus", 3]], False],
+            "escape": [[], False],
+            "outside": [[], False],
+            "closed": [[["kill", 3]], True, ["Notes"]],
+        }
+        for surface in ("widget", "dock"):
+            with self.subTest(surface=surface):
+                self.assertEqual(data[surface], expected)
+
     def test_task_surfaces_show_the_titles_in_a_window_of_their_own(self):
         for name in ("Dock.qml", "Widget.qml"):
             with self.subTest(name=name):
@@ -377,7 +395,7 @@ class TaskbarTests(unittest.TestCase):
 
     def test_thumbnails_never_reach_the_disk(self):
         for name in ("modules/tasks/WindowThumbnail.qml", "modules/tasks/TaskToolTip.qml",
-                     "core/OutputCapture.qml"):
+                     "modules/tasks/TaskPicker.qml", "core/OutputCapture.qml"):
             with self.subTest(name=name):
                 source = (ROOT / "shell" / name).read_text(encoding="utf-8")
                 for forbidden in ("grabToImage", "saveToFile", "/tmp", "Process", "FileView"):  # noqa: S108 - searched, not used
@@ -2305,6 +2323,134 @@ ShellRoot {
                 (docked ? dock : widget).dismissed = "";
                 popup.pointed = true;
                 result.left = popup.visible;
+            }
+            step++;
+        }
+    }
+}
+"""
+
+
+PICKER_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import QtTest
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var actions: []
+    property var result: ({widget: {}, dock: {}})
+    Component.onCompleted: I18n.language = "en"
+    readonly property var one: ({application: {id: "viewer.desktop", name: "Viewer"},
+        window: {id: 1, title: "Single"}, windows: [{id: 1, title: "Single"}], pinned: false})
+    function group(windows) {
+        return {application: {id: "editor.desktop", name: "Editor"}, window: windows[0],
+            windows: windows, pinned: false};
+    }
+    readonly property var both: [{id: 2, title: "Notes"}, {id: 3, title: "Other"}]
+    QtObject {
+        id: mock
+        property var items: []
+        property var workspaces: []
+        property var previews: ({})
+        property string grouping: "combined"
+        function icon(item) { return ""; }
+        function activate(item) { root.actions = root.actions.concat(["activate", item.window.id]); }
+        function dispatch(id, action) { root.actions = root.actions.concat([[action, id]]); }
+    }
+    Window {
+        id: window
+        visible: true; width: 1200; height: 600
+        Rectangle { id: backdrop; anchors.fill: parent }
+        Item { TestEvent { id: events } }
+        Taskbar.Widget {
+            id: widget
+            x: 500; y: 20; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Taskbar.Dock {
+            id: dock
+            x: 600; y: 500; width: implicitWidth; height: implicitHeight
+            taskbar: mock
+        }
+    }
+    function find(parent, name, found) {
+        if (parent.objectName === name) found.push(parent);
+        for (const child of parent.children ?? []) find(child, name, found);
+        return found;
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        property int step: 0
+        onTriggered: {
+            if (step === 20) {
+                console.log("TASKBAR " + JSON.stringify(root.result));
+                Qt.quit();
+                return;
+            }
+            const docked = step >= 10;
+            const surface = docked ? dock : widget;
+            const result = root.result[docked ? "dock" : "widget"];
+            const phase = step % 10;
+            const picker = surface.picker;
+            const button = () => root.find(surface, docked ? "dockItem-0" : "taskbarItem-0", [])[0];
+            const texts = name => root.find(picker.contentItem, name, []).filter(text => text.visible)
+                .map(text => text.text);
+            if (phase === 0) {
+                window.requestActivate();
+                // Inside the window, so that keys and clicks reach it offscreen.
+                picker.popupType = Controls.Popup.Item;
+                mock.items = [root.one];
+            } else if (phase === 1) {
+                root.actions = [];
+                button().clicked();
+                result.single = [root.actions, picker.visible];
+                mock.items = [];
+                mock.items = [root.group(root.both)];
+            } else if (phase === 2) {
+                root.actions = [];
+                button().clicked();
+            } else if (phase === 3) {
+                const data = button().data;
+                let tip = null;
+                for (let i = 0; i < data.length; ++i)
+                    if (data[i]?.objectName === (docked ? "dockToolTip" : "taskbarToolTip")) tip = data[i];
+                tip.delay = 0;
+                tip.pointed = true;
+                result.group = [root.actions, picker.visible, surface.menuOpen, texts("thumbnailTitle"),
+                    texts("thumbnailMissing"), tip.visible];
+                tip.pointed = false;
+                events.mouseClick(button(), button().width / 2, button().height / 2,
+                    Qt.LeftButton, Qt.NoModifier, 0);
+            } else if (phase === 4) {
+                result.again = [root.actions, picker.visible];
+                button().clicked();
+            } else if (phase === 5) {
+                root.find(picker.contentItem, "thumbnail", [])[0].picked();
+                result.picked = [root.actions, picker.visible];
+                root.actions = [];
+                button().clicked();
+            } else if (phase === 6) {
+                events.keyClick(Qt.Key_Right, Qt.NoModifier, 0);
+                events.keyClick(Qt.Key_Return, Qt.NoModifier, 0);
+                result.keyboard = [root.actions, picker.visible];
+                root.actions = [];
+                button().clicked();
+            } else if (phase === 7) {
+                events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+                result.escape = [root.actions, picker.visible];
+                button().clicked();
+            } else if (phase === 8) {
+                events.mouseClick(backdrop, 1190, 590, Qt.LeftButton, Qt.NoModifier, 0);
+                result.outside = [root.actions, picker.visible];
+                button().clicked();
+            } else {
+                root.find(picker.contentItem, "thumbnail", [])[1].closeRequested();
+                mock.items = [root.group([root.both[0]])];
+                result.closed = [root.actions, picker.visible, texts("thumbnailTitle")];
+                picker.close();
             }
             step++;
         }

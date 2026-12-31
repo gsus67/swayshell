@@ -1,0 +1,150 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+// Qualified: Controls has its own ContextMenu type, which would hide ours.
+import QtQuick.Controls.Basic as Controls
+import qs.core
+import "../../core/TaskbarModel.js" as TaskbarModel
+
+// Opened by a click on an icon that holds several windows: the cards of the hover notice, one for every
+// window, kept open until one is picked, Escape, a click outside or another click on the icon.
+Controls.Popup {
+    id: picker
+    property var taskbar: null
+    // Height of the screen left for the popup; set by the surface that opens it.
+    property real maximumHeight: 0
+    // The icon that opened it gives the windows: the cards follow it while the popup is open.
+    readonly property var entry: parent?.modelData ?? null
+    readonly property string iconSource: parent?.iconSource ?? ""
+    readonly property var windows: entry?.windows ?? (entry?.window ? [entry.window] : [])
+    // Their ids, as text: a tree read or a new title gives new objects for the same windows.
+    readonly property string windowIds: windows.map(window => String(window.id)).join(" ")
+    readonly property ListModel rows: ListModel {}
+    // The card that last had the keyboard.
+    property int current: 0
+    // A window was closed from the popup: Sway moves the others, and their cards keep their picture.
+    property bool holding: false
+
+    readonly property int columns: Math.max(1, Math.min(windows.length, 3))
+    readonly property real screenWidth: parent?.Screen.width ?? 0
+    readonly property real screenHeight: parent?.Screen.height ?? 0
+    readonly property int cardGap: Theme.scaled(4)
+    readonly property int cardPadding: Math.max(Theme.scaled(6), Theme.borderWidth + 2)
+    readonly property int widestPicture: screenWidth > 0
+        ? Math.floor((screenWidth * 0.85 - (columns - 1) * cardGap) / columns) - 2 * cardPadding : 4096
+    readonly property int pictureHeight: Math.min(Theme.scaled(windows.length === 2 ? 144 : 120),
+        Math.round(widestPicture / 1.6), screenHeight > 0 ? Math.round(screenHeight * 0.2) : 4096)
+
+    // A second click on the same icon closes it.
+    function toggle(button: var): void {
+        if (visible && parent === button) {
+            close();
+            return;
+        }
+        close();
+        parent = button;
+        // Laid out before it is placed.
+        grid.forceLayout();
+        open();
+    }
+    function syncCards(): void {
+        TaskbarModel.syncRows(rows, windowIds ? windowIds.split(" ") : []);
+        if (!windowIds) close();
+        else if (visible) Qt.callLater(picker.keepKeyboard);
+    }
+    function focusCard(index: int): void {
+        cards.itemAt(Math.max(0, Math.min(rows.count - 1, index)))?.forceActiveFocus(Qt.TabFocusReason);
+    }
+    // The card with the keyboard may be the one that closed.
+    function keepKeyboard(): void {
+        for (let i = 0; i < cards.count; ++i)
+            if (cards.itemAt(i)?.activeFocus) return;
+        focusCard(current);
+    }
+    function windowOf(windowId: string): var {
+        return windows.find(candidate => String(candidate.id) === windowId);
+    }
+    function pick(windowId: string): void {
+        const target = windowOf(windowId);
+        if (target) taskbar?.dispatch(target.id, "focus");
+        close();
+    }
+    function closeWindow(windowId: string): void {
+        const target = windowOf(windowId);
+        if (!target) return;
+        holding = true;
+        taskbar?.dispatch(target.id, "kill");
+    }
+
+    onWindowIdsChanged: syncCards()
+    Component.onCompleted: syncCards()
+    onOpened: {
+        current = 0;
+        focusCard(0);
+        if (typeof taskbar?.refreshTree === "function") taskbar.refreshTree();
+    }
+    onClosed: holding = false
+
+    popupType: Controls.Popup.Window
+    focus: true
+    // A press on its own icon is left to the icon, which closes it.
+    closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
+    padding: cardPadding
+    background: Rectangle {
+        color: Theme.panelBackground
+        radius: Theme.panelRadius
+        border.width: Theme.borderWidth
+        border.color: Theme.panelOutline
+    }
+    contentItem: Flickable {
+        id: view
+        implicitWidth: grid.implicitWidth
+        implicitHeight: picker.maximumHeight > 0
+            ? Math.min(grid.implicitHeight, picker.maximumHeight - 2 * picker.padding) : grid.implicitHeight
+        contentWidth: grid.implicitWidth
+        contentHeight: grid.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        // Arrows the card with the keyboard did not take.
+        Keys.onPressed: event => {
+            const step = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1
+                : event.key === Qt.Key_Up ? -picker.columns : event.key === Qt.Key_Down ? picker.columns : 0;
+            if (!step) return;
+            picker.focusCard(picker.current + step);
+            event.accepted = true;
+        }
+        Grid {
+            id: grid
+            columns: picker.columns
+            spacing: picker.cardGap
+            Repeater {
+                id: cards
+                model: picker.rows
+                WindowThumbnail {
+                    id: card
+                    required property string windowId
+                    required property int index
+                    activeFocusOnTab: true
+                    onActiveFocusChanged: {
+                        if (!activeFocus) return;
+                        picker.current = index;
+                        // Brought into view when the cards scroll.
+                        view.contentY = Math.max(0, Math.min(card.y,
+                            Math.max(view.contentY, card.y + card.height - view.height)));
+                    }
+                    pictureHeight: picker.pictureHeight
+                    minimumWidth: Math.min(picker.widestPicture, Theme.scaled(272))
+                    maximumWidth: Math.min(picker.widestPicture, 2 * picker.pictureHeight)
+                    padding: picker.cardPadding
+                    crop: picker.taskbar?.previews?.[windowId] ?? null
+                    iconSource: picker.iconSource
+                    title: Theme.plainText(picker.windowOf(windowId)?.title ?? "", 512)
+                        || Theme.plainText(picker.entry?.application?.name ?? "", 512)
+                    showing: picker.visible
+                    keeping: picker.holding
+                    onPicked: picker.pick(windowId)
+                    onCloseRequested: picker.closeWindow(windowId)
+                }
+            }
+        }
+    }
+}

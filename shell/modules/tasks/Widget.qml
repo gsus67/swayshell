@@ -7,8 +7,9 @@ import "../../core/TaskbarModel.js" as TaskbarModel
 BarModule {
     id: widget
     readonly property alias contextMenu: contextMenu
+    readonly property alias picker: windowPicker
     // The bar takes the keyboard while this is true.
-    readonly property bool menuOpen: contextMenu.visible
+    readonly property bool menuOpen: contextMenu.visible || windowPicker.visible
     readonly property var taskbar: services?.taskbar
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])
@@ -35,6 +36,7 @@ BarModule {
     onEntriesChanged: {
         if (entries.length === shown) return;
         contextMenu.close();
+        windowPicker.close();
         generation++;
         shown = entries.length;
     }
@@ -58,6 +60,16 @@ BarModule {
         onWidthChanged: widget.placeMenu()
     }
 
+    TaskPicker {
+        id: windowPicker
+        objectName: "taskbarPicker"
+        taskbar: widget.taskbar
+        maximumHeight: widget.Screen.height - Theme.barHeight - widget.barMargin - 2 * Theme.panelGap
+        readonly property var at: parent ? widget.popupOffset(parent, implicitWidth, implicitHeight, true) : null
+        x: at?.x ?? 0
+        y: at?.y ?? 0
+    }
+
     // Menus and tooltips open away from the bar, towards the middle of the screen, clear of every icon.
     function popupOffset(button: var, popupWidth: real, popupHeight: real, centered: bool): var {
         const side = barPosition === "left" || barPosition === "right";
@@ -75,6 +87,7 @@ BarModule {
 
     function showMenu(button: var): void {
         if (suppressClick) return;
+        windowPicker.close();
         contextMenu.entry = button.modelData;
         // The menu has no height until its list is laid out.
         contextMenu.contentItem.forceLayout();
@@ -115,6 +128,7 @@ BarModule {
             vertical: widget.vertical
             slot: widget.vertical ? Theme.controlHeight : widget.slotWidth
             allowed: widget.taskbar?.dragReorder !== false
+            onDraggingChanged: if (dragging) windowPicker.close()
             onDropped: key => {
                 const entry = widget.entries.find(item => item.key === key);
                 if (entry) widget.dismissed = TaskbarModel.noticeKey(entry, widget.taskbar?.grouping);
@@ -170,6 +184,7 @@ BarModule {
                 // Another entry lands under the pointer: the pressed one no longer hides its notice.
                 // Not when the list changes length: those buttons are about to be rebuilt.
                 onNoticeKeyChanged: {
+                    if (windowPicker.parent === button) windowPicker.close();
                     if (titleTip.pointed && built === widget.generation && widget.entries.length === widget.shown
                             && widget.dismissed !== noticeKey)
                         widget.dismissed = "";
@@ -183,7 +198,13 @@ BarModule {
                 onClicked: {
                     if (moved) return;
                     widget.dismissed = noticeKey;
-                    if (!widget.suppressClick) widget.taskbar?.activate(modelData);
+                    if (widget.suppressClick) return;
+                    if (TaskbarModel.asksWindow(modelData)) {
+                        windowPicker.toggle(button);
+                        return;
+                    }
+                    windowPicker.close();
+                    widget.taskbar?.activate(modelData);
                 }
 
                 TapHandler {
@@ -209,6 +230,7 @@ BarModule {
                     onTapped: {
                         if (button.moved) return;
                         widget.dismissed = button.noticeKey;
+                        windowPicker.close();
                         if (!widget.suppressClick) widget.taskbar?.secondaryActivate(button.modelData);
                     }
                 }
@@ -263,7 +285,7 @@ BarModule {
                     taskbar: widget.taskbar
                     iconSource: button.iconSource
                     pointed: titleHover.hovered
-                    suppressed: contextMenu.visible || reorder.dragging || widget.dismissed === button.noticeKey
+                    suppressed: widget.menuOpen || reorder.dragging || widget.dismissed === button.noticeKey
                 }
             }
         }

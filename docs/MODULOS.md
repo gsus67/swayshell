@@ -161,9 +161,10 @@ aplicaciones ancladas de Inicio primero, mientras no reordenes los iconos
 [arrastrándolos](#reordenar-con-el-ratón). Clic enfoca la ventana o lanza el
 anclado; clic central cierra esa ventana; clic derecho ancla o desancla si existe
 una entrada en el catálogo. Con las ventanas agrupadas (`taskbarGrouping`
-`combined`, el valor por defecto), un botón con varias ventanas de la misma
-aplicación pasa a la siguiente en cada clic cuando una de ellas ya tiene el
-foco. Si la aplicación está en el catálogo, el clic central abre otra ventana en
+`combined`, el valor por defecto), un clic en un botón con varias ventanas de la
+misma aplicación abre un panel con una tarjeta por ventana para elegir cuál: queda
+abierto hasta elegir, pulsar Esc, hacer clic fuera o volver a pulsar el icono, y
+admite flechas, Tab, Intro y Espacio. Si la aplicación está en el catálogo, el clic central abre otra ventana en
 lugar de cerrarlas; si no, las cierra. Para cerrarlas está el menú. La
 aplicación decide si admite otra ventana. Los anclados se comparten con Inicio y
 persisten en su archivo privado de preferencias. Al pasar el puntero por un icono,
@@ -448,8 +449,8 @@ mientras no reordenes los iconos
 Reserva su espacio, así que no tapa las ventanas en mosaico; la pantalla completa
 lo cubre. Las acciones son las de la [barra de tareas](#barra-de-tareas-integrada):
 clic enfoca o lanza, clic central cierra y clic derecho abre el menú, que se
-despliega alejándose del borde. Un grupo de varias ventanas alterna entre ellas
-y abre otra con el clic central, como en la barra de tareas. Al pasar el puntero aparece el mismo aviso
+despliega alejándose del borde. Un clic en un grupo de varias ventanas abre su
+panel de tarjetas para elegir una, y el central abre otra con el clic central, como en la barra de tareas. Al pasar el puntero aparece el mismo aviso
 de tarjetas que en la barra de tareas (un clic enfoca la ventana y ✕ la cierra),
 y el indicador junto al borde distingue ventanas abiertas, activas y
 urgentes. Si no caben todas, la rueda recorre el resto. Sin ancladas ni ventanas
