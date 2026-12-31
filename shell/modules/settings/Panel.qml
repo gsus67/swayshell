@@ -17,6 +17,9 @@ FocusScope {
 
     // Inside another panel: the module list and the time zone live there, and Back asks the owner to go back.
     property bool embedded: false
+    // The close button is next to the tabs, so the panel host adds no strip for one. Embedded, the owner has it.
+    readonly property bool ownsCloseButton: true
+    signal closeRequested()
     signal backRequested()
 
     property string page: embedded ? "screen" : "modules"
@@ -43,15 +46,26 @@ FocusScope {
         anchors.margins: Theme.spacing
         spacing: Theme.spacing
 
-        Flow {
+        RowLayout {
             Layout.fillWidth: true
             spacing: Theme.menuRowSpacing
 
-            // Embedded in Start, whose Modules and Update → Time zone pages already do these two.
-            Tab { key: "modules"; label: I18n.t("settings.modules"); visible: !panel.embedded }
-            Tab { key: "screen"; label: I18n.t("settings.screen") }
-            Tab { key: "timezone"; label: I18n.t("startmenu.timezone"); visible: !panel.embedded }
-            Tab { key: "sway"; label: I18n.t("settings.sway") }
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.menuRowSpacing
+
+                // Embedded in Start, whose Modules and Update → Time zone pages already do these two.
+                Tab { key: "modules"; label: I18n.t("settings.modules"); visible: !panel.embedded }
+                Tab { key: "screen"; label: I18n.t("settings.screen") }
+                Tab { key: "timezone"; label: I18n.t("startmenu.timezone"); visible: !panel.embedded }
+                Tab { key: "sway"; label: I18n.t("settings.sway") }
+            }
+
+            CloseButton {
+                Layout.alignment: Qt.AlignTop
+                visible: !panel.embedded
+                onClicked: panel.closeRequested()
+            }
         }
 
         Item {

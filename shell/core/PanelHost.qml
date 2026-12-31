@@ -157,8 +157,10 @@ Scope {
             id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
-            // A strip above the content for the close button, so it never covers a panel's own controls.
-            readonly property int headerHeight: Math.max(contentInset, Theme.borderWidth) + Theme.rowHeight
+            // A strip above the content for the close button, so it never covers a panel's own controls. A panel
+            // with `ownsCloseButton` puts it in its own header row instead and gets no strip.
+            readonly property int headerHeight: host.panelItem?.ownsCloseButton === true
+                ? contentInset : Math.max(contentInset, Theme.borderWidth) + Theme.rowHeight
             // Eleven and Crystal panels, the Start menu included, stay next to the widget that opened
             // them, the theme's panel gap away from the screen edges, or centred when there is no room for it.
             readonly property real along: {
@@ -236,11 +238,29 @@ Scope {
 
             // The same as a click outside, for every panel. After the content, so Tab reaches it last.
             CloseButton {
+                id: closeButton
                 objectName: "panelClose"
+                visible: host.panelItem?.ownsCloseButton !== true
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: panel.headerHeight - Theme.rowHeight
                 onClicked: host.close()
+                // A panel that moves Tab by itself takes it back from here.
+                Keys.onPressed: event => {
+                    const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
+                    if (!tab || typeof host.panelItem?.tabFromClose !== "function")
+                        return;
+                    dismiss.forceActiveFocus();
+                    host.panelItem.tabFromClose(event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier));
+                    event.accepted = true;
+                }
+            }
+
+            Binding {
+                target: content.item
+                property: "hostCloseButton"
+                value: closeButton
+                when: host.panelItem?.hasOwnProperty("hostCloseButton") === true
             }
 
             Rectangle {

@@ -320,17 +320,12 @@ FloatingWindow {
                 }
             }
 
-<<<<<<< HEAD
-            CloseButton {
-=======
             Item {
                 Layout.fillWidth: true
                 visible: window.exePicker
             }
 
-            IconButton {
-                label: "×"
->>>>>>> origin/main
+            CloseButton {
                 description: I18n.t("common.close_window")
                 onClicked: window.visible = false
             }

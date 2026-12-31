@@ -18,6 +18,9 @@ FocusScope {
     required property var screen
     required property var services
 
+    // The close button is in the header row, so the panel host adds no strip for one.
+    readonly property bool ownsCloseButton: true
+    readonly property alias closeButton: closeButton
     readonly property bool elevenLayout: Theme.eleven
     // Eleven and Crystal replace the root list with their own home view.
     readonly property bool homeLayout: Theme.eleven || Theme.crystal
@@ -2209,6 +2212,7 @@ FocusScope {
     Connections {
         target: shortcutPanel.item
         function onBackRequested(): void { panel.back(); }
+        function onCloseRequested(): void { panel.close(); }
         function onMenuSearchRequested(text): void {
             if (!Search.searchKey(text))
                 return;
@@ -2222,9 +2226,22 @@ FocusScope {
         anchors.margins: Theme.menuPadding
         visible: !panel.showingShortcuts
 
+        CloseButton {
+            id: closeButton
+            objectName: "menuClose"
+            anchors.right: parent.right
+            anchors.verticalCenter: header.verticalCenter
+            visible: !panel.confirming
+            onClicked: panel.close()
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+                    event.accepted = panel.handleKey(event);
+            }
+        }
+
         Rectangle {
             id: header
-            width: parent.width
+            width: parent.width - closeButton.width - Theme.menuRowSpacing
             height: Theme.menuHeaderHeight
             visible: !panel.confirming
             color: Theme.clear

@@ -64,6 +64,11 @@ FocusScope {
         const buttons = controls();
         const index = buttons.indexOf(focusedControl);
         if (delta < 0 && index <= 0) { controller.searchField.forceActiveFocus(); return; }
+        // The close button, in the header row, comes after the last control.
+        if (delta > 0 && index === buttons.length - 1 && controller.closeButton?.visible) {
+            controller.closeButton.forceActiveFocus(Qt.TabFocusReason);
+            return;
+        }
         buttons[(Math.max(-1, index) + delta + buttons.length) % buttons.length].forceActiveFocus();
     }
     // Vertical arrows move by row inside a section and enter the neighbouring one at its edge.

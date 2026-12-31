@@ -13,7 +13,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   tareas y los paneles de módulos externos tienen arriba a la derecha el mismo botón en todos los temas,
   con nombre accesible y foco por teclado; cierra como Escape o el clic fuera. Las ventanas que ya tenían
   su × usan ahora ese mismo componente, con el mismo tamaño. Los paneles ganan una franja superior para
-  que el botón no tape su contenido.
+  que el botón no tape su contenido; Inicio, Ajustes y Acerca de lo ponen en su fila de cabecera y no
+  ganan altura.
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
   22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
   llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
