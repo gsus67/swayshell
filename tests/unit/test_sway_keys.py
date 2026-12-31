@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import shutil
@@ -23,7 +24,11 @@ class SwayKeysTests(unittest.TestCase):
         self.bin = Path(temporary.name) / "bin"
         self.bin.mkdir()
         self.log = Path(temporary.name) / "calls"
+        self.clipboard = Path(f"{self.log}.wl-copy")
+        self.runtime = Path(temporary.name) / "run"
+        self.runtime.mkdir(mode=0o700)
         self.env = {**os.environ, "HOME": str(self.home), "LOG": str(self.log),
+                    "XDG_RUNTIME_DIR": str(self.runtime),
                     "XDG_CONFIG_HOME": str(self.home / ".config"),
                     "LC_ALL": "",  # The host's override would hide the locale each test sets.
                     "PATH": f"{self.bin}:/usr/bin:/bin"}
@@ -32,6 +37,8 @@ class SwayKeysTests(unittest.TestCase):
         self.stub("notify-send", 'printf "notify <%s>\\n" "$@" >> "$LOG"\n')
         self.stub("slurp", '[ "${CANCEL:-0}" = 0 ] || exit 1\n'
                   'printf "%s\\n" "10,20 300x200"\n')
+        self.stub("wl-copy", 'printf "wl-copy <%s>\\n" "$@" >> "$LOG.wl-copy"\n'
+                  'printf "stdin <%s>\\n" "$(cat)" >> "$LOG.wl-copy"\n')
 
     def stub(self, name, body):
         path = self.bin / name
@@ -87,7 +94,7 @@ class SwayKeysTests(unittest.TestCase):
                 config.write_text(json.dumps({"lang": language}))
                 self.env.update(LC_MESSAGES=locale, LANG=locale)
                 self.log.unlink(missing_ok=True)
-                result = self.run_helper("full")
+                result = self.run_helper("region")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
@@ -105,7 +112,7 @@ class SwayKeysTests(unittest.TestCase):
             with self.subTest(messages=messages, lang=lang):
                 self.env.update(LC_MESSAGES=messages, LANG=lang)
                 self.log.unlink(missing_ok=True)
-                result = self.run_helper("full")
+                result = self.run_helper("region")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
@@ -123,7 +130,7 @@ class SwayKeysTests(unittest.TestCase):
                 config.write_bytes(content)
                 self.env.update(LC_MESSAGES=locale, LANG=locale)
                 self.log.unlink(missing_ok=True)
-                result = self.run_helper("full")
+                result = self.run_helper("region")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
@@ -134,15 +141,77 @@ class SwayKeysTests(unittest.TestCase):
                 self.stub("python3", "exit 1\n")
                 self.env.update(LC_MESSAGES=locale, LANG=locale)
                 self.log.unlink(missing_ok=True)
-                result = self.run_helper("full")
+                result = self.run_helper("region")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
     def test_notification_locale_override_wins_over_message_locale(self):
         self.env.update(LC_ALL="es_ES.UTF-8", LC_MESSAGES="en_US.UTF-8", LANG="en_US.UTF-8")
-        result = self.run_helper("full")
+        result = self.run_helper("region")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("notify <Captura guardada>\n", self.log.read_text())
+
+    def test_print_selects_an_area_saves_it_and_copies_it_as_png(self):
+        self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\n'
+                  'for last; do :; done\nprintf PNGDATA > "$last"\n')
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        file, = self.captures()
+        self.assertIn(f"grim <-g>\ngrim <10,20 300x200>\ngrim <{file}>\n", self.log.read_text())
+        self.assertEqual(file.read_text(), "PNGDATA")
+        self.assertEqual(self.clipboard.read_text(),
+                         "wl-copy <--type>\nwl-copy <image/png>\nstdin <PNGDATA>\n")
+
+    def test_print_announces_the_copy_in_the_configured_language(self):
+        for python in (True, False):
+            if not python:
+                self.stub("python3", "exit 1\n")
+            for locale, title in (("en_US.UTF-8", "Screenshot copied"),
+                                  ("es_ES.UTF-8", "Captura copiada")):
+                with self.subTest(python=python, locale=locale):
+                    self.env.update(LC_MESSAGES=locale, LANG=locale)
+                    self.log.unlink(missing_ok=True)
+                    self.assertEqual(self.run_helper("full").returncode, 0)
+                    self.assertIn(f"notify <{title}>\n", self.log.read_text())
+
+    def test_shift_print_saves_without_touching_the_clipboard(self):
+        self.assertEqual(self.run_helper("region").returncode, 0)
+        self.assertEqual(len(self.captures()), 1)
+        self.assertFalse(self.clipboard.exists())
+
+    def test_failed_copy_keeps_the_file_and_does_not_announce_a_copy(self):
+        self.stub("wl-copy", "cat >/dev/null\nexit 4\n")
+        self.assertNotEqual(self.run_helper("full").returncode, 0)
+        self.assertEqual(len(self.captures()), 1)
+        self.assertIn("notify <Captura guardada>\n", self.log.read_text())
+
+    def test_a_second_press_while_selecting_opens_no_other_selector(self):
+        with (self.runtime / "swayshell-capture.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for action in ("full", "region"):
+                result = self.run_helper(action)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.clipboard.exists())
+        self.assertEqual(self.captures(), [])
+
+    def test_the_selection_lock_is_released_once_the_area_is_chosen(self):
+        self.stub("grim", f'flock -n "{self.runtime}/swayshell-capture.lock" true || exit 9\n')
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_missing_capture_packages_are_offered_in_a_terminal(self):
+        # An update does not run the installer: the key itself offers what is missing.
+        self.stub("dnf5", "exit 99\n")
+        self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n')
+        (self.bin / "slurp").unlink()
+        (self.bin / "wl-copy").unlink()
+        self.env["PATH"] = str(self.bin)
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        words = ("--", "/usr/bin/sudo", "--", "/usr/bin/dnf5", "install", "slurp", "wl-clipboard")
+        self.assertEqual(self.log.read_text(), "".join(f"foot <{word}>\n" for word in words))
+        self.assertEqual(self.captures(), [])
 
     def test_clip_copies_full_screen_png_without_file_or_notification(self):
         # wl-copy reads a temporary file after grim finishes, but each stub keeps its own log.
@@ -243,6 +312,7 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertEqual(len(self.captures()), 1)
 
     def test_clip_without_wl_copy_exits_quietly(self):
+        (self.bin / "wl-copy").unlink()
         self.env["PATH"] = str(self.bin)
         result = self.run_helper("clip")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
@@ -251,9 +321,12 @@ class SwayKeysTests(unittest.TestCase):
 
     def test_cancel_creates_no_file_and_sends_no_notification(self):
         self.env["CANCEL"] = "1"
-        self.assertEqual(self.run_helper("region").returncode, 0)
+        for action in ("full", "region"):
+            self.assertEqual(self.run_helper(action).returncode, 0)
         self.assertEqual(self.captures(), [])
         self.assertFalse(self.log.exists())
+        self.assertFalse(self.clipboard.exists())
+        self.assertFalse((self.home / "Pictures").exists())
 
     def test_missing_capture_dependencies_exit_quietly(self):
         self.env["PATH"] = str(self.bin)
@@ -348,13 +421,15 @@ class SwayKeysTests(unittest.TestCase):
         installer = (ROOT / "scripts/install.sh").read_text()
         for name in ("grim", "slurp"):
             self.assertEqual(installer.count(f"[{name}]={name}"), 2)
-        self.assertIn("collect_optional screenshots grim slurp", installer)
+        # The capture tools come with the base installation, not with an optional group.
+        self.assertIn("for dependency in papirus tumbler grim slurp wl-copy notify-send; do", installer)
         self.assertIn('ln -sT -- "$root/scripts/sway-keys.sh" "$keys"', installer)
         self.assertIn('owns_link "$keys" "$root/scripts/sway-keys.sh"', installer)
         self.assertIn('for link in "$app" "$cli" "$keys"', installer)
         for lang in ("en", "es"):
             strings = json.loads((ROOT / f"i18n/{lang}.json").read_text())
-            self.assertTrue(strings["install.optional_screenshots"])
+            self.assertTrue(strings["screenshot.saved"])
+            self.assertTrue(strings["screenshot.copied"])
 
 
 if __name__ == "__main__":

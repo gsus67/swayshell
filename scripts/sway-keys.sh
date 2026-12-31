@@ -70,13 +70,43 @@ if [ -n "$method" ]; then
     exit 0
 fi
 
-command -v grim >/dev/null 2>&1 || exit 0
+# Print sends `full`: the name stays so that bindings already loaded get the area
+# selection without a Sway reload. It saves and copies; `region` only saves.
+# One selector at a time: another press does nothing while one is open.
+runtime=${XDG_RUNTIME_DIR:-}
+if [ "$1" != clip ] && [ -d "$runtime" ] && [ -w "$runtime" ] && command -v flock >/dev/null 2>&1; then
+    exec 9>>"$runtime/swayshell-capture.lock"
+    flock -n 9 || exit 0
+fi
+
+# An update does not run the installer, so the key itself offers what is missing,
+# in a terminal where sudo and dnf ask before doing anything.
+case $1 in
+    full) tools='grim slurp wl-copy' ;;
+    region) tools='grim slurp' ;;
+    clip) tools='grim wl-copy' ;;
+esac
+packages=
+for tool in $tools; do
+    command -v "$tool" >/dev/null 2>&1 && continue
+    case $tool in
+        wl-copy) packages="$packages wl-clipboard" ;;
+        *) packages="$packages $tool" ;;
+    esac
+done
+if [ -n "$packages" ]; then
+    command -v dnf5 >/dev/null 2>&1 || exit 0
+    terminal=$(command -v foot) || exit 0
+    command -v notify-send >/dev/null 2>&1 || packages="$packages libnotify"
+    # The list only holds the fixed package names above.
+    # shellcheck disable=SC2086
+    exec "$terminal" -- /usr/bin/sudo -- /usr/bin/dnf5 install $packages
+fi
+
 if [ "$1" = clip ]; then
     # Full screen to the clipboard through a private temporary file, never the
     # screenshots folder. Without pipefail a pipeline hides grim's status, so each
     # step is checked on its own and wl-copy never receives empty data.
-    command -v wl-copy >/dev/null 2>&1 || exit 0
-    runtime=${XDG_RUNTIME_DIR:-}
     { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
     clip=$(mktemp "$runtime/swayshell-clip-XXXXXX")
     trap 'rm -f -- "$clip"' EXIT
@@ -86,12 +116,9 @@ if [ "$1" = clip ]; then
     wl-copy --type image/png <"$clip"
     exit
 fi
-geometry=
-if [ "$1" = region ]; then
-    command -v slurp >/dev/null 2>&1 || exit 0
-    geometry=$(slurp) || exit 0
-    [ -n "$geometry" ] || exit 0
-fi
+geometry=$(slurp) || exit 0
+[ -n "$geometry" ] || exit 0
+exec 9>&-
 
 # The pictures folder comes from XDG_PICTURES_DIR. The file is data: it is parsed
 # line by line, never executed or sourced, and only "$HOME/..." or an absolute path
@@ -138,27 +165,30 @@ file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
 saved=false
 trap 'if [ "$saved" = false ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
-if [ -n "$geometry" ]; then
-    grim -g "$geometry" "$file"
-else
-    grim "$file"
-fi
+grim -g "$geometry" "$file"
 saved=true
+# The file stays even if the clipboard fails; "copied" is only announced when it worked.
+key=screenshot.saved
+status=0
+if [ "$1" = full ]; then
+    if wl-copy --type image/png <"$file"; then key=screenshot.copied; else status=1; fi
+fi
 if command -v notify-send >/dev/null 2>&1; then
     # The configured language, else the installer's rule for the system language (scripts/install.sh).
-    language=$(python3 -I -B -c '
+    title=$(python3 -I -B -c '
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[1] / "lib"))
 from swayshell.config import configured_language
-print(configured_language())
-' "$0" 2>/dev/null) || case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
-        en|en[_-]*|en.*|en@*) language=en ;;
-        *) language=es ;;
-    esac
-    case $language in
-        en) title='Screenshot saved' ;;
-        *) title='Captura guardada' ;;
+from swayshell.i18n import t, using_language
+with using_language(configured_language()):
+    print(t(sys.argv[2]))
+' "$0" "$key" 2>/dev/null) || case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+        en|en[_-]*|en.*|en@*) title="Screenshot ${key#screenshot.}" ;;
+        *) case $key in
+            *.copied) title='Captura copiada' ;;
+            *) title='Captura guardada' ;;
+        esac ;;
     esac
     # notify-send interprets backslash escapes (\n, \\) in the body; double each
     # backslash so a path that contains one is shown as written.
@@ -173,3 +203,4 @@ print(configured_language())
     done
     notify-send -- "$title" "$body" || :
 fi
+exit "$status"

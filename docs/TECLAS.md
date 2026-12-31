@@ -8,8 +8,8 @@ SwayShell configura estos atajos en Sway:
 | Silenciar audio/micrófono | Alterna el silencio del dispositivo predeterminado |
 | Subir/bajar brillo | Pasos de 5 % con brightnessctl, si está disponible |
 | Reproducir / pausa / siguiente / anterior | Control MPRIS mediante busctl |
-| Print | Captura la pantalla completa con grim |
-| Shift+Print | Selecciona una región con slurp y la captura con grim |
+| Print | Selecciona un área con el ratón, la guarda y la copia al portapapeles |
+| Shift+Print | Selecciona un área y solo la guarda |
 | Ctrl+Print | Copia la pantalla completa al portapapeles con grim y wl-copy |
 | Super | Abre o cierra Inicio |
 | Super+Espacio | Abre o cierra Inicio ([atajo nuevo](#atajos-nuevos)) |
@@ -49,7 +49,15 @@ Con varios reproductores se controla el que está reproduciendo; si no hay
 ninguno, el primero en pausa; y si tampoco, el primero listado por busctl.
 Si varios reproducen a la vez, gana el primero listado.
 
-Las capturas solo funcionan con la sesión desbloqueada. Se guardan en la
+Las capturas solo funcionan con la sesión desbloqueada. Print abre la selección
+de área con `slurp`, guarda la captura de `grim` y la copia como `image/png` con
+`wl-copy` (paquete `wl-clipboard`), lista para pegarla aunque el selector ya se
+haya cerrado, y avisa con «Captura copiada». Si la copia falla, el archivo se
+conserva y el aviso es «Captura guardada». Escape cancela: no se crea ningún
+archivo ni cambia el portapapeles. Mientras hay una selección abierta, volver a
+pulsar Print o Shift+Print no abre otra.
+
+Print y Shift+Print guardan en la
 subcarpeta `Screenshots` de la carpeta de imágenes del usuario
 (`XDG_PICTURES_DIR` de `~/.config/user-dirs.dirs`, normalmente `~/Pictures` o
 `~/Imágenes`) como `swayshell-<fecha>-<identificador>.png`, con permisos privados,
@@ -57,15 +65,16 @@ y se notifica la ruta después de guardarlas. El archivo `user-dirs.dirs` solo s
 como texto, nunca se ejecuta: se acepta un valor que empiece por `$HOME/` o una ruta
 absoluta dentro de `$HOME`, sin `..`; si falta o no es válido se usa `~/Pictures`.
 Solo la subcarpeta `Screenshots` se crea con permisos 0700; una carpeta de imágenes
-que ya exista conserva sus permisos y, si hay que crearla, se crea con los normales. Cancelar la selección
-no crea una captura. Print y Shift+Print no copian al portapapeles.
-Ctrl+Print solo copia la imagen PNG al portapapeles: no guarda ninguna captura ni
+que ya exista conserva sus permisos y, si hay que crearla, se crea con los normales.
+Ctrl+Print solo copia la pantalla completa al portapapeles: no guarda ninguna captura ni
 notifica; usa un archivo temporal privado que borra al terminar, y si grim o
-wl-copy fallan termina con error en lugar de copiar datos vacíos. Necesita grim y wl-copy (paquete wl-clipboard); sin ellos no hace
-nada. wl-clipboard no forma parte del grupo opcional de capturas: el
-instalador lo ofrece con el grupo opcional del punto de acceso.
-El instalador ofrece grim y slurp como paquetes opcionales; si faltan,
-el atajo correspondiente no hace nada.
+wl-copy fallan termina con error en lugar de copiar datos vacíos.
+
+`grim`, `slurp`, `wl-clipboard` y `libnotify` vienen con la instalación base.
+Actualizar swayshell no instala paquetes: si al pulsar una de estas teclas falta
+alguno en Fedora, se abre foot con `sudo dnf5 install`, que pide la clave y
+confirmación; después hay que volver a pulsar la tecla. Los atajos no cambian,
+así que quien actualiza tiene el nuevo comportamiento sin recargar Sway.
 
 No se ofrece captura de la ventana enfocada porque jq no es una dependencia
 del instalador. No se añade playerctl: multimedia usa el bus de sesión existente.

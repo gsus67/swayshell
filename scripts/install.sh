@@ -605,10 +605,8 @@ collect_optionals() {
     collect_optional audio pipewire:PipeWire wpctl:WirePlumber pactl
     collect_optional privileges pkexec:polkit udevadm:udev
     collect_optional lock swaylock swayidle pgrep:procps-ng
-    collect_optional screenshots grim slurp
     collect_optional disks lsblk:util-linux findmnt:util-linux mount:util-linux udisksctl:udisks2 xdg-open:xdg-utils \
         ntfs-3g.probe:ntfs-3g
-    collect_optional notifications notify-send:libnotify
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
         update-desktop-database:desktop-file-utils
 }
@@ -775,9 +773,10 @@ collect_required() {
     for dependency in "${required[@]}"; do
         if ! available "$dependency"; then missing+=("$dependency"); fi
     done
-    # Icons and thumbnails ship with the base install; like the icon tools, they never block it.
+    # Icons, thumbnails and the Print key tools ship with the base install; like the
+    # icon tools, they never block it.
     missing_desktop_extras=()
-    for dependency in papirus tumbler; do
+    for dependency in papirus tumbler grim slurp wl-copy notify-send; do
         if ! available "$dependency"; then missing_desktop_extras+=("$dependency"); fi
     done
     missing_icon_tools=()
@@ -795,6 +794,8 @@ required_label() {
         papirus) printf 'papirus-icon-theme\n' ;;
         bwrap) printf 'bubblewrap\n' ;;
         icotool|wrestool) printf 'icoutils\n' ;;
+        wl-copy) printf 'wl-clipboard\n' ;;
+        notify-send) printf 'libnotify\n' ;;
         *) printf '%s\n' "$1" ;;
     esac
 }
