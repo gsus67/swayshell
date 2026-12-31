@@ -11,8 +11,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Interrumpir una actualización ya no mata la orden en curso.** Si al actualizar llega la orden de
   terminar, se cierra la terminal o se pulsa Ctrl+C mientras se une la versión nueva, se aplica o se
-  reinicia, primero acaba ese paso y después se restaura la versión anterior. Antes la orden en curso se
-  mataba de golpe y podía dejar `.git/index.lock`, que impedía la restauración.
+  reinicia, primero acaba ese paso y después se restaura la versión anterior; una segunda pulsación
+  tampoco corta la restauración. Antes la orden en curso podía morir a medias y dejar archivos de las dos
+  versiones mezclados o `.git/index.lock`, que impedía la restauración.
 - **El instalador comprueba dos carpetas más antes de escribir.** `~/.local/state/swayshell`, donde anota
   la instalación terminada aunque `XDG_STATE_HOME` sea otra, y la de la extensión de Nautilus: si un
   enlace las saca de la carpeta personal, se detiene sin cambiar nada.

@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -975,6 +976,91 @@ class ShellUpdateTests(unittest.TestCase):
                         self.assertIs(signal.getsignal(signum), unguarded)
                     finally:
                         signal.signal(signum, previous)
+
+    def update_signalled_as_a_group(self, marks, signum, hits):
+        """Run the update in its own session and signal its whole process group, as Ctrl+C and a
+        closed terminal do, each time a slow command adds a line to `marks`."""
+        captured = self.root / "output"
+        pid = os.fork()
+        if not pid:
+            status = 70
+            try:
+                os.setsid()
+                signal.signal(signal.SIGINT, signal.default_int_handler)
+                signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                status, output, _ = self.run_update("y")
+                captured.write_text(output)
+            finally:
+                os._exit(status)
+        ended, sent = 0, 0
+        try:
+            deadline = time.monotonic() + 60
+            while not ended and time.monotonic() < deadline:
+                if sent < hits and marks.exists() and len(marks.read_text().splitlines()) > sent:
+                    os.killpg(pid, signum)
+                    sent += 1
+                ended, code = os.waitpid(pid, os.WNOHANG)
+                time.sleep(0.01)
+        finally:
+            if not ended:
+                os.killpg(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+        self.assertTrue(ended, "the update did not end")
+        self.assertEqual(sent, hits)
+        return os.waitstatus_to_exitcode(code), captured.read_text()
+
+    def assert_restored_clean(self, status, output):
+        self.assertEqual(status, 1, output)
+        self.assertIn("restored", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+        self.assertFalse((self.clone / ".git/index.lock").exists())
+
+    def test_a_group_signal_does_not_cut_a_real_merge_nor_the_reset_that_undoes_it(self):
+        # A smudge filter holds the real Git halfway through writing the files.
+        (self.upstream / ".gitattributes").write_text("slow filter=slow\n")
+        self.git(self.upstream, "add", "--", ".gitattributes")
+        self.add_commit(self.upstream, "slow", "old content")
+        self.git(self.clone, "pull", "-q", "--ff-only", "--tags", "--", str(self.upstream), "main")
+        self.original = self.git(self.clone, "rev-parse", "HEAD")
+        self.newer_version()
+        self.add_commit(self.upstream, "slow", "new content")
+        marks, done = self.root / "marks", self.root / "done"
+        smudge = f"echo >> '{marks}'; sleep 1; echo >> '{done}'; cat"
+        options = (*shell_update.OPTIONS, "-c", f"filter.slow.smudge={smudge}")
+
+        for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=signum):
+                marks.unlink(missing_ok=True)
+                done.unlink(missing_ok=True)
+                with patch.object(shell_update, "OPTIONS", options):
+                    # One signal during the merge and another during the reset of the recovery.
+                    status, output = self.update_signalled_as_a_group(marks, signum, 2)
+                self.assert_restored_clean(status, output)
+                self.assertEqual(len(done.read_text().splitlines()), 2)
+
+    def test_a_group_signal_does_not_cut_apply_nor_restart_short(self):
+        marks, done, phase = self.root / "marks", self.root / "done", self.root / "phase"
+        self.newer_version()
+        cli = self.upstream / "bin/swayshellctl"
+        cli.write_text("#!/usr/bin/python3\nimport sys, time\nfrom pathlib import Path\n"
+                       f"if sys.argv[1] == Path({str(phase)!r}).read_text():\n"
+                       f"    Path({str(marks)!r}).write_text('started\\n')\n"
+                       "    time.sleep(1)\n"
+                       f"    Path({str(done)!r}).write_text('done')\n")
+        self.git(self.upstream, "add", "--", "bin/swayshellctl")
+        self.add_commit(self.upstream, "slow-cli", "slow command")
+
+        for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            for name in ("apply", "restart"):
+                with self.subTest(signal=signum, phase=name):
+                    marks.unlink(missing_ok=True)
+                    done.unlink(missing_ok=True)
+                    phase.write_text(name)
+                    status, output = self.update_signalled_as_a_group(marks, signum, 1)
+                    self.assert_restored_clean(status, output)
+                    self.assertTrue(done.exists())
 
     def test_forward_signal_guard_restores_handlers_on_success(self):
         previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}

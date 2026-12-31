@@ -111,7 +111,9 @@ def git_args(*args):
     return [GIT, *OPTIONS, *args]
 
 
-def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), alternates=None, show_stdout=True):
+def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), alternates=None, show_stdout=True,
+            detached=False):
+    """`detached` keeps a command that writes the checkout out of reach of Ctrl+C and of a closed terminal."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(
         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null",
@@ -124,7 +126,7 @@ def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), a
     try:
         result = subprocess.run(  # noqa: S603 - absolute Git, isolated configuration and validated arguments
             args, cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True,
-            check=False, timeout=120,
+            check=False, timeout=120, start_new_session=detached,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         output = (*text_lines(getattr(exc, "stderr", None)), *error_detail(exc))
@@ -487,7 +489,8 @@ def critical_step():
     """Hold back termination until the command in progress has ended, then deliver it.
 
     An exception raised inside subprocess.run kills its child with SIGKILL, and a killed `git merge`
-    leaves index.lock behind, which blocks the rollback.
+    leaves index.lock behind, which blocks the rollback. This only protects the updater: the command
+    must also run in its own session, out of reach of the signals sent to the whole process group.
     """
     if threading.current_thread() is not threading.main_thread():
         return nullcontext()
@@ -530,14 +533,16 @@ def _restore_checkpoint(repo, data, directory):
     if ancestry.returncode:
         backup = "swayshell-backup-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         run_git(git_args(*repo.args, "branch", "--", backup, current),
-                error="startmenu.shell_update_recovery_failed")
+                error="startmenu.shell_update_recovery_failed", detached=True)
         own = has_own_commits(repo, current, target, data.get("installed"))
         if own:
             keep_in_sight(t("startmenu.shell_update_backup", branch=backup))
         elif own is None:
             keep_in_sight(t("startmenu.shell_update_backup_unknown", branch=backup))
     # --keep refuses to overwrite concurrent tracked edits; never clean user files.
-    run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed")
+    # Git replaces the ignored signals of recovery_guard with its own handlers: detach it too.
+    run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed",
+            detached=True)
     runtime_path = directory / "resolved.json"
     if runtime is None:
         runtime_path.unlink(missing_ok=True)
@@ -791,7 +796,7 @@ def preview_update(path, repo, state, adoption, *, directory, assume_yes, channe
         try:
             progress("startmenu.shell_update_installing")
             with critical_step():
-                run_git(merge, error="startmenu.shell_update_merge_failed")
+                run_git(merge, error="startmenu.shell_update_merge_failed", detached=True)
             progress("startmenu.shell_update_applying")
             with critical_step():
                 run_cli(cli, apply, "startmenu.shell_update_apply_failed")
@@ -898,7 +903,9 @@ def run_cli(cli, command, error):
         timeout = units.RESTART_BUDGET + 60 if command[-1] == "restart" else 120
         # --help only proves that the CLI starts: its text is noise on screen.
         quiet = command[-1] == "--help"
-        result = subprocess.run(command, check=False, timeout=timeout, capture_output=quiet)  # noqa: S603 - validated absolute checkout CLI, fixed action
+        # Its own session: a signal to the updater's process group must not cut apply or restart short.
+        result = subprocess.run(command, check=False, timeout=timeout, capture_output=quiet,  # noqa: S603 - validated absolute checkout CLI, fixed action
+                                start_new_session=True)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         output = (*text_lines(getattr(exc, "stderr", None)), *error_detail(exc))
         raise UpdateError(error, command_lines(command, output)) from exc
