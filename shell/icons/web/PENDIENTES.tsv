@@ -1,21 +1,15 @@
-git	shell/icons/web/git.svg	https://git-scm.com/	sin icono tomado de un paquete de Fedora; se queda con glifo
-nodejs	shell/icons/web/nodejs.svg	https://nodejs.org/	sin icono tomado de un paquete de Fedora; se queda con glifo
-python	shell/icons/web/python.svg	https://www.python.org/	los paquetes oficiales de Fedora no traen la marca de Python; se queda con glifo
-ripgrep	shell/icons/web/ripgrep.svg	https://github.com/BurntSushi/ripgrep	sin icono tomado de un paquete de Fedora; se queda con glifo
-jq	shell/icons/web/jq.svg	https://jqlang.org/	sin icono tomado de un paquete de Fedora; se queda con glifo
-gh	shell/icons/web/gh.svg	https://cli.github.com/	sin icono tomado de un paquete de Fedora; se queda con glifo
-handbrake	shell/icons/web/handbrake.svg	https://handbrake.fr/	no está en los repos oficiales de Fedora; se queda con glifo
-ffmpeg	shell/icons/web/ffmpeg.svg	https://ffmpeg.org/	sin icono tomado de un paquete de Fedora; se queda con glifo
-brave	shell/icons/web/brave.svg	https://brave.com/	no está en los repos oficiales de Fedora; se queda con glifo (marca de Brave)
-librewolf	shell/icons/web/librewolf.svg	https://librewolf.net/	no está en los repos oficiales de Fedora; se queda con glifo
-zen	shell/icons/web/zen.svg	https://zen-browser.app/	no está en los repos oficiales de Fedora; se queda con glifo
-chrome	shell/icons/web/chrome.svg	https://www.chrome.com/	no está en los repos oficiales de Fedora; se queda con glifo (marca de Chrome)
-vivaldi	shell/icons/web/vivaldi.svg	https://vivaldi.com/	no está en los repos oficiales de Fedora; se queda con glifo (marca de Vivaldi)
-edge	shell/icons/web/edge.svg	https://www.microsoft.com/edge	no está en los repos oficiales de Fedora; se queda con glifo (marca de Microsoft)
-nmap	shell/icons/web/nmap.svg	https://nmap.org/	sin icono tomado de un paquete de Fedora; se queda con glifo
-hydra	shell/icons/web/hydra.svg	https://github.com/vanhauser-thc/thc-hydra	sin icono tomado de un paquete de Fedora; se queda con glifo
-medusa	shell/icons/web/medusa.svg	https://github.com/jmk-foofus/medusa	sin icono tomado de un paquete de Fedora; se queda con glifo
-john	shell/icons/web/john.svg	https://www.openwall.com/john/	sin icono tomado de un paquete de Fedora; se queda con glifo
-arp-scan	shell/icons/web/arp-scan.svg	https://github.com/royhills/arp-scan	sin icono tomado de un paquete de Fedora; se queda con glifo
-proton-ge	shell/icons/web/proton-ge.svg	https://github.com/GloriousEggroll/proton-ge-custom	no está en los repos oficiales de Fedora; se queda con glifo
-umu-launcher	shell/icons/web/umu-launcher.svg	https://github.com/Open-Wine-Components/umu-launcher	no está en los repos oficiales de Fedora; se queda con glifo
+git	shell/icons/web/git.svg	https://git-scm.com/	su web no dio un icono propio; se queda con glifo
+nodejs	shell/icons/web/nodejs.svg	https://nodejs.org/	su web no dio un icono propio; se queda con glifo
+ripgrep	shell/icons/web/ripgrep.svg	https://github.com/BurntSushi/ripgrep	su web no dio un icono propio; se queda con glifo
+gh	shell/icons/web/gh.svg	https://cli.github.com/	su web no dio un icono propio; se queda con glifo
+ffmpeg	shell/icons/web/ffmpeg.svg	https://ffmpeg.org/	su web no dio un icono propio; se queda con glifo
+librewolf	shell/icons/web/librewolf.svg	https://librewolf.net/	no está en los repos oficiales de Fedora y su web no dio un icono propio; se queda con glifo
+chrome	shell/icons/web/chrome.svg	https://www.chrome.com/	no está en los repos oficiales de Fedora y su web no dio un icono propio; se queda con glifo (marca de Chrome)
+edge	shell/icons/web/edge.svg	https://www.microsoft.com/edge	no está en los repos oficiales de Fedora y su web no dio un icono propio; se queda con glifo (marca de Microsoft)
+nmap	shell/icons/web/nmap.svg	https://nmap.org/	su web no dio un icono propio; se queda con glifo
+hydra	shell/icons/web/hydra.svg	https://github.com/vanhauser-thc/thc-hydra	su web no dio un icono propio; se queda con glifo
+medusa	shell/icons/web/medusa.svg	https://github.com/jmk-foofus/medusa	su web no dio un icono propio; se queda con glifo
+john	shell/icons/web/john.svg	https://www.openwall.com/john/	su web no dio un icono propio; se queda con glifo
+arp-scan	shell/icons/web/arp-scan.svg	https://github.com/royhills/arp-scan	su web no dio un icono propio; se queda con glifo
+proton-ge	shell/icons/web/proton-ge.svg	https://github.com/GloriousEggroll/proton-ge-custom	no está en los repos oficiales de Fedora y su web no dio un icono propio; se queda con glifo
+umu-launcher	shell/icons/web/umu-launcher.svg	https://github.com/Open-Wine-Components/umu-launcher	no está en los repos oficiales de Fedora y su web no dio un icono propio; se queda con glifo

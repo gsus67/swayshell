@@ -144,11 +144,25 @@ class BundledIconsTests(unittest.TestCase):
                 for licence in re.findall(r"licenses/[\w.-]+\.txt", entry[0]):
                     self.assertTrue((ROOT / "shell/icons" / licence).is_file(), licence)
 
-    def test_python_keeps_the_glyph_instead_of_the_idle_icon(self):
-        self.assertIsNone(self.webicons["bundled_icon"]("python"))
-        self.assertNotIn("python.png", (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8"))
+    def test_icons_taken_from_their_websites_are_bundled_and_credited(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        urls = self.maintenance["ALL_WEB_ICON_URLS"]
+        pending = {row[0] for row in pending_icons()}
+        files = {"brave": "png", "handbrake": "png", "jq": "png", "python": "png", "vivaldi": "png", "zen": "svg"}
+        for entry_id, extension in files.items():
+            with self.subTest(entry=entry_id):
+                record = self.webicons["bundled_icon"](entry_id)
+                self.assertIsNotNone(record)
+                self.assertTrue(record["source"].endswith(f"/{entry_id}.{extension}"))
+                self.assertNotIn(entry_id, pending)
+                self.assertRegex(credits, rf"(?m)^  {entry_id}\.{extension} -> {re.escape(urls[entry_id])}\n    Marca ")
+
+    def test_entries_left_with_a_glyph_say_their_website_gave_no_icon(self):
         rows = {row[0]: row[3] for row in pending_icons()}
-        self.assertIn("no traen la marca de Python", rows.get("python", ""))
+        for entry_id in ("git", "nodejs", "gh", "ffmpeg", "librewolf", "chrome", "edge", "nmap", "john", "ripgrep",
+                         "hydra", "medusa", "arp-scan", "proton-ge", "umu-launcher"):
+            with self.subTest(entry=entry_id):
+                self.assertIn("su web no dio un icono propio", rows.get(entry_id, ""))
 
     def test_icon_texts_describe_the_pending_list_and_the_system_folder(self):
         docs = " ".join((ROOT / "docs/STARTMENU.md").read_text(encoding="utf-8").split())

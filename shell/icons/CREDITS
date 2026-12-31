@@ -29,6 +29,8 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   battlenet.png -> https://lutris.net/games/icon/battlenet.png
   bitwarden.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.bitwarden.desktop.png
     Bitwarden, icono oficial distribuido por Flathub.
+  brave.png -> https://brave.com/
+    Marca de Brave Software.
   chatgpt.png -> https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-180x180.9e0103ce69.png
   chromium.png -> copia de system/chromium.png
     Autores de Chromium, BSD-3-Clause (licenses/BSD-3-Clause-chromium.txt).
@@ -40,18 +42,24 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   element.png -> https://element.io/assets-32bb636196f91ed59d7a49190e26b42c/5ef25c0d30ee3108da4c25e9/5f0e1775cd41ebe29c04cac1_webclip.png
   geforce-now.png -> https://play.geforcenow.com/mall/assets/img/GFN_logo1024_v2.png
   grok.png -> https://grok.com/images/android-chrome-512x512.png
-  hermes.png -> https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/icon-master.svg
+  handbrake.png -> https://handbrake.fr/
+    Marca del proyecto HandBrake.
+  hermes.png ->https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/icon-master.svg
   heroic.svg -> https://raw.githubusercontent.com/Heroic-Games-Launcher/HeroicGamesLauncher/main/src/frontend/assets/brand/heroic-app-icon.svg
   install-aur.png -> https://archlinux.org/static/archlinux_common_style/apple-touch-icon-144x144.png
   install-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
   install-mise.svg -> https://mise.jdx.dev/
-  localsend.png -> https://raw.githubusercontent.com/localsend/localsend/main/app/assets/img/logo-512.png
+  jq.png -> https://jqlang.org/
+    Marca del proyecto jq.
+  localsend.png ->https://raw.githubusercontent.com/localsend/localsend/main/app/assets/img/logo-512.png
   lutris.svg -> https://raw.githubusercontent.com/lutris/lutris/master/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg
     Adaptado: se quitan los metadatos y las referencias url() de style pasan a atributos.
   mesa.svg -> https://docs.mesa3d.org/_static/logo.svg
   opencode.png -> https://opencode.ai/
   pi.svg -> https://pi.dev/
-  remove-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
+  python.png -> https://www.python.org/
+    Marca de la Python Software Foundation.
+  remove-flatpak.png ->https://flatpak.org/img/apple-touch-icon.png
   roblox.png -> https://images.rbxcdn.com/905bd722ee0a6ceda3caacde54c0b081.png
   run-exe.svg -> https://raw.githubusercontent.com/wine-mirror/wine/master/dlls/wineandroid.drv/wine.svg
     Adaptado: se quitan los filtros de desenfoque, los metadatos y los datos de editor, y las
@@ -63,9 +71,13 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   steam.png -> https://store.steampowered.com/apple-touch-icon.png
   telegram.svg -> https://telegram.org/
   update-mise.svg -> https://mise.jdx.dev/
-  whatsapp.svg -> https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
+  vivaldi.png -> https://vivaldi.com/
+    Marca de Vivaldi Technologies.
+  whatsapp.svg ->https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
     Adaptado: la hoja de estilo y sus clases se sustituyen por el atributo fill.
   xbox-cloud-gaming.png -> https://assets.play.xbox.com/playxbox/static/media/manifest-icon-512.8ee22594.png
+  zen.svg -> https://zen-browser.app/
+    Marca del proyecto Zen Browser.
 system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso (las excepciones son
           computer.svg y swayshell-windows-vm.svg, dibujados para este proyecto):
   thunar.svg, mousepad.svg   Proyecto Xfce, GPL-2.0-or-later (licenses/GPL-2.0.txt)

@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen
+  Browser muestran el icono de su web, empaquetado con el repositorio y con sus marcas en
+  `shell/icons/CREDITS`. Las demás entradas pendientes siguen con glifo porque su web no dio un icono
+  propio.
+
 ## v0.1.144
 
 - **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas
