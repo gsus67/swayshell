@@ -684,6 +684,70 @@ ShellRoot {
         self.assertRegex(widget, r"accentFilled && \(hovered \|\| activeFocus\) \?")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_current_workspace_square_follows_the_theme_radius_up_to_half_its_side(self):
+        samples = self._probe("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    id: root
+    readonly property var themes: ["cielo", "eleven", "crystalshell"]
+
+    Item {
+        Workspaces.Widget {
+            id: bar
+            width: implicitWidth
+            height: Theme.controlHeight
+            settings: ({count: 1})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: [{number: 1, name: "1", monitor: {name: "TEST"},
+                active: true, urgent: false, occupied: true}]}})
+        }
+    }
+
+    Timer {
+        interval: 100
+        repeat: true
+        running: true
+        property int index: 0
+        property bool applied: false
+        property var samples: []
+        onTriggered: {
+            if (!applied) {
+                Theme.themeName = root.themes[index];
+                Theme.barLook = "swayshell";
+                applied = true;
+                return;
+            }
+            const button = bar.children[1].children.find(item => item.workspaceIndicator);
+            const square = button.children[0];
+            samples.push({theme: root.themes[index], themeRadius: Theme.controlRadius, visible: square.visible,
+                radius: square.radius, width: square.width, height: square.height});
+            applied = false;
+            if (++index === root.themes.length) {
+                // A side shorter than twice the radius, whatever the font gives, to reach the limit.
+                square.height = Theme.controlRadius;
+                samples.push({theme: "limit", themeRadius: Theme.controlRadius, visible: square.visible,
+                    radius: square.radius, width: square.width, height: square.height});
+                console.log("RESULT " + JSON.stringify(samples));
+                Qt.quit();
+            }
+        }
+    }
+}
+""")
+        self.assertEqual(len(samples), 4)
+        for sample in samples:
+            with self.subTest(theme=sample["theme"]):
+                self.assertTrue(sample["visible"])
+                self.assertGreater(sample["themeRadius"], 0)
+                self.assertEqual(sample["radius"],
+                                 min(sample["themeRadius"], sample["width"] / 2, sample["height"] / 2))
+        self.assertLess(samples[-1]["radius"], samples[-1]["themeRadius"])
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_urgent_mark_stays_inside_the_border_of_the_current_workspace(self):
         samples = self._probe("""
 import QtQuick

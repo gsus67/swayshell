@@ -137,6 +137,7 @@ Rectangle {
         width: Math.min(button.width,
             Math.max(Theme.workspaceMarkerSize, Math.ceil(captionRow.width) + Theme.scaled(4)))
         height: Math.min(button.height, Math.max(Theme.workspaceMarkerSize, captionRow.height))
+        radius: Math.min(Theme.controlRadius, width / 2, height / 2)
         color: Theme.barAccent
         // One pixel at 100 % whatever the theme's border (it may be 0), growing with the text size.
         border.width: button.hovered || button.activeFocus ? Math.max(1, Theme.scaled(1)) : 0
