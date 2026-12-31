@@ -25,6 +25,18 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   o se interrumpe (también con SIGTERM o SIGHUP); desde una terminal se ejecuta directamente, para que pueda
   pedir la clave ahí; si ya corre como root no se puede cortar y se espera a que acabe. Un dispositivo USB
   sin ninguna interfaz se rechaza, sea cual sea su clase.
+- **Un clic en un icono con varias ventanas muestra sus miniaturas** (barra de tareas y Dock), en lugar
+  de activar una o ir rotando entre ellas. El panel queda abierto hasta elegir una ventana, pulsar Esc,
+  hacer clic fuera o volver a pulsar el icono; también se cierra si cambia el número de iconos (p. ej. al
+  abrirse otra aplicación). Con el teclado, flechas o Tab e Intro o Espacio. Una ventana que no está a la
+  vista enseña su última imagen guardada y, si aún no se ha visto, su icono y su título; con el panel abierto
+  no se toman imágenes para guardar, y la tarjeta de una ventana que se abra entonces no se captura hasta la
+  próxima apertura. Con una ventana o ninguna, el clic hace lo de antes. El color de acento marca solo la
+  ventana que abrirá Intro; la que está bajo el puntero se distingue con un realce neutro.
+- **Las miniaturas quedan centradas sobre su icono** (al pasar el ratón y al hacer clic; debajo, con la
+  barra arriba), sean cuantas sean las ventanas: el panel crece igual a ambos lados y solo se desplaza
+  para no salirse de la pantalla. Al cerrar una ventana con ✕ desde el panel abierto con un clic, este
+  no encoge ni se mueve, y si las miniaturas no caben aparece una barra de desplazamiento.
 
 ## v0.1.138
 

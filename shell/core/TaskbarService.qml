@@ -11,10 +11,10 @@ Scope {
     property var previews: ({})
     // bar.thumbnails: off, no window is captured.
     property bool thumbnails: true
-    // Keeps the last picture of each window for when it is off screen: only for the hover notices.
+    // Keeps the last picture of each window for when it is off screen: for the hover notices and the window picker.
     property bool remember: false
     readonly property var frames: cache.frames
-    // Hover notices and icon menus on screen.
+    // Hover notices, window pickers and icon menus on screen.
     property int notices: 0
     // The lock screen of the shell has the session, or is about to.
     property bool locked: false
@@ -70,8 +70,7 @@ Scope {
     }
 
     function activate(item: var): void {
-        const target = Model.focusTarget(item);
-        if (target) dispatch(target.id, "focus");
+        if (item.window) dispatch(item.window.id, "focus");
         else if (item.application) applications.launch(item.application);
     }
 
