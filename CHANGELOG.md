@@ -11,9 +11,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **El doble clic en un `.exe` de un disco NTFS lo abre con Proton.** El gestor de archivos intentaba
   ejecutarlo como programa de Linux, porque en esos discos todos los archivos tienen permiso de
-  ejecución. Ahora los programas `.exe` (reconocidos por su cabecera; las DLL y los controladores no
-  cambian) tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
-  los juegos nativos y las bibliotecas de Steam del disco siguen igual. Se aplica solo al actualizar,
+  ejecución. Ahora los `.exe` tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
+  los juegos nativos y las bibliotecas de Steam del disco siguen igual. Las DLL y los controladores
+  con la cabecera en un múltiplo de 4 entre los bytes 64 y 1024 conservan el tipo del sistema. Límite:
+  cualquier otro archivo cuyo nombre no dé un tipo, que empiece por `MZ` y tenga un byte nulo en sus
+  primeros bytes recibe también el tipo nuevo, aunque no sea de Windows; así, un programa
+  APE/Cosmopolitan sin extensión deja de ejecutarse con doble clic (Proton lo rechaza con un aviso).
+  Se aplica solo al actualizar,
   también a los discos ya configurados, salvo que otra aplicación sea la predeterminada para `.exe`.
   Las demás aplicaciones de programas de Windows dejan de sugerirse solas en «Abrir con» para los `.exe`.
   Los `.msi` de tipo `application/vnd.ms-msi` se abren también con Proton.

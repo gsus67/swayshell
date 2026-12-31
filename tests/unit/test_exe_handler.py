@@ -24,26 +24,30 @@ from apps import discover
 
 NOTIFY_FAILURE = exe_handler.notify_failure  # setUp replaces it in every test.
 
-def mz_header(offset, size):
-    """A DOS header whose field at byte 60 points to the Windows header at offset."""
+def mz_header(offset, size, relocations=0x40):
+    """A DOS header whose field at byte 60 points to the Windows header at offset.
+
+    Byte 24, the relocation table offset, is 0x40 in almost every real Windows binary.
+    """
     image = bytearray(offset + size)
     image[:4] = b"MZ\x90\x00"
+    image[24] = relocations
     struct.pack_into("<I", image, 60, offset)
     return image
 
 
-def pe_image(offset, *, dll=False, subsystem=2):
+def pe_image(offset, *, dll=False, subsystem=2, relocations=0x40):
     """A PE32+ image up to the end of its optional header; subsystem 1 is a driver."""
-    image = mz_header(offset, 24 + 240)
+    image = mz_header(offset, 24 + 240, relocations)
     struct.pack_into("<4sHHIIIHH", image, offset, b"PE\0\0", 0x8664, 1, 0, 0, 0, 240, 0x2022 if dll else 0x0022)
     struct.pack_into("<H", image, offset + 24, 0x20B)
     struct.pack_into("<H", image, offset + 24 + 68, subsystem)
     return bytes(image)
 
 
-def ne_image(offset, *, library=False):
+def ne_image(offset, *, library=False, relocations=0x40):
     """A 16-bit Windows NE image up to the end of its header."""
-    image = mz_header(offset, 64)
+    image = mz_header(offset, 64, relocations)
     image[offset:offset + 4] = b"NE\x05\x0a"
     struct.pack_into("<H", image, offset + 12, 0x8302 if library else 0x0302)
     image[offset + 54] = 2  # Target system: Windows.
@@ -305,7 +309,8 @@ class ExeHandlerTests(unittest.TestCase):
 
         programs = {"GAME.EXE": pe_image(0x80), "setup.exe": pe_image(0xF8), "tool.exe": pe_image(0x80, subsystem=3),
                     "old.exe": ne_image(0x80), "dos.exe": b"MZ" + bytes(126),
-                    "odd.exe": pe_image(0x84), "odd old.exe": ne_image(0x84)}
+                    "odd.exe": pe_image(0x84), "odd old.exe": ne_image(0x84),
+                    "new dos.exe": bytes(mz_header(0, 128))}
         for name, content in programs.items():
             for mode in (0o755, 0o644):
                 with self.subTest(name=name, mode=oct(mode)):
@@ -321,6 +326,14 @@ class ExeHandlerTests(unittest.TestCase):
                 output = info(text)
                 self.assertIn("standard::content-type: ", output)
                 self.assertNotIn(exe_handler.EXE_TYPE, output)
+        # The documented limit: without a type from its name, an MZ file that Linux can run, such
+        # as an APE program, gets our type too, and the launcher rejects it.
+        portable = self.root / "portable program"
+        portable.write_bytes(bytes(mz_header(0, 128)))
+        portable.chmod(0o755)
+        self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(portable))
+        with self.assertRaises(ValueError):
+            exe_handler.executable(str(portable))
         # Libraries and drivers are not programs: our header rule must not claim them.
         others = {"library.dll": pe_image(0x80, dll=True), "late.dll": pe_image(0xF8, dll=True),
                   "old.dll": ne_image(0x80, library=True), "driver.sys": pe_image(0x80, subsystem=1),
@@ -339,15 +352,18 @@ class ExeHandlerTests(unittest.TestCase):
         env = {**self.env, "XDG_DATA_DIRS": "/usr/share"}
         # Beyond byte 256 the system rule does not see the header, and these names give no type.
         files = {}
+        # The system type depends on byte 24: both sides of 0x40.
         for offset in (0x108, 0x200):
-            files.update({
-                f"module {offset}.pyd": pe_image(offset, dll=True),
-                f"addon {offset}.node": pe_image(offset, dll=True),
-                f"plugin {offset}.asi": pe_image(offset, dll=True),
-                f"library {offset}": pe_image(offset, dll=True),
-                f"driver {offset}.bin": pe_image(offset, subsystem=1),
-                f"old {offset}": ne_image(offset, library=True),
-            })
+            for byte in (0x3F, 0x40):
+                library = pe_image(offset, dll=True, relocations=byte)
+                files.update({
+                    f"module {offset} {byte}.pyd": library,
+                    f"addon {offset} {byte}.node": library,
+                    f"plugin {offset} {byte}.asi": library,
+                    f"library {offset} {byte}": library,
+                    f"driver {offset} {byte}.bin": pe_image(offset, subsystem=1, relocations=byte),
+                    f"old {offset} {byte}": ne_image(offset, library=True, relocations=byte),
+                })
         for name, content in files.items():
             (self.root / name).write_bytes(content)
 

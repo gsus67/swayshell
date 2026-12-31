@@ -82,11 +82,13 @@ def windows_library_matches():
 
 
 # *.exe also matches system globs, so GLib reads the content, and there a system PE or NE rule
-# (priority 80 or more) beats the name. The first rule outranks them for programs only: magic
-# ignores the name, so it must tell them from a .dll or a .sys by their header. The second one
-# covers other MZ files and stays below 80 to never override a name. Magic cannot exclude, so
-# libraries and drivers are claimed just above it for the type the system already gives them:
-# the system rule only looks for the header up to byte 256.
+# (priority 80 or more) beats the name. The 95 rule outranks them for programs only: magic
+# ignores the name, so it must tell them from a .dll or a .sys by their header. The 77 rule
+# covers any file that starts with MZ and has a null byte in bytes 2 to 64, even one that is not
+# a Windows program; it stays below 80 to never override a name. Magic cannot exclude, so
+# libraries and drivers are claimed just above it for the type the system gives them when it
+# does not find their header (it only looks up to byte 256): application/x-dosexec if byte 24
+# is below 0x40, application/x-msdownload otherwise (the usual case).
 MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="{EXE_TYPE}">
     <comment>Programa de Windows</comment>
@@ -96,13 +98,20 @@ MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/st
     <magic priority="95">
       <match type="string" offset="0" value="MZ">{windows_program_matches()}</match>
     </magic>
-    <magic priority="78">
+    <magic priority="77">
       <match type="string" offset="0" value="MZ"><match type="string" offset="2:64" value="\\0"/></match>
+    </magic>
+  </mime-type>
+  <mime-type type="application/x-msdownload">
+    <magic priority="78">
+      <match type="string" offset="0" value="MZ">{windows_library_matches()}</match>
     </magic>
   </mime-type>
   <mime-type type="application/x-dosexec">
     <magic priority="79">
-      <match type="string" offset="0" value="MZ">{windows_library_matches()}</match>
+      <match type="string" offset="0" value="MZ">
+        <match type="string" offset="24" value="\\0" mask="0xc0">{windows_library_matches()}</match>
+      </match>
     </magic>
   </mime-type>
 </mime-info>

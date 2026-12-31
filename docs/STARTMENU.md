@@ -1564,7 +1564,11 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   es PE (sin marca de DLL, de interfaz gráfica o de consola) o NE (sin marca de
   biblioteca) en un múltiplo de 4 entre los bytes 64 y 1024; las DLL y los
   controladores con la cabecera en esos sitios conservan el tipo del sistema
-  (fuera de ellos, si su nombre no da un tipo, pueden recibir el propio). El tipo se añade aunque otra aplicación sea la predeterminada para
+  (fuera de ellos, si su nombre no da un tipo, pueden recibir el propio). La regla
+  del byte nulo no distingue para qué sistema es el archivo: un programa que Linux
+  puede ejecutar, como un APE/Cosmopolitan sin extensión, recibe también el tipo
+  propio y deja de ejecutarse con doble clic; si la aplicación asociada es Proton,
+  solo sale un aviso de error. El tipo se añade aunque otra aplicación sea la predeterminada para
   los tipos de `.exe` del sistema, cuya asociación no cambia; al instalar o
   actualizar, si no se había elegido ninguna aplicación para el tipo nuevo, este
   hereda la de `application/vnd.microsoft.portable-executable`, el tipo del
