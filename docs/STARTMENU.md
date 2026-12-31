@@ -1562,12 +1562,14 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   `.exe` con permiso de ejecución, como los de un disco NTFS, se abre con la
   aplicación asociada en lugar de ejecutarse directamente. La cabecera reconocida
   es PE (sin marca de DLL, de interfaz gráfica o de consola) o NE (sin marca de
-  biblioteca) en un múltiplo de 8 entre los bytes 64 y 1024; las DLL y los
+  biblioteca) en un múltiplo de 4 entre los bytes 64 y 1024; las DLL y los
   controladores conservan el tipo del sistema. El tipo se añade aunque otra aplicación sea la predeterminada para
   los tipos de `.exe` del sistema, cuya asociación no cambia; al instalar o
-  actualizar, esa misma aplicación queda como predeterminada del tipo nuevo si no
-  se había elegido ninguna para él. Si no hay otra, queda Proton. Quitar la
-  asociación borra también el tipo. Las versiones anteriores copiaban además `run-exe.sh` como
+  actualizar, si no se había elegido ninguna aplicación para el tipo nuevo, este
+  hereda la de `application/vnd.microsoft.portable-executable`, el tipo del
+  sistema de un `.exe` normal, cuando es otra distinta de Proton. En los demás
+  casos queda Proton: las aplicaciones de los otros tipos de `.exe` no se
+  heredan. Quitar la asociación borra también el tipo. Las versiones anteriores copiaban además `run-exe.sh` como
   `swayshell-run-exe.sh`: desde v0.1.0-beta.1 hasta v0.1.26, siempre en
   `~/.local/share/swayshell/`, desde donde lo ejecutaba el `.desktop`; desde
   v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo. La copia propia se

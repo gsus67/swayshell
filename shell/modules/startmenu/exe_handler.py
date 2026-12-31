@@ -26,9 +26,11 @@ from swayshell.i18n import t, using_language
 
 RUN_EXE = Path(__file__).resolve().with_name("run-exe.sh")
 DESKTOP_ID = "swayshell-run-exe.desktop"
+# The system type of an ordinary .exe: only its application is the one in use for .exe files.
+PROGRAM_TYPE = "application/vnd.microsoft.portable-executable"
 PE_TYPES = (
     "application/x-ms-dos-executable",
-    "application/vnd.microsoft.portable-executable",
+    PROGRAM_TYPE,
     "application/x-msdownload",
 )
 # Our own type for *.exe, outside application/x-executable: a file manager runs a file of the
@@ -45,7 +47,7 @@ def windows_program_matches():
     Magic cannot follow the header offset stored at byte 60, so there is one rule per offset.
     """
     rules = []
-    for offset in range(64, 1025, 8):
+    for offset in range(64, 1025, 4):  # The header is aligned to 4 bytes, not always to 8.
         rules.append(
             f'<match type="little32" offset="60" value="{offset}">'
             f'<match type="string" offset="{offset}" value="PE\\0\\0">'
@@ -322,9 +324,10 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                           or expected[mime] == DESKTOP_ID)
             inherited = {}
             if preserve_other and not expected[EXE_TYPE]:
-                # The application chosen for the system types keeps opening .exe files.
-                other = next((expected[mime] for mime in PE_TYPES if expected[mime] not in ("", DESKTOP_ID)), None)
-                if other:
+                # Whatever already opens an ordinary .exe keeps doing so. Unclaimed, its type is
+                # seeded with ours above, whatever the other system types say.
+                other = expected[PROGRAM_TYPE]
+                if other not in ("", DESKTOP_ID):
                     inherited = {EXE_TYPE.encode(): os.fsencode(other)}
                     types = tuple(mime for mime in types if mime != EXE_TYPE)
             with tempfile.TemporaryDirectory(dir=directory, prefix=".swayshell-run-exe-") as staging:
@@ -352,8 +355,8 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 raise
             opt_out.unlink(missing_ok=True)
             # Even with another application chosen for the system types: a file manager would still
-            # run an executable .exe itself. The default is then that application, or the one already
-            # chosen for our type.
+            # run an executable .exe itself. The default is then the one already chosen for our
+            # type, the other application of an ordinary .exe, or ours.
             set_mime_override(True, env)
             update_thumbnailer()
         else:

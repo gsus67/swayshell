@@ -242,7 +242,7 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["uninstall"]), 0)
             self.assertFalse(package.exists())
 
-    def test_application_chosen_for_exe_files_is_also_the_default_of_our_type(self):
+    def test_our_type_inherits_only_the_application_of_an_ordinary_exe(self):
         def xdg(args, env, *, required=False):
             if args[0] == exe_handler.XDG_MIME:
                 (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
@@ -251,19 +251,37 @@ class ExeHandlerTests(unittest.TestCase):
 
         config = self.root / "config/mimeapps.list"
         config.parent.mkdir()
-        for mime in (*exe_handler.PE_TYPES, exe_handler.EXE_TYPE):
-            defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
-            defaults[mime] = "chosen.desktop"
-            config.write_text(f"[Default Applications]\n{mime}=chosen.desktop;\n")
-            with self.subTest(mime=mime), patch.object(exe_handler, "xdg", side_effect=xdg), \
+        dos, program, download = exe_handler.PE_TYPES
+        ours = exe_handler.DESKTOP_ID
+        others = {dos: "wine.desktop", download: "wine.desktop"}
+        cases = (
+            ("chosen for .exe", {program: "chosen.desktop"}, "chosen.desktop"),
+            ("chosen for our type", {exe_handler.EXE_TYPE: "chosen.desktop"}, "chosen.desktop"),
+            ("chosen for .exe, others differ", {program: "chosen.desktop", **others}, "chosen.desktop"),
+            ("only the DOS type claimed", {dos: "wine.desktop"}, ours),
+            ("only the download type claimed", {download: "wine.desktop"}, ours),
+            (".exe already ours, others differ", {program: ours, **others}, ours),
+        )
+        for name, chosen, expected in cases:
+            defaults = {**dict.fromkeys(exe_handler.MIME_TYPES, ""), **chosen}
+            config.write_text("[Default Applications]\n"
+                              + "".join(f"{mime}={app};\n" for mime, app in chosen.items()))
+            with self.subTest(name), patch.object(exe_handler, "xdg", side_effect=xdg), \
                     patch.object(exe_handler, "current_defaults", return_value=defaults):
                 exe_handler.install()
                 # The package also stays for a choice made for our type, which would be void without it.
                 self.assertTrue(exe_handler.mime_package_path().exists())
                 lines = config.read_text().splitlines()
-                self.assertIn(f"{mime}=chosen.desktop;", lines)
-                self.assertIn(f"{exe_handler.EXE_TYPE}=chosen.desktop;", lines)
-                self.assertNotIn(f"{exe_handler.EXE_TYPE}={exe_handler.DESKTOP_ID};", lines)
+                for mime, app in chosen.items():
+                    self.assertIn(f"{mime}={app};", lines)
+                self.assertEqual([line for line in lines if line.startswith(f"{exe_handler.EXE_TYPE}=")],
+                                 [f"{exe_handler.EXE_TYPE}={expected};"])
+
+    def test_header_rules_cover_every_offset_aligned_to_four_bytes(self):
+        rules = exe_handler.windows_program_matches()
+        for offset in (64, 0x84, 0xF8, 1020, 1024):
+            with self.subTest(offset=offset):
+                self.assertIn(f'offset="60" value="{offset}"', rules)
 
     def test_nothing_is_written_without_update_mime_database(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
@@ -287,7 +305,8 @@ class ExeHandlerTests(unittest.TestCase):
                 env=env, capture_output=True, text=True, check=True, timeout=10).stdout
 
         programs = {"GAME.EXE": pe_image(0x80), "setup.exe": pe_image(0xF8), "tool.exe": pe_image(0x80, subsystem=3),
-                    "old.exe": ne_image(0x80), "dos.exe": b"MZ" + bytes(126)}
+                    "old.exe": ne_image(0x80), "dos.exe": b"MZ" + bytes(126),
+                    "odd.exe": pe_image(0x84), "odd old.exe": ne_image(0x84)}
         for name, content in programs.items():
             for mode in (0o755, 0o644):
                 with self.subTest(name=name, mode=oct(mode)):
@@ -305,7 +324,8 @@ class ExeHandlerTests(unittest.TestCase):
                 self.assertNotIn(exe_handler.EXE_TYPE, output)
         # Libraries and drivers are not programs: our header rule must not claim them.
         others = {"library.dll": pe_image(0x80, dll=True), "late.dll": pe_image(0xF8, dll=True),
-                  "old.dll": ne_image(0x80, library=True), "driver.sys": pe_image(0x80, subsystem=1)}
+                  "old.dll": ne_image(0x80, library=True), "driver.sys": pe_image(0x80, subsystem=1),
+                  "odd.dll": pe_image(0x84, dll=True)}
         for name, content in others.items():
             with self.subTest(name=name):
                 binary = self.root / name
