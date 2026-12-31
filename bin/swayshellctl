@@ -89,8 +89,8 @@ ARRANGEMENTS = {
             # systemmenu is CrystalShell's; here it only keeps a place and stays off.
             "left": ("cpu", "memory", "gpu", "temperature", "workspaces", "systemmenu"),
             "center": ("startmenu", "tasks"),
-            "right": ("vpn", "bluetooth", "nightlight", "display", "brightness", "audio", "network", "battery",
-                      "tray", "quicksettings", "clock", "power"),
+            "right": ("vpn", "bluetooth", "nightlight", "display", "keyboard", "brightness", "audio", "network",
+                      "battery", "tray", "quicksettings", "clock", "power"),
         },
         rest="left",
         enabled=("tasks", "quicksettings", "tray"), disabled=QUICKSETTINGS_TILES, dock={},
@@ -103,7 +103,7 @@ ARRANGEMENTS = {
         order={
             "left": ("startmenu", "systemmenu", "power", "workspaces", "tasks"),
             "right": ("cpu", "memory", "gpu", "temperature", "nightlight", "vpn", "bluetooth", "display",
-                      "brightness", "audio", "battery", "network", "tray", "quicksettings", "clock"),
+                      "keyboard", "brightness", "audio", "battery", "network", "tray", "quicksettings", "clock"),
         },
         rest="right", enabled=("systemmenu", "quicksettings", "tray"),
         disabled=("tasks", *QUICKSETTINGS_TILES),

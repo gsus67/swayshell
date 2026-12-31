@@ -48,6 +48,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   kernel, o que no está en los repositorios oficiales), no se instala ninguno y la ventana de progreso lo
   nombra. `packages.required` admite como máximo 100 nombres, y las listas largas se desplazan sin sacar
   «Sí/No» de la vista.
+- **Teclado, en su propio módulo.** La distribución de teclado y el botón para cambiarla salen del panel de
+  pantallas a un módulo nuevo, **Teclado** (`keyboard`), con su icono y su panel. Viene desactivado: quien
+  lo quiera lo activa con `swayshellctl enable keyboard` o desde la lista de módulos. El módulo `display`
+  pasa a llamarse **Pantallas**; lo demás de su panel no cambia.
+- **Botón combinado de la barra: un solo clic.** Cada icono (red, Bluetooth, volumen, pantalla y
+  batería) abre directamente lo suyo; si su módulo está apagado, el panel de ajustes rápidos se abre
+  desplazado hasta esa parte o, si está oculta (como la lista de Bluetooth con el adaptador apagado),
+  hasta su interruptor.
 
 ## v0.1.136
 
