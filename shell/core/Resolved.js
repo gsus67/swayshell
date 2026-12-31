@@ -447,6 +447,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
             accent: accentValid ? accent : "auto",
             folderColor: folderColorValid ? folderColor : "auto",
             dragReorder: own(bar, "dragReorder") ? flag(bar.dragReorder) : true,
+            thumbnails: bar.thumbnails === false ? false : undefined,
             opacity: own(bar, "opacity") ? opacity(bar.opacity) : 1,
             panelOpacity: own(bar, "panelOpacity") ? opacity(bar.panelOpacity) : 1,
             color: typeof bar.color === "string" && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(bar.color)
@@ -480,5 +481,6 @@ function layoutState(candidate) {
     return {lang: candidate.lang, layout: candidate.layout, modules: candidate.modules,
         bar: {position: bar.position, height: bar.height, margin: bar.margin,
               taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
-              dragReorder: bar.dragReorder, look: bar.look, style: bar.style, overflow: bar.overflow}};
+              dragReorder: bar.dragReorder, thumbnails: bar.thumbnails, look: bar.look, style: bar.style,
+              overflow: bar.overflow}};
 }

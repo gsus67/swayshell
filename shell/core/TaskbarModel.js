@@ -66,6 +66,40 @@ function previews(tree) {
     return result;
 }
 
+// Pictures kept for windows that are no longer on screen, and their largest size in pixels.
+var FRAME_LIMIT = 24;
+var FRAME_WIDTH = 480;
+var FRAME_HEIGHT = 360;
+
+// What to capture: for each output, the windows to cut out of it and the size of each picture.
+function captureJobs(crops) {
+    const outputs = new Map();
+    for (const id of Object.keys(crops)) {
+        const crop = crops[id];
+        const factor = Math.min(1, FRAME_WIDTH / crop.width, FRAME_HEIGHT / crop.height);
+        if (!outputs.has(crop.output)) outputs.set(crop.output, []);
+        outputs.get(crop.output).push({id: Number(id), crop,
+            width: Math.max(1, Math.round(crop.width * factor)),
+            height: Math.max(1, Math.round(crop.height * factor))});
+    }
+    return [...outputs.keys()].map(output => ({output, windows: outputs.get(output)}));
+}
+
+// The size to ask grabToImage for: it multiplies it by the pixel ratio of the window.
+function grabSize(width, height, ratio) {
+    return {width: Math.max(1, Math.floor(width / ratio)), height: Math.max(1, Math.floor(height / ratio))};
+}
+
+// The newest pictures of the windows still open.
+function keepFrames(frames, ids) {
+    const open = ids.map(String);
+    const result = {};
+    Object.keys(frames).filter(id => open.includes(id))
+        .sort((a, b) => frames[b].at - frames[a].at).slice(0, FRAME_LIMIT)
+        .forEach(id => result[id] = frames[id]);
+    return result;
+}
+
 // Task view order: numbered workspaces, then named ones, then the scratchpad.
 function workspaceGroups(values) {
     const groups = new Map();
@@ -84,7 +118,25 @@ function workspaceGroups(values) {
         || a.name.localeCompare(b.name));
 }
 
+// Under XWayland a web shortcut's window has the browser's class and, as instance, the middle of
+// the chrome-<name>-<profile> name the entry declares, without its leading and trailing underscores.
+function webApplication(window, catalog) {
+    const instance = (window.instance ?? "").toLowerCase().replace(/^_+|_+$/g, "");
+    // The class is chromium, chrome or brave, alone or after a vendor name, plus any suffix.
+    const browser = /^(?:[a-z]+-)?(chromium|chrome|brave)\b/i.exec(window.appId ?? "");
+    if (!instance || !browser) return null;
+    const prefix = browser[1].toLowerCase() === "brave" ? "brave" : "chrome";
+    const matches = catalog.filter(app => {
+        const parts = /^(chrome|brave)-(.+)-[^-]+$/.exec((app.startupClass ?? "").toLowerCase());
+        return parts?.[1] === prefix && parts[2].replace(/^_+|_+$/g, "") === instance;
+    });
+    return matches.length === 1 ? matches[0] : null;
+}
+
 function application(window, catalog) {
+    // Before the exact and class matches: those give the browser's own entry.
+    const web = webApplication(window, catalog);
+    if (web) return web;
     const identities = [window.appId, window.instance].filter(Boolean).map(id => id.toLowerCase());
     const exact = catalog.filter(app => identities.includes(app.id.replace(/\.desktop$/, "").toLowerCase()));
     if (exact.length === 1) return exact[0];

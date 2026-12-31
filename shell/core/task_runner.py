@@ -62,13 +62,43 @@ def stop(directory, engine):
     return True
 
 
-def follow(directory, command, environment, window, codes=None):
+def question_asked(directory):
+    """The number of the question the task is waiting on, or None."""
+    with contextlib.suppress(OSError, ConfigError):
+        question = task_progress.read(directory)["question"]
+        return question["id"] if question else None
+    return None
+
+
+def closed_window(directory, shown):
+    """What a closed window means: the number of a question to ask in a new one, or None.
+
+    Before the first Yes, or when it was closed while showing the question, nobody answers: it is marked
+    "closed". After a Yes the task goes on, and only a question that no window has shown needs one.
+    """
+    try:
+        with task_progress.locked(directory):  # ask() removes the mark under the same lock
+            state = task_progress.read(directory)
+            question = state["question"]
+            asked = question["id"] if question else None
+            answered = (directory / "answers.json").exists()
+            if not state["cancellable"] and (asked is None or (asked != shown and not answered)):
+                return asked
+            (directory / "closed").touch()
+    except (OSError, ConfigError):
+        with contextlib.suppress(OSError):  # unreadable state: the task must not wait for ever
+            (directory / "closed").touch()
+    return None
+
+
+def follow(directory, command, environment, window, reopen, codes=None):
     """Run the engine, keep its output in the state and record how it ended; False if that cannot be written.
 
     Once the engine runs, a state that cannot be written is no reason to leave it: closing its pipe would
     cut the action half way, and raising would send the same action to a terminal again.
     """
     output = task_progress.Output()
+    shown = None  # the last question a window had the chance to show
     try:
         engine = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL,  # noqa: S603 - fixed engine
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
@@ -98,9 +128,12 @@ def follow(directory, command, environment, window, codes=None):
                     dirty = False
             if running and not stopped:
                 closed = window.poll() is not None
-                if closed:
+                if not closed:
+                    shown = question_asked(directory) or shown
+                elif (asked := closed_window(directory, shown)) is not None:
+                    shown = asked  # a new window that is closed or does not start is no answer
                     with contextlib.suppress(OSError):
-                        (directory / "closed").touch()
+                        window = reopen()
                 if closed or (directory / "cancel").exists():
                     # Unreadable state: it may no longer be cancellable, so the engine goes on.
                     with contextlib.suppress(OSError, ConfigError):
@@ -140,14 +173,25 @@ def run_task(title, engine, window, *, ready_timeout=15, codes=None):
         return False
     environment = {**os.environ, task_progress.TASK_ENV: str(directory), "PYTHONUNBUFFERED": "1"}
     shown = None
+
+    def show():
+        """Open the window; one that does not get ready in time is closed."""
+        nonlocal shown
+        (directory / "ready").unlink(missing_ok=True)
+        shown = subprocess.Popen(window, env=environment, stdin=subprocess.DEVNULL)  # noqa: S603 - fixed window
+        if not wait_ready(directory, shown, ready_timeout):
+            shown.kill()
+            shown.wait(timeout=5)
+        return shown
+
     try:
         try:
-            shown = subprocess.Popen(window, env=environment, stdin=subprocess.DEVNULL)  # noqa: S603 - fixed window
+            show()
         except OSError:
             return False
-        if not wait_ready(directory, shown, ready_timeout):
+        if not (directory / "ready").exists():
             return False
-        if follow(directory, engine, environment, shown, codes):
+        if follow(directory, engine, environment, shown, show, codes):
             shown.wait()  # the result stays until the person closes it
         # Else the window would look busy for ever, without a Close button: it is closed below.
         return True
@@ -167,7 +211,8 @@ def main(arguments):
         with using_language(language):
             module = importlib.import_module(name)
             declared = module.WINDOW_ACTIONS.get(action)
-            if declared and component_ready(module, declared[0]):
+            if (declared and not getattr(module, "needs_terminal", lambda *_args: False)(action, value)
+                    and component_ready(module, declared[0])):
                 engine = [PYTHON, "-B", *ENGINES[name](language, action, value)]
                 window = [QUICKSHELL, "--no-color", "-p", str(ROOT / "shell/task.qml")]
                 codes = []
