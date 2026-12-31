@@ -398,9 +398,9 @@ class SwayReloadTests(unittest.TestCase):
                 signal.raise_signal(signum)
             return previous
 
-        with self.assertRaises(Stopped), patch.object(signal, "signal", install_then_stop):
-            with sway_reload.deferred_stop():
-                pass
+        with self.assertRaises(Stopped), patch.object(signal, "signal", install_then_stop), \
+                sway_reload.deferred_stop():
+            pass
         for signum in sway_reload.STOP_SIGNALS:
             self.assertIs(signal.getsignal(signum), stop)
 

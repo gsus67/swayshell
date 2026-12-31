@@ -23,8 +23,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el aislamiento de `swayshell.service` la omitía; ahora se crea antes de aplicarlo.
 - **Borrar la carpeta de módulos no cuesta el resto de los ajustes** (#677). En el siguiente arranque en el que
   haya que reconstruir la configuración, se dejan fuera los módulos que `config.json` nombra y ya no
-  están, y lo demás se conserva; `config.json` no se toca. Mientras sigan nombrados ahí, los cambios de
-  ajustes los señalan como desconocidos.
+  están, también los que solo figuran en `bar.overflow`, y lo demás se conserva; en `config.json` siguen
+  nombrados. Mientras sea así, los cambios de ajustes los señalan como desconocidos.
+- **La retirada de módulos antiguos se guarda aunque falten otros** (#677). Si `config.json` nombraba a la
+  vez módulos retirados y módulos que ya no están, la retirada no se guardaba y se repetía en cada
+  arranque.
+- **Cerrar la terminal no hace fallar la restauración** (#677). Si la terminal de una actualización ya está
+  cerrada, lo que se escriba al restaurar la versión anterior, también al aplicar y reiniciar, se descarta
+  en lugar de hacer fallar la orden.
 
 ## v0.1.139
 

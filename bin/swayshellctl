@@ -369,18 +369,9 @@ def absent_modules(raw, modules_dir):
         pass
     except OSError:
         return set()
-    if not isinstance(raw, dict):
-        return set()
-    modules, layout, bar = (raw.get(key) for key in ("modules", "layout", "bar"))
-    named = set(modules) if isinstance(modules, dict) else set()
-    sections = list(layout.values()) if isinstance(layout, dict) else []
-    if isinstance(bar, dict):
-        sections += [value for key, value in bar.items() if key in (*SECTIONS, "groups")]
-    for groups in sections:
-        if isinstance(groups, list):
-            named.update(key for group in groups if isinstance(group, list)
-                         for key in group if isinstance(key, str))
-    return named - {path.name for path in (ROOT / "shell/modules").iterdir() if path.is_dir()}
+    installed = {path.name for path in (ROOT / "shell/modules").iterdir() if path.is_dir()}
+    # The retired ones are not missing: they are removed for good, and saved.
+    return referenced_module_ids(retire_bar_modules(raw)) - installed
 
 
 @contextmanager
@@ -2381,8 +2372,10 @@ def execute(args, config_dir):
             else:
                 print(t("resolve.unknown_modules", ids=plain_text(", ".join(sorted(absent)), 180)),
                       file=sys.stderr)
-                # They are only left out of what is published: config.json is not written.
-                runtime, report, changed = recovered[0], recovered[1], None
+                # They are only left out of what is published: config.json keeps them. Only the retired
+                # modules are removed from it, or their removal would be repeated at every start.
+                retired = retire_bar_modules(raw)
+                runtime, report, changed = recovered[0], recovered[1], retired if retired is not raw else None
         undo = None
         spent, restored = [], []
         theme = None

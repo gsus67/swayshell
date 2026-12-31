@@ -15,7 +15,9 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -283,6 +285,40 @@ class ShellUpdateTests(unittest.TestCase):
         with using_language("en"), self.assertRaises(shell_update.UpdateError) as raised:
             shell_update.run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
         self.assertEqual(raised.exception.detail[1:], ("broken help", "Exit code: 3"))
+
+    @contextmanager
+    def closed_terminal(self):
+        """Leave the standard output and error on a terminal that has already been closed."""
+        master, terminal = os.openpty()
+        os.close(master)
+        saved = os.dup(1), os.dup(2)
+        try:
+            os.dup2(terminal, 1)
+            os.dup2(terminal, 2)
+            yield
+        finally:
+            os.dup2(saved[0], 1)
+            os.dup2(saved[1], 2)
+            for descriptor in (*saved, terminal):
+                os.close(descriptor)
+
+    def test_apply_and_restart_do_not_fail_writing_to_a_closed_terminal(self):
+        cli = self.root / "cli"
+        cli.write_text("#!/usr/bin/python3\nimport sys\nprint('out', flush=True)\n"
+                       "print('error', file=sys.stderr, flush=True)\n")
+        cli.chmod(0o700)
+        for action in ("apply", "restart"):
+            with self.subTest(action=action), self.closed_terminal():
+                shell_update.run_cli(cli, [str(cli), action], "startmenu.shell_update_restart_failed")
+
+    def test_what_the_restore_prints_to_a_closed_terminal_does_not_stop_it(self):
+        with patch.object(shell_update, "restore_checkpoint",
+                          side_effect=lambda *_: os.write(1, b"restoring\n")), \
+                patch.object(shell_update, "health_check"), patch.object(shell_update, "run_cli") as run_cli, \
+                patch.object(units, "source_hashes", return_value={}), patch.object(units, "restore"), \
+                self.closed_terminal():
+            shell_update.restore_version(SimpleNamespace(worktree=self.root), {}, self.root, ["restart"])
+        self.assertEqual(run_cli.call_args.args[1], ["restart"])
 
     def test_apply_failure_shows_the_command_and_exit_code(self):
         self.newer_version()

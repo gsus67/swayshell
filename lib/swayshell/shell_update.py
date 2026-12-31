@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import shlex
 import signal
 import stat
@@ -880,6 +881,7 @@ def restore_version(repo, checkpoint, directory, command, *, republish=False):
 
     `republish` is for a manual rollback: the saved runtime predates what was changed or revoked since.
     """
+    discard_closed_output()  # nothing printed on the way back may cut the recovery short
     # This process may predate the version being left: learn its units while they are still there.
     abandoned = units.source_hashes(repo.worktree)
     # An older sway-keys.sh rejects the panel actions that the bindings written for this one still send.
@@ -924,6 +926,19 @@ def health_check(repo):
             "startmenu.shell_update_health_failed")
 
 
+def discard_closed_output():
+    """Send the output to /dev/null once its terminal is closed: writing to it fails."""
+    poller = select.poll()
+    for descriptor in (1, 2):
+        poller.register(descriptor, select.POLLOUT)
+    closed = [descriptor for descriptor, events in poller.poll(0) if events & (select.POLLHUP | select.POLLERR)]
+    if closed:
+        null = os.open(os.devnull, os.O_WRONLY)
+        for descriptor in closed:
+            os.dup2(null, descriptor)
+        os.close(null)
+
+
 def run_cli(cli, command, error):
     try:
         if cli.resolve(strict=True) != cli:
@@ -940,6 +955,8 @@ def run_cli(cli, command, error):
         timeout = units.RESTART_BUDGET + 60 if command[-1] == "restart" else 120
         # --help only proves that the CLI starts: its text is noise on screen.
         quiet = command[-1] == "--help"
+        # The command inherits the output: in a closed terminal its first message would make it fail.
+        discard_closed_output()
         # Its own session: a signal to the updater's process group must not cut apply or restart short.
         result = subprocess.run(command, check=False, timeout=timeout, capture_output=quiet,  # noqa: S603 - validated absolute checkout CLI, fixed action
                                 start_new_session=True)
