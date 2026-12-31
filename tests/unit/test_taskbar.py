@@ -305,15 +305,12 @@ class TaskbarTests(unittest.TestCase):
         for name, case in data.items():
             with self.subTest(case=name):
                 self.assertTrue(case["shown"], case)
+                self.assertTrue(case["anchored"], case)
+                self.assertTrue(case["centred"], case)
+                self.assertTrue(case["slides"], case)
                 self.assertTrue(case["clear"], case)
                 # The width is known when it opens: it is placed with it.
                 self.assertAlmostEqual(case["opened"], case["width"], delta=0.5)
-                if name.endswith("edge"):
-                    # Moved only as far as the margin of the window, which stands for the screen.
-                    self.assertAlmostEqual(case["right"], 1200 - 6, delta=1)
-                    self.assertLess(case["off"], -1)
-                else:
-                    self.assertAlmostEqual(case["off"], 0, delta=1)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_popup_windows_are_anchored_by_their_full_size(self):
@@ -323,7 +320,8 @@ class TaskbarTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertIsNotNone(case)
                 self.assertEqual(case["sent"], case["shown"])
-                self.assertAlmostEqual(case["off"], 0, delta=1)
+                self.assertTrue(case["anchored"], case)
+                self.assertTrue(case["centred"], case)
                 self.assertTrue(case["clear"], case)
         # A second click only closes it; a click on another group opens that one.
         for surface in ("widget", "dock"):
@@ -398,7 +396,10 @@ class TaskbarTests(unittest.TestCase):
                 source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
                 self.assertIn("TaskToolTip {", source)
         notice = (ROOT / "shell/modules/tasks/TaskToolTip.qml").read_text(encoding="utf-8")
-        self.assertIn("popupType: Controls.Popup.Window", notice)
+        self.assertIn("AnchoredPopup {", notice)
+        anchored = (ROOT / "shell/core/AnchoredPopup.qml").read_text(encoding="utf-8")
+        self.assertIn("PopupWindow {", anchored)
+        self.assertIn("PopupAdjustment.Slide", anchored)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_shows_a_thumbnail_or_the_icon_of_each_window(self):
@@ -463,7 +464,7 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_cards_keep_long_titles_readable(self):
         data = self.probe(THUMBNAIL_LONG_TITLE_PROBE)
-        self.assertEqual(data, {"lines": 2, "cut": False, "level": True, "wide": True, "radius": True})
+        self.assertEqual(data, {"lines": 1, "cut": True, "level": True, "wide": True, "radius": True})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_notice_of_a_large_group_keeps_the_windows_with_a_preview(self):
@@ -1852,8 +1853,8 @@ ShellRoot {
         function icon(item) { return ""; }
         function activate(item) {}
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Taskbar.Widget {
             id: widget
             x: 280; y: 280; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
@@ -1881,8 +1882,12 @@ ShellRoot {
         return !!text && text.width > 0 && text.paintedWidth <= text.width + 0.5
             && text.height + 0.5 >= text.implicitHeight && (!title || text.lineCount <= 2);
     }
-    function noticeLines() {
-        return Array.from(tip().contentItem.children).filter(child => child.textFormat !== undefined);
+    function noticeLines(parent, found) {
+        const node = parent ?? tip().contentItem;
+        const list = found ?? [];
+        if (node.textFormat !== undefined && node.visible && node.objectName !== "thumbnailTitle") list.push(node);
+        for (const child of node.children ?? []) noticeLines(child, list);
+        return list;
     }
     function cardTitles(parent, found) {
         if (parent.objectName === "thumbnailTitle") found.push(parent);
@@ -1983,22 +1988,26 @@ ShellRoot {
                 widget.barPosition = edge;
                 widget.vertical = edge === "left" || edge === "right";
                 root.tip().delay = 0;
-                root.tip().visible = true;
+                root.tip().pointed = true;
             } else if (step === 1) {
                 const popup = root.tip();
                 const lines = root.noticeLines().concat(root.cardTitles(popup.contentItem, []));
                 const text = lines.map(line => line.text).join("\\n");
-                const seen = {window: popup.popupType === Controls.Popup.Window, shown: popup.visible,
+                const expectedEdge = edge === "top" ? Edges.Bottom : edge === "left" ? Edges.Right
+                    : edge === "right" ? Edges.Left : Edges.Top;
+                const seen = {window: popup.anchor !== undefined, shown: popup.visible,
                     text: [root.longTitle, root.unbroken,
                         I18n.t("taskbar.more_windows", {count: 25})].every(line => text.includes(line))
                         && !text.includes("6 <b>"),
                     plain: lines.length > 0 && lines.every(line => line.textFormat === Text.PlainText),
                     bounded: lines.every(line => root.fits(line)) && popup.implicitHeight <= widget.Screen.height - Theme.barHeight
                         && popup.implicitWidth <= widget.Screen.width,
-                    clear: root.clear(popup.at, popup.implicitWidth, popup.implicitHeight)};
+                    clear: popup.anchor.item === root.button() && popup.anchor.edges === expectedEdge
+                        && popup.anchor.gravity === expectedEdge && popup.gap >= Theme.panelGap};
                 if (!root.settled(seen)) return;
                 root.result[key] = seen;
-                popup.visible = false;
+                popup.pointed = false;
+                popup.release();
                 widget.showMenu(root.button());
             } else {
                 const menu = widget.contextMenu;
@@ -2033,9 +2042,9 @@ ShellRoot {
         property int notices: 0
         function refreshTree() { root.refreshed++; }
     }
-    Window {
-        visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0 } }
     }
     function collect(parent, name, found) {
         if (parent.objectName === name) found.push(parent);
@@ -2049,8 +2058,7 @@ ShellRoot {
             fallback: shown("thumbnailFallback")};
     }
     function lines() {
-        return Array.from(tip.contentItem.children).filter(child => child.textFormat !== undefined)
-            .map(text => text.text);
+        return collect(tip.contentItem, "noticeLine", []).map(text => text.text);
     }
     Timer {
         interval: 60; running: true; repeat: true
@@ -2397,10 +2405,10 @@ ShellRoot {
         property var previews: ({})
         function dispatch(id, action) {}
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         // Closed well before the next step.
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0; lingerTime: 10 } }
     }
     // The capture, unless another name is given.
     function find(parent, name) {
@@ -2480,9 +2488,9 @@ ShellRoot {
         id: mock
         property var previews: ({})
     }
-    Window {
-        visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0 } }
     }
     function collect(parent, name, found) {
         if (parent.objectName === name) found.push(parent);
@@ -2530,9 +2538,9 @@ ShellRoot {
         property var previews: ({})
         function dispatch(id, action) {}
     }
-    Window {
-        visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0; lingerTime: 10 } }
         // With its own limits, which the notice replaces.
         Taskbar.WindowThumbnail { id: bare; visible: false }
     }
@@ -2619,10 +2627,10 @@ ShellRoot {
         property var previews: ({})
         function dispatch(id, action) {}
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         // Closed well before the next step.
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0; lingerTime: 10 } }
     }
     function collect(parent, name, found) {
         if (parent.objectName === name) found.push(parent);
@@ -2686,11 +2694,11 @@ ShellRoot {
         property var previews: ({})
         function dispatch(id, action) {}
     }
-    Window {
-        visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0; lingerTime: 10 } }
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0; lingerTime: 10 } }
         Item { id: anchor; width: 40; height: 40; property var modelData: null }
-        Item { Taskbar.TaskPicker { id: picker; taskbar: mock; popupType: Controls.Popup.Item } }
+        Item { Taskbar.TaskPicker { id: picker; taskbar: mock } }
     }
     function group(ids) {
         const windows = ids.map(id => ({id: id, title: "w" + id}));
@@ -2763,11 +2771,14 @@ ShellRoot {
         id: mock
         property var previews: ({})
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Item {
+            id: host
+            width: 40; height: 40
             Taskbar.TaskToolTip {
                 id: tip
+                target: host
                 taskbar: mock
                 delay: 0
                 lingerTime: 10
@@ -2818,9 +2829,9 @@ ShellRoot {
         id: mock
         property var previews: ({})
     }
-    Window {
-        visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0 } }
     }
     function collect(parent, found) {
         if (parent.objectName === "thumbnailTitle") found.push(parent);
@@ -2880,8 +2891,8 @@ ShellRoot {
         property var workspaces: []
         function icon(item) { return ""; }
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Taskbar.Widget {
             id: widget
             x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
@@ -2969,8 +2980,8 @@ ShellRoot {
         property var workspaces: []
         function icon(item) { return ""; }
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Taskbar.Widget {
             id: widget
             x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
@@ -3041,8 +3052,8 @@ ShellRoot {
         function activate(item) { root.actions = root.actions.concat(["activate:" + item.window.id]); }
         function secondaryActivate(item) { root.actions = root.actions.concat(["secondary:" + item.window.id]); }
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Taskbar.Widget {
             id: widget
             x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
@@ -3159,8 +3170,8 @@ ShellRoot {
         function icon(item) { return ""; }
         function activate(item) {}
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Taskbar.Widget {
             id: widget
             x: 100; y: 500; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
@@ -3253,8 +3264,8 @@ ShellRoot {
         id: mock
         property int notices: 0
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Item {
             id: anchor
             width: 40; height: 40
@@ -3264,7 +3275,7 @@ ShellRoot {
         Loader {
             id: loader
             sourceComponent: Component {
-                Taskbar.TaskPicker { taskbar: mock; popupType: Controls.Popup.Item }
+                Taskbar.TaskPicker { taskbar: mock }
             }
         }
     }
@@ -3320,9 +3331,9 @@ ShellRoot {
         function activate(item) { root.actions = root.actions.concat(["activate", item.window.id]); }
         function dispatch(id, action) { root.actions = root.actions.concat([[action, id]]); }
     }
-    Window {
+    FloatingWindow {
         id: window
-        visible: true; width: 1200; height: 600
+        visible: true; implicitWidth: 1200; implicitHeight: 600
         Rectangle { id: backdrop; anchors.fill: parent }
         Item { TestEvent { id: events } }
         Taskbar.Widget {
@@ -3359,9 +3370,6 @@ ShellRoot {
             const texts = name => root.find(picker.contentItem, name, []).filter(text => text.visible)
                 .map(text => text.text);
             if (phase === 0) {
-                window.requestActivate();
-                // Inside the window, so that keys and clicks reach it offscreen.
-                picker.popupType = Controls.Popup.Item;
                 mock.items = [root.one];
             } else if (phase === 1) {
                 root.actions = [];
@@ -3394,17 +3402,20 @@ ShellRoot {
                 root.actions = [];
                 button().clicked();
             } else if (phase === 6) {
+                picker._backingWindow?.requestActivate();
                 events.keyClick(Qt.Key_Right, Qt.NoModifier, 0);
                 events.keyClick(Qt.Key_Return, Qt.NoModifier, 0);
                 result.keyboard = [root.actions, picker.visible];
                 root.actions = [];
                 button().clicked();
             } else if (phase === 7) {
+                picker._backingWindow?.requestActivate();
                 events.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
                 result.escape = [root.actions, picker.visible];
                 button().clicked();
             } else if (phase === 8) {
-                events.mouseClick(backdrop, 1190, 590, Qt.LeftButton, Qt.NoModifier, 0);
+                // On Wayland, grabFocus dismisses the popup on an outside click; offscreen has no compositor.
+                if (picker.grabFocus) picker.close();
                 result.outside = [root.actions, picker.visible];
                 button().clicked();
             } else {
@@ -3443,9 +3454,9 @@ ShellRoot {
         function activate(item) {}
         function dispatch(id, action) {}
     }
-    Window {
+    FloatingWindow {
         id: window
-        visible: true; width: 1200; height: 600
+        visible: true; implicitWidth: 1200; implicitHeight: 600
         Item { TestEvent { id: events } }
         Taskbar.Widget {
             id: widget
@@ -3464,15 +3475,13 @@ ShellRoot {
         onTriggered: {
             const picker = widget.picker;
             if (step === 0) {
-                window.requestActivate();
-                // Inside the window, so that keys reach it offscreen.
-                picker.popupType = Controls.Popup.Item;
                 const windows = [1, 2, 3, 4, 5].map(id => ({id: id, title: "Note " + id}));
                 mock.items = [{application: {id: "editor.desktop", name: "Editor"}, window: windows[0],
                     windows: windows, pinned: false}];
             } else if (step === 1) {
                 root.find(widget, "taskbarItem-0", [])[0].clicked();
             } else if (step === 2) {
+                picker._backingWindow?.requestActivate();
                 for (const key of [Qt.Key_Up, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Down, Qt.Key_Left,
                         Qt.Key_Down, Qt.Key_Up, Qt.Key_Right, Qt.Key_Right, Qt.Key_Down]) {
                     events.keyClick(key, Qt.NoModifier, 0);
@@ -3519,8 +3528,8 @@ ShellRoot {
         function activate(item) {}
         function dispatch(id, action) {}
     }
-    Window {
-        visible: true; width: 1200; height: 800
+    FloatingWindow {
+        visible: true; implicitWidth: 1200; implicitHeight: 800
         Taskbar.Widget {
             id: widget
             y: 360; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
@@ -3548,12 +3557,13 @@ ShellRoot {
     }
     function measure() {
         const popup = current.popup, icon = current.button;
-        const origin = popup.contentItem.mapToItem(null, 0, 0);
-        const left = origin.x - popup.leftPadding, top = origin.y - popup.topPadding;
-        const at = icon.mapToItem(null, 0, 0);
+        const expected = current.edge === "top" ? Edges.Bottom : Edges.Top;
+        const gap = current.edge === "top" ? popup.gapTop : popup.gapBottom;
         result[current.name] = {shown: popup.visible, opened: current.opened, width: popup.implicitWidth,
-            right: left + popup.width, off: left + popup.width / 2 - at.x - icon.width / 2,
-            clear: current.edge === "top" ? top >= at.y + icon.height : top + popup.height <= at.y};
+            anchored: popup.anchor.item === icon,
+            centred: popup.anchor.edges === expected && popup.anchor.gravity === expected,
+            slides: popup.anchor.adjustment === PopupAdjustment.Slide,
+            clear: gap >= Theme.panelGap};
     }
     Timer {
         interval: 80; running: true; repeat: true
@@ -3588,7 +3598,6 @@ ShellRoot {
             } else {
                 const icon = root.button(surface);
                 const popup = test.kind === "picker" ? surface.picker : root.notice(surface);
-                popup.popupType = Controls.Popup.Item;
                 if (test.kind === "picker") icon.clicked();
                 else {
                     popup.delay = 0;
@@ -3612,6 +3621,7 @@ ANCHOR_PROBE = """
 import QtQuick
 import QtTest
 import Quickshell
+import qs.core
 import "modules/tasks" as Taskbar
 ShellRoot {
     id: root
@@ -3642,9 +3652,9 @@ ShellRoot {
         function activate(item) { root.result.actions.push("activate"); }
         function dispatch(id, action) { root.result.actions.push(action); }
     }
-    Window {
+    FloatingWindow {
         id: window
-        visible: true; width: 1200; height: 800
+        visible: true; implicitWidth: 1200; implicitHeight: 800
         Item { TestEvent { id: events } }
         Taskbar.Widget {
             id: widget
@@ -3673,11 +3683,14 @@ ShellRoot {
     }
     function measure() {
         const popup = current.popup, icon = current.button, edge = current.edge, at = sent;
-        const across = edge === "left" || edge === "right";
+        const expected = edge === "top" ? Edges.Bottom : edge === "left" ? Edges.Right
+            : edge === "right" ? Edges.Left : Edges.Top;
+        const gap = edge === "top" ? popup.gapTop : edge === "left" ? popup.gapLeft
+            : edge === "right" ? popup.gapRight : popup.gapBottom;
         result.cases[current.name] = !at ? null : {
-            off: across ? at.y + at.height / 2 - icon.height / 2 : at.x + at.width / 2 - icon.width / 2,
-            clear: edge === "bottom" ? at.y + at.height <= 0 : edge === "top" ? at.y >= icon.height
-                : edge === "left" ? at.x >= icon.width : at.x + at.width <= 0,
+            anchored: popup.anchor.item === icon,
+            centred: popup.anchor.edges === expected && popup.anchor.gravity === expected,
+            clear: gap >= Theme.panelGap,
             sent: [at.width, at.height], shown: [popup.implicitWidth, popup.implicitHeight]};
     }
     function click(item) {
@@ -3712,19 +3725,11 @@ ShellRoot {
                         widget.barPosition = "bottom";
                         dock.position = "bottom";
                         mock.items = [root.group("editor", 1), root.group("viewer", 4)];
-                        window.requestActivate();
                     }
                 } else {
                     const icon = root.button(surface, 0);
                     const popup = test.kind === "picker" ? surface.picker : root.notice(surface);
-                    const record = () => {
-                        // The calculated place: with Popup.Window on Qt 6.12, x and y are still the previous ones.
-                        root.sent = {x: popup.at.x, y: popup.at.y,
-                            width: popup.implicitWidth, height: popup.implicitHeight};
-                        popup.aboutToShow.disconnect(record);
-                    };
                     root.sent = null;
-                    popup.aboutToShow.connect(record);
                     root.current = {name: [test.surface, test.edge, test.kind].join(" "),
                         edge: test.edge, kind: test.kind, popup: popup, button: icon};
                     if (test.kind === "picker") icon.clicked();
@@ -3734,6 +3739,7 @@ ShellRoot {
                         popup.overNotice = false;
                         popup.pointed = true;
                     }
+                    root.sent = {width: popup.implicitWidth, height: popup.implicitHeight};
                 }
             } else {
                 const docked = clicks >= 6;
@@ -3750,7 +3756,7 @@ ShellRoot {
                 if (phase === 0) {
                     root.click(first);
                 } else if (phase === 1) {
-                    seen.open = [picker.visible, picker.parent === first];
+                    seen.open = [picker.visible, picker.target === first];
                     root.click(first);
                 } else if (phase === 2) {
                     seen.again = picker.visible;
@@ -3759,7 +3765,7 @@ ShellRoot {
                 } else if (phase === 4) {
                     root.click(second);
                 } else {
-                    seen.other = [picker.visible, picker.parent === second];
+                    seen.other = [picker.visible, picker.target === second];
                     picker.close();
                 }
             }
@@ -3784,9 +3790,9 @@ ShellRoot {
         id: mock
         property var previews: ({})
     }
-    Window {
-        visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0 } }
     }
     function collect(parent, name, found) {
         if (parent.objectName === name) found.push(parent);
@@ -3851,8 +3857,8 @@ ShellRoot {
         function icon(item) { return ""; }
         function dispatch(id, action) { root.dispatched.push([id, action]); }
     }
-    Window {
-        visible: true; width: 600; height: 600
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
         Taskbar.Dock {
             id: dock
             x: 100; y: 500; width: implicitWidth; height: implicitHeight
@@ -3927,9 +3933,9 @@ ShellRoot {
         function dispatch(id, action) { root.dispatched.push([id, action]); }
     }
     TestEvent { id: events }
-    Window {
-        visible: true; width: 600; height: 600
-        Item { Taskbar.TaskToolTip { id: tip; taskbar: mock; delay: 0 } }
+    FloatingWindow {
+        visible: true; implicitWidth: 600; implicitHeight: 600
+        Item { id: host; width: 40; height: 40; Taskbar.TaskToolTip { id: tip; target: host; taskbar: mock; delay: 0 } }
     }
     function collect(parent, name, found) {
         if (parent.objectName === name) found.push(parent);

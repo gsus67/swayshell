@@ -92,11 +92,10 @@ Rectangle {
     TaskPicker {
         id: windowPicker
         objectName: "dockPicker"
+        edge: dock.position
+        gap: dock.padding + Theme.panelGap
         taskbar: dock.taskbar
         maximumHeight: dock.Screen.height - dock.thickness - 2 * Theme.panelGap
-        readonly property var at: parent ? dock.popupOffset(parent, implicitWidth, implicitHeight, true) : null
-        x: at?.x ?? 0
-        y: at?.y ?? 0
     }
 
     // Menus and tooltips open away from the screen edge.
@@ -244,7 +243,7 @@ Rectangle {
                 // Another entry lands under the pointer: the pressed one no longer hides its notice.
                 // Not when the list changes length: those buttons are about to be rebuilt.
                 onNoticeKeyChanged: {
-                    if (windowPicker.parent === button) windowPicker.close();
+                    if (windowPicker.target === button) windowPicker.close();
                     if (titleTip.pointed && built === dock.generation && dock.entries.length === dock.shown
                             && dock.dismissed !== noticeKey)
                         dock.dismissed = "";
@@ -345,9 +344,9 @@ Rectangle {
                 TaskToolTip {
                     id: titleTip
                     objectName: "dockToolTip"
-                    readonly property var at: dock.popupOffset(button, implicitWidth, implicitHeight, true)
-                    x: at.x
-                    y: at.y
+                    target: button
+                    edge: dock.position
+                    gap: dock.padding + Theme.panelGap
                     entry: button.modelData
                     taskbar: dock.taskbar
                     iconSource: button.iconSource

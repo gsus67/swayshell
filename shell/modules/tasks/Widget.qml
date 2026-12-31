@@ -62,14 +62,19 @@ BarModule {
         onWidthChanged: widget.placeMenu()
     }
 
+    function barGap(button: var): int {
+        const side = barPosition === "left" || barPosition === "right";
+        const extent = button ? (side ? button.width : button.height) : Theme.controlHeight;
+        return Theme.panelGap + Math.max(0, Math.ceil((Theme.barHeight - extent) / 2));
+    }
+
     TaskPicker {
         id: windowPicker
         objectName: "taskbarPicker"
+        edge: widget.barPosition
+        gap: widget.barGap(target)
         taskbar: widget.taskbar
         maximumHeight: widget.Screen.height - Theme.barHeight - widget.barMargin - 2 * Theme.panelGap
-        readonly property var at: parent ? widget.popupOffset(parent, implicitWidth, implicitHeight, true) : null
-        x: at?.x ?? 0
-        y: at?.y ?? 0
     }
 
     // Menus and tooltips open away from the bar, towards the middle of the screen, clear of every icon.
@@ -191,7 +196,7 @@ BarModule {
                 // Another entry lands under the pointer: the pressed one no longer hides its notice.
                 // Not when the list changes length: those buttons are about to be rebuilt.
                 onNoticeKeyChanged: {
-                    if (windowPicker.parent === button) windowPicker.close();
+                    if (windowPicker.target === button) windowPicker.close();
                     if (titleTip.pointed && built === widget.generation && widget.entries.length === widget.shown
                             && widget.dismissed !== noticeKey)
                         widget.dismissed = "";
@@ -302,9 +307,9 @@ BarModule {
                 TaskToolTip {
                     id: titleTip
                     objectName: "taskbarToolTip"
-                    readonly property var at: widget.popupOffset(button, implicitWidth, implicitHeight, true)
-                    x: at.x
-                    y: at.y
+                    target: button
+                    edge: widget.barPosition
+                    gap: widget.barGap(button)
                     entry: button.modelData
                     taskbar: widget.taskbar
                     iconSource: button.iconSource

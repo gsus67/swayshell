@@ -47,9 +47,9 @@ Rectangle {
     property bool keyboard: false
     readonly property bool lit: activeFocus || (hover.hovered && !keyboard)
     color: lit ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
-        : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, hover.hovered ? 0.1 : 0.04)
-    border.width: lit ? Math.max(2, Theme.borderWidth) : Math.max(1, Theme.borderWidth)
-    border.color: lit ? Theme.accent : hover.hovered ? Theme.muted : Theme.panelOutline
+        : hover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.08) : Theme.clear
+    border.width: lit ? Math.max(2, Theme.borderWidth) : 0
+    border.color: Theme.accent
     Accessible.role: Accessible.Button
     Accessible.name: title || I18n.t("taskbar.activate")
     Accessible.description: old ? I18n.t("taskbar.last_picture") : ""
@@ -105,13 +105,8 @@ Rectangle {
         x: thumbnail.padding
         y: thumbnail.padding
         width: thumbnail.width - 2 * thumbnail.padding
-        // Room for two lines whatever the title, so the pictures of a row stay level.
-        height: Math.max(thumbnail.iconSize, closer.height, label.implicitHeight,
-            2 * Math.ceil(metrics.lineSpacing))
-        FontMetrics {
-            id: metrics
-            font: label.font
-        }
+        // Single-line header: icon, elided title and close button kept aligned across a row.
+        height: Math.max(thumbnail.iconSize, closer.height, label.implicitHeight)
         AppIcon {
             id: mark
             anchors.verticalCenter: parent.verticalCenter
@@ -128,8 +123,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: thumbnail.title
             textFormat: Text.PlainText
-            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-            maximumLineCount: 2
+            maximumLineCount: 1
             elide: Text.ElideRight
             color: Theme.text
             font.family: Theme.fontFamily
@@ -142,6 +136,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.rowHeight
             height: Theme.rowHeight
+            opacity: hover.hovered || thumbnail.hasKeyboard ? 1 : 0
             label: "✕"
             description: thumbnail.title
                 ? I18n.t("taskbar.close_named", {title: thumbnail.title}) : I18n.t("taskbar.close")
