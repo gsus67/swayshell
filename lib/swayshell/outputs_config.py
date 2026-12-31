@@ -29,7 +29,7 @@ WORD = re.compile(rb"\"[^\"]*\"|'[^']*'|[^\s\"']+")
 UNSAFE = frozenset("\"'\\$;,{}")
 ENTRY = re.compile(
     rb'output "([^"]*)" (?:disable|enable(?: (?:mode(?: --custom)? [0-9x@.Hz]+|scale [0-9.]+'
-    rb"|transform [0-9a-z-]+|position -?[0-9]+ -?[0-9]+))*)"
+    rb"|transform [0-9a-z-]+|position -?[0-9]+ -?[0-9]+|adaptive_sync (?:on|off)))*)"
 )
 GEOMETRY = frozenset((b"mode", b"modeline", b"resolution", b"res", b"position", b"pos", b"scale",
                       b"transform", b"enable", b"disable", b"toggle"))

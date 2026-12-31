@@ -44,6 +44,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Instalador: avisos de Bluetooth** (#557). Con un adaptador PCIe o UART que sigue sin controlador tras
   instalar su firmware, avisa de que hay que reiniciar. Si el adaptador está bloqueado por rfkill, lo dice e
   indica cómo desbloquearlo; no lo desbloquea.
+- **Escritorio, correcciones de una auditoría.** Al guardar las pantallas se conservan las
+  desconectadas con sincronización adaptativa. El bloqueo por inactividad se vuelve a lanzar si el
+  archivo ya está al día pero no está en marcha, no espera sin límite a otro escritor y solo detiene
+  sus propios procesos. Un enlace roto en `~/.sway/config` ya no tapa la configuración que carga Sway, y
+  los `include` con variables compuestas o con guion, o a través de carpetas enlazadas, se leen bien.
+  El monitor de recursos borra su perfil temporal al cerrar la ventana. El tema de la terminal y la
+  carpeta de las tareas largas validan lo que reciben, y la información del sistema tolera datos
+  dañados.
+- **Enlace roto en `~/.sway/config` al instalar y desinstalar** (#695). El instalador ya no lo toma
+  por la configuración de Sway: usa la de `~/.config/sway/config` y deja el enlace como está. Las
+  pruebas de fondos ya no dependen del `swayidle` del equipo.
 
 ## v0.1.139
 
