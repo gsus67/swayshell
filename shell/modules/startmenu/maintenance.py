@@ -351,7 +351,8 @@ AI_URLS = {
     "opencode": "https://opencode.ai/",
     "pi": "https://pi.dev/",
 }
-# Entries with a packaged icon (shell/icons/web) and the page it was taken from; only scripts/bundle-icons.py reads the URLs.
+# Entry ids and their official page, for the icons in shell/icons/web; only scripts/bundle-icons.py reads the URLs.
+# Not every entry has a packaged icon: those listed in shell/icons/web/PENDIENTES.tsv do not have one yet.
 ALL_WEB_ICON_URLS = {
     "steam": STEAM_URL,
     "lutris": LUTRIS_URL,

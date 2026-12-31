@@ -225,6 +225,26 @@ class BundledIconsTests(unittest.TestCase):
             self.assertEqual(main([entry_id]), 1)
         store.assert_not_called()
 
+    def test_bundle_script_skips_pending_entries_unless_named(self):
+        script = self.bundle_script()
+        main = script["main"]
+        entries = set(script["maintenance"].ALL_WEB_ICON_URLS)
+        pending = {row[0] for row in pending_icons()}
+        self.assertTrue(pending)
+        for arguments, expected in (([], entries - pending), (["--force"], entries - pending),
+                                    ([min(pending)], {min(pending)})):
+            visited = []
+
+            def best_remote(entry_id, _url, *, visited=visited):
+                visited.append(entry_id)
+                return "", b""
+
+            with self.subTest(arguments=arguments), \
+                    patch.dict(main.__globals__, {"best_remote": best_remote}), \
+                    patch("sys.stdout", new=io.StringIO()):
+                main(arguments)
+                self.assertEqual(set(visited), expected)
+
     def test_converting_a_tile_icon_is_bounded_in_time(self):
         script = self.bundle_script()
         limit = 30  # seconds for each conversion, as docs/STARTMENU.md states

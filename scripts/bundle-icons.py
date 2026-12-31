@@ -2,6 +2,9 @@
 
 Usage: python3 scripts/bundle-icons.py [--force] [entry-id ...]
 
+Without entry ids, the entries listed in shell/icons/web/PENDIENTES.tsv are skipped: their mark and
+licence are not verified yet, so they are only downloaded when named.
+
 Needs network access and the system curl. For each entry the candidate direct
 image URLs (CANDIDATES) are tried first, then the entry's own site (page icons,
 apple-touch-icon and manifest icons) and a few well-known paths on its origin.
@@ -186,6 +189,12 @@ def existing(directory, entry_id):
     return unused or (None, "", b"")
 
 
+def pending_entries(directory):
+    """Entry ids listed in PENDIENTES.tsv: no verified icon yet."""
+    listed = (directory / "PENDIENTES.tsv").read_text(encoding="utf-8").splitlines()
+    return {line.split("\t", 1)[0] for line in listed}
+
+
 def store(directory, entry_id, extension, data):
     directory.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=f".{entry_id}-", dir=directory)
@@ -208,7 +217,7 @@ def main(arguments):
         return 2
     directory = webicons.BUNDLED_DIR
     failed = []
-    for entry_id in wanted or sorted(entries):
+    for entry_id in wanted or sorted(set(entries) - pending_entries(directory)):
         extension, data = best_remote(entry_id, entries[entry_id])
         if not extension:
             print(f"{entry_id}: no icon of at least {webicons.MIN_RASTER_EDGE}px found")

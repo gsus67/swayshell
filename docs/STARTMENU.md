@@ -1260,6 +1260,14 @@ cumplen la lista blanca descrita abajo: esas marcas hay que adaptarlas a mano.
 Las pruebas fallan si algún icono empaquetado es un PNG menor de 64 px o un SVG
 que no la cumple.
 
+Las filas del menú que no representan una aplicación concreta (`menu-*.svg` y
+`toolchain.svg`) usan dibujos propios de swayshell, no oficiales y bajo la
+licencia del repositorio. Las entradas que aún no tienen icono figuran en
+`shell/icons/web/PENDIENTES.tsv` con su destino, su URL oficial y la licencia
+por verificar. Sin indicar ids, el script las salta; para descargar una hay que
+nombrarla, comprobar la marca y su licencia, acreditarla en
+`shell/icons/CREDITS` y quitar su línea de la lista.
+
 Los iconos de aplicaciones conocidas del sistema (Archivos, Mousepad, mpv, foot,
 imv, btop, Chromium y los genéricos del tema) están en `shell/icons/system/`,
 con créditos y licencias en `shell/icons/CREDITS` y `shell/icons/licenses/`.
