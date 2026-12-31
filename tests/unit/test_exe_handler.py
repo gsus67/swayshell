@@ -163,7 +163,7 @@ class ExeHandlerTests(unittest.TestCase):
         config.write_text(previous)
 
         def xdg(args, env, *, required=False):
-            if args[0] == exe_handler.UPDATE_DATABASE:
+            if args[0] in {exe_handler.UPDATE_DATABASE, exe_handler.UPDATE_MIME}:
                 return ""
             self.assertEqual(args[:3], [exe_handler.XDG_MIME, "default", exe_handler.DESKTOP_ID])
             self.assertNotIn(exe_handler.MIME_TYPES[0], args[3:])
@@ -214,20 +214,28 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["uninstall"]), 0)
             self.assertFalse(package.exists())
 
-    def test_another_application_chosen_for_exe_keeps_the_system_type(self):
+    def test_our_exe_type_is_added_without_replacing_any_chosen_application(self):
         def xdg(args, env, *, required=False):
             if args[0] == exe_handler.XDG_MIME:
                 (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
                     "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
             return ""
 
-        for mime in exe_handler.PE_TYPES:
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        for mime in (*exe_handler.PE_TYPES, exe_handler.EXE_TYPE):
             defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
             defaults[mime] = "chosen.desktop"
+            config.write_text(f"[Default Applications]\n{mime}=chosen.desktop;\n")
             with self.subTest(mime=mime), patch.object(exe_handler, "xdg", side_effect=xdg), \
                     patch.object(exe_handler, "current_defaults", return_value=defaults):
                 exe_handler.install()
-                self.assertFalse(exe_handler.mime_package_path().exists())
+                # The package also stays for a choice made for our type, which would be void without it.
+                self.assertTrue(exe_handler.mime_package_path().exists())
+                lines = config.read_text().splitlines()
+                self.assertIn(f"{mime}=chosen.desktop;", lines)
+                self.assertEqual(f"{exe_handler.EXE_TYPE}={exe_handler.DESKTOP_ID};" in lines,
+                                 mime != exe_handler.EXE_TYPE)
 
     @unittest.skipUnless(os.access(exe_handler.UPDATE_MIME, os.X_OK) and os.access("/usr/bin/gio", os.X_OK),
                          "needs update-mime-database and gio")
@@ -237,9 +245,21 @@ class ExeHandlerTests(unittest.TestCase):
         target = self.root / "GAME.EXE"
         target.write_bytes(b"MZ" + bytes(126))
         target.chmod(0o755)
-        output = subprocess.run(["/usr/bin/gio", "info", "-a", "standard::content-type", str(target)],
-                                env=env, capture_output=True, text=True, check=True, timeout=10).stdout
-        self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", output)
+
+        def info(path):
+            return subprocess.run(  # noqa: S603 - fixed executable, test-owned path, no shell
+                ["/usr/bin/gio", "info", "-a", "standard::content-type", str(path)],
+                env=env, capture_output=True, text=True, check=True, timeout=10).stdout
+
+        self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(target))
+        # Text that merely starts with MZ has no null byte: its name still decides.
+        for name, content in (("notes.md", b"MZ are two letters\n"), ("data.json", b'MZ{"a": 1}\n')):
+            with self.subTest(name=name):
+                text = self.root / name
+                text.write_bytes(content)
+                output = info(text)
+                self.assertIn("standard::content-type: ", output)
+                self.assertNotIn(exe_handler.EXE_TYPE, output)
 
     def test_no_script_copy_is_installed_and_the_one_left_by_earlier_versions_is_removed(self):
         copy = self.root / "data/swayshell/swayshell-run-exe.sh"
@@ -510,6 +530,7 @@ class ExeHandlerTests(unittest.TestCase):
         chosen = dict.fromkeys(exe_handler.MIME_TYPES, "chosen.desktop")
 
         with patch.object(exe_handler, "UPDATE_DATABASE", str(tool)), \
+                patch.object(exe_handler, "UPDATE_MIME", str(tool)), \
                 patch.object(exe_handler, "current_defaults", return_value=chosen), \
                 patch.object(exe_thumbnail, "setup") as setup:
             exe_handler.install()

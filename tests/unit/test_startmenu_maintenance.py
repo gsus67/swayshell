@@ -3917,7 +3917,7 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertFalse(self.desktop.exists())
             self.assertEqual(config.read_text(), previous)
             self.assertEqual(other_desktop.read_text(), "[Desktop Entry]\nName=Other Handler\n")
-            self.assertEqual(call.call_count, 3)
+            self.assertEqual(call.call_count, 5)
 
     def test_registration_rejects_foreign_files_and_links_with_reserved_names(self):
         foreign = self.home / "foreign"

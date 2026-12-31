@@ -190,9 +190,9 @@ class CiPolicyTest(unittest.TestCase):
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
         commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
         install, = [line for line in commands if line.startswith("dnf install ")]
-        for package in ("xdg-utils", "desktop-file-utils"):
+        for package in ("xdg-utils", "desktop-file-utils", "shared-mime-info"):
             self.assertIn(package, install.split())
-        for tool in ("xdg-mime", "update-desktop-database"):
+        for tool in ("xdg-mime", "update-desktop-database", "update-mime-database"):
             self.assertIn(f"command -v {tool}", commands)
 
     def test_unit_tells_the_tests_they_run_in_ci(self):

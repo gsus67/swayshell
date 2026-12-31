@@ -373,6 +373,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=pulseaudio-utils [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [update-mime-database]=shared-mime-info
             [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
             [getenforce]=libselinux-utils [getsebool]=libselinux-utils [matchpathcon]=libselinux-utils
             [sestatus]=policycoreutils [setsebool]=policycoreutils
@@ -419,6 +420,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [pactl]=libpulse [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [pidwait]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [update-mime-database]=shared-mime-info
             [restorecon]=policycoreutils [semanage]=selinux-python
             [getenforce]=libselinux [getsebool]=libselinux [matchpathcon]=libselinux
             [sestatus]=policycoreutils [setsebool]=policycoreutils

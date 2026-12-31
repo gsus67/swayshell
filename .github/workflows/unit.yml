@@ -48,6 +48,7 @@ jobs:
           test -f /usr/lib/firewalld/services/ssh.xml
           command -v xdg-mime
           command -v update-desktop-database
+          command -v update-mime-database
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # El proyecto se niega a ejecutarse como root: las pruebas van con un usuario sin privilegios.
       - name: Exercise Python and QML state validation regressions

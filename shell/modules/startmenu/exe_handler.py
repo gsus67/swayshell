@@ -44,7 +44,9 @@ MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/st
     <comment xml:lang="en">Windows program</comment>
     <generic-icon name="application-x-executable"/>
     <glob pattern="*.exe" weight="90"/>
-    <magic priority="90"><match type="string" offset="0" value="MZ"/></magic>
+    <magic priority="90">
+      <match type="string" offset="0" value="MZ"><match type="string" offset="2:64" value="\\0"/></match>
+    </magic>
   </mime-type>
 </mime-info>
 """.encode()
@@ -280,8 +282,6 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 raise OSError("Default applications changed during confirmation")
             types = tuple(mime for mime in MIME_TYPES if not preserve_other or not expected[mime]
                           or expected[mime] == DESKTOP_ID)
-            # Another application chosen for .exe stays in charge of those files.
-            override = set(PE_TYPES) <= set(types)
             with tempfile.TemporaryDirectory(dir=directory, prefix=".swayshell-run-exe-") as staging:
                 if types:
                     xdg([*set_default[:3], *types], {**env, "XDG_CONFIG_HOME": staging,
@@ -306,9 +306,10 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                     xdg(refresh, env)
                 raise
             opt_out.unlink(missing_ok=True)
-            set_mime_override(override, env)
-            if override:
-                update_thumbnailer()
+            # Even with another application chosen for the system types: a file manager would still
+            # run an executable .exe itself. A choice made for our own type is kept (not in types).
+            set_mime_override(True, env)
+            update_thumbnailer()
         else:
             write_file(opt_out, b"", 0o600, replace=True)
             updated = update_defaults(previous)
