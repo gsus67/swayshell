@@ -15,7 +15,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   encuentra **Ajustes** también por pantallas, monitor, resolución y brillo, en español e inglés,
   solo con ese módulo activado.
 - **La página Pantalla de Ajustes se desplaza** (#214) cuando no cabe, con el texto grande o en una
-  pantalla baja: la vista sigue al foco del teclado y Re Pág y Av Pág la mueven.
+  pantalla baja: la vista sigue al foco del teclado, deja también a la vista, si cabe, la línea que
+  describe el control, y Re Pág y Av Pág la mueven desde cualquier punto de Ajustes, pestañas
+  incluidas.
 
 ## v0.1.144
 

@@ -445,6 +445,50 @@ HEIGHT_PROBE = PROBE_HEAD + r'''
                 name + " is in view: " + top + " + " + item.height + " of " + scroll.height);
         }
     }
+    function inside(item, ancestor) {
+        for (let current = item; current; current = current.parent)
+            if (current === ancestor)
+                return true;
+        return false;
+    }
+    function checkPageKeys(scroll, where) {
+        // Tab may have left the view anywhere.
+        scroll.contentY = 0;
+        keys.keyClick(Qt.Key_PageDown);
+        const down = scroll.contentY;
+        check(down > 0, "Page Down scrolls from " + where);
+        keys.keyClick(Qt.Key_PageUp);
+        check(scroll.contentY < down, "Page Up goes back from " + where);
+    }
+    // Back with Shift+Tab: each control shows the line that describes it, when both fit.
+    function checkHeadings(scroll, page) {
+        // From the end, so that every control is reached from below.
+        scroll.contentY = scroll.contentHeight - scroll.height;
+        const groups = [
+            ["settingsTextSizeTitle", [130, 115, 100].map(value => "settingsTextSize-" + value), true],
+            ["settingsScreenOffTitle", [30, 15, 10, 5, 1, 0].map(value => "settingsScreenOff-" + value), true],
+            // The line of the Displays button may wrap to more than the lowest view holds.
+            ["settingsDisplaysNote", ["settingsDisplays"], false]];
+        for (const [title, names, mustFit] of groups) {
+            const heading = find(page, title);
+            check(heading && heading.visible, title + " is shown");
+            let fits = false;
+            for (const name of names) {
+                for (let turn = 0; turn < 40 && win.activeFocusItem?.objectName !== name; turn++)
+                    keys.keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+                const item = win.activeFocusItem;
+                check(item?.objectName === name, "Shift+Tab reaches " + name);
+                const top = item.mapToItem(scroll, 0, 0).y;
+                const headingTop = heading.mapToItem(scroll, 0, 0).y;
+                check(top >= -0.5 && top + item.height <= scroll.height + 0.5, name + " is in view going back");
+                fits = top + item.height - headingTop <= scroll.height + 0.5;
+                if (fits)
+                    check(headingTop >= -0.5, title + " is in view from " + name + ": " + headingTop);
+            }
+            // The last one of each group is in its first row, right below the title.
+            check(fits || !mustFit, title + " fits with " + names[names.length - 1]);
+        }
+    }
     Component.onCompleted: {
         Theme.textScale = TEXT_SCALE;
         win.height = SCREEN_HEIGHT;
@@ -455,6 +499,11 @@ HEIGHT_PROBE = PROBE_HEAD + r'''
         running: true; interval: 100; repeat: true
         property int ticks: 0
         property int phase: 0
+        property real full: 0
+        // Lower, so that the page overflows whatever the fonts of the machine measure.
+        function lower(scroll) {
+            panel.height -= Math.max(0, scroll.height - Theme.scaled(80));
+        }
         onTriggered: {
             if (++ticks > 250) { console.error("SETTINGSHEIGHT_TIMEOUT", phase); Qt.exit(1); return; }
             try {
@@ -479,15 +528,33 @@ HEIGHT_PROBE = PROBE_HEAD + r'''
                     const top = scroll.mapToItem(page, 0, 0).y;
                     root.check(top >= 0 && top + scroll.height <= page.height + 0.5,
                         "The scrolled area stays inside Settings");
+                    full = panel.height;
+                    lower(scroll);
+                    phase++;
+                    poll.start();
+                    return;
+                }
+                if (phase === 3) {
+                    // Every control at the real height of the screen.
                     root.checkControls(scroll);
-                    // Lower still, so that the page overflows whatever the fonts of the machine measure.
-                    panel.height -= Math.max(0, scroll.height - Theme.scaled(80));
+                    lower(scroll);
                     phase++;
                     poll.start();
                     return;
                 }
                 root.check(scroll.contentHeight > scroll.height,
                     "The page overflows: " + scroll.contentHeight + " in " + scroll.height);
+                if (phase === 2) {
+                    // Nothing has been pressed yet: the focus is the one that opening Settings leaves.
+                    root.check(!root.inside(win.activeFocusItem, scroll), "The initial focus is outside the page");
+                    root.checkPageKeys(scroll, "the initial focus");
+                    root.reach("settingsTab-screen");
+                    root.checkPageKeys(scroll, "a tab");
+                    panel.height = full;
+                    phase++;
+                    poll.start();
+                    return;
+                }
                 root.checkControls(scroll);
                 root.check(scroll.contentY > 0, "The view followed the focus");
                 const end = scroll.contentHeight - scroll.height;
@@ -496,6 +563,7 @@ HEIGHT_PROBE = PROBE_HEAD + r'''
                 root.check(scroll.contentY >= end - 0.5, "Page Down reaches the last line: " + scroll.contentY);
                 keys.keyClick(Qt.Key_PageUp);
                 root.check(scroll.contentY < end, "Page Up goes back");
+                root.checkHeadings(scroll, page);
                 console.log("SETTINGSHEIGHT_OK");
                 Qt.quit();
             } catch (error) {

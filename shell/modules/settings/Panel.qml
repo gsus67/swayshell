@@ -32,6 +32,14 @@ FocusScope {
             panel.backRequested();
         event.accepted = panel.embedded;
     }
+    // Page Up and Page Down move the Screen page wherever the focus is in Settings, the tabs included.
+    Keys.onPressed: event => {
+        const step = event.key === Qt.Key_PageDown ? 1 : event.key === Qt.Key_PageUp ? -1 : 0;
+        if (step === 0 || panel.page !== "screen")
+            return;
+        screenLoader.item?.turnPage(step);
+        event.accepted = true;
+    }
 
     ConfigurationService {
         id: snapshot
@@ -87,6 +95,7 @@ FocusScope {
             }
 
             Loader {
+                id: screenLoader
                 anchors.fill: parent
                 active: panel.page === "screen"
                 sourceComponent: screenPage
@@ -164,23 +173,21 @@ FocusScope {
             function moveTo(y: real): void {
                 contentY = Math.max(0, Math.min(contentHeight - height, y));
             }
-            function reveal(item: var): void {
-                for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
-                    if (ancestor !== page)
-                        continue;
-                    const top = item.mapToItem(page, 0, 0).y;
-                    moveTo(Math.min(top, Math.max(contentY, top + item.height - height)));
-                    return;
-                }
-            }
-
             // The text below the last button is read with Page Up and Page Down.
-            Keys.onPressed: event => {
-                const step = event.key === Qt.Key_PageDown ? 1 : event.key === Qt.Key_PageUp ? -1 : 0;
-                if (step === 0)
-                    return;
+            function turnPage(step: int): void {
                 moveTo(contentY + step * height * 0.8);
-                event.accepted = true;
+            }
+            // A control comes with the line above that describes it (its `heading`), as far as both fit.
+            function reveal(item: var): void {
+                let block = item;
+                while (block && block.parent !== page)
+                    block = block.parent;
+                if (!block)
+                    return;
+                const top = item.mapToItem(page, 0, 0).y;
+                const lowest = top + item.height - height;
+                const from = block.heading?.visible ? block.heading.y : top;
+                moveTo(Math.min(top, Math.max(from, lowest), Math.max(contentY, lowest)));
             }
 
             ColumnLayout {
@@ -192,22 +199,27 @@ FocusScope {
                 // The monitors themselves (layout, resolution, brightness) are set in the Displays panel.
                 // The line above the button also keeps it from reading as one more tab.
                 Notice {
+                    id: displaysNote
                     objectName: "settingsDisplaysNote"
                     Layout.fillWidth: true
                     visible: !!panel.services?.displayEnabled
                     text: I18n.t("settings.displays_note")
                 }
                 IconButton {
+                    readonly property Item heading: displaysNote
                     objectName: "settingsDisplays"
                     visible: !!panel.services?.displayEnabled
                     label: I18n.t("settings.open_displays")
                     onClicked: panel.services.openModule("display", panel.screen?.name ?? "")
                 }
                 Notice {
+                    id: screenOffTitle
+                    objectName: "settingsScreenOffTitle"
                     Layout.fillWidth: true
                     text: I18n.t("settings.screen_off")
                 }
                 Flow {
+                    readonly property Item heading: screenOffTitle
                     Layout.fillWidth: true
                     spacing: Theme.menuRowSpacing
 
@@ -236,10 +248,13 @@ FocusScope {
                     text: I18n.t("settings.screen_off_note")
                 }
                 Notice {
+                    id: textSizeTitle
+                    objectName: "settingsTextSizeTitle"
                     Layout.fillWidth: true
                     text: I18n.t("settings.text_size")
                 }
                 Flow {
+                    readonly property Item heading: textSizeTitle
                     Layout.fillWidth: true
                     spacing: Theme.menuRowSpacing
 
