@@ -60,6 +60,11 @@ archivo ni cambia el portapapeles. Mientras hay una selección abierta, volver a
 pulsar Print no abre otra. Shift+Print no abre selector: guarda la pantalla
 completa sin tocar el portapapeles.
 
+Si faltan paquetes y no se puede ofrecer su instalación (sin `dnf5` o sin `foot`),
+un aviso los nombra y se hace la captura que las herramientas presentes permitan:
+sin `slurp`, Print toma la pantalla completa; sin `wl-clipboard`, la guarda sin
+copiarla. Sin `grim` no hay captura, y Ctrl+Print necesita además `wl-clipboard`.
+
 Print y Shift+Print guardan en la
 subcarpeta `Screenshots` de la carpeta de imágenes del usuario
 (`XDG_PICTURES_DIR` de `~/.config/user-dirs.dirs`, normalmente `~/Pictures` o

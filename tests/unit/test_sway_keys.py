@@ -34,7 +34,8 @@ class SwayKeysTests(unittest.TestCase):
                     "LC_ALL": "",  # The host's override would hide the locale each test sets.
                     "PATH": f"{self.bin}:/usr/bin:/bin"}
         self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\n'
-                  '[ "${FAIL_GRIM:-0}" = 0 ] || exit 1\n')
+                  '[ "${FAIL_GRIM:-0}" = 0 ] || exit 1\n'
+                  'for last; do :; done\nprintf PNGDATA > "$last"\n')
         self.stub("notify-send", 'printf "notify <%s>\\n" "$@" >> "$LOG"\n')
         self.stub("slurp", '[ "${CANCEL:-0}" = 0 ] || exit 1\n'
                   'printf "%s\\n" "10,20 300x200"\n')
@@ -232,6 +233,41 @@ class SwayKeysTests(unittest.TestCase):
                         self.assertEqual(self.captures(), [])
                         self.assertEqual(list(self.runtime.glob("swayshell-clip-*")), [])
 
+    def test_a_capture_that_cannot_be_written_is_still_copied(self):
+        # Only the screenshots folder fails, as with a full disk; the runtime folder works.
+        for failure, body in (("error", "printf PART > \"$last\"; exit 1"),
+                              ("empty", "exit 0")):
+            self.stub("grim", 'for last; do :; done\n'
+                      f'case $last in */Screenshots/*) {body} ;; esac\n'
+                      'printf PNGDATA > "$last"\n')
+            for action, title in (("full", "Screenshot copied; it could not be saved"),
+                                  ("region", "Screenshot failed")):
+                with self.subTest(failure=failure, action=action):
+                    self.env.update(LC_MESSAGES="en_US.UTF-8", LANG="en_US.UTF-8")
+                    self.log.unlink(missing_ok=True)
+                    self.clipboard.unlink(missing_ok=True)
+                    self.assertNotEqual(self.run_helper(action).returncode, 0)
+                    self.assertEqual(self.log.read_text(), f"notify <-->\nnotify <{title}>\n")
+                    if action == "full":
+                        self.assertIn("stdin <PNGDATA>\n", self.clipboard.read_text())
+                    else:
+                        self.assertFalse(self.clipboard.exists())
+                    self.assertEqual(self.captures(), [])
+                    self.assertEqual(list(self.runtime.glob("swayshell-clip-*")), [])
+
+    def test_an_empty_image_is_never_announced_as_a_capture(self):
+        self.stub("grim", "exit 0\n")
+        for action in ("full", "region"):
+            with self.subTest(action=action):
+                self.env.update(LC_MESSAGES="en_US.UTF-8", LANG="en_US.UTF-8")
+                self.log.unlink(missing_ok=True)
+                self.assertNotEqual(self.run_helper(action).returncode, 0)
+                self.assertEqual(self.log.read_text(),
+                                 "notify <-->\nnotify <Screenshot failed>\n")
+                self.assertFalse(self.clipboard.exists())
+                self.assertEqual(self.captures(), [])
+                self.assertEqual(list(self.runtime.glob("swayshell-clip-*")), [])
+
     def test_a_second_press_while_selecting_opens_no_other_selector(self):
         with (self.runtime / "swayshell-capture.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -242,7 +278,8 @@ class SwayKeysTests(unittest.TestCase):
         self.assertEqual(self.captures(), [])
 
     def test_the_selection_lock_is_released_once_the_area_is_chosen(self):
-        self.stub("grim", f'flock -n "{self.runtime}/swayshell-capture.lock" true || exit 9\n')
+        self.stub("grim", f'flock -n "{self.runtime}/swayshell-capture.lock" true || exit 9\n'
+                  'for last; do :; done\nprintf PNGDATA > "$last"\n')
         result = self.run_helper("full")
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -468,13 +505,59 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertFalse((self.home / "Fotos").exists())
                 self.assertEqual(len(self.captures()), 1)
 
-    def test_clip_without_wl_copy_exits_quietly(self):
+    def test_without_an_installer_the_missing_packages_are_named(self):
+        # No dnf5 (or no terminal): warn, and take whatever capture is still possible.
+        for tool in ("cat", "date", "flock", "mkdir", "mktemp", "rm"):
+            (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
+        (self.bin / "python3").symlink_to("/usr/bin/python3")
+        self.env.update(PATH=str(self.bin), LC_MESSAGES="es_ES.UTF-8", LANG="es_ES.UTF-8")
+        strings = json.loads((ROOT / "i18n/es.json").read_text())
+        for action, missing, packages, saved, copied in (
+                ("full", ("slurp",), "slurp", True, True),
+                ("full", ("wl-copy",), "wl-clipboard", True, False),
+                ("full", ("slurp", "wl-copy"), "slurp wl-clipboard", True, False),
+                ("full", ("grim",), "grim", False, False),
+                ("region", ("grim",), "grim", False, False),
+                ("clip", ("wl-copy",), "wl-clipboard", False, False),
+                ("clip", ("grim",), "grim", False, False)):
+            for installer in (None, "dnf5", "foot"):
+                with self.subTest(action=action, missing=missing, installer=installer):
+                    for name in missing:
+                        (self.bin / name).rename(self.bin / f"{name}.missing")
+                    if installer:  # Only one of the two: nothing can offer the install.
+                        self.stub(installer, "exit 99\n")
+                    shutil.rmtree(self.home / "Pictures", ignore_errors=True)
+                    self.log.unlink(missing_ok=True)
+                    self.clipboard.unlink(missing_ok=True)
+                    result = self.run_helper(action)
+                    self.assertEqual((result.returncode, result.stderr), (0, ""))
+                    log = self.log.read_text()
+                    notice = strings["screenshot.missing_packages"].replace("{packages}", packages)
+                    self.assertTrue(log.startswith(f"notify <-->\nnotify <{notice}>\n"), log)
+                    self.assertEqual(len(self.captures()), int(saved))
+                    self.assertEqual(self.clipboard.exists(), copied)
+                    # A selected area only when slurp is there to select it.
+                    self.assertEqual("grim <-g>\n" in log, saved and "slurp" not in missing)
+                    for name in missing:
+                        (self.bin / f"{name}.missing").rename(self.bin / name)
+                    if installer:
+                        (self.bin / installer).unlink()
+
+    def test_the_missing_packages_notice_needs_no_python(self):
+        self.stub("python3", "exit 1\n")
         (self.bin / "wl-copy").unlink()
+        for tool in ("date", "mkdir", "mktemp", "rm"):
+            (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
         self.env["PATH"] = str(self.bin)
-        result = self.run_helper("clip")
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertFalse(self.log.exists())
-        self.assertFalse((self.home / "Pictures").exists())
+        for lang, locale in (("en", "en_US.UTF-8"), ("es", "es_ES.UTF-8")):
+            with self.subTest(lang=lang):
+                strings = json.loads((ROOT / f"i18n/{lang}.json").read_text())
+                self.env.update(LC_MESSAGES=locale, LANG=locale)
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_helper("clip").returncode, 0)
+                notice = strings["screenshot.missing_packages"].replace("{packages}",
+                                                                        "wl-clipboard")
+                self.assertEqual(self.log.read_text(), f"notify <-->\nnotify <{notice}>\n")
 
     def test_cancel_creates_no_file_and_sends_no_notification(self):
         self.env["CANCEL"] = "1"
@@ -484,16 +567,13 @@ class SwayKeysTests(unittest.TestCase):
         self.assertFalse(self.clipboard.exists())
         self.assertFalse((self.home / "Pictures").exists())
 
-    def test_missing_capture_dependencies_exit_quietly(self):
+    def test_missing_capture_dependencies_without_notify_send_exit_quietly(self):
         self.env["PATH"] = str(self.bin)
+        (self.bin / "notify-send").unlink()
         (self.bin / "grim").unlink()
         result = self.run_helper("full")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         result = self.run_helper("region")
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.stub("grim", "exit 99\n")
-        (self.bin / "slurp").unlink()
-        result = self.run_helper("full")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(self.captures(), [])
         self.assertFalse(self.log.exists())

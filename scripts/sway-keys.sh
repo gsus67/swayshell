@@ -110,6 +110,7 @@ with using_language(configured_language()):
         en|en[_-]*|en.*|en@*) case $1 in
             install.package_terminal_title) echo 'Install · swayshell' ;;
             screenshot.install_notice) printf '%s\n' "These packages will be installed because screenshots need them: $2" ;;
+            screenshot.missing_packages) printf '%s\n' "Screenshots need these missing packages: $2" ;;
             screenshot.copied) echo 'Screenshot copied' ;;
             screenshot.copy_failed) echo 'Screenshot saved; it could not be copied' ;;
             screenshot.failed) echo 'Screenshot failed' ;;
@@ -119,6 +120,7 @@ with using_language(configured_language()):
         *) case $1 in
             install.package_terminal_title) echo 'Instalar · swayshell' ;;
             screenshot.install_notice) printf '%s\n' "Se van a instalar estos paquetes porque las capturas de pantalla los necesitan: $2" ;;
+            screenshot.missing_packages) printf '%s\n' "Faltan estos paquetes para las capturas de pantalla: $2" ;;
             screenshot.copied) echo 'Captura copiada' ;;
             screenshot.copy_failed) echo 'Captura guardada; no se pudo copiar' ;;
             screenshot.failed) echo 'No se pudo capturar la pantalla' ;;
@@ -146,10 +148,24 @@ offer_packages() {
         /usr/bin/sh -c 'printf "%s\n\n" "$1"; shift; exec "$@"' sh "$notice" \
         /usr/bin/sudo -- /usr/bin/dnf5 install $packages
 }
+# $2 is only the package list of the notices that name packages.
+announce() {
+    if command -v notify-send >/dev/null 2>&1; then
+        title=$(message "$1" "${2:-}")
+        notify-send -- "$title" || :
+    fi
+}
 # A missing notification never blocks a capture: libnotify alone is offered at the end.
 if [ -n "$packages" ] && [ "$packages" != ' libnotify' ]; then
-    offer_packages
-    exit 0
+    if command -v dnf5 >/dev/null 2>&1 && command -v foot >/dev/null 2>&1; then
+        offer_packages
+        exit 0
+    fi
+    # Nothing can offer the install: say what is missing and still take the capture
+    # that the installed tools allow.
+    announce screenshot.missing_packages "${packages# }"
+    command -v grim >/dev/null 2>&1 || exit 0
+    if [ "$1" = clip ] && ! command -v wl-copy >/dev/null 2>&1; then exit 0; fi
 fi
 
 if [ "$1" = clip ]; then
@@ -165,7 +181,15 @@ if [ "$1" = clip ]; then
     wl-copy --type image/png <"$clip"
     exit
 fi
+# Without slurp Print takes the whole screen; without wl-copy it only saves.
+select_area=false
+copy=false
 if [ "$1" = full ]; then
+    if command -v slurp >/dev/null 2>&1; then select_area=true; fi
+    if command -v wl-copy >/dev/null 2>&1; then copy=true; fi
+fi
+geometry=
+if [ "$select_area" = true ]; then
     # One selector at a time: another press does nothing while one is open.
     if [ "$locks" = true ]; then
         exec 9>>"$runtime/swayshell-capture.lock"
@@ -221,45 +245,42 @@ new_file() {
     fi
     file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
 }
-announce() {
-    if command -v notify-send >/dev/null 2>&1; then
-        title=$(message "$1")
-        notify-send -- "$title" || :
+# Writes the selected area, or the whole screen, to $1; an empty image is a failure.
+capture() {
+    if [ -n "$geometry" ]; then
+        grim -g "$geometry" "$1" || return 1
+    else
+        grim "$1" || return 1
     fi
+    [ -s "$1" ]
 }
-file=
-saved=false
-trap 'if [ "$saved" = false ] && [ -n "$file" ]; then rm -f -- "$file"; fi' EXIT
-trap 'exit 1' HUP INT TERM
-if ! new_file; then
-    # Nothing can be saved: Print still copies the area, through a private temporary
-    # file that the EXIT trap removes.
+# Nothing could be saved: Print still copies the image, through a private temporary
+# file that the EXIT trap removes.
+give_up() {
+    if [ -n "$file" ]; then rm -f -- "$file"; fi
+    file=
     key=screenshot.failed
-    if [ "$1" = full ]; then
+    if [ "$copy" = true ]; then
         { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
         file=$(mktemp "$runtime/swayshell-clip-XXXXXX") &&
-            grim -g "$geometry" "$file" && [ -s "$file" ] &&
+            capture "$file" &&
             wl-copy --type image/png <"$file" &&
             key=screenshot.copied_not_saved
     fi
     announce "$key"
     exit 1
-fi
-captured=true
-if [ "$1" = full ]; then
-    grim -g "$geometry" "$file" || captured=false
-else
-    grim "$file" || captured=false
-fi
-if [ "$captured" = false ]; then
-    announce screenshot.failed
-    exit 1
-fi
+}
+file=
+saved=false
+trap 'if [ "$saved" = false ] && [ -n "$file" ]; then rm -f -- "$file"; fi' EXIT
+trap 'exit 1' HUP INT TERM
+new_file || give_up
+capture "$file" || give_up
 saved=true
 # The file stays even if the clipboard fails; "copied" is only announced when it worked.
 key=screenshot.saved
 status=0
-if [ "$1" = full ]; then
+if [ "$copy" = true ]; then
     if wl-copy --type image/png <"$file"; then
         key=screenshot.copied
     else

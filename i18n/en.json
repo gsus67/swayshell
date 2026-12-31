@@ -732,6 +732,7 @@
   "screenshot.copy_failed": "Screenshot saved; it could not be copied",
   "screenshot.copied_not_saved": "Screenshot copied; it could not be saved",
   "screenshot.failed": "Screenshot failed",
+  "screenshot.missing_packages": "Screenshots need these missing packages: {packages}",
   "screenshot.install_notice": "These packages will be installed because screenshots need them: {packages}",
   "install.uninstalled": "Removed autostart and installation files. Configuration and state are preserved.",
   "install.dry_uninstall_module": "Would stop the service that the setup of the module {module} enabled.",

@@ -732,6 +732,7 @@
   "screenshot.copy_failed": "Captura guardada; no se pudo copiar",
   "screenshot.copied_not_saved": "Captura copiada; no se pudo guardar",
   "screenshot.failed": "No se pudo capturar la pantalla",
+  "screenshot.missing_packages": "Faltan estos paquetes para las capturas de pantalla: {packages}",
   "screenshot.install_notice": "Se van a instalar estos paquetes porque las capturas de pantalla los necesitan: {packages}",
   "install.uninstalled": "Autoarranque y archivos de instalación retirados. Se conservan la configuración y el estado.",
   "install.dry_uninstall_module": "Se detendría el servicio que activó la configuración del módulo {module}.",

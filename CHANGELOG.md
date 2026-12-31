@@ -23,6 +23,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   confirmación. Si la captura del área falla, un aviso lo dice. **Si tienes atajos propios
   que llaman a `swayshell-keys`, revísalos:** `full` ahora selecciona un área, la guarda y la
   copia, y `region` guarda la pantalla completa sin abrir el selector.
+- **Las capturas fallidas ya no se quedan sin aviso ni se dan por buenas** (#656). Si no se
+  puede escribir el archivo (por ejemplo, con el disco lleno), Print copia la imagen
+  igualmente y avisa «Captura copiada; no se pudo guardar». Una imagen vacía ya no se
+  anuncia como capturada. Si faltan paquetes y no se puede ofrecer instalarlos, un aviso
+  los nombra y se hace la captura que siga siendo posible.
 
 ## v0.1.139
 
