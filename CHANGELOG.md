@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.146
+
 - **Desconectar la pantalla enfocada no debe cerrar la barra** (#641). Con Sway 1.12, Quickshell
   0.2.1 se cerraba al procesar un evento de áreas de trabajo después de quitar esa salida.
   swayshell ya no crea la parte de Quickshell que los procesa: lee las áreas del árbol de
@@ -23,14 +25,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   impar de barras invertidas: Sway no separaría las órdenes unidas, así que entonces se envía una por
   ventana y el orden no está garantizado. Además, ni la barra de tareas ni las áreas de trabajo
   vuelven a pedir sin límite un árbol que no se puede aplicar.
-
-## v0.1.145
-
-- **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen
-  Browser muestran el icono de su web, empaquetado con el repositorio y con sus marcas en
-  `shell/icons/CREDITS`. Las demás entradas pendientes siguen con glifo porque su web no dio un icono
-  propio. El de jq va sin su fondo blanco y toma el color del texto del tema, para que no se vea como un
-  cuadrado blanco en tema oscuro.
 - **Pruebas de la barra de tareas estables y documentación de `pidwait`** (#644). Dos pruebas medían
   avisos, menús e iconos tras un tiempo fijo, aunque Qt no los recoloca hasta el siguiente fotograma:
   ahora ordenan la fila antes de medirla o vuelven a leer hasta que la medida se cumple. La
@@ -52,6 +46,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pantalla baja: la vista sigue al foco del teclado, deja también a la vista, si cabe, la línea que
   describe el control, y Re Pág y Av Pág la mueven desde cualquier punto de Ajustes, pestañas
   incluidas.
+
+## v0.1.145
+
+- **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen
+  Browser muestran el icono de su web, empaquetado con el repositorio y con sus marcas en
+  `shell/icons/CREDITS`. Las demás entradas pendientes siguen con glifo porque su web no dio un icono
+  propio. El de jq va sin su fondo blanco y toma el color del texto del tema, para que no se vea como un
+  cuadrado blanco en tema oscuro.
 
 ## v0.1.144
 
