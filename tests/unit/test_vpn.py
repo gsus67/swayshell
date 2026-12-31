@@ -582,9 +582,17 @@ class VpnTests(unittest.TestCase):
 
     def test_the_module_loads_as_the_script_the_panel_runs(self):
         code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')"
-        result = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(ROOT / "lib/swayshell/vpn.py")],
-                                capture_output=True, text=True, timeout=30)
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", code,  # noqa: S603 - fixed argv, repository code
+                                 str(ROOT / "lib/swayshell/vpn.py")],
+                                check=False, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("ruff"), "ruff is not installed")
+    def test_vpn_files_pass_ruff(self):
+        result = subprocess.run([shutil.which("ruff"), "check", "--no-cache",  # noqa: S603 - fixed argv
+                                 "lib/swayshell/vpn.py", "tests/unit/test_vpn.py"],
+                                check=False, capture_output=True, text=True, timeout=30, cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_import_copies_through_memory_where_the_file_cannot_be_spliced(self):
         payload = b"x" * (vpn.MAX_CONFIG_SIZE - 1)

@@ -89,7 +89,7 @@ def _nmcli(*arguments, capture=False, descriptors=()):
         stdout=subprocess.PIPE if capture else subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         env={**os.environ, "LC_ALL": "C"}, encoding="utf-8", errors="replace", timeout=18,
         pass_fds=descriptors,
-        preexec_fn=die_with_parent(),  # noqa: PLW1509 - the only way to arm it; see die_with_parent
+        preexec_fn=die_with_parent(),  # the only way to arm it; see die_with_parent
     )
 
 

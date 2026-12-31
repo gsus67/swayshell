@@ -20,6 +20,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   que haya quedado y quitarle la conexión automática; si el auxiliar se cierra a mitad, se corta también
   la orden en curso. La importación funciona además desde archivos que no admiten la copia directa.
 - **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
+- **Avisos de ruff** (#688). Se corrigen los tres avisos del código y las pruebas de la VPN, sin cambiar
+  su comportamiento.
 
 ## v0.1.139
 
