@@ -86,6 +86,11 @@ for name, value in REDIRECTED.items():
 module.installed_paths.__defaults__ = (module.RULES_DIRECTORY,)
 sys.exit(module.main(sys.argv[2:]))
 """
+# Catalog browsers without a distribution package (executable -> catalog key): the start menu gets them
+# from Flathub when the person asks. A test checks that the catalog still declares them that way.
+FLATHUB_BROWSERS = {"zen-browser": "zen", "microsoft-edge-stable": "edge"}
+# Catalog browsers packaged by Arch only (executable -> (catalog key, Arch package)): Flathub on Fedora.
+ARCH_ONLY_BROWSERS = {"librewolf": ("librewolf", "librewolf"), "vivaldi-stable": ("vivaldi", "vivaldi")}
 # Executable name -> key of the installer package maps when they differ.
 PACKAGE_KEY = {
     "ntfs-3g.probe": "ntfs-3g", "mount.ntfs": "ntfs-3g",
@@ -5444,11 +5449,33 @@ class InstallTests(unittest.TestCase):
         used = self.used_executables()
         self.assertIn("qrencode", used)
         self.assertIn("wl-copy", used)
-        for name in sorted(used - BASE_SYSTEM - CATALOG_MANAGED):
+        for name in sorted(used - BASE_SYSTEM - CATALOG_MANAGED - FLATHUB_BROWSERS.keys()):
             key = PACKAGE_KEY.get(name, name)
-            for package_map in maps:
+            # The first map is Fedora's.
+            for package_map in maps[1:] if name in ARCH_ONLY_BROWSERS else maps:
                 with self.subTest(executable=name):
                     self.assertIn(key, package_map, "no package for " + name)
+
+    def test_browsers_without_a_package_come_from_flathub(self):
+        catalog = runpy.run_path(str(ROOT / "shell/modules/startmenu/maintenance.py"))
+        for name, key in FLATHUB_BROWSERS.items():
+            with self.subTest(executable=name):
+                paths, *packages = catalog["BROWSER_TOOLS"][key]
+                self.assertIn("/usr/bin/" + name, paths)
+                self.assertEqual(packages, [(), ()])
+                self.assertIn(key, catalog["TOOL_FALLBACK_FLATPAKS"])
+
+    def test_browsers_packaged_by_arch_only_come_from_flathub_on_fedora(self):
+        catalog = runpy.run_path(str(ROOT / "shell/modules/startmenu/maintenance.py"))
+        fedora_map, arch_map = self.package_maps()
+        for name, (key, package) in ARCH_ONLY_BROWSERS.items():
+            with self.subTest(executable=name):
+                paths, *packages = catalog["BROWSER_TOOLS"][key]
+                self.assertIn("/usr/bin/" + name, paths)
+                self.assertEqual(packages, [(), (package,)])
+                self.assertIn(key, catalog["TOOL_FALLBACK_FLATPAKS"])
+                self.assertEqual(arch_map.get(name), package)
+                self.assertNotIn(name, fedora_map)
 
     def test_file_operation_tools_have_correct_packages_on_both_distributions(self):
         maps = self.package_maps()

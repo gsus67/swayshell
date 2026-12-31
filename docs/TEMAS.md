@@ -608,6 +608,10 @@ batería baja sin cargador se marca en rojo. Si no hay ninguno de los cuatro,
 muestra el icono genérico. **No molestar** no tiene módulo propio: está en
 su mosaico y en el centro de notificaciones.
 
+Un clic en un icono abre directamente lo suyo (red, Bluetooth, audio, pantallas
+o batería). Si ese módulo está apagado, se abre el panel de Ajustes rápidos en esa
+parte. En el resto del botón, el clic abre Ajustes rápidos.
+
 #### Sin iconos repetidos
 
 Con Eleven o CrystalShell, mientras este botón está en la barra, los módulos
@@ -752,7 +756,8 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
 - Ajustes rápidos muestra en un solo botón los iconos de red, Bluetooth, volumen y
   batería disponibles; si no hay ninguno, conserva su icono general. Los módulos sueltos
   con esos iconos no se repiten a su lado (ver
-  [Sin iconos repetidos](#sin-iconos-repetidos)).
+  [Sin iconos repetidos](#sin-iconos-repetidos)). Como en la barra de Eleven, un clic
+  en un icono abre directamente lo suyo.
 - El panel de Ajustes rápidos muestra los mismos seis
   [mosaicos que Eleven](#ajustes-rápidos) en dos columnas, con el icono en un
   círculo que toma el color de acento cuando está activo. Volumen, micrófono,

@@ -38,6 +38,16 @@ Menu {
     property var entry: null
     readonly property var windows: entry?.windows ?? (entry?.window ? [entry.window] : [])
 
+    // While it is open no picture is taken for later: it would be in it.
+    property bool counted: false
+    function countNotice(shown: bool): void {
+        if (shown === counted || typeof taskbar?.notices !== "number") return;
+        counted = shown;
+        taskbar.notices += shown ? 1 : -1;
+    }
+    onVisibleChanged: countNotice(visible)
+    Component.onDestruction: countNotice(false)
+
     PlainMenuItem {
         objectName: "taskbarOpen"
         text: I18n.t("taskbar.open")

@@ -178,6 +178,8 @@ def ask(prompt, *, text="", directory=None, timeout=None):
         if (directory / "cancel").exists():
             value = None
         answers.unlink(missing_ok=True)
+        # A closed window refuses the question it left open, not one asked later in a new window.
+        (directory / "closed").unlink(missing_ok=True)
         state["question"] = None
         state["declined"] = value is None or value is False
         if value is True:

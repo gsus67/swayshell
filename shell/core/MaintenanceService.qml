@@ -11,8 +11,13 @@ Scope {
     property bool probeOnStart: true
     property var data: ({})
     property bool loading: true
-    readonly property bool launching: terminal.running
+    // Set by a caller that has to know when a removal ends, to read its list again.
+    property bool followRemovals: false
+    // Followed removals whose unit has not started yet.
+    property int starting: 0
+    readonly property bool launching: terminal.running || starting > 0
     signal launchFinished(bool success, bool files)
+    signal taskEnded()
 
     function run(action: string, value: string): void {
         if (!data.foot)
@@ -29,11 +34,14 @@ Scope {
             return;
         }
         const command = ThemedTerminal.maintenance(action, Theme, I18n);
+        const followed = followRemovals && action.startsWith("remove-");
         if (command.length && (data.window_actions || []).includes(action))
             launch(windowed("maintenance", action, value,
-                [...command, "--", "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value]));
+                [...command, "--", "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value]),
+                false, followed);
         else if (command.length)
-            launch([...command, "--", "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value]);
+            launch([...command, "--", "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value],
+                false, followed);
     }
 
     // The progress window, for a declared action. `terminal` is what runs instead if it cannot start.
@@ -62,8 +70,9 @@ Scope {
         launch((data.window_cleanup || []).includes(action) ? windowed("cleanup", action, "", terminal) : terminal);
     }
 
-    function launch(args: var, files = false): void {
-        if (launching)
+    function launch(args: var, files = false, followed = false): void {
+        // `launching` no cambia hasta que la unidad arranca; `terminal.running` ya es cierto al lanzar.
+        if (launching || terminal.running)
             return;
         const session = ["WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY",
             "XDG_CURRENT_DESKTOP", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
@@ -75,7 +84,29 @@ Scope {
         terminal.command = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
             "-p", "Type=exec", ...(files ? ["-p", "ExitType=cgroup"] : []), ...session, "--", ...args];
         terminal.files = files;
-        terminal.running = true;
+        if (followed)
+            follow(terminal.command);
+        else
+            terminal.running = true;
+    }
+
+    // The same launch, staying until the unit ends; on its own, so it holds back no other one.
+    function follow(command: var): void {
+        const unit = followedUnit.createObject(maintenance);
+        unit.command = [command[0], "--wait", ...command.slice(1)];
+        starting++;
+        unit.running = true;
+    }
+
+    Component {
+        id: followedUnit
+        FollowedUnit {
+            onLaunched: success => {
+                maintenance.starting--;
+                maintenance.launchFinished(success, false);
+            }
+            onEnded: maintenance.taskEnded()
+        }
     }
 
     // Relaunch the data probe so maintenance.data (btop/thunar...) reflects installs made since startup.

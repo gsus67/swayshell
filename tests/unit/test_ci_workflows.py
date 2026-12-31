@@ -26,7 +26,7 @@ ALWAYS = {("unit.yml", "unit"): ["if: ${{ always() }}"]}
 
 RELEASE = {"release.yml": ["release"]}
 
-PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]"
+PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened]"
 
 JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.MULTILINE)
@@ -238,11 +238,11 @@ class CiPolicyTest(unittest.TestCase):
             self.assertGreater(int(declared[0]), 0, job)
             self.assertLessEqual(int(declared[0]), 60, job)
 
-    def test_unit_is_split_in_four_shards_that_cannot_diverge_from_the_split(self):
+    def test_unit_is_split_in_eight_shards_that_cannot_diverge_from_the_split(self):
         # El reparto (tests/ci_shards.py) recibe el número de shard y el tamaño de la matriz: el workflow no
         # repite el total en ningún otro sitio, y el nombre del job (que da el del check) lo muestra.
         block = jobs((WORKFLOWS / "unit.yml").read_text(encoding="utf-8"))["unit-shard"]
-        self.assertRegex(block, r"(?m)^    strategy:\n(?:      .*\n)*?      matrix:\n        shard: \[1, 2, 3, 4\]\n")
+        self.assertRegex(block, r"(?m)^    strategy:\n(?:      .*\n)*?      matrix:\n        shard: \[1, 2, 3, 4, 5, 6, 7, 8\]\n")
         self.assertRegex(block, r"(?m)^      fail-fast: false$")
         self.assertRegex(block, r"(?m)^          SHARD: \$\{\{ matrix\.shard \}\}$")
         self.assertRegex(block, r"(?m)^          TOTAL: \$\{\{ strategy\.job-total \}\}$")
@@ -284,7 +284,7 @@ class CiPolicyTest(unittest.TestCase):
         for action in actions:
             self.assertRegex(action, r"@[a-f0-9]{40}$")
 
-    def test_pull_request_types_react_to_labels(self):
+    def test_pull_request_types_ignore_label_changes(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
             self.assertIn(PULL_REQUEST_TYPES, text, name)

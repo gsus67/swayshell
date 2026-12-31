@@ -45,9 +45,9 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    `bash` es el instalador oficial descargado por HTTPS a un archivo temporal
    privado y ejecutado con `/usr/bin/bash` como el usuario (nunca por tubería);
    `rpm`, el paquete descargado e instalado con `dnf5`, ejecutado como root por
-   un programa fijo del repositorio lanzado con `sudo`, si `rpm -K` no falla y
-   confirma `signatures OK` (un RPM sin firma solo valida los resúmenes y se
-   rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
+   un programa fijo del repositorio lanzado con `sudo` en la terminal o con
+   `pkexec` (diálogo de Polkit) en la ventana, si `rpm -K` no falla y confirma
+   `signatures OK` (un RPM sin firma solo valida los resúmenes y se rechaza). Esa comprobación no garantiza el origen: en uno firmado no se
    comprueba qué clave concreta lo firmó. `npm` es `npm install -g` con `--ignore-scripts` y
    `--prefix ~/.local` (instalar y actualizar). Todas piden confirmación antes de ejecutar o instalar
    nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
@@ -63,6 +63,13 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    sin seguir redirecciones, comprobando antes que el nombre resuelve a direcciones
    públicas y con límite de tamaño; lo descargado se valida y no se ejecuta. Nada
    automático ni al arrancar; los accesos del catálogo usan su icono empaquetado.
+   Única salvedad, el servidor de la red local que la persona escribe (una IP
+   privada, o un nombre `.local` o `.lan` que solo resuelve a direcciones privadas):
+   solo para ese nombre y puerto se admite cualquier certificado, también
+   autofirmado, se conecta a sus direcciones privadas y la página sigue como mucho
+   cinco redirecciones del mismo origen; sin cookies ni credenciales. La salvedad
+   vale exclusivamente para coger el icono del sitio (la página y su manifiesto
+   solo se leen para encontrarlo; no se guardan ni se ejecutan) y para nada más.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
@@ -105,7 +112,9 @@ código):
   `dnf5`, o el que sustituye `/etc/fstab`). `scripts/install.sh` y
   `scripts/bootstrap.sh` usan el `sudo` que encuentra `type -P` en el `PATH`,
   sin `--`.
-- `pkexec` (Polkit): por ejemplo `firewall-cmd`, `setsebool` o `udevadm`.
+- `pkexec` (Polkit): por ejemplo `firewall-cmd`, `setsebool` o `udevadm`; y,
+  desde la ventana de progreso, que no tiene terminal, el mismo programa fijo que
+  comprueba e instala los RPM de ChatGPT y umu-launcher, en lugar de `sudo`.
 - Peticiones que el usuario hace desde su sesión y que Polkit autoriza en el
   servicio, sin `sudo` ni `pkexec`: por ejemplo firewalld y systemd por D-Bus,
   `flatpak --system`, `udisksctl`, `nmcli` o la energía con logind.
