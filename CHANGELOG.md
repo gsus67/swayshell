@@ -15,19 +15,52 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pulsar otra vez durante la selección no abre un segundo selector. Si no se puede guardar
   (carpeta sin escritura o `Pictures` que no es una carpeta), Print copia la imagen igualmente
   y avisa «Captura copiada; no se pudo guardar», y Shift+Print avisa del fallo (#656).
-  Shift+Print pasa a
-  guardar la pantalla completa en un archivo, sin copiarla, y Ctrl+Print sigue copiando
-  la pantalla completa. `grim`, `slurp`, `wl-clipboard` y `libnotify`
+  Shift+Print pasa a guardar la pantalla completa en un
+  archivo, sin copiarla, y Ctrl+Print sigue copiando la pantalla completa. `grim`, `slurp`, `wl-clipboard` y `libnotify`
   pasan a la instalación base; si faltan al pulsar una de estas teclas (por ejemplo, tras
   actualizar), en Fedora se abre una terminal para instalarlos, que pide clave y
   confirmación. Si la captura del área falla, un aviso lo dice. **Si tienes atajos propios
   que llaman a `swayshell-keys`, revísalos:** `full` ahora selecciona un área, la guarda y la
   copia, y `region` guarda la pantalla completa sin abrir el selector.
-- **Las capturas fallidas ya no se quedan sin aviso ni se dan por buenas** (#656). Si no se
-  puede escribir el archivo (por ejemplo, con el disco lleno), Print copia la imagen
-  igualmente y avisa «Captura copiada; no se pudo guardar». Una imagen vacía ya no se
-  anuncia como capturada. Si faltan paquetes y no se puede ofrecer instalarlos, un aviso
-  los nombra y se hace la captura que siga siendo posible.
+- **Más fallos de captura avisan** (#656). Un archivo que no se puede escribir (por ejemplo,
+  con el disco lleno) o una imagen vacía cuentan como fallo y ya no se anuncian como captura
+  guardada. Ctrl+Print, que fallaba en silencio, avisa «No se pudo capturar la pantalla». Si
+  solo falta `libnotify` y la captura falla, se ofrece instalarlo. Si faltan paquetes y no se
+  puede ofrecer instalarlos, un aviso los nombra (cuando `libnotify` está) y se hace la
+  captura que siga siendo posible.
+
+## v0.1.140
+
+- **El doble clic en un `.exe` de un disco NTFS lo abre con Proton** (#669). El gestor de archivos intentaba
+  ejecutarlo como programa de Linux, porque en esos discos todos los archivos tienen permiso de
+  ejecución. Ahora los `.exe` tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
+  los juegos nativos y las bibliotecas de Steam del disco siguen igual. Las DLL y los controladores
+  con la cabecera en un múltiplo de 4 entre los bytes 64 y 1024 conservan el tipo del sistema. Límite:
+  cualquier otro archivo cuyo nombre no dé un tipo, que empiece por `MZ` y tenga un byte nulo en sus
+  primeros bytes recibe también el tipo nuevo, aunque no sea de Windows; así, un programa
+  APE/Cosmopolitan sin extensión deja de ejecutarse con doble clic (Proton lo rechaza con un aviso).
+  Se aplica solo al actualizar,
+  también a los discos ya configurados, salvo que otra aplicación sea la predeterminada para `.exe`.
+  Las demás aplicaciones de programas de Windows dejan de sugerirse solas en «Abrir con» para los `.exe`.
+  Los `.msi` de tipo `application/vnd.ms-msi` se abren también con Proton.
+  Al quitar la asociación o desinstalar se borra entera la línea del tipo propio, en todas las listas
+  (`mimeapps.list` y `<escritorio>-mimeapps.list`), para que al reinstalar valga la aplicación de
+  `.exe` que tengas entonces.
+  Si después vuelves a una versión anterior, quedan archivos que ella no reconoce: cómo quitarlos está en
+  [Actualizaciones](docs/ACTUALIZACIONES.md#volver-a-una-versión-sin-el-tipo-propio-de-exe).
+- **Quitar la asociación de los `.exe` ya no se queda a medias por una lista que no se puede editar** (#669).
+  Si una lista secundaria de aplicaciones predeterminadas es un enlace o no se puede leer, se retiran
+  igualmente el tipo propio, el lanzador y las líneas de las demás listas; el error se avisa al final.
+- **El menú Inicio y los paneles ya no tienen botón ×** (#684). Los paneles que se abren desde la
+  barra se cierran con Escape o al pulsar fuera, así que pierden la franja superior que ocupaba el
+  botón. Solo lo conservan las ventanas, como el catálogo de paquetes o el gestor de módulos.
+- **Las miniaturas de un icono agrupado salen donde las del ratón** (#685). Al pulsar un icono con
+  varias ventanas, en la barra de tareas y en el dock, las miniaturas salían lejos del icono. Ahora son
+  las mismas que al pasar el ratón, centradas sobre el icono sin salirse de la pantalla. Cada icono
+  tiene su propio selector en lugar de compartir uno que se movía al pulsar. Sus miniaturas se crean
+  solo al abrirlo, para que los selectores cerrados no frenen la barra ni el dock.
+- **Una sola marca para las ventanas agrupadas** (#686). Los dos cantos apilados se sustituyen por un
+  trazo discreto junto al icono, igual con dos ventanas que con más; con una no hay marca.
 
 ## v0.1.139
 

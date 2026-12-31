@@ -340,10 +340,11 @@ class SwayKeysTests(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "0022\n")
 
     def test_a_missing_notify_send_alone_is_offered_too(self):
-        # The capture happens anyway; clip never notifies, so it offers nothing.
+        # The capture happens anyway; a clip that works never notifies, so it offers nothing.
         self.stub("dnf5", "exit 99\n")
         self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n')
-        self.stub("grim", 'printf "grim\\n" >> "$LOG"\nprintf PNGDATA\n')
+        self.stub("grim", 'printf "grim\\n" >> "$LOG"\nfor last; do :; done\n'
+                  'if [ "$last" = - ]; then printf PNGDATA; else printf PNGDATA > "$last"; fi\n')
         (self.bin / "notify-send").unlink()
         for tool in ("cat", "date", "mkdir", "mktemp", "rm"):
             (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
@@ -358,6 +359,38 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.log.read_text(), expected)
                 self.assertEqual(len(self.captures()), saved)
+
+    def test_a_failed_capture_without_notify_send_offers_it(self):
+        self.stub("dnf5", "exit 99\n")
+        self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n')
+        self.stub("grim", "exit 1\n")
+        (self.bin / "notify-send").unlink()
+        for tool in ("cat", "date", "mkdir", "mktemp", "rm"):
+            (self.bin / tool).symlink_to(f"/usr/bin/{tool}")
+        self.env.update(PATH=str(self.bin), LC_ALL="es_ES.UTF-8")
+        for action in ("full", "region", "clip"):
+            with self.subTest(action=action):
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper(action)
+                self.assertEqual(result.returncode, 0, result.stderr)  # The terminal's status.
+                self.assertEqual(self.log.read_text(), self.install_offer("libnotify"))
+                self.assertEqual(self.captures(), [])
+                # The terminal replaces the script: no private file may be left behind.
+                self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_a_failed_clip_capture_is_announced(self):
+        self.env["LC_ALL"] = "es_ES.UTF-8"
+        for case, grim, copy_status in (("grim fails", "exit 3\n", 0),
+                                        ("empty image", "exit 0\n", 0),
+                                        ("copy fails", "printf PNGDATA\n", 4)):
+            with self.subTest(case=case):
+                self.stub("grim", grim)
+                self.stub("wl-copy", f"cat >/dev/null\nexit {copy_status}\n")
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_helper("clip").returncode, 1)
+                self.assertEqual(self.log.read_text(),
+                                 "notify <-->\nnotify <No se pudo capturar la pantalla>\n")
+                self.assertEqual(list(self.runtime.iterdir()), [])
 
     def open_install_terminal(self, action):
         """Press a key with something missing and leave its terminal open."""

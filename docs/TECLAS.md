@@ -75,8 +75,9 @@ absoluta dentro de `$HOME`, sin `..`; si falta o no es válido se usa `~/Picture
 Solo la subcarpeta `Screenshots` se crea con permisos 0700; una carpeta de imágenes
 que ya exista conserva sus permisos y, si hay que crearla, se crea con los normales.
 Ctrl+Print solo copia la pantalla completa al portapapeles: no guarda ninguna captura ni
-notifica; usa un archivo temporal privado que borra al terminar, y si grim o
-wl-copy fallan termina con error en lugar de copiar datos vacíos.
+notifica si sale bien; usa un archivo temporal privado que borra al terminar, y si grim o
+wl-copy fallan o la imagen está vacía avisa con «No se pudo capturar la pantalla» y
+termina con error en lugar de copiar datos vacíos.
 
 `grim`, `slurp`, `wl-clipboard` y `libnotify` vienen con la instalación base.
 Actualizar swayshell no instala paquetes: si al pulsar una de estas teclas falta
@@ -85,7 +86,8 @@ Actualizar swayshell no instala paquetes: si al pulsar una de estas teclas falta
 confirmación; tras instalar hay que volver a
 pulsar la tecla, aunque esa terminal siga abierta. Mientras siga abierta, ninguna de
 estas teclas abre una segunda. Si solo falta `libnotify`, la captura se hace sin aviso
-y después Print y Shift+Print ofrecen instalarlo. Los atajos no cambian,
+y después Print y Shift+Print ofrecen instalarlo, también si la captura falla; Ctrl+Print
+solo lo ofrece cuando falla, porque al salir bien no avisa. Los atajos no cambian,
 así que quien actualiza tiene el nuevo comportamiento sin recargar Sway.
 
 No se ofrece captura de la ventana enfocada porque jq no es una dependencia

@@ -374,7 +374,8 @@ son los de Fedora y Arch):
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
 | Máquina virtual de Windows | `podman` | Necesario para la máquina virtual de Windows; el instalador no descarga la imagen ni crea la máquina |
 | Discos | `util-linux`, `udisks2`, `xdg-utils` | Consultar, montar y abrir discos (`lsblk`, `findmnt`, `mount`, `udisksctl`, `xdg-open`) |
-| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils` y, en Fedora, `sway-systemd`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
+| Notificaciones | `libnotify` | Notificaciones de escritorio de las tareas de mantenimiento (`notify-send`) |
+| Escritorio | `xdg-utils`, `glib2`, `desktop-file-utils`, `shared-mime-info` y, en Fedora, `sway-systemd`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring` y `libsecret` | Aplicaciones predeterminadas, lanzamiento de aplicaciones, apariencia, programas de Windows, portales y llavero |
 
 ### Instalador gráfico
 
@@ -866,14 +867,21 @@ La desinstalación también retira el controlador de programas de Windows. Es el
 el controlador no se retira. Si solo falla la edición de `foot.ini`, sí se
 retira y la desinstalación termina después con error. La excepción es que
 `~/.config/swayshell/app` no sea un enlace a esta copia: entonces no se retira
-(véase arriba, sobre desinstalar desde otra copia).
+(véase arriba, sobre desinstalar desde otra copia). Si falta o falla
+`update-mime-database`, el lanzador y las copias antiguas se quitan igualmente,
+pero el archivo del tipo propio de `.exe` se conserva y la desinstalación termina
+con error: repítela cuando la herramienta funcione.
 
 En la carpeta de datos (`XDG_DATA_HOME` si es una ruta absoluta; si no,
-`~/.local/share`) quita el lanzador `applications/swayshell-run-exe.desktop` y
+`~/.local/share`) quita el lanzador `applications/swayshell-run-exe.desktop`,
+el tipo de archivo propio para `.exe` (`mime/packages/swayshell-run-exe.xml`) y
 el generador de miniaturas `thumbnailers/swayshell-exe.thumbnailer`. De la lista
 de aplicaciones predeterminadas quita solo la entrada
 `swayshell-run-exe.desktop` de los tipos `.exe` y `.msi`: las demás aplicaciones
-de cada tipo conservan su lugar y su orden. Esa lista está en la carpeta de
+de cada tipo conservan su lugar y su orden. La excepción es la línea del tipo
+propio, `application/x-swayshell-exe`, que se quita entera aunque nombre otra
+aplicación, porque ese tipo deja de existir (igual al quitar la asociación desde
+el menú). Esa lista está en la carpeta de
 configuración (`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`).
 Se quita de todas las que existan, no solo de la que usó la instalación: cada
 `<escritorio>-mimeapps.list` y `mimeapps.list`. Los nombres salen de

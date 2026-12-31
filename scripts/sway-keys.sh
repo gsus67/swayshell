@@ -155,6 +155,20 @@ announce() {
         notify-send -- "$title" || :
     fi
 }
+# After a failure that could not be announced, libnotify is offered. offer_packages
+# replaces this process and skips the EXIT trap, so the private file $1 goes first.
+offer_notifier() {
+    command -v notify-send >/dev/null 2>&1 && return 0
+    if [ -n "$1" ]; then rm -f -- "$1"; fi
+    packages=' libnotify'
+    offer_packages
+}
+# Ctrl+Print failed: say so.
+clip_failed() {
+    announce screenshot.failed
+    offer_notifier "$1"
+    exit 1
+}
 # A missing notification never blocks a capture: libnotify alone is offered at the end.
 if [ -n "$packages" ] && [ "$packages" != ' libnotify' ]; then
     if command -v dnf5 >/dev/null 2>&1 && command -v foot >/dev/null 2>&1; then
@@ -173,13 +187,12 @@ if [ "$1" = clip ]; then
     # screenshots folder. Without pipefail a pipeline hides grim's status, so each
     # step is checked on its own and wl-copy never receives empty data.
     { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
-    clip=$(mktemp "$runtime/swayshell-clip-XXXXXX")
+    clip=$(mktemp "$runtime/swayshell-clip-XXXXXX") || clip_failed ''
     trap 'rm -f -- "$clip"' EXIT
     trap 'exit 1' HUP INT TERM
-    grim - >"$clip"
-    [ -s "$clip" ] || exit 1
-    wl-copy --type image/png <"$clip"
-    exit
+    { grim - >"$clip" && [ -s "$clip" ] && wl-copy --type image/png <"$clip"; } ||
+        clip_failed "$clip"
+    exit 0
 fi
 # Without slurp Print takes the whole screen; without wl-copy it only saves.
 select_area=false
@@ -268,6 +281,7 @@ give_up() {
             key=screenshot.copied_not_saved
     fi
     announce "$key"
+    offer_notifier "$file"
     exit 1
 }
 file=

@@ -738,14 +738,12 @@ ShellRoot {
             keys.keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
             require(window.activeFocusItem === expected, "Mayús+Tab no llega a " + expected.objectName);
         };
-        const close = find(panel, "menuClose");
-        backtab(close);
+        require(!find(panel, "menuClose"), "El menú Inicio no lleva botón de cerrar");
         backtab(hours12);
         backtab(hours24);
         backtab(search);
         tab(hours24);
         tab(hours12);
-        tab(close);
         tab(search);
 
         tab(hours24);

@@ -104,8 +104,8 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "ddcutil", "pipewire", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "ntfs-3g.probe",
-                     "podman"):
+                     "update-desktop-database", "update-mime-database", "lsblk", "findmnt", "mount", "udisksctl",
+                     "xdg-open", "ntfs-3g.probe", "podman"):
             self.stub(name)
         # The .exe thumbnails already switched on: their question is not one of these prompts.
         self.env["XDG_DATA_HOME"] = str(self.home / "data")
@@ -1660,8 +1660,8 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "ss", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "ddcutil", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "ntfs-3g.probe",
-                     "podman"):
+                     "update-desktop-database", "update-mime-database", "lsblk", "findmnt", "mount", "udisksctl",
+                     "xdg-open", "ntfs-3g.probe", "podman"):
             (self.bin / name).unlink()
         config = self.home / ".config/swayshell/config.json"
         config.parent.mkdir(parents=True)
@@ -1679,7 +1679,7 @@ class InstallerPackagesTests(unittest.TestCase):
             "NetworkManager + iputils", "WireGuard", "firewalld + iproute", "pciutils", "fwupd", "power-profiles-daemon",
             "Podman", "brightnessctl + ddcutil", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
             "util-linux + util-linux + util-linux + udisks2 + xdg-utils + ntfs-3g",
-            "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
+            "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils + shared-mime-info",
         ])
         self.assertNotIn("[Y/n]", result.stderr)
         commands = [shlex.split(line) for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo"))]

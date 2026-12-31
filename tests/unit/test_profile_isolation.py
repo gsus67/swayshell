@@ -476,11 +476,12 @@ class ProfileIsolationTests(unittest.TestCase):
         # The installer registers Proton only with the system's XDG tools; without them nothing is written.
         # In CI the workflow installs them, so missing ones are a failure there, never a skipped check.
         exe_handler = test_exe_handler.exe_handler
-        missing = [tool for tool in (exe_handler.XDG_MIME, exe_handler.UPDATE_DATABASE) if not Path(tool).is_file()]
+        tools = (exe_handler.XDG_MIME, exe_handler.UPDATE_DATABASE, exe_handler.UPDATE_MIME)
+        missing = [tool for tool in tools if not Path(tool).is_file()]
         if missing and os.environ.get("GITHUB_ACTIONS") == "true":
             self.fail(f"The workflow must install {', '.join(missing)}: the launcher is not checked without them")
         if missing:
-            self.skipTest("xdg-utils or desktop-file-utils is not installed: nothing to register")
+            self.skipTest("xdg-utils, desktop-file-utils or shared-mime-info is not installed: nothing to register")
         # Whatever XDG_DATA_HOME the caller had, the data home of the profile is the default one inside HOME.
         data = case.home / ".local/share"
         for name in ("applications/swayshell-run-exe.desktop", "thumbnailers/swayshell-exe.thumbnailer"):
