@@ -189,6 +189,8 @@ class LateOutputIpc:
         self.layout = {}  # número de área -> salida
         self.focused = None  # número del área enfocada
         self.shown = {}  # salida -> número del área que muestra
+        self.names = {}  # número de área -> nombre, si se renombró
+        self.no_tree = False  # GET_TREE responde sin árbol: solo cuentan los eventos
         self.panel = False  # un panel tiene el foco de teclado: ningún nodo del árbol está «focused»
         self.subscribers = []  # (conexión, temas) de cada suscripción
         self._lock = threading.Lock()
@@ -223,7 +225,8 @@ class LateOutputIpc:
         return {"x": 0, "y": 0, "width": 1920, "height": 1080}
 
     def _workspace(self, number):
-        return {"id": 100 + number, "num": number, "name": str(number), "output": self.layout[number],
+        return {"id": 100 + number, "num": number, "name": self.names.get(number, str(number)),
+                "output": self.layout[number],
                 "focused": number == self.focused, "visible": number == self.shown[self.layout[number]],
                 "urgent": False, "rect": self._rect()}
 
@@ -241,7 +244,7 @@ class LateOutputIpc:
              "focus": [100 + number for number in sorted(numbers, key=lambda n: n != self.shown[name])
                        if self.layout[number] == name],
              "nodes": [
-                 {"type": "workspace", "id": 100 + number, "name": str(number),
+                 {"type": "workspace", "id": 100 + number, "name": self.names.get(number, str(number)),
                   "focused": number == self.focused and not self.panel}
                  for number, output in self.layout.items() if output == name]}
             for name in sorted(ids)]}
@@ -262,7 +265,7 @@ class LateOutputIpc:
                         elif kind == self.GET_OUTPUTS:
                             self._send(client, kind, self._outputs())
                         elif kind == self.GET_TREE:
-                            self._send(client, kind, self._tree())
+                            self._send(client, kind, {} if self.no_tree else self._tree())
                         else:
                             self._send(client, kind, [{"success": True}])
         except OSError:
@@ -307,6 +310,13 @@ class LateOutputIpc:
             current = {**self._workspace(number), "type": "workspace"}
             self._emit("workspace", self.EVENT_WORKSPACE,
                        {"change": "focus", "current": current, "old": old})
+
+    def rename(self, number, name):
+        with self._lock:
+            self.names[number] = name
+            current = {**self._workspace(number), "type": "workspace"}
+            self._emit("workspace", self.EVENT_WORKSPACE,
+                       {"change": "rename", "current": current, "old": None})
 
     def move_window(self):
         with self._lock:
@@ -446,6 +456,16 @@ class WorkspaceRelistTests(unittest.TestCase):
         self.assertIn("OTHER", [name for name, _ in states], output)
         self.assertEqual(states[-1][0], "TEST", output)
         self.assertEqual([value["number"] for value in states[-1][1] if value["focused"]], [3], output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_renaming_the_focused_workspace_keeps_it_focused(self):
+        def rename(sway):
+            sway.no_tree = True  # sin releer el árbol: el foco debe aguantar el cambio de nombre
+            sway.rename(3, "3:web")
+
+        _, states, output = self.run_service([lambda sway: sway.move(self.LAYOUT, 3), rename])
+        focused = [(value["number"], value["name"]) for value in states[-1][1] if value["focused"]]
+        self.assertEqual(focused, [(3, "3:web")], output)
 
     def run_service(self, steps):
         """Ejecuta el servicio, aplica cada paso y devuelve el servidor, los estados leídos y la salida."""

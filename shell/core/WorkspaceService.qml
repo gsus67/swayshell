@@ -8,7 +8,7 @@ Scope {
 
     property var occupiedNames: new Set()
     // Quickshell keeps the focus of a removed output, so the focused workspace is followed here.
-    property var focus: null // {name, output}
+    property var focus: null // {id, output}: a rename keeps the id
     property int focusEvents: 0
     property int focusEventsAtRead: 0
     readonly property string focusedOutput: focus?.output ?? "" // never I3.focusedMonitor, dangling too
@@ -18,7 +18,7 @@ Scope {
     property var shownDuringRead: ({}) // from the events a tree being read may not include yet
     readonly property var values: I3.workspaces.values.map(workspace => {
         const output = workspace.lastIpcObject?.output ?? "";
-        const focused = focus !== null ? workspace.name === focus.name : workspace.focused;
+        const focused = focus !== null ? workspace.lastIpcObject?.id === focus.id : workspace.focused;
         return {
             number: workspace.number,
             name: workspace.name,
@@ -52,13 +52,13 @@ Scope {
 
     function focusedWorkspace(tree): var {
         for (const output of tree.nodes ?? []) {
-            const pending = (output.nodes ?? []).map(node => [node, node.name]);
+            const pending = (output.nodes ?? []).map(node => [node, node.id]);
             while (pending.length > 0) {
-                const [node, name] = pending.pop();
+                const [node, id] = pending.pop();
                 if (node.focused)
-                    return {name: name, output: output.name};
+                    return {id: id, output: output.name};
                 for (const child of (node.nodes ?? []).concat(node.floating_nodes ?? []))
-                    pending.push([child, name]);
+                    pending.push([child, id]);
             }
         }
         // A panel with keyboard focus leaves no node focused: follow the "focus" lists instead.
@@ -66,7 +66,7 @@ Scope {
             .find(child => child !== undefined && child.name !== "__i3");
         const output = first(tree);
         const workspace = first(output);
-        return workspace ? {name: workspace.name, output: output.name} : null;
+        return workspace ? {id: workspace.id, output: output.name} : null;
     }
 
     function shownWorkspaces(tree): var {
@@ -107,9 +107,9 @@ Scope {
                 } catch (error) {
                     return;
                 }
-                if (current?.name && current.output) {
+                if (current?.id && current.output) {
                     const entry = {[current.output]: current.id};
-                    service.focus = {name: current.name, output: current.output};
+                    service.focus = {id: current.id, output: current.output};
                     service.focusEvents++;
                     service.shown = Object.assign({}, service.shown, entry);
                     service.shownDuringRead = Object.assign({}, service.shownDuringRead, entry);
