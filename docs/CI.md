@@ -117,4 +117,6 @@ validan cada cambio y algunos ejecutan revisiones semanales:
   `SHA256SUMS` en la release de GitHub.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
-La etiqueta `patch` no omite comprobaciones ni modifica esta política.
+La etiqueta `patch` no omite comprobaciones ni modifica esta política. Poner o
+quitar una etiqueta en un PR no lanza, reinicia ni cancela ninguna verificación:
+`pull_request` solo reacciona a `opened`, `synchronize` y `reopened`.

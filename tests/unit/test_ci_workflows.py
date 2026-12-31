@@ -26,7 +26,7 @@ ALWAYS = {("unit.yml", "unit"): ["if: ${{ always() }}"]}
 
 RELEASE = {"release.yml": ["release"]}
 
-PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]"
+PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened]"
 
 JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.MULTILINE)
@@ -284,7 +284,7 @@ class CiPolicyTest(unittest.TestCase):
         for action in actions:
             self.assertRegex(action, r"@[a-f0-9]{40}$")
 
-    def test_pull_request_types_react_to_labels(self):
+    def test_pull_request_types_ignore_label_changes(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
             self.assertIn(PULL_REQUEST_TYPES, text, name)
