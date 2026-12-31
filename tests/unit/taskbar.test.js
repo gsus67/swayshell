@@ -177,6 +177,26 @@ assert.equal(model.application({appId: 'chromium-browser'}, [browser, webApp]), 
 const separate = clean(model.items([{id: 19, appId: 'chromium-browser'}, webWindow], [browser, webApp],
     [], 'combined'));
 assert.deepEqual(separate.map(item => item.application?.id), [browser.id, webApp.id]);
+// Under XWayland the window carries the browser's class and only the middle of that name as instance.
+const x11 = (instance, appId = 'Chromium-browser') => ({id: 22, appId, instance});
+const webX11 = x11('web.whatsapp.com');
+assert.equal(model.application(webX11, [browser, webApp]), webApp);
+const normal = x11('chromium-browser');
+assert.equal(model.application(normal, [browser, webApp]), browser);
+const grouped = clean(model.items([normal, {...webX11, id: 23}], [browser, webApp], [webApp.id], 'combined'));
+assert.deepEqual(grouped.map(item => [item.application?.id, item.pinned, item.windows.map(window => window.id)]),
+    [[webApp.id, true, [23]], [browser.id, false, [22]]]);
+// A path is joined with underscores; the ones at the ends never reach the X11 instance.
+const pathApp = {id: 'path.desktop', startupClass: 'chrome-www.xbox.com__play-Default'};
+const slashApp = {id: 'slash.desktop', startupClass: 'chrome-example.org__a_b_-Profile_1'};
+assert.equal(model.application(x11('www.xbox.com__play'), [browser, webApp, pathApp]), pathApp);
+assert.equal(model.application(x11('example.org__a_b', 'Vendor-chrome-beta'), [slashApp]), slashApp);
+const braveApp = {id: 'brave.desktop', startupClass: 'brave-web.whatsapp.com__-Default'};
+assert.equal(model.application(x11('web.whatsapp.com', 'Brave-browser'), [webApp, braveApp]), braveApp);
+assert.equal(model.application(webX11, [browser, braveApp]), browser);
+// Another program with that instance is not the web shortcut, and two candidates are not guessed.
+assert.equal(model.application(x11('web.whatsapp.com', 'Other'), [browser, webApp]), null);
+assert.equal(model.application(webX11, [browser, webApp, {...webApp, id: 'copy.desktop'}]), browser);
 // The longest URL keeps its icon through discovery, and no second shortcut may claim the same window.
 const [status, discovered] = JSON.parse(require('node:child_process').execFileSync('python3', ['-B', '-c', `
 import io, json, os, runpy, sys, tempfile

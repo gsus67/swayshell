@@ -9,16 +9,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-## v0.1.137
-
-- **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
-  **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
-  **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y
-  el tamaño de texto se aplican también a él.
-- **Este equipo aplica los ajustes de Thunar, una sola vez** (vista de iconos, barra de menú oculta, ruta
-  y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
-  **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
-  de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
   22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
   llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
@@ -42,20 +32,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
   la terminal instalar desde AUR (su receta se revisa a mano; quitar paquetes de AUR va en la ventana),
   `yay` y quitar juegos o mensajería sin haber elegido cuál.
-- **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
-  **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
-  **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y
-  el tamaño de texto se aplican también a él.
-- **Este equipo aplica los ajustes de Thunar, una sola vez** (vista de iconos, barra de menú oculta, ruta
-  y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
-  **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
-  de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
-- **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
-  `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
-  arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
-  existentes la reciben al actualizar; cierra y abre la sesión. Al instalar desde una sesión de Sway
-  se lanza además el script de `sway-systemd`, para que `sway-session.target` y los portales no queden
-  inactivos hasta el siguiente inicio.
 - **Poner o quitar etiquetas en un PR ya no reinicia el CI.** `unit.yml`, `security.yml`, `codeql.yml` y
   `osv.yml` dejan de reaccionar a `labeled` y `unlabeled`, que cancelaban las pruebas en curso y podían dejar
   `unit` en rojo. `patch` sigue sin omitir ninguna comprobación.
@@ -80,6 +56,47 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   máquina creada antes, swayshell corrige la raíz del contenedor y hace releer el servidor de nombres
   cada vez que la instala, la abre, la repara o le cambia los recursos, también si ya estaba encendida;
   la corrección no necesita volver a descargar la imagen ni toca el disco de Windows.
+- **Teclado, en su propio módulo.** La distribución de teclado y el botón para cambiarla salen del panel de
+  pantallas a un módulo nuevo, **Teclado** (`keyboard`), con su icono y su panel. Viene desactivado: quien
+  lo quiera lo activa con `swayshellctl enable keyboard` o desde la lista de módulos. El módulo `display`
+  pasa a llamarse **Pantallas**; lo demás de su panel no cambia.
+- **Botón combinado de la barra: un solo clic.** Cada icono (red, Bluetooth, volumen, pantalla y
+  batería) abre directamente lo suyo; si su módulo está apagado, el panel de ajustes rápidos se abre
+  desplazado hasta esa parte o, si está oculta (como la lista de Bluetooth con el adaptador apagado),
+  hasta su interruptor.
+- **Las aplicaciones web ya no aparecen como el navegador en la barra de tareas y el dock** cuando este
+  se ejecuta con XWayland: tienen su propio icono, nombre, agrupación y anclado. Sirve para los accesos
+  ya creados desde v0.1.121; los anteriores hay que eliminarlos y volver a crearlos.
+- **Navegadores en el menú de inicio.** **Instalar → Navegadores** ofrece Firefox y Chromium (repositorios
+  oficiales), LibreWolf y Vivaldi (repositorios oficiales en Arch, Flathub en Fedora) y Brave, Zen, Chrome
+  y Edge (Flathub). Chrome, Edge y, en Fedora, Vivaldi no están verificados en Flathub y se avisa antes de
+  instalarlos; Edge solo aparece en x86_64. **Eliminar → Navegadores** quita los que instaló swayshell.
+- **Ciberseguridad en el menú de inicio.** **Instalar → Ciberseguridad** ofrece Nmap, Wireshark, Hydra,
+  Medusa, John the Ripper y arp-scan, solo desde los repositorios oficiales. No instala nada por sí mismo:
+  cada herramienta se instala al elegirla y confirmarlo, con el aviso de usarla solo en redes y equipos
+  propios o autorizados. **Eliminar → Ciberseguridad** quita las que instaló swayshell.
+- **Icono de las aplicaciones web de la red local.** Un acceso a un equipo de tu red (una IP privada o un
+  nombre `.local` o `.lan`, como un NAS) ya guarda su icono, también con certificado autofirmado y cuando la
+  portada redirige a otra ruta del mismo servidor. Esa excepción vale solo para el nombre y el puerto que
+  escribes; los sitios públicos se comprueban como antes. Si el acceso quedó con el icono genérico, créalo
+  otra vez con la misma URL.
+
+## v0.1.137
+
+- **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
+  **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
+  **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y
+  el tamaño de texto se aplican también a él.
+- **Este equipo aplica los ajustes de Thunar, una sola vez** (vista de iconos, barra de menú oculta, ruta
+  y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
+  **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
+  de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
+- **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
+  `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
+  arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
+  existentes la reciben al actualizar; cierra y abre la sesión. Al instalar desde una sesión de Sway
+  se lanza además el script de `sway-systemd`, para que `sway-session.target` y los portales no queden
+  inactivos hasta el siguiente inicio.
 - **Las ventanas de progreso y de la clave siguen el tema.** Con un tema de paneles redondeados, la ventana de
   progreso dibuja su propio marco, con las esquinas, el borde, el fondo sólido o de cristal, los colores y la
   tipografía del tema, sin el borde ni la barra de título de Sway. En el tema retro sigue cuadrada, como antes.
@@ -96,32 +113,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   kernel, o que no está en los repositorios oficiales), no se instala ninguno y la ventana de progreso lo
   nombra. `packages.required` admite como máximo 100 nombres, y las listas largas se desplazan sin sacar
   «Sí/No» de la vista.
-- **Teclado, en su propio módulo.** La distribución de teclado y el botón para cambiarla salen del panel de
-  pantallas a un módulo nuevo, **Teclado** (`keyboard`), con su icono y su panel. Viene desactivado: quien
-  lo quiera lo activa con `swayshellctl enable keyboard` o desde la lista de módulos. El módulo `display`
-  pasa a llamarse **Pantallas**; lo demás de su panel no cambia.
-- **Botón combinado de la barra: un solo clic.** Cada icono (red, Bluetooth, volumen, pantalla y
-  batería) abre directamente lo suyo; si su módulo está apagado, el panel de ajustes rápidos se abre
-  desplazado hasta esa parte o, si está oculta (como la lista de Bluetooth con el adaptador apagado),
-  hasta su interruptor.
 
 ## v0.1.136
 
-- **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
-  **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
-- **Ciberseguridad en el menú de inicio.** **Instalar → Ciberseguridad** ofrece Nmap, Wireshark, Hydra,
-  Medusa, John the Ripper y arp-scan, solo desde los repositorios oficiales. No instala nada por sí mismo:
-  cada herramienta se instala al elegirla y confirmarlo, con el aviso de usarla solo en redes y equipos
-  propios o autorizados. **Eliminar → Ciberseguridad** quita las que instaló swayshell.
-- **Navegadores en el menú de inicio.** **Instalar → Navegadores** ofrece Firefox y Chromium (repositorios
-  oficiales), LibreWolf y Vivaldi (repositorios oficiales en Arch, Flathub en Fedora) y Brave, Zen, Chrome
-  y Edge (Flathub). Chrome, Edge y, en Fedora, Vivaldi no están verificados en Flathub y se avisa antes de
-  instalarlos; Edge solo aparece en x86_64. **Eliminar → Navegadores** quita los que instaló swayshell.
-- **Icono de las aplicaciones web de la red local.** Un acceso a un equipo de tu red (una IP privada o un
-  nombre `.local` o `.lan`, como un NAS) ya guarda su icono, también con certificado autofirmado y cuando la
-  portada redirige a otra ruta del mismo servidor. Esa excepción vale solo para el nombre y el puerto que
-  escribes; los sitios públicos se comprueban como antes. Si el acceso quedó con el icono genérico, créalo
-  otra vez con la misma URL.
 - **Ajustes rápidos: mosaicos del mismo ancho.** El último mosaico de una fila incompleta, como
   **Pantallas**, ya no se estira: mide lo mismo que los demás. El alto y la flecha centrada no cambian.
 - **Aviso de miniaturas rediseñado.** En la barra de tareas y en el dock, cada ventana es una tarjeta con
