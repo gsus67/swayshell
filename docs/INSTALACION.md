@@ -786,6 +786,11 @@ fije un `config.json` que sea JSON válido o, si no fija ninguno, el del sistema
 regla de la sección de instalación de arriba). El archivo del usuario se
 conserva. Corrígelo y ejecuta `swayshellctl apply` en la sesión para cargarlo.
 
+Si la carpeta de módulos falta o está vacía, los módulos que `config.json`
+nombre y ya no estén no provocan el modo seguro: el arranque los deja fuera y
+conserva el resto de los ajustes. Quita sus entradas de `config.json`, o vuelve
+a instalarlos, antes de cambiar otros ajustes.
+
 Si cancelas una aplicación en curso con Ctrl+C, la CLI restaura los archivos
 anteriores y, si había una barra activa, espera que confirme la restauración
 por IPC.

@@ -55,8 +55,13 @@ def deferred_stop():
                 previous[signum] = signal.signal(signum, lambda number, _frame: received.append(number))
         yield received
     finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
+        # Blocked meanwhile: a handler already back must not raise and leave the others unrestored.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        try:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         if received:
             signal.raise_signal(received[0])
 

@@ -462,6 +462,35 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
         self.assertNotIn("demo", load_json(runtime)["modules"])
 
+    def test_deleted_modules_folder_keeps_the_other_settings(self):
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        config_path = self.config_dir / "config.json"
+        config = load_json(config_path)
+        config["lang"] = "es"
+        config.setdefault("bar", {})["height"] = 40
+        config["modules"]["clock"] = {"enabled": False}
+        config["layout"] = {"left": [["workspaces"]], "right": [["demo"]]}
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        written = config_path.read_bytes()
+        runtime = self.state_dir / "resolved.json"
+        shutil.rmtree(self.modules_dir)
+        self.modules_dir.mkdir()  # as swayshell.service does before applying
+        later = runtime.stat().st_mtime_ns + 1_000_000_000
+        os.utime(self.modules_dir, ns=(later, later))
+        # The second start has no published file to fall back on.
+        for start in ("after deleting", "without a published file"):
+            with self.subTest(start=start):
+                self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+                published = load_json(runtime)
+                self.assertNotIn("demo", published["modules"])
+                self.assertNotIn("clock", published["modules"])
+                self.assertEqual(published["lang"], "es")
+                self.assertEqual(published["bar"]["height"], 40)
+                self.assertEqual(config_path.read_bytes(), written)
+            runtime.unlink()
+
     def test_verified_copy_or_private_record_tampering_disables_loading(self):
         for change in ("copy", "record-mode", "record-symlink"):
             with self.subTest(change=change):

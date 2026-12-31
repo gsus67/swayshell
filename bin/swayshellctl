@@ -357,6 +357,29 @@ def valid_runtime(path, modules_dir):
         or all(entry.get("external") is False for entry in data["modules"].values()))
 
 
+def absent_modules(raw, modules_dir):
+    """Ids config.json names that are gone because the modules folder is missing or empty."""
+    try:
+        if any(modules_dir.iterdir()):
+            return set()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return set()
+    if not isinstance(raw, dict):
+        return set()
+    modules, layout, bar = (raw.get(key) for key in ("modules", "layout", "bar"))
+    named = set(modules) if isinstance(modules, dict) else set()
+    sections = list(layout.values()) if isinstance(layout, dict) else []
+    if isinstance(bar, dict):
+        sections += [value for key, value in bar.items() if key in (*SECTIONS, "groups")]
+    for groups in sections:
+        if isinstance(groups, list):
+            named.update(key for group in groups if isinstance(group, list)
+                         for key in group if isinstance(key, str))
+    return named - {path.name for path in (ROOT / "shell/modules").iterdir() if path.is_dir()}
+
+
 @contextmanager
 def termination_guard(*, protect_undo=False):
     previous = {}
@@ -2275,6 +2298,7 @@ def execute(args, config_dir):
                 toggles = [(key, False) for key in QUICKSETTINGS_TILES]
             else:
                 arrangement = (preset, args.operation, saved)
+        raw = None
         try:
             raw = read_optional(config_path, fresh)
             if preset is not None and args.operation == "tiles" and isinstance(raw.get("modules"), dict):
@@ -2297,10 +2321,25 @@ def execute(args, config_dir):
         except ConfigError as error:
             if not prepare:
                 raise
-            print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
-            # The language config.json still fixes, else the system's (as in the installer), not the default's.
-            runtime, report, changed = configuration({**fresh, "lang": configured_language(config_dir)}, defaults,
-                                                     config_dir, args.action, safe=True)
+            recovered = None
+            # A deleted modules folder (the unit creates it again, empty) must not cost the other settings.
+            absent = absent_modules(raw, config_dir / "modules")
+            if absent:
+                try:
+                    recovered = configuration(remove_module_references(raw, absent), defaults,
+                                              config_dir, args.action)
+                except ConfigError:
+                    pass  # something else is wrong too: safe start
+            if recovered is None:
+                print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
+                # The language config.json still fixes, else the system's (as in the installer), not the default's.
+                runtime, report, changed = configuration({**fresh, "lang": configured_language(config_dir)},
+                                                         defaults, config_dir, args.action, safe=True)
+            else:
+                print(t("resolve.unknown_modules", ids=plain_text(", ".join(sorted(absent)), 180)),
+                      file=sys.stderr)
+                # They are only left out of what is published: config.json is not written.
+                runtime, report, changed = recovered[0], recovered[1], None
         undo = None
         spent, restored = [], []
         theme = None

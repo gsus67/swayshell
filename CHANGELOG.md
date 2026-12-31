@@ -15,11 +15,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   versión anterior; una segunda pulsación tampoco corta la restauración. Antes la orden en curso podía
   morir a medias y dejar archivos de las dos versiones mezclados o `.git/index.lock`, que impedía la
   restauración.
-- **El instalador comprueba dos carpetas más antes de escribir.** `~/.local/state/swayshell`, donde anota
-  la instalación terminada aunque `XDG_STATE_HOME` sea otra, y la de la extensión de Nautilus: si un
-  enlace las saca de la carpeta personal, se detiene sin cambiar nada.
+- **El instalador y el desinstalador comprueban dos carpetas más antes de escribir o borrar.**
+  `~/.local/state/swayshell`, donde se anota la instalación terminada aunque `XDG_STATE_HOME` sea otra, y
+  la de la extensión de Nautilus: si un enlace las saca de la carpeta personal, se detienen sin cambiar
+  nada.
 - **La carpeta de módulos queda de solo lectura para el shell desde el primer arranque.** Si no existía,
   el aislamiento de `swayshell.service` la omitía; ahora se crea antes de aplicarlo.
+- **Borrar la carpeta de módulos no cuesta el resto de los ajustes.** En el siguiente arranque en el que
+  haya que reconstruir la configuración, se dejan fuera los módulos que `config.json` nombra y ya no
+  están, y lo demás se conserva; `config.json` no se toca. Mientras sigan nombrados ahí, los cambios de
+  ajustes los señalan como desconocidos.
 
 ## v0.1.138
 

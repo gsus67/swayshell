@@ -381,6 +381,29 @@ class SwayReloadTests(unittest.TestCase):
         with sway_reload.deferred_stop():
             self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
 
+    def test_a_stop_signal_during_the_restore_leaves_no_handler_behind(self):
+        class Stopped(Exception):
+            pass
+
+        def stop(_number, _frame):
+            raise Stopped
+
+        for signum in sway_reload.STOP_SIGNALS:
+            self.addCleanup(signal.signal, signum, signal.signal(signum, stop))
+        install = signal.signal
+
+        def install_then_stop(signum, handler):
+            previous = install(signum, handler)
+            if handler is stop and signum == signal.SIGTERM:
+                signal.raise_signal(signum)
+            return previous
+
+        with self.assertRaises(Stopped), patch.object(signal, "signal", install_then_stop):
+            with sway_reload.deferred_stop():
+                pass
+        for signum in sway_reload.STOP_SIGNALS:
+            self.assertIs(signal.getsignal(signum), stop)
+
     def test_the_installer_helper_reloads_while_holding_the_lock(self):
         helper = self.helper()
         held = []
