@@ -24,6 +24,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ventana y el orden no está garantizado. Además, ni la barra de tareas ni las áreas de trabajo
   vuelven a pedir sin límite un árbol que no se puede aplicar.
 
+## v0.1.145
+
+- **Más iconos reales en Instalar y Eliminar** (#664) (#667). Brave, HandBrake, jq, Python, Vivaldi y Zen
+  Browser muestran el icono de su web, empaquetado con el repositorio y con sus marcas en
+  `shell/icons/CREDITS`. Las demás entradas pendientes siguen con glifo porque su web no dio un icono
+  propio. El de jq va sin su fondo blanco y toma el color del texto del tema, para que no se vea como un
+  cuadrado blanco en tema oscuro.
+
 ## v0.1.144
 
 - **Correcciones de una auditoría en las comprobaciones de SELinux** (#689). Las reglas de carpetas
