@@ -13,6 +13,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   dispositivos instalado, la prueba de desinstalación llamaba al `sudo` real para quitarlo. Ahora esas
   pruebas usan un `sudo` y un `pkexec` falsos que fallan y buscan el ayudante, su acción de Polkit y sus
   reglas udev en una carpeta temporal. El instalador no cambia.
+- **Firmas en el bootstrap.** `--allow-unsigned` vuelve a permitir omitir una firma publicada cuando el
+  verificador está instalado pero no hay clave de confianza. Si un release publica `.minisig` y `.asc`,
+  basta con poder verificar una; antes la otra detenía la instalación. Una firma que sí se comprueba y
+  falla sigue deteniéndola.
 
 ## v0.1.138
 
