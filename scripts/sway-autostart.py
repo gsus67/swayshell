@@ -98,17 +98,19 @@ CREATED_PROFILE = b"# swayshell created this profile"
 # launcher and of sway goes to the terminal. The script is in single quotes and its own quotes are
 # written '\'' : plain text that every shell reading the profile (also zsh as sh, and ksh) accepts.
 # XDG_CURRENT_DESKTOP=sway is set for sway alone, in front of its command: the shell that replaces the
-# login when sway is missing does not inherit it.
+# login when sway is missing does not inherit it. The same for XDG_SESSION_TYPE=wayland: without it
+# (or with the `tty` of the console) Electron programs choose X11, and sway does not set it.
 TTY_LOGIN = (
     b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then',
     b'    if [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
     b'        export XDG_CURRENT_DESKTOP=sway',
+    b'        export XDG_SESSION_TYPE=wayland',
     b'        exec sway',
     b'    elif [ "${KMS_START_SCRIPT:-}" = kmscon-launch-gui ] && [ "${XDG_VTNR:-}" = 1 ] &&',
     b'         [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ -z "${ZELLIJ:-}" ] &&',
     b'         [ -z "${SSH_CONNECTION:-}" ] && [ "${SWAYSHELL_AUTOSTART:-}" != off ]; then',
     b"        exec /bin/sh -c '",
-    rb'''            { swayshell_sway=$(kmscon-launch-gui sh -c '\''XDG_CURRENT_DESKTOP=sway sway 4>&-; echo "$?" >&4'\'' 4>&1 >&3 3>&-) ||''',
+    rb'''            { swayshell_sway=$(kmscon-launch-gui sh -c '\''XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland sway 4>&-; echo "$?" >&4'\'' 4>&1 >&3 3>&-) ||''',
     b'              swayshell_sway=${swayshell_sway:-$?}; } 3>&1',
     b'            [ "$swayshell_sway" = 127 ] || exit 0',
     b'            SWAYSHELL_AUTOSTART=off',
@@ -150,17 +152,19 @@ def autostart_line(start):
 # nothing starts the target and `restart` is written, or the bar would not start.
 # Installing or removing sway-systemd afterwards changes none of that: run the installer again. If the
 # package is removed without doing it, `try-restart` does nothing (the target is no longer started) and
-# the bar does not start. swayshell never starts the target: session.sh of sway-systemd ends if it is
-# already active.
+# the bar does not start. The block never starts the target and swayshell never does it with systemctl:
+# session.sh of sway-systemd ends if it is already active. Only install.sh, inside Sway and without
+# --no-reload, runs that script, so that a session where it never ran gets the target.
 RESTART_BAR = b"systemctl --user restart swayshell.service"
 TRY_RESTART_BAR = b"systemctl --user try-restart swayshell.service"
 SESSION_TARGET_FILE = "/etc/sway/config.d/10-systemd-session.conf"
 AUTOSTART = autostart_line(RESTART_BAR)
 AUTOSTART_EXEC = autostart_line(TRY_RESTART_BAR)
-PORTAL_ENVIRONMENT = (
+LEGACY_PORTAL_ENVIRONMENT = (
     b"exec dbus-update-activation-environment --systemd "
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
 )
+PORTAL_ENVIRONMENT = LEGACY_PORTAL_ENVIRONMENT + b" XDG_SESSION_TYPE=wayland"
 # The distribution's session wiring: sway-systemd's 10-systemd-session.conf (Fedora) starts
 # sway-session.target, which the portals need; the sway package of Arch ships 50-systemd-user.conf.
 # The configuration generated here replaces /etc/sway/config, so it loads them itself. Without
@@ -687,6 +691,42 @@ def update_login_profile(path, *, uninstall, preview):
     return True
 
 
+def refresh_login_blocks():
+    """Bring the login block of an earlier install up to date: an update does not run the installer.
+
+    Only a profile that already holds the block is written; one that cannot be is reported, the
+    others go on and the result is False. The candidates are those of scripts/install.sh.
+    """
+    home = Path.home()
+    paths = [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
+    if os.environ.get("ZDOTDIR"):
+        paths.append(home / os.environ["ZDOTDIR"] / ".zprofile")
+    elif "ZDOTDIR" not in os.environ and zsh_sets_zdotdir(home):
+        print(t("autostart.zdotdir_unknown"), file=sys.stderr)
+    succeeded = True
+    for path in {path.resolve(): path for path in paths}.values():
+        try:
+            if path.is_file() and split_block(path.read_bytes(), PROFILE_BEGIN, PROFILE_END) is not None:
+                update_login_profile(path, uninstall=False, preview=False)
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"{path}: {failure_reason(error)}", file=sys.stderr)
+            succeeded = False
+    return succeeded
+
+
+def zsh_sets_zdotdir(home):
+    """Whether the login shell is zsh and a zshenv assigns ZDOTDIR: read as text, never run."""
+    if Path(os.environ.get("SHELL", "")).name != "zsh":
+        return False
+    for path in (home / ".zshenv", Path("/etc/zshenv")):
+        try:
+            if path.is_file() and re.search(rb"(?m)^[^#\n]*\bZDOTDIR:?=", path.read_bytes()):
+                return True
+        except OSError as error:
+            print(f"{path}: {failure_reason(error)}", file=sys.stderr)
+    return False
+
+
 def check_writable_directory(path):
     while not os.path.lexists(path):
         path = path.parent
@@ -758,6 +798,8 @@ def update_client_colors(path, colors=None, *, preview=False, wallpaper=None):
             continue
         if rule in seen:
             continue
+        if rule == LEGACY_PORTAL_ENVIRONMENT:
+            line = PORTAL_ENVIRONMENT + b"\n"
         if rule in rules:
             seen.add(rule)
         block.append(line)
@@ -1025,6 +1067,7 @@ def parse_args():
     operation.add_argument("--colors-only", action="store_true")
     operation.add_argument("--window-rules", action="store_true")
     operation.add_argument("--new-shortcuts", action="store_true")
+    operation.add_argument("--refresh-login", action="store_true")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--dry-run", action="store_true")
     preview.add_argument("--check", action="store_true")
@@ -1033,7 +1076,8 @@ def parse_args():
     parser.add_argument("--login-profile", action="store_true")
     parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
-    if args.path is None and not (args.colors_only or args.window_rules or args.new_shortcuts):
+    pathless = args.colors_only or args.window_rules or args.new_shortcuts or args.refresh_login
+    if args.path is None and not pathless:
         parser.error(t("autostart.path_required"))
     return args
 
@@ -1104,6 +1148,9 @@ def main():
                         else:
                             if foot_status == "kept" and foot_changed:
                                 print(t("cli.foot_user_config"), file=sys.stderr)
+                elif args.refresh_login:
+                    if not preview and not refresh_login_blocks():
+                        return 1
                 elif args.new_shortcuts:
                     if not preview:
                         add_new_shortcuts(args.keybindings

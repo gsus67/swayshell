@@ -39,6 +39,8 @@ MODULE_MAX_FILES = 500
 MODULE_MAX_DIRECTORIES = 500
 MODULE_MAX_MIB = 5
 MODULE_MAX_DEPTH = 8
+# What the module window installs in one go.
+MODULE_MAX_PACKAGES = 100
 SCAN_MAX_DEPTH = 4
 SCAN_MAX_DIRECTORIES = 2000
 SCAN_MAX_MODULES = 50
@@ -118,6 +120,8 @@ def validate_manifest(data, directory, *, check_directory_name=True):
             not isinstance(value, str) or not PACKAGE_NAME.fullmatch(value) for value in values
         ):
             raise ConfigError(t("manifest.package_name", key=key))
+    if len(packages.get("required", [])) > MODULE_MAX_PACKAGES:
+        raise ConfigError(t("manifest.package_limit", limit=MODULE_MAX_PACKAGES))
 
     permissions = data.get("permissions", [])
     if (not isinstance(permissions, list) or any(
