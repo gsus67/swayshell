@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Créditos e iconos de Instalar corregidos.** `scripts/bundle-icons.py` ya no sustituye por descargas
+  web los iconos tomados de paquetes de Fedora ni `chromium.png` salvo que se nombren, ni siquiera con
+  `--force`. Los dibujos de navegadores y desarrollo pasan a formas macizas, legibles en pequeño. El
+  logotipo de Neovim queda acreditado a Jason Long bajo CC BY 3.0 (#667).
 - **Instalar y Eliminar muestran iconos locales.** Las categorías usan dibujos propios y Chromium, su
   icono empaquetado. Abrir un programa de Windows, quitar ese lanzador y quitar Wine muestran el icono
   de Wine empaquetado, no el genérico de ejecutable. Las aplicaciones que aún no tienen fichero

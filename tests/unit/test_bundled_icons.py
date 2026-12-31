@@ -292,8 +292,8 @@ class BundledIconsTests(unittest.TestCase):
         entries = set(script["maintenance"].ALL_WEB_ICON_URLS)
         pending = {row[0] for row in pending_icons()}
         self.assertTrue(pending)
-        for arguments, expected in (([], entries - pending), (["--force"], entries - pending),
-                                    ([min(pending)], {min(pending)})):
+        unnamed = entries - pending - script["LOCAL_COPIES"]
+        for arguments, expected in (([], unnamed), (["--force"], unnamed), ([min(pending)], {min(pending)})):
             visited = []
 
             def best_remote(entry_id, _url, *, visited=visited):
@@ -305,6 +305,39 @@ class BundledIconsTests(unittest.TestCase):
                     patch("sys.stdout", new=io.StringIO()):
                 main(arguments)
                 self.assertEqual(set(visited), expected)
+
+    def test_bundle_script_only_replaces_local_copies_when_named(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        local = set(re.findall(r"^  ([a-z0-9-]+)\.(?:svg|png) -> (?:paquete de Fedora|copia de) ",
+                               credits, re.MULTILINE))
+        self.assertTrue({"chromium", "neovim"} <= local)
+        main = self.bundle_script()["main"]
+        icons = self.root / "web"
+        icons.mkdir()
+        (icons / "PENDIENTES.tsv").write_text("", encoding="utf-8")
+        packaged, downloaded = rgba_png(128, 128), rgba_png(256, 256)
+        for entry_id in local:
+            (icons / f"{entry_id}.png").write_bytes(packaged)
+        replaced = {"best_remote": lambda *_: (".png", downloaded),
+                    "normalize": lambda _entry_id, extension, data: (extension, data)}
+        # The script works on BUNDLED_DIR: never let this test reach the icons of the repository.
+        with patch.object(main.__globals__["webicons"], "BUNDLED_DIR", icons), \
+                patch.dict(main.__globals__, replaced), patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(main(["--force"]), 0)
+            for entry_id in sorted(local):
+                with self.subTest(entry=entry_id):
+                    self.assertEqual((icons / f"{entry_id}.png").read_bytes(), packaged)
+            self.assertEqual(main(["--force", "chromium"]), 0)
+        self.assertEqual((icons / "chromium.png").read_bytes(), downloaded)
+        self.assertEqual((icons / "neovim.png").read_bytes(), packaged)
+
+    def test_the_neovim_logo_is_credited_to_its_author_and_licence(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        entry = re.search(r"^  neovim\.png -> .*\n(?:    .*\n)*", credits, re.MULTILINE)
+        self.assertIsNotNone(entry)
+        self.assertIn("Jason Long", entry[0])
+        self.assertIn("CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)", entry[0])
+        self.assertNotIn("Apache", entry[0])
 
     def test_converting_a_tile_icon_is_bounded_in_time(self):
         script = self.bundle_script()

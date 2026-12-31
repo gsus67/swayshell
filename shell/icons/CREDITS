@@ -18,7 +18,7 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   krita.png -> paquete de Fedora krita-6.0.5-1.fc45
     GPL-2.0-or-later (licenses/GPL-2.0.txt).
   neovim.png -> paquete de Fedora neovim-0.13.0-2.fc45
-    Apache-2.0, la licencia del paquete (licenses/Apache-2.0.txt).
+    Logotipo de Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), según https://neovim.io/.
   obs-studio.png -> paquete de Fedora obs-studio-32.2.2-3.fc45
     GPL-2.0-or-later (licenses/GPL-2.0.txt).
   wireshark.png -> paquete de Fedora wireshark-4.6.11-1.fc45

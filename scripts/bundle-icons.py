@@ -3,7 +3,9 @@
 Usage: python3 scripts/bundle-icons.py [--force] [entry-id ...]
 
 Without entry ids, the entries listed in shell/icons/web/PENDIENTES.tsv are skipped: their mark and
-licence are not verified yet, so they are only downloaded when named.
+licence are not verified yet, so they are only downloaded when named. The same goes for LOCAL_COPIES,
+even with --force: a web download would make their credit in shell/icons/CREDITS false (update it when
+you replace one).
 
 Needs network access and the system curl. For each entry the candidate direct
 image URLs (CANDIDATES) are tried first, then the entry's own site (page icons,
@@ -76,6 +78,9 @@ CANDIDATES = {
 # Single-colour marks shipped on a solid tile: light glyph on a dark tile ("light") or dark glyph on a
 # white tile ("dark"). They become a black glyph with alpha so the shell can ink them like text.
 GLYPH_ON_TILE = {"chatgpt": "light", "codex": "light", "grok": "light", "opencode": "light", "hermes": "dark"}
+# Not downloaded from the web: taken from a Fedora package or copied from shell/icons/system.
+LOCAL_COPIES = frozenset({"audacity", "blender", "chromium", "firefox", "gimp", "inkscape", "kdenlive", "krita",
+                          "neovim", "obs-studio", "wireshark"})
 # Paths tried on the entry's own origin after the candidates and the page itself.
 WELL_KNOWN = ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.svg", "/icon.svg")
 # Seconds for each conversion: a downloaded SVG within every limit can still keep a painter busy for minutes.
@@ -217,7 +222,7 @@ def main(arguments):
         return 2
     directory = webicons.BUNDLED_DIR
     failed = []
-    for entry_id in wanted or sorted(set(entries) - pending_entries(directory)):
+    for entry_id in wanted or sorted(set(entries) - pending_entries(directory) - LOCAL_COPIES):
         extension, data = best_remote(entry_id, entries[entry_id])
         if not extension:
             print(f"{entry_id}: no icon of at least {webicons.MIN_RASTER_EDGE}px found")

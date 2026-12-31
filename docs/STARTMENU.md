@@ -1258,7 +1258,9 @@ menos 64 px por lado (se recomienda 128 px o más, máximo 512 px). Los favicons
 de 16 o 32 px se rechazan: no se empaquetan ni se cargan. Para (re)generarlos
 con la mejor resolución disponible, ejecuta `python3 scripts/bundle-icons.py
 [id…]` con red; el script usa el `curl` del sistema, conserva el icono de mayor
-resolución y no sobrescribe uno bueno con uno peor. Descarta los SVG que no
+resolución y no sobrescribe uno bueno con uno peor. Los tomados de paquetes de
+Fedora y `chromium.png` solo se reemplazan si se nombran, también con
+`--force`; al hacerlo hay que actualizar `shell/icons/CREDITS`. Descarta los SVG que no
 cumplen la lista blanca descrita abajo: esas marcas hay que adaptarlas a mano.
 Las pruebas fallan si algún icono empaquetado es un PNG menor de 64 px o un SVG
 que no la cumple.
