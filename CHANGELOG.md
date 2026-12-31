@@ -9,7 +9,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Reloj de 24 h o de 12 h.** La pantalla de Zona horaria (en Inicio y en Ajustes) tiene
+- **Reloj de 24 h o de 12 h.** **Inicio → Actualizar → Zona horaria** tiene
   arriba el selector «24 h / 12 h». El cambio se ve al momento en la barra y en el historial de
   notificaciones, se usa en la información del equipo la próxima vez que se abre y se conserva
   al reiniciar. Sigue en 24 h mientras no se toque.

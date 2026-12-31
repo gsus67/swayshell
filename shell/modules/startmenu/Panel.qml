@@ -674,6 +674,9 @@ FocusScope {
         }
         if (page === "modules" && configuration.moduleMessage)
             return I18n.t(configuration.moduleMessage);
+        // The selector stays off when the settings cannot be read: the footer says why.
+        if (page === "timezone" && configuration.failed)
+            return I18n.t("settings.load_failed");
         if ((page === "first-steps" || page === "timezone")
                 && services?.settingsWriter?.messageKey === "settings.apply_failed")
             return I18n.t("settings.apply_failed");
@@ -1198,6 +1201,9 @@ FocusScope {
         pendingStep = "";
         page = target;
         localMessage = "";
+        // A save that failed elsewhere says nothing about the clock.
+        if (target === "timezone" && services?.settingsWriter?.messageKey === "settings.apply_failed")
+            services.settingsWriter.messageKey = "";
         // A disk error belongs to the disk that failed: another disk's page starts clean.
         if (target.startsWith("disk-") && pages[target]?.[0]?.disk.name !== diskMessageOwner)
             diskMessage = "";
@@ -2221,6 +2227,9 @@ FocusScope {
                     } else if (event.key === Qt.Key_Tab && hourFormat.visible) {
                         hourFormat.first.forceActiveFocus(Qt.TabFocusReason);
                         event.accepted = true;
+                    } else if (event.key === Qt.Key_Backtab && hourFormat.visible) {
+                        hourFormat.last.forceActiveFocus(Qt.BacktabFocusReason);
+                        event.accepted = true;
                     } else {
                         event.accepted = panel.handleKey(event);
                     }
@@ -2362,7 +2371,7 @@ FocusScope {
             }
         }
 
-        // Heads the time zone page; Tab reaches it from the search field.
+        // Heads the time zone page; Tab and Shift+Tab reach it from the search field.
         HourFormatSelector {
             id: hourFormat
             anchors { top: wallpaperSummary.bottom; left: parent.left }

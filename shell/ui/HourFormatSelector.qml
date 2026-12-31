@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 
-// The 24 h / 12 h choice that heads both time zone pages; it is saved as soon as it is pressed.
+// The 24 h / 12 h choice that heads the time zone page; it is saved as soon as it is pressed.
 Row {
     id: selector
 
@@ -11,6 +11,7 @@ Row {
     // Where Tab goes past either end; null keeps Qt's own order.
     property Item outsideFocus: null
     readonly property Item first: hours24
+    readonly property Item last: hours12
     // The option holding the keyboard, for a host that forwards keys itself.
     readonly property Item focused: hours24.focus ? hours24 : hours12.focus ? hours12 : null
     // Nothing is highlighted until the settings are read.

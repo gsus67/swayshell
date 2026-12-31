@@ -232,9 +232,6 @@ FocusScope {
                 && !maintenance.launching && !snapshot.busy && snapshot.changes.length === 0
             spacing: Theme.spacing
 
-            HourFormatSelector {
-                snapshot: panel.configuration
-            }
             MaintenanceService {
                 id: maintenance
                 onLaunchFinished: success => {
