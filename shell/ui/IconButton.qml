@@ -244,7 +244,10 @@ Rectangle {
         // bar): the text and the icon keep what they paint, the mark never leaves the button.
         anchors.bottomMargin: Math.max(0, Math.floor(((button.height - captionRow.height * button.iconScale) / 2
             - height) / 2))
-        width: button.stateShape === "dot" ? 2 * line + 1 : captionRow.width * button.iconScale
+        // On a workspace it is never narrower than the line for one in use (occupiedMark), in whole pixels.
+        width: button.stateShape === "dot" ? 2 * line + 1
+            : button.workspaceIndicator ? Math.max(Math.round(10 * Theme.barScale), Math.ceil(captionRow.width))
+            : captionRow.width * button.iconScale
         height: 2 * line + 1
         visible: button.stateMarked
             || button.workspaceIndicator && button.urgent && button.occupied && !button.highlighted

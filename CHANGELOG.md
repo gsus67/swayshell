@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La línea doble de un área urgente ya no es más estrecha que la de «en uso» (#687).** Bajo un número
+  estrecho quedaba más corta: ahora tiene el mismo ancho mínimo y ocupa siempre píxeles enteros.
 - **Las áreas urgentes se distinguen mejor (#687).** Una urgente con ventanas que no es la actual se
   diferenciaba de una «en uso» solo por el color: ahora lleva una línea doble. Y en las barras con relleno,
   el área actual no mostraba que era urgente: ahora toma la tinta de aviso y cambia el relleno por un borde

@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import shutil
@@ -393,6 +394,62 @@ ShellRoot {
                 self.assertTrue(in_use["inUseLine"])
                 self.assertEqual(in_use["lines"], [])
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_urgent_double_line_is_never_narrower_than_the_in_use_line(self):
+        result = self._probe("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    Item {
+        Workspaces.Widget {
+            id: bar
+            width: implicitWidth
+            height: Theme.controlHeight
+            settings: ({count: 1})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: [[1, "1"], [6, "6: mmmmmmmm"]].map(([number, name]) => ({
+                number, name, monitor: {name: "TEST"}, active: false, urgent: true, occupied: true}))}})
+        }
+    }
+
+    Timer {
+        interval: 100
+        repeat: true
+        running: true
+        property bool narrowed: false
+        onTriggered: {
+            const buttons = bar.children[1].children.filter(item => item.workspaceIndicator);
+            if (!narrowed) {
+                // An elided name in a button of fractional width gives a fractional caption.
+                buttons[1].elideLabel = true;
+                buttons[1].width = 40.5;
+                narrowed = true;
+                return;
+            }
+            console.log("RESULT " + JSON.stringify({least: Math.round(10 * Theme.barScale),
+                buttons: Array.from(buttons).map(button => {
+                    const mark = button.children.find(item => item.objectName === "stateMark");
+                    return {visible: mark.visible, line: mark.width, caption: button.children[1].width};
+                })}));
+            Qt.quit();
+        }
+    }
+}
+""")
+        digit, named = result["buttons"]
+        # Without these the probe would not exercise the minimum width nor the fraction.
+        self.assertLess(digit["caption"], result["least"])
+        self.assertNotEqual(named["caption"], int(named["caption"]))
+        self.assertGreater(named["caption"], result["least"])
+        self.assertTrue(digit["visible"])
+        self.assertTrue(named["visible"])
+        self.assertEqual(digit["line"], result["least"])
+        self.assertEqual(named["line"], math.ceil(named["caption"]))
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_in_use_line_spans_a_long_workspace_name(self):
         result = self._probe("""
 import QtQuick
