@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,32 @@ import exe_thumbnail
 from apps import discover
 
 NOTIFY_FAILURE = exe_handler.notify_failure  # setUp replaces it in every test.
+
+def mz_header(offset, size):
+    """A DOS header whose field at byte 60 points to the Windows header at offset."""
+    image = bytearray(offset + size)
+    image[:4] = b"MZ\x90\x00"
+    struct.pack_into("<I", image, 60, offset)
+    return image
+
+
+def pe_image(offset, *, dll=False, subsystem=2):
+    """A PE32+ image up to the end of its optional header; subsystem 1 is a driver."""
+    image = mz_header(offset, 24 + 240)
+    struct.pack_into("<4sHHIIIHH", image, offset, b"PE\0\0", 0x8664, 1, 0, 0, 0, 240, 0x2022 if dll else 0x0022)
+    struct.pack_into("<H", image, offset + 24, 0x20B)
+    struct.pack_into("<H", image, offset + 24 + 68, subsystem)
+    return bytes(image)
+
+
+def ne_image(offset, *, library=False):
+    """A 16-bit Windows NE image up to the end of its header."""
+    image = mz_header(offset, 64)
+    image[offset:offset + 4] = b"NE\x05\x0a"
+    struct.pack_into("<H", image, offset + 12, 0x8302 if library else 0x0302)
+    image[offset + 54] = 2  # Target system: Windows.
+    return bytes(image)
+
 
 class ExeHandlerTests(unittest.TestCase):
     def setUp(self):
@@ -253,16 +280,20 @@ class ExeHandlerTests(unittest.TestCase):
     def test_exe_with_execute_permission_gets_our_type(self):
         env = {**self.env, "XDG_DATA_DIRS": "/usr/share"}
         exe_handler.set_mime_override(True, env)
-        target = self.root / "GAME.EXE"
-        target.write_bytes(b"MZ" + bytes(126))
-        target.chmod(0o755)
 
         def info(path):
             return subprocess.run(  # noqa: S603 - fixed executable, test-owned path, no shell
                 ["/usr/bin/gio", "info", "-a", "standard::content-type", str(path)],
                 env=env, capture_output=True, text=True, check=True, timeout=10).stdout
 
-        self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(target))
+        programs = {"GAME.EXE": pe_image(0x80), "setup.exe": pe_image(0xF8), "tool.exe": pe_image(0x80, subsystem=3),
+                    "old.exe": ne_image(0x80), "dos.exe": b"MZ" + bytes(126)}
+        for name, content in programs.items():
+            with self.subTest(name=name):
+                target = self.root / name
+                target.write_bytes(content)
+                target.chmod(0o755)
+                self.assertIn(f"standard::content-type: {exe_handler.EXE_TYPE}\n", info(target))
         # Text that merely starts with MZ has no null byte: its name still decides.
         for name, content in (("notes.md", b"MZ are two letters\n"), ("data.json", b'MZ{"a": 1}\n')):
             with self.subTest(name=name):
@@ -271,11 +302,14 @@ class ExeHandlerTests(unittest.TestCase):
                 output = info(text)
                 self.assertIn("standard::content-type: ", output)
                 self.assertNotIn(exe_handler.EXE_TYPE, output)
-        # Other Windows binaries are named files: the signature does not override their name.
-        for name in ("library.dll", "driver.sys", "saver.scr"):
+        # Libraries and drivers are not programs: our header rule must not claim them.
+        others = {"library.dll": pe_image(0x80, dll=True), "late.dll": pe_image(0xF8, dll=True),
+                  "old.dll": ne_image(0x80, library=True), "driver.sys": pe_image(0x80, subsystem=1),
+                  "saver.scr": pe_image(0x80)}
+        for name, content in others.items():
             with self.subTest(name=name):
                 binary = self.root / name
-                binary.write_bytes(b"MZ" + bytes(126))
+                binary.write_bytes(content)
                 output = info(binary)
                 self.assertIn("standard::content-type: ", output)
                 self.assertNotIn(exe_handler.EXE_TYPE, output)

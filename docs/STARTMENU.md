@@ -1556,11 +1556,14 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   aparece como entrada independiente en el menú de aplicaciones. Instala su
   archivo `.desktop`, que abre los archivos con `exe_handler.py`, del
   repositorio, y un tipo propio, `application/x-swayshell-exe`
-  (`$XDG_DATA_HOME/mime/packages/swayshell-run-exe.xml`), para los `*.exe` y los
-  archivos sin tipo conocido por su nombre que empiezan por `MZ` y tienen un byte
-  nulo en sus primeros bytes: así un `.exe` con permiso de ejecución, como los de
-  un disco NTFS, se abre con la aplicación asociada en lugar de ejecutarse
-  directamente. El tipo se añade aunque otra aplicación sea la predeterminada para
+  (`$XDG_DATA_HOME/mime/packages/swayshell-run-exe.xml`), para los `*.exe`, los
+  programas reconocidos por su cabecera y los archivos sin tipo conocido por su
+  nombre que empiezan por `MZ` y tienen un byte nulo en sus primeros bytes: así un
+  `.exe` con permiso de ejecución, como los de un disco NTFS, se abre con la
+  aplicación asociada en lugar de ejecutarse directamente. La cabecera reconocida
+  es PE (sin marca de DLL, de interfaz gráfica o de consola) o NE (sin marca de
+  biblioteca) en un múltiplo de 8 entre los bytes 64 y 1024; las DLL y los
+  controladores conservan el tipo del sistema. El tipo se añade aunque otra aplicación sea la predeterminada para
   los tipos de `.exe` del sistema, cuya asociación no cambia; al instalar o
   actualizar, esa misma aplicación queda como predeterminada del tipo nuevo si no
   se había elegido ninguna para él. Si no hay otra, queda Proton. Quitar la

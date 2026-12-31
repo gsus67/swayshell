@@ -11,7 +11,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **El doble clic en un `.exe` de un disco NTFS lo abre con Proton.** El gestor de archivos intentaba
   ejecutarlo como programa de Linux, porque en esos discos todos los archivos tienen permiso de
-  ejecución. Ahora los `.exe` tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
+  ejecución. Ahora los programas `.exe` (reconocidos por su cabecera; las DLL y los controladores no
+  cambian) tienen un tipo de archivo propio del usuario; el montaje no cambia, así que
   los juegos nativos y las bibliotecas de Steam del disco siguen igual. Se aplica solo al actualizar,
   también a los discos ya configurados, salvo que otra aplicación sea la predeterminada para `.exe`.
   Las demás aplicaciones de programas de Windows dejan de sugerirse solas en «Abrir con» para los `.exe`.

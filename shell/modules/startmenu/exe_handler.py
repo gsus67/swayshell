@@ -37,14 +37,41 @@ EXE_TYPE = "application/x-swayshell-exe"
 MIME_TYPES = (*PE_TYPES, "application/x-msi", "application/x-ms-installer", "application/vnd.ms-msi", EXE_TYPE)
 UPDATE_MIME = "/usr/bin/update-mime-database"
 MIME_MARKER = b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- swayshell run-exe -->\n'
-# The magic only has to beat the system one when *.exe matches both globs. From 80 up it would
-# override the name of any other file that starts with MZ (.dll, .sys, .scr): keep it below.
+
+
+def windows_program_matches():
+    """Header rules for PE and NE programs. Libraries and drivers do not match.
+
+    Magic cannot follow the header offset stored at byte 60, so there is one rule per offset.
+    """
+    rules = []
+    for offset in range(64, 1025, 8):
+        rules.append(
+            f'<match type="little32" offset="60" value="{offset}">'
+            f'<match type="string" offset="{offset}" value="PE\\0\\0">'
+            f'<match type="string" offset="{offset + 23}" value="\\0" mask="0x20">'  # No DLL flag.
+            f'<match type="little16" offset="{offset + 92}" value="2"/>'  # Windows GUI subsystem.
+            f'<match type="little16" offset="{offset + 92}" value="3"/>'  # Console subsystem.
+            '</match></match>'
+            f'<match type="string" offset="{offset}" value="NE">'
+            f'<match type="string" offset="{offset + 13}" value="\\0" mask="0x80"/>'  # No library flag.
+            '</match></match>')
+    return "".join(rules)
+
+
+# *.exe also matches system globs, so GLib reads the content, and there a system PE or NE rule
+# (priority 80 or more) beats the name. The first rule outranks them for programs only: magic
+# ignores the name, so it must tell them from a .dll or a .sys by their header. The second one
+# covers other MZ files and stays below 80 to never override a name.
 MIME_PACKAGE = MIME_MARKER + f"""<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="{EXE_TYPE}">
     <comment>Programa de Windows</comment>
     <comment xml:lang="en">Windows program</comment>
     <generic-icon name="application-x-executable"/>
     <glob pattern="*.exe" weight="90"/>
+    <magic priority="95">
+      <match type="string" offset="0" value="MZ">{windows_program_matches()}</match>
+    </magic>
     <magic priority="79">
       <match type="string" offset="0" value="MZ"><match type="string" offset="2:64" value="\\0"/></match>
     </magic>
