@@ -265,13 +265,22 @@ PAGE_PROBE = PROBE_HEAD + r'''
                 const loader = root.find(panel, "startSettings");
                 if (phase === 0) {
                     root.check(loader && !loader.active && loader.item === null, "Settings is not built at start");
-                    for (const query of [I18n.t("module.settings.name"), "text size", "reload sway", "screen off",
-                            "pantallas", "displays", "monitor", "resolución", "resolution", "brillo",
-                            "brightness"]) {
+                    const always = [I18n.t("module.settings.name"), "text size", "reload sway", "screen off"];
+                    const displayTerms = ["pantallas", "displays", "monitor", "resolución", "resolution", "brillo",
+                        "brightness"];
+                    const found = query => {
                         panel.searchField.text = query;
-                        root.check(panel.visibleEntries.some(entry => entry.id === "settings"),
-                            "Search finds Settings for " + query);
-                    }
+                        return panel.visibleEntries.some(entry => entry.id === "settings");
+                    };
+                    for (const query of always.concat(displayTerms))
+                        root.check(found(query), "Search finds Settings for " + query);
+                    const withDisplays = panel.services;
+                    panel.services = ({power, settingsWriter: writer});
+                    for (const query of always)
+                        root.check(found(query), "Without Displays, search finds Settings for " + query);
+                    for (const query of displayTerms)
+                        root.check(!found(query), "Without Displays, search does not find Settings for " + query);
+                    panel.services = withDisplays;
                     panel.searchField.text = "";
                     panel.setPage("system");
                     const entry = panel.visibleEntries.find(row => row.id === "settings");

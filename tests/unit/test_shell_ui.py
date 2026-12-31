@@ -545,7 +545,7 @@ class ShellSourceTests(unittest.TestCase):
         panels = {
             "about": 1, "audio": 1, "battery": 0, "bluetooth": 1, "brightness": 0,
             "cpu": 1, "gpu": 1, "memory": 1, "network": 1, "nightlight": 0,
-            "power": 1, "quicksettings": 1, "settings": 2, "startmenu": 1, "temperature": 1,
+            "power": 1, "quicksettings": 1, "settings": 3, "startmenu": 1, "temperature": 1,
             "tray": 1,
         }
         sources = {f"modules/{panel}/Panel.qml": count for panel, count in panels.items()}

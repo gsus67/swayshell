@@ -251,8 +251,8 @@ FocusScope {
                             readonly property int percent: modelData
                             objectName: "settingsTextSize-" + percent
                             width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
-                            label: I18n.t(percent === 100 ? "settings.text_size_default"
-                                : "settings.text_size_percent", {percent: percent})
+                            label: I18n.t(percent === 100 ? "settings.text_size_default" : "settings.text_size_percent",
+                                {percent: percent})
                             highlighted: (snapshot.data?.textScale ?? 100) === percent
                             checkable: true
                             checked: highlighted

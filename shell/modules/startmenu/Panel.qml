@@ -516,8 +516,9 @@ FocusScope {
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
             item("settings", "module.settings.name", "setup",
-                "Settings Ajustes Screen off Apagar pantalla Text size Tamaño del texto Sway reload Recargar Sway "
-                    + "Pantallas Displays Monitor Resolución Resolution Brillo Brightness", true),
+                "Settings Ajustes Screen off Apagar pantalla Text size Tamaño del texto Sway reload Recargar Sway"
+                    + (services?.displayEnabled
+                        ? " Pantallas Displays Monitor Resolución Resolution Brillo Brightness" : ""), true),
             item("cleanup", "startmenu.cleanup", "remove", "Cleanup", true),
             item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true),

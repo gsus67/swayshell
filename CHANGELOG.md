@@ -12,7 +12,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Ajustes abre el panel de Pantallas** (#214). **Inicio → Sistema → Ajustes → Pantalla** tiene el
   botón **Abrir Pantallas**, con una línea que dice que allí están la disposición, la resolución y el
   brillo de cada monitor. Solo aparece con el módulo `display` activado. La búsqueda del menú Inicio
-  encuentra **Ajustes** también por pantallas, monitor, resolución y brillo, en español e inglés.
+  encuentra **Ajustes** también por pantallas, monitor, resolución y brillo, en español e inglés,
+  solo con ese módulo activado.
 - **La página Pantalla de Ajustes se desplaza** (#214) cuando no cabe, con el texto grande o en una
   pantalla baja: la vista sigue al foco del teclado y Re Pág y Av Pág la mueven.
 
