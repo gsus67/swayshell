@@ -133,6 +133,13 @@ swayshellctl update --rollback
 swayshellctl update --rollback --yes
 ```
 
+La restauración manual, además, vuelve a publicar la configuración actual
+(`swayshellctl apply`) antes de reiniciar, para que un módulo externo quitado o
+revocado después de la actualización no vuelva con el `resolved.json` guardado.
+Si esa publicación falla y el `resolved.json` guardado incluye módulos externos, se
+borra y el reinicio lo genera de nuevo; si no los incluye, se conserva. La
+restauración automática tras una actualización fallida no hace este paso.
+
 El menú ofrece **Restaurar última versión funcional**. La restauración requiere
 el mismo checkout y confirma antes de actuar. No ejecuta una limpieza de archivos
 ni borra las configuraciones personales; `reset --keep` rechaza sobrescribir

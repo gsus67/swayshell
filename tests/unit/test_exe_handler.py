@@ -280,6 +280,37 @@ class ExeHandlerTests(unittest.TestCase):
                 self.assertEqual([line for line in lines if line.startswith(f"{exe_handler.EXE_TYPE}=")],
                                  [f"{exe_handler.EXE_TYPE}={expected};"])
 
+    def test_reinstall_follows_the_application_chosen_after_removing_the_handler(self):
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        program = exe_handler.PE_TYPES[1]
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        def current(env):
+            entries = dict(line.split("=", 1) for line in config.read_text().splitlines() if "=" in line)
+            return {mime: entries.get(mime, "").split(";")[0] for mime in exe_handler.MIME_TYPES}
+
+        removals = {"uninstall": lambda: self.assertEqual(exe_handler.main(["uninstall"]), 0),
+                    "menu": lambda: exe_handler.configure(False, self.env)}
+        for name, remove in removals.items():
+            config.write_text(f"[Default Applications]\n{program}=one.desktop;\n")
+            exe_handler.opt_out_path(self.env).unlink(missing_ok=True)
+            with self.subTest(name), patch.object(exe_handler, "xdg", side_effect=xdg), \
+                    patch.object(exe_handler, "current_defaults", side_effect=current):
+                exe_handler.install()
+                self.assertIn(f"{exe_handler.EXE_TYPE}=one.desktop;", config.read_text().splitlines())
+                remove()
+                self.assertEqual(config.read_text(), f"[Default Applications]\n{program}=one.desktop;\n")
+                config.write_text(f"[Default Applications]\n{program}=two.desktop;\n")
+                exe_handler.opt_out_path(self.env).unlink(missing_ok=True)  # The menu removal opts out.
+                exe_handler.install()
+                self.assertIn(f"{exe_handler.EXE_TYPE}=two.desktop;", config.read_text().splitlines())
+
     def test_header_rules_cover_every_offset_aligned_to_four_bytes(self):
         rules = exe_handler.windows_program_matches()
         for offset in (64, 0x84, 0xF8, 1020, 1024):

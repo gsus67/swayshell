@@ -816,7 +816,7 @@ class MaintenanceTests(unittest.TestCase):
         ):
             with self.subTest(window=name):
                 source = (ROOT / f"shell/core/{name}.qml").read_text(encoding="utf-8")
-                self.assertRegex(source, r'IconButton \{\s+label: "×"\s+'
+                self.assertRegex(source, r'CloseButton \{\s+'
                                  r'description: (?:Core\.)?I18n\.t\("common\.close_window"\)\s+'
                                  + r'onClicked: ' + re.escape(handler))
 

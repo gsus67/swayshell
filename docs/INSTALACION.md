@@ -92,8 +92,10 @@ nueva etiqueta. La actualización del menú requiere una copia Git y no se
 aplica al árbol extraído de un release.
 
 El bootstrap consulta las firmas publicadas aunque falte el verificador:
-si hay firma y falta `minisign` o `gpg`, aborta. `--allow-unsigned` permite
-omitir explícitamente ese caso; no permite firmas inválidas ni errores de red.
+si hay firmas y ninguna se puede verificar, porque falta `minisign` o `gpg` o
+su clave de confianza, aborta. Con las dos publicadas basta con verificar una.
+`--allow-unsigned` permite omitir explícitamente ese caso; no permite firmas
+inválidas ni errores de red.
 `--require-signature` exige una firma verificada incluso ante un 404 y tiene
 prioridad sobre `--allow-unsigned`. SHA256SUMS del mismo origen solo detecta
 corrupción; no autentica el release.
@@ -224,8 +226,9 @@ el tarball inicial, descarga la firma disponible y verifica `SHA256SUMS` con
 Las variables deben contener una clave pública previamente confiada o la
 ruta absoluta a un llavero público confiado, respectivamente.
 
-El bootstrap consulta ambas firmas y exige la clave pública de confianza si
-hay verificador. Un fallo de verificación o de transporte aborta; un 404
+El bootstrap consulta ambas firmas y verifica las que tengan verificador y
+clave pública de confianza; si hay firmas publicadas, exige verificar al menos
+una salvo `--allow-unsigned`. Un fallo de verificación o de transporte aborta; un 404
 solo se acepta sin `--require-signature`. Sin firmas publicadas, muestra la
 advertencia de SHA-256. La firma no sustituye la comparación del checksum.
 
@@ -779,8 +782,8 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
 ## Recuperación de la configuración
 
 Al arrancar, la unidad ejecuta `swayshellctl apply --if-missing`. Conserva un
-`resolved.json` válido, o lo reconstruye desde `config.json` si falta o está
-dañado. Si tampoco puede validar `config.json`, arranca en modo seguro con
+`resolved.json` válido, o lo reconstruye desde `config.json` si falta, está
+dañado o tiene algún módulo externo. Si tampoco puede validar `config.json`, arranca en modo seguro con
 los valores por defecto y los módulos integrados. El idioma es el `es` o `en` que
 fije un `config.json` que sea JSON válido o, si no fija ninguno, el del sistema (la
 regla de la sección de instalación de arriba). El archivo del usuario se
@@ -873,7 +876,10 @@ el tipo de archivo propio para `.exe` (`mime/packages/swayshell-run-exe.xml`) y
 el generador de miniaturas `thumbnailers/swayshell-exe.thumbnailer`. De la lista
 de aplicaciones predeterminadas quita solo la entrada
 `swayshell-run-exe.desktop` de los tipos `.exe` y `.msi`: las demás aplicaciones
-de cada tipo conservan su lugar y su orden. Esa lista está en la carpeta de
+de cada tipo conservan su lugar y su orden. La excepción es la línea del tipo
+propio, `application/x-swayshell-exe`, que se quita entera aunque nombre otra
+aplicación, porque ese tipo deja de existir (igual al quitar la asociación desde
+el menú). Esa lista está en la carpeta de
 configuración (`XDG_CONFIG_HOME` si es una ruta absoluta; si no, `~/.config`).
 Se quita de todas las que existan, no solo de la que usó la instalación: cada
 `<escritorio>-mimeapps.list` y `mimeapps.list`. Los nombres salen de

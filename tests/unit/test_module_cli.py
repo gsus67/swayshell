@@ -1983,6 +1983,91 @@ class ModuleCliTests(unittest.TestCase):
             for language in ("es", "en"):
                 self.assertIn(key, json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8")))
 
+    def test_install_refuses_a_folder_changed_while_the_person_answers(self):
+        source = make_module(self.root / "src", self.base_manifest())
+
+        def change(_prompt):
+            (source / "Widget.qml").write_text("BarModule { text: 'changed' }", encoding="utf-8")
+            return "s"
+
+        with self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_sha_mismatch"))):
+            self.run_cli("module", "install", str(source), input_side_effect=change)
+        self.assertFalse((self.modules_dir / "demo").exists())
+        self.assertIsNone(self.trust_record("demo"))
+
+    def test_update_does_not_take_a_folder_source_file_as_proof_of_the_official_origin(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        make_module(self.modules_dir / "demo", self.base_manifest(), widget="BarModule { text: 'mine' }\n",
+                    extra={".source.json": json.dumps({"url": self.OFFICIAL, "commit": "a" * 40})})
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        with self.fake_clone(repo, ["b" * 40]):
+            self.assertEqual(self.run_cli("module", "update", "demo", "--yes", isatty=False)[0], 0)
+        self.assertIsNone(self.trust_record("demo"))
+        self.assertFalse(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+
+    def test_clone_ignores_the_machine_git_attributes_links_and_hooks(self):
+        launched = []
+
+        def record(argv, **kwargs):
+            launched.append((argv, kwargs["env"]))
+            return subprocess.CompletedProcess(argv, 0, stdout="a" * 40)
+
+        with patch("swayshell.manifest.subprocess.run", record), \
+                manifest_module.clone_module("https://example.invalid/repo.git"):
+            pass
+        argv, env = launched[0]
+        before_clone = argv[:argv.index("clone")]
+        for setting in (f"core.attributesFile={os.devnull}", "core.autocrlf=false",
+                        f"core.hooksPath={os.devnull}", "core.fsmonitor=false"):
+            self.assertIn(setting, before_clone)
+        self.assertNotIn("core.symlinks=false", before_clone)
+        self.assertEqual(env["GIT_ATTR_NOSYSTEM"], "1")
+
+    def test_a_cloned_repository_with_a_link_is_not_installed(self):
+        repo = make_module(self.root / "repo", self.base_manifest(), extra={"Real.qml": "import qs.core\n"})
+        (repo / "Widget.qml").unlink()
+        (repo / "Widget.qml").symlink_to("Real.qml")
+        self.git(repo, "init", "--quiet")
+        self.git_revision(repo)
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_symlink", path="Widget.qml"))):
+            self.run_cli("module", "install", repo.as_uri(), "--yes", isatty=False)
+        self.assertFalse((self.modules_dir / "demo").exists())
+
+    def test_an_external_module_does_not_come_back_from_the_runtime_once_its_folder_is_gone(self):
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        shutil.rmtree(self.modules_dir)
+        self.assertFalse(GLOBALS["valid_runtime"](self.state_dir / "resolved.json", self.modules_dir))
+
+    def test_a_folder_deleted_by_hand_can_still_be_disabled_or_removed(self):
+        for command in (("disable", "demo"), ("module", "remove", "demo", "--yes")):
+            with self.subTest(command=command):
+                make_module(self.modules_dir / "demo", self.base_manifest())
+                self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+                self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+                shutil.rmtree(self.modules_dir / "demo")
+                self.assertEqual(self.run_cli(*command)[0], 0)
+                self.assertNotIn("demo", load_json(self.config_dir / "config.json").get("modules", {}))
+        with self.assertRaisesRegex(ConfigError, re.escape(t("cli.module_not_installed", id="demo"))):
+            self.run_cli("module", "remove", "demo", "--yes")
+
+    def test_two_folders_deleted_by_hand_do_not_block_each_other(self):
+        for command in (("disable", "alpha"), ("module", "remove", "alpha", "--yes")):
+            with self.subTest(command=command):
+                for module_id in ("alpha", "beta"):
+                    make_module(self.modules_dir / module_id, self.base_manifest(id=module_id))
+                    self.assertEqual(self.run_cli("module", "trust", module_id, answer=module_id)[0], 0)
+                    self.assertEqual(self.run_cli("enable", module_id)[0], 0)
+                for module_id in ("alpha", "beta"):
+                    shutil.rmtree(self.modules_dir / module_id)
+                self.assertEqual(self.run_cli(*command)[0], 0)
+                left = load_json(self.config_dir / "config.json").get("modules", {})
+                self.assertFalse({"alpha", "beta"} & set(left))
+                self.assertEqual(self.run_cli("apply")[0], 0)
+
     def test_module_cli_i18n_keys_are_symmetric_and_license_exists(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
         en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))

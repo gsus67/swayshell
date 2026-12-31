@@ -255,7 +255,9 @@ def current_defaults(env):
 def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS, inherited=None):
     """Keep other desktop IDs in their existing order, including explicit fallbacks.
 
-    inherited maps a type to another application's ID that becomes its default.
+    inherited maps a type to another application's ID that becomes its default. When removing
+    (nothing staged), the line of our own type goes whole, whatever it names: the type ceases to
+    exist, and a later install would take a leftover for the person's choice.
     """
     own_id = DESKTOP_ID.encode()
     assigned = dict(inherited or {})
@@ -286,6 +288,8 @@ def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS, inherited=Non
         key, separator, value = content.partition(b"=")
         key = key.strip()
         if active and separator and (key in mime_keys or key in assigned):
+            if staged is None and key in mime_keys and key == EXE_TYPE.encode():
+                continue
             ids = [item.strip() for item in value.split(b";") if item.strip()]
             chosen = assigned.get(key)
             if chosen or own_id in ids:
