@@ -436,10 +436,15 @@ predeterminado es 5 y admite de 1 a 10. Por ejemplo, en `config.json`:
 {"modules": {"workspaces": {"settings": {"count": 7}}}}
 ```
 
-Cada barra muestra el rango fijo y, después, los workspaces existentes fuera
-del rango (incluidos los que solo tienen nombre), de todas las pantallas.
-Los existentes se muestran con opacidad completa y los vacíos, aún inexistentes,
-atenuados; el activo se resalta y se conserva el aviso de urgencia.
+Cada barra muestra solo los workspaces de su pantalla: el rango fijo y, después,
+los existentes fuera del rango (incluidos los que solo tienen nombre).
+Las áreas en uso (con ventanas) llevan el número con la tinta normal de la barra y
+una línea debajo; las vacías, existan o no, el número atenuado. El área actual se
+resalta con su número sobre un cuadrado de acento o un relleno y no lleva esa línea. Una urgente
+toma la tinta de aviso: si tiene ventanas y no es la actual, cambia la línea por
+una doble; si es la actual, cambia el cuadrado o el relleno por un borde de acento.
+El lector de pantalla describe cada área como actual o en uso y añade que es
+urgente cuando lo es; de una vacía sin más no dice nada.
 Los workspaces con nombre como `2: web` ocupan el botón fijo de su número.
 El clic activa el workspace existente o crea el número ausente mediante el
 IPC de I3/Quickshell, sin ejecutar comandos de shell.
@@ -605,7 +610,7 @@ aplican a cada pastilla. Consulta el
 [tema común](DISENO.md#tema-común) para editar el color base y el acento.
 
 `bar.look` ajusta la densidad y los controles. `swayshell` (predeterminado)
-atenúa los espacios de trabajo inactivos, marca el activo con un cuadrado y
+atenúa el número de los espacios de trabajo vacíos, marca el activo con un cuadrado de acento y
 usa una celda de 27 px para iconos con texto cuando la barra mide 26 px.
 `catppuccin` dimensiona los controles según la altura de la barra.
 Un nombre de apariencia desconocido usa `swayshell`.
@@ -642,7 +647,9 @@ relleno, sobre un fondo negro y sobre uno blanco (`Theme.barHoverFits`). Si no,
 usa la tinta normal de la barra, que siempre lo cumple, y dibuja bajo el texto
 una marca cuya forma distingue el estado sin depender del color: línea simple
 para aviso y urgente (que toma la tinta de aviso), línea doble para crítico y un
-punto para el acento de un estado vivo (el túnel activo de `vpn`). La forma no
+punto para el acento de un estado vivo (el túnel activo de `vpn`). Un área de
+trabajo urgente es la excepción: usa la línea doble, para no confundirse con la
+línea de «en uso». La forma no
 se deduce del color: cada módulo fija junto a su tinta el estado que significa
 (`stateKind`: `warning`, `critical` o `accent`; vacío si no hay estado). Ni la
 tinta atenuada (`muted`) ni el acento fijo que solo identifica el botón de
@@ -2192,8 +2199,10 @@ de instalación `app/shell/shell.qml` cuando apunta a este árbol, conservando
 el enlace de instalación igual que la unidad. Sin sesión ni servicio se
 puede generar el estado fuera de línea. La unidad ejecuta
 `apply --if-missing` antes de arrancar: genera `resolved.json` si falta, no es
-válido o tiene algún módulo externo (su código se comprueba en cada arranque),
-sin esperar un IPC que todavía no existe; no permite preparar con el servicio
+válido, tiene algún módulo externo (su código se comprueba en cada arranque) o se
+han editado a mano `config.json` o los temas después de publicarlo (si la edición
+no se puede validar, avisa y conserva el anterior), sin esperar un IPC que
+todavía no existe; no permite preparar con el servicio
 activo. Ese arranque puede modificar la configuración de Sway para añadir los
 atajos nuevos: si usa la base de swayshell y no se cambió ni añadió ningún
 atajo, los escribe una vez y, si hay sesión, la recarga. Si el archivo está

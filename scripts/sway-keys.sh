@@ -1,5 +1,7 @@
 #!/bin/sh
 # Panel shortcuts, screenshot and MPRIS actions used by the base Sway bindings.
+# `test -O` is not in POSIX, but Fedora's /bin/sh (and dash) have it.
+# shellcheck disable=SC3067
 set -eu
 umask 077
 
@@ -186,6 +188,7 @@ if [ "$1" = clip ]; then
     # Full screen to the clipboard through a private temporary file, never the
     # screenshots folder. Without pipefail a pipeline hides grim's status, so each
     # step is checked on its own and wl-copy never receives empty data.
+<<<<<<< HEAD
     { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
     clip=$(mktemp "$runtime/swayshell-clip-XXXXXX") || clip_failed ''
     trap 'rm -f -- "$clip"' EXIT
@@ -200,6 +203,22 @@ copy=false
 if [ "$1" = full ]; then
     if command -v slurp >/dev/null 2>&1; then select_area=true; fi
     if command -v wl-copy >/dev/null 2>&1; then copy=true; fi
+=======
+    command -v wl-copy >/dev/null 2>&1 || exit 0
+    # Only an absolute folder of this user: a relative one depends on where Sway started.
+    case ${XDG_RUNTIME_DIR:-} in
+        /*) runtime=$XDG_RUNTIME_DIR ;;
+        *) runtime=/tmp ;;
+    esac
+    { [ -d "$runtime" ] && [ -O "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
+    clip=$(mktemp -- "$runtime/swayshell-clip-XXXXXX")
+    trap 'rm -f -- "$clip"' EXIT
+    trap 'exit 1' HUP INT TERM
+    grim -- - >"$clip"
+    [ -s "$clip" ] || exit 1
+    wl-copy --type image/png <"$clip"
+    exit
+>>>>>>> origin/release/v0.1.142
 fi
 geometry=
 if [ "$select_area" = true ]; then
@@ -217,8 +236,12 @@ fi
 # line by line, never executed or sourced, and only "$HOME/..." or an absolute path
 # under $HOME without ".." is accepted; anything else falls back to ~/Pictures.
 pictures=$HOME/Pictures
-userdirs=${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs
-if [ -r "$userdirs" ]; then
+case ${XDG_CONFIG_HOME:-} in
+    /*) config_home=$XDG_CONFIG_HOME ;;
+    *) config_home=$HOME/.config ;;
+esac
+userdirs=$config_home/user-dirs.dirs
+if [ -O "$config_home" ] && [ -f "$userdirs" ] && [ -O "$userdirs" ] && [ -r "$userdirs" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
         case $line in
             'XDG_PICTURES_DIR="'*'"') ;;
@@ -249,6 +272,7 @@ if [ -r "$userdirs" ]; then
 fi
 directory=$pictures/Screenshots
 # Existing folders keep their permissions: a missing parent is created with normal
+<<<<<<< HEAD
 # ones and only the final folder is private. Called as a condition, where set -e
 # does not apply, so every step returns its own failure.
 new_file() {
@@ -285,11 +309,27 @@ give_up() {
     exit 1
 }
 file=
+=======
+# ones and only the final folder is private.
+if [ ! -d "$directory" ]; then
+    [ -d "$pictures" ] || (umask 022 && mkdir -p -- "$pictures")
+    mkdir -m 0700 -- "$directory" || [ -d "$directory" ]
+fi
+file=$(mktemp -- "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
+>>>>>>> origin/release/v0.1.142
 saved=false
 trap 'if [ "$saved" = false ] && [ -n "$file" ]; then rm -f -- "$file"; fi' EXIT
 trap 'exit 1' HUP INT TERM
+<<<<<<< HEAD
 new_file || give_up
 capture "$file" || give_up
+=======
+if [ -n "$geometry" ]; then
+    grim -g "$geometry" -- "$file"
+else
+    grim -- "$file"
+fi
+>>>>>>> origin/release/v0.1.142
 saved=true
 # The file stays even if the clipboard fails; "copied" is only announced when it worked.
 key=screenshot.saved

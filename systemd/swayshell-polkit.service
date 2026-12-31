@@ -10,11 +10,12 @@ StartLimitBurst=5
 
 [Service]
 Type=exec
-WorkingDirectory=%E/swayshell/app
 ExecCondition=/usr/bin/test -S ${SWAYSOCK}
 # A killed agent leaves its control socket behind; remove it so the next start can listen again.
 ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock
-ExecStart=/usr/bin/quickshell --no-color -p %E/swayshell/app/shell/polkit.qml
+# This agent is not sandboxed: it must not run code through a link the sandboxed shell can replace
+# (the application link in the configuration folder). The command link is outside what it can write.
+ExecStart=/usr/bin/python3 -I -c "import os, sys; root = os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))); os.execv('/usr/bin/quickshell', ['/usr/bin/quickshell', '--no-color', '-p', root + '/shell/polkit.qml'])" "%h/.local/bin/swayshellctl"
 Restart=on-failure
 RestartSec=2
 # The setuid authentication helper requires the host user namespace and mounts.

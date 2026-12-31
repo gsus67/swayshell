@@ -9,6 +9,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+<<<<<<< HEAD
 - **Print captura un área y la deja en el portapapeles.** Se selecciona con el ratón, la
   imagen queda copiada como `image/png` para pegarla y además se guarda en `Screenshots`;
   un aviso dice «Captura copiada». Escape no crea archivos ni cambia el portapapeles, y
@@ -28,6 +29,137 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   solo falta `libnotify` y la captura falla, se ofrece instalarlo. Si faltan paquetes y no se
   puede ofrecer instalarlos, un aviso los nombra (cuando `libnotify` está) y se hace la
   captura que siga siendo posible.
+=======
+## v0.1.142
+
+- **Correcciones de una auditoría en los scripts de sesión, apariencia y atajos** (#694). La
+  configuración de Sway incluye bien las rutas con espacios y rechaza, con un aviso, las que no se pueden
+  escribir en ella; las que llevan `:`, `#` o `~` sí se admiten, también en la regla de opacidad de
+  Thunar. La nota de un tema de iconos provisional
+  se borra cuando ese nombre ya no está, y así se respeta si se elige después. Los atajos nuevos solo se
+  escriben dentro del bloque de swayshell, los colores solo se
+  envían a la sesión cuando vienen del archivo que Sway lee y un perfil que falla no detiene la revisión de
+  los demás. El bloque de `gtk.css` se reconoce también con finales de línea CRLF, y GTK 3, GTK 4 y
+  `gsettings` cambian el tema de iconos a la vez o ninguno. Las capturas solo usan carpetas XDG absolutas
+  y propias.
+- **VPN: la causa de una importación fallida** (#688). Si NetworkManager deja de estar disponible o falta
+  `nmcli` durante la importación y tampoco se puede leer la lista de perfiles, el aviso conserva esa causa
+  en lugar de decir solo que no se pudo importar.
+- **Cortafuegos: límite de conjuntos y servicios** (#688). En una zona con destino `ACCEPT`, no se leen las
+  entradas de un conjunto (`ipset`) ni los puertos de un servicio: una regla que acepta limitada por
+  ellos cuenta como limitada, aunque abarquen mucho. La documentación lo recoge.
+- **Cortafuegos: direcciones que suman todo** (#688). Una zona con destino `ACCEPT` cuyas reglas que
+  aceptan por dirección cubren en conjunto todo IPv4 o todo IPv6 se trata como abierta. Esas
+  direcciones se suman también a las de las reglas con puerto: si juntas son todas, los puertos de
+  estas cuentan como abiertos a cualquiera. La documentación recoge la regla, también para los puertos
+  de las que aceptan con puerto, y sus citas de líneas del código están al día.
+- **VPN: avisos y lectores de pantalla** (#688). El panel anuncia sus avisos a los lectores de pantalla.
+- **Cortafuegos: rangos de puertos amplios** (#688). Una zona con destino `ACCEPT` cuyas reglas que
+  aceptan, limitadas solo por puerto, abren en conjunto más de 1024 puertos se trata como abierta. El
+  mismo número en TCP y en UDP cuenta dos veces.
+- **VPN: importaciones fallidas** (#688). Solo se desconecta el perfil WireGuard nuevo que lleva el nombre
+  del archivo importado, no los que otros programas creen a la vez; si hay varios y no se pueden
+  distinguir, no se toca ninguno y se avisa.
+- **Cortafuegos: zonas que aceptan todo, mejor reconocidas** (#688). Una zona con destino `ACCEPT` solo
+  se considera filtrante si sus reglas enriquecidas se entienden por completo y cierran de verdad el
+  resto del tráfico; ante cualquier duda se trata como abierta. Una regla que acepta solo cuenta como
+  limitada si el valor de sus condiciones deja tráfico fuera.
+- **Cortafuegos: la contraseña se pide al confirmar** (#688). La vista previa ya no lee la configuración
+  de ninguna zona, y la comprobación previa a un cambio da tiempo para escribir la contraseña.
+- **Cortafuegos `ufw`** (#688). No se ofrece quitar una regla cuando eso podría borrar también otra que
+  no se puede quitar.
+- **VPN** (#688). Si importar una configuración falla o agota su plazo, se intenta desconectar el perfil
+  que haya quedado y quitarle la conexión automática; si el auxiliar se cierra a mitad, se corta también
+  la orden en curso. La importación funciona además desde archivos que no admiten la copia directa.
+- **VPN: avisos al importar** (#688). Si no se puede desconectar el perfil que haya quedado, se avisa de
+  ello, junto con el aviso de que no se pudo guardar tu elección cuando también ocurre: tanto si la
+  importación falla o el archivo se acorta mientras se lee como si termina bien. Si ha fallado o el
+  archivo se ha acortado, esos avisos van además precedidos del de que no se pudo importar. Si tras un
+  fallo no se puede leer la lista de perfiles, también se avisa.
+- **Respaldo `gdbus`** (#688). Se leen más tipos de valores en las respuestas de `firewalld`.
+- **Avisos de ruff** (#688). Se corrigen los tres avisos del código y las pruebas de la VPN, sin cambiar
+  su comportamiento.
+- **Interrumpir una actualización ya no mata la orden en curso** (#677). Si al actualizar llega la orden de
+  terminar, se cierra la terminal o se pulsa Ctrl+C mientras se une la versión nueva, se aplica, se
+  registran los programas de Windows o se reinicia, primero acaba ese paso y después se restaura la
+  versión anterior; una segunda pulsación tampoco corta la restauración. Antes la orden en curso podía
+  morir a medias y dejar archivos de las dos versiones mezclados o `.git/index.lock`, que impedía la
+  restauración. Tras Ctrl+C se avisa de que se está terminando ese paso.
+- **Interrumpir justo al apartar una copia con cambios ya dice dónde ha quedado** (#677). Al actualizar
+  una copia publicada que se había modificado, la interrupción espera a que se muestre la ruta de la copia
+  guardada.
+- **Las ediciones a mano de `config.json` y de los temas se aplican al arrancar** (#677). `apply
+  --if-missing` reconstruye los ajustes si esos archivos son posteriores a los publicados. Si la edición
+  no se puede validar, avisa y conserva los anteriores, salvo que haya módulos externos (en la carpeta
+  de módulos, activados o no, o publicados): entonces no se reutiliza lo publicado y, si la edición
+  no se puede validar, arranca en modo seguro.
+- **El instalador y el desinstalador comprueban dos carpetas más antes de escribir o borrar** (#677).
+  `~/.local/state/swayshell`, donde se anota la instalación terminada aunque `XDG_STATE_HOME` sea otra, y
+  la de la extensión de Nautilus: si un enlace las saca de la carpeta personal, se detienen sin cambiar
+  nada.
+- **La carpeta de módulos queda de solo lectura para el shell desde el primer arranque** (#677). Si no existía,
+  el aislamiento de `swayshell.service` la omitía; ahora se crea antes de aplicarlo.
+- **Borrar la carpeta de módulos no cuesta el resto de los ajustes** (#677). En el siguiente arranque en el que
+  haya que reconstruir la configuración, se dejan fuera los módulos que `config.json` nombra y ya no
+  están, también los que solo figuran en `bar.overflow`, y lo demás se conserva; en `config.json` siguen
+  nombrados. Mientras sea así, cualquier cambio de ajustes se rechaza señalándolos como desconocidos; se
+  resuelve con un solo `swayshellctl disable <id>` de cualquiera de ellos, que quita todos los ausentes.
+- **La retirada de módulos antiguos se guarda aunque falten otros** (#677). Si `config.json` nombraba a la
+  vez módulos retirados y módulos que ya no están, la retirada no se guardaba y se repetía en cada
+  arranque.
+- **Cerrar la terminal no hace fallar la restauración** (#677). Si la terminal de una actualización ya está
+  cerrada, lo que se escriba al restaurar la versión anterior, también al aplicar y reiniciar, se descarta
+  en lugar de hacer fallar la orden.
+- **Tampoco si se cierra mientras se restaura** (#677). Los avisos de dónde quedan las copias guardadas y el
+  error de las unidades ya no cortan una restauración en curso.
+- **Una edición a mano anterior a una restauración se sigue aplicando al arrancar** (#677). Restaurar
+  reescribía los ajustes publicados con fecha nueva; ahora conserva la que tenían.
+- **El agente de autenticación ya no ejecuta código a través del enlace `app`** (#677). El agente corre sin
+  aislamiento y el shell podía sustituir ese enlace; ahora localiza el repositorio por
+  `~/.local/bin/swayshellctl`.
+
+## v0.1.141
+
+- **Instalador: avisos de Bluetooth** (#557). Con un adaptador PCIe o UART que sigue sin controlador tras
+  instalar su firmware, avisa de que hay que reiniciar. Si el adaptador está bloqueado por rfkill, lo dice e
+  indica cómo desbloquearlo; no lo desbloquea.
+- **Escritorio, correcciones de una auditoría.** Al guardar las pantallas se conservan las
+  desconectadas con sincronización adaptativa. El bloqueo por inactividad se vuelve a lanzar si el
+  archivo ya está al día pero no está en marcha, no espera sin límite a otro escritor y solo detiene
+  sus propios procesos. Un enlace roto en `~/.sway/config` ya no tapa la configuración que carga Sway, y
+  los `include` con variables compuestas o con guion, o a través de carpetas enlazadas, se leen bien.
+  El monitor de recursos borra su perfil temporal al cerrar la ventana. El tema de la terminal y la
+  carpeta de las tareas largas validan lo que reciben, y la información del sistema tolera datos
+  dañados.
+- **Enlace roto en `~/.sway/config` al instalar y desinstalar** (#695). El instalador ya no lo toma
+  por la configuración de Sway: usa la de `~/.config/sway/config` y deja el enlace como está. Las
+  pruebas de fondos ya no dependen del `swayidle` del equipo.
+- **El cuadrado del área de trabajo actual sigue las esquinas del tema (#687).** Tenía las esquinas rectas
+  también en los temas redondeados: ahora usa el radio de los controles del tema, sin pasar de la mitad del
+  cuadrado.
+- **El puntero y el foco se ven en el área de trabajo actual (#687).** Su cuadrado de acento tapaba casi todo
+  el relleno que los señala, y en las barras con relleno el área actual no cambiaba: ahora, en los dos casos,
+  gana un borde con la tinta que contrasta con el acento.
+- **El área de trabajo actual vuelve a mostrar su número (#687).** En el aspecto `swayshell`, el
+  predeterminado, se pintaba como un cuadrado de acento en lugar del número. Ahora el número se lee sobre ese
+  cuadrado, con la tinta que contrasta con el acento, en todos los temas, en claro y en oscuro.
+- **Las áreas urgentes se distinguen mejor (#687).** Una urgente con ventanas que no es la actual se
+  diferenciaba de una «en uso» solo por el color: ahora lleva una línea doble. Y en las barras con relleno,
+  el área actual no mostraba que era urgente: ahora toma la tinta de aviso y cambia el relleno por un borde
+  de acento, que se ve también con un tema sin bordes (`borderWidth: 0`).
+- **La barra vuelve a distinguir las áreas en uso (#687).** Las áreas con ventanas y las vacías solo se
+  diferenciaban por el tono del número, casi igual en algunos temas. Ahora las que tienen ventanas llevan
+  además una línea bajo el número (bajo todo el nombre, si es más ancho), en todos los temas, con barra
+  sólida o de cristal y en cada pantalla. El área actual va sobre un cuadrado de acento (o un relleno) y no
+  lleva línea. Una urgente con ventanas que no es la actual lleva siempre la línea doble; con el puntero o
+  el foco encima, si la tinta de aviso no se lee, la muestra también el área actual urgente, para no
+  confundirla con la de «en uso».
+- **El lector de pantalla dice qué área es la actual y cuáles están en uso (#687).** Antes solo se veía:
+  el cuadrado de acento y la línea no tenían texto. Ahora cada área se describe como actual o en uso, y
+  además como urgente cuando lo es; una vacía sin más no dice nada.
+- **La documentación de los espacios de trabajo, corregida (#687).** La de módulos ya no afirma que cada
+  barra muestre los de todas las pantallas: muestra solo los de la suya.
+>>>>>>> origin/release/v0.1.142
 
 ## v0.1.140
 

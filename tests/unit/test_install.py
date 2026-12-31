@@ -1,5 +1,6 @@
 import contextlib
 import glob
+import io
 import json
 import os
 import pty
@@ -97,6 +98,31 @@ PACKAGE_KEY = {
     "bluetoothctl": "bluez", "wlsunset": "nightlight", "gammastep": "nightlight", "swaymsg": "sway",
     "xdg-settings": "xdg-mime",
 }
+# A published swayshell-polkit.service, byte for byte: its SHA-256 is one of units.SHIPPED.
+PREVIOUS_AGENT_UNIT = b"""\
+[Unit]
+Description=swayshell authentication agent
+PartOf=sway-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%E/swayshell/app
+ExecCondition=/usr/bin/test -S ${SWAYSOCK}
+ExecStart=/usr/bin/quickshell --no-color -p %E/swayshell/app/shell/polkit.qml
+Restart=on-failure
+RestartSec=2
+# The setuid authentication helper requires the host user namespace and mounts.
+# Do not add namespace sandboxing or options that imply NoNewPrivileges here.
+NoNewPrivileges=no
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=sway-session.target
+"""
 
 
 class InstallTests(unittest.TestCase):
@@ -498,6 +524,22 @@ class InstallTests(unittest.TestCase):
             self.assertNotIn("fuera de HOME", result.stderr)
             self.assertEqual(list(working.iterdir()), [])
         self.assertFalse((self.home / "relative-data").exists())
+
+    def test_mark_and_nautilus_folders_linked_outside_home_are_rejected_before_writes(self):
+        # The mark is below ~/.local/state whatever XDG_STATE_HOME says, and gtk-appearance.py links
+        # the Nautilus extension below the data home.
+        self.env["XDG_DATA_HOME"] = str(self.home / "data")
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            for relative in (".local/state", "data/nautilus-python"):
+                with self.subTest(folder=relative):
+                    link = self.home / relative
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(external, target_is_directory=True)
+                    self.assert_rejected_before_writes(external, sentinel)
+                    link.unlink()
 
     def test_data_home_inside_home_stays_supported(self):
         self.env["XDG_DATA_HOME"] = str(self.home / "data")
@@ -1482,15 +1524,8 @@ class InstallTests(unittest.TestCase):
 
     def previous_agent_unit(self):
         """The agent unit shipped before it removed the orphaned socket."""
-        current = (ROOT / "systemd/swayshell-polkit.service").read_text(encoding="utf-8")
-        added = ("# A killed agent leaves its control socket behind; remove it so the next start can listen again.\n"
-                 "ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock\n")
-        portal = ("# Start after the portal so Qt does not register with it while it is still activating.\n"
-                  "Wants=xdg-desktop-portal.service\nAfter=xdg-desktop-portal.service\n")
-        for block in (added, portal):
-            self.assertIn(block, current)
-            current = current.replace(block, "")
-        return current.encode()
+        # Fixed text of a published unit: building it from the current one drifts from SHIPPED.
+        return PREVIOUS_AGENT_UNIT
 
     def test_reinstall_and_uninstall_recognise_a_previously_shipped_agent_unit(self):
         self.write_sway_config(b"# Sway config\n")
@@ -2355,7 +2390,9 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(keybindings.read_bytes(), b"")
                 self.assertEqual(stat.S_IMODE(keybindings.stat().st_mode), 0o600)
                 custom = config_home != self.home / ".config"
-                include = (f"include '{keybindings}'" if custom else f"include {keybindings}").encode()
+                # A path with spaces needs the form whose quotes reach wordexp: Sway takes off the ones
+                # around an argument that starts with them.
+                include = (f"include /.'{keybindings}'" if custom else f"include {keybindings}").encode()
                 installed = sway_config.read_bytes()
                 self.assertLess(installed.index(original), installed.index(b"# BEGIN swayshell"))
                 self.assertLess(installed.index(b"# BEGIN swayshell"), installed.index(include))
@@ -2618,6 +2655,68 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn(self.NEW_SHORTCUTS[1], lines)
         self.assertNotIn(self.NEW_SHORTCUTS[2], lines)
         self.assertEqual(lines.count(self.NEW_SHORTCUTS[3]), 1)
+
+    def test_the_new_shortcuts_are_written_inside_the_managed_block_only(self):
+        self.installed_before_the_new_shortcuts()
+        lines = self.sway_config.read_bytes().splitlines(keepends=True)
+        include = next(line for line in lines if b"keybindings.conf" in line)
+        self.sway_config.write_bytes(include + b"".join(lines))
+        content = self.update_without_installer()
+        self.assert_new_shortcuts(content, 1)
+        self.assertLess(content.index(b"# BEGIN swayshell"), content.index(self.NEW_SHORTCUTS[0]))
+        # With the line only outside the block, nothing is written.
+        lines.remove(include)
+        moved = include + b"".join(lines)
+        self.sway_config.write_bytes(moved)
+        self.assertEqual(self.update_without_installer(), moved)
+
+    def test_only_a_regular_settings_file_counts_as_untouched(self):
+        script = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        content = script["MANAGED_BASE"] + b"\n"
+        source = self.home / "sway-config"
+        comments = self.home / "comments.conf"
+        comments.write_bytes(b"# generated\n")
+        self.assertTrue(script["shortcuts_untouched"](content, source, comments))
+        link = self.home / "link.conf"
+        link.symlink_to(comments)
+        self.assertFalse(script["shortcuts_untouched"](content, source, link))
+        fifo = self.home / "fifo.conf"
+        os.mkfifo(fifo)
+
+        def blocked(*_):
+            raise AssertionError("waited for a writer of the FIFO")
+
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, blocked))
+        signal.alarm(10)
+        try:
+            self.assertFalse(script["shortcuts_untouched"](content, source, fifo))
+        finally:
+            signal.alarm(0)
+
+    def test_a_path_with_a_colon_a_hash_or_a_tilde_can_be_included(self):
+        script = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        for name in ("a:b.conf", "a#b.conf", "a~b.conf", "a #~.conf", "a=~b.conf", "a=:~b.conf"):
+            with self.subTest(name=name):
+                keys = self.home / name
+                keys.write_bytes(b"")
+                self.assertFalse(script["unsafe_include_path"](keys))
+                argument = script["include_argument"](keys)
+                # Bare after Sway strips the quotes, wordexp(3) would expand these.
+                if "=~" in name or ":~" in name:
+                    self.assertEqual(argument, f"/.'{keys}'")
+                expanded = script["expand_config"](f"include {argument}", self.home / "sway-config", keys)
+                self.assertTrue(expanded["managed"])
+
+    def test_a_base_path_that_cannot_be_included_is_refused(self):
+        config = self.home / "sway-config"
+        script = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        original = script["MANAGED_BASE"] + b"\n"
+        config.write_bytes(original)
+        with patch.dict(os.environ, self.env), \
+                patch.dict(script["update"].__globals__, {"ROOT": Path("/opt/a'b")}), \
+                self.assertRaisesRegex(ValueError, re.escape("/opt/a'b/config/sway-base.conf")):
+            script["update"](config, uninstall=False, dry_run=True)
+        self.assertEqual(config.read_bytes(), original)
 
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
@@ -3975,7 +4074,8 @@ class InstallTests(unittest.TestCase):
         config = self.home / "sway-config"
         config.write_bytes(b"# mine\n")
         for keybindings in ("relative/keys.conf", str(self.home / "a;b.conf"), str(self.home / "a,b.conf"),
-                            str(self.home / "a\nb.conf")):
+                            str(self.home / "a\nb.conf"), str(self.home / "a'b.conf"),
+                            str(self.home / "a$b.conf"), str(self.home / "a*b.conf")):
             with self.subTest(keybindings=keybindings):
                 result = self.run_command(Path(sys.executable), str(ROOT / "scripts/sway-autostart.py"),
                                           str(config), "--keybindings", keybindings)
@@ -4798,10 +4898,29 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(bad.read_bytes(), damaged)
         self.assertIn(b"kmscon-launch-gui sh -c", good.read_bytes())
 
+    def test_a_profile_that_cannot_be_resolved_does_not_stop_the_other_ones(self):
+        good = self.home / ".profile"
+        good.write_bytes(self.OLD_TTY_LOGIN)
+        script = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        resolve = Path.resolve
+
+        def failing(path, *args, **kwargs):
+            if path.name == ".bash_profile":
+                raise RuntimeError("Symlink loop")
+            return resolve(path, *args, **kwargs)
+
+        errors = io.StringIO()
+        with patch.dict(os.environ, {**self.env, "SHELL": "/bin/bash", "ZDOTDIR": ""}), \
+                patch.object(Path, "resolve", failing), contextlib.redirect_stderr(errors):
+            self.assertFalse(script["refresh_login_blocks"]())
+        self.assertIn(str(self.home / ".bash_profile"), errors.getvalue())
+        self.assertIn(b"kmscon-launch-gui sh -c", good.read_bytes())
+
     def test_the_login_refresh_warns_about_a_zdotdir_it_cannot_know(self):
         (self.home / ".zshenv").write_text('export ZDOTDIR="$HOME/zsh"\n', encoding="utf-8")
+        # An empty ZDOTDIR is not set by this environment: the file that assigns it still counts.
         for shell, zdotdir, warned in (("/bin/zsh", None, True), ("/bin/bash", None, False),
-                                       ("/bin/zsh", str(self.home / "zsh"), False)):
+                                       ("/bin/zsh", "", True), ("/bin/zsh", str(self.home / "zsh"), False)):
             with self.subTest(shell=shell, zdotdir=zdotdir):
                 self.env["SHELL"] = shell
                 self.env.pop("ZDOTDIR", None)
@@ -4858,6 +4977,23 @@ class InstallTests(unittest.TestCase):
             result = self.install("--uninstall")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_a_dangling_legacy_sway_config_does_not_hide_the_one_sway_loads(self):
+        legacy = self.home / ".sway/config"
+        legacy.parent.mkdir()
+        legacy.symlink_to(self.home / "gone")
+        original = b"bar {\n    swaybar_command waybar\n}\n"
+        self.sway_config.parent.mkdir(parents=True)
+        self.sway_config.write_bytes(original)
+
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"BEGIN swayshell", self.sway_config.read_bytes())
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertTrue(legacy.is_symlink())
+        self.assertFalse(legacy.exists())
 
     def test_install_and_uninstall_preserve_symlinked_sway_config(self):
         sway_config = self.home / ".sway/config"

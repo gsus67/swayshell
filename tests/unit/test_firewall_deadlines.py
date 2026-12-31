@@ -13,6 +13,7 @@ is added from the client's own limits.
 
 import re
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -62,8 +63,9 @@ DBUS_READ_PRIVILEGED = fw.DBUS_READ_PRIVILEGED_SECONDS + KILL
 DBUS_OWNER = call(firewalld_dbus.READ_TIMEOUT_SECONDS + 1)
 DBUS_WRITE = DBUS_OWNER + call(firewalld_dbus.WRITE_TIMEOUT_SECONDS + 1)
 DBUS_DEFAULT_ZONE = 2 * DBUS_OWNER
-# The target of a zone is read from firewalld before it is bound (#467): the owner, then the read.
-DBUS_ZONE_READ = 2 * DBUS_OWNER
+# The target of a zone is read from firewalld before it is bound (#467): the owner, then the read, which may
+# ask for the password.
+DBUS_ZONE_READ = DBUS_OWNER + call(fw.READ_PRIVILEGED_TIMEOUT_SECONDS + 1)
 # The commands of the firewalld CLI read, one by one (the state, its unit, the default zone, the zones...).
 # The two listings may open the Polkit dialog themselves: each waits as long as it takes to type the password.
 AUTHORIZED_READ = call(fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
@@ -84,7 +86,7 @@ PRIVILEGED = {
     "set-zone, set-enabled": DETECT + DBUS_ZONE_READ + DBUS_WRITE + READ_FIREWALLD,
     "a change of ufw": DETECT + WRITE + DETECT + BOOT + UFW_READ_UNPRIVILEGED,
     # The zones in use are read from firewalld first, all of them within the deadline of one read.
-    "save-permanent": DETECT + DBUS_READ + WRITE + READ_FIREWALLD,
+    "save-permanent": DETECT + DBUS_READ_PRIVILEGED + WRITE + READ_FIREWALLD,
     "set-interface, runtime": DETECT + DBUS_ZONE_READ + DBUS_WRITE + READ_FIREWALLD,
     "rule, runtime": DETECT + DBUS_DEFAULT_ZONE + DBUS_WRITE + READ_FIREWALLD_PRIVILEGED,
 }
@@ -136,7 +138,7 @@ class FakeClient:
     """firewalld is not on the bus, so the CLI reads follow; its calls are priced by the test."""
 
     deadline = None
-    timeout = firewalld_dbus.READ_TIMEOUT_SECONDS
+    timeout = authorization_timeout = firewalld_dbus.READ_TIMEOUT_SECONDS
 
     def has_owner(self, **_):
         raise firewalld_dbus.FirewalldDBusError("failed")
@@ -195,7 +197,7 @@ class WorstCaseTests(unittest.TestCase):
         write_and_read = DBUS_WRITE + DBUS_READ
         zone_write = DBUS_ZONE_READ + write_and_read  # the target of the zone is read first
         both_reads = 2 * DBUS_ZONE_READ + write_and_read  # and again at the privileged write
-        rule =DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ_PRIVILEGED  # the read after a rule is privileged
+        rule = DBUS_DEFAULT_ZONE + DBUS_WRITE + DBUS_READ_PRIVILEGED  # the read after a rule is privileged
         paths = (
             (PRIVILEGED, "set-zone, set-enabled", "set-zone", ["public"], 0, zone_write),
             (PRIVILEGED, "set-zone, set-enabled", "set-enabled", ["on"], 0, write_and_read),
@@ -223,7 +225,29 @@ class WorstCaseTests(unittest.TestCase):
         with patch.object(fw, "FirewalldClient", lambda **_: FakeClient()):
             fw.perform_action("save-permanent", [], runner=tape, **self.options)
         self.assertTrue(any(argv[0] == SYSTEMD_RUN for argv, _ in tape.calls))
-        self.assertLessEqual(tape.seconds + 2 * DBUS_READ, PRIVILEGED["save-permanent"])
+        self.assertLessEqual(tape.seconds + DBUS_READ_PRIVILEGED + DBUS_READ, PRIVILEGED["save-permanent"])
+
+    def test_the_reads_of_a_zone_before_a_change_wait_for_the_password(self):
+        # They may open the Polkit dialog: the limit of a plain read would cut it while the password is typed.
+        seen = []
+
+        class Recording(FakeClient):
+            def get_zone_settings(self, zone):
+                left = None if self.deadline is None else self.deadline - time.monotonic()
+                seen.append((self.authorization_timeout, left))
+                return {"target": "default"}
+
+        for action, args in (("set-zone", ["public"]), ("set-interface", ["eth0", "public", "--permanent"]),
+                             ("save-permanent", [])):
+            with self.subTest(action=action):
+                seen.clear()
+                fw.perform_action(action, args, runner=Tape(ufw_active=False, auth_states=0),
+                                  dbus_client=Recording(), **self.options)
+                self.assertTrue(seen)
+                for limit, left in seen:
+                    self.assertEqual(limit, fw.READ_PRIVILEGED_TIMEOUT_SECONDS)
+                    if left is not None:
+                        self.assertGreater(left, fw.READ_PRIVILEGED_TIMEOUT_SECONDS - 5)
 
     def test_the_interface_waits_for_the_slowest_path(self):
         permanent, privileged_ms, other = self.qml_deadlines()

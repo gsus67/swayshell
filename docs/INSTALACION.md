@@ -784,11 +784,20 @@ para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
 
 Al arrancar, la unidad ejecuta `swayshellctl apply --if-missing`. Conserva un
 `resolved.json` válido, o lo reconstruye desde `config.json` si falta, está
-dañado o tiene algún módulo externo. Si tampoco puede validar `config.json`, arranca en modo seguro con
+dañado, tiene algún módulo externo o se han editado a mano `config.json` o los
+temas después de publicarlo. Si la edición no se puede validar, avisa y conserva
+el `resolved.json` anterior. Si no hay uno válido y tampoco puede validar
+`config.json`, arranca en modo seguro con
 los valores por defecto y los módulos integrados. El idioma es el `es` o `en` que
 fije un `config.json` que sea JSON válido o, si no fija ninguno, el del sistema (la
 regla de la sección de instalación de arriba). El archivo del usuario se
 conserva. Corrígelo y ejecuta `swayshellctl apply` en la sesión para cargarlo.
+
+Si la carpeta de módulos falta o está vacía, los módulos que `config.json`
+nombre y ya no estén no provocan el modo seguro: el arranque los deja fuera y
+conserva el resto de los ajustes. Antes de cambiar otros ajustes, ejecuta
+`swayshellctl disable <id>` con el nombre de cualquiera de ellos (quita todos los
+ausentes), o vuelve a instalarlos.
 
 Si cancelas una aplicación en curso con Ctrl+C, la CLI restaura los archivos
 anteriores y, si había una barra activa, espera que confirme la restauración

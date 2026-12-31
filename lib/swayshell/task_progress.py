@@ -33,6 +33,10 @@ def create(title, runtime=None):
     runtime = runtime or os.environ.get("XDG_RUNTIME_DIR", "")
     if not os.path.isabs(runtime):
         raise OSError("XDG_RUNTIME_DIR is not an absolute path")
+    # Whoever can write there could replace the folder of the task and answer its questions.
+    info = os.lstat(runtime)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise OSError("XDG_RUNTIME_DIR is not a private directory of the user")
     directory = Path(tempfile.mkdtemp(prefix="swayshell-task.", dir=runtime))
     try:
         atomic_json(directory / "state.json", {
