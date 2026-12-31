@@ -609,8 +609,9 @@ ShellRoot {
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_current_workspace_square_shows_the_focus_with_a_border(self):
-        # The square covers nearly all of barHover: its own border is what shows the pointer and the focus.
-        sample = self._probe("""
+        # The square covers nearly all of barHover and the accent fill does not change: a border, on the
+        # square or on the filled button, is what shows the pointer and the focus.
+        probe = """
 import QtQuick
 import Quickshell
 import qs.core
@@ -647,33 +648,40 @@ ShellRoot {
                 return;
             }
             if (idle === null) {
-                Theme.barLook = "swayshell";
+                Theme.barLook = "LOOK";
                 idle = {};
                 return;
             }
             const button = bar.children[1].children.find(item => item.workspaceIndicator);
             const square = button.children[0];
+            const frame = square.visible ? square : button;
             if (!button.activeFocus) {
-                idle = {shown: square.visible, border: square.border.width};
+                idle = {square: square.visible, border: frame.border.width};
                 button.forceActiveFocus();
                 return;
             }
-            console.log("RESULT " + JSON.stringify({idle, shown: square.visible,
-                border: square.border.width, ink: square.border.color.toString(),
+            console.log("RESULT " + JSON.stringify({idle, square: square.visible, filled: button.accentFilled,
+                border: frame.border.width, ink: frame.border.color.toString(),
                 expected: Theme.accentText.toString()}));
             Qt.quit();
         }
     }
 }
-""")
-        self.assertTrue(sample["idle"]["shown"])
-        self.assertEqual(sample["idle"]["border"], 0)
-        self.assertTrue(sample["shown"])
-        self.assertGreaterEqual(sample["border"], 1)
-        self.assertEqual(sample["ink"], sample["expected"])
-        # The probe cannot move a pointer: the same border must follow hovered.
+"""
+        for look, square in (("swayshell", True), ("catppuccin", False)):
+            with self.subTest(look=look):
+                sample = self._probe(probe.replace("LOOK", look))
+                self.assertEqual(sample["idle"]["square"], square)
+                self.assertEqual(sample["square"], square)
+                self.assertEqual(sample["filled"], not square)
+                self.assertEqual(sample["idle"]["border"], 0)
+                self.assertGreaterEqual(sample["border"], 1)
+                self.assertEqual(sample["ink"], sample["expected"])
+        # The probe cannot move a pointer: the same borders must follow hovered.
         source = (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8")
         self.assertRegex(source, r"border\.width: button\.hovered \|\| button\.activeFocus \?")
+        widget = (ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8")
+        self.assertRegex(widget, r"accentFilled && \(hovered \|\| activeFocus\) \?")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
     def test_urgent_mark_stays_inside_the_border_of_the_current_workspace(self):

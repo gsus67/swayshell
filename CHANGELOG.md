@@ -10,7 +10,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **El puntero y el foco se ven en el área de trabajo actual (#687).** Su cuadrado de acento tapaba casi todo
-  el relleno que los señala: ahora, además, gana un borde con la tinta que contrasta con el acento.
+  el relleno que los señala, y en las barras con relleno el área actual no cambiaba: ahora, en los dos casos,
+  gana un borde con la tinta que contrasta con el acento.
 - **El área de trabajo actual vuelve a mostrar su número (#687).** En el aspecto `swayshell`, el
   predeterminado, se pintaba como un cuadrado de acento en lugar del número. Ahora el número se lee sobre ese
   cuadrado, con la tinta que contrasta con el acento, en todos los temas, en claro y en oscuro.
