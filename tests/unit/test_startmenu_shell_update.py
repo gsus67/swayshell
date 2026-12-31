@@ -823,6 +823,19 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), current)
         self.assertEqual(runtime.read_bytes(), b"current runtime")
 
+    def test_a_linked_runtime_is_refused_before_the_merge(self):
+        self.newer_version()
+        directory = self.root / "state/swayshell"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        outside = self.root / "outside.json"
+        outside.write_bytes(b"untouched")
+        (directory / "resolved.json").symlink_to(outside)
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn(str(directory / "resolved.json"), output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(outside.read_bytes(), b"untouched")
+
     def test_recovery_ignores_signals_through_reset_runtime_and_restart(self):
         self.newer_version()
         self.assertEqual(self.run_update("y")[0], 0)
@@ -1898,6 +1911,47 @@ class ShellUpdateTests(unittest.TestCase):
         prompt.assert_not_called()
         self.assertFalse(any("fetch" in args for args in self.calls))
 
+    def test_manual_rollback_does_not_follow_links_in_place_of_state_files(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        (directory / "resolved.json").write_bytes(b'{"old": true}\n')
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        updated = self.git(self.clone, "rev-parse", "HEAD")
+        outside = self.root / "outside"
+        for name in ("resolved.json", "last-working.json"):
+            with self.subTest(name=name):
+                path = directory / name
+                content = path.read_bytes()
+                outside.write_bytes(content)
+                path.unlink()
+                path.symlink_to(outside)
+                status, output = self.rollback()
+                self.assertEqual(status, 1, output)
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), updated)
+                self.assertEqual(outside.read_bytes(), content)
+                path.unlink()
+                path.write_bytes(content)
+
+    def test_a_rollback_that_cannot_publish_drops_a_saved_runtime_with_external_code(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b'{"modules": {"demo": {"external": true}}}\n')
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        run_cli = shell_update.run_cli
+
+        def refuse_apply(cli, command, error):
+            if command[-1] == "apply":
+                raise shell_update.UpdateError(error)
+            return run_cli(cli, command, error)
+
+        with patch.object(shell_update, "run_cli", refuse_apply):
+            status, output = self.rollback()
+        self.assertEqual(status, 0, output)
+        self.assertFalse(runtime.exists())
+
     def test_checkpoint_is_atomic_private_and_manual_rollback_preserves_config(self):
         import stat
         directory = self.root / "state/swayshell"
@@ -2143,6 +2197,8 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(installed.read_bytes(), self.NEW_UNIT)
         status, output = self.rollback()
         self.assertEqual(status, 0, output)
+        # The saved runtime is published again before the restart: it predates later changes.
+        self.assertEqual(self.actions.read_text().splitlines()[-2:], ["apply", "restart"])
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), previous)
         self.assertEqual(installed.read_bytes(), self.OLD_UNIT)
         self.assertIn(f"User unit updated: {self.UNIT}", output)
@@ -2307,6 +2363,26 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertIn("official swayshell repository", output)
         self.assertNotIn("not published", output)
         self.assertEqual(self.snapshot(), before)
+
+    def test_published_copy_is_untouched_when_a_state_file_is_a_link(self):
+        self.published_copy()
+        self.newer_version()
+        (self.clone / "first").write_text("personal edit")
+        directory = self.root / "state/swayshell"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        outside = self.root / "outside.json"
+        outside.write_bytes(b"untouched")
+        before = self.snapshot()
+        for name in ("resolved.json", "last-working.json"):
+            with self.subTest(name=name):
+                link = directory / name
+                link.unlink(missing_ok=True)
+                link.symlink_to(outside)
+                status, output, _ = self.run_update("y")
+                self.assertEqual(status, 1, output)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(outside.read_bytes(), b"untouched")
+                link.unlink()
 
     def test_published_copy_of_an_unpublished_version_is_told_how_to_get_out(self):
         self.published_copy()

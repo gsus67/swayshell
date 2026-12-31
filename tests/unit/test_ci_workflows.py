@@ -17,7 +17,7 @@ from tests.unit.test_project_rules import (
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # Verificaciones de seguridad y trabajos obligatorios adicionales.
-FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
+FAST = {"privacy.yml": ["privacy"], "security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
 SLOW = {"codeql.yml": ["analyze"], "osv.yml": ["osv-scan"], "unit.yml": ["unit-shard", "unit"]}
 
 # Único `if:` de nivel job que se admite: el resumen `unit` debe correr aunque falle un shard (un check omitido
@@ -27,6 +27,8 @@ ALWAYS = {("unit.yml", "unit"): ["if: ${{ always() }}"]}
 RELEASE = {"release.yml": ["release"]}
 
 PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened]"
+# `privacy` revisa el título y el cuerpo del PR: también tiene que correr al editarlos.
+OWN_PULL_REQUEST_TYPES = {"privacy.yml": "types: [opened, synchronize, reopened, edited]"}
 
 JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.MULTILINE)
@@ -287,7 +289,7 @@ class CiPolicyTest(unittest.TestCase):
     def test_pull_request_types_ignore_label_changes(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
-            self.assertIn(PULL_REQUEST_TYPES, text, name)
+            self.assertIn(OWN_PULL_REQUEST_TYPES.get(name, PULL_REQUEST_TYPES), text, name)
 
     def test_required_jobs_run_on_patch_pull_requests(self):
         for name, names in SLOW.items():

@@ -109,6 +109,21 @@ class BundledIconsTests(unittest.TestCase):
                 self.assertEqual(url, urls[entry_id])
                 self.assertTrue(licence.strip())
 
+    def test_pending_icons_without_a_fedora_package_say_why(self):
+        tools = self.maintenance["CATALOG_TOOLS"]
+        # Proton-GE is outside CATALOG_TOOLS and comes from Flathub.
+        outside = {name for name, (_, fedora, _) in tools.items() if not fedora} | {"proton-ge"}
+        rows = {row[0]: row[3] for row in pending_icons()}
+        for entry_id in sorted(outside & rows.keys()):
+            with self.subTest(entry=entry_id):
+                self.assertIn("no está en los repos oficiales de Fedora", rows[entry_id])
+
+    def test_the_wine_icon_is_credited_with_its_licence(self):
+        credits = (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8")
+        entry = re.search(r"^  run-exe\.svg -> .*\n(?:    .*\n)*", credits, re.MULTILINE)
+        self.assertIsNotNone(entry)
+        self.assertIn("LGPL-2.1-or-later", entry[0])
+
     def test_pending_icons_keep_the_words_the_security_workflow_rejects_out(self):
         for row in pending_icons():
             with self.subTest(entry=row[0]):

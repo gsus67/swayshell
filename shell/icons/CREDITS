@@ -34,6 +34,7 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   run-exe.svg -> https://raw.githubusercontent.com/wine-mirror/wine/master/dlls/wineandroid.drv/wine.svg
     Adaptado: se quitan los filtros de desenfoque, los metadatos y los datos de editor, y las
     referencias url() de style pasan a atributos.
+    Icono del proyecto Wine, LGPL-2.1-or-later.
   rustdesk.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.rustdesk.RustDesk.png
     RustDesk, icono oficial distribuido por Flathub; proyecto bajo AGPL-3.0.
   signal.png -> https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/build/icons/png/512x512.png

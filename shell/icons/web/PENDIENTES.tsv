@@ -12,20 +12,20 @@ gimp	shell/icons/web/gimp.svg	https://www.gimp.org/	por verificar
 inkscape	shell/icons/web/inkscape.svg	https://inkscape.org/	por verificar
 krita	shell/icons/web/krita.svg	https://krita.org/	por verificar
 blender	shell/icons/web/blender.svg	https://www.blender.org/	marca de la Blender Foundation (verificar)
-handbrake	shell/icons/web/handbrake.svg	https://handbrake.fr/	por verificar
+handbrake	shell/icons/web/handbrake.svg	https://handbrake.fr/	no está en los repos oficiales de Fedora; se queda con glifo
 ffmpeg	shell/icons/web/ffmpeg.svg	https://ffmpeg.org/	por verificar
 firefox	shell/icons/web/firefox.svg	https://www.firefox.com/	marca de Mozilla (verificar)
-brave	shell/icons/web/brave.svg	https://brave.com/	marca de Brave (verificar)
-librewolf	shell/icons/web/librewolf.svg	https://librewolf.net/	por verificar
-zen	shell/icons/web/zen.svg	https://zen-browser.app/	por verificar
-chrome	shell/icons/web/chrome.svg	https://www.chrome.com/	marca de Chrome (verificar)
-vivaldi	shell/icons/web/vivaldi.svg	https://vivaldi.com/	marca de Vivaldi (verificar)
-edge	shell/icons/web/edge.svg	https://www.microsoft.com/edge	marca de Microsoft (verificar)
+brave	shell/icons/web/brave.svg	https://brave.com/	no está en los repos oficiales de Fedora; se queda con glifo (marca de Brave)
+librewolf	shell/icons/web/librewolf.svg	https://librewolf.net/	no está en los repos oficiales de Fedora; se queda con glifo
+zen	shell/icons/web/zen.svg	https://zen-browser.app/	no está en los repos oficiales de Fedora; se queda con glifo
+chrome	shell/icons/web/chrome.svg	https://www.chrome.com/	no está en los repos oficiales de Fedora; se queda con glifo (marca de Chrome)
+vivaldi	shell/icons/web/vivaldi.svg	https://vivaldi.com/	no está en los repos oficiales de Fedora; se queda con glifo (marca de Vivaldi)
+edge	shell/icons/web/edge.svg	https://www.microsoft.com/edge	no está en los repos oficiales de Fedora; se queda con glifo (marca de Microsoft)
 nmap	shell/icons/web/nmap.svg	https://nmap.org/	por verificar
 wireshark	shell/icons/web/wireshark.svg	https://www.wireshark.org/	por verificar
 hydra	shell/icons/web/hydra.svg	https://github.com/vanhauser-thc/thc-hydra	por verificar
 medusa	shell/icons/web/medusa.svg	https://github.com/jmk-foofus/medusa	por verificar
 john	shell/icons/web/john.svg	https://www.openwall.com/john/	por verificar
 arp-scan	shell/icons/web/arp-scan.svg	https://github.com/royhills/arp-scan	por verificar
-proton-ge	shell/icons/web/proton-ge.svg	https://github.com/GloriousEggroll/proton-ge-custom	por verificar
+proton-ge	shell/icons/web/proton-ge.svg	https://github.com/GloriousEggroll/proton-ge-custom	no está en los repos oficiales de Fedora; se queda con glifo
 umu-launcher	shell/icons/web/umu-launcher.svg	https://github.com/Open-Wine-Components/umu-launcher	por verificar

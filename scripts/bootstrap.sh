@@ -306,7 +306,7 @@ fetch_release() {
     download "$base/$archive" "$work/$archive"
     download "$base/SHA256SUMS" "$work/SHA256SUMS"
     # A failed transfer is distinct from an absent signature: query the status explicitly.
-    local signature status verifier verified=false published=false
+    local signature status verifier missing='' verified=false published=false
     for signature in minisig asc; do
         status=$(curl --disable --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --tlsv1.2 --output "$work/SHA256SUMS.$signature" --write-out '%{http_code}' \
@@ -319,29 +319,38 @@ fetch_release() {
         published=true
         verifier=gpg
         [[ $signature != minisig ]] || verifier=minisign
+        # A format without its verifier or trusted key is noted and left to the other one: one verified
+        # signature is enough, but every one that can be checked must pass (set -e stops on failure).
         if ! type -P "$verifier" >/dev/null; then
-            if $allow_unsigned && ! $require_signature; then continue; fi
-            fail "Firma publicada: falta $verifier. Instálalo o usa --allow-unsigned explícitamente." \
-                "Published signature: $verifier is missing. Install it or explicitly use --allow-unsigned."
+            missing+=" $verifier"
+            continue
         fi
         if [[ $signature == minisig ]]; then
-            [[ -n ${SWAYSHELL_MINISIGN_KEY:-} ]] ||
-                fail 'Configura una clave pública de confianza.' 'Configure a trusted public key.'
+            if [[ -z ${SWAYSHELL_MINISIGN_KEY:-} ]]; then
+                missing+=' SWAYSHELL_MINISIGN_KEY'
+                continue
+            fi
             minisign -Vm "$work/SHA256SUMS" -x "$work/SHA256SUMS.minisig" -P "$SWAYSHELL_MINISIGN_KEY"
         else
-            [[ ${SWAYSHELL_GPG_KEYRING:-} == /* && -f $SWAYSHELL_GPG_KEYRING ]] ||
-                fail 'Configura un llavero público de confianza.' 'Configure a trusted public keyring.'
+            if [[ ${SWAYSHELL_GPG_KEYRING:-} != /* || ! -f $SWAYSHELL_GPG_KEYRING ]]; then
+                missing+=' SWAYSHELL_GPG_KEYRING'
+                continue
+            fi
             gpg --batch --no-options --no-auto-key-retrieve --no-default-keyring --keyring "$SWAYSHELL_GPG_KEYRING" \
                 --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS"
         fi
         verified=true
     done
+    missing=${missing# }
     if $require_signature && ! $verified; then
-        fail 'Se exige una firma verificable; no hay ninguna disponible.' \
-            'A verifiable signature is required; none is available.'
+        fail "Se exige una firma verificable; no hay ninguna disponible.${missing:+ Falta: $missing.}" \
+            "A verifiable signature is required; none is available.${missing:+ Missing: $missing.}"
     fi
     if ! $verified; then
         if $published; then
+            $allow_unsigned || fail \
+                "Firma publicada: falta lo necesario para verificarla ($missing). Instala el verificador y configura su clave pública de confianza, o usa --allow-unsigned explícitamente." \
+                "Published signature: what is needed to verify it is missing ($missing). Install the verifier and configure its trusted public key, or explicitly use --allow-unsigned."
             say $'Firma omitida con --allow-unsigned.\n' $'Signature skipped with --allow-unsigned.\n' >&2
         fi
         say $'SHA256SUMS del mismo origen solo detecta corrupción; no autentica el release.\n' \

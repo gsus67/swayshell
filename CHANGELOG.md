@@ -12,7 +12,82 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Instalar y Eliminar muestran iconos locales.** Las categorías usan dibujos propios y Chromium, su
   icono empaquetado. Abrir un programa de Windows, quitar ese lanzador y quitar Wine muestran el icono
   de Wine empaquetado, no el genérico de ejecutable. Las aplicaciones que aún no tienen fichero
-  conservan su símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`.
+  conservan su símbolo y quedan anotadas en `shell/icons/web/PENDIENTES.tsv`, con el motivo en las que no
+  están en los repositorios oficiales de Fedora. El icono de Wine figura con su licencia en
+  `shell/icons/CREDITS` (#668).
+
+## v0.1.139
+
+- **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de
+  dispositivos instalado, la prueba de desinstalación llamaba al `sudo` real para quitarlo. Ahora esas
+  pruebas usan un `sudo` y un `pkexec` falsos que fallan y buscan el ayudante, su acción de Polkit y sus
+  reglas udev en una carpeta temporal. El instalador no cambia.
+- **Firmas en el bootstrap.** `--allow-unsigned` vuelve a permitir omitir una firma publicada cuando el
+  verificador está instalado pero no hay clave de confianza. Si un release publica `.minisig` y `.asc`,
+  basta con poder verificar una; antes la otra detenía la instalación. Una firma que sí se comprueba y
+  falla sigue deteniéndola.
+- **Permisos de dispositivos (udev), correcciones de una auditoría.** La acción de Polkit se instala antes
+  que el ayudante; si el ayudante nuevo falla después de sustituir al anterior se retira, y si falla antes
+  se conserva el anterior. `restorecon` solo se ejecuta donde hay SELinux. Un `instalar-permisos.sh` o un
+  `.rules` con líneas enormes ya no bloquea la revisión: se rechazan las de más de 4096 caracteres. Al
+  preparar un módulo sin terminal, `pkexec` va en una unidad de usuario que se detiene si se agota el tiempo
+  o se interrumpe (también con SIGTERM o SIGHUP); desde una terminal se ejecuta directamente, para que pueda
+  pedir la clave ahí; si ya corre como root no se puede cortar y se espera a que acabe. Un dispositivo USB
+  sin ninguna interfaz se rechaza, sea cual sea su clase.
+- **Un clic en un icono con varias ventanas muestra sus miniaturas** (barra de tareas y Dock), en lugar
+  de activar una o ir rotando entre ellas. El panel queda abierto hasta elegir una ventana, pulsar Esc,
+  hacer clic fuera o volver a pulsar el icono; también se cierra si cambia el número de iconos (p. ej. al
+  abrirse otra aplicación). Con el teclado, flechas o Tab e Intro o Espacio. Una ventana que no está a la
+  vista enseña su última imagen guardada y, si aún no se ha visto, su icono y su título; con el panel abierto
+  no se toman imágenes para guardar, y la tarjeta de una ventana que se abra entonces no se captura hasta la
+  próxima apertura. Con una ventana o ninguna, el clic hace lo de antes. El color de acento marca solo la
+  ventana que abrirá Intro; la que está bajo el puntero se distingue con un realce neutro.
+- **Las miniaturas quedan centradas sobre su icono** (al pasar el ratón y al hacer clic; debajo, con la
+  barra arriba), sean cuantas sean las ventanas: el panel crece igual a ambos lados y solo se desplaza
+  para no salirse de la pantalla. Al cerrar una ventana con ✕ desde el panel abierto con un clic, este
+  no encoge ni se mueve, y si las miniaturas no caben aparece una barra de desplazamiento.
+- **Pantallas, panel compacto.** Una sola vista: primero los monitores y, del elegido, las filas
+  Resolución, Frecuencia, Escala y Orientación, con la lista solo al pulsar la fila. Se marcan como
+  recomendadas la resolución preferida del monitor y la frecuencia más alta de la resolución en uso, y
+  el lector de pantalla también lo dice. Identificar y Escenas quedan al final.
+- **Los iconos con varias ventanas se distinguen de un vistazo.** En la barra y en el dock, junto al icono
+  asoma por un lado el canto de una tarjeta (dos ventanas) o de dos, cada una más corta que la anterior (tres
+  o más). En la aplicación activa toman el color de acento o, si su botón va relleno, la tinta de contraste;
+  si el acento no se distingue del fondo, toman el color del texto, tanto en reposo como con el puntero o el
+  foco del teclado, y con estos dos se ven del todo opacos. El icono no se mueve ni cambia de tamaño: es el
+  mismo que con una sola ventana. En los botones estrechos los cantos son más finos (de un píxel) y, si a un lado solo cabe uno,
+  con tres ventanas o más el segundo asoma por el otro lado.
+  Con la ampliación del dock se ven siempre los que corresponden, aunque pisen un poco el borde del icono.
+- **Más aire en la barra de tareas.** Para que los cantos de los iconos agrupados no queden pegados al icono,
+  cada botón de la barra de tareas es más ancho, también en Crystal y retro-terminal (4 px con el tamaño de
+  texto normal).
+- **Módulos externos: solo se instala y autoriza lo que se mostró.** Si la carpeta cambiaba mientras se
+  contestaba la confirmación, ahora no se instala nada. `module update` conserva sin preguntar la
+  autorización de un módulo que cambia solo si el registro del instalador dice que es oficial; el
+  `.source.json` de la carpeta ya no basta. **Puede que haya que autorizarlo de nuevo:** un módulo oficial
+  sin ese registro pierde la autorización en su próxima actualización con cambios. La clonación no aplica
+  atributos, hooks ni cambios de fin de línea de la máquina, y el límite de 100 paquetes vale también para
+  los opcionales.
+- **Un módulo externo quitado o revocado no vuelve.** Al arrancar se comprueba de nuevo aunque su carpeta ya
+  no exista, y `update --rollback` vuelve a publicar la configuración actual antes de reiniciar.
+- **Retirar un módulo cuya parada falla ya no la pierde.** Se guarda la copia necesaria para volver a
+  intentar `module setup <id> --remove`, y se borra cuando la parada termina bien.
+- **Carpeta borrada a mano, enlaces y bloqueo.** `disable <id>` y `module remove <id>` funcionan aunque la
+  carpeta del módulo ya no esté; si faltan otras, también se quitan de la configuración y se dice cuáles.
+  No se escribe en archivos de estado a través de un enlace simbólico, el punto de vuelta atrás tiene que
+  ser un archivo regular, una actualización no empieza si `resolved.json` o `last-working.json` es un
+  enlace (en una instalación sin Git, antes de tocar la copia) y el bloqueo de pantalla solo atiende a un
+  proceso del mismo usuario.
+- **Botón × para cerrar en todos los paneles.** Los paneles de la barra, el menú Inicio, la vista de
+  tareas y los paneles de módulos externos tienen arriba a la derecha el mismo botón en todos los temas,
+  con nombre accesible y foco por teclado; cierra como Escape o el clic fuera. Las ventanas que ya tenían
+  su × usan ahora ese mismo componente, con el mismo tamaño. Los paneles ganan una franja superior para
+  que el botón no tape su contenido; Inicio, Ajustes y Acerca de lo ponen en su fila de cabecera y no
+  ganan altura.
+- **CI: un PR con correos o datos de sesión de un asistente de IA ya no pasa.** El nuevo control
+  `privacy` revisa los archivos versionados, los mensajes, autores y confirmantes de los commits del
+  PR (solo direcciones noreply de GitHub) y su título y cuerpo. El registro dice dónde está el
+  hallazgo, sin mostrar el valor.
 
 ## v0.1.138
 

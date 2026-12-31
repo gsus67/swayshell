@@ -18,6 +18,9 @@ FocusScope {
     required property var screen
     required property var services
 
+    // The close button is in the header row, so the panel host adds no strip for one.
+    readonly property bool ownsCloseButton: true
+    readonly property alias closeButton: closeButton
     readonly property bool elevenLayout: Theme.eleven
     // Eleven and Crystal replace the root list with their own home view.
     readonly property bool homeLayout: Theme.eleven || Theme.crystal
@@ -181,7 +184,8 @@ FocusScope {
         "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove",
         "remove-creation": "remove", "remove-browsers": "remove", "remove-cybersecurity": "remove"
     })
-    // [tool, glyph] and [tool, glyph, desktop ids]; the icon of an installed app comes from its own launcher.
+    // [tool, glyph] and [tool, glyph, desktop ids]. A packaged icon (shell/icons/web) goes first; without one, an
+    // installed app with desktop ids shows the icon of its own launcher, and any other row keeps the glyph.
     readonly property var developmentTools: [
         ["git", "tool-git"], ["toolchain", "tool-toolchain"], ["python", "tool-python"], ["nodejs", "tool-nodejs"],
         ["neovim", "tool-neovim"], ["ripgrep", "tool-ripgrep"], ["jq", "tool-jq"], ["gh", "tool-gh"]
@@ -1970,8 +1974,13 @@ FocusScope {
 
     function handleKey(event: var): bool {
         if (homeShown) {
-            if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab
+            // Shift+Tab goes round through the close button; Up goes straight to the last control.
+            if (event.key === Qt.Key_Backtab
                     || event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)) {
+                closeButton.forceActiveFocus(Qt.BacktabFocusReason);
+                return true;
+            }
+            if (event.key === Qt.Key_Up) {
                 homeView.item?.focusLast();
                 return true;
             }
@@ -2039,6 +2048,7 @@ FocusScope {
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
         : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
         : hourFormat.visible && hourFormat.focused ? [hourFormat.focused]
+        : securityLoader.item?.focused ? [securityLoader.item.focused]
         : homeShown && homeView.item?.activeFocus ? [homeView.item] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
@@ -2231,6 +2241,7 @@ FocusScope {
     Connections {
         target: shortcutPanel.item
         function onBackRequested(): void { panel.back(); }
+        function onCloseRequested(): void { panel.close(); }
         function onMenuSearchRequested(text): void {
             if (!Search.searchKey(text))
                 return;
@@ -2244,9 +2255,46 @@ FocusScope {
         anchors.margins: Theme.menuPadding
         visible: !panel.showingShortcuts
 
+        CloseButton {
+            id: closeButton
+            objectName: "menuClose"
+            anchors.right: parent.right
+            anchors.verticalCenter: header.verticalCenter
+            visible: !panel.confirming
+            onClicked: panel.close()
+            // Tab goes round the search field, the controls of the page and this button; the arrows and
+            // typing go back to the list, so Enter then opens what is selected instead of closing.
+            Keys.onPressed: event => {
+                // The settings page and the bar editor get their keys from the panel and keep Qt's Tab order.
+                if (panel.showingSettings || panel.editingBarLayout)
+                    return;
+                const tab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
+                const back = event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier);
+                if (tab && !panel.homeShown) {
+                    if (!back || !securityLoader.item?.enter(true)) {
+                        const last = transparencySlider.visible && transparencySlider.enabled ? autoTransparency
+                            : hourFormat.visible ? hourFormat.last : search;
+                        (back ? last : search).forceActiveFocus(back ? Qt.BacktabFocusReason : Qt.TabFocusReason);
+                    }
+                    event.accepted = true;
+                } else if (tab && back) {
+                    homeView.item?.focusLast();
+                    event.accepted = true;
+                } else if (tab) {
+                    event.accepted = panel.handleKey(event);
+                } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                    search.forceActiveFocus();
+                    event.accepted = panel.handleKey(event);
+                } else if (event.text.trim()) {
+                    // Not accepted: it goes on to the field, which types it.
+                    search.forceActiveFocus();
+                }
+            }
+        }
+
         Rectangle {
             id: header
-            width: parent.width
+            width: parent.width - closeButton.width - Theme.menuRowSpacing
             height: Theme.menuHeaderHeight
             visible: !panel.confirming
             color: Theme.clear
@@ -2308,8 +2356,12 @@ FocusScope {
                     } else if (event.key === Qt.Key_Tab && hourFormat.visible) {
                         hourFormat.first.forceActiveFocus(Qt.TabFocusReason);
                         event.accepted = true;
-                    } else if (event.key === Qt.Key_Backtab && hourFormat.visible) {
-                        hourFormat.last.forceActiveFocus(Qt.BacktabFocusReason);
+                    } else if (event.key === Qt.Key_Tab && securityLoader.item?.enter(false)) {
+                        event.accepted = true;
+                    } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+                            && !panel.homeShown && closeButton.visible) {
+                        closeButton.forceActiveFocus(event.key === Qt.Key_Tab
+                            ? Qt.TabFocusReason : Qt.BacktabFocusReason);
                         event.accepted = true;
                     } else {
                         event.accepted = panel.handleKey(event);
@@ -2369,7 +2421,10 @@ FocusScope {
                     highlighted: transparency.automatic
                     onClicked: transparency.save("auto")
                     KeyNavigation.backtab: transparencySlider
-                    KeyNavigation.tab: search
+                    Keys.onTabPressed: event => {
+                        closeButton.forceActiveFocus(Qt.TabFocusReason);
+                        event.accepted = true;
+                    }
                     Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
                 }
             }
@@ -2388,7 +2443,11 @@ FocusScope {
                 Accessible.description: to > 0 ? "" : I18n.t("startmenu.transparency_unavailable")
                 onPressedChanged: if (!pressed) transparency.save(String(value))
                 onMoved: if (!pressed) transparency.save(String(value))
-                KeyNavigation.backtab: search
+                // Not KeyNavigation: it would also give the search field a Tab order of its own.
+                Keys.onBacktabPressed: event => {
+                    search.forceActiveFocus(Qt.BacktabFocusReason);
+                    event.accepted = true;
+                }
                 KeyNavigation.tab: autoTransparency
                 Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
             }
@@ -2460,7 +2519,8 @@ FocusScope {
             visible: panel.page === "timezone" && !panel.confirming && !panel.filtering
             height: visible ? implicitHeight : 0
             snapshot: configuration
-            outsideFocus: search
+            outsideFocus: closeButton
+            outsideBacktabFocus: search
             // Leaving the page must not leave the keyboard on a hidden option.
             onVisibleChanged: if (!visible && focused) search.forceActiveFocus()
             Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
@@ -2498,10 +2558,16 @@ FocusScope {
         }
 
         Loader {
+            id: securityLoader
+            objectName: "startSecurity"
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             active: panel.page === "autologin"
             visible: active
-            sourceComponent: SecurityPage {}
+            sourceComponent: SecurityPage {
+                outsideFocus: closeButton
+                outsideBacktabFocus: search
+            }
+            Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
         }
 
         ListView {

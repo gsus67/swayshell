@@ -120,7 +120,7 @@ def validate_manifest(data, directory, *, check_directory_name=True):
             not isinstance(value, str) or not PACKAGE_NAME.fullmatch(value) for value in values
         ):
             raise ConfigError(t("manifest.package_name", key=key))
-    if len(packages.get("required", [])) > MODULE_MAX_PACKAGES:
+    if any(len(packages.get(key, [])) > MODULE_MAX_PACKAGES for key in ("required", "optional")):
         raise ConfigError(t("manifest.package_limit", limit=MODULE_MAX_PACKAGES))
 
     permissions = data.get("permissions", [])
@@ -433,13 +433,18 @@ def clone_module(url):
         raise ConfigError(t("cli.module_git_missing"))
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=protocol,
-               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1")
+    # The checkout is only what the repository holds: no attributes, hooks or line rewriting from here.
+    # Links stay links (Git's default), so validation rejects them instead of installing their target's name.
+    isolation = [argument for setting in (
+        "http.followRedirects=false", f"core.attributesFile={os.devnull}", "core.autocrlf=false",
+        f"core.hooksPath={os.devnull}", "core.fsmonitor=false")
+        for argument in ("-c", setting)]
     with tempfile.TemporaryDirectory(prefix="swayshell-module-") as temporary:
         checkout = Path(temporary) / "checkout"
         try:
             subprocess.run(  # noqa: S603 - Git by absolute path, validated URL after --
-                [executable, "-c", "http.followRedirects=false", "clone", "--depth", "1",
-                 "--template=", "--", url, str(checkout)],
+                [executable, *isolation, "clone", "--depth", "1", "--template=", "--", url, str(checkout)],
                 cwd=temporary, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=60, check=True,
             )
