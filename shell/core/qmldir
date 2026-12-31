@@ -78,6 +78,8 @@ EntryMotion 1.0 EntryMotion.qml
 TaskViewPanel 1.0 TaskViewPanel.qml
 IdentifyWindows 1.0 IdentifyWindows.qml
 OutputCapture 1.0 OutputCapture.qml
+ThumbnailCache 1.0 ThumbnailCache.qml
+ThumbnailGrabber 1.0 ThumbnailGrabber.qml
 
 PolkitAgentController 1.0 PolkitAgentController.qml
 ProgressTrack 1.0 ProgressTrack.qml

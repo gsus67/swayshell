@@ -66,6 +66,40 @@ function previews(tree) {
     return result;
 }
 
+// Pictures kept for windows that are no longer on screen, and their largest size in pixels.
+var FRAME_LIMIT = 24;
+var FRAME_WIDTH = 480;
+var FRAME_HEIGHT = 360;
+
+// What to capture: for each output, the windows to cut out of it and the size of each picture.
+function captureJobs(crops) {
+    const outputs = new Map();
+    for (const id of Object.keys(crops)) {
+        const crop = crops[id];
+        const factor = Math.min(1, FRAME_WIDTH / crop.width, FRAME_HEIGHT / crop.height);
+        if (!outputs.has(crop.output)) outputs.set(crop.output, []);
+        outputs.get(crop.output).push({id: Number(id), crop,
+            width: Math.max(1, Math.round(crop.width * factor)),
+            height: Math.max(1, Math.round(crop.height * factor))});
+    }
+    return [...outputs.keys()].map(output => ({output, windows: outputs.get(output)}));
+}
+
+// The size to ask grabToImage for: it multiplies it by the pixel ratio of the window.
+function grabSize(width, height, ratio) {
+    return {width: Math.max(1, Math.floor(width / ratio)), height: Math.max(1, Math.floor(height / ratio))};
+}
+
+// The newest pictures of the windows still open.
+function keepFrames(frames, ids) {
+    const open = ids.map(String);
+    const result = {};
+    Object.keys(frames).filter(id => open.includes(id))
+        .sort((a, b) => frames[b].at - frames[a].at).slice(0, FRAME_LIMIT)
+        .forEach(id => result[id] = frames[id]);
+    return result;
+}
+
 // Task view order: numbered workspaces, then named ones, then the scratchpad.
 function workspaceGroups(values) {
     const groups = new Map();
