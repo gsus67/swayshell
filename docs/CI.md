@@ -14,9 +14,9 @@ un tag `v*` (véase más abajo) y no se ejecuta en los PR:
 - **Análisis y pruebas**: `Analyze (python)` de
   `codeql.yml`, `osv-scan` de `osv.yml` y `unit` de `unit.yml`, incluida la
   suite completa de pruebas unitarias. `unit` es el resumen que exige que
-  pasen los cuatro shards `unit-shard (1/4)`, `unit-shard (2/4)`,
-  `unit-shard (3/4)` y `unit-shard (4/4)` (véase más abajo). `unit` conserva el nombre del check
-  como resumen estable: falla si algún shard falla, se cancela o se omite.
+  pasen los ocho shards, de `unit-shard (1/8)` a `unit-shard (8/8)` (véase
+  más abajo). `unit` conserva el nombre del check como resumen estable: falla si
+  algún shard falla, se cancela o se omite.
 
 Los `push` a `main` también ejecutan todas las verificaciones. Las
 revisiones programadas semanales (`codeql.yml`, `osv.yml` y `security.yml`)
@@ -26,28 +26,30 @@ Estos son los flujos de trabajo de `.github/workflows/`; los de verificación
 validan cada cambio y algunos ejecutan revisiones semanales:
 
 - `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS. La
-  suite (26-30 minutos en un solo job) se reparte en una matriz de 4 shards
+  suite (26-30 minutos en un solo job) se reparte en una matriz de 8 shards
   (`unit-shard`) que corren en paralelo, cada uno en su contenedor de Fedora y
   con el usuario sin privilegios de siempre. `tests/ci_shards.py` descubre los
   módulos `tests/unit/test*.py`, pesa los lentos de forma explícita (`WEIGHTS`)
   y reparte el resto de forma determinista: cada módulo corre en exactamente un
   shard y uno nuevo entra solo, sin tocar el workflow. Los módulos de
-  `SPLIT_MODULES` (`test_install`, más de un tercio de la suite, #529) se
-  reparten prueba a prueba (`módulo.Clase.test_x`, leídas del código con `ast`)
+  `SPLIT_MODULES` (`test_install`, más de un tercio de la suite, #529, y
+  `test_display`) se reparten prueba a prueba (`módulo.Clase.test_x`, leídas del código con `ast`)
   y también entran solas las clases y pruebas nuevas; `test_ci_shards` exige que
-  la unión de los cuatro shards sea exactamente el conjunto de pruebas de
-  `tests/unit`, sin repeticiones; además exige que ningún shard pase de 18 min
-  en CI (el 60 % del límite de 30), calculados con el peso local de cada unidad
-  por 1,45 (en general, medido en #500) o por 2,5 (pruebas de `test_install`,
-  partido o entero: elección prudente por encima de lo medido, 2,1 veces en el
-  paso de pruebas y un intento cancelado a los 30 min). Medido en #530, con la
-  instalación de las dependencias incluida, los cuatro shards tardaron 10 min 48
-  s, 15 min 48 s, 12 min 19 s y 12 min 42 s. Un shard sin unidades falla. El
-  trabajo `unit` espera a los cuatro y falla si alguno no termina en éxito,
+  la unión de los ocho shards sea exactamente el conjunto de pruebas de
+  `tests/unit`, sin repeticiones; además exige que ningún shard pase de 15 min
+  en CI (la mitad del límite de 30), calculados con el peso local de cada unidad
+  por 2,1 (en general) o por 3,6 (pruebas de `test_install`, partido o entero,
+  que en CI es bastante más lento que el resto). Los factores están calibrados
+  con el run 52865974623: con 4 shards el más lento tardó 22,35 min con unos
+  9 min locales de carga, y los anteriores (1,45 y 2,5) preveían unos 16 min,
+  así que la prueba no avisó. Con 8 shards la estimación del más lento ronda los
+  12 min; con 4 pasa de 22 min y la prueba falla. El equilibrio depende de
+  los tiempos de `WEIGHTS`, medidos en local en #500. Un shard sin unidades
+  falla. El trabajo `unit` espera a los ocho y falla si alguno no termina en éxito,
   también si se cancela o se omite (`if: always()` impide que un shard fallido
   deje el resumen omitido, que no bloquearía la integración). Tras añadir un
   módulo muy lento, añádelo a `WEIGHTS` para mantener el equilibrio; `python3
-  tests/ci_shards.py SHARD 4` muestra las unidades (módulos o pruebas) de un
+  tests/ci_shards.py SHARD 8` muestra las unidades (módulos o pruebas) de un
   shard.
 - `security.yml`: detección de secretos con Gitleaks, Ruff sobre Python
   (`ruff check --select S .` y `ruff check .`, con las reglas de `ruff.toml`), revisión de scripts shell con ShellCheck y

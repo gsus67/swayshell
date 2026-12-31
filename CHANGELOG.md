@@ -19,6 +19,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y buscador compactos): abría Thunar directamente y esos ajustes no se llegaban a aplicar. Al aplicarlos
   **se sustituye lo que ya tuvieras configurado** en la vista predeterminada, el panel lateral, la barra
   de herramientas y la barra de menú de Thunar. Lo que cambies después se conserva.
+- **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y
+  22,3 min. `test_display` se reparte ahora prueba a prueba, como `test_install`, porque él solo casi
+  llenaría un shard. Corren las mismas pruebas, cada una una sola vez, y el check `unit` sigue fallando si
+  algún shard falla o se cancela.
 - **Programas que no abrían («Missing X server or DISPLAY»).** La sesión define e importa
   `XDG_SESSION_TYPE=wayland` para todo lo que lanza (servicio de la barra, menú Inicio, portales y
   arranque desde la consola): sin ella, los programas Electron elegían X11. Las instalaciones
