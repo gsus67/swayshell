@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Escritorio, correcciones de una auditoría.** Al guardar las pantallas se conservan las
+  desconectadas con sincronización adaptativa. El bloqueo por inactividad se vuelve a lanzar si el
+  archivo ya está al día pero no está en marcha, no espera sin límite a otro escritor y solo detiene
+  sus propios procesos. Un enlace roto en `~/.sway/config` ya no tapa la configuración que carga Sway, y
+  los `include` con variables compuestas o con guion, o a través de carpetas enlazadas, se leen bien.
+  El monitor de recursos borra su perfil temporal al cerrar la ventana. El tema de la terminal y la
+  carpeta de las tareas largas validan lo que reciben, y la información del sistema tolera datos
+  dañados.
+
 ## v0.1.139
 
 - **Las pruebas del instalador ya no tocan el equipo** (#644). Con el ayudante de permisos de

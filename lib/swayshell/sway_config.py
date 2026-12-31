@@ -33,6 +33,8 @@ MAX_CONFIG_BYTES = 128 * 1024
 MAX_CONFIG_FILES = 64
 # Matches of a pattern read to sort them: a bound on the walk of the disk, never a list that is followed.
 MAX_GLOB_MATCHES = 1024
+# Characters kept of the value of a `set`.
+MAX_VALUE = 4096
 # The one dynamic include followed, reading only (it is never run): the system config of Fedora loads its
 # drop-ins with `$(/usr/libexec/sway/layered-include PATTERN...)`, and its arguments are the patterns it
 # declares. Any other command, or an argument with shell syntax (`;|&<>`, a backquote, parentheses),
@@ -131,12 +133,19 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
         The default may have variables, one level of braces deep (`${XDG_CONFIG_HOME:-${HOME}/.config}`).
         """
         def value(match):
-            current = variables.get(match[1] or match[3])
+            if match[3]:
+                # The longest name that is set wins: without a `dir-extra`, `$dir-extra` is `$dir` plus `-extra`.
+                name = match[3]
+                end = len(name)
+                while end > 0 and name[:end] not in variables:
+                    end = name.rfind("-", 0, end)
+                return variables[name[:end]] + name[end:] if end > 0 else match[0]
+            current = variables.get(match[1])
             if match[2] is not None and not current:
                 return resolved(match[2])
             return match[0] if current is None else current
 
-        return re.sub(r"\${([A-Za-z_]\w*)(?::-((?:[^{}]|\${[^{}]*})*))?}|\$([A-Za-z_]\w*)", value, token)
+        return re.sub(r"\${([A-Za-z_][\w-]*)(?::-((?:[^{}]|\${[^{}]*})*))?}|\$([A-Za-z_][\w-]*)", value, token)
 
     def declared(expression, directory):
         """(patterns, layered, dynamic): what an include declares, resolved (variables, `~`, its directory)."""
@@ -169,11 +178,16 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
         if Path(os.path.abspath(candidate)) == keys_path:
             managed = not candidate.is_symlink() and candidate.is_file()
             return None
+        is_link = candidate.is_symlink()
         try:
             candidate = candidate.resolve(strict=True)
         except FileNotFoundError:
             return None
-        if candidate == keys_target or candidate in seen:
+        if candidate == keys_target:
+            # The same file through a linked directory (`/home` -> `/var/home`); a linked file is not it.
+            managed = managed or (not is_link and not keys_path.is_symlink() and candidate.is_file())
+            return None
+        if candidate in seen:
             return None
         if len(seen) >= MAX_CONFIG_FILES:
             raise ValueError("too many includes")
@@ -195,7 +209,8 @@ def expand_config(text, source, keys_path, *, partial=False, limit=MAX_CONFIG_BY
             directive = line.strip()
             setting = re.fullmatch(r"set\s+\$([\w-]+)\s+(.+)", directive)
             if setting:
-                variables[setting[1]] = setting[2].strip("\"'")
+                # Cut before and after: variables built from others must not grow without bound.
+                variables[setting[1]] = resolved(setting[2].strip("\"'")[:MAX_VALUE])[:MAX_VALUE]
             if not re.match(r"^include\s+", directive, re.IGNORECASE):
                 yield line
                 continue

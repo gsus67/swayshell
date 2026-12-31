@@ -114,6 +114,28 @@ class SwayIncludesTests(unittest.TestCase):
                 self.expand("include $(echo example)", root / "config", root / "keys.conf")
             self.assertFalse(self.expand("include keys.conf", root / "config", root / "keys.conf")["managed"])
 
+    def test_the_managed_include_is_found_through_a_linked_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            real = root / "var" / "home"
+            real.mkdir(parents=True)
+            (root / "home").symlink_to(real, target_is_directory=True)
+            (real / "keys.conf").write_text("bindsym x nop\n")
+            (root / "alias.conf").symlink_to(real / "keys.conf")
+            keys_path = root / "home" / "keys.conf"
+            self.assertTrue(self.expand(f"include {real / 'keys.conf'}", root / "config", keys_path)["managed"])
+            # A link to the file itself is not the managed include.
+            self.assertFalse(self.expand(f"include {root / 'alias.conf'}", root / "config", keys_path)["managed"])
+
+    def test_includes_follow_hyphenated_variables_and_variables_built_from_others(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "my-snippets").mkdir()
+            (root / "my-snippets" / "10.conf").write_text("bindsym x nop\n")
+            text = f"set $base-dir {root}\nset $snips $base-dir/my-snippets\ninclude $snips/*.conf\n"
+            result = self.expand(text, root / "config", root / "keys.conf")
+            self.assertIn("bindsym x nop", result["config"].splitlines())
+
 
 @unittest.skipUnless(QS, "Quickshell requerido para comprobar Acerca de")
 class AboutUiTests(unittest.TestCase):
