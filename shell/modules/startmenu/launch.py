@@ -6,7 +6,8 @@ import subprocess
 import sys
 
 STARTUP_TIMEOUT = 8
-SESSION_VARIABLES = ("WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP")
+SESSION_VARIABLES = ("WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP",
+                     "XDG_SESSION_TYPE")
 
 
 def launch_command(path, systemd_run, environment, new_window=False):
