@@ -130,13 +130,17 @@ Rectangle {
         usable || staticDisplay ? "" : I18n.t("ui.control_unavailable")].filter(text => text !== "").join(", ")
     Accessible.onPressAction: if (usable) clicked()
 
-    // The accent square of the current workspace, behind its number: it grows with a long name.
+    // The accent square of the current workspace, behind its number: it grows with a long name. It covers
+    // nearly all of barHover, so the pointer and the focus show as its border.
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(button.width,
             Math.max(Theme.workspaceMarkerSize, Math.ceil(captionRow.width) + Theme.scaled(4)))
         height: Math.min(button.height, Math.max(Theme.workspaceMarkerSize, captionRow.height))
         color: Theme.barAccent
+        // One pixel at 100 % whatever the theme's border (it may be 0), growing with the text size.
+        border.width: button.hovered || button.activeFocus ? Math.max(1, Theme.scaled(1)) : 0
+        border.color: Theme.accentText
         visible: button.showWorkspaceMarker
     }
 
