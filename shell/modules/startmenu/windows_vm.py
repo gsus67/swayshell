@@ -30,8 +30,15 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import task_progress
 from swayshell.config import atomic_json, configured_language, xdg_dir
-from swayshell.i18n import confirm, discard_typed_input, t, using_language
+from swayshell.i18n import (
+    confirm,
+    discard_typed_input,
+    t,
+    using_language,
+    window_prompt,
+)
 
 PODMAN = "/usr/bin/podman"
 INSTALL_ACTION = "windows-vm"
@@ -1355,6 +1362,7 @@ def _remove_without_podman():
     certificate_path().unlink(missing_ok=True)
     # El disco sigue en el almacén de Podman, que ya no se puede consultar.
     print(t("startmenu.windows_vm_data_kept"))
+    task_progress.note(t("startmenu.windows_vm_data_kept"), keep=True)
     return 0
 
 
@@ -1416,17 +1424,29 @@ def _remove(runner):
     return _remove_data(runner)
 
 
+def _delete_data_accepted():
+    """Only an explicit yes deletes the disk: typed in a terminal, or the button of the window."""
+    if (task := task_progress.active()) is not None:
+        accepted = task_progress.ask(window_prompt("startmenu.windows_vm_data_confirm")) is True
+        if not accepted:
+            # Keeping the disk does not cancel the task: the machine may already be removed.
+            task_progress.update(task, declined=False)
+        return accepted
+    discard_typed_input()
+    answer = input(t("startmenu.windows_vm_data_confirm") + " ").strip().casefold()
+    return answer in {"s", "si", "sí", "y", "yes"}
+
+
 def _remove_data(runner):
     if (found := _own_objects(runner)) is None:
         return 1
     if data := found & {"volume", "secret"}:
         # Borrar el disco no tiene vuelta atrás: solo vale un «sí» explícito.
-        discard_typed_input()
-        answer = input(t("startmenu.windows_vm_data_confirm") + " ").strip().casefold()
-        if answer not in {"s", "si", "sí", "y", "yes"}:
+        if not _delete_data_accepted():
             if read_state() is None:
                 write_state()
             print(t("startmenu.windows_vm_data_kept"))
+            task_progress.note(t("startmenu.windows_vm_data_kept"), keep=True)
             return 0
         if _own_objects(runner) != found:
             print(t("startmenu.maintenance_unavailable"))

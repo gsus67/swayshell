@@ -1821,6 +1821,32 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertEqual(prompt.call_count, int(not download_code))
                     self.assertFalse(seen.rpm.parent.exists())
 
+    def test_chatgpt_permission_notice_matches_the_window_or_the_terminal(self):
+        install = self.helper["install_chatgpt_rpm"]
+
+        def run(args, **kwargs):
+            if args == ["download"]:
+                kwargs["stdout"].write(b"mock rpm")
+                kwargs["stdout"].flush()
+            return Mock(returncode=0, stdout="package: digests signatures OK\n", stderr="")
+
+        for task, shown, hidden in ((None, "", "_window"), (Path("/state"), "_window", "")):
+            with (
+                self.subTest(window=task is not None),
+                patch.dict(install.__globals__, {
+                    "available": lambda _: True, "confirm_ai_install": lambda _: False,
+                    "dnf_install_context": lambda: ("/usr/bin/dnf5", ("fedora", "updates")),
+                }),
+                patch.object(install.__globals__["task_progress"], "active", return_value=task),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+                patch("subprocess.run", side_effect=run) as process,
+            ):
+                self.assertIsNone(install(["download"], "https://example.invalid/chatgpt.rpm"))
+                translate = install.__globals__["t"]
+                self.assertIn(translate("startmenu.ai_package_install" + shown), output.getvalue())
+                self.assertNotIn(translate("startmenu.ai_package_install" + hidden), output.getvalue())
+                self.assertEqual(process.call_count, 3)
+
     def test_rpm_verification_failure_never_confirms_or_invokes_privileged_install(self):
         install = self.helper["install_chatgpt_rpm"]
         for verifier, query_code, signature_code in ((False, 0, 0), (True, 1, 0), (True, 0, 1)):

@@ -41,8 +41,9 @@ El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
 del sistema o Atajos de teclado. Las listas largas se desplazan dentro del
 menú. Las opciones atenuadas, entre ellas Hibernar si el equipo no lo admite,
 se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
-abren un terminal flotante para revisar y confirmar la operación, salvo las
-limpiezas de **Eliminar → Limpieza**, que usan una ventana de progreso. Instalar
+revisan y confirman la operación en una ventana de progreso. Las que eligen en
+una lista o piden escribir usan un terminal flotante, que también es la
+alternativa si la ventana no puede arrancar. Instalar
 ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
 aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
 **Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.
@@ -52,9 +53,9 @@ permite desactivar módulos integrados y borrar módulos de usuario, con una ven
 **Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
 El instalador también los ofrece como paquetes opcionales.
 **Sistema → Servidor SSH** activa `sshd.service` o desactiva el servidor,
-incluido `sshd.socket` si existe, con confirmación en la terminal flotante.
+incluido `sshd.socket` si existe, con confirmación en la ventana de progreso.
 En **Instalar → Desarrollo → mise** puedes revisar y confirmar la instalación
-en la terminal flotante. Se instala como paquete del sistema: en Arch desde el
+en la ventana de progreso. Se instala como paquete del sistema: en Arch desde el
 repositorio Extra y en Fedora desde el COPR `jdxcode/mise` con `dnf`.
 **Actualizar → Herramientas (mise)** muestra las versiones instaladas y las
 actualizaciones disponibles antes de pedir confirmación.
