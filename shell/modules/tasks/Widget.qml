@@ -246,7 +246,9 @@ BarModule {
                     objectName: "taskbarStack"
                     count: button.windowCount
                     iconSize: widget.iconSize > 0 ? widget.iconSize : Theme.barIconInk
-                    ink: button.accentFilled ? Theme.accentText : Theme.barForeground
+                    ink: button.accentFilled ? Theme.accentText
+                        : button.highlighted ? Theme.barAccent : Theme.barForeground
+                    lifted: button.hovered || button.activeFocus
                 }
                 Rectangle {
                     objectName: "taskbarIndicator"

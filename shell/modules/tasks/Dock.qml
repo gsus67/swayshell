@@ -290,9 +290,9 @@ Rectangle {
                     objectName: "dockStack"
                     count: button.windowCount
                     iconSize: dock.iconSize * button.iconScale
-                    ink: Theme.text
+                    ink: button.highlighted ? Theme.accent : Theme.text
+                    lifted: button.hovered || button.activeFocus
                     towardsLeft: dock.position === "right"
-                    downwards: dock.position === "top"
                 }
                 // Sits on the side of the button that faces the screen edge.
                 Rectangle {

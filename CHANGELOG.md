@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Los iconos con varias ventanas se distinguen de un vistazo.** En la barra y en el dock, detrás del botón
+  asoma por un lado el canto de una tarjeta (dos ventanas) o de dos, cada una más corta que la anterior (tres
+  o más). Toman el color de acento en la aplicación activa y se realzan al pasar el puntero o con el foco del
+  teclado. El icono no se mueve.
+
 ## v0.1.138
 
 - **CI: las pruebas unitarias se reparten en 8 shards en vez de 4.** Con 4 tardaban 12,7, 16,8, 19,6 y

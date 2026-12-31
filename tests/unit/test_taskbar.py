@@ -285,6 +285,8 @@ class TaskbarTests(unittest.TestCase):
                     self.assertTrue(seen["still"], seen)
                     self.assertTrue(seen["ink"], seen)
                     self.assertTrue(seen["names"], seen)
+                    self.assertTrue(seen["tiered"], seen)
+                    self.assertTrue(seen["active"], seen)
         self.assertEqual(data["magnified"], {"inside": True, "clear": True, "grown": True})
         self.assertTrue(data["filled"])
 
@@ -675,14 +677,15 @@ ShellRoot {
     property int phase: 0
     readonly property var themes: ["retro-terminal", "eleven", "crystalshell"]
     readonly property var positions: ["bottom", "top", "left", "right"]
-    function entry(first, count) {
+    function entry(first, count, active) {
         const windows = [];
-        for (let i = 0; i < count; ++i) windows.push({id: first + i, title: "Notes"});
+        for (let i = 0; i < count; ++i)
+            windows.push({id: first + i, title: "Notes", active: !!active && i === 0});
         return {window: windows[0], windows: windows};
     }
     QtObject {
         id: mock
-        property var items: [root.entry(10, 1), root.entry(20, 2), root.entry(30, 4)]
+        property var items: [root.entry(10, 1), root.entry(20, 2), root.entry(30, 4, true)]
         property var workspaces: []
         function icon(item) { return Qt.resolvedUrl("../probe.svg"); }
     }
@@ -745,12 +748,17 @@ ShellRoot {
                 || box.y + box.height <= mark.y || box.y >= mark.y + mark.height)
         };
     }
-    function look(view, prefix, ink) {
+    function look(view, prefix, ink, accent) {
         const buttons = [0, 1, 2].map(index => find(view, prefix + "Item-" + index));
         const seen = buttons.map(button => cards(button, prefix + "Stack", prefix + "Indicator"));
         const rows = buttons.map(button => find(button, "captionRow"));
         const border = layers(find(buttons[1], prefix + "Stack"))[0].children[0].children[0];
+        const deep = layers(find(buttons[2], prefix + "Stack"));
+        const lit = deep[0].children[0].children[0].border.color;
         return {
+            // Each card further back shows further out and shorter; the active application's take the accent.
+            tiered: deep[1].height < deep[0].height && deep[1].x + deep[1].width > deep[0].x + deep[0].width,
+            active: Qt.colorEqual(lit, buttons[2].accentFilled ? Theme.accentText : accent),
             layers: seen.map(item => item.count),
             inside: seen.every(item => item.inside),
             clear: seen.every(item => item.clear),
@@ -774,8 +782,8 @@ ShellRoot {
                 return;
             }
             const position = positions[at - 1];
-            if (at === 1) result[theme].taskbar = look(widget, "taskbar", Theme.barForeground);
-            result[theme][position] = look(dock, "dock", Theme.text);
+            if (at === 1) result[theme].taskbar = look(widget, "taskbar", Theme.barForeground, Theme.barAccent);
+            result[theme][position] = look(dock, "dock", Theme.text, Theme.accent);
             if (at < 4) dock.position = positions[at];
         } else if (phase === 15) {
             dock.position = "bottom";
