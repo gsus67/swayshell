@@ -33,6 +33,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   arriba el selector «24 h / 12 h». El cambio se ve al momento en la barra y en el historial de
   notificaciones, se usa en la información del equipo la próxima vez que se abre y se conserva
   al reiniciar. Sigue en 24 h mientras no se toque.
+- **Instalar y desinstalar en la ventana de progreso.** Paquetes del catálogo, componentes, herramientas,
+  AI, juegos, mensajería, LocalSend, Bitwarden, RustDesk, mise, controladores Mesa (Fedora), compatibilidad
+  con `.exe` y la desinstalación de la máquina virtual de Windows usan la misma ventana que actualizar: una
+  pregunta con **Sí** y **No**, barra de progreso y la salida técnica en **Detalles**. La clave se pide con
+  Polkit y, al desinstalar paquetes, la pregunta muestra lo que se quitará con ellos. Lo que se va a
+  desinstalar (paquetes, Flatpak y aplicaciones web) se marca en la ventana de paquetes; ahí se escriben
+  también el nombre y la URL de una aplicación web, y el `.exe` o `.msi` se elige en un selector. Siguen en
+  la terminal instalar desde AUR (su receta se revisa a mano; quitar paquetes de AUR va en la ventana),
+  `yay` y quitar juegos o mensajería sin haber elegido cuál.
 - **Nautilus, explorador elegible junto a Thunar** (solo Fedora). Se instala y se elige en
   **Inicio → Predeterminadas → Archivos**; Thunar sigue por defecto y ambos conviven. **Este equipo** y
   **Super+E** abren el elegido, con «Abrir terminal aquí» en Nautilus, y el tema, el color de carpetas y

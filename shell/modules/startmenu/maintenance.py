@@ -435,6 +435,31 @@ ACTIONS = {
     "unmount-at-boot": "startmenu.disks_disable",
     "repair-icons": "startmenu.disks_icons",
 }
+# Instalar y desinstalar también van en la ventana. No piden componente: el que falte se instala en ella.
+# Quedan en la terminal los que eligen en una lista o piden texto, y la máquina virtual de Windows,
+# que se instala con su propio asistente. Estas listas de desinstalación se eligen en la ventana de
+# paquetes y llegan con lo elegido.
+REMOVAL_LISTS = ("remove-user-packages", "remove-all-packages", "remove-aur", "remove-flatpak", "remove-web-apps")
+# Without a value these still pick from a list or ask for text in a terminal.
+PICKED_ACTIONS = ("install-messaging", "remove-messaging", "install-web-apps", "run-exe", *REMOVAL_LISTS)
+WINDOW_ACTIONS.update({action: (None, ACTIONS[action]) for action in (
+    *REMOVAL_LISTS, "install-web-apps", "run-exe",
+    "install-component", "install-default", "install-package", "install-flatpak-app", "install-tool",
+    "remove-tool", "install-messaging", "remove-messaging", "ssh-server", "mesa", "install-mise", "remove-mise",
+    "install-ai", "remove-ai", "steam", "lutris", "battlenet", "proton-ge", "corsair-hub", *CLOUD_GAMES,
+    *GAMING_FLATHUB_APPS, "remove-game", "remove-proton-ge", "remove-run-exe", "register-run-exe",
+    "unregister-run-exe", "remove-umu-launcher", "remove-wine", "remove-windows-vm", *TOOL_FLATPAKS,
+    *("remove-" + name for name in TOOL_FLATPAKS),
+)})
+
+
+def needs_terminal(action, value):
+    """The routes of a window action that still ask to pick or to type something."""
+    if action in PICKED_ACTIONS:
+        return not value
+    if action == "install-component":
+        return value == "yay"  # built from the AUR, which asks to review what it builds
+    return action == "mesa" and is_arch()
 
 
 def available(path):
@@ -670,7 +695,8 @@ def window_actions():
     # Actualizar y restaurar solo piden las herramientas de iconos con las miniaturas de .exe activas.
     thumbnails = exe_thumbnail.registered()
     return sorted(action for action, (component, _) in WINDOW_ACTIONS.items()
-                  if (component == "icoutils" and not thumbnails) or component_available(component))
+                  if component is None or (component == "icoutils" and not thumbnails)
+                  or component_available(component))
 
 
 def capabilities(*, include_removals=False):
@@ -1096,8 +1122,16 @@ def foreign_package_names():
             if valid_package(name, PACMAN, False)}
 
 
-class ArchRemovalPreviewError(Exception):
+class RemovalPreviewError(Exception):
+    """The package manager could not simulate a removal, so there is nothing to approve."""
+
+    message = "startmenu.removal_preview_failed"
+
+
+class ArchRemovalPreviewError(RemovalPreviewError):
     """Pacman could not produce a removal transaction to validate."""
+
+    message = "startmenu.arch_removal_preview_failed"
 
 
 def package_command(context, installing, targets, names, *, assume_yes=False, keep_dependencies=False, only=None):
@@ -1121,13 +1155,15 @@ def package_command(context, installing, targets, names, *, assume_yes=False, ke
             output = probe(*base, "--color=never", "remove", "--assumeno", "--", *targets,
                            timeout=15, accepted_exit_codes=(0, 1))
             table, summary, _ = output.partition("\nTransaction Summary:\n")
+            if not summary:
+                raise RemovalPreviewError
             rows = (line.split(None, 1) for line in table.splitlines())
             transaction = {fields[0] for fields in rows if fields and PACKAGE_NAME.fullmatch(fields[0])}
             if only is not None:
                 # Package rows are indented; the table and section headers are not.
                 transaction = {fields[0] for line in table.splitlines()
                                if line.startswith(" ") and (fields := line.split())}
-            if (not summary or not transaction.issuperset(targets)
+            if (not transaction.issuperset(targets)
                     or (only is not None and not transaction <= only)
                     or any(not valid(name) for name in transaction)):
                 return None
@@ -1310,7 +1346,7 @@ def execute_packages(action, targets=()):
     installing = action in {"install", "install-packages"}
     if installing and not targets and (result := ensure_component("fzf")) != 0:
         return result
-    if not installing and not available(FZF):
+    if not installing and not targets and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
     query_options = {"user_only": True} if action in {"remove", "remove-user-packages"} else {}
@@ -1708,7 +1744,7 @@ def catalog_tool_label(name):
 def execute_catalog_tool_flatpak(name):
     label = catalog_tool_label(name)
     if any(tool_flatpak_removal(name, scope) for scope in FLATPAK_SCOPES):
-        print(t("startmenu.tool_already_installed", name=label))
+        say("startmenu.tool_already_installed", name=label)
         return 0
     if (result := ensure_flathub()) != 0:
         return result
@@ -1724,7 +1760,7 @@ def execute_catalog_tool_install(name):
     _, fedora, arch = CATALOG_TOOLS[name]
     label = catalog_tool_label(name)
     if tool_present(name):
-        print(t("startmenu.tool_already_installed", name=label))
+        say("startmenu.tool_already_installed", name=label)
         return 0
     if not tool_supported(name):
         print(t("startmenu.tool_arch_unsupported", name=label))
@@ -1746,7 +1782,7 @@ def execute_catalog_tool_install(name):
         return 1
     missing = [value for value in (fedora if context[0] == DNF5 else arch) if value not in before]
     if not missing:
-        print(t("startmenu.tool_already_installed", name=label))
+        say("startmenu.tool_already_installed", name=label)
         return 0
 
     def install_args():
@@ -1799,6 +1835,13 @@ def execute_tool_removal(name):
     }
     if not entries:
         raise CatalogError(f"startmenu.{name}_not_installed")
+    if len(entries) > 1 and task_progress.active() is not None:
+        def every():
+            return [args for scope in FLATPAK_SCOPES if (args := tool_removal(name, scope))]
+
+        return confirm_commands([args for _, args in entries.values()],
+                                f"{t('startmenu.remove')} — {t(f'startmenu.{name}')}", "startmenu.source_installed",
+                                every)
     label = next(iter(entries)) if len(entries) == 1 else pick_removal(entries)
     if label is None:
         return None
@@ -2230,6 +2273,58 @@ def web_app_removals():
             for app_id, name in web_app_entries().items()}
 
 
+def removable_entries(action):
+    """Flatpak or web app removals by a stable reference: (label, (command, source))."""
+    if action == "remove-flatpak":
+        return {f"{scope}:{ref}": (f"{ref} · {flatpak_scope_label(scope)}", entry)
+                for (scope, ref), entry in flatpak_catalog(False).items()}
+    return {app_id: (name, (web_app_args("remove", app_id), "startmenu.source_web_apps"))
+            for app_id, name in web_app_entries().items()}
+
+
+def web_app_url(app_id):
+    with open_app_directory(web_app_directory()) as fd:
+        fields = None if fd is None else web_app_fields(fd, app_id)
+    return "" if fields is None else fields[f"{WEB_MARKER}URL"]
+
+
+def removal_rows(action):
+    """The rows of a removal list in the package window; None if it cannot be read."""
+    if action not in PACKAGE_ACTIONS:
+        rows = [{"ref": ref, "name": label} for ref, (label, _) in removable_entries(action).items()]
+        if action == "remove-web-apps":
+            # Two shortcuts may share a name. The short id goes first: a long address is cut.
+            for row in rows:
+                if url := web_app_url(row["ref"]):
+                    row["summary"] = f"{row['ref'].rsplit('.app', 1)[-1][:8]} · {url}"
+        return rows
+    context = package_context(False)
+    if not context or (action == "remove-aur" and context[0] != PACMAN):
+        return None
+    names = (foreign_package_names() if action == "remove-aur" else
+             package_names(context, False, user_only=action == "remove-user-packages", report_omitted=False))
+    return [{"ref": name, "name": name} for name in sorted(names, key=lambda name: (name.casefold(), name))]
+
+
+def execute_selected_removal(action, value):
+    """Remove what was picked in the package window."""
+    if action in PACKAGE_ACTIONS:
+        targets = value.split()
+        if not 0 < len(targets) <= 100 or not all(PACKAGE_NAME.fullmatch(name) for name in targets):
+            return 2
+        return execute_packages(action, targets)
+    selected = removable_entries(action).get(value)
+    if selected is None:
+        print(t("startmenu.no_results"))
+        return 1
+    label, (args, source) = selected
+
+    def recheck():
+        return args if removable_entries(action).get(value) == selected else None
+
+    return confirm_command(args, f"{t(ACTIONS[action])} — {label}", source, recheck)
+
+
 def install_web_app(action, name, url, *, warning="", chromium_only=False):
     browser_options = {"chromium_only": True} if chromium_only else {}
     if not web_browser(**browser_options):
@@ -2255,16 +2350,21 @@ def execute_catalog(action, app=""):
             return result
         return pick_flatpak()
     if action == "install-web-apps":
-        if (result := ensure_component("chromium")) != 0:
-            return result
-        name = input(t("startmenu.web_name_prompt") + " ").strip()
-        if not name:
+        # The window sends "address name"; only a terminal asks for them here.
+        url, _, name = app.partition(" ")
+        name = name if app else input(t("startmenu.web_name_prompt") + " ").strip()
+        if not name and not app:
             return None
         if not valid_web_name(name):
             raise CatalogError("startmenu.web_app_name_invalid")
-        url = input(t("startmenu.web_url_prompt") + " ").strip()
+        url = url or input(t("startmenu.web_url_prompt") + " ").strip()
         if not url:
             return None
+        # A refused address is said before Chromium is offered.
+        if not valid_web_url(url):
+            raise CatalogError("startmenu.web_app_url_invalid")
+        if (result := ensure_component("chromium")) != 0:
+            return result
         return install_web_app(action, name, url)
     if action == "install-messaging" and app == "whatsapp":
         return install_web_app(action, *MESSAGING[-1])
@@ -2308,6 +2408,17 @@ def execute_catalog(action, app=""):
     if not entries:
         print(t("startmenu.no_results"))
         return 1
+    if app and len(entries) > 1 and task_progress.active() is not None:
+        if installing:
+            # The window cannot show a picker: the first is the reference of the app itself.
+            entries = dict(list(entries.items())[:1])
+        else:
+            def every():
+                return [args for args, _ in catalog().values()]
+
+            title = next((name for name, _ in MESSAGING if name.lower() == app), app)
+            return confirm_commands([args for args, _ in entries.values()],
+                                    f"{t(ACTIONS[action])} — {title}", "startmenu.source_installed", every)
     if app and len(entries) == 1:
         selected = list(entries)
     elif not installing:
@@ -2472,11 +2583,12 @@ def install_corsair_hub():
     triggers = [[PKEXEC, UDEVADM, "trigger", "--action=add", "--subsystem-match=hidraw", "--parent-match=" + device]
                 for device in sorted(set(corsair_usb_devices()))]
     commands = ([write] if not present else []) + [reload_rules, *triggers, app]
-    print(t("startmenu.corsair_warning"))
-    print(CORSAIR_RULE.rstrip())
-    for args in commands:
-        print(t("startmenu.terminal_command", command=shlex.join(args)))
-    if not confirm("startmenu.terminal_confirm"):
+    with task_progress.copied_output() as shown:
+        print(t("startmenu.corsair_warning"))
+        print(CORSAIR_RULE.rstrip())
+        for args in commands:
+            print(t("startmenu.terminal_command", command=shlex.join(args)))
+    if not confirm("startmenu.terminal_confirm", review=shown.getvalue()):
         return None
     if corsair_rule_present() != present or web_app_command(True, name, CORSAIR_URL, required=True) != app:
         return 1
@@ -2493,7 +2605,7 @@ def install_corsair_hub():
     return 0
 
 
-def execute_game(action):
+def execute_game(action, chosen=""):
     if action == "corsair-hub":
         return install_corsair_hub()
     if action in CLOUD_GAMES:
@@ -2509,14 +2621,19 @@ def execute_game(action):
                 return result
         if not exe_thumbnail.registered() and (result := configure_exe_thumbnail(True)) != 0:
             return result
-        if (result := ensure_component("fzf")) != 0:
+        if not chosen and (result := ensure_component("fzf")) != 0:
             return result
-        value = select_executable()
+        value = chosen or select_executable()
         if not value:
             return None
         path = Path(value).expanduser().resolve(strict=True)
     if action == "steam" and not gaming_catalog(action)[action] and (result := ensure_component("flatpak")) != 0:
         return result
+    # The window shows what Steam asks for before the Yes, and only a configured remote can say.
+    if action == "steam" and task_progress.active() and not flathub_scope():
+        result = execute("add-flathub", "--user")
+        if result != 0:
+            return result
     if action == "proton-ge" and not gaming_catalog(action)[action]:
         scopes = steam_scopes()
         if not scopes or scopes == ("--system",):
@@ -2556,18 +2673,20 @@ def configure_exe_handler(enable):
         for component in ("umu", "exe-desktop"):
             if (result := ensure_component(component)) != 0:
                 return result
-        current = exe_handler.current_defaults(env)
-        print(t("startmenu.exe_handler_register_detail"))
-        for args in exe_handler.commands(desktop):
-            print(t("startmenu.terminal_command", command=shlex.join(args)))
-        other = {mime: name for mime, name in current.items() if name and name != exe_handler.DESKTOP_ID}
-        for mime, name in other.items():
-            print(f"{mime}: {plain_text(name, 255)}")
-        prompt = "startmenu.exe_handler_replace" if other else "startmenu.terminal_confirm"
-    else:
-        print(t("startmenu.exe_handler_remove_detail"))
-        prompt = "startmenu.terminal_confirm"
-    if not confirm(prompt):
+    with task_progress.copied_output() as shown:
+        if enable:
+            current = exe_handler.current_defaults(env)
+            print(t("startmenu.exe_handler_register_detail"))
+            for args in exe_handler.commands(desktop):
+                print(t("startmenu.terminal_command", command=shlex.join(args)))
+            other = {mime: name for mime, name in current.items() if name and name != exe_handler.DESKTOP_ID}
+            for mime, name in other.items():
+                print(f"{mime}: {plain_text(name, 255)}")
+            prompt = "startmenu.exe_handler_replace" if other else "startmenu.terminal_confirm"
+        else:
+            print(t("startmenu.exe_handler_remove_detail"))
+            prompt = "startmenu.terminal_confirm"
+    if not confirm(prompt, review=shown.getvalue()):
         return None
     try:
         exe_handler.configure(enable, env, expected=current)
@@ -2633,6 +2752,12 @@ def execute_gaming_removal(game=""):
                if (args := gaming_removal(action, scope))}
     if not game and exe_thumbnail.registered():
         entries[t("startmenu.game_run_exe")] = ("run-exe", "", ())
+    if game and len(entries) > 1 and task_progress.active() is not None:
+        def every():
+            return [args for _, scope, label in choices if label in entries and (args := gaming_removal(game, scope))]
+
+        return confirm_commands([args for _, _, args in entries.values()],
+                                f"{t('startmenu.remove')} — {t(ACTIONS[game])}", "startmenu.source_installed", every)
     label = next(iter(entries)) if game and len(entries) == 1 else pick_removal(entries)
     if label is None:
         return None
@@ -2742,38 +2867,138 @@ def confirm_command(args, label, source, recheck, *, warning="", warning_args=No
                             on_success=on_success, install=install, source_args=source_args)
 
 
+def say(key, **values):
+    """A reason why nothing was done: printed, and kept in sight when the progress window ends."""
+    message = t(key, **values)
+    print(message)
+    task_progress.note(message, keep=True)
+
+
+def window_command(args):
+    """A command as the progress window runs it; a terminal gets it unchanged.
+
+    The window has no terminal: Polkit asks for the password instead of sudo, and the Yes given in the
+    window stands for the package manager's own question.
+    """
+    if task_progress.active() is None:
+        return args
+    elevated = args[:2] == [SUDO, "--"]
+    command = list(args[2:] if elevated else args)
+    for manager, consent in ((DNF5, "--assumeyes"), (DNF, "--assumeyes"), (PACMAN, "--noconfirm")):
+        if manager in command and not {"-y", consent} & set(command):
+            command.insert(command.index(manager) + 1, consent)
+    if command[0] == FLATPAK and command[1] in {"install", "uninstall"}:
+        command.insert(2, "--assumeyes")
+    if not elevated:
+        return command
+    return [SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect", "--expand-environment=no",
+            "--service-type=exec", "--", PKEXEC, *command]
+
+
+def removal_preview(commands):
+    """What the package removals would take with them, read before the manager's own question is skipped."""
+    shown = []
+    for args in commands:
+        command = args[2:]
+        if command[:1] == [DNF5] and "remove" in command:
+            verb = command.index("remove")
+            # The preview answers no itself: a consent left in the command would contradict it.
+            options = [option for option in command[:verb] if option not in {"-y", "--assumeyes"}]
+            output = probe(*options, "--color=never", "remove", "--assumeno", *command[verb + 1:],
+                           timeout=15, accepted_exit_codes=(0, 1))
+            table, summary, _ = output.partition("\nTransaction Summary:\n")
+            if not summary or not table.strip():
+                raise RemovalPreviewError
+            shown.append(table.strip())
+        elif command[:1] == [PACMAN] and command[1].startswith("-R"):
+            targets = command[command.index("--"):]
+            output = probe(PACMAN, command[1].replace("n", ""), "--print", "--print-format", "%n", *targets,
+                           timeout=15)
+            if not output.strip():
+                raise ArchRemovalPreviewError
+            shown.append(output.strip())
+    return "\n".join(shown)
+
+
+def flatpak_permissions(commands):
+    """What each Flatpak about to be installed may reach, as Flathub declares it. Unreadable: no install."""
+    shown = []
+    for args in commands:
+        if args[:2] != [FLATPAK, "install"]:
+            continue
+        ref = STEAM if "--from" in args else args[-1]
+        if ref == GAMING_FLATPAKS["proton-ge"]:  # An add-on: it runs inside the sandbox of Steam.
+            continue
+        scope = flathub_scope()
+        metadata = probe(FLATPAK, "remote-info", scope, "--show-metadata", "--", "flathub", ref,
+                         timeout=30) if scope else ""
+        if not metadata.strip():
+            raise CatalogError("startmenu.flatpak_permissions_failed")
+        permissions, wanted = [], False
+        for line in metadata.splitlines():
+            if line.startswith("["):
+                wanted = line.strip() in {"[Context]", "[Session Bus Policy]", "[System Bus Policy]"}
+            if wanted and line.strip():
+                permissions.append(line)
+        shown.append(t("startmenu.flatpak_permissions", name=ref))
+        shown.extend(permissions or [t("startmenu.flatpak_no_permissions")])
+    return "\n".join(shown)
+
+
 def confirm_commands(commands, label, source, recheck, *, warning="", warning_args=None, extra_confirm=False,
                      on_success=None, install=False, source_args=None, can_execute=None):
     if not commands:
         print(t("startmenu.maintenance_unavailable"))
         return 1
     host = "".join(char for char in socket.gethostname() if char.isprintable())
+    window = task_progress.active() is not None
+    runnable = [window_command(args) for args in commands]
+    try:
+        # The window answers the manager's own question: without the preview there is no removal.
+        preview = removal_preview(commands) if window else ""
+        permissions = flatpak_permissions(commands) if window else ""
+    except RemovalPreviewError as error:
+        say(error.message)
+        return 1
+    except CatalogError as error:
+        say(str(error))
+        return 1
     with task_progress.copied_output() as shown:
         print(t("startmenu.terminal_action", action=label))
         print(t("startmenu.terminal_source", host=host, source=t(source, **(source_args or {}))))
-        for args in commands:
-            print(t("startmenu.terminal_command", command=shlex.join(args)))
+        for args in runnable:
+            # The root script is many lines of code: the window names it instead of burying the question.
+            visible = ["…" if window and arg == RPM_INSTALL_SCRIPT else arg for arg in args]
+            print(t("startmenu.terminal_command", command=shlex.join(visible)))
         if warning:
             print(t(warning, **(warning_args or {})))
+        if preview:
+            print(preview)
+        if permissions:
+            print(permissions)
     try:
-        if extra_confirm and not confirm("startmenu.proton_confirm"):
+        # One question in the window: the warning is already part of it.
+        if extra_confirm and not window and not confirm("startmenu.proton_confirm"):
             return None
         prompt = "startmenu.component_install_prompt" if install else "startmenu.terminal_confirm"
         if not confirm(prompt, name=label, review=shown.getvalue()):
             return None
         # The list and the package manager configuration may have changed since
         # the menu was opened or while the prompt was waiting for an answer.
-        if recheck() != commands:
+        if recheck() != commands or (preview and removal_preview(commands) != preview):
             print(t("startmenu.maintenance_unavailable"))
             return 1
-        for args in commands:
+        for args, command in zip(commands, runnable, strict=True):
             if can_execute is not None and not can_execute(args):
                 print(t("startmenu.maintenance_unavailable"))
                 return 1
             with interrupt_held():
-                result = subprocess.run(args, check=False)  # noqa: S603 - allowlisted commands and validated arguments
+                result = subprocess.run(command, check=False)  # noqa: S603 - allowlisted commands and validated arguments
             if result.returncode:
                 return result.returncode
+    except RemovalPreviewError as error:
+        say(error.message)
+        return 1
     except (EOFError, KeyboardInterrupt):
         print(t("startmenu.maintenance_interrupted"))
         return 1
@@ -2805,8 +3030,11 @@ def ai_status(name):
 
 
 def confirm_ai_install(name):
+    # In the window, what was printed about the download goes inside the question.
+    shown = sys.stdout.getvalue() if isinstance(sys.stdout, task_progress.CopiedOutput) else ""
     try:
-        return confirm("startmenu.component_install_prompt", name=t(f"startmenu.ai_{name}"))
+        return confirm("startmenu.component_install_prompt", name=t(f"startmenu.ai_{name}"),
+                       **({"review": shown} if shown else {}))
     except KeyboardInterrupt:
         return False
 
@@ -2870,8 +3098,12 @@ def install_chatgpt_rpm(args, target):
                        str(CHATGPT_RPM_MAX_BYTES), t("startmenu.ai_rpm_changed"), t("startmenu.rpm_copy_failed"),
                        DNF5, *DNF_OPTIONS, f"--repo={','.join(context[1])}", "--exclude=kernel,kernel-*",
                        "--setopt=localpkg_gpgcheck=True", "install", "--"]
-            print(t("startmenu.ai_package_install"))
-            print(t("startmenu.terminal_command", command=shlex.join(command)))
+            runnable = window_command(command)
+            visible = ["…" if task_progress.active() is not None and arg == RPM_INSTALL_SCRIPT else arg
+                       for arg in runnable]
+            print(t("startmenu.ai_package_install" if task_progress.active() is None
+                    else "startmenu.ai_package_install_window"))
+            print(t("startmenu.terminal_command", command=shlex.join(visible)))
             if not confirm_ai_install("chatgpt"):
                 return None
             current = path.lstat()
@@ -2883,7 +3115,7 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.ai_repos_changed"))
                 return 1
             with interrupt_held():
-                return subprocess.run(command, check=False).returncode  # noqa: S603 - confirmed, checked by root
+                return subprocess.run(runnable, check=False).returncode  # noqa: S603 - confirmed, checked by root
 
 
 def install_ai_script(name, args):
@@ -2925,7 +3157,7 @@ def install_ai_script(name, args):
 def execute_ai(name):
     if name not in AI_TOOLS:
         return 2
-    if sys.stdin is None or not sys.stdin.isatty():
+    if task_progress.active() is None and (sys.stdin is None or not sys.stdin.isatty()):
         return None
     if not all(map(available, (FOOT, SYSTEMD_RUN))):
         print(t("startmenu.foot_missing"))
@@ -2938,37 +3170,39 @@ def execute_ai(name):
             return result
         status = ai_status(name)
     if status:
-        print(t("startmenu.ai_installed" if status == "installed" else status))
-        return None
+        say("startmenu.ai_installed" if status == "installed" else status)
+        # Nothing was asked, so the window must not end as cancelled.
+        return None if task_progress.active() is None else int(status != "installed")
 
     _, installer, target = AI_TOOLS[name]
-    if installer == "npm":
-        npm = shutil.which("npm")
-        if not npm:
-            print(t("startmenu.ai_npm_missing"))
-            return 1
-        args = [npm, "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
-                str(Path.home() / ".local"), target]
-        print(t("startmenu.terminal_command", command=shlex.join(args)))
-    else:
-        if installer == "rpm":
-            target = f"{target}/{name}.{os.uname().machine}.rpm"
-        args = [CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--", target]
-        print(t("startmenu.ai_script_source", url=target))
-        if installer == "rpm":
-            args[2:2] = ["--max-time", "300", "--max-filesize", str(CHATGPT_RPM_MAX_BYTES)]
-            # Ctrl-C at any step (download, queries, the confirmation, the install) ends quietly, not with a trace.
-            try:
-                return install_chatgpt_rpm(args, target)
-            except KeyboardInterrupt:
-                print(t("startmenu.maintenance_interrupted"))
+    with task_progress.copied_output():
+        if installer == "npm":
+            npm = shutil.which("npm")
+            if not npm:
+                print(t("startmenu.ai_npm_missing"))
                 return 1
-        args[2:2] = ["--max-time", "60", "--max-filesize", str(AI_SCRIPT_MAX_BYTES)]
-        return install_ai_script(name, args)
-    if not confirm_ai_install(name):
-        return None
+            args = [npm, "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
+                    str(Path.home() / ".local"), target]
+            print(t("startmenu.terminal_command", command=shlex.join(args)))
+        else:
+            if installer == "rpm":
+                target = f"{target}/{name}.{os.uname().machine}.rpm"
+            args = [CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--", target]
+            print(t("startmenu.ai_script_source", url=target))
+            if installer == "rpm":
+                args[2:2] = ["--max-time", "300", "--max-filesize", str(CHATGPT_RPM_MAX_BYTES)]
+                # Ctrl-C at any step (download, queries, the confirmation, the install) ends quietly, not with a trace.
+                try:
+                    return install_chatgpt_rpm(args, target)
+                except KeyboardInterrupt:
+                    print(t("startmenu.maintenance_interrupted"))
+                    return 1
+            args[2:2] = ["--max-time", "60", "--max-filesize", str(AI_SCRIPT_MAX_BYTES)]
+            return install_ai_script(name, args)
+        if not confirm_ai_install(name):
+            return None
 
-    return subprocess.run(args, check=False).returncode  # noqa: S603 - fixed npm package, session user
+        return subprocess.run(args, check=False).returncode  # noqa: S603 - fixed npm package, session user
 
 
 def ai_removal_command(name):
@@ -2988,7 +3222,7 @@ def execute_ai_removal(name):
     entry = AI_TOOLS.get(name)
     if not entry or entry[1] != "npm":
         return 2
-    if sys.stdin is None or not sys.stdin.isatty():
+    if task_progress.active() is None and (sys.stdin is None or not sys.stdin.isatty()):
         return None
     if not all(map(available, (FOOT, SYSTEMD_RUN))):
         print(t("startmenu.foot_missing"))
@@ -3077,7 +3311,18 @@ def install_mise():
         return fedora_repositories(DNF5).get(MISE_COPR_REPO, {}).get("enabled") == "1"
 
     enable = [SUDO, "--", DNF5, "-y", "copr", "enable", MISE_COPR]
+    install = [SUDO, "--", DNF5, *DNF_OPTIONS, "--repo=" + ",".join((*context[1], MISE_COPR_REPO)),
+               f"--setopt={MISE_COPR_REPO}.pkg_gpgcheck=True", f"--setopt={MISE_COPR_REPO}.sslverify=True",
+               "--exclude=kernel,kernel-*",
+               "-y", "install", "--", "mise"]
     if not copr_enabled():
+        if task_progress.active() is not None:
+            # One question in the window for both steps: the repository and the package.
+            def both():
+                return [enable, install] if package_context(True) == context and not copr_enabled() else []
+
+            return confirm_commands(both(), "mise", "startmenu.source_mise_copr", both,
+                                    warning="startmenu.mise_copr_warning", install=True)
         result = confirm_command(enable, t("startmenu.mise_enable_copr"), "startmenu.source_mise_copr",
                                  lambda: enable if package_context(True) == context else None,
                                  warning="startmenu.mise_copr_warning")
@@ -3087,10 +3332,7 @@ def install_mise():
     def args():
         if package_context(True) != context or not copr_enabled():
             return None
-        return [SUDO, "--", DNF5, *DNF_OPTIONS, "--repo=" + ",".join((*context[1], MISE_COPR_REPO)),
-                f"--setopt={MISE_COPR_REPO}.pkg_gpgcheck=True", f"--setopt={MISE_COPR_REPO}.sslverify=True",
-                "--exclude=kernel,kernel-*",
-                "-y", "install", "--", "mise"]
+        return install
 
     return confirm_command(args(), "mise", "startmenu.source_mise_copr", args, install=True)
 
@@ -3195,7 +3437,7 @@ def execute_mise(action):
     binary = mise_binary()
     if not binary:
         return install_mise()
-    print(t("startmenu.mise_installed"))
+    say("startmenu.mise_installed")
     return 0
 
 
@@ -3231,7 +3473,7 @@ def execute_ssh_server(value):
     warning_args = {"port": ", ".join(ports)} if ports else {}
     if not installed and not enable:
         # The package already started the server: only report the port it listens on.
-        print(t(warning, **warning_args))
+        say(warning, **warning_args)
         return 0
     # When the socket's existence cannot be read it is still named: a visible systemctl
     # error is better than a port left open.
@@ -3335,7 +3577,7 @@ def execute(action, value):
                         or (value == "nautilus" and distribution() != "fedora")):
                     return 2
                 if value == "windows-vm" and component_available(value):
-                    print(t("startmenu.windows_vm_installed"))
+                    say("startmenu.windows_vm_installed")
                     return 0
                 if value in {"windows-vm", *EXE_COMPONENTS}:
                     return ensure_component(value)
@@ -3377,6 +3619,12 @@ def execute(action, value):
                 return execute_packages("install-packages", targets)
             if action == "task-manager":
                 return execute_task_manager(value)
+            if value and action in REMOVAL_LISTS:
+                return execute_selected_removal(action, value)
+            if value and action == "install-web-apps":
+                return execute_catalog(action, value)
+            if value and action == "run-exe":
+                return execute_game(action, value) if os.path.isabs(value) else 2
             if value and (action not in {"install-messaging", "remove-messaging"}
                           or value not in {name.lower() for name, _ in MESSAGING}):
                 return 2
@@ -3406,10 +3654,10 @@ def execute(action, value):
             print(t("startmenu.maintenance_interrupted"))
         except (OSError, subprocess.SubprocessError):
             print(t("startmenu.maintenance_exec_failed"))
-        except ArchRemovalPreviewError:
-            print(t("startmenu.arch_removal_preview_failed"))
+        except RemovalPreviewError as error:
+            say(error.message)
         except CatalogError as error:
-            print(t(str(error)))
+            say(str(error))
         except (RuntimeError, ValueError):
             print(t("startmenu.maintenance_unavailable"))
         return 1
@@ -3499,44 +3747,59 @@ def dispatch(arguments):
         names = sorted(package_names(context, True), key=lambda name: (name.casefold(), name))
         print(json.dumps([{"ref": name, "name": name} for name in names]))
         return 0
+    if len(arguments) == 2 and arguments[0] == "removable" and arguments[1] in REMOVAL_LISTS:
+        try:
+            rows = removal_rows(arguments[1])
+        except CatalogError:
+            return 1
+        if rows is None:
+            return 1
+        print(json.dumps(rows))
+        return 0
     if arguments[:1] == ["web-app"]:
         return web_app_mutation(arguments[1:])
     if len(arguments) == 4 and arguments[0] in {"run", "run-floating"} and arguments[2] in ACTIONS:
         if os.geteuid() == 0:
             return 1
         entrypoint, language, action, value = arguments
+        # The progress window asks its own question, so it needs no terminal to type into.
+        window = task_progress.active() is not None
+
+        def floating():
+            return window or (entrypoint == "run-floating" and sys.stdin.isatty() and has_foot_parent())
+
         with using_language(language):
             try:
                 if action == "install-ai":
-                    result = execute_ai(value) if entrypoint == "run-floating" and has_foot_parent() else None
+                    result = (execute_ai(value) if window or (entrypoint == "run-floating" and has_foot_parent())
+                              else None)
                 elif action == "open-ai":
                     if (entrypoint != "run-floating" or value not in AI_TOOLS or sys.stdin is None
                             or not sys.stdin.isatty() or not has_foot_parent()):
                         return 2
                     result = execute_ai_open(value)
                 elif action == "remove-ai":
-                    if (entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent()
-                            or value not in AI_TOOLS or AI_TOOLS[value][1] != "npm"):
+                    if not floating() or value not in AI_TOOLS or AI_TOOLS[value][1] != "npm":
                         return 2
                     result = execute_ai_removal(value)
                 elif action == "install-component" and value in {"wireguard", "windows-vm", *EXE_COMPONENTS}:
-                    if entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent():
+                    if not floating():
                         return 2
                     result = execute(action, value)
                 elif action in TOOL_ACTIONS:
-                    if (entrypoint != "run-floating" or value not in CATALOG_TOOLS or not sys.stdin.isatty()
-                            or not has_foot_parent()):
+                    if value not in CATALOG_TOOLS or not floating():
                         return 2
                     result = execute(action, value)
                 elif action in FLOATING_REMOVALS:
-                    if entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent():
+                    if not floating():
                         return 2
                     if (action == "remove-game" and value not in GAMING_REMOVABLE) or (action != "remove-game" and value):
                         return 2
                     result = execute(action, value)
                 elif action in {"install-mise", "update-mise", *FLOATING_GAMES,
                                 *FLOATING_TOOLS, *EXE_HANDLER_ACTIONS}:
-                    if entrypoint != "run-floating" or value or not sys.stdin.isatty() or not has_foot_parent():
+                    # Only run-exe takes a value: the file picked in the package window.
+                    if (value and action != "run-exe") or not floating():
                         return 2
                     if action == "update-mise":
                         result = execute_tools_update()
