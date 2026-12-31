@@ -121,7 +121,8 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   no ejecuta nada. De ellos toma `idVendor`, `idProduct` y el subsistema, y rechaza
   todo el paso, con el motivo, si aparece `RUN`, `PROGRAM`, `IMPORT`, `ENV`, `GOTO`,
   `OWNER` o `GROUP`, un `MODE` más permisivo que 0660, otro atributo, o una línea que no
-  reconoce. Nunca se copia la regla del fabricante.
+  reconoce. Rechaza también una línea de más de 4096 caracteres (contando las que se
+  continúan con `\`). Nunca se copia la regla del fabricante.
 - Muestra la regla que **genera ella misma** con una plantilla fija y su SHA-256, y pide
   confirmación. Estas son las tres reglas tal como se escriben, con `VVVV` y `PPPP` en lugar
   del `idVendor` y el `idProduct`. Para `usb` es solo el dispositivo, nunca lo que cuelga de
@@ -158,7 +159,8 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   comprobación**, el almacenamiento masivo (clase 08), un concentrador (clase 09, el
   dispositivo o una interfaz) y cualquier interfaz de teclado HID (clase 03, protocolo 01,
   con un mensaje claro), también si el dispositivo es compuesto y también si una clase o
-  el protocolo de una interfaz HID no se puede leer. Esto vale para las tres reglas (`usb`,
+  el protocolo de una interfaz HID no se puede leer. Un dispositivo de clase `00` (la clase
+  la dicen sus interfaces) sin ninguna interfaz cuenta como ilegible y se rechaza. Esto vale para las tres reglas (`usb`,
   `hidraw` y `tty`), porque un teclado deja a cualquier proceso del usuario leer las teclas
   en crudo, la contraseña de Polkit o de `sudo` incluida. Rechaza también, para las tres
   reglas, un controlador inalámbrico (clase `e0`, el dispositivo o una interfaz: un
@@ -198,7 +200,8 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   teclado. Para `hidraw` rechaza además un nodo HID que no sea un HID USB normal (también
   uno anidado dentro de otro nodo HID) o cuya lectura falle (estado 8). Escribe de forma atómica
   `/etc/udev/rules.d/70-swayshell-<vid>-<pid>.rules` (`70-swayshell-<subsistema>-…` para
-  hidraw y tty), con root y modo 0644, restaura el contexto SELinux, recarga udev y lanza
+  hidraw y tty), con root y modo 0644, restaura el contexto SELinux (solo donde hay SELinux:
+  existen `/sys/fs/selinux/enforce` y `/usr/sbin/restorecon`), recarga udev y lanza
   `udevadm trigger --action=change --parent-match=<ruta sysfs>` sobre el dispositivo y todo
   lo que cuelga de él (hidraw, tty), no sobre todos los dispositivos del fabricante.
   Superar un límite de recorrido **es un rechazo, nunca un recorte silencioso**. Los
@@ -214,7 +217,7 @@ la lista de instalados, el botón «Permisos del dispositivo» lo trata así:
   falla puede haber enviado su evento), y un dispositivo conectado entretanto puede haber
   recibido el ACL `uaccess`, que persiste hasta desconectarlo. El ayudante intenta
   **deshacer la escritura** (vuelve a dejar el fichero anterior, o borra el nuevo si no
-  había ninguno, restaura su contexto SELinux y recarga udev; la recarga se intenta
+  había ninguno, restaura su contexto SELinux donde hay SELinux y recarga udev; la recarga se intenta
   aunque falle `restorecon`, pero no si el fichero no se ha podido dejar como estaba, para
   que udev no lea la regla nueva), pero el estado es el 10 lo consiga o no; lo mismo si
   falla la recarga tras borrar la regla con `--remove`. La ventana lo dice y vuelve a
@@ -298,7 +301,9 @@ El ayudante no viene instalado: se instala con `scripts/install.sh --driver-perm
 (`scripts/udev_helper_setup.py`, que pide `sudo` y envía a root los bytes ya leídos y
 comprobados por SHA-256) o, si falta o está desactualizado, al instalar o activar desde el gestor
 un módulo con receta, con el botón «Configurar» o con
-`swayshellctl module setup ID` (ver abajo; en esos casos con `pkexec`). Queda instalado de forma
+`swayshellctl module setup ID` (ver abajo; en esos casos con `pkexec`: desde una terminal se
+ejecuta directamente y puede pedir la clave ahí; sin terminal va en una unidad de usuario que se
+detiene si se agota el tiempo o se interrumpe). Queda instalado de forma
 permanente y la desinstalación lo quita junto con las reglas que generó.
 Un proceso que ya se ejecute como el mismo usuario podría invocar `pkexec` con el ayudante,
 pero Polkit sigue pidiendo la contraseña y el ayudante solo hace lo que lleva fijado: escribir o

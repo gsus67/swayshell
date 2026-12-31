@@ -2410,28 +2410,113 @@ class SetupTests(unittest.TestCase):
                 with patch.object(helper, "SELINUX_ENFORCE", enforce), patch.object(helper, "RESTORECON", program):
                     self.assertIs(REAL_USES_SELINUX(), expected)
 
+    def run_setup_call(self, first, calls, *, terminal=False):
+        """`setup` where `first()` is what the call of pkexec does; the argv of every call goes to `calls`."""
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return first() if len(calls) == 1 else answer(0)
+
+        with patch.object(setup.subprocess, "run", fake_run), patch.object(setup, "is_current", return_value=False), \
+                patch.object(setup, "has_terminal", return_value=terminal), redirect_stderr(io.StringIO()):
+            return setup.setup("thermalright-lcd")
+
+    def keep_end_signals(self):
+        """`stop_unit` ignores them for the rest of the program: not for the rest of the tests."""
+        for number in setup.END_SIGNALS:
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+
+    @staticmethod
+    def failing(error):
+        def first():
+            raise error
+        return first
+
     def test_a_setup_that_times_out_or_is_interrupted_stops_its_unit(self):
-        cases = ((subprocess.TimeoutExpired("x", 1), udev_uaccess.HELPER_INCOMPLETE),
-                 (PermissionError("kill"), 1), (KeyboardInterrupt(), None))
-        for raised, expected in cases:
+        self.keep_end_signals()
+        cases = (("timeout", self.failing(subprocess.TimeoutExpired("x", 1)), udev_uaccess.HELPER_INCOMPLETE),
+                 ("start", self.failing(PermissionError("exec")), 1),
+                 ("dead client", lambda: answer(-9), udev_uaccess.HELPER_INCOMPLETE),
+                 ("ctrl-c", self.failing(KeyboardInterrupt()), None))
+        for name, first, expected in cases:
             calls = []
-
-            def fake_run(argv, **kwargs):
-                calls.append(argv)
-                if len(calls) == 1:
-                    raise raised
-                return answer(0)
-
-            with self.subTest(raised=type(raised).__name__), patch.object(setup.subprocess, "run", fake_run), \
-                    patch.object(setup, "is_current", return_value=False), redirect_stderr(io.StringIO()):
+            with self.subTest(name):
                 if expected is None:
                     with self.assertRaises(KeyboardInterrupt):
-                        setup.setup("thermalright-lcd")
+                        self.run_setup_call(first, calls)
                 else:
-                    self.assertEqual(setup.setup("thermalright-lcd"), expected)
+                    self.assertEqual(self.run_setup_call(first, calls), expected)
                 self.assertEqual(calls[0][0], "/usr/bin/systemd-run")
                 self.assertEqual(calls[1:], [privileged_unit.stop_argv(calls[0])])
                 self.assertTrue(calls[1])
+
+    def test_sigterm_and_sighup_stop_the_unit_and_the_handlers_come_back(self):
+        self.keep_end_signals()
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_DFL)
+
+            def send(number=number):
+                # Never with the default action: it would end the tests.
+                self.assertIs(signal.getsignal(number), setup.raise_ended)
+                signal.raise_signal(number)
+                self.fail("the signal was not turned into an exception")
+
+            calls = []
+            with self.subTest(number.name):
+                self.assertEqual(self.run_setup_call(send, calls), udev_uaccess.HELPER_INCOMPLETE)
+                self.assertEqual(calls[1:], [privileged_unit.stop_argv(calls[0])])
+                self.assertIs(signal.getsignal(number), signal.SIG_DFL)
+
+    def test_a_signal_that_was_ignored_stays_ignored(self):
+        self.keep_end_signals()
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        with setup.end_signals_raise():
+            self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+            self.assertIs(signal.getsignal(signal.SIGTERM), setup.raise_ended)
+        self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    def test_from_a_terminal_pkexec_is_a_direct_child_and_no_unit_is_stopped(self):
+        def refused_kill():
+            try:
+                raise subprocess.TimeoutExpired("x", 1)
+            except subprocess.TimeoutExpired:
+                raise PermissionError("kill")  # noqa: B904 - the context that subprocess.run leaves
+
+        cases = ((lambda: answer(0), 0),
+                 (self.failing(subprocess.TimeoutExpired("x", 1)), udev_uaccess.HELPER_INCOMPLETE),
+                 (refused_kill, udev_uaccess.HELPER_INCOMPLETE))
+        for first, expected in cases:
+            calls = []
+            with self.subTest(expected=expected):
+                self.assertEqual(self.run_setup_call(first, calls, terminal=True), expected)
+                self.assertEqual([argv[0] for argv in calls], ["/usr/bin/pkexec"])
+
+    def test_the_terminal_is_the_controlling_one(self):
+        with patch.object(setup.os, "open", side_effect=OSError(errno.ENXIO, "no tty")):
+            self.assertFalse(setup.has_terminal())
+        with patch.object(setup.os, "open", return_value=99) as opened, patch.object(setup.os, "close") as closed:
+            self.assertTrue(setup.has_terminal())
+        self.assertEqual(opened.call_args.args[0], "/dev/tty")
+        closed.assert_called_once_with(99)
+
+    def test_an_update_that_fails_before_the_rename_keeps_the_previous_helper(self):
+        space = self.program()
+        self.run_install(space, self.payload())
+        installed = Path(space["HELPER"])
+        installed.write_bytes(b"the previous helper\n")
+        with patch("os.rename", side_effect=self.disk_full_for(installed, os.rename)), self.assertRaises(OSError):
+            self.run_install(space, self.payload())
+        self.assertEqual(installed.read_bytes(), b"the previous helper\n")
+        self.assertEqual([path.name for path in installed.parent.iterdir()], [installed.name])
+
+    @staticmethod
+    def disk_full_for(target, rename):
+        def fake_rename(source, destination):
+            if str(destination) == str(target):
+                raise OSError(errno.ENOSPC, "disk full")
+            rename(source, destination)
+        return fake_rename
 
     def test_a_sudo_that_times_out_is_a_failure_and_not_a_traceback(self):
         for raised in (subprocess.TimeoutExpired("x", 1), PermissionError("kill")):

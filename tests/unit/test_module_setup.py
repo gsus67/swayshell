@@ -164,6 +164,7 @@ class ElevationTests(TemporaryCase):
         runner = Runner()
         with patch.object(installer, "HELPER_TARGET", str(target)), \
                 patch.object(installer, "POLICY_TARGET", str(policy)), \
+                patch.object(installer, "has_terminal", return_value=False), \
                 patch.object(installer.subprocess, "run", runner):
             self.assertEqual(installer.setup(MODULE), 0)
         self.assertEqual(len(runner.calls), 1)

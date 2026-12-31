@@ -8,6 +8,8 @@ Run by `scripts/install.sh` (`--driver-permissions`, and `--uninstall` for the w
 
 `setup` is run by lib/swayshell/module_setup.py after the person reviewed what a module needs: with one `pkexec`
 authentication it installs the helper (only when it is missing or differs) and runs `udev-uaccess --setup ID`.
+From a terminal `pkexec` is a direct child, so it can ask for the password there when no graphical agent
+runs; without a terminal it goes in a named user unit.
 
 The helper has to be owned by root, so it cannot come from the tarball of the user. This program reads the
 two files of the repository once (the helper and its Polkit action), shows their SHA-256 and, after the
@@ -19,9 +21,11 @@ the user could change between the review and the write. Nothing runs when the sh
 
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -44,6 +48,8 @@ MAX_BYTES = 128 * 1024
 SUDO_SECONDS = 600
 # The authentication and the package installation of `setup`.
 SETUP_SECONDS = 2000
+# A closed terminal or a stop by whoever called: by default they end Python without any clean-up.
+END_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # `udev_uaccess.HELPER_INCOMPLETE`: what was done as root is not known.
 UNCERTAIN = 10
 MODULE_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
@@ -105,6 +111,9 @@ def publish(path, data, mode):
         except FileNotFoundError:
             pass
         raise
+
+
+def relabel(path):
     if uses_selinux():
         run([RESTORECON, "--", path])
 
@@ -131,10 +140,13 @@ def install(helper_digest, policy_digest):
     # The action first: without it, pkexec would run the helper under the generic action, which keeps the
     # authorization for a while.
     publish(POLICY, policy, 0o644)
+    relabel(POLICY)
+    # A failure up to the rename leaves the previous helper as it was.
+    publish(HELPER, helper, 0o755)
     try:
-        publish(HELPER, helper, 0o755)
+        relabel(HELPER)
     except (OSError, subprocess.SubprocessError):
-        # Also a failure after the rename (the relabelling): no half-installed helper is left.
+        # The new one is already in place: no half-installed helper is left.
         try:
             os.unlink(HELPER)
         except FileNotFoundError:
@@ -283,11 +295,52 @@ def is_current(path, data):
         return False
 
 
+class Ended(BaseException):
+    """One of `END_SIGNALS` arrived."""
+
+
+def ignore_end_signals():
+    """So that a second signal does not cut the clean-up."""
+    for number in END_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+
+
+def raise_ended(number, _frame):
+    ignore_end_signals()
+    raise Ended(number)
+
+
+@contextmanager
+def end_signals_raise():
+    """Turn `END_SIGNALS` into `Ended` inside the block; one that was already ignored stays ignored."""
+    previous = {number: signal.getsignal(number) for number in END_SIGNALS}
+    try:
+        for number, handler in previous.items():
+            if handler != signal.SIG_IGN:
+                signal.signal(number, raise_ended)
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def has_terminal():
+    """True with a controlling terminal, where `pkexec` can ask for the password itself."""
+    try:
+        descriptor = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError:
+        return False
+    os.close(descriptor)
+    return True
+
+
 def setup(module_id):
     """Run the recipe `module_id` as root with one authentication; returns the status of pkexec.
 
-    `pkexec` goes in a named user unit, which is what is stopped on a timeout or an interruption, so that no
-    password dialog is left behind; the user is also refused the kill of a child that already runs as root."""
+    With a terminal `pkexec` is a direct child, killed on a timeout or an interruption: a user unit has no
+    terminal, so its text agent could not ask for the password there. Without one it goes in a named user
+    unit, which is what is stopped, so that no password dialog is left behind. The user is refused the kill
+    of a child that already runs as root: what it did is then unknown."""
     try:
         helper = read_regular(HELPER_SOURCE)
         policy = read_regular(POLICY_SOURCE)
@@ -300,28 +353,42 @@ def setup(module_id):
         argv = [PKEXEC, PYTHON, "-I", "-c", ROOT_PROGRAM, "setup", sha256(helper).hexdigest(),
                 sha256(policy).hexdigest(), module_id]
         payload = b"%d %d\n" % (len(helper), len(policy)) + helper + policy
-    wrapped = [privileged_unit.SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect",
-               "--expand-environment=no", "--service-type=exec", *privileged_unit.unit_flags(SETUP_SECONDS),
-               "--", *argv]
-    try:
-        return subprocess.run(  # noqa: S603 - fixed argv, without a shell
-            wrapped, input=payload, check=False, timeout=SETUP_SECONDS).returncode
-    except subprocess.TimeoutExpired as error:
-        stop_unit(wrapped)
-        print("udev helper setup failed: " + str(error), file=sys.stderr)
-        return UNCERTAIN
-    except (OSError, subprocess.SubprocessError) as error:
-        stop_unit(wrapped)
-        print("udev helper setup failed: " + str(error), file=sys.stderr)
-        return 1
-    except BaseException:  # reraises - stop the unit and let the interruption go on.
-        stop_unit(wrapped)
-        raise
+    if not has_terminal():
+        argv = [privileged_unit.SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect",
+                "--expand-environment=no", "--service-type=exec", *privileged_unit.unit_flags(SETUP_SECONDS),
+                "--", *argv]
+    with end_signals_raise():
+        try:
+            status = subprocess.run(  # noqa: S603 - fixed argv, without a shell
+                argv, input=payload, check=False, timeout=SETUP_SECONDS).returncode
+            if status < 0:
+                # A signal ended only what was started here: the unit may go on; what was done is unknown.
+                stop_unit(argv)
+                return UNCERTAIN
+            return status
+        except Ended:
+            stop_unit(argv)
+            return UNCERTAIN
+        except subprocess.TimeoutExpired as error:
+            stop_unit(argv)
+            print("udev helper setup failed: " + str(error), file=sys.stderr)
+            return UNCERTAIN
+        except (OSError, subprocess.SubprocessError) as error:
+            stop_unit(argv)
+            print("udev helper setup failed: " + str(error), file=sys.stderr)
+            # With a context it is the refused kill of a child that already runs as root.
+            return 1 if error.__context__ is None else UNCERTAIN
+        except BaseException:  # reraises - stop the unit and let the interruption go on.
+            stop_unit(argv)
+            raise
 
 
-def stop_unit(wrapped):
-    """Stop the unit of `wrapped`; a failure is only reported."""
-    stop = privileged_unit.stop_argv(wrapped)
+def stop_unit(argv):
+    """Stop the unit of `argv`, if it has one; a failure is only reported."""
+    stop = privileged_unit.stop_argv(argv)
+    if not stop:
+        return
+    ignore_end_signals()
     try:
         stopped = subprocess.run(  # noqa: S603 - fixed argv, without a shell
             stop, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

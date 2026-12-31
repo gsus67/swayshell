@@ -169,11 +169,11 @@ FORBIDDEN_KEYS = frozenset({"RUN", "PROGRAM", "IMPORT", "ENV", "GOTO", "OWNER", 
 # Keys that only narrow what the vendor's rule matches: the generated rule is the device's, so they are not carried over.
 IGNORED_KEYS = frozenset({"ACTION", "DRIVER", "DRIVERS", "KERNEL", "KERNELS", "SYMLINK", "TAG"})
 ATTRIBUTES = {"idVendor": "vendor", "idProduct": "product"}
-TOKEN_TEXT = r'([A-Za-z_]+)(?:\{([^{}"]*)\})?\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"\s*(?:,|$)'
-TOKEN = re.compile(r'\s*' + TOKEN_TEXT)
+ASSIGNMENT_TEXT = r'([A-Za-z_]+)(?:\{([^{}"]*)\})?\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"\s*(?:,|$)'
+TOKEN = re.compile(r'\s*' + ASSIGNMENT_TEXT)
 # To search inside a line of the script: a match starts only at the start of a word, never on the spaces before
 # it or in the middle of one, so that a long run of either does not make the search quadratic.
-SCRIPT_TOKEN = re.compile(r'(?<![A-Za-z_])' + TOKEN_TEXT)
+SCRIPT_TOKEN = re.compile(r'(?<![A-Za-z_])' + ASSIGNMENT_TEXT)
 FORBIDDEN_TOKEN = re.compile(r'\b(RUN|PROGRAM|IMPORT|ENV|GOTO|OWNER|GROUP)\b(?:\{[^{}"]*\})?\s*'
                              r'(?:==|!=|\+=|-=|:=|=)\s*["\']')
 MODE_ASSIGNMENT = re.compile(r'\bMODE\s*(==|!=|\+=|-=|:=|=)\s*"([^"\\]*)"')

@@ -10,10 +10,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Permisos de dispositivos (udev), correcciones de una auditoría.** La acción de Polkit se instala antes
-  que el ayudante, y si este falla a medias se retira. `restorecon` solo se ejecuta donde hay SELinux. Un
-  `instalar-permisos.sh` o un `.rules` con líneas enormes ya no bloquea la revisión: se rechazan las de más
-  de 4096 caracteres. Al preparar un módulo, `pkexec` va en una unidad de usuario que se detiene si se agota
-  el tiempo o se interrumpe. Un dispositivo USB de clase 00 sin interfaces se rechaza.
+  que el ayudante; si el ayudante nuevo falla después de sustituir al anterior se retira, y si falla antes
+  se conserva el anterior. `restorecon` solo se ejecuta donde hay SELinux. Un `instalar-permisos.sh` o un
+  `.rules` con líneas enormes ya no bloquea la revisión: se rechazan las de más de 4096 caracteres. Al
+  preparar un módulo sin terminal, `pkexec` va en una unidad de usuario que se detiene si se agota el tiempo
+  o se interrumpe (también con SIGTERM o SIGHUP); desde una terminal se ejecuta directamente, para que pueda
+  pedir la clave ahí. Un dispositivo USB de clase 00 sin interfaces se rechaza.
 
 ## v0.1.138
 
