@@ -515,8 +515,8 @@ def rich_rules_reject_the_rest(rules):
     inverted one or a whole protocol such as tcp do not). The ports opened by the accepts that nothing but the port
     restricts are added up: more than RICH_RULE_MAX_PORTS of them leave the zone open. The addresses of the accepts
     are added up too: those that nothing but the address restricts leave the zone open when together they are every
-    IPv4 or IPv6 address, and when those of the accepts with ports are, their ports count as opened to everyone. A
-    list that cannot be read in full is not recognized: it fails closed.
+    IPv4 or IPv6 address, and when those of the accepts with ports are, alone or with the former, their ports count as
+    opened to everyone. A list that cannot be read in full is not recognized: it fails closed.
     """
     if not isinstance(rules, (list, tuple)):
         return False
@@ -549,11 +549,11 @@ def rich_rules_reject_the_rest(rules):
     def after_the_reject(priority):
         return priority > first or priority == first == 0
 
-    if _covers_a_whole_family(network for priority, networks in address_accepts
-                              if not after_the_reject(priority) for network in networks):
+    allowed = [n for priority, networks in address_accepts if not after_the_reject(priority) for n in networks]
+    if _covers_a_whole_family(allowed):
         return False
     before = [(ports, networks) for priority, ports, networks in port_accepts if not after_the_reject(priority)]
-    everyone = _covers_a_whole_family(network for _, networks in before for network in networks or ())
+    everyone = _covers_a_whole_family([*allowed, *(n for _, networks in before for n in networks or ())])
     opened = set()
     for ports, networks in before:
         if networks is None or (everyone and networks):

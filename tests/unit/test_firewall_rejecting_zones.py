@@ -120,6 +120,9 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
         def ports(address, numbers):
             return accept(address, f'port port="{numbers}" protocol="tcp"')
 
+        def blocks(address):
+            return [ports(address, f"{first}-{min(first + 1023, 65535)}") for first in range(1, 65536, 1024)]
+
         halves = ("0.0.0.0/1", "128.0.0.0/1")
         for rules in ([accept(half) for half in halves],
                       [accept("::/1"), accept("8000::/1")],
@@ -129,7 +132,14 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
                       [accept(half, 'protocol value="tcp"') for half in halves],
                       [ports(half, "1-65534") for half in halves],
                       # Each half has its ports, and together everyone has more than the limit.
-                      [ports(half, numbers) for half in halves for numbers in ("1-1024", "1025-2048")]):
+                      [ports(half, numbers) for half in halves for numbers in ("1-1024", "1025-2048")],
+                      # One half has everything by its address alone and the other every port, block by block.
+                      [accept("0.0.0.0/1"), *blocks("128.0.0.0/1")],
+                      [accept("::/1"), *blocks("8000::/1")],
+                      [accept("0.0.0.0/1"), *blocks("128.0.0.0/2"), *blocks("192.0.0.0/2")],
+                      # Together they are everyone, who has more ports than the limit.
+                      [accept("0.0.0.0/1"), ports("128.0.0.0/1", "1-1024"), ports("128.0.0.0/1", "1025-2048")],
+                      [accept("8000::/1"), ports("::/1", "1-1024"), ports("::/1", "1025-2048")]):
             with self.subTest(rules=rules):
                 self.assertFalse(fw.rich_rules_reject_the_rest([*rules, reject]))
         for rules in ([accept("0.0.0.0/1"), accept("192.0.0.0/2")],
@@ -139,12 +149,19 @@ class RichRulesRejectTheRestTests(unittest.TestCase):
                       [ports(half, "1-1024") for half in halves],
                       # Restricted by something that is not an address.
                       [ports(half, "1-1024") for half in halves]
-                      + ['rule priority="-10" source mac="00:11:22:33:44:55" port port="2000" protocol="tcp" accept']):
+                      + ['rule priority="-10" source mac="00:11:22:33:44:55" port port="2000" protocol="tcp" accept'],
+                      # Everyone has only the ports of the half that names them, within the limit.
+                      [accept("0.0.0.0/1"), ports("128.0.0.0/1", "1-1024")],
+                      # Not everyone: part of the addresses is left out, or each half is of another family.
+                      [accept("0.0.0.0/1"), *blocks("192.0.0.0/2")],
+                      [accept("0.0.0.0/1"), *blocks("8000::/1")]):
             with self.subTest(rules=rules):
                 self.assertTrue(fw.rich_rules_reject_the_rest([*rules, reject]))
         # Evaluated after the reject.
         self.assertTrue(fw.rich_rules_reject_the_rest(
             [*(accept(half, priority=200) for half in halves), 'rule priority="100" reject']))
+        self.assertTrue(fw.rich_rules_reject_the_rest(
+            [accept("0.0.0.0/1", priority=200), *blocks("128.0.0.0/1"), 'rule priority="100" reject']))
 
     def test_only_at_priority_zero_does_a_reject_go_before_an_accept(self):
         for rules in (['rule priority="32767" accept', 'rule priority="32767" reject'],
