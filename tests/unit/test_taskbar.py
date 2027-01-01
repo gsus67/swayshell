@@ -3414,9 +3414,13 @@ ShellRoot {
                 result.escape = [root.actions, picker.visible];
                 button().clicked();
             } else if (phase === 8) {
-                // Without pointer grab, clicking another icon on the bar/dock reaches it; activating another
-                // window outside the bar/dock closes the picker.
-                if (!picker.grabFocus) {
+                // Losing window focus to the layer-shell surface (activeWindowId -> null) keeps the picker open;
+                // focusing any window outside the bar/dock afterwards closes it.
+                const stayedOnNull = !picker.grabFocus && (() => {
+                    mock.items = [root.group(root.both)];
+                    return picker.visible;
+                })();
+                if (stayedOnNull) {
                     mock.items = [root.group(root.both),
                         {application: {id: "viewer.desktop", name: "Viewer"},
                          window: {id: 9, title: "Outside", active: true},
