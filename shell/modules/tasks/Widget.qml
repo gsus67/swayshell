@@ -75,6 +75,13 @@ BarModule {
         gap: widget.barGap(target)
         taskbar: widget.taskbar
         maximumHeight: widget.Screen.height - Theme.barHeight - widget.barMargin - 2 * Theme.panelGap
+        onVisibleChanged: if (visible) widget.forceActiveFocus()
+    }
+    Keys.onPressed: event => windowPicker.handleKey(event)
+
+    function closeMenu(): void {
+        contextMenu.close();
+        windowPicker.close();
     }
 
     // Menus and tooltips open away from the bar, towards the middle of the screen, clear of every icon.

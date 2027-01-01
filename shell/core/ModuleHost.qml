@@ -68,6 +68,11 @@ Item {
             panelRequested();
     }
 
+    function closeMenu(): void {
+        if (contractValid && typeof loader.item?.closeMenu === "function")
+            loader.item.closeMenu();
+    }
+
     Component.onCompleted: load()
 
     Loader {

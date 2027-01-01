@@ -119,11 +119,51 @@ AnchoredPopup {
     }
     Component.onDestruction: countNotice(false)
 
+    // Close automatically if another application window becomes active outside the bar/dock.
+    readonly property var activeWindowId: {
+        const list = taskbar?.items ?? [];
+        for (let i = 0; i < list.length; ++i)
+            if (list[i]?.active === true || list[i]?.window?.active === true)
+                return list[i].window?.id ?? null;
+        return null;
+    }
+    property var openedActiveId: null
+    onActiveWindowIdChanged: if (visible && activeWindowId !== openedActiveId) close()
+
+    function handleKey(event: var): bool {
+        if (!visible) return false;
+        if (event.key === Qt.Key_Escape) {
+            close();
+            event.accepted = true;
+            return true;
+        }
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            const card = cards.itemAt(current);
+            if (card && !event.isAutoRepeat) card.picked();
+            event.accepted = true;
+            return true;
+        }
+        const step = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1
+            : event.key === Qt.Key_Up ? -picker.columns : event.key === Qt.Key_Down ? picker.columns : 0;
+        if (!step) return false;
+        // Up and Down stay put without a row that way; a shorter row below gives its last card.
+        const row = Math.floor(picker.current / picker.columns);
+        const last = Math.floor((picker.rows.count - 1) / picker.columns);
+        if (!(event.key === Qt.Key_Up && row === 0) && !(event.key === Qt.Key_Down && row === last)) {
+            const next = Math.max(0, Math.min(picker.rows.count - 1, picker.current + step));
+            picker.current = next;
+            picker.focusCard(next);
+        }
+        event.accepted = true;
+        return true;
+    }
+
     onWindowIdsChanged: syncCards()
     Component.onCompleted: syncCards()
     onVisibleChanged: {
         countNotice(visible);
         if (visible) {
+            openedActiveId = activeWindowId;
             current = 0;
             focusCard(0);
             updatePosition();
@@ -133,7 +173,8 @@ AnchoredPopup {
         }
     }
 
-    grabFocus: true
+    // No pointer grab: clicking another icon on the bar or dock must reach it immediately.
+    grabFocus: false
     implicitWidth: Math.max(1, contentWidth + 2 * padding + gapLeft + gapRight)
     implicitHeight: Math.max(1, contentHeight + 2 * padding + gapTop + gapBottom)
     visible: false
@@ -167,19 +208,7 @@ AnchoredPopup {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             Controls.ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
-            Keys.onEscapePressed: picker.close()
-            // Arrows the card with the keyboard did not take.
-            Keys.onPressed: event => {
-                const step = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1
-                    : event.key === Qt.Key_Up ? -picker.columns : event.key === Qt.Key_Down ? picker.columns : 0;
-                if (!step) return;
-                // Up and Down stay put without a row that way; a shorter row below gives its last card.
-                const row = Math.floor(picker.current / picker.columns);
-                const last = Math.floor((picker.rows.count - 1) / picker.columns);
-                if (!(event.key === Qt.Key_Up && row === 0) && !(event.key === Qt.Key_Down && row === last))
-                    picker.focusCard(picker.current + step);
-                event.accepted = true;
-            }
+            Keys.onPressed: event => picker.handleKey(event)
             Grid {
                 id: grid
                 // In the middle of a popup that keeps the width it had with more cards.

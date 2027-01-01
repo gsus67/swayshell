@@ -988,6 +988,9 @@ ShellRoot {
                             if (module.suppressClick)
                                 return;
                             const bar = section.barWindow;
+                            bar.menuHost?.closeMenu();
+                            if (typeof dockWindows !== "undefined")
+                                for (const window of dockWindows.instances) window.closeMenu();
                             const center = module.mapToItem(null, module.width / 2, module.height / 2);
                             const along = (bar.vertical ? center.y : center.x) + bar.outerMargin;
                             const thickness = bar.vertical ? bar.width : bar.height;
