@@ -96,7 +96,9 @@ Rectangle {
         gap: dock.padding + Theme.panelGap
         taskbar: dock.taskbar
         maximumHeight: dock.Screen.height - dock.thickness - 2 * Theme.panelGap
+        onVisibleChanged: if (visible) dock.forceActiveFocus()
     }
+    Keys.onPressed: event => windowPicker.handleKey(event)
 
     // Menus and tooltips open away from the screen edge.
     function popupOffset(button: var, popupWidth: real, popupHeight: real, centered: bool): var {

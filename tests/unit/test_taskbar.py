@@ -3414,9 +3414,16 @@ ShellRoot {
                 result.escape = [root.actions, picker.visible];
                 button().clicked();
             } else if (phase === 8) {
-                // On Wayland, grabFocus dismisses the popup on an outside click; offscreen has no compositor.
-                if (picker.grabFocus) picker.close();
+                // Without pointer grab, clicking another icon on the bar/dock reaches it; activating another
+                // window outside the bar/dock closes the picker.
+                if (!picker.grabFocus) {
+                    mock.items = [root.group(root.both),
+                        {application: {id: "viewer.desktop", name: "Viewer"},
+                         window: {id: 9, title: "Outside", active: true},
+                         windows: [{id: 9, title: "Outside", active: true}], active: true, pinned: false}];
+                }
                 result.outside = [root.actions, picker.visible];
+                mock.items = [root.group(root.both)];
                 button().clicked();
             } else {
                 const size = [picker.implicitWidth, picker.implicitHeight];
