@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.148
+
+- **Clic en otros iconos de la barra o dock con el selector de grupo abierto** (#714). `TaskPicker` ya no
+  captura el puntero (`grabFocus: false`), así que pulsar cualquier otro icono de la barra o el dock responde
+  al primer clic; la navegación por teclado (flechas, Enter y Escape) se mantiene desde la barra y el dock, y
+  el selector se cierra al abrir otro panel o cambiar de ventana activa.
+
 ## v0.1.147
 
 - **Aplicaciones Android con Waydroid (solo Fedora)** (#679). **Instalar → Compatibilidad** las ofrece con o sin
