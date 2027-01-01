@@ -128,7 +128,17 @@ AnchoredPopup {
         return null;
     }
     property var openedActiveId: null
-    onActiveWindowIdChanged: if (visible && activeWindowId !== openedActiveId) close()
+    property bool sawUnfocused: false
+    onActiveWindowIdChanged: {
+        if (!visible) return;
+        // Taking exclusive keyboard focus on the bar/dock clears Sway's focused window to null: keep open.
+        if (activeWindowId === null) {
+            sawUnfocused = true;
+            return;
+        }
+        if (sawUnfocused || activeWindowId !== openedActiveId)
+            close();
+    }
 
     function handleKey(event: var): bool {
         if (!visible) return false;
@@ -164,6 +174,7 @@ AnchoredPopup {
         countNotice(visible);
         if (visible) {
             openedActiveId = activeWindowId;
+            sawUnfocused = false;
             current = 0;
             focusCard(0);
             updatePosition();
