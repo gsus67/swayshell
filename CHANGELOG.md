@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.149
+
+- **El selector de grupo ya no se cierra al abrirse con clic** (#716). Al tomar foco exclusivo la barra o
+  el dock, Sway limpia la ventana activa (`activeWindowId` pasa a `null`); `TaskPicker` ahora ignora ese
+  cambio inicial y solo se cierra cuando una ventana real recupera o cambia el foco fuera de la barra/dock.
+
 ## v0.1.148
 
 - **Clic en otros iconos de la barra o dock con el selector de grupo abierto** (#714). `TaskPicker` ya no
