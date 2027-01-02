@@ -335,8 +335,9 @@ Scope {
         }
     }
 
+    // Lo escrito durante la pausa no borra el motivo del fallo: Intro aún no envía.
     function clearError(): void {
-        if (errorKey !== "")
+        if (!coolingDown && errorKey !== "")
             errorKey = "";
     }
 
@@ -436,7 +437,7 @@ Scope {
                 authProcess.signal(9);
             } else {
                 lockScreen.stopAuthProcess();
-                lockScreen.failAuthAttempt("lock.failed", LockAuth.RETRY_DELAY_MS);
+                lockScreen.failAuthAttempt("lock.verify_timeout", LockAuth.RETRY_DELAY_MS);
             }
         }
     }
@@ -678,7 +679,7 @@ Scope {
             LockAuth.clear();
             lockScreen.clearInputsRequested();
             if (lockScreen.authTimedOut) {
-                lockScreen.failAuthAttempt("lock.failed", LockAuth.RETRY_DELAY_MS);
+                lockScreen.failAuthAttempt("lock.verify_timeout", LockAuth.RETRY_DELAY_MS);
                 return;
             }
             const verdict = LockAuth.classifyExit(code, status);
@@ -794,7 +795,8 @@ Scope {
                         anchors.centerIn: parent
                         visible: surfaceRoot.isActiveScreen
                         active: surfaceRoot.isActiveScreen
-                        authenticating: lockScreen.authenticating || lockScreen.coolingDown
+                        authenticating: lockScreen.authenticating
+                        coolingDown: lockScreen.coolingDown
                         errorText: lockScreen.errorKey ? I18n.t(lockScreen.errorKey) : ""
                         onSubmitted: secret => lockScreen.authenticate(secret)
                         onEdited: lockScreen.clearError()

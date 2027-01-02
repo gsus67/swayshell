@@ -2085,6 +2085,8 @@
   "lock.failed": "Contraseña incorrecta",
   "lock.auth_unavailable": "No se pudo iniciar la verificación de contraseña",
   "lock.username_pending": "Comprobando el usuario; vuelve a escribir la contraseña",
+  "lock.verify_error": "No se pudo verificar la contraseña; inténtalo de nuevo",
+  "lock.verify_timeout": "La verificación de la contraseña tardó demasiado; inténtalo de nuevo",
   "startmenu.pinned": "Anclados",
   "startmenu.all_apps": "Todas las aplicaciones",
   "startmenu.app_installed": "Instalada",

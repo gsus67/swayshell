@@ -6,6 +6,8 @@ FocusScope {
 
     property bool active: true
     property bool authenticating: false
+    // Pausa tras un fallo: se puede escribir (y se conserva), pero no enviar.
+    property bool coolingDown: false
     property string errorText: ""
     readonly property bool inputActiveFocus: input.activeFocus
     readonly property int inputLength: input.length
@@ -85,7 +87,7 @@ FocusScope {
             color: Theme.surfaceGlass
             border.width: Theme.borderWidth
             border.color: box.errorText !== "" ? Theme.critical : input.activeFocus ? Theme.accent : Theme.muted
-            opacity: box.authenticating ? Theme.disabledControlOpacity : 1
+            opacity: box.authenticating || box.coolingDown ? Theme.disabledControlOpacity : 1
 
             TextInput {
                 id: input
@@ -114,7 +116,7 @@ FocusScope {
 
                 onTextEdited: box.edited()
                 onAccepted: {
-                    if (!box.active || box.authenticating || input.length === 0)
+                    if (!box.active || box.authenticating || box.coolingDown || input.length === 0)
                         return;
                     const secret = input.text;
                     input.text = "";
