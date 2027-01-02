@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.155
+
 - **La máquina virtual de Windows ya no corta su instalación** (#721). Mientras Windows se instala,
   **Aplicar** no hace nada y lo dice, y **Detener** y **Reparar** piden un «sí» explícito. **Aplicar** y
   **Reparar** solo borran el contenedor anterior cuando el nuevo arranca; si falla, vuelve el anterior.
