@@ -795,9 +795,9 @@ relay_output() {
 
 on_exit() {
     local status=$? attempt
+    # Otra señal (SIGHUP de terminal y shell, Ctrl+C repetido) no debe cortar el estado final.
+    trap '' HUP INT TERM
     set +e
-    # Un segundo SIGHUP (terminal y shell lo envían) no debe cortar el estado final.
-    trap '' HUP
     if [[ -n $temporary ]]; then rm -f -- "$temporary"; fi
     if $gui; then
         # Close the pipe to the relay so that the log is complete before the final state.

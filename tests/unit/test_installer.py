@@ -825,6 +825,28 @@ class InstallScriptWindowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(states.read_text().splitlines(), expected)
 
+    def test_a_second_signal_does_not_cut_the_final_state_short(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        on_exit = re.search(r"^on_exit\(\) \{\n.*?^\}\n", script, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(on_exit)
+        traps = re.findall(r"^ +trap 'exit \d+' [A-Z0-9]+\n", script, re.MULTILINE)
+        for second in ("INT", "TERM", "HUP"):
+            with self.subTest(second=second):
+                states = self.home / f"states-{second}"
+                # The second signal arrives while on_exit is reporting the first one.
+                harness = on_exit.group(0) + (
+                    'ui_set() { printf "%s %s\\n" "$1" "$2" >> "$STATES"; kill -s "$SECOND" "$$"; }\n'
+                    'stop_installer_ui() { :; }\n'
+                    'temporary= gui=true completed=false relay_pid= ui_pid= ui_dir=$HOME\n'
+                    'exec 3>&1 4>&2\n'
+                    'trap on_exit EXIT\n'
+                    + "".join(traps)
+                    + 'kill -s TERM "$$"\n')
+                env = {**self.env, "STATES": str(states), "SECOND": second}
+                result = run_in_group(["bash", "-c", harness], env=env, timeout=30)
+                self.assertEqual(states.read_text().splitlines(), ["error 143", "phase error"])
+                self.assertEqual(result.returncode, 143, result.stderr)
+
     def test_every_warning_of_the_installer_reaches_the_window(self):
         script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
         for key in ("bluetooth_blocked", "bluetooth_reboot", "bluetooth_service_failed", "complete_mark_failed",
