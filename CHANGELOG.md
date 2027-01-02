@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Borrar los datos de Android ya no vacía carpetas montadas dentro** (#718). Si hay algo montado en ellos
+  (por ejemplo, una carpeta personal con `mount --bind`), no se borra nada y se muestra qué desmontar.
+
 ## v0.1.149
 
 - **El selector de grupo ya no se cierra al abrirse con clic** (#716). Al tomar foco exclusivo la barra o
