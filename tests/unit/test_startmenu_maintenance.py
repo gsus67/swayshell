@@ -43,7 +43,7 @@ REAL_RUN = subprocess.run
 
 # Stand-ins for dnf5 when running the script that root would run. The first records what it was given
 # (argv[1] the record file): the copy, the environment, the modes and owners of the copy and its directory,
-# and whether Ctrl-C, hangup and termination reached it as "ignored", which dnf5 must not inherit.
+# and whether Ctrl-C, hangup and termination reached it as "ignored", which dnf5 must inherit.
 FAKE_DNF5_RECORD = """import json, os, signal, stat, sys
 copy = sys.argv[2]
 folder = os.path.dirname(copy)
@@ -101,6 +101,9 @@ class MaintenanceTests(unittest.TestCase):
         # The terminal prompt takes these over and, a program of its own, gives none back.
         for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGALRM):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
+        # The argv compared here is the command itself, without its wrapper (see TransactionSignalTests).
+        self.enterContext(patch.dict(self.helper["confirm_commands"].__globals__,
+                                     {"root_guarded": lambda command: command}))
 
     @classmethod
     def setUpClass(cls):
@@ -2063,8 +2066,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 for name, value in (("LANG", "es_ES.UTF-8"), ("LC_MESSAGES", "es_ES.UTF-8"),
                                     ("TERM", "xterm-256color")):
                     self.assertEqual(environment.get(name), value)
-                # Hangup, Ctrl-C and termination are handled by the script, not inherited as "ignored".
-                self.assertEqual(ignored, [False, False, False])
+                # sudo relays hangup, Ctrl-C and termination to dnf5: it must inherit them as "ignored".
+                self.assertEqual(ignored, [True, True, True])
         return command
 
     def root_rpm_script(self, script, base):
@@ -4305,6 +4308,21 @@ class TransactionSignalTests(unittest.TestCase):
                     self.assertTrue((folder / f"{name}.done").exists(), output)
                     self.assertFalse((folder / "second.started").exists(), output)
                     self.assertEqual(status, 3, output)
+
+    def test_the_root_process_of_an_elevated_command_survives_a_closed_terminal(self):
+        guard = runpy.run_path(str(MODULE / "maintenance.py"))["root_guarded"]
+        self.assertEqual(guard(["/usr/bin/mise", "upgrade"]), ["/usr/bin/mise", "upgrade"])
+        done = Path(self.enterContext(tempfile.TemporaryDirectory())) / "done"
+        # Signalled as sudo would relay them and then writing where nobody reads any more.
+        script = 'for name in HUP INT TERM; do kill -s "$name" $$; done; echo progress; : > "$1"'
+        command = guard(["/usr/bin/sudo", "--", "/bin/sh", "-c", script, "sh", str(done)])
+        self.assertEqual(command[:4], ["/usr/bin/sudo", "--", "/usr/bin/env", "--ignore-signal=HUP,INT,TERM,PIPE"])
+        read, write = os.pipe()
+        os.close(read)
+        self.addCleanup(os.close, write)
+        # Without sudo: what it would run as root.
+        subprocess.run(command[2:], stdout=write, stderr=subprocess.DEVNULL, check=False, timeout=30)  # noqa: S603 - literal test script and temporary path, without sudo
+        self.assertTrue(done.exists())
 
     def test_a_hang_up_or_a_termination_of_this_program_waits_for_the_command(self):
         held = runpy.run_path(str(MODULE / "maintenance.py"))["interrupt_held"]

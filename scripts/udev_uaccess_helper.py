@@ -701,8 +701,10 @@ def setup(arguments, *, runner=subprocess.run, release=None, machine=None, gpg_d
         received = []
         if result.returncode == 0:
             # La transacción va sin plazo y en su sesión (no le llega el terminal): cortarla deja el sistema a medias.
+            # Tampoco la corta escribir donde ya nadie lee: restore_signals=False le deja SIGPIPE ignorada.
             with held_signals() as received:
-                result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, start_new_session=True)
+                result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, start_new_session=True,
+                                restore_signals=False)
         if result.returncode != 0:
             raise Refused(EXIT_PACKAGES, "the packages could not be installed")
         if received and not in_place:

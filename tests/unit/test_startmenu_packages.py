@@ -36,6 +36,8 @@ class PackageMenuTests(unittest.TestCase):
     def setUp(self):
         self.helper = runpy.run_path(str(HELPER))
         self.functions = self.helper["package_context"].__globals__
+        # The argv compared here is the command itself, without its wrapper (see TransactionSignalTests).
+        self.functions["root_guarded"] = lambda command: command
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         # "Press Enter to close" at the end of an operation: answered here, tests that ask more patch their own.
         self.enterContext(patch("builtins.input", return_value=""))

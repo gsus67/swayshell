@@ -25,7 +25,9 @@ class CatalogToolTests(unittest.TestCase):
     def setUp(self):
         self.helper = runpy.run_path(str(HELPER))
         self.functions = self.helper["package_context"].__globals__
-        state = self.enterContext(tempfile.TemporaryDirectory())
+        # The argv compared here is the command itself, without its wrapper (see TransactionSignalTests).
+        self.functions["root_guarded"] = lambda command: command
+        state =self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": state}))
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         self.output = self.enterContext(patch("sys.stdout", new=io.StringIO()))
