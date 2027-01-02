@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Bloqueo al suspender y errores de desbloqueo** (#729). Los plazos del bloqueo,
+  contando arrancar el respaldo `swaylock`, quedan por debajo de los 5 s que concede
+  logind, y solo cuenta como ya abierto un `swaylock` de la sesión propia. En la
+  pantalla nativa se conserva lo escrito durante la pausa tras un fallo, y los fallos
+  técnicos y de plazo ya no se muestran como contraseña incorrecta.
+
 ## v0.1.152
 
 - **La limpieza de disco vuelve a borrar** (#720). Sway, `fusermount3`, `ssh-agent` y

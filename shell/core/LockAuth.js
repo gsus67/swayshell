@@ -9,6 +9,8 @@ var MAX_USERNAME_LENGTH = 256;
 var INVALID_USERNAME_CHAR_RE = /[\x00-\x1f\x7f-\x9f\s\/:]/;
 var ALL_DIGITS_RE = /^[0-9]+$/;
 var RETRY_DELAY_MS = 2000;
+// unix_chkpwd sale con PAM_AUTH_ERR cuando rechaza la contraseña; otro final es un fallo técnico.
+var PAM_AUTH_ERR = 7;
 var AUTH_TIMEOUT_MS = 10000;
 // Plazo de la comprobación de herramientas al bloquear (pasado el cual se recurre al respaldo),
 // plazo del respaldo (pasado el cual se toma el bloqueo nativo) y espera del compositor tras
@@ -112,7 +114,7 @@ function classifyExit(exitCode, exitStatus) {
     }
     return {
         ok: false,
-        errorKey: "lock.failed",
+        errorKey: exitStatus === 0 && exitCode === PAM_AUTH_ERR ? "lock.failed" : "lock.verify_error",
         cooldownMs: RETRY_DELAY_MS,
     };
 }
