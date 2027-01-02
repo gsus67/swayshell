@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.156
+
 - **Cerrar la terminal ya no hace que el instalador diga «terminado»** (#723). La ventana solo lo dice si el
   guion llega al final sin error; una señal, también la del cierre de la terminal, deja el estado en error.
 - **La pantalla final del instalador enseña lo que no se pudo instalar o aplicar** (#723). Lista los
