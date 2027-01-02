@@ -1,5 +1,6 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
+import fcntl
 import itertools
 import json
 import os
@@ -515,6 +516,9 @@ if args == ["brightness"]:
 if args[:1] == ["brightness-set"]:
     snapshot = brightness_state()
     failure = snapshot.get("brightness_error")
+    # «brightness_error_ref»: solo falla la escritura de ese dispositivo o bus.
+    if snapshot.get("brightness_error_ref", args[2]) != args[2]:
+        failure = None
     with (fixture / "writes.log").open("a") as log:
         log.write(json.dumps(args) + "\\n")
     brightness_log("write-start")
@@ -1727,6 +1731,32 @@ class PanelRestoreTests(unittest.TestCase):
         for name, result in done.items():
             with self.subTest(case=name):
                 self.assertEqual([write[-1] for write in result()[0]], cases[name][1])
+
+    def test_going_back_to_the_read_value_is_written_even_if_the_write_in_flight_fails(self):
+        # Una escritura que falla (agota el plazo) puede haber llegado al monitor: lo leído antes no vale.
+        writes, _ = self.run_panel(
+            [], ["idle", "lit", "slide:60", "writes:1", "slide:40", "writes:2", "wait:90", "close"],
+            extra={**self.SLOW, "brightness_error": "display.error_brightness"})
+        self.assertEqual([write[-1] for write in writes], ["60", "40"])
+        self.assertEqual(self.brightness_reads, 2)
+
+    def test_a_failed_write_keeps_its_error_and_its_reading_when_another_monitor_is_written_next(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        steps = ["idle", "lit", "slide:25", "writes:1", "choose:1", "slide:50", "writes:2", "wait:90",
+                 "errors", "choose:0", "errors", "close"]
+        cases = {"only the first fails": {"brightness_error_ref": "intel_backlight"}, "both fail": {}}
+        for case, failing in cases.items():
+            with self.subTest(case=case):
+                _, output = self.run_panel([], steps, extra={
+                    **self.SLOW, "brightness": [self.LAPTOP, external],
+                    "brightness_error": "display.error_brightness_denied", **failing})
+                second, first = [json.loads(line)["errors"]
+                                 for line in self.logged(output, "DISPLAY_BRIGHT_ERRORS")]
+                self.assertEqual(len(second), 1 if case == "both fail" else 0)
+                [error] = first
+                self.assertIn(error, self.texts("display.error_brightness_denied"))
+                self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end",
+                                                      "write-start", "write-end", "read-start", "read-end"])
 
     def test_an_older_reading_that_ends_after_a_change_does_not_overwrite_it(self):
         writes, output = self.run_panel(
@@ -3447,6 +3477,79 @@ class BrightnessTests(unittest.TestCase):
                 self.assertTrue(tools.calls)
                 for call, flag in zip(tools.argvs, tools.unsupported_ok):
                     self.assertEqual(flag, call[-2:] == ["getvcp", "10"], call)
+
+    BRIGHTNESS_COMMANDS: ClassVar[tuple[list[str], ...]] = (
+        ["brightness"], ["brightness-set", "ddc", "5", "50"])
+
+    def module_lock(self):
+        """Un descriptor propio del directorio del módulo, el cerrojo del brillo."""
+        descriptor = os.open(MODULE_DIR, os.O_RDONLY)
+        self.addCleanup(os.close, descriptor)
+        return descriptor
+
+    def test_every_brightness_tool_runs_with_the_brightness_lock_held(self):
+        descriptor = self.module_lock()
+
+        class Probing(FakeTools):
+            def __call__(self, argv, timeout, unsupported_ok=False):
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append(True)
+                else:
+                    held.append(False)
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                return super().__call__(argv, timeout, unsupported_ok)
+
+        for argv in self.BRIGHTNESS_COMMANDS:
+            with self.subTest(argv=argv):
+                held = []
+                code, _ = run_brightness(argv, Probing())
+                self.assertEqual(code, 0)
+                self.assertEqual(set(held), {True})
+                # Al terminar queda libre.
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+    def test_a_brightness_command_waits_for_the_one_in_progress(self):
+        descriptor = self.module_lock()
+        for argv in self.BRIGHTNESS_COMMANDS:
+            with self.subTest(argv=argv):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                release = threading.Timer(0.3, fcntl.flock, (descriptor, fcntl.LOCK_UN))
+                tools = FakeTools()
+                started = time.monotonic()
+                release.start()
+                try:
+                    code, _ = run_brightness(argv, tools)
+                finally:
+                    release.join(5)
+                self.assertFalse(release.is_alive())
+                self.assertEqual(code, 0)
+                self.assertGreaterEqual(time.monotonic() - started, 0.25)
+                self.assertTrue(tools.calls)
+
+    def test_a_brightness_command_does_not_wait_forever_for_the_lock(self):
+        descriptor = self.module_lock()
+        previous = signal.getsignal(signal.SIGALRM)
+        for argv in self.BRIGHTNESS_COMMANDS:
+            with self.subTest(argv=argv), patch.object(CLI, "BRIGHTNESS_LOCK_SECONDS", 0.2):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Sin el plazo de la orden, esto lo suelta y la prueba falla en vez de colgarse.
+                rescue = threading.Timer(5, fcntl.flock, (descriptor, fcntl.LOCK_UN))
+                tools = FakeTools()
+                rescue.start()
+                try:
+                    code, result = run_brightness(argv, tools)
+                finally:
+                    rescue.cancel()
+                    rescue.join(5)
+                self.assertFalse(rescue.is_alive())
+                self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_brightness"}))
+                self.assertEqual(tools.calls, [])
+                # No quedan ni el temporizador ni su manejador.
+                self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+                self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
 
     def test_ddcutil_does_not_run_without_external_monitors(self):
         only_laptop = FakeSway(outputs=OUTPUTS[:1])

@@ -90,8 +90,8 @@ Item {
     property var brightness: []
     // La última lectura del brillo falló (no el monitor): no se culpa a los monitores de no tener control.
     property bool brightnessReadFailed: false
-    // Último fallo al cambiar el brillo, {name, key}: solo se muestra en el monitor afectado.
-    property var brightnessError: null
+    // Último fallo al cambiar el brillo de cada monitor, {name: clave}: solo se muestra en el afectado.
+    property var brightnessErrors: ({})
     // Pantallas encendidas con su identidad (conector, fabricante, modelo y serie): cambiar un monitor
     // por otro en el mismo conector también obliga a leer el brillo de nuevo.
     property string brightnessSeen: "[]"
@@ -107,7 +107,7 @@ Item {
             .map(output => [output.name, output.make, output.model, output.serial]));
         if (seen !== brightnessSeen) {
             brightnessSeen = seen;
-            brightnessError = null;
+            brightnessErrors = {};
             readBrightness();
         }
     }
@@ -474,7 +474,9 @@ Item {
         const next = Brightness.take(brightnessQueue, brightness);
         if (next.write !== null) {
             const {item, percent} = next.write;
-            brightnessError = null;
+            const errors = Object.assign({}, brightnessErrors);
+            delete errors[item.name];
+            brightnessErrors = errors;
             brightnessWriter.writing = {name: item.name, percent: percent};
             brightnessWriter.arguments = ["brightness-set", item.kind, item.ref, String(percent)];
             brightnessWriter.running = true;
@@ -1459,26 +1461,31 @@ Item {
         onExited: code => {
             // La escritura ya devuelve el porcentaje real: solo se lee de nuevo si falla (o si se pidió
             // una lectura durante ella), porque la lectura incluye `ddcutil detect` y tarda.
-            let failed = false;
+            let error = "";
+            let percent = 0;
             const target = brightnessWriter.writing.name;
             try {
                 const result = JSON.parse(brightnessWriter.text);
                 if (code === 0 && result.ok === true) {
-                    panel.brightness = panel.brightness.map(item => item.name === target
-                        ? Object.assign({}, item, {percent: result.percent}) : item);
+                    percent = result.percent;
                 } else {
-                    failed = true;
                     const key = String(result.error ?? "");
-                    panel.brightnessError = {name: target,
-                        key: key.startsWith("display.error_brightness") ? key : "display.error_brightness"};
+                    error = key.startsWith("display.error_brightness") ? key : "display.error_brightness";
                 }
             } catch (failure) {
-                failed = true;
-                panel.brightnessError = {name: target, key: "display.error_brightness"};
+                error = "display.error_brightness";
+            }
+            // Una escritura que falla puede haber llegado al monitor: su lectura no vale para comparar
+            // (`stale`) y la relectura queda pendiente aunque antes haya que escribir otra cosa.
+            panel.brightness = panel.brightness.map(item => item.name !== target ? item
+                : Object.assign({}, item, error === "" ? {percent: percent, stale: false} : {stale: true}));
+            if (error !== "") {
+                panel.brightnessErrors = Brightness.ask(panel.brightnessErrors, target, error);
+                panel.brightnessAgain = true;
             }
             brightnessWriter.writing = null;
             panel.writeBrightness();
-            if (!brightnessWriter.running && (failed || panel.brightnessAgain))
+            if (!brightnessWriter.running && panel.brightnessAgain)
                 panel.readBrightness();
         }
     }
@@ -2130,10 +2137,9 @@ Item {
                     objectName: "displayBrightnessError"
                     width: parent.width
                     // Solo bajo el monitor al que se le intentó cambiar el brillo.
-                    readonly property bool mine: panel.brightnessError !== null
-                        && panel.brightnessError.name === entry.modelData.name
-                    visible: entry.settings && mine
-                    text: mine ? I18n.t(panel.brightnessError.key) : ""
+                    readonly property string key: panel.brightnessErrors[entry.modelData.name] ?? ""
+                    visible: entry.settings && key !== ""
+                    text: key !== "" ? I18n.t(key) : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.critical

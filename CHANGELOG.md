@@ -13,6 +13,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (monitor externo) está en curso, el control enseña el último valor pedido y ese valor
   se aplica al terminar, también si se vuelve al de partida, se cambia el de otro
   monitor o se cierra el panel entretanto.
+  Si una escritura falla, volver al valor leído antes también se escribe y se lee de nuevo;
+  cada monitor conserva su propio error aunque se cambie otro, y al reabrir el panel la
+  lectura espera a que termine la escritura pendiente.
 
 ## v0.1.157
 

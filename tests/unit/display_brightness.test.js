@@ -82,3 +82,9 @@ assert.deepEqual(Brightness.owed({"eDP-1": 40, "HDMI-A-1": 50}, inFlight, [lapto
                  [{item: laptop, percent: 40}, {item: external, percent: 50}]);
 assert.deepEqual(Brightness.owed({"HDMI-A-1": 70, "DP-1": 10}, null, [laptop, external]), []);
 assert.deepEqual(Brightness.owed({"eDP-1": 20}, null, [{name: "eDP-1", state: "denied"}]), []);
+
+// After a failed write the reading of that monitor may be wrong: nothing asked for it is dropped as matching.
+const stale = {name: "eDP-1", state: "ok", percent: 40, stale: true};
+assert.deepEqual(Brightness.take({"eDP-1": 40}, [stale]), {write: {item: stale, percent: 40}, queue: {}});
+assert.deepEqual(Brightness.owed({"eDP-1": 40}, null, [stale]), [{item: stale, percent: 40}]);
+assert.deepEqual(Brightness.owed({}, null, [stale]), []);
