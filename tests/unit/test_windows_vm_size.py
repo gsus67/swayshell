@@ -369,11 +369,11 @@ class SizeTableTests(FlowCase):
             "start": (install, "unreadable", "legacy", ""),
             "ready": (lambda: windows_vm.mark_ready(self.podman), "unreadable", "legacy", ""),
             "new_resources": (lambda: self.call(windows_vm.reconfigure, 12, 6, language="es"),
-                              "unreadable", "legacy", "rm"),
+                              "unreadable", "legacy", "rename"),
             # Un cambio fallido tampoco deja anotados los originales deducidos.
             "new_resources_run": (lambda: self.call(windows_vm.reconfigure, 12, 6, language="es"),
                                   "unreadable", "legacy", "run"),
-            "repair": (self.repair, "unreadable", "legacy", "rm"),
+            "repair": (self.repair, "unreadable", "legacy", "rename"),
             "remove": (lambda: self.call(windows_vm.remove, answers=("n",)), "unreadable", "legacy", "rm"),
             "install": (install, "absent", "legacy_complete", "run"),
         }

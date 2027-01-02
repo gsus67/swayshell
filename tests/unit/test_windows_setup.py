@@ -81,7 +81,8 @@ class UnattendedTests(SetupCase):
     def test_new_memory_and_cores_recreate_only_the_container(self):
         self.installed()
         self.assertEqual(self.reconfigure(6, 3), 0)
-        self.assertEqual(self.podman.changes, ["stop", "rm", "run", "viewer"])
+        self.assertEqual(self.podman.changes, ["stop", "rename", "run", "rm", "viewer"])
+        self.assertNotIn(windows_vm.PREVIOUS_NAME, self.podman.objects)
         self.assertEqual(self.steps, ["check", "stop", "create", "open"])
         chosen = {"ram": 6, "cpu": 3, "disk": 64}
         self.assertIn(windows_vm.run_argv("es", chosen), self.podman.argvs)
@@ -117,13 +118,12 @@ class UnattendedTests(SetupCase):
 
     def test_a_failed_change_keeps_the_previous_values_and_can_be_retried(self):
         self.installed()
-        # Un fallo de «stop» no decide nada por sí solo: lo decide «rm».
-        for step in ("rm", "run"):
+        for step in ("stop", "rename", "run"):
             with self.subTest(step=step):
                 self.podman.fail = step
                 self.assertEqual(self.reconfigure(6, 3), 125)
                 self.assertEqual(windows_vm.saved_resources(windows_vm.read_state()), CHOSEN)
-        # «run» falló: «Instalar» crea de nuevo el contenedor y ya se puede repetir el cambio.
+        # «run» falló: vuelve el contenedor anterior y ya se puede repetir el cambio.
         self.podman.fail = ""
         self.assertEqual(self.unattended(CHOSEN)[0], 0)
         self.assertEqual(self.reconfigure(6, 3), 0)
@@ -133,6 +133,7 @@ class UnattendedTests(SetupCase):
     def test_a_container_left_by_a_failed_run_is_removed(self):
         self.installed()
         podman = self.podman
+        old = podman.objects["container"] = dict(podman.labels)
 
         def runner(argv, **kwargs):
             done = podman(argv, **kwargs)
@@ -144,8 +145,10 @@ class UnattendedTests(SetupCase):
         with patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(windows_vm.reconfigure(6, 3, language="es", runner=runner,
                                                     report=self.steps.append), 125)
-        self.assertNotIn("container", podman.objects)
-        self.assertEqual(podman.changes, ["stop", "rm", "run", "rm"])
+        # Se quita el que dejó «run» y vuelve el anterior con su nombre.
+        self.assertIs(podman.objects["container"], old)
+        self.assertNotIn(windows_vm.PREVIOUS_NAME, podman.objects)
+        self.assertEqual(podman.changes, ["stop", "rename", "run", "rm", "rename"])
 
 
 class StatusTests(SetupCase):
