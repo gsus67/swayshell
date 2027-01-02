@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.157
+
 - **Partidas y programas de Windows con espacios especiales en el nombre** (#731). Un espacio ideográfico o
   de no separación impedía copiar cualquier partida y abrir programas con esa ruta; ahora se admiten, y los
   nombres con caracteres de control o no codificables se omiten de la copia con un aviso, sin bloquear el
