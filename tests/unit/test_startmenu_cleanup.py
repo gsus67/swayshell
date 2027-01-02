@@ -318,6 +318,34 @@ class SystemCleanupTests(unittest.TestCase):
                              "-mindepth", "1", "-maxdepth", "1", "-type", "f", "-name", "core.*", "-links", "1", "-delete"))
             self.assertEqual(cleanup.journal_plan().command, (cleanup.JOURNALCTL, "--rotate", "--vacuum-size=50M"))
 
+    def test_window_orphan_removal_answers_the_manager_for_the_accepted_names(self):
+        def query(*command, codes=(0,)):
+            if "repoquery" in command:
+                return ["unused.x86_64"]
+            if "-Qdtq" in command:
+                return ["orphan"]
+            return ["dependency", "orphan"] if "--print" in command else []
+
+        cases = (
+            ("fedora", (cleanup.DNF5, "--no-plugins", "--disable-repo=*",
+                        "--setopt=clean_requirements_on_remove=False", "--assumeyes", "remove", "--",
+                        "unused.x86_64")),
+            ("arch", (cleanup.PACMAN, "-Rns", "--noconfirm", "--", "orphan")),
+        )
+        for platform, command in cases:
+            with self.subTest(platform=platform), \
+                    patch.object(cleanup, "available", return_value=True), \
+                    patch.object(cleanup, "query", side_effect=query), \
+                    patch.object(cleanup, "distro", return_value=platform), \
+                    patch.object(cleanup.task_progress, "active", return_value=Path("/nonexistent")), \
+                    patch.object(cleanup.task_progress, "ask", return_value=True), \
+                    patch.object(cleanup.task_progress, "note"), \
+                    patch.object(cleanup.subprocess, "run") as run, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                run.return_value.returncode = 0
+                self.assertEqual(cleanup.terminal("orphans"), 0)
+                self.assertEqual(run.call_args_list[0].args[0][-len(command) - 1:], (cleanup.PKEXEC, *command))
+
     def test_confirmation_and_result_are_localized_and_notification_is_plain(self):
         for language, expected in (("en", "Disk space freed"), ("es", "Espacio liberado")):
             with self.subTest(language=language), cleanup.using_language(language), contextlib.redirect_stdout(

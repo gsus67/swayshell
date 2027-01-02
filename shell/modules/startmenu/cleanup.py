@@ -581,13 +581,16 @@ def dnf_settings():
 
 
 def orphan_plan(platform):
+    # Tras la ventana el gestor no tiene entrada: el sí ya se pidió allí con esta lista.
+    window = task_progress.active() is not None
     if platform == "arch" and available(PACMAN):
         targets = package_names(query(PACMAN, "-Qdtq", codes=(0, 1)))
         if not targets:
             return None
         names = package_names(query(PACMAN, "-Rs", "--print", "--print-format", "%n", "--", *targets))
         files = file_snapshot(query(PACMAN, "-Qlq", "--", *names))
-        return SystemPlan((PACMAN, "-Rns", "--", *targets), files, names)
+        consent = ("--noconfirm",) if window else ()
+        return SystemPlan((PACMAN, "-Rns", *consent, "--", *targets), files, names)
     dnf = dnf_settings() if platform == "fedora" else None
     if dnf and available(RPM):
         binary, no_plugins, no_repos, _ = dnf
@@ -597,8 +600,13 @@ def orphan_plan(platform):
         if not names:
             return None
         files = file_snapshot(query(RPM, "-ql", "--", *names))
-        command = (*options, "--setopt=assumeyes=False", "--setopt=assumeno=False",
-                   "--setopt=defaultyes=False", "autoremove")
+        if window:
+            # Nombres explícitos: solo sale lo aceptado, aunque cambie la lista de huérfanos.
+            command = (*options, "--setopt=clean_requirements_on_remove=False", "--assumeyes",
+                       "remove", "--", *names)
+        else:
+            command = (*options, "--setopt=assumeyes=False", "--setopt=assumeno=False",
+                       "--setopt=defaultyes=False", "autoremove")
         return SystemPlan(command, files, names)
     return None
 
