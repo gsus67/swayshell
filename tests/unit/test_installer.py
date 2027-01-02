@@ -6,6 +6,7 @@ import re
 import runpy
 import select
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -131,6 +132,13 @@ class InstallerProtocolTests(unittest.TestCase):
                 self.assertIsNotNone(window.poll())
                 if name == "close_window":
                     self.assertEqual(result, window.returncode)
+
+    def test_warnings_are_published_once_and_kept_until_the_end(self):
+        HELPER["update"](self.directory, phase="install")
+        for warning in ("first", "first", "second"):
+            self.assertEqual(self.helper("warn", str(self.directory), warning).returncode, 0)
+        HELPER["update"](self.directory, phase="done", log=["line"])
+        self.assertEqual(self.state()["warnings"], ["first", "second"])
 
     def test_wait_command_reports_answers_timeout_and_closed_window(self):
         HELPER["atomic_json"](self.directory / "catalog.json", CATALOG)
@@ -471,7 +479,7 @@ class InstallScriptWindowTests(unittest.TestCase):
             ': > "$directory/ready"\n'
             'i=0\n'
             'while [ "$i" -lt 600 ] && [ -d "$directory" ]; do\n'
-            '  if grep -Eq \'"phase": ?"done"\' "$directory/state.json"; then\n'
+            '  if grep -Eq \'"phase": ?"(done|error)"\' "$directory/state.json"; then\n'
             '    cp "$directory/state.json" "$HOME/final-state.json"; : > "$directory/seen"; exit 0\n'
             '  fi\n'
             '  sleep 0.1; i=$((i + 1))\n'
@@ -744,6 +752,147 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertEqual(json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))["lang"], "en")
 
+    def interrupted_install(self, send, keep_terminal=False):
+        """Install from the window and, in the middle of it, call `send` with the installer's pid."""
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})
+        # The first font query after the log exists blocks: the window is already showing the install.
+        self.executable("fc-list", 'if [ -f "$XDG_STATE_HOME/swayshell/install.log" ]; then\n'
+                        '  : > "$HOME/blocked"; i=0\n'
+                        '  while [ "$i" -lt 300 ] && [ ! -e "$HOME/release" ]; do sleep 0.1; i=$((i + 1)); done\n'
+                        'fi\n'
+                        'printf "Cascadia Mono NF\\nNoto Sans Symbols 2\\n"\n')
+        final = self.home / "final-state.json"
+        master, terminal = pty.openpty()
+        with popen_in_group([str(ROOT / "scripts/install.sh")], stdin=terminal, stdout=terminal,
+                            stderr=terminal, env=self.env) as process:
+            os.close(terminal)
+            try:
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline and not (self.home / "blocked").exists():
+                    if select.select([master], [], [], 0.05)[0]:
+                        os.read(master, 4096)
+                    self.assertIsNone(process.poll(), "the installer ended before the signal")
+                self.assertTrue((self.home / "blocked").exists(), "the installer never got to the block")
+                send(process.pid)
+                if keep_terminal:
+                    # Closing it would add a SIGHUP, whose trap bash runs before that of a later signal.
+                    (self.home / "release").touch()
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline and process.poll() is None:
+                        if select.select([master], [], [], 0.05)[0]:
+                            try:
+                                os.read(master, 4096)
+                            except OSError:  # every descriptor of the terminal is closed
+                                time.sleep(0.05)
+            finally:
+                os.close(master)  # the terminal is gone
+                (self.home / "release").touch()
+            process.wait(timeout=30)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not final.exists():
+                time.sleep(0.05)
+        return json.loads(final.read_text(encoding="utf-8"))
+
+    def test_closing_the_terminal_during_the_install_ends_in_error(self):
+        # A closed terminal hangs up its whole process group.
+        state = self.interrupted_install(lambda pid: os.killpg(pid, signal.SIGHUP))
+        self.assertEqual((state["phase"], state.get("error")), ("error", "129"))
+        self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_an_install_cut_short_by_another_signal_ends_in_error(self):
+        state = self.interrupted_install(lambda pid: os.kill(pid, signal.SIGUSR1), keep_terminal=True)
+        self.assertEqual((state["phase"], state.get("error")), ("error", "138"))
+
+    def test_the_window_is_told_done_only_when_the_last_line_was_reached(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        self.assertTrue(script.endswith("\ncompleted=true\n"))
+        on_exit = re.search(r"^on_exit\(\) \{\n.*?^\}\n", script, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(on_exit)
+        # An exit nobody announced reaches the trap with status 0, the one of the last command.
+        for completed, expected in (("false", ["error 1", "phase error"]), ("true", ["phase done"])):
+            with self.subTest(completed=completed):
+                states = self.home / f"states-{completed}"
+                harness = on_exit.group(0) + (
+                    'ui_set() { printf "%s %s\\n" "$1" "$2" >> "$STATES"; }\n'
+                    'stop_installer_ui() { :; }\n'
+                    f'temporary= gui=true completed={completed} relay_pid= ui_pid= ui_dir=$HOME\n'
+                    'exec 3>&1 4>&2\n'
+                    'trap on_exit EXIT\n'
+                    'true\n')
+                result = run_in_group(["bash", "-c", harness], env={**self.env, "STATES": str(states)},
+                                      timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(states.read_text().splitlines(), expected)
+
+    def test_a_second_signal_does_not_cut_the_final_state_short(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        on_exit = re.search(r"^on_exit\(\) \{\n.*?^\}\n", script, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(on_exit)
+        traps = re.findall(r"^ +trap 'exit \d+' [A-Z0-9]+\n", script, re.MULTILINE)
+        for second in ("INT", "TERM", "HUP"):
+            with self.subTest(second=second):
+                states = self.home / f"states-{second}"
+                # The second signal arrives while on_exit is reporting the first one.
+                harness = on_exit.group(0) + (
+                    'ui_set() { printf "%s %s\\n" "$1" "$2" >> "$STATES"; kill -s "$SECOND" "$$"; }\n'
+                    'stop_installer_ui() { :; }\n'
+                    'temporary= gui=true completed=false relay_pid= ui_pid= ui_dir=$HOME\n'
+                    'exec 3>&1 4>&2\n'
+                    'trap on_exit EXIT\n'
+                    + "".join(traps)
+                    + 'kill -s TERM "$$"\n')
+                env = {**self.env, "STATES": str(states), "SECOND": second}
+                result = run_in_group(["bash", "-c", harness], env=env, timeout=30)
+                self.assertEqual(states.read_text().splitlines(), ["error 143", "phase error"])
+                self.assertEqual(result.returncode, 143, result.stderr)
+
+    def test_every_warning_of_the_installer_reaches_the_window(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        for key in ("bluetooth_blocked", "bluetooth_reboot", "bluetooth_service_failed", "complete_mark_failed",
+                    "default_app_failed", "desktop_extras_unavailable", "exe_thumbnails_failed",
+                    "icon_tools_unavailable", "mise_dependency", "reload_failed", "reload_rejected",
+                    "reload_unchecked", "udev_helper_failed", "ui_apply_failed"):
+            with self.subTest(key=key):
+                self.assertRegex(script, rf"\bui_warn install\.{key}\b")
+                self.assertNotRegex(script, rf"\bmessage install\.{key}\b")
+        # The reload helper answers with a key even when it did reload.
+        self.assertIn('then ui_warn "$reason"; fi', script)
+
+    def test_optional_packages_that_could_not_be_installed_reach_the_final_screen(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        # No fonts, and the fake sudo installs nothing.
+        self.executable("fc-list", "exit 0\n")
+        for chosen, expected in ((["nerd-font symbols-font"], True), ([], False)):
+            with self.subTest(chosen=chosen):
+                (self.home / "final-state.json").unlink(missing_ok=True)
+                self.window({"action": "install", "lang": "en", "optional": chosen, "ttyLogin": False})
+                code, output = self.install_in_terminal()
+                self.assertEqual(code, 0, output)
+                state = json.loads((self.home / "final-state.json").read_text(encoding="utf-8"))
+                self.assertEqual(state["phase"], "done")
+                warnings = state.get("warnings", [])
+                # Only the fonts: this computer may lack other dependencies, with warnings of their own.
+                fonts = [text for text in warnings if "Nerd Font + Noto Sans Symbols 2" in text]
+                self.assertEqual(len(fonts), 1 if expected else 0, warnings)
+
+    def test_options_from_the_window_that_cannot_be_applied_are_warnings(self):
+        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        functions = [re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", script, re.MULTILINE | re.DOTALL)
+                     for name in ("ui_warn", "apply_installer_answers")]
+        self.assertNotIn(None, functions, "ui_warn or apply_installer_answers is missing")
+        (self.tools / "swayshellctl").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (self.tools / "swayshellctl").chmod(0o700)
+        harness = "".join(match.group(0) for match in functions) + (
+            'message() { printf "%s\\n" "$1"; }\n'
+            'installer_ui() { printf "%s|%s\\n" "$1" "$3" >> "$HOME/warnings"; }\n'
+            'root=$HOME ui_dir=$HOME ui_lang=en ui_theme=dark ui_enable=a ui_disable=b\n'
+            'apply_installer_answers\n')
+        result = run_in_group(["bash", "-c", harness], env=self.env, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set((self.home / "warnings").read_text().splitlines()), {"warn|install.ui_apply_failed"})
+        self.assertIn("install.ui_apply_failed", result.stderr)
+
     def test_window_answers_drive_the_install(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"
         self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})
@@ -913,6 +1062,58 @@ ShellRoot {{
         self.assertGreaterEqual(height, labels, output)
         # A short option keeps its usual height (40), give or take the height of the fonts present.
         self.assertTrue(40 <= short < 48, output)
+
+    def test_final_screen_lists_the_warnings_and_opens_the_details(self):
+        source = (ROOT / "shell/installer/installer.qml").read_text(encoding="utf-8").rstrip()
+        # Reports the texts on screen, first as the window opens and then with the details open.
+        probe = """
+    Timer {
+        interval: 1000
+        running: true
+        onTriggered: {
+            function walk(tag, item) {
+                if (!item.visible)
+                    return;
+                if (typeof item.text === "string" && item.text !== "") {
+                    // Every line carries the tag: the warnings share one multiline text.
+                    for (const line of item.text.split("\\n"))
+                        console.log(tag, line);
+                }
+                for (const child of item.children)
+                    walk(tag, child);
+            }
+            walk("CLOSED", window.contentItem);
+            root.details = true;
+            walk("OPENED", window.contentItem);
+            Qt.quit();
+        }
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell/installer/installer.qml"
+            shell.parent.mkdir(parents=True)
+            shell.write_text(source.removesuffix("}") + probe, encoding="utf-8")
+            shutil.copytree(ROOT / "i18n", base / "i18n")
+            (base / "catalog.json").write_text(json.dumps({"lang": "en"}), encoding="utf-8")
+            (base / "state.json").write_text(json.dumps({
+                "phase": "done", "percent": 100, "warnings": ["WARNING-ONE", "WARNING-TWO"],
+                "log": ["LOG-LINE"], "logPath": "/nowhere/example.log"}), encoding="utf-8")
+            result = run_in_group(
+                [shutil.which("quickshell"), "-p", str(shell), "--no-color"],
+                env={**isolated_environment(directory, directory), "SWAYSHELL_INSTALLER_DIR": directory},
+                timeout=30)
+        output = result.stdout + result.stderr
+        closed = "\n".join(line for line in output.splitlines() if "CLOSED " in line)
+        opened = output[output.find("OPENED "):]
+        for text in ("WARNING-ONE", "WARNING-TWO", "/nowhere/example.log", "Show details"):
+            self.assertIn(text, closed, output)
+        self.assertNotIn("LOG-LINE", closed, output)
+        self.assertIn("LOG-LINE", opened, output)
+        self.assertIn("Hide details", opened, output)
+        for problem in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+            self.assertNotIn(problem, output)
 
     def walk_through_the_steps(self, text_scale):
         with tempfile.TemporaryDirectory() as directory:

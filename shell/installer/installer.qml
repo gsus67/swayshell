@@ -30,6 +30,7 @@ ShellRoot {
     property string pendingAnswer: ""
     property bool finished: false
     readonly property string phase: progress.phase || "questions"
+    readonly property var warnings: progress.warnings || []
     readonly property var palette: (catalog.themes || []).find(item => item.id === themeName) || ({})
     readonly property color base: palette.base || "#1e1e2e"
     readonly property color surface: palette.surface || "#313244"
@@ -553,6 +554,7 @@ ShellRoot {
 
             Item {
                 visible: root.phase === "install" || root.phase === "error"
+                    || (root.phase === "done" && root.details)
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: header.bottom
@@ -717,7 +719,7 @@ ShellRoot {
             }
 
             Column {
-                visible: root.phase === "done"
+                visible: root.phase === "done" && !root.details
                 anchors.centerIn: parent
                 width: parent.width - 60
                 spacing: 14
@@ -751,6 +753,35 @@ ShellRoot {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                 }
+                // Lo que no se pudo instalar o aplicar: la terminal puede no estar a la vista.
+                Flickable {
+                    visible: root.warnings.length > 0
+                    width: parent.width
+                    height: Math.min(warningsText.height, root.sz(140))
+                    clip: true
+                    contentWidth: width
+                    contentHeight: warningsText.height
+                    ScrollBar.vertical: ScrollBar {}
+                    Text {
+                        id: warningsText
+                        width: parent.width
+                        text: root.warnings.join("\n")
+                        textFormat: Text.PlainText
+                        color: root.critical
+                        font.pixelSize: root.sz(13)
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Text {
+                    visible: root.warnings.length > 0
+                    width: parent.width
+                    text: root.tr("installer.log_path", {path: root.progress.logPath || ""})
+                    textFormat: Text.PlainText
+                    color: root.muted
+                    font.pixelSize: root.sz(12)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WrapAnywhere
+                }
             }
 
             Item {
@@ -762,7 +793,7 @@ ShellRoot {
                 height: root.sz(36)
 
                 Pill {
-                    visible: root.phase === "install" || root.phase === "error"
+                    visible: root.phase !== "questions"
                     anchors.left: parent.left
                     text: root.tr(root.details ? "installer.hide_details" : "installer.details")
                     fill: root.surface

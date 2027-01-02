@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cerrar la terminal ya no hace que el instalador diga «terminado»** (#723). La ventana solo lo dice si el
+  guion llega al final sin error; una señal, también la del cierre de la terminal, deja el estado en error.
+- **La pantalla final del instalador enseña lo que no se pudo instalar o aplicar** (#723). Lista los
+  opcionales marcados que fallaron, las opciones no aplicadas y los demás avisos (aplicaciones predeterminadas,
+  Bluetooth, recarga de Sway, marca de instalación, mise), y permite abrir los detalles también ahí.
+
 ## v0.1.155
 
 - **La máquina virtual de Windows ya no corta su instalación** (#721). Mientras Windows se instala,

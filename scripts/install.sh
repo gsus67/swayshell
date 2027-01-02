@@ -105,6 +105,8 @@ gui=false
 ui_dir=
 ui_pid=
 relay_pid=
+# Solo la última línea del guion lo pone a true: sin eso la ventana nunca dice «done».
+completed=false
 ui_lang=
 ui_theme=
 ui_tty=0
@@ -622,9 +624,18 @@ collect_optionals() {
 }
 
 show_optionals() {
-    local template=$1 index
+    local template=$1 index key report
+    local -a entry_keys=()
     for index in "${!optional_names[@]}"; do
-        message "$template" "name=${optional_names[index]}" "reason_key=${optional_reasons[index]}" >&2
+        report=message
+        # La pantalla final solo avisa de lo que se dejó marcado en la ventana.
+        if $gui; then
+            read -ra entry_keys <<<"${optional_keys[index]}"
+            for key in "${entry_keys[@]}"; do
+                if [[ " $ui_optional " == *" $key "* ]]; then report=ui_warn; fi
+            done
+        fi
+        "$report" "$template" "name=${optional_names[index]}" "reason_key=${optional_reasons[index]}" >&2
     done
 }
 
@@ -632,7 +643,7 @@ seed_default_app() {
     local dependency=$1 name=$2 role=$3
     if available "$dependency" && available xdg-mime &&
         ! "$translator" -I -B "$root/shell/modules/startmenu/default_apps.py" seed "$seed_language" "$role"; then
-        message install.default_app_failed "name=$name" >&2
+        ui_warn install.default_app_failed "name=$name"
     fi
 }
 
@@ -725,7 +736,7 @@ ensure_bluetooth() {
         { [[ -d /sys/class/bluetooth ]] && ! systemctl is-active --quiet bluetooth.service; }; }; then
         message install.bluetooth_enabling >&2
         bluetooth_root /usr/bin/systemctl enable --now bluetooth.service ||
-            message install.bluetooth_service_failed >&2
+            ui_warn install.bluetooth_service_failed
     fi
     if bluetooth_firmware_added && systemctl is-enabled --quiet bluetooth.service; then
         if bluetooth_usb_adapter; then
@@ -733,14 +744,14 @@ ensure_bluetooth() {
                 message install.bluetooth_reloading >&2
                 if ! { bluetooth_root /usr/sbin/modprobe -r btusb && bluetooth_root /usr/sbin/modprobe btusb &&
                     bluetooth_controller; }; then
-                    message install.bluetooth_reboot >&2
+                    ui_warn install.bluetooth_reboot
                 fi
             fi
         elif bluetooth_fixed_adapter && ! bluetooth_controller; then
-            message install.bluetooth_reboot >&2
+            ui_warn install.bluetooth_reboot
         fi
     fi
-    if bluetooth_blocked; then message install.bluetooth_blocked >&2; fi
+    if bluetooth_blocked; then ui_warn install.bluetooth_blocked; fi
     return 0
 }
 
@@ -757,23 +768,35 @@ ui_set() {
     if [[ -n $ui_dir ]]; then installer_ui set "$ui_dir" "$1" "$2" || true; fi
 }
 
+# Un aviso que, además de salir en la terminal, lista la pantalla final de la ventana.
+ui_warn() {
+    local text
+    text=$(message "$@")
+    printf '%s\n' "$text" >&2
+    if [[ -n $ui_dir ]]; then installer_ui warn "$ui_dir" "$text" || true; fi
+}
+
 stop_installer_ui() {
     if [[ -n $ui_pid ]]; then kill "$ui_pid" 2>/dev/null || true; fi
     if [[ -n $ui_dir ]]; then rm -rf -- "$ui_dir"; fi
     ui_pid=
     ui_dir=
     # The window's signal handling must not outlive the window.
-    trap - INT TERM
+    trap - HUP INT USR1 USR2 PIPE ALRM TERM
 }
 
 # The installer writes into the relay's pipe; if the relay fails, keep draining it
 # (to the terminal if possible) so that the installation is not killed by SIGPIPE.
 relay_output() {
+    # Al cerrar la terminal debe seguir copiando al registro y a la ventana.
+    trap '' HUP
     installer_ui relay "$ui_dir" "$log_file" >&3 2>&4 || cat >&3 2>/dev/null || cat >/dev/null
 }
 
 on_exit() {
     local status=$? attempt
+    # Otra señal (SIGHUP de terminal y shell, Ctrl+C repetido) no debe cortar el estado final.
+    trap '' HUP INT TERM
     set +e
     if [[ -n $temporary ]]; then rm -f -- "$temporary"; fi
     if $gui; then
@@ -783,9 +806,11 @@ on_exit() {
             kill -0 "$relay_pid" 2>/dev/null || break
             sleep 0.1
         done
-        if (( status == 0 )); then
+        # Tras una señal sin trap, $? es el de la última orden acabada, casi siempre 0.
+        if (( status == 0 )) && $completed; then
             ui_set phase "done"
         else
+            if (( status == 0 )); then status=1; fi
             ui_set error "$status"
             ui_set phase error
         fi
@@ -900,7 +925,7 @@ ask_exe_thumbnails() {
         if ! available "$dependency"; then unavailable+=("$dependency"); fi
     done
     if (( ${#unavailable[@]} )); then
-        message install.icon_tools_unavailable "dependencies=${unavailable[*]}" >&2
+        ui_warn install.icon_tools_unavailable "dependencies=${unavailable[*]}"
     fi
 }
 
@@ -1013,7 +1038,13 @@ start_installer_ui() {
     fi
     quickshell --version >/dev/null 2>&1 || return 0
     ui_dir=$(mktemp -d -- "$XDG_RUNTIME_DIR/swayshell-installer.XXXXXXXX") || return 0
+    trap 'exit 129' HUP
     trap 'exit 130' INT
+    # Sin trap, bash podía terminar sin dejar el estado final a la ventana.
+    trap 'exit 138' USR1
+    trap 'exit 140' USR2
+    trap 'exit 141' PIPE
+    trap 'exit 142' ALRM
     trap 'exit 143' TERM
     collect_optionals
     for index in "${!optional_names[@]}"; do
@@ -1109,17 +1140,17 @@ ask_installer_ui() {
 # The same commands the user would run; nothing is written here directly.
 apply_installer_answers() {
     local -a ids=()
-    "$root/bin/swayshellctl" set lang "$ui_lang" || message install.ui_apply_failed >&2
+    "$root/bin/swayshellctl" set lang "$ui_lang" || ui_warn install.ui_apply_failed
     if [[ -n $ui_theme ]]; then
-        "$root/bin/swayshellctl" appearance theme "$ui_theme" || message install.ui_apply_failed >&2
+        "$root/bin/swayshellctl" appearance theme "$ui_theme" || ui_warn install.ui_apply_failed
     fi
     if [[ -n $ui_enable ]]; then
         read -ra ids <<<"$ui_enable"
-        "$root/bin/swayshellctl" enable "${ids[@]}" || message install.ui_apply_failed >&2
+        "$root/bin/swayshellctl" enable "${ids[@]}" || ui_warn install.ui_apply_failed
     fi
     if [[ -n $ui_disable ]]; then
         read -ra ids <<<"$ui_disable"
-        "$root/bin/swayshellctl" disable "${ids[@]}" || message install.ui_apply_failed >&2
+        "$root/bin/swayshellctl" disable "${ids[@]}" || ui_warn install.ui_apply_failed
     fi
 }
 
@@ -1157,14 +1188,14 @@ else
                 if ! available "$dependency"; then unavailable_desktop_extras+=("$(required_label "$dependency")"); fi
             done
             if (( ${#unavailable_desktop_extras[@]} )); then
-                message install.desktop_extras_unavailable "dependencies=${unavailable_desktop_extras[*]}" >&2
+                ui_warn install.desktop_extras_unavailable "dependencies=${unavailable_desktop_extras[*]}"
             fi
             unavailable_icon_tools=()
             for dependency in "${missing_icon_tools[@]}"; do
                 if ! available "$dependency"; then unavailable_icon_tools+=("$dependency"); fi
             done
             if (( ${#unavailable_icon_tools[@]} )); then
-                message install.icon_tools_unavailable "dependencies=${unavailable_icon_tools[*]}" >&2
+                ui_warn install.icon_tools_unavailable "dependencies=${unavailable_icon_tools[*]}"
             fi
         fi
     fi
@@ -1199,9 +1230,9 @@ print(configured_language())
             swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
             foot -T "$(message startmenu.install) · mise" -o locked-title=yes -a swayshell-maintenance -- \
                 "$translator" -I -B "$root/shell/modules/startmenu/maintenance.py" \
-                run-floating "$seed_language" install-mise "" || message install.mise_dependency >&2
+                run-floating "$seed_language" install-mise "" || ui_warn install.mise_dependency
         else
-            message install.mise_dependency >&2
+            ui_warn install.mise_dependency
         fi
     fi
     collect_optionals
@@ -1979,16 +2010,16 @@ if ! exists "$portal_config"; then
     temporary=
 fi
 if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; then
-    message install.default_app_failed "name=Proton" >&2
+    ui_warn install.default_app_failed "name=Proton"
 fi
 # The .apk launcher names the copy that wrote it: rewritten only where it is already ours.
 if ! "$translator" -IB "$root/shell/modules/startmenu/android_handler.py" refresh; then
-    message install.default_app_failed "name=Android" >&2
+    ui_warn install.default_app_failed "name=Android"
 fi
 # Before the application link: an installation that has it counts as already asked.
 if [[ -n $exe_choice ]] &&
     ! "$translator" -IB "$root/shell/modules/startmenu/exe_thumbnail.py" "$exe_choice"; then
-    message install.exe_thumbnails_failed >&2
+    ui_warn install.exe_thumbnails_failed
 fi
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 link_commands
@@ -2080,12 +2111,12 @@ if in_sway; then
         # The helper validates the configuration first and prints a key when there is something to say.
         # Nothing is restored here: the messages of the installer must not claim that it was.
         if reason=$("$translator" -I "$root/shell/core/sway_reload.py" "$sway_config"); then
-            if [[ -n $reason ]]; then message "$reason" >&2; fi
+            if [[ -n $reason ]]; then ui_warn "$reason"; fi
         else
             case $reason in
-                sway.config_invalid) message install.reload_rejected >&2 ;;
-                sway.validate_unavailable|sway.validate_timeout) message install.reload_unchecked >&2 ;;
-                *) message install.reload_failed >&2 ;;
+                sway.config_invalid) ui_warn install.reload_rejected ;;
+                sway.validate_unavailable|sway.validate_timeout) ui_warn install.reload_unchecked ;;
+                *) ui_warn install.reload_failed ;;
             esac
         fi
     fi
@@ -2104,7 +2135,7 @@ fi
 # same guard as the install log).
 complete_mark=$(complete_mark_path)
 if [[ -L $complete_mark ]] || ! { mkdir -p -- "${complete_mark%/*}" && : >>"$complete_mark"; }; then
-    message install.complete_mark_failed "path=$complete_mark" >&2
+    ui_warn install.complete_mark_failed "path=$complete_mark"
 fi
 ui_step service "done"
 if [[ :$PATH: != *":${cli%/*}:"* ]]; then
@@ -2116,7 +2147,8 @@ if $driver_permissions; then
     udev_options=()
     if $yes; then udev_options+=(--yes); fi
     if ! "$translator" -IB "$root/scripts/udev_helper_setup.py" install "${udev_options[@]}"; then
-        message install.udev_helper_failed >&2
+        ui_warn install.udev_helper_failed
         exit 1
     fi
 fi
+completed=true
