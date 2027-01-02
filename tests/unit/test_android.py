@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import io
 import json
@@ -737,6 +738,100 @@ class RemoveTest(AndroidTest):
         self.patch(android.android_handler, "uninstall")
         self.patch(android.sys, "stdin").isatty.return_value = True
         self.elevated = self.patch(android, "run_elevated", return_value=0)
+        self.proc = self.directory / "proc"
+        (self.proc / "self").mkdir(parents=True)
+        self.patch(maintenance.cleanup, "PROC", self.proc)
+        self.mount()
+
+    def mount(self, *points):
+        """Un mountinfo simulado: la raíz y esos puntos de montaje."""
+        lines = [f"{number} 1 8:1 /origen {str(point).replace(' ', chr(92) + '040')} rw - ext4 /dev/sda1 rw\n"
+                 for number, point in enumerate(("/", *points), start=20)]
+        (self.proc / "self/mountinfo").write_text("".join(lines), encoding="utf-8")
+
+    def assert_refused(self, mounted):
+        note = self.patch(android.task_progress, "note")
+        with patch("builtins.input", return_value="s"), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(android.remove(self.host()), 1)
+        self.assertEqual([call.args[1] for call in self.elevated.call_args_list],
+                         [STOP_CONTAINER, ["remove-waydroid"]])
+        message = android.t("startmenu.android_data_mounted", paths=mounted)
+        self.assertIn(str(mounted), message)
+        self.assertIn(message, output.getvalue())
+        note.assert_called_once_with(message, keep=True)
+
+    def test_a_folder_mounted_inside_the_data_is_not_emptied(self):
+        mounted = self.data / "data/media/0/Mis fotos"
+        self.mount(mounted)
+        self.assert_refused(mounted)
+
+    def test_a_folder_mounted_on_the_data_or_inside_the_state_is_not_emptied(self):
+        for mounted in (self.data, self.state / "rootfs"):
+            with self.subTest(mounted.name):
+                self.elevated.reset_mock()
+                self.mount(mounted)
+                self.assert_refused(mounted)
+
+    def test_a_mount_is_found_behind_a_linked_parent(self):
+        parent = self.directory / "data"
+        real = self.directory / "real-data"
+        parent.rename(real)
+        parent.symlink_to(real)
+        mounted = real.resolve() / "waydroid/Fotos"
+        self.mount(mounted)
+        self.assert_refused(mounted)
+
+    def test_unreadable_mounts_keep_the_data(self):
+        note = self.patch(android.task_progress, "note")
+        mountinfo = self.proc / "self/mountinfo"
+        breakages = {
+            # El \r parte la línea de mountinfo.
+            "línea partida": lambda: self.mount(self.data / "data/media/0/Mis\rfotos"),
+            "mountinfo ilegible": mountinfo.unlink,
+        }
+        for case, breakage in breakages.items():
+            with self.subTest(case):
+                breakage()
+                self.elevated.reset_mock()
+                note.reset_mock()
+                with patch("builtins.input", return_value="s"), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(android.remove(self.host()), 1)
+                self.assertEqual([call.args[1] for call in self.elevated.call_args_list],
+                                 [STOP_CONTAINER, ["remove-waydroid"]])
+                message = android.t("startmenu.android_data_mounts_unknown")
+                self.assertNotEqual(message, "startmenu.android_data_mounts_unknown")
+                self.assertIn(message, output.getvalue())
+                note.assert_called_once_with(message, keep=True)
+
+    def test_mounts_outside_the_data_do_not_stop_the_deletion(self):
+        self.mount(self.directory, self.data.parent, f"{self.data}-otro")
+        self.assertEqual(self.remove("s")[-1], self.delete_data())
+
+    def test_the_mounts_are_read_after_the_container_has_stopped(self):
+        self.mount(self.state / "rootfs")
+
+        def elevate(host, command):
+            if command == STOP_CONTAINER:
+                self.mount()
+            return 0
+
+        self.elevated.side_effect = elevate
+        self.assertEqual(self.remove("s")[-1], self.delete_data())
+
+    def test_only_the_function_that_checks_the_mounts_deletes_recursively(self):
+        found = []
+        for name in ("bin", "lib", "scripts", "shell"):
+            for path in (ROOT / name).rglob("*"):
+                if not path.is_file() or not (path.suffix == ".py" or path.parent == ROOT / "bin"):
+                    continue
+                source = path.read_text(encoding="utf-8", errors="replace")
+                if "-rf" not in source:
+                    continue
+                for node in ast.parse(source).body:
+                    if any(isinstance(part, ast.Constant) and part.value == "-rf" for part in ast.walk(node)):
+                        found.append((path.name, getattr(node, "name", None)))
+        self.assertEqual(found, [("android.py", "data_command")])
 
     def remove(self, answer):
         with patch("builtins.input", return_value=answer), contextlib.redirect_stdout(io.StringIO()):

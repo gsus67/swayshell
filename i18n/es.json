@@ -1746,6 +1746,8 @@
   "startmenu.android_apk_unconfirmed": "«{name}» se envió a Android, pero Waydroid no permite confirmar que se haya aplicado: comprueba la versión en la aplicación.",
   "startmenu.android_data_confirm": "¿Borrar también las aplicaciones y los datos de Android? No se pueden recuperar. [s/N]",
   "startmenu.android_data_kept": "Los datos de Android se conservan; si vuelves a instalarlo, se reutilizan.",
+  "startmenu.android_data_mounted": "Los datos de Android no se han borrado porque hay algo montado en ellos y se vaciaría: {paths}. Desmóntalo y vuelve a quitar Android.",
+  "startmenu.android_data_mounts_unknown": "Los datos de Android se conservan porque no se han podido comprobar los montajes.",
   "startmenu.android_remove_confirm": "¿Quitar las aplicaciones Android y Waydroid? [S/n]",
   "startmenu.android_removed": "Android quitado.",
   "startmenu.android_removed_link_kept": "Se quitó Waydroid, pero {path} es un enlace a {target} y no se borra: esos datos siguen en el disco.",

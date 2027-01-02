@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import android_handler
+import cleanup
 from swayshell import task_progress
 from swayshell.config import ConfigError
 from swayshell.i18n import confirm, discard_typed_input, t, window_prompt
@@ -544,9 +545,21 @@ def own_data_paths():
     return [path for path in data_paths() if path.is_dir() and not path.is_symlink()]
 
 
+class MountedData(Exception):
+    """Hay algo montado en los datos de Android; args: los puntos de montaje."""
+
+
 def data_command():
-    paths = [str(path) for path in own_data_paths()]
-    return [SUDO, "--", RM, "-rf", "--one-file-system", "--", *paths] if paths else None
+    """La orden de root que borra los datos, o None sin ellos. MountedData si hay algo montado."""
+    paths = own_data_paths()
+    if not paths:
+        return None
+    # --one-file-system no para en un montaje bind del mismo sistema de archivos: rm lo vaciaría.
+    real = [os.path.realpath(path) for path in paths]
+    if mounted := sorted(point for point in cleanup.mount_points(cleanup.PROC)
+                         if any(Path(point).is_relative_to(path) for path in real)):
+        raise MountedData(*mounted)
+    return [SUDO, "--", RM, "-rf", "--one-file-system", "--", *map(str, paths)]
 
 
 def stop_container_command():
@@ -559,7 +572,7 @@ def remove(host):
         host.say("startmenu.maintenance_unavailable")
         return 1
     # Without the package there may still be data, and a container left running on it.
-    running = bool(package) or data_command() is not None
+    running = bool(package) or bool(own_data_paths())
     with task_progress.copied_output() as shown:
         if running:
             print(t("startmenu.terminal_command", command=" ".join(stop_container_command())))
@@ -583,12 +596,28 @@ def remove(host):
         warning = t("install.android_handler_remove_failed")
         print(warning)
         task_progress.note(warning, keep=True)  # The removal goes on: the data is still to be asked about.
-    if (command := data_command()) is not None and delete_data_accepted():
-        if result := run_elevated(host, command):
-            return result
-    elif command is not None:
-        print(t("startmenu.android_data_kept"))
-        task_progress.note(t("startmenu.android_data_kept"), keep=True)
+    if own_data_paths():
+        if delete_data_accepted():
+            # Los montajes se leen ahora, con el contenedor parado y justo antes de borrar.
+            try:
+                command = data_command()
+            except MountedData as error:
+                paths = ", ".join("".join(c if c.isprintable() else "?" for c in point) for point in error.args)
+                message = t("startmenu.android_data_mounted", paths=paths)
+                print(message)
+                task_progress.note(message, keep=True)
+                return 1
+            except (cleanup.CleanupError, OSError):
+                # Sin saber qué hay montado no se borra nada.
+                message = t("startmenu.android_data_mounts_unknown")
+                print(message)
+                task_progress.note(message, keep=True)
+                return 1
+            if command and (result := run_elevated(host, command)):
+                return result
+        else:
+            print(t("startmenu.android_data_kept"))
+            task_progress.note(t("startmenu.android_data_kept"), keep=True)
     # data_command() leaves links alone, so what they point to is still on the disk: say where.
     kept = [t("startmenu.android_removed_link_kept", path=path, target=os.path.realpath(path))
             for path in data_paths() if path.is_symlink()]
