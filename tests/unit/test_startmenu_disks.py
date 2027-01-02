@@ -98,6 +98,8 @@ class FakeRunner:
             return SimpleNamespace(returncode=0 if self.verify_ok else 1)
         if tool == "ntfs-3g.probe":
             return SimpleNamespace(returncode=self.probe_code)
+        if tool == "notify-send":
+            return SimpleNamespace(returncode=0)
         raise AssertionError(f"unexpected command: {args}")
 
 
@@ -1541,12 +1543,40 @@ class InterruptedFstabTests(DisksLayout):
     def test_a_restore_that_fails_is_reported_instead_of_the_interruption(self):
         plan, run, _ = self.enable(lambda args: disks.REPLACE_SCRIPT in args, signal.SIGHUP)
 
+        notices = []
+
         def failing(args, **kwargs):
             if disks.RESTORE_SCRIPT in args:
                 return SimpleNamespace(returncode=1)
+            if args[0] == disks.NOTIFY:
+                notices.append(args[-1])
             return run(args, **kwargs)
 
         self.assertEqual(disks.apply(plan, failing), 4)
+        # La terminal puede estar cerrada: el aviso sale de ella y dice dónde está la copia.
+        self.assertEqual(len(notices), 1)
+        self.assertIn(str(self.backup), notices[0])
+
+    def test_a_closed_terminal_is_undone_by_the_root_process_that_made_the_change(self):
+        """Con la terminal cerrada un sudo nuevo falla: deshace el mismo proceso que hizo el cambio."""
+        plan, _, _ = self.enable(lambda args: False, signal.SIGHUP)
+        plan["mount"] = plan["reload"] = None
+        # Sin sudo: las órdenes corren de verdad sobre los temporales.
+        with disks.RootSession(plan, elevate=()) as session:
+            def run(args, **kwargs):
+                if args[0] == disks.FINDMNT:
+                    return SimpleNamespace(returncode=0)
+                result = session(args, **kwargs)
+                if disks.REPLACE_SCRIPT in args:
+                    os.kill(session.process.pid, signal.SIGHUP)
+                    signal.raise_signal(signal.SIGHUP)
+                return result
+
+            with self.assertRaises(KeyboardInterrupt):
+                disks.apply(plan, run)
+        self.assertEqual(self.fstab.read_text(), self.ORIGINAL)
+        self.assertFalse(self.staged.exists())
+        self.assertFalse((self.mount_root / "DATOS").exists())
 
     def test_an_interrupted_removal_puts_the_line_back(self):
         line = disks.fstab_line("1234-ABCD", str(self.mount_root / "DATOS"), "exfat", 1000, 1000) + "\n"

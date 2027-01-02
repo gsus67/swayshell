@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,6 +41,7 @@ MKDIR = "/usr/bin/mkdir"
 RMDIR = "/usr/bin/rmdir"
 RM = "/usr/bin/rm"
 MOUNT = "/usr/bin/mount"
+NOTIFY = "/usr/bin/notify-send"
 # Del paquete ntfs-3g: la comprobación sin montar y el ayudante que usa «mount -t ntfs».
 NTFS_PROBE = "/usr/bin/ntfs-3g.probe"
 NTFS_HELPER = "/usr/sbin/mount.ntfs"
@@ -731,15 +733,84 @@ def signals_to(handler):
             signal.signal(number, signal.SIG_DFL if old is None else old)
 
 
+# El proceso de root de RootSession. Ignora las señales (las órdenes que lanza lo heredan) y solo
+# ejecuta pasos de la lista que llega en la primera línea: después, cada línea es un índice.
+ROOT_SESSION_SCRIPT = (
+    "import json, signal, subprocess, sys\n"
+    "for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):\n"
+    "    signal.signal(number, signal.SIG_IGN)\n"
+    "steps = json.loads(sys.stdin.readline())\n"
+    "for line in iter(sys.stdin.readline, ''):\n"
+    "    argv, data = steps[int(line)]\n"
+    "    feed = {'stdin': subprocess.DEVNULL} if data is None else {'input': data.encode('latin-1')}\n"
+    "    try:\n"
+    "        code = subprocess.run(argv, stdout=2, check=False, **feed).returncode\n"
+    "    except OSError:\n"
+    "        code = 127\n"
+    "    print(code, flush=True)\n")
+
+
+class RootSession:
+    """Un solo proceso de root para todos los pasos elevados del plan; se llama como subprocess.run.
+
+    Al cerrar la terminal se pierde la credencial de sudo y uno nuevo para deshacer fallaría: este
+    nace con el primer paso, con la terminal viva, y dura hasta el final.
+    """
+
+    def __init__(self, plan, elevate=(SUDO, "--")):
+        commands = [(plan.get("probe"), None), *plan["commands"]]
+        commands += [(plan.get(name), None)
+                     for name in ("reload", "mount", "restore", "cleanup", "unmountpoint")]
+        self.steps = [self._step(args, data) for args, data in commands if args]
+        self.elevate = elevate
+        self.process = None
+
+    @staticmethod
+    def _step(args, data):
+        return [list(args[2:]), None if data is None else data.decode("latin-1")]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.process:
+            with contextlib.suppress(OSError):
+                self.process.stdin.close()
+            self.process.stdout.close()
+            self.process.wait()
+
+    def __call__(self, args, check=False, input=None):
+        if list(args[:2]) != [SUDO, "--"]:
+            return subprocess.run(args, check=check, input=input)  # noqa: S603 - argument list from this module's plan, not elevated here, no shell
+        number = self.steps.index(self._step(args, input))
+        if self.process is None:
+            self.process = subprocess.Popen([*self.elevate, PYTHON, "-I", "-c", ROOT_SESSION_SCRIPT],  # noqa: S603 - fixed sudo (default elevate), interpreter and script, no shell
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._send(self.steps)
+        self._send(number)
+        reply = self.process.stdout.readline()
+        if not reply:
+            raise OSError("root session ended")
+        return SimpleNamespace(returncode=int(reply))
+
+    def _send(self, value):
+        self.process.stdin.write(json.dumps(value).encode() + b"\n")
+        self.process.stdin.flush()
+
+
 def apply(plan, runner):
     """Ejecuta el plan sin que una interrupción lo deje a medias.
 
-    La señal solo se anota: el paso en curso termina (su proceso la recibe y decide), no se empieza
-    otro y se deshace lo hecho. Se propaga como KeyboardInterrupt si no queda nada que avisar.
+    La señal solo se anota: el paso en curso termina, no se empieza otro y se deshace lo hecho. Se
+    propaga como KeyboardInterrupt si no queda nada que avisar. Si no se confirma la restauración,
+    avisa además con una notificación: la terminal puede estar ya cerrada.
     """
     received = []
     with signals_to(lambda *_: received.append(True)):
         code = apply_steps(plan, runner, received)
+        if code == 4:
+            notice = t("startmenu.disks_restore_failed_notice", fstab=plan["fstab"], backup=plan["backup"])
+            run_step(runner, [NOTIFY, "--", "swayshell", notice.replace("\\", "\\\\")])
     if received and code in (1, 5, NTFS_UNCHECKED):
         raise KeyboardInterrupt
     return code
@@ -1163,6 +1234,7 @@ def confirm_yes(key):
 def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, staged=STAGED,
         mount_root=MOUNT_ROOT, runner=None, selinux=None):
     """Confirma en el terminal y aplica el cambio. Devuelve None si se cancela."""
+    elevated = runner is None  # Con un runner propio (las pruebas) no se crea el proceso de root.
     runner = runner or subprocess.run
     if action == REPAIR_ICONS:
         return repair_icons(value, runner=runner, mount_root=mount_root, **(selinux or {}))
@@ -1202,7 +1274,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
                 else confirm("startmenu.terminal_confirm"))
     if not accepted:
         return None
-    result = apply(plan, runner)
+    with RootSession(plan) if elevated else contextlib.nullcontext(runner) as session:
+        result = apply(plan, session)
     print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed",
              FSTAB_CHANGED: "startmenu.disks_fstab_changed",
              CLEANUP_FAILED: "startmenu.disks_cleanup_failed",

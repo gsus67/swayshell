@@ -2171,6 +2171,7 @@
   "security.probe_failed": "Could not read the automatic login state, so it is unknown whether it is enabled. Read it again. If it keeps failing, check the file /etc/sddm.conf.d/zz-swayshell-autologin.conf as administrator. If it is a link or this panel did not write it, disabling here does not remove it: if you do not want it, delete it in a terminal with: sudo rm -i /etc/sddm.conf.d/zz-swayshell-autologin.conf",
   "security.retry": "Read the state again",
   "startmenu.disks_restore_failed": "The operation failed and restoration of /etc/fstab could not be confirmed. Check the file and its backup before restarting.",
+  "startmenu.disks_restore_failed_notice": "Could not confirm that {fstab} was restored: it may still hold the change. The previous copy is at {backup}. Check it before restarting.",
   "startmenu.disks_backup_failed": "Could not back up /etc/fstab. The file was not changed.",
   "startmenu.disks_fstab_changed": "/etc/fstab changed after it was read to prepare the change (while waiting for confirmation or during the earlier steps). The file was not modified; try again.",
   "startmenu.disks_cleanup_failed": "The operation failed. /etc/fstab was not modified, but the temporary file /etc/fstab.swayshell.new, and the mount point folder if the operation had created one, could not be removed; remove them by hand.",
