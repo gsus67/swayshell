@@ -29,6 +29,7 @@ from tests.unit.profile_env import isolate_profile
 
 # isort: split
 from tests.unit.probe_process import end_group, group_running, popen_in_group, reap
+from tests.unit.signal_probe import FAKE_CHILD, signal_group
 
 MODULE = ROOT / "shell/modules/startmenu"
 ARCH_SIGNATURES = (
@@ -4248,3 +4249,74 @@ class ExeLauncherTests(unittest.TestCase):
             [shutil.which("shellcheck"), str(self.launcher)], capture_output=True, text=True, check=False, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+# Carga maintenance.py (argv[2]) con todo lo externo simulado: cada orden es el hijo falso.
+SIGNAL_DRIVER = """import runpy, subprocess, sys
+from pathlib import Path
+folder, module, child, mode = sys.argv[1:]
+helper = runpy.run_path(module, run_name="signal_probe_maintenance")
+run = subprocess.run
+
+
+def fake(args, **_options):
+    name = "makepkg" if mode == "aur" else args[0]
+    return run([sys.executable, "-I", "-c", child, folder, name], check=False)
+
+
+def fetched(args, *_args, **_options):
+    (Path(args[-1]) / ".git").mkdir(parents=True)
+    return 0
+
+
+built = iter([None, "yay"])
+function = helper["ensure_aur_helper" if mode == "aur" else "execute_tools_update"]
+function.__globals__.update(
+    aur_helper=lambda: next(built), package_context=lambda *_: (helper["PACMAN"],),
+    package_names=lambda *_: [], available=lambda *_: True, probe=lambda *_: True,
+    confirm_command=fetched, confirm=lambda *_: True, recipe_files=lambda *_: [],
+    recipe_rows=lambda *_: [], mise_binary=lambda: None,
+    tool_update_steps=lambda: [("AUR", ["first"]), ("Flatpak", ["second"])])
+subprocess.run = fake
+try:
+    function()
+except KeyboardInterrupt:
+    print("INTERRUPTED")
+    sys.exit(3)
+"""
+
+
+class TransactionSignalTests(unittest.TestCase):
+    """Ctrl+C o cerrar el terminal no cortan una compilación con instalación ni una actualización."""
+
+    def interrupted(self, mode, ready, signum):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        status, output = signal_group(
+            [sys.executable, "-B", "-c", SIGNAL_DRIVER, str(folder), str(MODULE / "maintenance.py"),
+             FAKE_CHILD, mode],
+            folder / f"{ready}.started", signum, env={**os.environ, "TMPDIR": str(folder)})
+        return folder, status, output
+
+    def test_the_helper_build_and_each_tool_update_end_and_nothing_else_starts(self):
+        for mode, name in (("aur", "makepkg"), ("tools", "first")):
+            for signum in (signal.SIGINT, signal.SIGHUP):
+                with self.subTest(mode=mode, signal=signum.name):
+                    folder, status, output = self.interrupted(mode, name, signum)
+                    self.assertTrue((folder / f"{name}.done").exists(), output)
+                    self.assertFalse((folder / "second.started").exists(), output)
+                    self.assertEqual(status, 3, output)
+
+    def test_a_hang_up_or_a_termination_of_this_program_waits_for_the_command(self):
+        held = runpy.run_path(str(MODULE / "maintenance.py"))["interrupt_held"]
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                # Sin el aplazamiento lo recibe este manejador en mitad de la orden.
+                previous = signal.signal(signum, lambda *_: self.fail("the signal was not held"))
+                self.addCleanup(signal.signal, signum, previous)
+                mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+                ended = []
+                with self.assertRaises(KeyboardInterrupt), held():
+                    signal.raise_signal(signum)
+                    ended.append(True)
+                self.assertEqual(ended, [True])
+                self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, ()), mask)

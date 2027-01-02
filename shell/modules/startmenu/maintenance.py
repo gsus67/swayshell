@@ -1542,8 +1542,9 @@ def ensure_aur_helper():
         print("\n".join(rows))
         if not confirm("startmenu.aur_build_helper"):
             return None
-        result = subprocess.run(  # noqa: S603 - fixed makepkg argv, run only after the user confirms
-            [MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)
+        with interrupt_held():  # --install ends in a pacman transaction
+            result = subprocess.run(  # noqa: S603 - fixed makepkg argv, run only after the user confirms
+                [MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)
         return result.returncode if result.returncode or aur_helper() else 1
 
 
@@ -2888,23 +2889,31 @@ def refresh_timezone(zone):
 
 @contextmanager
 def interrupt_held():
-    """Holds Ctrl-C while a command runs and raises KeyboardInterrupt once it has ended.
+    """Holds Ctrl-C, hangup and termination while a command runs and raises KeyboardInterrupt once it has ended.
 
     Ctrl-C reaches the whole foreground group, the command included, which ends or finishes as it sees fit.
     subprocess.run, on an exception, kills its child with SIGKILL: with `sudo` that leaves the script that
     root runs (and dnf5 under it) alone, orphaned, half way through a transaction. So the signal is only
     noted here (a handler, not SIG_IGN, which the child would inherit) and the wait is not interrupted.
+    A closed terminal sends SIGHUP to the whole group too: it is also blocked, a mask the command inherits,
+    so that it stays pending there instead of ending the command half way.
     """
     received = []
+    previous = {}
     try:
-        previous = signal.signal(signal.SIGINT, lambda _number, _frame: received.append(True))
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            previous[number] = signal.signal(number, lambda *_: received.append(True))
     except ValueError:  # outside the main thread no handler can be set
         yield
         return
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
     try:
         yield
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_DFL if previous is None else previous)
+        # Unblocked while the handler is still set: a pending hangup is noted, not obeyed.
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        for number, handler in previous.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
     if received:
         raise KeyboardInterrupt
 
@@ -3476,7 +3485,8 @@ def execute_tools_update():
         return 1
     status = 0
     for _, args in steps:
-        result = subprocess.run(args, cwd=home, check=False)  # noqa: S603 - confirmed fixed update arguments
+        with interrupt_held():  # an interrupted step is the last one that is started
+            result = subprocess.run(args, cwd=home, check=False)  # noqa: S603 - confirmed fixed update arguments
         status = status or result.returncode
     return status
 
