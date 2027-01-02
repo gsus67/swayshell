@@ -1442,7 +1442,7 @@ const valid = [
     "Ana.Ruiz",
     "Root",
     "usuario@dominio",
-    "ana.perez@ejemplo.es",
+    "ana.perez@example.com",
     "DOMINIO\\ana",
     "1user",
     ".oculto",
