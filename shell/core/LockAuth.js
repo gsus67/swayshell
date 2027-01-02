@@ -2,7 +2,12 @@
 // Passwords are never persisted, logged, or placed in argv or environment.
 var SYSTEMD_RUN_PATH = "/usr/bin/systemd-run";
 var UNIX_CHKPWD_PATHS = ["/usr/bin/unix_chkpwd", "/usr/sbin/unix_chkpwd"];
-var USERNAME_RE = /^[a-z_][a-z0-9_-]*\$?$/;
+var MAX_USERNAME_LENGTH = 256;
+// Caracteres no permitidos en nombres NSS/passwd: control, espacios, "/" y ":".
+// El nombre se pasa como argumento directo (sin shell), así que se admiten
+// mayúsculas, puntos y nombres de dominio (p. ej. usuario@dominio).
+var INVALID_USERNAME_CHAR_RE = /[\x00-\x1f\x7f-\x9f\s\/:]/;
+var ALL_DIGITS_RE = /^[0-9]+$/;
 var RETRY_DELAY_MS = 2000;
 var AUTH_TIMEOUT_MS = 10000;
 // Plazo de la comprobación de herramientas al bloquear (pasado el cual se recurre al respaldo),
@@ -16,7 +21,13 @@ var _pending = "";
 var _sent = false;
 
 function validUsername(name) {
-    return typeof name === "string" && name.length > 0 && name.length <= 64 && USERNAME_RE.test(name);
+    if (typeof name !== "string" || name.length === 0 || name.length > MAX_USERNAME_LENGTH)
+        return false;
+    if (name === "." || name === ".." || name[0] === "-")
+        return false;
+    if (ALL_DIGITS_RE.test(name))
+        return false;
+    return !INVALID_USERNAME_CHAR_RE.test(name);
 }
 
 function resolveUsername(probedUser, userEnv, lognameEnv) {
@@ -35,11 +46,14 @@ function authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked,
 }
 
 // Qué debe hacer el bloqueo según las comprobaciones hechas hasta ahora:
-// "fallback" si ya falta una herramienta (sin esperar a la otra), "lock" si las dos están
-// comprobadas y presentes, "wait" si aún falta alguna comprobación.
-function lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath) {
+// "fallback" si ya falta una herramienta o no hay nombre de usuario válido tras
+// comprobarlo, "lock" si las herramientas están presentes y hay nombre válido,
+// "wait" si aún falta alguna comprobación.
+function lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath, usernamePending, username) {
     if (authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath))
         return "fallback";
+    if (username !== undefined && !validUsername(username))
+        return Boolean(usernamePending) ? "wait" : "fallback";
     return Boolean(systemdRunChecked) && Boolean(helperChecked) ? "lock" : "wait";
 }
 

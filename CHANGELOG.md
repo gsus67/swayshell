@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Desbloqueo con nombres de usuario NSS válidos** (#719). La pantalla de bloqueo nativa ahora admite
+  nombres con mayúsculas, puntos, dominio (`usuario@dominio`) y hasta 256 caracteres, rechazando solo
+  valores vacíos, de más de 256 caracteres, `.`, `..`, solo numéricos, con guion inicial o con caracteres
+  de control, espacios, `/` o `:`. Si no hay un nombre de usuario válido tras comprobar `id -un`, se
+  recurre al respaldo (`swaylock`) antes de tomar el bloqueo nativo.
+
 ## v0.1.150
 
 - **Borrar los datos de Android ya no vacía carpetas montadas dentro** (#718). Si hay algo montado en ellos
