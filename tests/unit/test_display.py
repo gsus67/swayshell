@@ -34,6 +34,7 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import (
     ending_groups_on_stop,
     lock_within,
+    popen_in_group,
     quiet_since_last_mark,
     run_in_group,
 )
@@ -452,6 +453,46 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("model: panel.outputs.filter(output => output.name === panel.chosen)", panel)
         for gone in ("displaySide", "display.place_", "panel.arrange("):
             self.assertNotIn(gone, panel)
+
+
+# Titular del cerrojo del brillo con una herramienta viva. Argumentos: el CLI, dónde anotar el PID de la
+# herramienta, cuánto dura y la señal que se envía a sí mismo nada más crearla (0: ninguna, la envían fuera).
+LOCK_HOLDER = '''
+import signal, subprocess, sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+cli_path, pidfile, seconds, starting = sys.argv[1:]
+spec = spec_from_file_location("display_cli", cli_path)
+cli = module_from_spec(spec)
+spec.loader.exec_module(cli)
+# Aunque las pruebas se lancen con nohup o en segundo plano, que las señales no lleguen ignoradas.
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+signal.signal(signal.SIGINT, signal.default_int_handler)
+original = subprocess.Popen._execute_child
+
+
+def execute_child(process, *args, **kwargs):
+    original(process, *args, **kwargs)
+    Path(pidfile).write_text(str(process.pid))
+    if int(starting):
+        signal.raise_signal(int(starting))
+
+
+subprocess.Popen._execute_child = execute_child
+with cli.brightness_lock():
+    cli.default_tool(["/usr/bin/sleep", seconds], 60)
+'''
+
+
+def started_tool(pidfile):
+    """PID de la herramienta del titular, cuando ya está en marcha."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            return int(pidfile.read_text())
+        except (OSError, ValueError):
+            time.sleep(0.01)
+    raise TimeoutError("La herramienta del titular no arrancó")
 
 
 # Sustituye a display_cli.py: registra las escrituras y sigue el guion de cada caso.
@@ -3550,6 +3591,30 @@ class BrightnessTests(unittest.TestCase):
                 # No quedan ni el temporizador ni su manejador.
                 self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
                 self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+
+    def test_a_stopped_holder_ends_its_tool_before_releasing_the_brightness_lock(self):
+        # El panel mata al CLI con SIGTERM al cerrarse; la señal también puede caer mientras arranca la herramienta.
+        descriptor = self.module_lock()
+        for signum, starting in itertools.product((signal.SIGTERM, signal.SIGHUP, signal.SIGINT), (False, True)):
+            with self.subTest(signum=signum, starting=starting), tempfile.TemporaryDirectory() as folder:
+                pidfile = Path(folder) / "pid"
+                holder = Path(folder) / "holder.py"
+                holder.write_text(LOCK_HOLDER)
+                # Al arrancar subprocess.run aún no puede matarla: se espera a que acabe, así que dura poco.
+                seconds = "1" if starting else "60"
+                with popen_in_group([sys.executable, str(holder), str(MODULE_DIR / "display_cli.py"), str(pidfile),
+                                     seconds, str(int(signum) if starting else 0)]) as process:
+                    child = started_tool(pidfile)
+                    if not starting:
+                        # Margen para que Popen termine de arrancar: ese otro caso lo provoca el titular.
+                        time.sleep(0.2)
+                        process.send_signal(signum)
+                    lock_within(descriptor, 10)
+                    # En cuanto el cerrojo queda libre, la herramienta ya está muerta y recogida.
+                    alive = Path(f"/proc/{child}").exists()
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    self.assertFalse(alive)
+                    self.assertEqual(process.wait(timeout=10), 128 + signum)
 
     def test_ddcutil_does_not_run_without_external_monitors(self):
         only_laptop = FakeSway(outputs=OUTPUTS[:1])

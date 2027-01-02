@@ -57,7 +57,7 @@ import subprocess
 import sys
 import time
 import unicodedata
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
@@ -94,8 +94,11 @@ VERIFY_DELAY_SECONDS = 0.2
 
 # La detección de ddcutil recorre todos los buses: tarda más que una lectura.
 DETECT_TIMEOUT_SECONDS = 20
-# Lo que una orden de brillo espera a que acabe otra: lo que tarda una lectura con los plazos agotados.
-BRIGHTNESS_LOCK_SECONDS = DETECT_TIMEOUT_SECONDS + 5 * TIMEOUT_SECONDS
+# Lo que una orden de brillo espera a que acabe otra: la lectura más larga con los plazos agotados
+# (swaymsg, detect y, por cada pantalla, brightnessctl o getvcp).
+BRIGHTNESS_LOCK_SECONDS = TIMEOUT_SECONDS + DETECT_TIMEOUT_SECONDS + MAX_OUTPUTS * TIMEOUT_SECONDS
+# Las señales con las que se para una orden de brillo: el panel manda SIGTERM al cerrarse.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 MAX_I2C_BUSES = 64
 MAX_BACKLIGHTS = 16
 I2C_DEV_DIR = Path("/dev")
@@ -630,13 +633,22 @@ def lock_expired(signum, frame):
     raise TimeoutError
 
 
+def stop_requested(signum, frame):
+    """Convierte la señal en una salida que deja a `subprocess.run` matar y esperar a su herramienta."""
+    # Una segunda señal no debe cortar esa espera.
+    for other in STOP_SIGNALS:
+        signal.signal(other, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
 @contextmanager
 def brightness_lock():
     """Una lectura o escritura del brillo cada vez: una lectura no cae en medio de otra orden.
 
     Cerrojo sobre el directorio del módulo, abierto solo para lectura: no se crea nada, y no es el de
     `output_lock`, así que un monitor lento no detiene los cambios de pantallas. La espera es bloqueante
-    (respeta mejor el orden de llegada que reintentar) y la corta una alarma.
+    (respeta mejor el orden de llegada que reintentar) y la corta una alarma. Con el cerrojo tomado, las
+    señales de parada no lo sueltan hasta que la herramienta en marcha haya terminado.
     """
     descriptor = None
     try:
@@ -651,7 +663,21 @@ def brightness_lock():
                 signal.signal(signal.SIGALRM, previous)
         except OSError:
             raise DisplayError(ERROR_BRIGHTNESS) from None
-        yield
+        previous_handlers = {}
+        try:
+            for signum in STOP_SIGNALS:
+                if signal.getsignal(signum) != signal.SIG_IGN:
+                    previous_handlers[signum] = signal.signal(signum, stop_requested)
+            yield
+        except SystemExit:
+            # Si la señal cayó al arrancar una herramienta, `subprocess.run` no llegó a tenerla: se espera.
+            with suppress(ChildProcessError):
+                while True:
+                    os.wait()
+            raise
+        finally:
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)
     finally:
         if descriptor is not None:
             os.close(descriptor)
