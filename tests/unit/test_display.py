@@ -456,31 +456,28 @@ class ManifestTests(unittest.TestCase):
 
 
 # Titular del cerrojo del brillo con una herramienta viva. Argumentos: el CLI, dónde anotar el PID de la
-# herramienta, cuánto dura y la señal que se envía a sí mismo nada más crearla (0: ninguna, la envían fuera).
+# herramienta y «1» para que esta sobreviva al titular (sin `die_with_parent`).
 LOCK_HOLDER = '''
-import signal, subprocess, sys
+import subprocess, sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-cli_path, pidfile, seconds, starting = sys.argv[1:]
+cli_path, pidfile, survives = sys.argv[1:]
 spec = spec_from_file_location("display_cli", cli_path)
 cli = module_from_spec(spec)
 spec.loader.exec_module(cli)
-# Aunque las pruebas se lancen con nohup o en segundo plano, que las señales no lleguen ignoradas.
-signal.signal(signal.SIGHUP, signal.SIG_DFL)
-signal.signal(signal.SIGINT, signal.default_int_handler)
+if survives == "1":
+    cli.die_with_parent = lambda: None
 original = subprocess.Popen._execute_child
 
 
 def execute_child(process, *args, **kwargs):
     original(process, *args, **kwargs)
     Path(pidfile).write_text(str(process.pid))
-    if int(starting):
-        signal.raise_signal(int(starting))
 
 
 subprocess.Popen._execute_child = execute_child
 with cli.brightness_lock():
-    cli.default_tool(["/usr/bin/sleep", seconds], 60)
+    cli.default_tool(["/usr/bin/sleep", "60"], 60)
 '''
 
 
@@ -493,6 +490,15 @@ def started_tool(pidfile):
         except (OSError, ValueError):
             time.sleep(0.01)
     raise TimeoutError("La herramienta del titular no arrancó")
+
+
+def running(pid):
+    """Si el proceso sigue vivo: ni desaparecido ni a la espera de que lo recojan."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return not state.startswith(("Z", "X"))
 
 
 # Sustituye a display_cli.py: registra las escrituras y sigue el guion de cada caso.
@@ -3592,29 +3598,36 @@ class BrightnessTests(unittest.TestCase):
                 self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
                 self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
 
-    def test_a_stopped_holder_ends_its_tool_before_releasing_the_brightness_lock(self):
-        # El panel mata al CLI con SIGTERM al cerrarse; la señal también puede caer mientras arranca la herramienta.
+    def test_a_killed_holder_does_not_release_the_brightness_lock_while_its_tool_lives(self):
+        # El panel manda SIGTERM y acto seguido SIGKILL: el CLI no llega a limpiar nada.
         descriptor = self.module_lock()
-        for signum, starting in itertools.product((signal.SIGTERM, signal.SIGHUP, signal.SIGINT), (False, True)):
-            with self.subTest(signum=signum, starting=starting), tempfile.TemporaryDirectory() as folder:
+        signals = ((signal.SIGKILL,), (signal.SIGTERM, signal.SIGKILL))
+        for sent, survives in itertools.product(signals, (True, False)):
+            with self.subTest(sent=sent, survives=survives), tempfile.TemporaryDirectory() as folder:
                 pidfile = Path(folder) / "pid"
                 holder = Path(folder) / "holder.py"
                 holder.write_text(LOCK_HOLDER)
-                # Al arrancar subprocess.run aún no puede matarla: se espera a que acabe, así que dura poco.
-                seconds = "1" if starting else "60"
                 with popen_in_group([sys.executable, str(holder), str(MODULE_DIR / "display_cli.py"), str(pidfile),
-                                     seconds, str(int(signum) if starting else 0)]) as process:
+                                     str(int(survives))]) as process:
                     child = started_tool(pidfile)
-                    if not starting:
-                        # Margen para que Popen termine de arrancar: ese otro caso lo provoca el titular.
-                        time.sleep(0.2)
+                    for signum in sent:
                         process.send_signal(signum)
-                    lock_within(descriptor, 10)
-                    # En cuanto el cerrojo queda libre, la herramienta ya está muerta y recogida.
-                    alive = Path(f"/proc/{child}").exists()
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
-                    self.assertFalse(alive)
-                    self.assertEqual(process.wait(timeout=10), 128 + signum)
+                    self.assertIn(process.wait(timeout=10), [-signum for signum in sent])
+                    try:
+                        if survives:
+                            with self.assertRaises(BlockingIOError):
+                                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            self.assertTrue(running(child))
+                            os.kill(child, signal.SIGKILL)
+                        else:
+                            # `die_with_parent`: la herramienta no queda huérfana.
+                            deadline = time.monotonic() + 10
+                            while running(child):
+                                self.assertLess(time.monotonic(), deadline)
+                                time.sleep(0.01)
+                        lock_within(descriptor, 10)
+                    finally:
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
 
     def test_ddcutil_does_not_run_without_external_monitors(self):
         only_laptop = FakeSway(outputs=OUTPUTS[:1])
