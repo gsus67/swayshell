@@ -146,6 +146,23 @@ def session_manager(base):
         return False
 
 
+def known_helper(base):
+    """Ayudantes que el núcleo no deja inspeccionar.
+
+    sway lleva capacidades, fusermount3 es setuid, ssh-agent se declara no volcable y
+    gnome-keyring-daemon (comm cortado a 15 caracteres) puede llevar capacidades de archivo.
+    """
+    try:
+        comm = (base / "comm").read_text(encoding="ascii").strip()
+        fields = (base / "status").read_bytes().splitlines()
+        user_ids = next(line.split()[1:] for line in fields if line.startswith(b"Uid:"))
+    except (OSError, ValueError, StopIteration):
+        return False
+    user = str(os.getuid()).encode()
+    return ((comm in ("sway", "ssh-agent", "gnome-keyring-d") and user_ids == [user] * 4)
+            or (comm == "fusermount3" and user_ids[:2] == [user, b"0"]))
+
+
 def open_targets(proc):
     """Include user processes, their mappings and mount points. Unknown means in use."""
     try:
@@ -169,7 +186,7 @@ def open_targets(proc):
                 except MISSING:
                     continue
             except PermissionError:
-                if not session_manager(base):
+                if not (session_manager(base) or known_helper(base)):
                     return None
     except (OSError, StopIteration, CleanupError):
         return None

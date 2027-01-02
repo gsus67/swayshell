@@ -141,6 +141,28 @@ class LocalCleanupTests(unittest.TestCase):
         self.assertTrue(lock.is_file())
         self.assertTrue(alias.is_symlink())
 
+    def test_privileged_session_processes_do_not_block_cache_cleanup(self):
+        cache = self.cache_dir("selected")
+        cleanup.set_mark("selected", True)
+        proc = self.root / "proc"
+        (proc / "self").mkdir(parents=True)
+        (proc / "self/mountinfo").write_text("1 0 0:1 / / rw - tmpfs tmpfs rw\n")
+        uid = os.getuid()
+        for pid, comm, uids in ((100, "sway", (uid,) * 4), (101, "fusermount3", (uid, 0, 0, 0))):
+            base = proc / str(pid)
+            base.mkdir()
+            (base / "comm").write_text(comm + "\n")
+            (base / "status").write_text("Uid:\t" + "\t".join(map(str, uids)) + "\n")
+        real_open_targets = cleanup.open_targets
+        with (patch.object(cleanup, "open_targets", side_effect=lambda _proc: real_open_targets(proc)),
+              patch.object(cleanup, "process_paths", side_effect=PermissionError),
+              patch.object(cleanup, "available", return_value=False),
+              patch.object(cleanup.task_progress, "active", return_value=self.root),
+              patch.object(cleanup.task_progress, "ask", return_value=True),
+              patch.object(cleanup.task_progress, "note"), contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(cleanup.terminal("cache"), 0)
+        self.assertFalse(cache.exists())
+
     def test_marks_reject_paths_links_and_control_characters(self):
         for name in ("../outside", "..", "/absolute", "line\nbreak", "\x1b[31m", "look\u202elater"):
             with self.subTest(name=name), self.assertRaises(cleanup.CleanupError):
@@ -199,6 +221,22 @@ class ProcessTests(unittest.TestCase):
             (base / "exe").unlink()
             (base / "exe").symlink_to("/usr/lib/systemd/systemd")
             self.assertIsNotNone(cleanup.open_targets(self.proc))
+
+    def test_unreadable_helpers_are_only_accepted_by_name_and_uid(self):
+        uid = os.getuid()
+        user, setuid = (uid,) * 4, (uid, 0, 0, 0)
+        base = self.process(100, uid)
+        other = (uid, uid + 1, uid, uid)
+        cases = (("sway", user, True), ("fusermount3", setuid, True), ("sway", setuid, False),
+                 ("ssh-agent", user, True), ("gnome-keyring-d", user, True),
+                 ("ssh-agent", other, False), ("gnome-keyring-d", other, False),
+                 ("fusermount3", user, False), ("editor", user, False))
+        with patch.object(cleanup, "process_paths", side_effect=PermissionError):
+            for comm, uids, accepted in cases:
+                with self.subTest(comm=comm, uids=uids):
+                    (base / "comm").write_text(comm + "\n")
+                    (base / "status").write_text("Uid:\t" + "\t".join(map(str, uids)) + "\n")
+                    self.assertEqual(cleanup.open_targets(self.proc) is not None, accepted)
 
 
 class SystemCleanupTests(unittest.TestCase):
