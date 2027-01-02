@@ -10,10 +10,12 @@ servicio. La reparación de iconos (etiqueta SELinux de un /mnt/<nombre>) sigue
 la misma regla.
 """
 
+import contextlib
 import json
 import os
 import re
 import shlex
+import signal
 import socket
 import stat
 import subprocess
@@ -465,12 +467,52 @@ REPLACE_SCRIPT = (
     "    current = handle.read()\n"
     "if current != sys.stdin.buffer.read():\n"
     f"    sys.exit({FSTAB_CHANGED})\n"
-    "os.replace(staged, fstab)\n")
+    # El contenido llega al disco antes que el nombre, y el nombre antes de dar el cambio por hecho.
+    "with open(staged, 'rb') as handle:\n"
+    "    os.fsync(handle.fileno())\n"
+    "os.replace(staged, fstab)\n"
+    "folder = os.open(os.path.dirname(fstab), os.O_RDONLY)\n"
+    "try:\n"
+    "    os.fsync(folder)\n"
+    "finally:\n"
+    "    os.close(folder)\n")
+
+# Restaura la copia sin truncar fstab: temporal en su misma carpeta, con sus permisos y su etiqueta de
+# SELinux, fsync y renombrado atómico.
+RESTORE_SCRIPT = (
+    "import os, sys, tempfile\n"
+    "backup, fstab = sys.argv[1:3]\n"
+    "with open(backup, 'rb') as handle:\n"
+    "    previous = handle.read()\n"
+    "fd, staged = tempfile.mkstemp(prefix='fstab.swayshell.', dir=os.path.dirname(fstab))\n"
+    "try:\n"
+    "    with os.fdopen(fd, 'wb') as handle:\n"
+    "        handle.write(previous)\n"
+    "        handle.flush()\n"
+    "        os.fchmod(fd, 0o644)\n"
+    "        try:\n"
+    "            os.setxattr(fd, 'security.selinux', os.getxattr(fstab, 'security.selinux'))\n"
+    "        except OSError:\n"
+    "            pass\n"
+    "        os.fsync(fd)\n"
+    "    os.replace(staged, fstab)\n"
+    "except BaseException:\n"
+    "    os.unlink(staged)\n"
+    "    raise\n"
+    "folder = os.open(os.path.dirname(fstab), os.O_RDONLY)\n"
+    "try:\n"
+    "    os.fsync(folder)\n"
+    "finally:\n"
+    "    os.close(folder)\n")
 
 
 def replace_step(staged, fstab, original):
     return ([SUDO, "--", PYTHON, "-I", "-c", REPLACE_SCRIPT, str(fstab), str(staged)],
             original.encode())
+
+
+def restore_step(backup, fstab):
+    return [SUDO, "--", PYTHON, "-I", "-c", RESTORE_SCRIPT, str(backup), str(fstab)]
 
 
 def verify_step(fstab):
@@ -572,7 +614,7 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         "verify": verify_step(fstab),
         "reload": reload,
         "mount": mount,
-        "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "restore": restore_step(backup, fstab),
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": [SUDO, "--", RMDIR, "--", str(point)],
         "created": created,
@@ -597,7 +639,7 @@ def build_repair(uuid, text, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
                      (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
         "mount": None,
-        "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "restore": restore_step(backup, fstab),
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": None,
         "created": False,
@@ -631,7 +673,7 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "verify": verify_step(fstab),
         "reload": [SUDO, "--", SYSTEMCTL, "daemon-reload"],
         "mount": None,
-        "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "restore": restore_step(backup, fstab),
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": None,
         "created": False,
@@ -673,8 +715,38 @@ def run_verify(runner, args, absent):
         return None
 
 
+@contextlib.contextmanager
+def signals_to(handler):
+    """Ctrl+C, terminal cerrado y orden de cierre van a handler mientras dura el bloque."""
+    previous = {}
+    try:
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            previous[number] = signal.signal(number, handler)
+    except ValueError:  # fuera del hilo principal no se pueden instalar manejadores
+        pass
+    try:
+        yield
+    finally:
+        for number, old in previous.items():
+            signal.signal(number, signal.SIG_DFL if old is None else old)
+
+
 def apply(plan, runner):
-    """Ejecuta el plan. Antes de reemplazar fstab no hay nada que restaurar; después, sí.
+    """Ejecuta el plan sin que una interrupción lo deje a medias.
+
+    La señal solo se anota: el paso en curso termina (su proceso la recibe y decide), no se empieza
+    otro y se deshace lo hecho. Se propaga como KeyboardInterrupt si no queda nada que avisar.
+    """
+    received = []
+    with signals_to(lambda *_: received.append(True)):
+        code = apply_steps(plan, runner, received)
+    if received and code in (1, 5, NTFS_UNCHECKED):
+        raise KeyboardInterrupt
+    return code
+
+
+def apply_steps(plan, runner, received):
+    """Ejecuta los pasos. Antes de reemplazar fstab no hay nada que restaurar; después, sí.
 
     El paso de reemplazo (REPLACE_SCRIPT) compara /etc/fstab con el texto con el que se preparó
     el cambio y lo sustituye en el mismo comando elevado, sin pasos intermedios entre ambas
@@ -699,12 +771,21 @@ def apply(plan, runner):
         return restored and cleaned
 
     def abort(restore, done, failed):
-        return done if clean(restore) else failed
+        # Deshacer no se interrumpe: los procesos heredan las señales ignoradas.
+        with signals_to(signal.SIG_IGN):
+            return done if clean(restore) else failed
+
+    def undo():
+        if replaced:
+            return abort(True, 1, 4)
+        return abort(False, 1, CLEANUP_FAILED)
 
     if plan.get("probe"):
         result = run_step(runner, plan["probe"])
         if not succeeded(result):
             return NTFS_PROBE_CODES.get(getattr(result, "returncode", None), NTFS_UNCHECKED)
+        if received:
+            return 5
     # El paso de reemplazo lleva por entrada el fstab con el que se preparó el cambio.
     absent = absent_sources(plan["commands"][-1][1].decode("utf-8"))
     for args, data in plan["commands"]:
@@ -718,19 +799,23 @@ def apply(plan, runner):
                 # Otro fallo del paso (o sin respuesta si no se pudo ejecutar): el renombrado del archivo
                 # preparado es lo último que hace el comando; si ese archivo ya no existe, se reemplazó.
                 replaced = not plan["staged"].exists()
-            return abort(True, 1, 4) if replaced else abort(False, 1, CLEANUP_FAILED)
+            return undo()
         backed_up = backed_up or args == backup_args
         replaced = replaced or args == replace_args
         if MKDIR in args and plan.get("created"):
             point_created = True
-    if not succeeded(run_verify(runner, plan["verify"], absent)):
+        if received:
+            return undo() if backed_up else 5
+    if not succeeded(run_verify(runner, plan["verify"], absent)) or received:
         return abort(True, 1, 4)
     reload = plan.get("reload")
-    if (reload and not succeeded(run_step(runner, reload))) or (
+    # Una señal durante el montaje que termina bien ya no deshace nada.
+    if (reload and not succeeded(run_step(runner, reload))) or received or (
             plan.get("mount") and not succeeded(run_step(runner, plan["mount"]))):
         code = abort(True, 1, 4)
         if reload:
-            run_step(runner, reload)  # Para que systemd olvide la línea retirada.
+            with signals_to(signal.SIG_IGN):
+                run_step(runner, reload)  # Para que systemd olvide la línea retirada.
         return code
     return 0
 
