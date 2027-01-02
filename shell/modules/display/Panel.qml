@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import qs.core
 import qs.ui
+import "Brightness.js" as Brightness
 import "Geometry.js" as Geometry
 
 Item {
@@ -89,15 +90,15 @@ Item {
     property var brightness: []
     // La última lectura del brillo falló (no el monitor): no se culpa a los monitores de no tener control.
     property bool brightnessReadFailed: false
-    // Último fallo al cambiar el brillo, {name, key}: solo se muestra en el monitor afectado.
-    property var brightnessError: null
+    // Último fallo al cambiar el brillo de cada monitor, {name: clave}: solo se muestra en el afectado.
+    property var brightnessErrors: ({})
     // Pantallas encendidas con su identidad (conector, fabricante, modelo y serie): cambiar un monitor
     // por otro en el mismo conector también obliga a leer el brillo de nuevo.
     property string brightnessSeen: "[]"
     // Se pidió leer mientras se leía o se escribía: se lee otra vez al terminar.
     property bool brightnessAgain: false
-    // Cambio pedido mientras se leía o se escribía: {item, percent}. Solo se guarda el último.
-    property var brightnessNext: null
+    // Cambios pedidos y aún sin escribir: de cada monitor solo se guarda el último (Brightness.js).
+    property var brightnessQueue: ({})
     // Un monitor desconectado deja de estar elegido: al volver no le quita el sitio al que se usa.
     onOutputsChanged: {
         if (!outputs.some(output => output.name === selectedName))
@@ -106,7 +107,7 @@ Item {
             .map(output => [output.name, output.make, output.model, output.serial]));
         if (seen !== brightnessSeen) {
             brightnessSeen = seen;
-            brightnessError = null;
+            brightnessErrors = {};
             readBrightness();
         }
     }
@@ -460,17 +461,35 @@ Item {
     }
 
     function setBrightness(item: var, percent: int): void {
-        if (item === null || item.state !== "ok" || percent === item.percent)
+        if (item === null || item.state !== "ok")
             return;
+        brightnessQueue = Brightness.ask(brightnessQueue, item.name, percent);
+        writeBrightness();
+    }
+
+    function writeBrightness(): void {
         // Una lectura anterior que termine después pisaría lo escrito: la escritura espera a la lectura.
-        if (brightnessWriter.running || brightnessProbe.running) {
-            brightnessNext = {item: item, percent: percent};
+        if (brightnessWriter.running || brightnessProbe.running)
             return;
+        const next = Brightness.take(brightnessQueue, brightness);
+        if (next.write !== null) {
+            const {item, percent} = next.write;
+            const errors = Object.assign({}, brightnessErrors);
+            delete errors[item.name];
+            brightnessErrors = errors;
+            brightnessWriter.writing = {name: item.name, percent: percent};
+            brightnessWriter.arguments = ["brightness-set", item.kind, item.ref, String(percent)];
+            brightnessWriter.running = true;
         }
-        brightnessError = null;
-        brightnessWriter.target = item.name;
-        brightnessWriter.arguments = ["brightness-set", item.kind, item.ref, String(percent)];
-        brightnessWriter.running = true;
+        // Después de anotar lo que se escribe: el control no vuelve ni un instante a lo leído.
+        brightnessQueue = next.queue;
+    }
+
+    // El brillo que enseña el control: lo último pedido mientras no esté escrito y, si no, lo leído.
+    function shownBrightness(reading: var): var {
+        if (reading === null)
+            return undefined;
+        return Brightness.shown(brightnessQueue, brightnessWriter.writing, reading.name, reading.percent);
     }
 
     // Por qué un monitor no tiene el control activo (la herramienta que falta según su tipo).
@@ -1142,7 +1161,13 @@ Item {
     // guarda solo si la reposición sale bien. Puede que se cierre sin haber releído que falta
     // una pantalla o que en su conector hay otro monitor: por eso repone con `restore`, que la
     // omite, y no con `apply`, que rechazaría la orden entera.
+    // El brillo aún sin escribir (también el de la escritura que se corta) se lanza igualmente
+    // por separado, una orden por monitor.
     Component.onDestruction: {
+        for (const write of Brightness.owed(brightnessQueue, brightnessWriter.writing, brightness)) {
+            brightnessWriter.arguments = ["brightness-set", write.item.kind, write.item.ref, String(write.percent)];
+            brightnessWriter.startDetached();
+        }
         defer();
         recall();
         const restore = restoreArgs();
@@ -1425,42 +1450,42 @@ Item {
                 panel.readBrightness();
                 return;
             }
-            const next = panel.brightnessNext;
-            panel.brightnessNext = null;
-            if (next !== null)
-                panel.setBrightness(panel.brightnessOf(next.item), next.percent);
+            panel.writeBrightness();
         }
     }
 
     ScriptProcess {
         id: brightnessWriter
         script: "modules/display/display_cli.py"
-        property string target: ""
+        property var writing: null // {name, percent} de la escritura en curso.
         onExited: code => {
             // La escritura ya devuelve el porcentaje real: solo se lee de nuevo si falla (o si se pidió
             // una lectura durante ella), porque la lectura incluye `ddcutil detect` y tarda.
-            let failed = false;
-            const target = brightnessWriter.target;
+            let error = "";
+            let percent = 0;
+            const target = brightnessWriter.writing.name;
             try {
                 const result = JSON.parse(brightnessWriter.text);
                 if (code === 0 && result.ok === true) {
-                    panel.brightness = panel.brightness.map(item => item.name === target
-                        ? Object.assign({}, item, {percent: result.percent}) : item);
+                    percent = result.percent;
                 } else {
-                    failed = true;
                     const key = String(result.error ?? "");
-                    panel.brightnessError = {name: target,
-                        key: key.startsWith("display.error_brightness") ? key : "display.error_brightness"};
+                    error = key.startsWith("display.error_brightness") ? key : "display.error_brightness";
                 }
             } catch (failure) {
-                failed = true;
-                panel.brightnessError = {name: target, key: "display.error_brightness"};
+                error = "display.error_brightness";
             }
-            const next = panel.brightnessNext;
-            panel.brightnessNext = null;
-            if (next !== null)
-                panel.setBrightness(panel.brightnessOf(next.item), next.percent);
-            if (!brightnessWriter.running && (failed || panel.brightnessAgain))
+            // Una escritura que falla puede haber llegado al monitor: su lectura no vale para comparar
+            // (`stale`) y la relectura queda pendiente aunque antes haya que escribir otra cosa.
+            panel.brightness = panel.brightness.map(item => item.name !== target ? item
+                : Object.assign({}, item, error === "" ? {percent: percent, stale: false} : {stale: true}));
+            if (error !== "") {
+                panel.brightnessErrors = Brightness.ask(panel.brightnessErrors, target, error);
+                panel.brightnessAgain = true;
+            }
+            brightnessWriter.writing = null;
+            panel.writeBrightness();
+            if (!brightnessWriter.running && panel.brightnessAgain)
                 panel.readBrightness();
         }
     }
@@ -2071,12 +2096,12 @@ Item {
                         stepSize: 1
                         live: false
                         enabled: reading?.state === "ok"
-                        value: reading?.percent ?? from
+                        value: panel.shownBrightness(reading) ?? from
                         Accessible.name: I18n.t("display.brightness_change", {name: entry.modelData.name})
 
-                        // Tras escribir, o si se rechaza, vuelve a mostrar lo leído.
+                        // Tras escribir, o si se rechaza, vuelve a mostrar lo pendiente o lo leído.
                         function syncReading(): void {
-                            value = Qt.binding(() => reading?.percent ?? from);
+                            value = Qt.binding(() => panel.shownBrightness(reading) ?? from);
                         }
 
                         function commit(): void {
@@ -2112,10 +2137,9 @@ Item {
                     objectName: "displayBrightnessError"
                     width: parent.width
                     // Solo bajo el monitor al que se le intentó cambiar el brillo.
-                    readonly property bool mine: panel.brightnessError !== null
-                        && panel.brightnessError.name === entry.modelData.name
-                    visible: entry.settings && mine
-                    text: mine ? I18n.t(panel.brightnessError.key) : ""
+                    readonly property string key: panel.brightnessErrors[entry.modelData.name] ?? ""
+                    visible: entry.settings && key !== ""
+                    text: key !== "" ? I18n.t(key) : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Theme.critical

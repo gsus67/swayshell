@@ -40,7 +40,8 @@ externas por DDC/CI con ddcutil, sin root ni cambios de grupos: si el usuario no
 i2c de una tarjeta de vídeo, lo dice (`state`) y no intenta elevar. Cada panel interno usa la
 retroiluminación que el núcleo cuelga de su conector; con varios paneles, el que no tiene la suya queda sin
 control. Solo se ejecuta al abrir el panel, nunca al arrancar.
-`brightness-set` recibe el `kind` y el `ref` (dispositivo o bus i2c) que dio `brightness`.
+`brightness-set` recibe el `kind` y el `ref` (dispositivo o bus i2c) que dio `brightness`. Las dos órdenes
+se excluyen entre sí (`brightness_lock`), también las lanzadas sueltas al cerrar el panel.
 Salida: un objeto JSON con "ok" y, si falla, una clave de error de I18n ("warnings" es
 la lista de claves de los avisos sobre algo que sí se ha hecho).
 """
@@ -50,6 +51,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -60,6 +62,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell import outputs_config, sway_reload
+from swayshell.child_process import die_with_parent
 from swayshell.config import xdg_dir
 from swayshell.sway_config import (
     ConfigBusy,
@@ -92,6 +95,11 @@ VERIFY_DELAY_SECONDS = 0.2
 
 # La detección de ddcutil recorre todos los buses: tarda más que una lectura.
 DETECT_TIMEOUT_SECONDS = 20
+# Lo que una orden de brillo espera a que acabe otra: la lectura más larga con los plazos agotados
+# (swaymsg, detect y, por cada pantalla, brightnessctl o getvcp).
+BRIGHTNESS_LOCK_SECONDS = TIMEOUT_SECONDS + DETECT_TIMEOUT_SECONDS + MAX_OUTPUTS * TIMEOUT_SECONDS
+# El descriptor del cerrojo del brillo mientras está tomado (`brightness_lock`).
+HELD_BRIGHTNESS_LOCKS: list[int] = []
 MAX_I2C_BUSES = 64
 MAX_BACKLIGHTS = 16
 I2C_DEV_DIR = Path("/dev")
@@ -620,6 +628,42 @@ def output_lock():
             yield
     except OSError:
         raise DisplayError(ERROR_SWAYMSG) from None
+
+
+def lock_expired(signum, frame):
+    raise TimeoutError
+
+
+@contextmanager
+def brightness_lock():
+    """Una lectura o escritura del brillo cada vez: una lectura no cae en medio de otra orden.
+
+    Cerrojo sobre el directorio del módulo, abierto solo para lectura: no se crea nada, y no es el de
+    `output_lock`, así que un monitor lento no detiene los cambios de pantallas. La espera es bloqueante
+    (respeta mejor el orden de llegada que reintentar) y la corta una alarma. Las herramientas heredan el
+    descriptor (`default_tool`): si matan a este proceso, el cerrojo no queda libre hasta que mueran.
+    """
+    descriptor = None
+    try:
+        try:
+            descriptor = os.open(os.path.dirname(os.path.abspath(__file__)), os.O_RDONLY | os.O_DIRECTORY)
+            previous = signal.signal(signal.SIGALRM, lock_expired)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, BRIGHTNESS_LOCK_SECONDS)
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous)
+        except OSError:
+            raise DisplayError(ERROR_BRIGHTNESS) from None
+        HELD_BRIGHTNESS_LOCKS.append(descriptor)
+        try:
+            yield
+        finally:
+            HELD_BRIGHTNESS_LOCKS.remove(descriptor)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def same_monitor(entry, output):
@@ -1612,6 +1656,9 @@ def default_tool(argv, timeout=TIMEOUT_SECONDS, unsupported_ok=False):
         result = subprocess.run(  # noqa: S603 - absolute path, validated argument list, no shell
             argv, stdin=subprocess.DEVNULL, capture_output=True,
             timeout=timeout, check=False,
+            # Con el cerrojo heredado sigue tomado mientras la herramienta viva, aunque maten a este proceso.
+            pass_fds=tuple(HELD_BRIGHTNESS_LOCKS),
+            preexec_fn=die_with_parent(),
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1896,9 +1943,11 @@ def run(argv, executor=default_executor, tool=default_tool):
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
     if action == "brightness" and not args:
-        return read_brightness(executor, tool)
+        with brightness_lock():
+            return read_brightness(executor, tool)
     if action == "brightness-set" and len(args) == 3:
-        return set_brightness(*args, tool)
+        with brightness_lock():
+            return set_brightness(*args, tool)
     identity = {}
     if action in IDENTIFIED and len(args) == {**ARGUMENTS, **ARRANGEMENTS}[action] + 1:
         identity, args = parse_identity(args[-1]), args[:-1]

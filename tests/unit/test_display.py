@@ -1,5 +1,6 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
+import fcntl
 import itertools
 import json
 import os
@@ -33,6 +34,7 @@ from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import (
     ending_groups_on_stop,
     lock_within,
+    popen_in_group,
     quiet_since_last_mark,
     run_in_group,
 )
@@ -348,6 +350,12 @@ class ManifestTests(unittest.TestCase):
             [shutil.which("node"), str(ROOT / "tests/unit/display_geometry.test.js")], check=True, timeout=10,
         )
 
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_brightness_queue_keeps_the_last_asked_value_until_a_slow_writer_applies_it(self):
+        subprocess.run(  # noqa: S603 - local Node and fixed test file
+            [shutil.which("node"), str(ROOT / "tests/unit/display_brightness.test.js")], check=True, timeout=10,
+        )
+
     def test_power_button_uses_an_action_icon_and_vrr_notice_names_the_state_it_returns_to(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         block = panel[panel.index('objectName: "displayPower"'):]
@@ -447,6 +455,52 @@ class ManifestTests(unittest.TestCase):
             self.assertNotIn(gone, panel)
 
 
+# Titular del cerrojo del brillo con una herramienta viva. Argumentos: el CLI, dónde anotar el PID de la
+# herramienta y «1» para que esta sobreviva al titular (sin `die_with_parent`).
+LOCK_HOLDER = '''
+import subprocess, sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+cli_path, pidfile, survives = sys.argv[1:]
+spec = spec_from_file_location("display_cli", cli_path)
+cli = module_from_spec(spec)
+spec.loader.exec_module(cli)
+if survives == "1":
+    cli.die_with_parent = lambda: None
+original = subprocess.Popen._execute_child
+
+
+def execute_child(process, *args, **kwargs):
+    original(process, *args, **kwargs)
+    Path(pidfile).write_text(str(process.pid))
+
+
+subprocess.Popen._execute_child = execute_child
+with cli.brightness_lock():
+    cli.default_tool(["/usr/bin/sleep", "60"], 60)
+'''
+
+
+def started_tool(pidfile):
+    """PID de la herramienta del titular, cuando ya está en marcha."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            return int(pidfile.read_text())
+        except (OSError, ValueError):
+            time.sleep(0.01)
+    raise TimeoutError("La herramienta del titular no arrancó")
+
+
+def running(pid):
+    """Si el proceso sigue vivo: ni desaparecido ni a la espera de que lo recojan."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return not state.startswith(("Z", "X"))
+
+
 # Sustituye a display_cli.py: registra las escrituras y sigue el guion de cada caso.
 FAKE_CLI = '''
 import fcntl, json, os, signal, sys, time
@@ -509,6 +563,9 @@ if args == ["brightness"]:
 if args[:1] == ["brightness-set"]:
     snapshot = brightness_state()
     failure = snapshot.get("brightness_error")
+    # «brightness_error_ref»: solo falla la escritura de ese dispositivo o bus.
+    if snapshot.get("brightness_error_ref", args[2]) != args[2]:
+        failure = None
     with (fixture / "writes.log").open("a") as log:
         log.write(json.dumps(args) + "\\n")
     brightness_log("write-start")
@@ -1547,7 +1604,7 @@ class PanelRestoreTests(unittest.TestCase):
             else:
                 (shell / "core").symlink_to(ROOT / "shell" / "core", target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
-            for name in (view, "Geometry.js"):
+            for name in (view, "Brightness.js", "Geometry.js"):
                 if name not in files:
                     (module / name).symlink_to(MODULE_DIR / name)
             for name, text in files.items():
@@ -1675,6 +1732,78 @@ class PanelRestoreTests(unittest.TestCase):
         # Nunca dos a la vez, y sin releer tras las escrituras que salen bien.
         self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end",
                                               "write-start", "write-end"])
+
+    def test_the_slider_keeps_the_last_asked_value_while_a_slow_write_is_pending(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "slide:25", "writes:1", "slide:80", "writes:2", "bright", "wait:60",
+                 "bright", "close"], extra=self.SLOW)
+        self.assertEqual([write[-1] for write in writes], ["25", "80"])
+        # Al acabar la primera escritura no vuelve a 25: la segunda sigue en curso.
+        self.assertEqual(self.bright(output), [("true 80", "-", "-")] * 2)
+
+    def test_going_back_to_the_read_value_during_a_write_is_written_too(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "slide:60", "writes:1", "slide:40", "writes:2", "wait:60", "bright",
+                 "close"], extra=self.SLOW)
+        self.assertEqual([write[-1] for write in writes], ["60", "40"])
+        self.assertEqual(self.bright(output), [("true 40", "-", "-")])
+
+    def test_a_change_queued_for_one_monitor_is_not_lost_by_changing_another(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "slide:25", "writes:1", "choose:1", "slide:50", "choose:0", "slide:80",
+                 "writes:3", "wait:60", "bright", "choose:1", "bright", "close"],
+            extra={**self.SLOW, "brightness": [self.LAPTOP, external]})
+        self.assertEqual([write[-2:] for write in writes],
+                         [["intel_backlight", "25"], ["5", "50"], ["intel_backlight", "80"]])
+        self.assertEqual(self.bright(output), [("true 80", "-", "-"), ("true 50", "-", "-")])
+
+    def test_closing_the_panel_during_a_slow_write_still_applies_the_last_asked_values(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        writes, _ = self.run_panel(
+            [], ["idle", "lit", "slide:25", "writes:1", "slide:80", "choose:1", "slide:50", "close",
+                 "writes:3", "wait:60"], extra={**self.SLOW, "brightness": [self.LAPTOP, external]})
+        # Las dos que quedaban se lanzan sueltas y a la vez: su orden entre monitores no importa.
+        self.assertEqual(writes[0][-2:], ["intel_backlight", "25"])
+        self.assertCountEqual([write[-2:] for write in writes[1:]], [["intel_backlight", "80"], ["5", "50"]])
+        # La cortada no termina; las dos sueltas, sí.
+        self.assertEqual(self.brightness_io.count("write-end"), 2)
+
+    def test_closing_the_panel_repeats_the_write_it_cuts_off_and_sends_the_one_waiting_for_a_reading(self):
+        cases = {"cut": (["slide:25", "writes:1", "close", "writes:2"], ["25", "25"]),
+                 "reading": (["reread", "slide:25", "close", "writes:1"], ["25"]),
+                 "nothing pending": (["slide:25", "writes:1", "wait:60", "close"], ["25"])}
+        done = self.at_once({name: partial(self.run_panel, [], ["idle", "lit", *steps, "wait:60"], extra=self.SLOW)
+                             for name, (steps, _) in cases.items()})
+        for name, result in done.items():
+            with self.subTest(case=name):
+                self.assertEqual([write[-1] for write in result()[0]], cases[name][1])
+
+    def test_going_back_to_the_read_value_is_written_even_if_the_write_in_flight_fails(self):
+        # Una escritura que falla (agota el plazo) puede haber llegado al monitor: lo leído antes no vale.
+        writes, _ = self.run_panel(
+            [], ["idle", "lit", "slide:60", "writes:1", "slide:40", "writes:2", "wait:90", "close"],
+            extra={**self.SLOW, "brightness_error": "display.error_brightness"})
+        self.assertEqual([write[-1] for write in writes], ["60", "40"])
+        self.assertEqual(self.brightness_reads, 2)
+
+    def test_a_failed_write_keeps_its_error_and_its_reading_when_another_monitor_is_written_next(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        steps = ["idle", "lit", "slide:25", "writes:1", "choose:1", "slide:50", "writes:2", "wait:90",
+                 "errors", "choose:0", "errors", "close"]
+        cases = {"only the first fails": {"brightness_error_ref": "intel_backlight"}, "both fail": {}}
+        for case, failing in cases.items():
+            with self.subTest(case=case):
+                _, output = self.run_panel([], steps, extra={
+                    **self.SLOW, "brightness": [self.LAPTOP, external],
+                    "brightness_error": "display.error_brightness_denied", **failing})
+                second, first = [json.loads(line)["errors"]
+                                 for line in self.logged(output, "DISPLAY_BRIGHT_ERRORS")]
+                self.assertEqual(len(second), 1 if case == "both fail" else 0)
+                [error] = first
+                self.assertIn(error, self.texts("display.error_brightness_denied"))
+                self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end",
+                                                      "write-start", "write-end", "read-start", "read-end"])
 
     def test_an_older_reading_that_ends_after_a_change_does_not_overwrite_it(self):
         writes, output = self.run_panel(
@@ -3395,6 +3524,110 @@ class BrightnessTests(unittest.TestCase):
                 self.assertTrue(tools.calls)
                 for call, flag in zip(tools.argvs, tools.unsupported_ok):
                     self.assertEqual(flag, call[-2:] == ["getvcp", "10"], call)
+
+    BRIGHTNESS_COMMANDS: ClassVar[tuple[list[str], ...]] = (
+        ["brightness"], ["brightness-set", "ddc", "5", "50"])
+
+    def module_lock(self):
+        """Un descriptor propio del directorio del módulo, el cerrojo del brillo."""
+        descriptor = os.open(MODULE_DIR, os.O_RDONLY)
+        self.addCleanup(os.close, descriptor)
+        return descriptor
+
+    def test_every_brightness_tool_runs_with_the_brightness_lock_held(self):
+        descriptor = self.module_lock()
+
+        class Probing(FakeTools):
+            def __call__(self, argv, timeout, unsupported_ok=False):
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append(True)
+                else:
+                    held.append(False)
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                return super().__call__(argv, timeout, unsupported_ok)
+
+        for argv in self.BRIGHTNESS_COMMANDS:
+            with self.subTest(argv=argv):
+                held = []
+                code, _ = run_brightness(argv, Probing())
+                self.assertEqual(code, 0)
+                self.assertEqual(set(held), {True})
+                # Al terminar queda libre.
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+    def test_a_brightness_command_waits_for_the_one_in_progress(self):
+        descriptor = self.module_lock()
+        for argv in self.BRIGHTNESS_COMMANDS:
+            with self.subTest(argv=argv):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                release = threading.Timer(0.3, fcntl.flock, (descriptor, fcntl.LOCK_UN))
+                tools = FakeTools()
+                started = time.monotonic()
+                release.start()
+                try:
+                    code, _ = run_brightness(argv, tools)
+                finally:
+                    release.join(5)
+                self.assertFalse(release.is_alive())
+                self.assertEqual(code, 0)
+                self.assertGreaterEqual(time.monotonic() - started, 0.25)
+                self.assertTrue(tools.calls)
+
+    def test_a_brightness_command_does_not_wait_forever_for_the_lock(self):
+        descriptor = self.module_lock()
+        previous = signal.getsignal(signal.SIGALRM)
+        for argv in self.BRIGHTNESS_COMMANDS:
+            with self.subTest(argv=argv), patch.object(CLI, "BRIGHTNESS_LOCK_SECONDS", 0.2):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Sin el plazo de la orden, esto lo suelta y la prueba falla en vez de colgarse.
+                rescue = threading.Timer(5, fcntl.flock, (descriptor, fcntl.LOCK_UN))
+                tools = FakeTools()
+                rescue.start()
+                try:
+                    code, result = run_brightness(argv, tools)
+                finally:
+                    rescue.cancel()
+                    rescue.join(5)
+                self.assertFalse(rescue.is_alive())
+                self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_brightness"}))
+                self.assertEqual(tools.calls, [])
+                # No quedan ni el temporizador ni su manejador.
+                self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+                self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+
+    def test_a_killed_holder_does_not_release_the_brightness_lock_while_its_tool_lives(self):
+        # El panel manda SIGTERM y acto seguido SIGKILL: el CLI no llega a limpiar nada.
+        descriptor = self.module_lock()
+        signals = ((signal.SIGKILL,), (signal.SIGTERM, signal.SIGKILL))
+        for sent, survives in itertools.product(signals, (True, False)):
+            with self.subTest(sent=sent, survives=survives), tempfile.TemporaryDirectory() as folder:
+                pidfile = Path(folder) / "pid"
+                holder = Path(folder) / "holder.py"
+                holder.write_text(LOCK_HOLDER)
+                with popen_in_group([sys.executable, str(holder), str(MODULE_DIR / "display_cli.py"), str(pidfile),
+                                     str(int(survives))]) as process:
+                    child = started_tool(pidfile)
+                    for signum in sent:
+                        process.send_signal(signum)
+                    self.assertIn(process.wait(timeout=10), [-signum for signum in sent])
+                    try:
+                        if survives:
+                            with self.assertRaises(BlockingIOError):
+                                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            self.assertTrue(running(child))
+                            os.kill(child, signal.SIGKILL)
+                        else:
+                            # `die_with_parent`: la herramienta no queda huérfana.
+                            deadline = time.monotonic() + 10
+                            while running(child):
+                                self.assertLess(time.monotonic(), deadline)
+                                time.sleep(0.01)
+                        lock_within(descriptor, 10)
+                    finally:
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
 
     def test_ddcutil_does_not_run_without_external_monitors(self):
         only_laptop = FakeSway(outputs=OUTPUTS[:1])
