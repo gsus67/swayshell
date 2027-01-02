@@ -163,6 +163,37 @@ class LocalCleanupTests(unittest.TestCase):
             self.assertEqual(cleanup.terminal("cache"), 0)
         self.assertFalse(cache.exists())
 
+    def test_cache_with_hard_links_is_cleaned_without_touching_other_names(self):
+        first = self.cache_dir("first")
+        second = self.cache_dir("second")
+        outside = self.root / "environment"
+        os.link(first / "data", outside)
+        os.link(first / "data", first / "twin")
+        os.link(first / "data", second / "shared")
+        for folder in (first, second):
+            cleanup.set_mark(folder.name, True)
+        plan = cleanup.local_plan("cache", set())
+        self.assertEqual(set(plan.planned), {"first", "second"})
+        with patch.object(cleanup, "open_targets", return_value=set()):
+            result = cleanup.execute_local("cache", plan)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(result.freed, plan.size)
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertEqual(outside.read_bytes(), b"test" * 2048)
+
+    def test_changed_hard_linked_file_still_stops_deletion(self):
+        selected = self.cache_dir("selected")
+        outside = self.root / "environment"
+        os.link(selected / "data", outside)
+        cleanup.set_mark("selected", True)
+        plan = cleanup.local_plan("cache", set())
+        os.utime(outside, (1, 1))
+        with patch.object(cleanup, "open_targets", return_value=set()):
+            result = cleanup.execute_local("cache", plan)
+        self.assertEqual(result.skipped, ["selected"])
+        self.assertTrue((selected / "data").is_file())
+
     def test_marks_reject_paths_links_and_control_characters(self):
         for name in ("../outside", "..", "/absolute", "line\nbreak", "\x1b[31m", "look\u202elater"):
             with self.subTest(name=name), self.assertRaises(cleanup.CleanupError):

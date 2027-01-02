@@ -212,7 +212,10 @@ def identity(info):
     return info.st_dev, info.st_ino
 
 
-def fingerprint(info):
+def fingerprint(info, linked=frozenset()):
+    # Al quitar un nombre de un enlace duro cambian st_nlink y st_ctime en los demás.
+    if identity(info) in linked:
+        return (*identity(info), info.st_mode, info.st_uid, info.st_mtime_ns, info.st_blocks)
     return (*identity(info), info.st_mode, info.st_uid, info.st_nlink,
             info.st_ctime_ns, info.st_mtime_ns, info.st_blocks)
 
@@ -228,8 +231,9 @@ class Node:
         for child in self.children:
             yield from child.files()
 
-    def signature(self):
-        return self.name, fingerprint(self.info), tuple(child.signature() for child in self.children)
+    def signature(self, linked=frozenset()):
+        return (self.name, fingerprint(self.info, linked),
+                tuple(child.signature(linked) for child in self.children))
 
 
 def allocated(files):
@@ -266,8 +270,10 @@ def read_tree(parent, name, device, filesystem, cutoff=None, *, info=None, sizin
     mode = info.st_mode
     if info.st_dev != device or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
         raise CleanupError("cleanup.changed")
-    if not sizing and (info.st_uid != os.getuid() or (not stat.S_ISDIR(mode) and info.st_nlink != 1)
-                       or (cutoff is not None and (LOCK_NAME.fullmatch(name) or name.startswith(".#")
+    # Sin cutoff (caché) se admiten enlaces duros: borrar un nombre no toca los demás.
+    if not sizing and (info.st_uid != os.getuid()
+                       or (cutoff is not None and ((not stat.S_ISDIR(mode) and info.st_nlink != 1)
+                                                   or LOCK_NAME.fullmatch(name) or name.startswith(".#")
                                                    or max(info.st_mtime, info.st_ctime) > cutoff))):
         raise CleanupError("cleanup.changed")
     if not stat.S_ISDIR(mode):
@@ -391,14 +397,14 @@ class Result:
     skipped_count: int = 0
 
 
-def remove_node(parent, node, filesystem, result):
+def remove_node(parent, node, filesystem, result, linked=frozenset()):
     info = os.stat(node.name, dir_fd=parent, follow_symlinks=False)
-    if fingerprint(info) != fingerprint(node.info):
+    if fingerprint(info, linked) != fingerprint(node.info, linked):
         raise CleanupError("cleanup.changed")
     if stat.S_ISDIR(info.st_mode):
         with child_directory(parent, node.name, info, filesystem) as child:
             for entry in node.children:
-                remove_node(child, entry, filesystem, result)
+                remove_node(child, entry, filesystem, result, linked)
             current = os.stat(node.name, dir_fd=parent, follow_symlinks=False)
             if identity(current) != identity(info):
                 raise CleanupError("cleanup.changed")
@@ -413,6 +419,8 @@ def execute_local(action, plan):
     result = Result(skipped=list(plan.skipped))
     marks = read_marks() if action == "cache" else None
     cutoff = time.time() - DAY if action == "tmp" else None
+    linked = frozenset(identity(info) for node in plan.planned.values() for info in node.files()
+                       if not stat.S_ISDIR(info.st_mode) and info.st_nlink > 1)
     with directory(plan.root) as descriptor:
         device, inode = identity(os.fstat(descriptor))
         filesystem = mount_id(descriptor)
@@ -423,9 +431,9 @@ def execute_local(action, plan):
                 if (marks is not None and name not in marks) or in_use(plan.root / name, open_targets(PROC)):
                     raise CleanupError("cleanup.changed")
                 current = read_tree(descriptor, name, device, filesystem, cutoff)
-                if current.signature() != approved.signature():
+                if current.signature(linked) != approved.signature(linked):
                     raise CleanupError("cleanup.changed")
-                remove_node(descriptor, current, filesystem, result)
+                remove_node(descriptor, current, filesystem, result, linked)
             except (OSError, CleanupError, RecursionError):
                 result.skipped.append(name)
     return result
