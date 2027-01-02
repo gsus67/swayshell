@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
+NODE = shutil.which("node")
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 
@@ -501,12 +502,17 @@ class LockIntegrationTests(unittest.TestCase):
         lock_body = self._qml_function(source, "lock(): void")
         self.assertLess(lock_body.index("lockAwaitingTools = true;"), lock_body.index("probeAuthTools();"))
         self.assertLess(lock_body.index("probeAuthTools();"), lock_body.index("continueLock();"))
-        # Todo punto que da por comprobada una herramienta reanuda el bloqueo (por la señal).
+        # Todo punto que da por comprobada una herramienta o el usuario reanuda el bloqueo (por la señal).
         self.assertIn("onSystemdRunCheckedChanged: continueLock()", source)
         self.assertIn("onHelperCheckedChanged: continueLock()", source)
-        # Si ya consta que falta una herramienta no se espera a la otra: decide LockAuth.lockStep.
+        self.assertIn("onUsernamePendingChanged: continueLock()", source)
+        # Si ya consta que falta una herramienta o un nombre válido no se espera al resto: decide LockAuth.lockStep.
         step = self._qml_function(source, "continueLock(): void")
-        self.assertIn("LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)", step)
+        self.assertRegex(
+            step,
+            r"LockAuth\.lockStep\(\s*systemdRunChecked,\s*systemdRunAvailable,\s*helperChecked,\s*helperPath,"
+            r"\s*usernamePending,\s*currentUsername\s*\)",
+        )
         self.assertLess(step.index('step === "fallback"'), step.index('step === "lock"'))
         self.assertIn("triggerFallbackLock(true);", step)
         self.assertLess(step.index("stopFallback();"), step.index("takeNativeLock();"))
@@ -616,7 +622,10 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertIn("RETRY_DELAY_MS = 2000", lock_auth)
         self.assertIn("TOOLS_TIMEOUT_MS = 2000", lock_auth)
         self.assertIn("FALLBACK_TIMEOUT_MS = 3000", lock_auth)
-        self.assertIn(r"/^[a-z_][a-z0-9_-]*\$?$/", lock_auth)
+        self.assertIn("MAX_USERNAME_LENGTH = 256", lock_auth)
+        self.assertIn("INVALID_USERNAME_CHAR_RE", lock_auth)
+        self.assertIn("ALL_DIGITS_RE", lock_auth)
+        self.assertNotIn(r"/^[a-z_][a-z0-9_-]*\$?$/", lock_auth)
         for token in ('"--user"', '"--pipe"', '"--quiet"', '"--collect"', '"--wait"', '"nonull"'):
             self.assertIn(token, lock_auth)
         self.assertNotIn('"nullok"', lock_auth)
@@ -890,15 +899,24 @@ ShellRoot {
                 "        if (!check(JSON.stringify(cmdSbin) === JSON.stringify(expectedSbin), 'unexpected /usr/sbin argv')) return;\n"
                 "        if (!check(LockAuth.buildCommand('/tmp/unix_chkpwd', 'alice') === null, 'arbitrary helper path must be rejected')) return;\n"
                 "        if (!check(LockAuth.buildCommand('/usr/bin/unix_chkpwd', 'alice', '/tmp/systemd-run') === null, 'arbitrary runner path must be rejected')) return;\n"
-                "        const badUsers = ['', '-root', 'Root', 'alice;id', 'a b', '../etc', 'alice\\n'];\n"
+                "        const goodUsers = ['alice', '_svc-1$', 'ana.perez', 'Ana', 'Ana.Ruiz', 'Root', 'nombre.apellido', 'usuario@dominio', 'a'.repeat(256)];\n"
+                "        for (let i = 0; i < goodUsers.length; i++) {\n"
+                "            const u = goodUsers[i];\n"
+                "            if (!check(LockAuth.validUsername(u), 'valid user rejected: ' + u)) return;\n"
+                "            const cmd = LockAuth.buildCommand('/usr/bin/unix_chkpwd', u);\n"
+                "            if (!check(cmd !== null && cmd[8] === u, 'valid user buildCommand failed: ' + u)) return;\n"
+                "        }\n"
+                "        const badUsers = ['', '-', '-root', '-x', '.', '..', '0', '1234', 'a'.repeat(257), 'alice:id', 'a b', '../etc', 'a/b', 'alice\\n', 'alice\\r', 'alice\\t', 'alice\\x00', 'alice\\x7f'];\n"
                 "        for (let i = 0; i < badUsers.length; i++) {\n"
-                "            if (!check(LockAuth.buildCommand('/usr/bin/unix_chkpwd', badUsers[i]) === null, 'invalid user accepted')) return;\n"
+                "            if (!check(!LockAuth.validUsername(badUsers[i]) && LockAuth.buildCommand('/usr/bin/unix_chkpwd', badUsers[i]) === null, 'invalid user accepted')) return;\n"
                 "        }\n"
                 "        if (!check(LockAuth.resolveUsername('realuser', 'spoofed', 'other') === 'realuser', 'id -un must win over $USER')) return;\n"
+                "        if (!check(LockAuth.resolveUsername('Ana.Ruiz', 'spoofed', 'other') === 'Ana.Ruiz', 'resolveUsername accepts uppercase and dot')) return;\n"
+                "        if (!check(LockAuth.resolveUsername('usuario@dominio', '', '') === 'usuario@dominio', 'resolveUsername accepts domain')) return;\n"
                 "        if (!check(LockAuth.resolveUsername('', 'bob', 'charlie') === 'bob', 'resolveUsername $USER fallback')) return;\n"
-                "        if (!check(LockAuth.resolveUsername('bad;user', 'bob', 'charlie') === 'bob', 'resolveUsername invalid probed falls back to $USER')) return;\n"
+                "        if (!check(LockAuth.resolveUsername('bad:user', 'bob', 'charlie') === 'bob', 'resolveUsername invalid probed falls back to $USER')) return;\n"
                 "        if (!check(LockAuth.resolveUsername('', '-x', 'charlie') === 'charlie', 'resolveUsername LOGNAME fallback')) return;\n"
-                "        if (!check(LockAuth.resolveUsername('bad;user', '-x', '') === '', 'resolveUsername rejects all invalid')) return;\n"
+                "        if (!check(LockAuth.resolveUsername('bad:user', '-x', '') === '', 'resolveUsername rejects all invalid')) return;\n"
                 "        if (!check(!LockAuth.authToolsMissing(false, false, false, ''), 'unchecked probes are not missing')) return;\n"
                 "        if (!check(!LockAuth.authToolsMissing(true, true, true, '/usr/bin/unix_chkpwd'), 'present auth tools are not missing')) return;\n"
                 "        if (!check(LockAuth.authToolsMissing(true, false, true, '/usr/bin/unix_chkpwd'), 'missing systemd-run must block WlSessionLock')) return;\n"
@@ -914,6 +932,13 @@ ShellRoot {
                 "        if (!check(LockAuth.lockStep(false, false, true, '') === 'fallback', 'known missing helper falls back without waiting for the runner probe')) return;\n"
                 "        if (!check(LockAuth.lockStep(true, true, true, '/tmp/unix_chkpwd') === 'fallback', 'invalid helper path falls back')) return;\n"
                 "        if (!check(LockAuth.lockStep(true, true, true, good) === 'lock', 'both tools present may open the native lock')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, good, true, '') === 'wait', 'pending username probe must wait when no valid name yet')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, good, false, '') === 'fallback', 'missing username after probe must fall back')) return;\n"
+                "        if (!check(LockAuth.lockStep(false, false, false, '', false, '') === 'fallback', 'missing username falls back without waiting for tools')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, good, false, '-x') === 'fallback', 'invalid username must fall back')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, good, true, 'Ana.Ruiz') === 'lock', 'valid env username may lock while id -un finishes')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, true, true, good, false, 'Ana.Ruiz') === 'lock', 'valid probed username may open the native lock')) return;\n"
+                "        if (!check(LockAuth.lockStep(true, false, false, '', true, '') === 'fallback', 'missing tool falls back without waiting for id -un')) return;\n"
                 "        if (!check(LockAuth.TOOLS_TIMEOUT_MS > 0 && LockAuth.TOOLS_TIMEOUT_MS <= 2000 && LockAuth.FALLBACK_TIMEOUT_MS > 0 && LockAuth.LOCK_VERIFY_MS > 0, 'lock deadlines must be short and bounded')) return;\n"
                 "        LockAuth.begin('secret-once');\n"
                 "        const once = LockAuth.takePayload();\n"
@@ -1396,9 +1421,226 @@ class CancelledFallbackTests(unittest.TestCase):
                 self.assertNotEqual(code, "0")
 
 
+@unittest.skipUnless(NODE, "node requerido para probar la tabla de nombres de LockAuth")
+class LockAuthTableTests(unittest.TestCase):
+    def test_username_table_build_command_and_lock_step(self):
+        script = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+const code = fs.readFileSync(process.argv[1], "utf8");
+const ctx = {};
+vm.runInNewContext(code, ctx);
+
+const valid = [
+    "alice",
+    "_svc-1$",
+    "nombre.apellido",
+    "ana.perez",
+    "Ana",
+    "Ana.Ruiz",
+    "Root",
+    "usuario@dominio",
+    "ana.perez@example.com",
+    "DOMINIO\\ana",
+    "1user",
+    ".oculto",
+    "a".repeat(65),
+    "a".repeat(256),
+];
+for (const name of valid) {
+    assert.strictEqual(ctx.validUsername(name), true, `debe aceptar: ${name}`);
+    const cmd = ctx.buildCommand("/usr/bin/unix_chkpwd", name);
+    assert.ok(Array.isArray(cmd), `buildCommand debe devolver orden para: ${name}`);
+    assert.strictEqual(cmd[cmd.length - 2], name);
+    assert.strictEqual(cmd[cmd.length - 1], "nonull");
+}
+
+const invalid = [
+    "",
+    null,
+    undefined,
+    123,
+    "-",
+    "-x",
+    "-root",
+    ".",
+    "..",
+    "0",
+    "1000",
+    "a".repeat(257),
+    "a/b",
+    "../etc",
+    "/root",
+    "a:b",
+    ":root",
+    "a b",
+    " alice",
+    "alice ",
+    "a\tb",
+    "alice\n",
+    "alice\r",
+    "alice\x00",
+    "alice\x1b",
+    "alice\x7f",
+    "alice\u0085",
+];
+for (const name of invalid) {
+    assert.strictEqual(ctx.validUsername(name), false, `debe rechazar: ${JSON.stringify(name)}`);
+    assert.strictEqual(ctx.buildCommand("/usr/bin/unix_chkpwd", name), null, `buildCommand debe rechazar: ${JSON.stringify(name)}`);
+}
+
+assert.strictEqual(ctx.resolveUsername("Ana.Ruiz", "otro", ""), "Ana.Ruiz");
+assert.strictEqual(ctx.resolveUsername("", "usuario@dominio", ""), "usuario@dominio");
+assert.strictEqual(ctx.resolveUsername("-x", "123", "nombre.apellido"), "nombre.apellido");
+assert.strictEqual(ctx.resolveUsername("", "-x", "a:b"), "");
+
+const helper = "/usr/bin/unix_chkpwd";
+assert.strictEqual(ctx.lockStep(true, true, true, helper, true, ""), "wait");
+assert.strictEqual(ctx.lockStep(true, true, true, helper, false, ""), "fallback");
+assert.strictEqual(ctx.lockStep(false, false, false, "", false, ""), "fallback");
+assert.strictEqual(ctx.lockStep(true, true, true, helper, false, "-x"), "fallback");
+assert.strictEqual(ctx.lockStep(true, false, false, "", true, ""), "fallback");
+assert.strictEqual(ctx.lockStep(true, true, true, helper, true, "Ana.Ruiz"), "lock");
+assert.strictEqual(ctx.lockStep(true, true, true, helper, false, "usuario@dominio"), "lock");
+"""
+        result = run_in_group([NODE, "-e", script, str(ROOT / "shell/core/LockAuth.js")], timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+LOCK_USERNAME_GUARD_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    property var screen: null
+    property var steps: []
+    property int rejected: 0
+    property int failed: 0
+
+    Component {
+        id: factory
+        LockScreen {
+            onLockRejected: root.rejected++
+            onFallbackFailed: root.failed++
+        }
+    }
+
+    function matching(part) { return Spawned.list.filter(entry => entry.command.indexOf(part) !== -1); }
+    function fallbacks() { return matching("lock-fallback").length; }
+    function last(part) { const found = matching(part); return found[found.length - 1].process; }
+    function check(condition, message) {
+        if (condition)
+            return true;
+        console.error("LOCKUSER_FAILED:", message);
+        Qt.exit(1);
+        return false;
+    }
+    function fresh() {
+        if (screen)
+            screen.destroy();
+        Spawned.list.length = 0;
+        Spawned.signals.length = 0;
+        Spawned.relaunched = 0;
+        rejected = 0;
+        failed = 0;
+        screen = factory.createObject(root);
+    }
+    function fallbackAnswers(message) {
+        const process = last("lock-fallback");
+        process.stdout.text = JSON.stringify({message: message});
+        process.finish(0);
+    }
+    function pause(milliseconds) { stepper.interval = milliseconds; }
+
+    Component.onCompleted: {
+        steps = [
+            // Sin $USER/$LOGNAME válidos: espera a `id -un` y, si falla, recurre a swaylock sin bloqueo nativo.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => check(!screen.isLocked() && screen.lockPending && fallbacks() === 0,
+                "locked natively before id -un resolved an empty username"),
+            () => { last("/usr/bin/id").finish(1); },
+            () => check(!screen.isLocked() && !screen.lockPending, "took native lock without valid username")
+                && check(rejected === 1 && fallbacks() === 1, "unresolved username must fall back once")
+                && check(screen.errorKey === "lock.auth_unavailable", "unresolved username without error"),
+            // Si `id -un` devuelve un nombre no válido (guion inicial), recurre al respaldo sin bloqueo nativo.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => { const idProc = last("/usr/bin/id"); idProc.stdout.text = "-x\\n"; idProc.finish(0); },
+            () => check(!screen.isLocked() && !screen.lockPending && fallbacks() === 1,
+                "invalid probed username must fall back without native lock"),
+            // Si `id -un` falla antes que las herramientas, recurre al respaldo sin esperarlas.
+            () => { fresh(); },
+            () => { screen.lock(); last("/usr/bin/id").finish(1); },
+            () => check(!screen.isLocked() && rejected === 1 && fallbacks() === 1,
+                "failed id -un must fall back without waiting for tool probes"),
+            () => { last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => check(!screen.isLocked() && fallbacks() === 1, "late tool probes locked without username"),
+            // Si `id -un` no llega a arrancar, recurre al respaldo de inmediato.
+            () => { fresh(); },
+            () => { screen.lock(); last("/usr/bin/id").running = false; },
+            () => check(!screen.isLocked() && fallbacks() === 1, "unstarted id -un must fall back"),
+            // Si `id -un` se cuelga sin $USER/$LOGNAME, al vencer el plazo recurre al respaldo.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(0); pause(1100); },
+            () => { pause(20);
+                return check(!screen.isLocked() && !screen.lockPending && fallbacks() === 1
+                    && screen.errorKey === "lock.auth_unavailable",
+                    "hung id -un without fallback env must use swaylock"); },
+            // Si además falla el respaldo, el último recurso toma el bloqueo nativo con aviso.
+            () => { fallbackAnswers("wallpaper.lock_tools_missing"); },
+            () => check(screen.isLocked() && screen.errorKey === "lock.auth_unavailable",
+                "last-resort native lock without username must still lock and warn"),
+            // Con un nombre válido con mayúsculas y punto devuelto por `id -un`, bloquea y desbloquea.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => check(!screen.isLocked() && fallbacks() === 0, "must wait for id -un before locking"),
+            () => { const idProc = last("/usr/bin/id"); idProc.stdout.text = "Ana.Ruiz\\n"; idProc.finish(0); },
+            () => check(screen.isLocked() && fallbacks() === 0, "valid NSS username from id -un must lock"),
+            () => { screen.authenticate("secret"); },
+            () => check(matching("--pipe").length === 1
+                    && matching("--pipe")[0].command.indexOf("/usr/bin/unix_chkpwd Ana.Ruiz nonull") !== -1,
+                    "authenticate must pass Ana.Ruiz to unix_chkpwd"),
+            () => { matching("--pipe")[0].process.finish(0); },
+            () => check(!screen.isLocked(), "Ana.Ruiz did not unlock"),
+            // También con usuario@dominio.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(0); },
+            () => { const idProc = last("/usr/bin/id"); idProc.stdout.text = "usuario@dominio\\n"; idProc.finish(0); },
+            () => check(screen.isLocked() && fallbacks() === 0, "domain username must lock"),
+            () => { screen.authenticate("secret"); },
+            () => check(matching("--pipe").length === 1
+                    && matching("--pipe")[0].command.indexOf("/usr/bin/unix_chkpwd usuario@dominio nonull") !== -1,
+                    "authenticate must pass usuario@dominio to unix_chkpwd"),
+            () => { matching("--pipe")[0].process.finish(0); },
+            () => check(!screen.isLocked(), "usuario@dominio did not unlock"),
+            () => { console.log("LOCKUSER_QML_OK"); Qt.quit(); },
+        ];
+        stepper.start();
+    }
+
+    Timer {
+        id: stepper
+        interval: 20
+        repeat: true
+        onTriggered: {
+            const step = root.steps.shift();
+            if (!step || step() === false)
+                stop();
+        }
+    }
+}
+"""
+
+
 @unittest.skipUnless(QS, "quickshell requerido para probar LockScreen")
 class LockToolsProbeQmlTests(unittest.TestCase):
-    def test_tools_are_probed_on_first_lock_and_never_at_startup(self):
+    def _run_lockscreen_probe(self, shell_qml, marker, extra_env=None):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             core = base / "shell/core"
@@ -1435,7 +1677,7 @@ class LockToolsProbeQmlTests(unittest.TestCase):
             (core / "FakeProcess.qml").write_text(FAKE_PROCESS_QML, encoding="utf-8")
             (core / "FakeSessionLock.qml").write_text(FAKE_SESSION_LOCK_QML, encoding="utf-8")
             (core / "Spawned.qml").write_text(FAKE_SPAWNED_QML, encoding="utf-8")
-            (base / "shell/shell.qml").write_text(LOCK_TOOLS_PROBE_QML, encoding="utf-8")
+            (base / "shell/shell.qml").write_text(shell_qml, encoding="utf-8")
 
             env = {
                 **os.environ,
@@ -1446,21 +1688,30 @@ class LockToolsProbeQmlTests(unittest.TestCase):
                 "XDG_CACHE_HOME": directory,
                 "XDG_CONFIG_HOME": directory,
                 "XDG_STATE_HOME": directory,
-                # Sin nombre sondeado, el verificador usa el del entorno.
-                "USER": "lockprobe",
                 # Sesión ficticia: habilita la recuperación sin tocar la real.
                 "WAYLAND_DISPLAY": "lockprobe-none",
                 "SWAYSOCK": str(base / "none.sock"),
             }
+            if extra_env:
+                env.update(extra_env)
             result = run_in_group(
                 [QS, "-p", str(base / "shell/shell.qml"), "--no-color"],
                 env=env, timeout=20,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
-            self.assertIn("LOCKPROBE_QML_OK", output)
+            self.assertIn(marker, output)
             for err in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign", "Cannot assign"):
                 self.assertNotIn(err, output)
+
+    def test_tools_are_probed_on_first_lock_and_never_at_startup(self):
+        # Sin nombre sondeado, el verificador usa el del entorno.
+        self._run_lockscreen_probe(LOCK_TOOLS_PROBE_QML, "LOCKPROBE_QML_OK", {"USER": "lockprobe"})
+
+    def test_unresolved_username_falls_back_and_nss_names_unlock(self):
+        self._run_lockscreen_probe(
+            LOCK_USERNAME_GUARD_QML, "LOCKUSER_QML_OK", {"USER": "", "LOGNAME": ""},
+        )
 
 
 if __name__ == "__main__":

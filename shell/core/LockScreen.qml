@@ -109,6 +109,7 @@ Scope {
 
     onSystemdRunCheckedChanged: continueLock()
     onHelperCheckedChanged: continueLock()
+    onUsernamePendingChanged: continueLock()
 
     Component.onDestruction: {
         cooldownTimer.stop();
@@ -155,6 +156,7 @@ Scope {
         if (probedUsername || userProbe.running)
             return;
         userProbe.abandoned = false;
+        userProbe.starting = true;
         usernamePending = true;
         userProbe.running = true;
     }
@@ -285,14 +287,17 @@ Scope {
         continueLock();
     }
 
-    // Sin las herramientas de autenticación el bloqueo nativo no se podría
-    // deshacer: la primera vez espera a comprobarlas antes de bloquear, con un
-    // plazo tras el que recurre al respaldo. Si ya consta que falta una, no
-    // espera a la otra (LockAuth.lockStep).
+    // Sin las herramientas de autenticación o sin nombre de usuario válido el
+    // bloqueo nativo no se podría deshacer: la primera vez espera a comprobarlos
+    // antes de bloquear, con un plazo tras el que recurre al respaldo. Si ya
+    // consta que falta algo, no espera al resto (LockAuth.lockStep).
     function continueLock(): void {
         if (!lockAwaitingTools)
             return;
-        const step = LockAuth.lockStep(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath);
+        const step = LockAuth.lockStep(
+            systemdRunChecked, systemdRunAvailable, helperChecked, helperPath,
+            usernamePending, currentUsername
+        );
         if (step === "fallback") {
             errorKey = "lock.auth_unavailable";
             triggerFallbackLock(true);
@@ -311,7 +316,8 @@ Scope {
             return;
         const screens = Quickshell.screens;
         activeScreenName = focusedOutput || (screens.length > 0 ? screens[0].name : "");
-        errorKey = LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)
+        errorKey = (LockAuth.authToolsMissing(systemdRunChecked, systemdRunAvailable, helperChecked, helperPath)
+            || (!usernamePending && !LockAuth.validUsername(currentUsername)))
             ? "lock.auth_unavailable" : "";
         authenticating = false;
         coolingDown = false;
@@ -533,18 +539,27 @@ Scope {
         command: ["/usr/bin/id", "-un"]
         stdinEnabled: false
         stdout: StdioCollector { id: userOutput }
+        property bool starting: false
         property bool abandoned: false
+        onStarted: starting = false
+        onRunningChanged: {
+            if (!running && starting) {
+                starting = false;
+                lockScreen.usernamePending = false;
+            }
+        }
         onExited: (code, status) => {
-            lockScreen.usernamePending = false;
+            starting = false;
             if (abandoned) {
                 abandoned = false;
                 return;
             }
-            if (code !== 0 || status !== 0)
-                return;
-            const candidate = userOutput.text.trim();
-            if (LockAuth.validUsername(candidate))
-                lockScreen.probedUsername = candidate;
+            if (code === 0 && status === 0) {
+                const candidate = userOutput.text.trim();
+                if (LockAuth.validUsername(candidate))
+                    lockScreen.probedUsername = candidate;
+            }
+            lockScreen.usernamePending = false;
         }
     }
 
