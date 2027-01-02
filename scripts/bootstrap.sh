@@ -16,6 +16,7 @@ set -euo pipefail
 umask 077
 
 origin=https://github.com/gsus67/swayshell.git
+git_launcher=() # Prefijo de Git: solo merge_source lo usa; nunca llega del entorno.
 
 fail() {
     say "$@" >&2
@@ -26,7 +27,7 @@ fail() {
 isolated_git() {
     env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
         GIT_ATTR_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 \
-        "$git_bin" -c core.filemode=true -c core.autocrlf=false -c core.eol=lf -c core.ignorecase=false \
+        ${git_launcher[@]+"${git_launcher[@]}"} "$git_bin" -c core.filemode=true -c core.autocrlf=false -c core.eol=lf -c core.ignorecase=false \
         -c core.symlinks=true -c core.hooksPath=/dev/null -c core.fsmonitor=false \
         -c core.attributesFile=/dev/null -c core.excludesFile=/dev/null \
         -c protocol.allow=never -c protocol.https.allow=always \
@@ -35,6 +36,20 @@ isolated_git() {
 
 source_git() {
     isolated_git -C "$source" --git-dir="$source/.git" --work-tree="$source" "$@"
+}
+
+# Ctrl+C y el cierre de la terminal llegan a todo el grupo de primer plano, y un Git cortado a mitad de
+# la fusión deja la copia a medias: corre en su propia sesión y la señal se atiende cuando termina.
+merge_source() {
+    local pending='' status=0
+    local -a git_launcher=(setsid --wait)
+    trap 'pending=INT' INT
+    trap 'pending=TERM' TERM
+    trap 'pending=HUP' HUP
+    source_git merge --ff-only --no-overwrite-ignore "$1" || status=$?
+    trap - INT TERM HUP
+    [[ -z $pending ]] || kill -s "$pending" "$BASHPID"
+    return "$status"
 }
 
 # The bootstrap itself may be read from a pipe; prompts belong to the terminal.
@@ -251,7 +266,7 @@ update_stable() {
     status=0
     source_git merge-base --is-ancestor HEAD "$target" || status=$?
     if (( status == 0 )); then
-        source_git merge --ff-only --no-overwrite-ignore "$target"
+        merge_source "$target"
         return
     fi
     (( status == 1 )) || fail 'Git falló al comparar la copia con el último release.' \
@@ -297,7 +312,7 @@ update_main() {
         'Git failed while comparing the checkout with main.'
     (( status == 0 )) || fail 'La rama local no se puede actualizar por avance rápido al origin.' \
         'The local branch cannot be fast-forwarded to origin.'
-    source_git merge --ff-only --no-overwrite-ignore FETCH_HEAD
+    merge_source FETCH_HEAD
 }
 
 # Downloads the release tarball and its digest list into $work, then checks the published signature

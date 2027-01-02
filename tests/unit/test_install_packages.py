@@ -22,6 +22,7 @@ ORIGIN = "https://github.com/gsus67/swayshell.git"
 sys.path.insert(0, str(ROOT))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
 from tests.unit.probe_process import end_group, reap
+from tests.unit.signal_probe import signal_group
 
 
 class InstallerPackagesTests(unittest.TestCase):
@@ -74,7 +75,7 @@ class InstallerPackagesTests(unittest.TestCase):
             path.chmod(0o700)
         self.install_script = checkout / "scripts/install.sh"
         self.bootstrap_script = checkout / "scripts/bootstrap.sh"
-        for name in ("bash", "dirname", "env", "mkdir", "install", "ln", "cmp", "readlink", "mktemp", "mv", "rm", "cp", "sha256sum", "date"):
+        for name in ("bash", "dirname", "env", "mkdir", "install", "ln", "cmp", "readlink", "mktemp", "mv", "rm", "cp", "sha256sum", "date", "setsid"):
             (self.bin / name).symlink_to(shutil.which(name))
         (self.bin / "python3").symlink_to(sys.executable)
         self.stub("swaybg")
@@ -1069,6 +1070,34 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.head(), commits[2])
         self.assertEqual(self.log.read_text(), "dev <--yes>\n")
+
+    def test_an_interruption_waits_for_the_merge_and_then_ends_the_bootstrap(self):
+        started, done = self.home / "merge.started", self.home / "merge.done"
+        for channel, expected in (("stable", 1), ("main", 2)):
+            for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+                with self.subTest(channel=channel, signal=number.name):
+                    for path in (self.source, self.home / "upstream"):
+                        shutil.rmtree(path, ignore_errors=True)
+                    for path in (self.log, started, done):
+                        path.unlink(missing_ok=True)
+                    commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
+                    self.real_checkout("v0.0.1")
+                    self.set_channel(f'{{"updateChannel": "{channel}"}}')
+                    # La fusión tarda; la señal va al grupo del bootstrap mientras está en marcha.
+                    git = self.bin / "git"
+                    slow = (f'if [[ " ${{out[*]}} " == *" merge --ff-only "* ]]; then : > {shlex.quote(str(started))}; '
+                            f'/usr/bin/sleep 1.5; : > {shlex.quote(str(done))}; fi\n')
+                    last = "GIT_ALLOW_PROTOCOL=file exec"
+                    git.write_text(git.read_text(encoding="utf-8").replace(last, slow + last), encoding="utf-8")
+                    with self.bootstrap_script.open("rb") as script:
+                        status, output = signal_group(
+                            [str(self.bin / "bash"), "-s", "--", "--yes"], started, number,
+                            stdin=script, env=self.env)
+                    self.assertEqual(status, -number, output)
+                    self.assertTrue(done.exists(), output)
+                    self.assertEqual(self.head(), commits[expected])
+                    # Interrumpido no sigue: el instalador no llega a ejecutarse.
+                    self.assertFalse(self.log.exists(), output)
 
     def test_xdg_config_home_selects_the_channel(self):
         commits = self.real_upstream(("one", ("v0.0.1",)), ("two", ("v0.0.2",)), ("dev", ()))
