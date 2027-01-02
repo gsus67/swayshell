@@ -383,6 +383,21 @@ class MaintenanceErrorTest(unittest.TestCase):
                 self.assertEqual(maintenance.execute_android("remove-android", ""), 1)
                 say.assert_called_once_with(error.message)
 
+    def test_root_commands_in_the_terminal_ignore_the_hang_up(self):
+        # Without a window the progress one falls back to a terminal: closing it must not cut root.
+        with (patch.object(maintenance, "distribution", return_value="fedora"),
+              patch.object(maintenance.android, "run") as run):
+            maintenance.execute_android("remove-android", "")
+        host = run.call_args.args[2]
+        guard = ["/usr/bin/sudo", "--", "/usr/bin/env", "--ignore-signal=HUP,INT,TERM,PIPE"]
+        command = android.stop_container_command()
+        with (patch.object(android.task_progress, "active", return_value=None),
+              patch.object(android.subprocess, "run") as ran):
+            android.run_elevated(host, command)
+            android.download(host, android.init_command(""))
+        self.assertEqual([call.args[0] for call in ran.call_args_list],
+                         [guard + command[2:], guard + android.init_command("")[2:]])
+
 
 class RemoveMessageTest(AndroidTest):
     def test_the_fallback_terminal_says_that_android_is_removed(self):

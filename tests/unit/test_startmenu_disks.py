@@ -7,6 +7,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,8 @@ class FakeRunner:
             return SimpleNamespace(returncode=0 if self.verify_ok else 1)
         if tool == "ntfs-3g.probe":
             return SimpleNamespace(returncode=self.probe_code)
+        if tool == "notify-send":
+            return SimpleNamespace(returncode=0)
         raise AssertionError(f"unexpected command: {args}")
 
 
@@ -462,8 +465,7 @@ class EnableTests(DisksLayout):
         self.assertEqual(runner.mounts, [])
         self.assertFalse((self.mount_root / "DATOS").exists())
         # fstab no se llegó a reemplazar: no hay nada que restaurar (restaurar pisaría ediciones ajenas).
-        self.assertFalse(any(call[:3] == ["/usr/bin/sudo", "--", "/usr/bin/cp"]
-                             and call[-2] == str(self.backup) for call in runner.calls))
+        self.assertFalse(any(disks.RESTORE_SCRIPT in call for call in runner.calls))
         self.assertFalse(self.staged.exists())
 
     def test_enable_rolls_back_when_the_mount_fails(self):
@@ -1081,7 +1083,7 @@ class StagedVerificationTests(DisksLayout):
             runner = FakeRunner(mount_ok=False)
 
             def run(args, *, fail_backup=fail_backup, runner=runner, **kwargs):
-                if "/usr/bin/cp" in args and (fail_backup or args[-2] == str(self.backup)):
+                if disks.RESTORE_SCRIPT in args or (fail_backup and "/usr/bin/cp" in args):
                     return SimpleNamespace(returncode=1)
                 return runner(args, **kwargs)
 
@@ -1152,8 +1154,7 @@ class StagedVerificationTests(DisksLayout):
                     self.assertEqual(self.fstab.read_text(), text + "# editado a mano\n")
                     # El reemplazo (comparar y sustituir) se intentó una vez y salió sin sustituir.
                     self.assertEqual(sum(disks.REPLACE_SCRIPT in call for call in runner.calls), 1)
-                    restores = [call for call in runner.calls
-                                if disks.CP in call and call[-1] == str(self.fstab)]
+                    restores = [call for call in runner.calls if disks.RESTORE_SCRIPT in call]
                     self.assertEqual(restores, [])
                     self.assertFalse(self.staged.exists())
                     self.assertFalse(point.exists())
@@ -1220,8 +1221,7 @@ class StagedVerificationTests(DisksLayout):
                                          **self.paths())
                     self.assertEqual(code, 1)
                     self.assertEqual(self.fstab.read_text(), text + "# editado a mano\n")
-                    self.assertEqual([call for call in runner.calls
-                                      if disks.CP in call and call[-1] == str(self.fstab)], [])
+                    self.assertEqual([call for call in runner.calls if disks.RESTORE_SCRIPT in call], [])
                     self.assertFalse(self.staged.exists())
                     self.assertFalse(point.exists())
                     self.assertIn(disks.t("startmenu.disks_rolled_back"), out.getvalue())
@@ -1258,8 +1258,7 @@ class StagedVerificationTests(DisksLayout):
                         self.assertNotIn(disks.t(key), out.getvalue())
                 edit = "# editado a mano\n" if changed else ""
                 self.assertEqual(self.fstab.read_text(), "# original\n" + edit)
-                self.assertEqual([call for call in runner.calls
-                                  if disks.CP in call and call[-1] == str(self.fstab)], [])
+                self.assertEqual([call for call in runner.calls if disks.RESTORE_SCRIPT in call], [])
                 self.assertEqual(self.staged.exists(), failing == disks.RM)
                 self.assertEqual(point.exists(), failing == disks.RMDIR)
                 self.staged.unlink(missing_ok=True)
@@ -1273,7 +1272,7 @@ class StagedVerificationTests(DisksLayout):
                 runner = FakeRunner()
 
                 def run(args, *, happened=happened, runner=runner, **kwargs):
-                    if disks.PYTHON in args:
+                    if disks.REPLACE_SCRIPT in args:
                         if happened:
                             runner(args, **kwargs)
                         raise subprocess.TimeoutExpired(args, 1)
@@ -1285,7 +1284,7 @@ class StagedVerificationTests(DisksLayout):
                 with patch("builtins.input", return_value=""), patch("sys.stdout", new_callable=io.StringIO):
                     code = disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
                                      runner=run, **self.paths())
-                restores = [call for call in runner.calls if disks.CP in call and call[-1] == str(self.fstab)]
+                restores = [call for call in runner.calls if disks.RESTORE_SCRIPT in call]
                 self.assertEqual(code, 1)
                 self.assertEqual(len(restores), 1 if happened else 0)
                 self.assertEqual(self.fstab.read_text(),
@@ -1434,6 +1433,169 @@ class ReplaceStepTests(DisksLayout):
         self.assertEqual(sorted(entry.name for entry in folder.iterdir()), [fstab.name])
         self.assertFalse((self.directory / "pwned").exists())
         self.assertFalse(Path("pwned").exists())
+
+
+class DurableFstabTests(DisksLayout):
+    """El contenido y el nombre llegan al disco; restaurar nunca trunca /etc/fstab."""
+
+    def traced(self, script, *args, data=b""):
+        """Ejecuta el guion anotando cada fsync y cada renombrado."""
+        trace = ("import os\n"
+                 "real_fsync, real_replace = os.fsync, os.replace\n"
+                 "def fsync(fd):\n"
+                 "    print('fsync', os.readlink(f'/proc/self/fd/{fd}'))\n"
+                 "    real_fsync(fd)\n"
+                 "def replace(old, new):\n"
+                 "    print('replace', old, new)\n"
+                 "    real_replace(old, new)\n"
+                 "os.fsync, os.replace = fsync, replace\n")
+        result = subprocess.run(  # noqa: S603 - fixed fstab scripts on the test's temp files
+            [sys.executable, "-I", "-c", trace + script, *args], input=data, check=False,
+            capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode().splitlines()
+
+    def test_the_new_content_is_synced_before_the_rename_and_the_folder_after_it(self):
+        self.fstab.write_text("# a\n")
+        self.staged.write_text("nuevo\n")
+        self.assertEqual(
+            self.traced(disks.REPLACE_SCRIPT, str(self.fstab), str(self.staged), data=b"# a\n"),
+            [f"fsync {self.staged}", f"replace {self.staged} {self.fstab}", f"fsync {self.directory}"])
+
+    def test_restoring_renames_a_complete_synced_copy_over_fstab(self):
+        self.fstab.write_text("nuevo\n")
+        self.backup.write_text("# anterior\n")
+        self.backup.chmod(0o600)
+        before = self.fstab.stat().st_ino
+        args = disks.restore_step(self.backup, self.fstab)
+        self.assertEqual(args[:5], [disks.SUDO, "--", disks.PYTHON, "-I", "-c"])
+        trace = self.traced(args[5], *args[6:])
+        self.assertEqual(self.fstab.read_text(), "# anterior\n")
+        self.assertNotEqual(self.fstab.stat().st_ino, before)
+        self.assertEqual(self.fstab.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(sorted(entry.name for entry in self.directory.iterdir()),
+                         ["fstab", "fstab.swayshell.bak", "mnt"])
+        self.assertEqual([line.split()[0] for line in trace], ["fsync", "replace", "fsync"])
+        self.assertEqual(trace[-1], f"fsync {self.directory}")
+
+
+class InterruptedFstabTests(DisksLayout):
+    """Ctrl+C, terminal cerrado u orden de cierre dejan fstab entero y, sin terminar, como estaba."""
+
+    ORIGINAL = "# original\n"
+    NUMBERS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+    def setUp(self):
+        super().setUp()
+
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        # Sin el aplazamiento la señal llega aquí, en mitad del paso (y no mata a las pruebas).
+        for number in self.NUMBERS:
+            self.addCleanup(signal.signal, number, signal.signal(number, interrupt))
+
+    def enable(self, step, number):
+        """Plan de activación cuyo runner recibe la señal al terminar el paso que cumple step."""
+        self.fstab.write_text(self.ORIGINAL)
+        runner = FakeRunner()
+        restoring = []
+
+        def run(args, **kwargs):
+            if disks.RESTORE_SCRIPT in args:
+                restoring.append(signal.getsignal(signal.SIGINT))
+            result = runner(args, **kwargs)
+            if step(args):
+                signal.raise_signal(number)
+            return result
+
+        code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], runner=run,
+                                        **self.paths())
+        self.assertIsNone(code)
+        return plan, run, restoring
+
+    def test_an_interrupted_activation_puts_fstab_back_and_leaves_nothing_behind(self):
+        steps = {
+            "copy": lambda args: disks.CP in args,
+            "prepared": lambda args: disks.INSTALL in args,
+            "folder": lambda args: disks.MKDIR in args,
+            "replace": lambda args: disks.REPLACE_SCRIPT in args,
+            "verify": lambda args: args == disks.verify_step(self.fstab),
+        }
+        for number in self.NUMBERS:
+            for name, step in steps.items():
+                with self.subTest(signal=number.name, after=name):
+                    plan, run, restoring = self.enable(step, number)
+                    with self.assertRaises(KeyboardInterrupt):
+                        disks.apply(plan, run)
+                    self.assertEqual(self.fstab.read_text(), self.ORIGINAL)
+                    self.assertFalse(self.staged.exists())
+                    self.assertFalse((self.mount_root / "DATOS").exists())
+                    # La restauración corre con la interrupción ignorada.
+                    self.assertEqual(restoring, [signal.SIG_IGN] if name in ("replace", "verify") else [])
+
+    def test_a_signal_during_a_mount_that_succeeds_keeps_the_change(self):
+        plan, run, restoring = self.enable(lambda args: disks.MOUNT in args, signal.SIGINT)
+        self.assertEqual(disks.apply(plan, run), 0)
+        self.assertIn("UUID=1234-ABCD", self.fstab.read_text())
+        self.assertEqual(restoring, [])
+
+    def test_a_restore_that_fails_is_reported_instead_of_the_interruption(self):
+        plan, run, _ = self.enable(lambda args: disks.REPLACE_SCRIPT in args, signal.SIGHUP)
+
+        notices = []
+
+        def failing(args, **kwargs):
+            if disks.RESTORE_SCRIPT in args:
+                return SimpleNamespace(returncode=1)
+            if args[0] == disks.NOTIFY:
+                notices.append(args[-1])
+            return run(args, **kwargs)
+
+        self.assertEqual(disks.apply(plan, failing), 4)
+        # La terminal puede estar cerrada: el aviso sale de ella y dice dónde está la copia.
+        self.assertEqual(len(notices), 1)
+        self.assertIn(str(self.backup), notices[0])
+
+    def test_a_closed_terminal_is_undone_by_the_root_process_that_made_the_change(self):
+        """Con la terminal cerrada un sudo nuevo falla: deshace el mismo proceso que hizo el cambio."""
+        plan, _, _ = self.enable(lambda args: False, signal.SIGHUP)
+        plan["mount"] = plan["reload"] = None
+        # Sin sudo: las órdenes corren de verdad sobre los temporales.
+        with disks.RootSession(plan, elevate=()) as session:
+            def run(args, **kwargs):
+                if args[0] == disks.FINDMNT:
+                    return SimpleNamespace(returncode=0)
+                result = session(args, **kwargs)
+                if disks.REPLACE_SCRIPT in args:
+                    os.kill(session.process.pid, signal.SIGHUP)
+                    signal.raise_signal(signal.SIGHUP)
+                return result
+
+            with self.assertRaises(KeyboardInterrupt):
+                disks.apply(plan, run)
+        self.assertEqual(self.fstab.read_text(), self.ORIGINAL)
+        self.assertFalse(self.staged.exists())
+        self.assertFalse((self.mount_root / "DATOS").exists())
+
+    def test_an_interrupted_removal_puts_the_line_back(self):
+        line = disks.fstab_line("1234-ABCD", str(self.mount_root / "DATOS"), "exfat", 1000, 1000) + "\n"
+        self.fstab.write_text(line)
+        runner = FakeRunner()
+
+        def run(args, **kwargs):
+            result = runner(args, **kwargs)
+            if disks.REPLACE_SCRIPT in args:
+                signal.raise_signal(signal.SIGHUP)
+            return result
+
+        code, plan = disks.build_disable("1234-ABCD", fstab=self.fstab, backup=self.backup,
+                                         staged=self.staged)
+        self.assertIsNone(code)
+        with self.assertRaises(KeyboardInterrupt):
+            disks.apply(plan, run)
+        self.assertEqual(self.fstab.read_text(), line)
+        self.assertFalse(self.staged.exists())
         self.assertFalse(Path("pwned2").exists())
 
 

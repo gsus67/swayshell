@@ -10,16 +10,19 @@ servicio. La reparación de iconos (etiqueta SELinux de un /mnt/<nombre>) sigue
 la misma regla.
 """
 
+import contextlib
 import json
 import os
 import re
 import shlex
+import signal
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,6 +41,7 @@ MKDIR = "/usr/bin/mkdir"
 RMDIR = "/usr/bin/rmdir"
 RM = "/usr/bin/rm"
 MOUNT = "/usr/bin/mount"
+NOTIFY = "/usr/bin/notify-send"
 # Del paquete ntfs-3g: la comprobación sin montar y el ayudante que usa «mount -t ntfs».
 NTFS_PROBE = "/usr/bin/ntfs-3g.probe"
 NTFS_HELPER = "/usr/sbin/mount.ntfs"
@@ -465,12 +469,52 @@ REPLACE_SCRIPT = (
     "    current = handle.read()\n"
     "if current != sys.stdin.buffer.read():\n"
     f"    sys.exit({FSTAB_CHANGED})\n"
-    "os.replace(staged, fstab)\n")
+    # El contenido llega al disco antes que el nombre, y el nombre antes de dar el cambio por hecho.
+    "with open(staged, 'rb') as handle:\n"
+    "    os.fsync(handle.fileno())\n"
+    "os.replace(staged, fstab)\n"
+    "folder = os.open(os.path.dirname(fstab), os.O_RDONLY)\n"
+    "try:\n"
+    "    os.fsync(folder)\n"
+    "finally:\n"
+    "    os.close(folder)\n")
+
+# Restaura la copia sin truncar fstab: temporal en su misma carpeta, con sus permisos y su etiqueta de
+# SELinux, fsync y renombrado atómico.
+RESTORE_SCRIPT = (
+    "import os, sys, tempfile\n"
+    "backup, fstab = sys.argv[1:3]\n"
+    "with open(backup, 'rb') as handle:\n"
+    "    previous = handle.read()\n"
+    "fd, staged = tempfile.mkstemp(prefix='fstab.swayshell.', dir=os.path.dirname(fstab))\n"
+    "try:\n"
+    "    with os.fdopen(fd, 'wb') as handle:\n"
+    "        handle.write(previous)\n"
+    "        handle.flush()\n"
+    "        os.fchmod(fd, 0o644)\n"
+    "        try:\n"
+    "            os.setxattr(fd, 'security.selinux', os.getxattr(fstab, 'security.selinux'))\n"
+    "        except OSError:\n"
+    "            pass\n"
+    "        os.fsync(fd)\n"
+    "    os.replace(staged, fstab)\n"
+    "except BaseException:\n"
+    "    os.unlink(staged)\n"
+    "    raise\n"
+    "folder = os.open(os.path.dirname(fstab), os.O_RDONLY)\n"
+    "try:\n"
+    "    os.fsync(folder)\n"
+    "finally:\n"
+    "    os.close(folder)\n")
 
 
 def replace_step(staged, fstab, original):
     return ([SUDO, "--", PYTHON, "-I", "-c", REPLACE_SCRIPT, str(fstab), str(staged)],
             original.encode())
+
+
+def restore_step(backup, fstab):
+    return [SUDO, "--", PYTHON, "-I", "-c", RESTORE_SCRIPT, str(backup), str(fstab)]
 
 
 def verify_step(fstab):
@@ -572,7 +616,7 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         "verify": verify_step(fstab),
         "reload": reload,
         "mount": mount,
-        "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "restore": restore_step(backup, fstab),
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": [SUDO, "--", RMDIR, "--", str(point)],
         "created": created,
@@ -597,7 +641,7 @@ def build_repair(uuid, text, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
                      (verify_step(staged), None), replace_step(staged, fstab, text)],
         "verify": verify_step(fstab),
         "mount": None,
-        "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "restore": restore_step(backup, fstab),
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": None,
         "created": False,
@@ -631,7 +675,7 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "verify": verify_step(fstab),
         "reload": [SUDO, "--", SYSTEMCTL, "daemon-reload"],
         "mount": None,
-        "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "restore": restore_step(backup, fstab),
         "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": None,
         "created": False,
@@ -673,8 +717,107 @@ def run_verify(runner, args, absent):
         return None
 
 
+@contextlib.contextmanager
+def signals_to(handler):
+    """Ctrl+C, terminal cerrado y orden de cierre van a handler mientras dura el bloque."""
+    previous = {}
+    try:
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            previous[number] = signal.signal(number, handler)
+    except ValueError:  # fuera del hilo principal no se pueden instalar manejadores
+        pass
+    try:
+        yield
+    finally:
+        for number, old in previous.items():
+            signal.signal(number, signal.SIG_DFL if old is None else old)
+
+
+# El proceso de root de RootSession. Ignora las señales (las órdenes que lanza lo heredan) y solo
+# ejecuta pasos de la lista que llega en la primera línea: después, cada línea es un índice.
+ROOT_SESSION_SCRIPT = (
+    "import json, signal, subprocess, sys\n"
+    "for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):\n"
+    "    signal.signal(number, signal.SIG_IGN)\n"
+    "steps = json.loads(sys.stdin.readline())\n"
+    "for line in iter(sys.stdin.readline, ''):\n"
+    "    argv, data = steps[int(line)]\n"
+    "    feed = {'stdin': subprocess.DEVNULL} if data is None else {'input': data.encode('latin-1')}\n"
+    "    try:\n"
+    "        code = subprocess.run(argv, stdout=2, check=False, **feed).returncode\n"
+    "    except OSError:\n"
+    "        code = 127\n"
+    "    print(code, flush=True)\n")
+
+
+class RootSession:
+    """Un solo proceso de root para todos los pasos elevados del plan; se llama como subprocess.run.
+
+    Al cerrar la terminal se pierde la credencial de sudo y uno nuevo para deshacer fallaría: este
+    nace con el primer paso, con la terminal viva, y dura hasta el final.
+    """
+
+    def __init__(self, plan, elevate=(SUDO, "--")):
+        commands = [(plan.get("probe"), None), *plan["commands"]]
+        commands += [(plan.get(name), None)
+                     for name in ("reload", "mount", "restore", "cleanup", "unmountpoint")]
+        self.steps = [self._step(args, data) for args, data in commands if args]
+        self.elevate = elevate
+        self.process = None
+
+    @staticmethod
+    def _step(args, data):
+        return [list(args[2:]), None if data is None else data.decode("latin-1")]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.process:
+            with contextlib.suppress(OSError):
+                self.process.stdin.close()
+            self.process.stdout.close()
+            self.process.wait()
+
+    def __call__(self, args, check=False, input=None):
+        if list(args[:2]) != [SUDO, "--"]:
+            return subprocess.run(args, check=check, input=input)  # noqa: S603 - argument list from this module's plan, not elevated here, no shell
+        number = self.steps.index(self._step(args, input))
+        if self.process is None:
+            self.process = subprocess.Popen([*self.elevate, PYTHON, "-I", "-c", ROOT_SESSION_SCRIPT],  # noqa: S603 - fixed sudo (default elevate), interpreter and script, no shell
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._send(self.steps)
+        self._send(number)
+        reply = self.process.stdout.readline()
+        if not reply:
+            raise OSError("root session ended")
+        return SimpleNamespace(returncode=int(reply))
+
+    def _send(self, value):
+        self.process.stdin.write(json.dumps(value).encode() + b"\n")
+        self.process.stdin.flush()
+
+
 def apply(plan, runner):
-    """Ejecuta el plan. Antes de reemplazar fstab no hay nada que restaurar; después, sí.
+    """Ejecuta el plan sin que una interrupción lo deje a medias.
+
+    La señal solo se anota: el paso en curso termina, no se empieza otro y se deshace lo hecho. Se
+    propaga como KeyboardInterrupt si no queda nada que avisar. Si no se confirma la restauración,
+    avisa además con una notificación: la terminal puede estar ya cerrada.
+    """
+    received = []
+    with signals_to(lambda *_: received.append(True)):
+        code = apply_steps(plan, runner, received)
+        if code == 4:
+            notice = t("startmenu.disks_restore_failed_notice", fstab=plan["fstab"], backup=plan["backup"])
+            run_step(runner, [NOTIFY, "--", "swayshell", notice.replace("\\", "\\\\")])
+    if received and code in (1, 5, NTFS_UNCHECKED):
+        raise KeyboardInterrupt
+    return code
+
+
+def apply_steps(plan, runner, received):
+    """Ejecuta los pasos. Antes de reemplazar fstab no hay nada que restaurar; después, sí.
 
     El paso de reemplazo (REPLACE_SCRIPT) compara /etc/fstab con el texto con el que se preparó
     el cambio y lo sustituye en el mismo comando elevado, sin pasos intermedios entre ambas
@@ -699,12 +842,21 @@ def apply(plan, runner):
         return restored and cleaned
 
     def abort(restore, done, failed):
-        return done if clean(restore) else failed
+        # Deshacer no se interrumpe: los procesos heredan las señales ignoradas.
+        with signals_to(signal.SIG_IGN):
+            return done if clean(restore) else failed
+
+    def undo():
+        if replaced:
+            return abort(True, 1, 4)
+        return abort(False, 1, CLEANUP_FAILED)
 
     if plan.get("probe"):
         result = run_step(runner, plan["probe"])
         if not succeeded(result):
             return NTFS_PROBE_CODES.get(getattr(result, "returncode", None), NTFS_UNCHECKED)
+        if received:
+            return 5
     # El paso de reemplazo lleva por entrada el fstab con el que se preparó el cambio.
     absent = absent_sources(plan["commands"][-1][1].decode("utf-8"))
     for args, data in plan["commands"]:
@@ -718,19 +870,23 @@ def apply(plan, runner):
                 # Otro fallo del paso (o sin respuesta si no se pudo ejecutar): el renombrado del archivo
                 # preparado es lo último que hace el comando; si ese archivo ya no existe, se reemplazó.
                 replaced = not plan["staged"].exists()
-            return abort(True, 1, 4) if replaced else abort(False, 1, CLEANUP_FAILED)
+            return undo()
         backed_up = backed_up or args == backup_args
         replaced = replaced or args == replace_args
         if MKDIR in args and plan.get("created"):
             point_created = True
-    if not succeeded(run_verify(runner, plan["verify"], absent)):
+        if received:
+            return undo() if backed_up else 5
+    if not succeeded(run_verify(runner, plan["verify"], absent)) or received:
         return abort(True, 1, 4)
     reload = plan.get("reload")
-    if (reload and not succeeded(run_step(runner, reload))) or (
+    # Una señal durante el montaje que termina bien ya no deshace nada.
+    if (reload and not succeeded(run_step(runner, reload))) or received or (
             plan.get("mount") and not succeeded(run_step(runner, plan["mount"]))):
         code = abort(True, 1, 4)
         if reload:
-            run_step(runner, reload)  # Para que systemd olvide la línea retirada.
+            with signals_to(signal.SIG_IGN):
+                run_step(runner, reload)  # Para que systemd olvide la línea retirada.
         return code
     return 0
 
@@ -1078,6 +1234,7 @@ def confirm_yes(key):
 def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, staged=STAGED,
         mount_root=MOUNT_ROOT, runner=None, selinux=None):
     """Confirma en el terminal y aplica el cambio. Devuelve None si se cancela."""
+    elevated = runner is None  # Con un runner propio (las pruebas) no se crea el proceso de root.
     runner = runner or subprocess.run
     if action == REPAIR_ICONS:
         return repair_icons(value, runner=runner, mount_root=mount_root, **(selinux or {}))
@@ -1117,7 +1274,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
                 else confirm("startmenu.terminal_confirm"))
     if not accepted:
         return None
-    result = apply(plan, runner)
+    with RootSession(plan) if elevated else contextlib.nullcontext(runner) as session:
+        result = apply(plan, session)
     print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed",
              FSTAB_CHANGED: "startmenu.disks_fstab_changed",
              CLEANUP_FAILED: "startmenu.disks_cleanup_failed",

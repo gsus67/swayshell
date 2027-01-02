@@ -2171,6 +2171,7 @@
   "security.probe_failed": "No se pudo leer el estado del inicio automático, así que no se sabe si está activado. Vuelve a leerlo. Si sigue fallando, revisa como administrador el archivo /etc/sddm.conf.d/zz-swayshell-autologin.conf. Si es un enlace o no lo escribió este panel, desactivar desde aquí no lo quita: si no lo quieres, bórralo en una terminal con: sudo rm -i /etc/sddm.conf.d/zz-swayshell-autologin.conf",
   "security.retry": "Volver a leer el estado",
   "startmenu.disks_restore_failed": "La operación falló y no se pudo confirmar la restauración de /etc/fstab. Revisa el archivo y su copia antes de reiniciar.",
+  "startmenu.disks_restore_failed_notice": "No se pudo confirmar la restauración de {fstab}: puede haber quedado con el cambio. La copia anterior está en {backup}. Revísalo antes de reiniciar.",
   "startmenu.disks_backup_failed": "No se pudo crear la copia de /etc/fstab. No se modificó el archivo.",
   "startmenu.disks_fstab_changed": "/etc/fstab cambió después de leerlo para preparar el cambio (mientras se esperaba la confirmación o durante los pasos previos). No se modificó el archivo; vuelve a intentarlo.",
   "startmenu.disks_cleanup_failed": "La operación falló. No se modificó /etc/fstab, pero no se pudo retirar el archivo temporal /etc/fstab.swayshell.new ni, si la operación la había creado, la carpeta del punto de montaje; retíralos a mano.",

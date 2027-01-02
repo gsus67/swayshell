@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Interrumpir ya no deja el sistema a medias** (#722). Ctrl+C o cerrar la terminal durante una
+  transacción de paquetes (preparación del acceso a dispositivos, herramientas y ayudante de compilación)
+  espera a que termine y no empieza el paso siguiente. Al activar o quitar un disco, lo hecho se deshace,
+  y `/etc/fstab` se sustituye y se restaura entero, con `fsync` y renombrado. La actualización de la copia
+  con el bootstrap acaba la fusión de Git antes de salir.
+
 ## v0.1.153
 
 - **Bloqueo al suspender y errores de desbloqueo** (#729). Los plazos del bloqueo,

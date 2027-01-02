@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "lib"))
 from tests.unit import profile_env  # noqa: F401 - throwaway profile
+from tests.unit.signal_probe import END_SIGNALS, FAKE_CHILD, signal_group
 
 from swayshell import privileged_unit, udev_uaccess
 from swayshell.config import ConfigError
@@ -1191,8 +1192,29 @@ class HelperTests(unittest.TestCase):
         data.update(overrides)
         return data
 
+    def test_an_interruption_that_is_not_an_oserror_also_puts_the_previous_rule_back(self):
+        self.directory.mkdir()
+        path = self.directory / "70-swayshell-1a86-5722.rules"
+        path.write_text("previous\n")
+        reloads = []
+
+        def runner(argv, **kwargs):
+            if argv[1:] == ["control", "--reload"]:
+                reloads.append(path.read_text())
+                if len(reloads) == 1:
+                    raise KeyboardInterrupt
+            return answer(0)
+
+        try:
+            with self.assertRaises(helper.Incomplete):
+                self.execute(self.request(), runner=runner)
+        except KeyboardInterrupt:
+            self.fail("the interruption left: " + path.read_text())
+        self.assertEqual(path.read_text(), "previous\n")
+        self.assertEqual(reloads[-1], "previous\n")
+
     def test_the_arguments_are_checked_strictly(self):
-        good = ["--subsystem", "usb", "--vendor", "1a86", "--product", "5722", "--sha256", self.digest]
+        good =["--subsystem", "usb", "--vendor", "1a86", "--product", "5722", "--sha256", self.digest]
         self.assertEqual(helper.parse(good), self.request())
         self.assertEqual(helper.parse(["--remove", "--subsystem", "tty", "--vendor", "0403", "--product", "6001"]),
                          self.request(remove=True, subsystem="tty", vendor="0403", product="6001", sha256=""))
@@ -2620,6 +2642,55 @@ class SetupTests(unittest.TestCase):
                 self.assertFalse(rule.exists())
                 self.assertEqual(self.ran, [["/usr/bin/udevadm", "control", "--reload"]])
 
+    def test_an_unfinished_root_removal_is_found_and_repeating_it_tells_the_devices(self):
+        space, _usb, rule = self.installed_for_removal()
+        working = space["run"]
+
+        def failing(argv):
+            working(argv)
+            raise OSError(argv[0] + " failed")
+
+        space["run"] = failing
+        self.assertEqual(self.remove_as_root(space), 1)
+        absent = str(self.root / "no-helper")
+        with patch.object(setup, "HELPER_TARGET", absent), patch.object(setup, "POLICY_TARGET", absent):
+            self.assertEqual(setup.installed_paths(str(rule.parent)), [str(rule) + ".removing"])
+        space["run"] = working
+        self.ran.clear()
+        self.assertEqual(self.remove_as_root(space), 0)
+        self.assertEqual([item[1] for item in self.ran], ["control", "trigger"])
+        self.assertEqual(list(rule.parent.iterdir()), [])
+
+    def test_a_signal_does_not_cut_the_root_removal_between_the_rules_and_the_devices(self):
+        space, _usb, rule = self.installed_for_removal()
+        working = space["run"]
+
+        def interrupted(argv):
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGHUP)
+            working(argv)
+
+        space["run"] = interrupted
+        previous = signal.getsignal(signal.SIGINT)
+        self.assertEqual(self.remove_as_root(space), 0)
+        self.assertEqual([item[1] for item in self.ran], ["control", "trigger"])
+        self.assertEqual(list(rule.parent.iterdir()), [])
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+
+    def test_ctrl_c_while_removing_waits_for_root_and_then_ends_the_command(self):
+        finished = []
+
+        def fake_run(argv, **kwargs):
+            signal.raise_signal(signal.SIGINT)
+            finished.append(argv)
+            return answer(0)
+
+        with patch.object(setup, "installed_paths", return_value=["/x"]), \
+                patch.object(setup.subprocess, "run", fake_run), redirect_stdout(io.StringIO()), \
+                self.assertRaises(KeyboardInterrupt):
+            setup.remove(yes=True)
+        self.assertEqual(len(finished), 1)
+
     def test_what_is_installed_is_never_reported_as_nothing_when_it_cannot_be_looked_up(self):
         rules = self.root / "rules.d"
         rules.mkdir()
@@ -3071,6 +3142,96 @@ class WindowAndInstallerTests(unittest.TestCase):
             self.assertIn("install.dry_uninstall_udev_helper_unchecked", catalog)
             usage = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))["install.usage"]
             self.assertIn("[--driver-permissions]", usage)
+
+
+# Guion que corre la ayuda (`setup` o `execute`) en su propio grupo, con un hijo falso en lugar de DNF y
+# udevadm. `argv`: ayuda, carpeta, hijo falso y modo.
+SIGNAL_DRIVER = """
+import importlib.util, subprocess, sys
+source, root, child, mode = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("helper", source)
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+helper.uses_selinux = lambda: False
+device = {"path": root, "storage": False, "hub": False, "keyboard": False, "wireless": False, "foreign_hid": False}
+helper.usb_devices = lambda *args, **kwargs: [device]
+helper.trigger_targets = lambda *args, **kwargs: [root]
+
+def runner(argv, **kwargs):
+    if argv[0] == helper.DNF:
+        name = "download" if "--downloadonly" in argv else "install"
+    else:
+        name = argv[1]
+    return subprocess.run([sys.executable, "-I", child, root, name], **kwargs)
+
+try:
+    if mode == "setup":
+        status = helper.setup(["thermalright-lcd"], runner=runner, release={"ID": "fedora", "VERSION_ID": "43"},
+                              machine="x86_64", gpg_directories=[root], directory=root + "/rules.d",
+                              exists=lambda path: False)
+    else:
+        request = {"remove": False, "subsystem": "usb", "vendor": "0416", "product": "5302",
+                   "sha256": helper.rule_digest("usb", "0416", "5302")}
+        status = helper.execute(request, directory=root + "/rules.d", runner=runner)
+except helper.Incomplete:
+    status = helper.EXIT_INCOMPLETE
+sys.exit(status)
+"""
+
+
+class HelperSignalTests(unittest.TestCase):
+    """Ctrl+C, SIGTERM o cerrar el terminal con DNF o udev a medias."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "rules.d").mkdir()
+        (self.root / "RPM-GPG-KEY-fedora-43-x86_64").write_text("key\n")
+        self.child = self.root / "child.py"
+        self.child.write_text(FAKE_CHILD)
+
+    def interrupt(self, mode, during, signum):
+        for mark in [*self.root.glob("*.started"), *self.root.glob("*.done"), *(self.root / "rules.d").iterdir()]:
+            mark.unlink()
+        args = [sys.executable, "-c", SIGNAL_DRIVER, str(ROOT / "scripts/udev_uaccess_helper.py"),
+                str(self.root), str(self.child), mode]
+        return signal_group(args, self.root / (during + ".started"), signum)
+
+    def test_the_package_transaction_ends_by_itself_and_the_outcome_is_uncertain(self):
+        for signum in END_SIGNALS:
+            with self.subTest(signal=signum.name):
+                status, output = self.interrupt("setup", "install", signum)
+                self.assertTrue((self.root / "install.done").exists(), output)
+                self.assertEqual(status, helper.EXIT_INCOMPLETE, output)
+                self.assertEqual(list((self.root / "rules.d").iterdir()), [])
+
+    def test_the_package_transaction_survives_an_output_that_nobody_reads(self):
+        done = self.root / "written"
+        read, write = os.pipe()
+        os.close(read)
+        self.addCleanup(os.close, write)
+
+        def runner(argv, **kwargs):
+            if "--downloadonly" in argv:
+                return SimpleNamespace(returncode=0)
+            subprocess.run(["/bin/sh", "-c", 'echo progress; : > "$1"', "sh", str(done)], stdout=write,  # noqa: S603 - literal test script and temporary path
+                           stderr=subprocess.DEVNULL, restore_signals=kwargs.get("restore_signals", True),
+                           check=False, timeout=30)
+            return SimpleNamespace(returncode=1)  # Nada que hacer después: termina ahí.
+
+        with patch.object(helper, "check_devices"), patch.object(helper, "usb_devices", return_value=[]), \
+                self.assertRaises(helper.Refused):
+            helper.setup(["thermalright-lcd"], runner=runner, release={"ID": "fedora", "VERSION_ID": "43"},
+                         machine="x86_64", gpg_directories=[str(self.root)], directory=str(self.root / "rules.d"),
+                         exists=lambda path: False)
+        self.assertTrue(done.exists())
+
+    def test_the_rule_and_udev_are_never_left_halfway(self):
+        for signum in END_SIGNALS:
+            with self.subTest(signal=signum.name):
+                status, output = self.interrupt("execute", "control", signum)
+                self.assertEqual(status, 0, output)
+                self.assertTrue((self.root / "control.done").exists(), output)
+                self.assertTrue((self.root / "trigger.done").exists(), output)
 
 
 if __name__ == "__main__":

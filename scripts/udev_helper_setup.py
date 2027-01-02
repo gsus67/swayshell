@@ -53,8 +53,9 @@ END_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # `udev_uaccess.HELPER_INCOMPLETE`: what was done as root is not known.
 UNCERTAIN = 10
 MODULE_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
-# The names the helper generates (the same pattern as the program that runs as root).
-GENERATED_RULE = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?[0-9a-f]{4}-[0-9a-f]{4}\.rules")
+# The names the helper generates (the same pattern as the program that runs as root), and those that an
+# unfinished removal set aside.
+GENERATED_RULE = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?[0-9a-f]{4}-[0-9a-f]{4}\.rules(?:\.removing)?")
 # Exit status of "remove --check" when there is nothing of ours to remove.
 NOTHING_TO_REMOVE = 3
 
@@ -64,6 +65,7 @@ import errno
 import hashlib
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -76,7 +78,7 @@ RESTORECON = "/usr/sbin/restorecon"
 SELINUX_ENFORCE = "/sys/fs/selinux/enforce"
 UDEVADM = "/usr/bin/udevadm"
 ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"}
-GENERATED = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?([0-9a-f]{4})-([0-9a-f]{4})\.rules")
+GENERATED = re.compile(r"70-swayshell-(?:(?:hidraw|tty)-)?([0-9a-f]{4})-([0-9a-f]{4})\.rules(?:\.removing)?")
 SYSFS_USB = "/sys/bus/usb/devices"
 SYSFS_DEVICES = "/sys/devices/"
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -189,17 +191,25 @@ def device_paths(vendor, product):
 
 def remove():
     """Delete the generated rules, the helper and its action. When the rules cannot be listed nothing is
-    deleted; a device that cannot be looked up or triggered afterwards makes the whole removal a failure."""
+    deleted; a device that cannot be looked up or triggered afterwards makes the whole removal a failure.
+
+    A rule is first set aside under a name that udev does not read, and deleted only once the devices were
+    told: an unfinished removal is still found, and repeating it reloads and triggers again."""
     try:
         names = sorted(os.listdir(RULES))
     except FileNotFoundError:
         names = []
     devices = set()
+    aside = set()
     for name in names:
         found = GENERATED.fullmatch(name)
         if found:
             devices.add((found.group(1), found.group(2)))
-            os.unlink(os.path.join(RULES, name))
+            path = os.path.join(RULES, name)
+            if not name.endswith(".removing"):
+                os.rename(path, path + ".removing")
+                path += ".removing"
+            aside.add(path)
     for path in (HELPER, POLICY):
         try:
             os.unlink(path)
@@ -215,6 +225,8 @@ def remove():
         for vendor, product in sorted(devices):
             for path in device_paths(vendor, product):
                 run([UDEVADM, "trigger", "--action=change", "--parent-match=" + path])
+    for path in sorted(aside):
+        os.unlink(path)
 
 
 def main(argv):
@@ -227,11 +239,18 @@ def main(argv):
         elif (argv[:1] == ["setup"] and len(argv) == 4 and all(DIGEST.fullmatch(item) for item in argv[1:3])
                 and MODULE_ID.fullmatch(argv[3])):
             install(argv[1], argv[2])
-            # The helper just published decides what the ID means; its status is the answer.
-            return subprocess.run([HELPER, "--setup", argv[3]], stdin=subprocess.DEVNULL, env=ENVIRONMENT,
-                                  check=False, timeout=1900).returncode
+            # El proceso pasa a ser la ayuda recién publicada, que decide qué significa el ID: sin padre que,
+            # con Ctrl+C o al vencer un plazo, la mate a media instalación.
+            os.execve(HELPER, [HELPER, "--setup", argv[3]], ENVIRONMENT)
         elif argv == ["remove"]:
-            remove()
+            # Once started it is not cut: Ctrl+C or a closed terminal would leave the devices with the access.
+            previous = [(number, signal.signal(number, signal.SIG_IGN))
+                        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)]
+            try:
+                remove()
+            finally:
+                for number, handler in previous:
+                    signal.signal(number, handler)
         else:
             return 2
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -325,6 +344,25 @@ def end_signals_raise():
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
+
+
+@contextmanager
+def signals_wait():
+    """Hold Ctrl+C and `END_SIGNALS` back until the block ends, and deliver the first one then.
+
+    They are caught, not ignored: what is started inside gets them with their default action."""
+    received = []
+    previous = {number: signal.getsignal(number) for number in (signal.SIGINT, *END_SIGNALS)}
+    try:
+        for number, handler in previous.items():
+            if handler != signal.SIG_IGN:
+                signal.signal(number, lambda number, _frame: received.append(number))
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+        if received:
+            signal.raise_signal(received[0])
 
 
 def has_terminal():
@@ -442,11 +480,13 @@ def remove(*, yes=False, check=False):
     if not yes and not confirm("udev_helper.confirm_remove"):
         print(t("udev_helper.cancelled"))
         return 1
-    if elevate(["remove"]) != 0:
-        print(t("udev_helper.remove_failed"), file=sys.stderr)
-        return 1
-    print(t("udev_helper.removed"))
-    return 0
+    # Ctrl+C here would also kill sudo and give the prompt back while root is still working.
+    with signals_wait():
+        if elevate(["remove"]) != 0:
+            print(t("udev_helper.remove_failed"), file=sys.stderr)
+            return 1
+        print(t("udev_helper.removed"))
+        return 0
 
 
 def main(argv):

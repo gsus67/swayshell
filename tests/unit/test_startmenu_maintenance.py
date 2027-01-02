@@ -29,6 +29,7 @@ from tests.unit.profile_env import isolate_profile
 
 # isort: split
 from tests.unit.probe_process import end_group, group_running, popen_in_group, reap
+from tests.unit.signal_probe import FAKE_CHILD, signal_group
 
 MODULE = ROOT / "shell/modules/startmenu"
 ARCH_SIGNATURES = (
@@ -42,7 +43,7 @@ REAL_RUN = subprocess.run
 
 # Stand-ins for dnf5 when running the script that root would run. The first records what it was given
 # (argv[1] the record file): the copy, the environment, the modes and owners of the copy and its directory,
-# and whether Ctrl-C, hangup and termination reached it as "ignored", which dnf5 must not inherit.
+# and whether Ctrl-C, hangup and termination reached it as "ignored", which dnf5 must inherit.
 FAKE_DNF5_RECORD = """import json, os, signal, stat, sys
 copy = sys.argv[2]
 folder = os.path.dirname(copy)
@@ -100,6 +101,9 @@ class MaintenanceTests(unittest.TestCase):
         # The terminal prompt takes these over and, a program of its own, gives none back.
         for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGALRM):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
+        # The argv compared here is the command itself, without its wrapper (see TransactionSignalTests).
+        self.enterContext(patch.dict(self.helper["confirm_commands"].__globals__,
+                                     {"root_guarded": lambda command: command}))
 
     @classmethod
     def setUpClass(cls):
@@ -2062,8 +2066,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 for name, value in (("LANG", "es_ES.UTF-8"), ("LC_MESSAGES", "es_ES.UTF-8"),
                                     ("TERM", "xterm-256color")):
                     self.assertEqual(environment.get(name), value)
-                # Hangup, Ctrl-C and termination are handled by the script, not inherited as "ignored".
-                self.assertEqual(ignored, [False, False, False])
+                # sudo relays hangup, Ctrl-C and termination to dnf5: it must inherit them as "ignored".
+                self.assertEqual(ignored, [True, True, True])
         return command
 
     def root_rpm_script(self, script, base):
@@ -4248,3 +4252,89 @@ class ExeLauncherTests(unittest.TestCase):
             [shutil.which("shellcheck"), str(self.launcher)], capture_output=True, text=True, check=False, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+# Carga maintenance.py (argv[2]) con todo lo externo simulado: cada orden es el hijo falso.
+SIGNAL_DRIVER = """import runpy, subprocess, sys
+from pathlib import Path
+folder, module, child, mode = sys.argv[1:]
+helper = runpy.run_path(module, run_name="signal_probe_maintenance")
+run = subprocess.run
+
+
+def fake(args, **_options):
+    name = "makepkg" if mode == "aur" else args[0]
+    return run([sys.executable, "-I", "-c", child, folder, name], check=False)
+
+
+def fetched(args, *_args, **_options):
+    (Path(args[-1]) / ".git").mkdir(parents=True)
+    return 0
+
+
+built = iter([None, "yay"])
+function = helper["ensure_aur_helper" if mode == "aur" else "execute_tools_update"]
+function.__globals__.update(
+    aur_helper=lambda: next(built), package_context=lambda *_: (helper["PACMAN"],),
+    package_names=lambda *_: [], available=lambda *_: True, probe=lambda *_: True,
+    confirm_command=fetched, confirm=lambda *_: True, recipe_files=lambda *_: [],
+    recipe_rows=lambda *_: [], mise_binary=lambda: None,
+    tool_update_steps=lambda: [("AUR", ["first"]), ("Flatpak", ["second"])])
+subprocess.run = fake
+try:
+    function()
+except KeyboardInterrupt:
+    print("INTERRUPTED")
+    sys.exit(3)
+"""
+
+
+class TransactionSignalTests(unittest.TestCase):
+    """Ctrl+C o cerrar el terminal no cortan una compilación con instalación ni una actualización."""
+
+    def interrupted(self, mode, ready, signum):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        status, output = signal_group(
+            [sys.executable, "-B", "-c", SIGNAL_DRIVER, str(folder), str(MODULE / "maintenance.py"),
+             FAKE_CHILD, mode],
+            folder / f"{ready}.started", signum, env={**os.environ, "TMPDIR": str(folder)})
+        return folder, status, output
+
+    def test_the_helper_build_and_each_tool_update_end_and_nothing_else_starts(self):
+        for mode, name in (("aur", "makepkg"), ("tools", "first")):
+            for signum in (signal.SIGINT, signal.SIGHUP):
+                with self.subTest(mode=mode, signal=signum.name):
+                    folder, status, output = self.interrupted(mode, name, signum)
+                    self.assertTrue((folder / f"{name}.done").exists(), output)
+                    self.assertFalse((folder / "second.started").exists(), output)
+                    self.assertEqual(status, 3, output)
+
+    def test_the_root_process_of_an_elevated_command_survives_a_closed_terminal(self):
+        guard = runpy.run_path(str(MODULE / "maintenance.py"))["root_guarded"]
+        self.assertEqual(guard(["/usr/bin/mise", "upgrade"]), ["/usr/bin/mise", "upgrade"])
+        done = Path(self.enterContext(tempfile.TemporaryDirectory())) / "done"
+        # Signalled as sudo would relay them and then writing where nobody reads any more.
+        script = 'for name in HUP INT TERM; do kill -s "$name" $$; done; echo progress; : > "$1"'
+        command = guard(["/usr/bin/sudo", "--", "/bin/sh", "-c", script, "sh", str(done)])
+        self.assertEqual(command[:4], ["/usr/bin/sudo", "--", "/usr/bin/env", "--ignore-signal=HUP,INT,TERM,PIPE"])
+        read, write = os.pipe()
+        os.close(read)
+        self.addCleanup(os.close, write)
+        # Without sudo: what it would run as root.
+        subprocess.run(command[2:], stdout=write, stderr=subprocess.DEVNULL, check=False, timeout=30)  # noqa: S603 - literal test script and temporary path, without sudo
+        self.assertTrue(done.exists())
+
+    def test_a_hang_up_or_a_termination_of_this_program_waits_for_the_command(self):
+        held = runpy.run_path(str(MODULE / "maintenance.py"))["interrupt_held"]
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                # Sin el aplazamiento lo recibe este manejador en mitad de la orden.
+                previous = signal.signal(signum, lambda *_: self.fail("the signal was not held"))
+                self.addCleanup(signal.signal, signum, previous)
+                mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+                ended = []
+                with self.assertRaises(KeyboardInterrupt), held():
+                    signal.raise_signal(signum)
+                    ended.append(True)
+                self.assertEqual(ended, [True])
+                self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, ()), mask)

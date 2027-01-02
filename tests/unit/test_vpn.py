@@ -762,6 +762,7 @@ class VpnTests(unittest.TestCase):
         entrypoint = runpy.run_path(str(ROOT / "shell/modules/startmenu/maintenance.py"))["main"]
         context = ("/usr/bin/dnf5", ("fedora", "updates"))
         command = ["/usr/bin/sudo", "--", context[0], "install", "--", "wireguard-tools", "NetworkManager"]
+        protected = [*command[:2], "/usr/bin/env", "--ignore-signal=HUP,INT,TERM,PIPE", *command[2:]]
         args = ["en", "install-component", "wireguard"]
         with (
             patch.dict(entrypoint.__globals__, {
@@ -784,7 +785,7 @@ class VpnTests(unittest.TestCase):
             launch.assert_not_called()
             with patch("builtins.input", side_effect=["yes", ""]):
                 self.assertEqual(entrypoint(["run-floating", *args]), 0)
-            launch.assert_called_once_with(command, check=False)
+            launch.assert_called_once_with(protected, check=False)
             entrypoint.__globals__["package_command"].assert_called_with(
                 context, True, ("wireguard-tools", "NetworkManager"),
                 ("wireguard-tools", "NetworkManager"), assume_yes=True,

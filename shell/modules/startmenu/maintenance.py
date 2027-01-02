@@ -971,8 +971,8 @@ def verified_umu_asset(filename, digest):
 # for a file that is not what was verified), they are swallowed too (a handler, not SIG_IGN, which dnf5
 # would inherit), so that none can interrupt the cleanup and leave the directory behind. They are blocked
 # while the directory is created, so that none lands between its creation and the cleanup being armed.
-# Once dnf5 runs, the script waits for it to end its transaction (neither the script nor the menu kills it;
-# Ctrl-C and a hangup also reach dnf5 directly, and what it does is up to dnf5 and rpm).
+# Before dnf5 runs they are ignored, which dnf5 does inherit: sudo relays them to it and a handler would
+# be reset on exec, so a closed terminal would end the transaction half way. The script waits for it.
 # No backslash: the script is a normal string.
 RPM_INSTALL_SCRIPT = """import hashlib, os, signal, stat, subprocess, sys, tempfile
 source, digest, limit, changed, failed, *command = sys.argv[1:]
@@ -1015,6 +1015,8 @@ try:
                     sys.exit(changed)
             finally:
                 swallow()
+            for number in signals:
+                signal.signal(number, signal.SIG_IGN)
             status = subprocess.Popen([*command, copy], env=environment).wait()
             sys.exit(128 - status if status < 0 else status)
 except OSError:
@@ -1542,8 +1544,9 @@ def ensure_aur_helper():
         print("\n".join(rows))
         if not confirm("startmenu.aur_build_helper"):
             return None
-        result = subprocess.run(  # noqa: S603 - fixed makepkg argv, run only after the user confirms
-            [MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)
+        with interrupt_held():  # --install ends in a pacman transaction
+            result = subprocess.run(  # noqa: S603 - fixed makepkg argv, run only after the user confirms
+                [MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)
         return result.returncode if result.returncode or aur_helper() else 1
 
 
@@ -2888,25 +2891,45 @@ def refresh_timezone(zone):
 
 @contextmanager
 def interrupt_held():
-    """Holds Ctrl-C while a command runs and raises KeyboardInterrupt once it has ended.
+    """Holds Ctrl-C, hangup and termination while a command runs and raises KeyboardInterrupt once it has ended.
 
     Ctrl-C reaches the whole foreground group, the command included, which ends or finishes as it sees fit.
     subprocess.run, on an exception, kills its child with SIGKILL: with `sudo` that leaves the script that
     root runs (and dnf5 under it) alone, orphaned, half way through a transaction. So the signal is only
     noted here (a handler, not SIG_IGN, which the child would inherit) and the wait is not interrupted.
+    A closed terminal sends SIGHUP to the whole group too: it is also blocked, a mask the command inherits,
+    so that it stays pending there instead of ending the command half way. `sudo` empties that mask: elevated
+    commands also go through root_guarded.
     """
     received = []
+    previous = {}
     try:
-        previous = signal.signal(signal.SIGINT, lambda _number, _frame: received.append(True))
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            previous[number] = signal.signal(number, lambda *_: received.append(True))
     except ValueError:  # outside the main thread no handler can be set
         yield
         return
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
     try:
         yield
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_DFL if previous is None else previous)
+        # Unblocked while the handler is still set: a pending hangup is noted, not obeyed.
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        for number, handler in previous.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
     if received:
         raise KeyboardInterrupt
+
+
+def root_guarded(command):
+    """The elevated command with hangup, termination and Ctrl-C ignored in the root process that runs it.
+
+    sudo relays them and empties the signal mask, so only being ignored there survives it. Writing to a
+    closed terminal then just fails (EIO, or EPIPE with PIPE ignored too) instead of ending the transaction.
+    """
+    if command[:2] != [SUDO, "--"]:
+        return command
+    return [SUDO, "--", ENV, "--ignore-signal=HUP,INT,TERM,PIPE", *command[2:]]
 
 
 def confirm_command(args, label, source, recheck, *, warning="", warning_args=None, extra_confirm=False,
@@ -3043,7 +3066,7 @@ def confirm_commands(commands, label, source, recheck, *, warning="", warning_ar
                 print(t("startmenu.maintenance_unavailable"))
                 return 1
             with interrupt_held():
-                result = subprocess.run(command, check=False)  # noqa: S603 - allowlisted commands and validated arguments
+                result = subprocess.run(root_guarded(command), check=False)  # noqa: S603 - allowlisted commands and validated arguments
             if result.returncode:
                 return result.returncode
     except RemovalPreviewError as error:
@@ -3165,7 +3188,7 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.ai_repos_changed"))
                 return 1
             with interrupt_held():
-                return subprocess.run(runnable, check=False).returncode  # noqa: S603 - confirmed, checked by root
+                return subprocess.run(root_guarded(runnable), check=False).returncode  # noqa: S603 - confirmed, checked by root
 
 
 def install_ai_script(name, args):
@@ -3476,7 +3499,8 @@ def execute_tools_update():
         return 1
     status = 0
     for _, args in steps:
-        result = subprocess.run(args, cwd=home, check=False)  # noqa: S603 - confirmed fixed update arguments
+        with interrupt_held():  # an interrupted step is the last one that is started
+            result = subprocess.run(args, cwd=home, check=False)  # noqa: S603 - confirmed fixed update arguments
         status = status or result.returncode
     return status
 
@@ -3594,7 +3618,7 @@ def execute_android(action, value):
         say("startmenu.maintenance_unavailable")
         return 1
     host = android.Host(
-        elevate=window_command, held=interrupt_held,
+        elevate=lambda command: root_guarded(window_command(command)), held=interrupt_held,
         install_command=lambda: component_command("waydroid"),
         removal_command=lambda: native_removal("waydroid"),
         preview=lambda commands: removal_preview(commands), say=say)

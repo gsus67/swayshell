@@ -72,7 +72,9 @@ class RootRecipeTests(TemporaryCase):
         (self.root / "RPM-GPG-KEY-fedora-43-x86_64").write_text("key\n")
         self.rules = self.root / "rules.d"
         self.rules.mkdir()
-        device = {"storage": False, "hub": False, "keyboard": False, "wireless": False, "foreign_hid": False}
+        # Como las de usb_devices; sin ruta queda fuera del árbol del kernel y no se dispara nada.
+        device = {"path": "", "storage": False, "hub": False, "keyboard": False, "wireless": False,
+                  "foreign_hid": False}
         self.devices = self.enterContext(patch.object(helper, "usb_devices", return_value=[device]))
 
     def setup_recipe(self, runner, *, release=FEDORA, present=False, **kwargs):
@@ -138,6 +140,29 @@ class RootRecipeTests(TemporaryCase):
         self.assertEqual(len(runner.calls), 1)
         self.assertEqual(list(self.rules.iterdir()), [])
 
+    def test_the_packages_are_downloaded_apart_and_installed_without_a_time_limit(self):
+        runner = Runner()
+        self.assertEqual(self.setup_recipe(runner), 0)
+        (download, cut), (install, uncut) = runner.calls[:2]
+        self.assertEqual(download, [*install, "--downloadonly"])
+        self.assertEqual(install[0], helper.DNF)
+        self.assertEqual(cut["timeout"], helper.PACKAGE_SECONDS)
+        # Ni plazo (acabaría en SIGKILL a media transacción) ni las señales del terminal.
+        self.assertNotIn("timeout", uncut)
+        self.assertIs(uncut["start_new_session"], True)
+
+    def test_a_download_that_runs_out_of_time_is_an_uncertain_outcome_and_installs_nothing(self):
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        with self.assertRaises(helper.Incomplete):
+            self.setup_recipe(runner)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(list(self.rules.iterdir()), [])
+
     def test_nothing_is_installed_for_a_device_that_is_not_connected(self):
         self.devices.return_value = []
         runner = Runner()
@@ -196,7 +221,7 @@ class ElevationTests(TemporaryCase):
                 redirect_stderr(io.StringIO()):
             self.assertEqual(installer.main(["setup", "../x"]), 2)
 
-    def test_the_root_program_publishes_the_helper_and_then_runs_the_recipe(self):
+    def test_the_root_program_publishes_the_helper_and_then_becomes_it(self):
         space = {"__name__": "root_program"}
         source = installer.ROOT_PROGRAM.rsplit("sys.exit(main(", 1)[0]
         exec(compile(source, "root_program", "exec"), space)  # noqa: S102 - the repository's own literal
@@ -204,16 +229,22 @@ class ElevationTests(TemporaryCase):
         space["install"] = lambda *digests: steps.append(digests)
 
         def run(argv, **kwargs):
-            steps.append(argv)
-            return subprocess.CompletedProcess(argv, 12)
+            raise AssertionError("un padre que espera puede matar a la ayuda: " + str(argv))
+
+        def execve(path, argv, environment):
+            steps.append((path, argv, environment))
+            raise SystemExit(12)
 
         space["subprocess"] = SimpleNamespace(run=run, DEVNULL=subprocess.DEVNULL,
                                               SubprocessError=subprocess.SubprocessError)
         first, second = "a" * 64, "b" * 64
-        with patch("os.geteuid", return_value=0), patch("os.umask"):
-            self.assertEqual(space["main"](["setup", first, second, MODULE]), 12)
+        with patch("os.geteuid", return_value=0), patch("os.umask"), patch("os.execve", execve):
+            with self.assertRaises(SystemExit) as caught:
+                space["main"](["setup", first, second, MODULE])
             self.assertEqual(space["main"](["setup", first, second, "--remove"]), 2)
-        self.assertEqual(steps, [(first, second), [space["HELPER"], "--setup", MODULE]])
+        self.assertEqual(caught.exception.code, 12)
+        self.assertEqual(steps, [(first, second), (space["HELPER"], [space["HELPER"], "--setup", MODULE],
+                                                   space["ENVIRONMENT"])])
 
 
 class UserStepTests(TemporaryCase):
