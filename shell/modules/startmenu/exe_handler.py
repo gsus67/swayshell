@@ -21,6 +21,7 @@ from default_apps import (
     xdg_environment,
 )
 from exe_thumbnail import run_extractor, user_path
+from local_files import unusable_text
 from swayshell.config import configured_language  # default_apps adds lib/ to the path.
 from swayshell.i18n import t, using_language
 
@@ -174,7 +175,7 @@ def remove_legacy_files(env):
 
 def exec_argument(script):
     path = str(script)
-    if not path.isprintable():
+    if unusable_text(path):
         raise ValueError("Invalid launcher path")
     # Apply Exec quoting, then escape backslashes for desktop file values.
     quoted = re.sub(r'([\\"`$])', lambda match: "\\" + match[0], path.replace("%", "%%"))
@@ -187,7 +188,7 @@ def open_command():
 
 
 def desktop_value(value):
-    if not value.isprintable():
+    if unusable_text(value):
         raise ValueError("Invalid desktop value")
     return value.replace("\\", "\\\\")
 
@@ -577,7 +578,7 @@ def executable(value):
     from local_files import absolute_directory, regular_file
 
     path = Path(value)
-    if not path.is_absolute() or not value.isprintable() or path.suffix.lower() not in {".exe", ".msi"}:
+    if not path.is_absolute() or unusable_text(value) or path.suffix.lower() not in {".exe", ".msi"}:
         raise ValueError("Expected an absolute .exe or .msi file")
     with absolute_directory(path.parent) as parent, regular_file(parent, path.name):
         pass

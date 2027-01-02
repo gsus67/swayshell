@@ -4146,6 +4146,42 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertEqual(len(list(self.cache.glob("launch-*.log"))), 32)
         self.assertIn(b"umu-run is missing.", self.notification.read_bytes())
 
+    def test_a_failure_after_a_long_run_is_not_reported_as_unable_to_open(self):
+        script = self.launcher.read_text()
+        self.assertIn("early_failure_seconds=30\n", script)
+        # A copy with a short threshold, so that the test does not wait half a minute.
+        self.launcher = self.home / "run-exe.sh"
+        self.launcher.write_text(script.replace("early_failure_seconds=30\n", "early_failure_seconds=1\n"))
+        self.launcher.chmod(0o700)
+        self.stub("umu-run", "sleep 2\nexit 3\n")
+        target = self.home / "game.exe"
+        target.touch()
+        registry = self.home / ".local/share/umu/default/system.reg"
+        # On the first launch the time includes the preparation: do not claim that the program was used.
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                if prepared:
+                    registry.parent.mkdir(parents=True, exist_ok=True)
+                    registry.touch()
+                self.assertEqual(self.launch(target), 3)
+                body = os.fsdecode(self.notification.read_bytes()).split("\0")[-2]
+                self.assertIn(f"{target} ended with exit 3. Log: ", body)
+                self.assertNotIn("Could not open", body)
+                self.assertEqual("The Windows environment setup or " in body, not prepared)
+
+    def test_first_environment_preparation_is_announced_before_launching(self):
+        self.stub("notify-send", 'printf "%s\\0" "$@" >> "$EXE_NOTIFY"\n')
+        # The program keeps what had been notified when it started.
+        self.stub("umu-run", 'cp -- "$EXE_NOTIFY" "$EXE_ARGV"\nmkdir -p -- "$WINEPREFIX"\n'
+                  ': > "$WINEPREFIX/system.reg"\n')
+        target = self.home / "game.exe"
+        target.touch()
+        self.assertEqual(self.launch(target), 0)
+        self.assertIn(b"for the first time", self.argv.read_bytes())
+        self.notification.unlink()
+        self.assertEqual(self.launch(target), 0)
+        self.assertFalse(self.notification.exists())
+
     def assert_notifications(self, language, *, python_fails=False):
         """Run every failure path and compare the body of each notification."""
         shutil.rmtree(self.cache, ignore_errors=True)

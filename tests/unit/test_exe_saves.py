@@ -1,4 +1,5 @@
 import errno
+import json
 import os
 import stat
 import sys
@@ -6,7 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -250,3 +251,95 @@ class ExeSavesTests(unittest.TestCase):
             self.assertFalse(stale.exists())
             self.assertTrue((self.copies / manual).exists())
             self.assertTrue((self.copies / rollback).exists())
+
+    def test_unicode_spaces_are_copied_and_unusable_names_are_left_out_and_reported(self):
+        kept = {"Documents/one\u3000two", "Documents/three\u00a0four", "Documents/dir\u3000/slot", "Documents/plain"}
+        for name in kept:
+            self.put(name, b"save")
+        self.put("Documents/bad\x01name", b"skip")
+        self.put("Documents/bad\tfolder/inside", b"skip")
+        self.put(os.fsdecode(b"Documents/latin\xe9"), b"skip")
+        skipped = []
+        entries = saves.inventory(self.user_fd, skipped)
+        self.assertEqual({"/".join(parts) for parts, is_dir, _ in entries if not is_dir}, kept)
+        self.assertEqual(sorted(skipped),
+                         ["Documents/bad\ufffdfolder/", "Documents/bad\ufffdname", "Documents/latin\ufffd"])
+        copied, _ = self.preview(self.backup())
+        self.assertEqual({"/".join(parts) for parts, member in copied.items() if not member.is_dir()}, kept)
+
+    def test_status_counts_what_is_left_out_and_names_a_few(self):
+        for index in range(7):
+            self.put(f"Documents/bad\x01{index}", b"skip")
+        result = saves.status(str(self.base), False)
+        self.assertNotIn("notice", result)
+        self.assertEqual(result["skipped"], 7)
+        self.assertEqual(result["skipped_names"], [f"Documents/bad\ufffd{index}" for index in range(5)])
+
+    def startup_state(self, settings):
+        state = self.root / "xdg-state/swayshell/exe-saves"
+        state.mkdir(parents=True, mode=0o700)
+        (state / "settings.json").write_text(settings)
+        self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "xdg-state")}))
+        self.enterContext(patch.object(saves, "configured_language", return_value="en"))
+        self.enterContext(patch("builtins.print"))
+        self.sleep = self.enterContext(patch.object(saves.time, "sleep"))
+        return self.enterContext(patch.object(saves.subprocess, "run", return_value=Mock(returncode=0)))
+
+    def test_failed_automatic_backup_is_notified(self):
+        run = self.startup_state(json.dumps({"folder": str(self.root / "gone"), "auto": True}))
+        self.assertEqual(saves.main(["startup"]), 1)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], ["/usr/bin/notify-send", "--", "swayshell · Proton"])
+        self.assertIn("automatic backup", command[3])
+        self.assertIn("destination folder is missing", command[3])
+        run.reset_mock()
+        # Actions started from the window report their errors there.
+        self.assertEqual(saves.main(["save", "token"]), 1)
+        run.assert_not_called()
+
+    def test_unreadable_settings_at_startup_are_notified(self):
+        run = self.startup_state("not json")
+        self.assertEqual(saves.main(["startup"]), 1)
+        run.assert_called_once()
+
+    def test_automatic_backup_notifies_what_it_left_out_only_with_a_new_copy(self):
+        run = self.startup_state(json.dumps({"folder": str(self.base), "auto": True}))
+        save = self.put("Documents/good", b"save")
+        self.assertEqual(saves.main(["startup"]), 0)
+        run.assert_not_called()
+        self.put("Documents/bad\x01name", b"skip")
+        save.write_bytes(b"changed")
+        self.assertEqual(saves.main(["startup"]), 0)
+        self.assertIn("Documents/bad\ufffdname", run.call_args.args[0][3])
+        run.reset_mock()
+        self.assertEqual(saves.main(["startup"]), 0)
+        run.assert_not_called()
+
+    def test_startup_notification_is_retried_until_it_is_delivered(self):
+        run = self.startup_state("not json")
+        run.side_effect = [Mock(returncode=1), saves.subprocess.TimeoutExpired("notify-send", 10),
+                           OSError(), Mock(returncode=0)]
+        self.assertEqual(saves.main(["startup"]), 1)
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual([call.args for call in self.sleep.call_args_list], [(1,)] * 3)
+
+    def test_startup_notification_retries_are_bounded_and_outside_the_lock(self):
+        run = self.startup_state("not json")
+        lock = self.root / "xdg-state/swayshell/exe-saves/lock"
+
+        held = []
+
+        def fail(*_args, **_kwargs):
+            # Recorded, not raised: the notifier swallows OSError.
+            with lock.open("rb") as stream:
+                try:
+                    saves.fcntl.flock(stream, saves.fcntl.LOCK_EX | saves.fcntl.LOCK_NB)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+            return Mock(returncode=1)
+
+        run.side_effect = fail
+        self.assertEqual(saves.main(["startup"]), 1)
+        self.assertEqual(held, [False] * saves.NOTIFY_ATTEMPTS)
+        self.assertEqual(self.sleep.call_count, saves.NOTIFY_ATTEMPTS - 1)

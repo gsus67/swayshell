@@ -231,6 +231,17 @@ FloatingWindow {
 
             StatusText {
                 Layout.fillWidth: true
+                visible: !window.preview && (window.inventory.skipped ?? 0) > 0
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                text: visible ? I18n.t("exe_saves.skipped", {
+                    count: window.inventory.skipped,
+                    names: Theme.plainText(window.inventory.skipped_names.join(", "), 512)
+                }) : ""
+            }
+
+            StatusText {
+                Layout.fillWidth: true
                 visible: text !== ""
                 wrapMode: Text.Wrap
                 color: window.confirming || window.notice ? Theme.warning : Theme.muted
