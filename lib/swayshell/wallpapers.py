@@ -487,7 +487,7 @@ LOCK_BUDGET_S = 4.5
 LOCK_IPC_TIMEOUT_S = 0.8
 LOCK_PGREP_TIMEOUT_S = 0.3
 LOCK_LAUNCH_MIN_S = 0.5
-# Si arrancar el respaldo agota su plazo, cuánto más se espera a ver swaylock antes de fallar:
+# Si arrancar el respaldo agota su plazo, cuánto más se espera a que bloquee antes de fallar:
 # lock_exec descarta la petición cuando quien la hizo ya no vive.
 LOCK_LAUNCH_GRACE_S = 5.0
 
@@ -1197,7 +1197,7 @@ def session_command(*arguments):
     return [runner, "--user", "--collect", "--quiet", "--expand-environment=no", *environment, *arguments]
 
 
-def lock_session_fallback(*, ipc_attempted=False, deadline=None):
+def lock_session_fallback(*, ipc_attempted=False, ipc_timed_out=False, deadline=None):
     if deadline is None:
         deadline = time.monotonic() + LOCK_BUDGET_S
     locker, pgrep = executable("swaylock"), executable("pgrep")
@@ -1214,20 +1214,26 @@ def lock_session_fallback(*, ipc_attempted=False, deadline=None):
     if run_command(probe, timeout=LOCK_PGREP_TIMEOUT_S):
         return
     # The unit outlives this process: lock_exec drops the request if this process is gone.
+    unit = f"swayshell-session-lock-{uuid4().hex}.service"
     launch = session_command(
-        f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--",
+        f"--unit={unit}", "--property=Type=forking", "--",
         sys.executable, "-I", "-B", str(ROOT / "lib/swayshell/lock_exec.py"), str(os.getpid()), locker, "-f",
     )
     launched = run_command(launch, timeout=max(deadline - time.monotonic(), LOCK_LAUNCH_MIN_S))
     # Aunque el nuestro falle, otro swaylock puede haber bloqueado ya la sesión.
-    if launched or run_command(probe, timeout=LOCK_PGREP_TIMEOUT_S):
+    if launched or (launched is False and run_command(probe, timeout=LOCK_PGREP_TIMEOUT_S)):
         return
     if launched is None:
         # La unidad puede estar ya en cola: salir ahora la anularía. Matar este proceso sí la anula.
+        # `swaylock -f` termina al bloquear: la unidad queda activa entonces, no por existir el proceso.
+        systemctl = executable("systemctl")
         grace = time.monotonic() + LOCK_LAUNCH_GRACE_S
         while time.monotonic() < grace:
             time.sleep(LOCK_CONFIRM_DELAY)
-            if run_command(probe, timeout=LOCK_PGREP_TIMEOUT_S):
+            if systemctl and run_command([systemctl, "--user", "is-active", "--quiet", unit],
+                                         timeout=LOCK_PGREP_TIMEOUT_S):
+                return
+            if ipc_timed_out and ipc_is_locked(timeout=LOCK_PGREP_TIMEOUT_S):
                 return
     raise WallpaperError("wallpaper.lock_failed")
 
@@ -1243,7 +1249,7 @@ def lock_session():
     if sent is not False and confirm_shell_locked():
         return
     try:
-        lock_session_fallback(ipc_attempted=bool(ipc), deadline=deadline)
+        lock_session_fallback(ipc_attempted=bool(ipc), ipc_timed_out=sent is None, deadline=deadline)
     except WallpaperError:
         # El shell pudo terminar de bloquear mientras el respaldo fallaba.
         if sent is False or not ipc_is_locked(timeout=LOCK_IPC_TIMEOUT_S):

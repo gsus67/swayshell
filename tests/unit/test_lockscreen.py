@@ -639,15 +639,44 @@ class LockIntegrationTests(unittest.TestCase):
         self.assertEqual([name for name, _ in calls], ["lock", "isLocked"])
         self.assertLess(elapsed, bg.LOCK_BUDGET_S)
 
-    def test_a_slow_fallback_keeps_its_requester_alive_until_swaylock_appears(self):
+    def test_a_slow_fallback_keeps_its_requester_alive_until_swaylock_has_locked(self):
         def answer(name, now):
             if name == "systemd-run":
                 return None
-            return (0, "") if name == "pgrep" and now >= 6 else (1, "")
+            if name == "pgrep":
+                return (0 if now >= 2 else 1), ""  # el proceso existe antes de haber bloqueado
+            return (0, "") if name == "systemctl" and now >= 6 else (1, "")
 
         calls, elapsed = self._run_lock(answer)
         self.assertEqual([name for name, _ in calls].count("systemd-run"), 1)
         self.assertGreaterEqual(elapsed, 6)
+
+    def test_a_swaylock_that_exists_but_never_locks_is_not_a_success(self):
+        def answer(name, now):
+            if name == "systemd-run":
+                return None
+            if name == "pgrep":
+                return (0 if now >= 2 else 1), ""
+            return 1, ""
+
+        with self.assertRaisesRegex(bg.WallpaperError, "wallpaper.lock_failed"):
+            self._run_lock(answer)
+
+    def test_a_swaylock_open_from_before_is_enough(self):
+        calls, _ = self._run_lock(lambda name, now: (0, "") if name == "pgrep" else (1, "false\n"))
+        self.assertNotIn("systemd-run", [name for name, _ in calls])
+
+    def test_a_shell_that_locks_during_the_extra_wait_is_confirmed(self):
+        def answer(name, now):
+            if name in ("lock", "systemd-run"):
+                return None
+            if name == "isLocked":
+                return 0, "true\n" if now >= 6 else "false\n"
+            return 1, ""
+
+        _, elapsed = self._run_lock(answer)
+        self.assertGreaterEqual(elapsed, 6)
+        self.assertLess(elapsed, 7)
 
     def test_a_fallback_that_never_locks_fails_after_a_bounded_wait(self):
         seen = []
