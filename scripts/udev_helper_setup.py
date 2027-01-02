@@ -227,9 +227,9 @@ def main(argv):
         elif (argv[:1] == ["setup"] and len(argv) == 4 and all(DIGEST.fullmatch(item) for item in argv[1:3])
                 and MODULE_ID.fullmatch(argv[3])):
             install(argv[1], argv[2])
-            # The helper just published decides what the ID means; its status is the answer.
-            return subprocess.run([HELPER, "--setup", argv[3]], stdin=subprocess.DEVNULL, env=ENVIRONMENT,
-                                  check=False, timeout=1900).returncode
+            # El proceso pasa a ser la ayuda recién publicada, que decide qué significa el ID: sin padre que,
+            # con Ctrl+C o al vencer un plazo, la mate a media instalación.
+            os.execve(HELPER, [HELPER, "--setup", argv[3]], ENVIRONMENT)
         elif argv == ["remove"]:
             remove()
         else:

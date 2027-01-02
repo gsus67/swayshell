@@ -89,11 +89,13 @@ with the size of the file, not with what is left), so in those cases it fails cl
 Everything here uses only the standard library and absolute paths: the interpreter runs isolated (`-I`).
 """
 
+import contextlib
 import errno
 import hashlib
 import os
 import platform
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -169,6 +171,8 @@ HEXADECIMAL = re.compile(r"[0-9a-f]{4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"}
 COMMAND_SECONDS = 30
+# Ctrl+C, una orden de cierre y el terminal cerrado.
+END_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 OPTIONS = ("--subsystem", "--vendor", "--product", "--sha256")
 
 
@@ -310,7 +314,9 @@ def relabel(runner, path):
 
 
 def run_command(runner, argv):
-    result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=COMMAND_SECONDS)
+    # En su propia sesión: Ctrl+C o cerrar el terminal no cortan restorecon ni udevadm.
+    result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=COMMAND_SECONDS,
+                    start_new_session=True)
     if result.returncode != 0:
         raise OSError(argv[0] + " failed")
 
@@ -570,6 +576,21 @@ def restore_rule(runner, directory, name, previous):
     return None
 
 
+@contextlib.contextmanager
+def held_signals():
+    """Anota Ctrl+C, SIGTERM y SIGHUP en lugar de cortar lo que está en marcha; da la lista de las recibidas."""
+    received = []
+    previous = {number: signal.signal(number, lambda signum, _frame: received.append(signum))
+                for number in END_SIGNALS}
+    try:
+        yield received
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+# El fichero de la regla y lo que lee udev cambian juntos: una señal no los deja a medias.
+@held_signals()
 def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=SYSFS_USB,
             prefix=SYSFS_DEVICES):
     """Install the rule of a device of the closed list, or remove that of any well-formed id; returns the status."""
@@ -603,7 +624,7 @@ def execute(request, *, directory=RULES_DIRECTORY, runner=subprocess.run, sysfs=
         relabel(runner, path)
         reload_udev(runner)
         trigger_changes(runner, vendor, product, sysfs, prefix, done)
-    except (OSError, subprocess.SubprocessError) as error:
+    except BaseException as error:
         if not placed:
             # The new file never replaced anything (the failure was before the rename): nothing was changed.
             raise
@@ -671,9 +692,21 @@ def setup(arguments, *, runner=subprocess.run, release=None, machine=None, gpg_d
         # Nothing is installed for a device whose rule is going to be refused.
         if not in_place:
             check_devices(usb_devices(vendor, product, sysfs), subsystem)
-        result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, timeout=PACKAGE_SECONDS)
+        # La descarga es lo único que se puede cortar: el sistema aún no se ha tocado.
+        try:
+            result = runner([*argv, "--downloadonly"], stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False,
+                            timeout=PACKAGE_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            raise Incomplete("the download of the packages took too long; nothing was installed") from error
+        received = []
+        if result.returncode == 0:
+            # La transacción va sin plazo y en su sesión (no le llega el terminal): cortarla deja el sistema a medias.
+            with held_signals() as received:
+                result = runner(argv, stdin=subprocess.DEVNULL, env=ENVIRONMENT, check=False, start_new_session=True)
         if result.returncode != 0:
             raise Refused(EXIT_PACKAGES, "the packages could not be installed")
+        if received and not in_place:
+            raise Incomplete("interrupted: the packages were installed, but not the rule of the device")
     if in_place:
         return 0
     request = {"remove": False, "subsystem": subsystem, "vendor": vendor, "product": product,
