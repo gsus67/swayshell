@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.153
+
 - **Bloqueo al suspender y errores de desbloqueo** (#729). Los plazos del bloqueo,
   contando arrancar el respaldo `swaylock`, quedan por debajo de los 5 s que concede
   logind, y solo cuenta como ya abierto un `swaylock` de la sesión propia. En la
