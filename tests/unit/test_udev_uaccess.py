@@ -2642,6 +2642,55 @@ class SetupTests(unittest.TestCase):
                 self.assertFalse(rule.exists())
                 self.assertEqual(self.ran, [["/usr/bin/udevadm", "control", "--reload"]])
 
+    def test_an_unfinished_root_removal_is_found_and_repeating_it_tells_the_devices(self):
+        space, _usb, rule = self.installed_for_removal()
+        working = space["run"]
+
+        def failing(argv):
+            working(argv)
+            raise OSError(argv[0] + " failed")
+
+        space["run"] = failing
+        self.assertEqual(self.remove_as_root(space), 1)
+        absent = str(self.root / "no-helper")
+        with patch.object(setup, "HELPER_TARGET", absent), patch.object(setup, "POLICY_TARGET", absent):
+            self.assertEqual(setup.installed_paths(str(rule.parent)), [str(rule) + ".removing"])
+        space["run"] = working
+        self.ran.clear()
+        self.assertEqual(self.remove_as_root(space), 0)
+        self.assertEqual([item[1] for item in self.ran], ["control", "trigger"])
+        self.assertEqual(list(rule.parent.iterdir()), [])
+
+    def test_a_signal_does_not_cut_the_root_removal_between_the_rules_and_the_devices(self):
+        space, _usb, rule = self.installed_for_removal()
+        working = space["run"]
+
+        def interrupted(argv):
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGHUP)
+            working(argv)
+
+        space["run"] = interrupted
+        previous = signal.getsignal(signal.SIGINT)
+        self.assertEqual(self.remove_as_root(space), 0)
+        self.assertEqual([item[1] for item in self.ran], ["control", "trigger"])
+        self.assertEqual(list(rule.parent.iterdir()), [])
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+
+    def test_ctrl_c_while_removing_waits_for_root_and_then_ends_the_command(self):
+        finished = []
+
+        def fake_run(argv, **kwargs):
+            signal.raise_signal(signal.SIGINT)
+            finished.append(argv)
+            return answer(0)
+
+        with patch.object(setup, "installed_paths", return_value=["/x"]), \
+                patch.object(setup.subprocess, "run", fake_run), redirect_stdout(io.StringIO()), \
+                self.assertRaises(KeyboardInterrupt):
+            setup.remove(yes=True)
+        self.assertEqual(len(finished), 1)
+
     def test_what_is_installed_is_never_reported_as_nothing_when_it_cannot_be_looked_up(self):
         rules = self.root / "rules.d"
         rules.mkdir()
@@ -3154,6 +3203,27 @@ class HelperSignalTests(unittest.TestCase):
                 self.assertTrue((self.root / "install.done").exists(), output)
                 self.assertEqual(status, helper.EXIT_INCOMPLETE, output)
                 self.assertEqual(list((self.root / "rules.d").iterdir()), [])
+
+    def test_the_package_transaction_survives_an_output_that_nobody_reads(self):
+        done = self.root / "written"
+        read, write = os.pipe()
+        os.close(read)
+        self.addCleanup(os.close, write)
+
+        def runner(argv, **kwargs):
+            if "--downloadonly" in argv:
+                return SimpleNamespace(returncode=0)
+            subprocess.run(["/bin/sh", "-c", 'echo progress; : > "$1"', "sh", str(done)], stdout=write,  # noqa: S603 - literal test script and temporary path
+                           stderr=subprocess.DEVNULL, restore_signals=kwargs.get("restore_signals", True),
+                           check=False, timeout=30)
+            return SimpleNamespace(returncode=1)  # Nada que hacer después: termina ahí.
+
+        with patch.object(helper, "check_devices"), patch.object(helper, "usb_devices", return_value=[]), \
+                self.assertRaises(helper.Refused):
+            helper.setup(["thermalright-lcd"], runner=runner, release={"ID": "fedora", "VERSION_ID": "43"},
+                         machine="x86_64", gpg_directories=[str(self.root)], directory=str(self.root / "rules.d"),
+                         exists=lambda path: False)
+        self.assertTrue(done.exists())
 
     def test_the_rule_and_udev_are_never_left_halfway(self):
         for signum in END_SIGNALS:
