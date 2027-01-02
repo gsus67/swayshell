@@ -176,6 +176,34 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["launch", str(target)]), 0)
         run.assert_called_once_with(["/usr/bin/bash", str(MODULE / "run-exe.sh"), str(target)], check=False)
 
+    def test_unicode_spaces_in_a_program_path_open_and_are_escaped_for_the_launcher(self):
+        folder = self.root / "games\u3000here"
+        folder.mkdir()
+        for name in ("game\u3000one.exe", "setup\u00a0two $x 100%.msi"):
+            with self.subTest(name=name):
+                target = folder / name
+                target.touch()
+                self.assertEqual(exe_handler.executable(str(target)), target)
+                quoted = str(target).replace("%", "%%").replace("$", "\\\\$")
+                self.assertEqual(exe_handler.exec_argument(target), f'"{quoted}"')
+                self.assertEqual(exe_handler.desktop_value(name), name)
+        with patch.object(exe_handler.subprocess, "run"):
+            exe_handler.game_entry(folder / "game\u3000one.exe")
+        entry, = discover(self.env)
+        self.assertEqual(entry["name"], "game\u3000one")
+
+    def test_control_characters_and_unencodable_names_are_still_rejected(self):
+        for name in ("bad\n.exe", "bad\x01.exe", "bad\x7f.exe", os.fsdecode(b"bad\xe9.exe")):
+            with self.subTest(name=ascii(name)):
+                target = self.root / name
+                target.touch()
+                with self.assertRaises(ValueError):
+                    exe_handler.executable(str(target))
+                with self.assertRaises(ValueError):
+                    exe_handler.exec_argument(target)
+                with self.assertRaises(ValueError):
+                    exe_handler.desktop_value(name)
+
     def test_launcher_update_seeds_the_thumbnail_cache_from_the_user_process(self):
         target = self.root / "game.exe"
         target.touch()

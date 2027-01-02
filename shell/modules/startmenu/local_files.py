@@ -3,11 +3,17 @@
 import os
 import stat
 import tempfile
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 READ_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+
+
+def unusable_text(value):
+    """Whether a name or path has control characters or cannot be encoded (undecodable bytes)."""
+    return any(unicodedata.category(char) in {"Cc", "Cs"} for char in value)
 
 
 @contextmanager

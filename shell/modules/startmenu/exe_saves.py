@@ -8,11 +8,13 @@ import os
 import re
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
+import unicodedata
 import zipfile
 import zlib
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,7 +25,12 @@ from local_files import (
     fd_path,
     regular_file,
     require_private,
+    unusable_text,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell.config import configured_language
+from swayshell.i18n import t, using_language
 
 ROOTS = (("Documents",), ("Saved Games",), ("AppData", "Local"),
          ("AppData", "LocalLow"), ("AppData", "Roaming"))
@@ -145,7 +152,7 @@ def copies_directory(folder, *, create=False):
 
 def valid_path(parts, is_dir):
     if len(parts) > 64 or any(not part or part in (".", "..") or "\\" in part
-                              or not part.isprintable() for part in parts):
+                              or unusable_text(part) for part in parts):
         return False
     if len("/".join(parts).encode("utf-8")) > 4096:
         return False
@@ -155,7 +162,14 @@ def valid_path(parts, is_dir):
     return any(parts[:len(root)] == root and (is_dir or len(parts) > len(root)) for root in ROOTS)
 
 
-def inventory(user):
+def display_name(parts, is_dir):
+    """A left-out path that can be shown; unlike plain isprintable(), Unicode spaces stay."""
+    name = "/".join(parts) + ("/" if is_dir else "")
+    return "".join(char if char.isprintable() or unicodedata.category(char) == "Zs" else "\ufffd" for char in name)
+
+
+def inventory(user, skipped=None):
+    """The files to copy. Names that cannot go into a copy are left out and added to `skipped`."""
     def walk(parent, parts):
         yield parts, True, os.fstat(parent)
         for name in sorted(os.listdir(parent)):
@@ -170,7 +184,8 @@ def inventory(user):
                 yield path, False, info
             elif (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)) and (
                     tuple(part.casefold() for part in path[:3]) not in EXCLUDED):
-                raise SavesError("unsafe")
+                if skipped is not None:
+                    skipped.append(display_name(path, stat.S_ISDIR(info.st_mode)))
 
     entries = []
     total = 0
@@ -317,9 +332,9 @@ def prune_copies(copies, stale):
         os.fsync(copies)
 
 
-def backup(user, copies, kind, *, expected=None):
+def backup(user, copies, kind, *, expected=None, skipped=None):
     require_wine_closed()
-    entries = inventory(user)
+    entries = inventory(user, skipped)
     automatic = automatic_names(copies) if kind == "automatica" else []
     if expected is not None and inventory_token(entries) != expected:
         raise SavesError("changed")
@@ -495,11 +510,17 @@ def settings(state):
     return folder, bool(folder) and config.get("auto") is True
 
 
+def left_out(skipped):
+    return {"skipped": len(skipped), "skipped_names": skipped[:5]} if skipped else {}
+
+
 def status(folder, automatic):
     result = {"folder": str(copies_path(folder).parent), "chosen": bool(folder), "auto": automatic, "copies": []}
     try:
         with prefix_user() as user:
-            entries = inventory(user)
+            skipped = []
+            entries = inventory(user, skipped)
+            result.update(left_out(skipped))
             result["entries"] = rows((parts, is_dir, 0 if is_dir else info.st_size) for parts, is_dir, info in entries)
             result["token"] = inventory_token(entries)
     except SavesError as error:
@@ -542,11 +563,25 @@ def dispatch(state, action, args):
             if action == "load":
                 return {"name": args[0], "rollback": restore(user, copies, *args)}
             kind = "automatica" if action == "startup" else "partidas"
-            return {"name": backup(user, copies, kind, expected=args[0] if args else None)}
+            skipped = []
+            name = backup(user, copies, kind, expected=args[0] if args else None, skipped=skipped)
+            return {"name": name, **left_out(skipped)}
     except SavesError as error:
         if action == "startup" and str(error) in {"prefix_missing", "wine_open"}:
             return {}
         raise
+
+
+def notify_startup(key, error=None, **fields):
+    """The automatic copy runs without a window, so its problems are told in a notification."""
+    with using_language(configured_language()):
+        body = t(key, **fields)
+        if error:
+            body = f"{body} {t('exe_saves.' + error)}"
+    # notify-send interprets backslash escapes in the body.
+    command = ["/usr/bin/notify-send", "--", "swayshell · Proton", body.replace("\\", "\\\\")]
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(command, check=False, timeout=10)  # noqa: S603 - fixed notifier, no shell; text follows --
 
 
 def main(arguments):
@@ -569,13 +604,17 @@ def main(arguments):
                     raise ValueError("Expected a regular lock")
                 require_private(info, 0o600)
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                print(json.dumps(dispatch(state, action, args)))
-    except SavesError as error:
-        print(json.dumps({"error": str(error)}))
+                result = dispatch(state, action, args)
+                print(json.dumps(result))
+    except (SavesError, OSError, ValueError) as error:
+        code = str(error) if isinstance(error, SavesError) else "io_error"
+        print(json.dumps({"error": code}))
+        if action == "startup":
+            notify_startup("exe_saves.startup_failed", code)
         return 1
-    except (OSError, ValueError):
-        print(json.dumps({"error": "io_error"}))
-        return 1
+    if action == "startup" and result.get("skipped"):
+        notify_startup("exe_saves.startup_skipped", count=result["skipped"],
+                       names=", ".join(result["skipped_names"]))
     return 0
 
 

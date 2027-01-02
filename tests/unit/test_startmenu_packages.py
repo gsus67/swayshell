@@ -2338,6 +2338,17 @@ class PackageMenuTests(unittest.TestCase):
             self.assertIsNone(self.helper["execute"]("run-exe", ""))
             select.assert_not_called()
 
+    def test_chosen_programs_may_have_unicode_spaces_but_not_control_characters(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.dict(self.functions, {"gaming_catalog": lambda _action: {"run-exe": (["runner"], "source")}}):
+            for name, accepted in (("one\u3000two.exe", True), ("one\u00a0two.msi", True),
+                                   ("bad\x01.exe", False), (os.fsdecode(b"bad\xe9.exe"), False)):
+                with self.subTest(name=ascii(name)):
+                    target = root / name
+                    target.touch()
+                    expected = (["runner", str(target)], "source") if accepted else None
+                    self.assertEqual(self.functions["game_command"]("run-exe", target), expected)
+
     def test_run_exe_can_register_and_remove_the_thumbnailer_only_after_confirmation(self):
         helper = self.functions["exe_thumbnail"]
         target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "example.exe"

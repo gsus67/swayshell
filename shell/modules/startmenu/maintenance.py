@@ -42,6 +42,7 @@ from default_apps import (
     set_recommended,
     xdg_environment,
 )
+from local_files import unusable_text
 from swayshell import distro, shell_update, task_progress, vpn
 from swayshell.config import (
     atomic_json,
@@ -2595,7 +2596,7 @@ def gaming_catalog(action=None):
 def game_command(action, path):
     entry = gaming_catalog(action)[action]
     if entry and action == "run-exe":
-        if not path.is_file() or path.suffix.lower() not in {".exe", ".msi"} or not str(path).isprintable():
+        if not path.is_file() or path.suffix.lower() not in {".exe", ".msi"} or unusable_text(str(path)):
             return None
         return [*entry[0], str(path)], entry[1]
     return entry
