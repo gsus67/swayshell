@@ -32,6 +32,7 @@ LIMITS = {"ram": (16, 4, 14, 4), "cpu": (8, 2, 7, 2), "disk": (100, 64, 84, 64)}
 def every_argv():
     return [windows_vm.pull_argv(), windows_vm.run_argv("es"), windows_vm.run_argv("en"),
             windows_vm.start_argv(), windows_vm.stop_argv(), windows_vm.rm_argv(),
+            windows_vm.rename_argv(windows_vm.NAME, windows_vm.PREVIOUS_NAME),
             windows_vm.volume_create_argv(), windows_vm.volume_rm_argv(),
             windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
             windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({}),
@@ -340,6 +341,7 @@ class FakePodman:
         self.argvs = []
         self.env = []
         self.fail = ""
+        self.running = False
         self.labels = {"swayshell.component": "windows-vm"}
 
     def __call__(self, argv, **kwargs):
@@ -348,10 +350,22 @@ class FakePodman:
         if argv[:len(SCOPE)] == SCOPE:
             argv = argv[len(SCOPE):]
         kind, action = argv[1], argv[2]
-        if argv[0] != windows_vm.PODMAN:
+
+        def key(name):  # El contenedor apartado se guarda con su nombre.
+            return "container" if name == windows_vm.NAME else name
+
+        if argv == windows_vm.running_argv():
+            stdout = "true\n" if self.running else "false\n"
+        elif argv[0] != windows_vm.PODMAN:
             self.changes.append("viewer")
         elif kind == "exec":
             code = 125 if self.fail == "exec" else 0  # No crea ni borra nada.
+        elif kind == "rename":
+            self.changes.append("rename")
+            if self.fail == "rename" or key(argv[3]) in self.objects or key(action) not in self.objects:
+                code = 125
+            else:
+                self.objects[key(argv[3])] = self.objects.pop(key(action))
         elif "rm" in (kind, action):
             # «podman rm NOMBRE» es del contenedor; el resto, «podman TIPO rm».
             step = "rm" if kind == "rm" else f"{kind} rm"
@@ -361,14 +375,15 @@ class FakePodman:
             elif kind == "image":
                 self.image = False
             else:
-                self.objects.pop("container" if kind == "rm" else kind, None)
+                self.objects.pop(key(argv[-1]) if kind == "rm" else kind, None)
         elif action == "exists":
-            found = self.image if kind == "image" else kind in self.objects
+            name = key(argv[-1]) if kind == "container" else kind
+            found = self.image if kind == "image" else name in self.objects
             code = 0 if found else 1
         elif action == "inspect" and "--showsecret" in argv:
             stdout = f"{self.password}\n"
         elif action == "inspect":
-            data = {"Labels": self.objects[kind]}
+            data = {"Labels": self.objects[key(argv[-1]) if kind == "container" else kind]}
             if kind == "container":
                 data["Env"] = self.env
             stdout = json.dumps([{"Config": data} if kind == "container" else
@@ -899,6 +914,149 @@ class OpenTests(FlowCase):
         self.assertIn(str(self.desktop), output)
 
 
+class InstallingCase(FlowCase):
+    """Máquina en marcha sin «ready»: Windows puede estar instalándose."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.install()[0], 0)
+        self.podman.changes.clear()
+        self.podman.running = True
+
+    def act(self, name, *, rdp=False, answer=""):
+        calls = {"apply": lambda: windows_vm.reconfigure(6, 3, language="es", runner=self.podman),
+                 "stop": lambda: windows_vm.stop(runner=self.podman),
+                 "repair": lambda: windows_vm.repair(ensure=lambda: 0, language="es",
+                                                     runner=self.podman)}
+        with patch.object(windows_vm, "rdp_ready", return_value=rdp), \
+                patch("builtins.input", return_value=answer) as prompt, \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                windows_vm.using_language("es"):
+            result = calls[name]()
+        self.questions = [call.args[0] for call in prompt.call_args_list]
+        return result, output.getvalue()
+
+
+class InstallingTests(InstallingCase):
+    def test_apply_is_refused_while_windows_installs(self):
+        result, output = self.act("apply", answer="s")
+        self.assertEqual((result, self.podman.changes, self.questions), (1, [], []))
+        self.assertIn("instalándose", output)
+        self.assertNotIn("ready", windows_vm.read_state())
+
+    def test_stop_and_repair_need_an_explicit_yes_while_windows_installs(self):
+        for name in ("stop", "repair"):
+            for answer in ("", "n"):
+                with self.subTest(name=name, answer=answer):
+                    self.assertIsNone(self.act(name, answer=answer)[0])
+                    self.assertEqual(self.podman.changes, [])
+                    self.assertEqual(len(self.questions), 1)
+                    self.assertIn("instalándose", self.questions[0])
+                    self.assertIn("[s/N]", self.questions[0])
+        self.assertEqual(self.act("stop", answer="s")[0], 0)
+        self.assertEqual(self.podman.changes, ["stop"])
+        self.podman.changes.clear()
+        self.assertEqual(self.act("repair", answer="s")[0], 0)
+        self.assertEqual(self.podman.changes, ["stop", "rename", "run", "rm"])
+
+    def test_the_window_asks_with_its_buttons(self):
+        for name in ("stop", "repair"):
+            with self.subTest(name=name), \
+                    patch.object(windows_vm.task_progress, "active", return_value="task"), \
+                    patch.object(windows_vm, "confirm", return_value=False) as confirm:
+                self.assertIsNone(self.act(name)[0])
+                confirm.assert_called_once_with(f"startmenu.windows_vm_{name}_installing_confirm")
+                self.assertEqual(self.podman.changes, [])
+
+    def test_an_installed_windows_goes_on_as_before(self):
+        for ready, rdp in ((True, False), (False, True)):
+            for name, changes in (("apply", ["stop", "rename", "run", "rm", "viewer"]),
+                                  ("stop", ["stop"]),
+                                  ("repair", ["stop", "rename", "run", "rm"])):
+                with self.subTest(name=name, ready=ready, rdp=rdp):
+                    windows_vm.atomic_json(windows_vm.state_path(),
+                                           {"version": 1, "complete": True, "ready": ready,
+                                            "resources": windows_vm.RESOURCES})
+                    self.podman.changes.clear()
+                    self.assertEqual(self.act(name, rdp=rdp, answer="s")[0], 0)
+                    self.assertEqual(self.podman.changes, changes)
+                    self.assertNotIn("instalándose", "".join(self.questions))
+                    self.assertIs(windows_vm.read_state()["ready"], True)
+
+    def test_a_stopped_machine_has_no_installation_to_cut(self):
+        self.podman.running = False
+        self.assertEqual(self.act("apply")[0], 0)
+        self.assertEqual(self.podman.changes, ["stop", "rename", "run", "rm", "viewer"])
+
+    def test_nothing_is_cut_when_podman_does_not_say_whether_it_runs(self):
+        podman = self.podman
+
+        def silent(argv, **kwargs):
+            if argv == windows_vm.running_argv():
+                raise subprocess.TimeoutExpired(argv, 30)
+            return podman(argv, **kwargs)
+
+        self.podman = silent
+        for name in ("apply", "stop", "repair"):
+            with self.subTest(name=name):
+                self.assertEqual(self.act(name, answer="s")[0], 1)
+                self.assertEqual(podman.changes, [])
+
+
+
+class ReplaceTests(InstallingCase):
+    """El contenedor anterior solo se borra cuando el nuevo arranca."""
+
+    PREVIOUS = "swayshell-windows-previous"
+
+    def setUp(self):
+        super().setUp()
+        self.podman.running = False
+
+    def test_a_failed_run_gives_the_old_container_its_name_back(self):
+        saved = windows_vm.read_state()["resources"]
+        for name in ("apply", "repair"):
+            with self.subTest(name=name):
+                self.podman.changes.clear()
+                self.podman.fail = "run"
+                self.assertEqual(self.act(name, answer="s")[0], 125)
+                self.assertEqual(self.podman.changes, ["stop", "rename", "run", "rename"])
+                self.assertIn("container", self.podman.objects)
+                self.assertNotIn(self.PREVIOUS, self.podman.objects)
+                self.assertEqual(windows_vm.read_state()["resources"], saved)
+
+    def test_a_failed_stop_or_rename_replaces_nothing(self):
+        for name in ("apply", "repair"):
+            for step, changes in (("stop", ["stop"]), ("rename", ["stop", "rename"])):
+                with self.subTest(name=name, step=step):
+                    self.podman.changes.clear()
+                    self.podman.fail = step
+                    self.assertEqual(self.act(name, answer="s")[0], 125)
+                    self.assertEqual(self.podman.changes, changes)
+                    self.assertIn("container", self.podman.objects)
+
+    def test_a_leftover_of_a_cut_change_does_not_block_the_next_one(self):
+        self.podman.objects[self.PREVIOUS] = self.podman.labels
+        self.assertEqual(self.act("apply")[0], 0)
+        self.assertEqual(self.podman.changes, ["stop", "rm", "rename", "run", "rm", "viewer"])
+        self.assertNotIn(self.PREVIOUS, self.podman.objects)
+
+    def test_repair_after_a_cut_change_removes_the_leftover_once_it_runs(self):
+        self.podman.objects[self.PREVIOUS] = self.podman.objects.pop("container")
+        self.assertEqual(self.act("repair", answer="s")[0], 0)
+        self.assertEqual(self.podman.changes, ["run", "rm"])
+        self.assertNotIn(self.PREVIOUS, self.podman.objects)
+
+    def test_removing_also_removes_the_leftover_but_never_a_foreign_one(self):
+        for labels, left in ((self.podman.labels, False), ({}, True)):
+            with self.subTest(foreign=left):
+                self.podman.objects[self.PREVIOUS] = labels
+                with patch("builtins.input", side_effect=["s", "n"]), \
+                        patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(windows_vm.remove(runner=self.podman), 0)
+                self.assertEqual(self.PREVIOUS in self.podman.objects, left)
+
+
 class RemoveTests(FlowCase):
     def setUp(self):
         super().setUp()
@@ -1052,7 +1210,8 @@ class RemoveTests(FlowCase):
     def test_repair_recreates_the_container_with_the_same_data(self):
         result, output = self.repair()
         self.assertEqual(result, 0)
-        self.assertEqual(self.podman.changes, ["stop", "rm", "run"])
+        self.assertEqual(self.podman.changes, ["stop", "rename", "run", "rm"])
+        self.assertNotIn(windows_vm.PREVIOUS_NAME, self.podman.objects)
         self.assertIn(windows_vm.run_argv("es"), self.podman.argvs)
         self.assertNotIn(self.podman.password, output)
         self.assertTrue(windows_vm.read_state()["complete"])
@@ -1174,7 +1333,7 @@ class RemoveTests(FlowCase):
 
     def test_a_failed_repair_remembers_the_previous_image(self):
         old = "docker.io/dockurr/windows@sha256:" + "a" * 64
-        for step in ("rm", "run"):
+        for step in ("stop", "rename", "run"):
             with self.subTest(step=step):
                 self.podman.objects["container"] = self.podman.labels
                 windows_vm.atomic_json(windows_vm.state_path(), {"image": old, "complete": True})
@@ -1189,6 +1348,31 @@ class RemoveTests(FlowCase):
 
                 self.podman.argvs.clear()
                 self.assertEqual(self.repair()[0], 0)
+                self.assertIn(windows_vm.image_rm_argv(old), self.podman.argvs)
+                self.assertNotIn("previous", windows_vm.read_state())
+
+    def test_an_old_container_that_stays_keeps_its_image_remembered(self):
+        old = "docker.io/dockurr/windows@sha256:" + "a" * 64
+
+        def apply():
+            with patch("sys.stdout", new_callable=io.StringIO):
+                return windows_vm.reconfigure(6, 3, language="es", runner=self.podman)
+
+        actions = {"repair": lambda: self.repair()[0], "apply": apply}
+        for name, action in actions.items():
+            with self.subTest(name=name):
+                windows_vm.atomic_json(windows_vm.state_path(), {"image": old, "complete": True})
+                self.podman.argvs.clear()
+                self.podman.fail = "rm"
+                # El nuevo ya arrancó: termina bien, pero el anterior aún usa su imagen.
+                self.assertEqual(action(), 0)
+                self.assertIn(windows_vm.PREVIOUS_NAME, self.podman.objects)
+                self.assertNotIn(windows_vm.image_rm_argv(old), self.podman.argvs)
+                self.assertEqual(windows_vm.read_state()["previous"], old)
+
+                self.podman.fail = ""
+                self.assertEqual(action(), 0)
+                self.assertNotIn(windows_vm.PREVIOUS_NAME, self.podman.objects)
                 self.assertIn(windows_vm.image_rm_argv(old), self.podman.argvs)
                 self.assertNotIn("previous", windows_vm.read_state())
 

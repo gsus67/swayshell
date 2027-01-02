@@ -67,6 +67,8 @@ MEMINFO = Path("/proc/meminfo")
 PROC = Path("/proc")
 
 NAME = "swayshell-windows"
+# El contenedor anterior mientras se prueba el nuevo.
+PREVIOUS_NAME = f"{NAME}-previous"
 VOLUME = "swayshell-windows-data"
 SECRET = "swayshell-windows-password"  # noqa: S105 - name of the Podman secret, not a password
 LABEL_KEY = "swayshell.component"
@@ -185,8 +187,12 @@ def stop_argv():
     return [PODMAN, "stop", "--time", STOP_SECONDS, NAME]
 
 
-def rm_argv():
-    return [PODMAN, "rm", NAME]
+def rm_argv(name=NAME):
+    return [PODMAN, "rm", name]
+
+
+def rename_argv(source, target):
+    return [PODMAN, "rename", source, target]
 
 
 def volume_create_argv():
@@ -680,14 +686,15 @@ def mark_ready(runner):
     atomic_json(state_path(), {**state, "ready": True})
 
 
-def owned(kind="container", *, runner=None):
+def owned(kind="container", *, runner=None, name=None):
     """¿Es nuestro el contenedor, volumen o secreto?
 
     ABSENT si no existe; None si Podman falla o agota el tiempo. Un objeto
     homónimo sin la etiqueta propia devuelve False y no se debe tocar.
     """
-    name, section = {"container": (NAME, "Config"), "volume": (VOLUME, None),
-                     "secret": (SECRET, "Spec")}[kind]
+    default, section = {"container": (NAME, "Config"), "volume": (VOLUME, None),
+                        "secret": (SECRET, "Spec")}[kind]
+    name = name or default
 
     def podman(action):
         return (runner or subprocess.run)([PODMAN, kind, action, name], capture_output=True,
@@ -770,6 +777,75 @@ def _fix_root(runner):
             runner(argv, check=False, capture_output=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired):
             pass
+
+
+def _installed(runner):
+    """¿Consta que Windows está instalado? Su RDP responde o respondió antes."""
+    if (read_state() or {}).get("ready") is True:
+        return True
+    if not rdp_ready():
+        return False
+    mark_ready(runner)
+    return True
+
+
+def _installing(runner):
+    """¿Apagar ahora cortaría la instalación de Windows? None si Podman no contesta."""
+    try:
+        running = runner(running_argv(), capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if running.returncode:
+        return None
+    return running.stdout.strip() == "true" and not _installed(runner)
+
+
+def _confirm_cut(key):
+    """Cortar la instalación puede dañarla: Enter no basta, solo un «sí» escrito o su botón."""
+    if task_progress.active() is not None:
+        return confirm(key)
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    discard_typed_input()
+    try:
+        answer = input(t(key) + " ").strip().casefold()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer in {"s", "si", "sí", "y", "yes"}
+
+
+def _drop_previous(runner):
+    """Quita el contenedor apartado, solo si es nuestro.
+
+    False si sigue ahí o no se sabe: aún puede usar su imagen.
+    """
+    found = owned(runner=runner, name=PREVIOUS_NAME)
+    if found is True:
+        return not runner(rm_argv(PREVIOUS_NAME), check=False).returncode
+    return found == ABSENT
+
+
+def _set_aside(runner):
+    """Para el contenedor y lo aparta con otro nombre: no se borra hasta que arranque el nuevo."""
+    # Podman también renombra un contenedor en marcha: si no se para, no se sigue.
+    if code := _step(runner, stop_argv()):
+        return code
+    _drop_previous(runner)
+    return _step(runner, rename_argv(NAME, PREVIOUS_NAME))
+
+
+def _bring_back(runner):
+    """«run» falló: quita lo que dejara a medias y devuelve su nombre al contenedor anterior.
+
+    False si el nuevo sigue ahí o no se sabe; entonces el anterior queda apartado.
+    """
+    left = owned(runner=runner)
+    if left is True and not runner(rm_argv(), check=False).returncode:
+        left = ABSENT
+    if left != ABSENT:
+        return False
+    _step(runner, rename_argv(PREVIOUS_NAME, NAME))
+    return True
 
 
 def _password(runner):
@@ -1000,7 +1076,10 @@ def _install(ensure, language, runner, setup):
 
 
 def reconfigure(ram, cpu, *, language, runner=None, report=None):
-    """Cambia memoria y núcleos: apaga y recrea el contenedor. El disco no se toca."""
+    """Cambia memoria y núcleos: apaga y recrea el contenedor. El disco no se toca.
+
+    Mientras Windows se instala se niega.
+    """
     runner = runner or subprocess.run
     if key := reason():
         print(t(key))
@@ -1018,6 +1097,12 @@ def _reconfigure(values, language, runner, report):
     if ABSENT in found.values():
         print(t("startmenu.windows_vm_not_created"))
         return 1
+    if (installing := _installing(runner)) is None:
+        print(t("startmenu.windows_vm_podman_failed"))
+        return 1
+    if installing:
+        print(t("startmenu.windows_vm_apply_installing"))
+        return 1
     state = read_state() or {}
     container = _container_resources(runner)
     size, saved = disk_size(True, container, state)
@@ -1034,29 +1119,26 @@ def _reconfigure(values, language, runner, report):
         if code := _create(runner, pull_argv()):
             return code
     complete = bool(state.get("complete"))
-    # Antes de borrar el contenedor: si algo falla después, «Instalar» lo recrea con los mismos datos.
+    # Antes de apartar el contenedor: si el proceso muere, «Instalar» lo recrea con los mismos datos.
     write_state(complete=complete, resources=saved_resources(state) or container, disk_used=True)
     noted = read_state()
     report("stop")
-    # El resultado lo decide «rm», que no borra un contenedor en marcha.
-    runner(stop_argv(), check=False)
-    if code := _step(runner, rm_argv()):
+    if code := _set_aside(runner):
         return code
     report("create")
     # Lo elegido se anota justo antes de «run»: si el proceso muere después, el contenedor ya lo usa.
     write_state(complete=complete, resources=chosen, disk_used=True)
     if code := _create(runner, run_argv(language, chosen)):
         # «run» puede dejarlo creado con los valores nuevos: solo sin él vuelven los anteriores.
-        left = owned(runner=runner)
-        if left is True and not runner(rm_argv(), check=False).returncode:
-            left = ABSENT
-        if left == ABSENT:
+        if _bring_back(runner):
             # Tal cual: si antes no constaban recursos, write_state recuperaría los elegidos.
             atomic_json(state_path(), noted)
         return code
     _fix_root(runner)
-    write_state(complete=True, replaced=True, resources=chosen)
-    if previous:
+    # Si el anterior no se deja borrar, su imagen sigue en uso y no se olvida.
+    dropped = _drop_previous(runner)
+    write_state(complete=True, replaced=dropped, resources=chosen)
+    if previous and dropped:
         runner(image_rm_argv(previous), check=False)
     write_launcher()
     report("open")
@@ -1147,10 +1229,14 @@ def stop(*, runner=None):
     # Con el mismo bloqueo que «Abrir»: si no, este acabaría abriendo el visor
     # de una máquina recién detenida.
     with _exclusive() as free:
-        return _stop(runner or subprocess.run) if free else 1
+        return _stop(runner or subprocess.run, ask=True) if free else 1
 
 
-def _stop(runner):
+def _stop(runner, *, ask=False):
+    """ask: lo pide una persona, que debe confirmar si Windows se está instalando.
+
+    Devuelve None si se cancela.
+    """
     found = owned(runner=runner)
     if found is None:
         print(t("startmenu.windows_vm_podman_failed"))
@@ -1161,6 +1247,17 @@ def _stop(runner):
     if found == ABSENT:
         print(t("startmenu.windows_vm_not_created"))
         return 0
+    if ask:
+        if (installing := _installing(runner)) is None:
+            print(t("startmenu.windows_vm_podman_failed"))
+            return 1
+        if installing:
+            if not _confirm_cut("startmenu.windows_vm_stop_installing_confirm"):
+                return None
+            # Pudo cambiar mientras se preguntaba.
+            if owned(runner=runner) is not True:
+                print(t("startmenu.maintenance_unavailable"))
+                return 1
     print(t("startmenu.windows_vm_stopping"))
     if code := _step(runner, stop_argv()):
         return code
@@ -1233,11 +1330,9 @@ def stop_on_close(*, runner=None):
                 return 1
             if running.stdout.strip() != "true" or _other_session():
                 return 0
-            if (read_state() or {}).get("ready") is not True:
-                if not rdp_ready():
-                    _notify(t("startmenu.windows_vm_still_installing"), runner)
-                    return 0
-                mark_ready(runner)
+            if not _installed(runner):
+                _notify(t("startmenu.windows_vm_still_installing"), runner)
+                return 0
             code = _stop(runner)
         except (OSError, subprocess.SubprocessError):
             code = 1
@@ -1264,7 +1359,14 @@ def _repair(ensure, language, runner):
     if ABSENT in (found["volume"], found["secret"]):
         print(t("startmenu.windows_vm_not_created"))
         return 1
-    if not confirm("startmenu.windows_vm_repair_confirm"):
+    installing = found["container"] is True and _installing(runner)
+    if installing is None:
+        print(t("startmenu.windows_vm_podman_failed"))
+        return 1
+    if installing:
+        if not _confirm_cut("startmenu.windows_vm_repair_installing_confirm"):
+            return None
+    elif not confirm("startmenu.windows_vm_repair_confirm"):
         return None
     if _objects(runner) != found:
         print(t("startmenu.maintenance_unavailable"))
@@ -1284,22 +1386,23 @@ def _repair(ensure, language, runner):
     if runner(image_exists_argv(), check=False).returncode and (
             code := _create(runner, pull_argv())):
         return code
-    # Antes de «rm» y de «run»: si el proceso muere después, no se puede pedir un disco menor.
+    # Antes de apartarlo y de «run»: si el proceso muere después, no se puede pedir un disco menor.
     write_state(complete=complete, resources=saved_resources(state) or container, disk_used=True)
-    if not absent:
-        # El resultado lo decide «rm», que no borra un contenedor en marcha.
-        runner(stop_argv(), check=False)
-        if code := _step(runner, rm_argv()):
-            return code
+    if not absent and (code := _set_aside(runner)):
+        return code
     if code := _create(runner, run_argv(language, resources)):
+        if not absent:
+            _bring_back(runner)
         # Un «run» fallido que no deja contenedor no usó el disco: se anota como estaba.
-        if absent and owned(runner=runner) == ABSENT:
+        elif owned(runner=runner) == ABSENT:
             write_state(complete=complete, disk_used=state.get("disk_used") is True)
         return code
     _fix_root(runner)
+    # Si el anterior no se deja borrar, su imagen sigue en uso y no se olvida.
+    dropped = _drop_previous(runner)
     # El contenedor ya existe con estos recursos: ahora sí constan.
-    write_state(complete=complete, replaced=True, resources=resources, disk_used=True)
-    if previous:
+    write_state(complete=complete, replaced=dropped, resources=resources, disk_used=True)
+    if previous and dropped:
         runner(image_rm_argv(previous), check=False)
     if not complete:
         if code := _show_password(runner):
@@ -1413,6 +1516,8 @@ def _remove(runner):
             runner(stop_argv(), check=False)
             if code := _step(runner, rm_argv()):
                 return code
+        # Un resto apartado seguiría usando la imagen y el disco.
+        _drop_previous(runner)
         for image in images:
             if runner(image_rm_argv(image), check=False).returncode:
                 print(t("startmenu.windows_vm_image_kept"))

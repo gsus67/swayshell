@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La máquina virtual de Windows ya no corta su instalación** (#721). Mientras Windows se instala,
+  **Aplicar** no hace nada y lo dice, y **Detener** y **Reparar** piden un «sí» explícito. **Aplicar** y
+  **Reparar** solo borran el contenedor anterior cuando el nuevo arranca; si falla, vuelve el anterior.
+
 ## v0.1.154
 
 - **Interrumpir ya no deja el sistema a medias** (#722). Ctrl+C o cerrar la terminal durante una
