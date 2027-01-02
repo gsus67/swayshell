@@ -872,9 +872,9 @@ class InstallScriptWindowTests(unittest.TestCase):
                 state = json.loads((self.home / "final-state.json").read_text(encoding="utf-8"))
                 self.assertEqual(state["phase"], "done")
                 warnings = state.get("warnings", [])
-                self.assertEqual(len(warnings), 1 if expected else 0, warnings)
-                if expected:
-                    self.assertIn("Nerd Font + Noto Sans Symbols 2", warnings[0])
+                # Only the fonts: this computer may lack other dependencies, with warnings of their own.
+                fonts = [text for text in warnings if "Nerd Font + Noto Sans Symbols 2" in text]
+                self.assertEqual(len(fonts), 1 if expected else 0, warnings)
 
     def test_options_from_the_window_that_cannot_be_applied_are_warnings(self):
         script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
