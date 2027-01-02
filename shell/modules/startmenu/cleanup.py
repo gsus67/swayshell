@@ -27,7 +27,7 @@ JOURNAL_LIMIT = 50 * 1024 * 1024
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 MISSING = (FileNotFoundError, ProcessLookupError)
 LOCK_NAME = re.compile(r"\.X\d+-lock|.*\.lock|lock|\.lock", re.IGNORECASE)
-PACKAGE = re.compile(r"[A-Za-z0-9@_+][A-Za-z0-9@._+-]*", re.ASCII)
+PACKAGE = re.compile(r"[A-Za-z0-9@_+][A-Za-z0-9@._+:~^-]*", re.ASCII)
 PACKAGED_ARCHIVE = re.compile(r".+\.pkg\.tar(?:\.[a-z0-9]+)?(?:\.sig)?")
 TEMP = Path("/tmp")  # noqa: S108 - fixed cleanup category, never used for new files
 PROC = Path("/proc")
@@ -146,6 +146,23 @@ def session_manager(base):
         return False
 
 
+def known_helper(base):
+    """Ayudantes que el núcleo no deja inspeccionar.
+
+    sway lleva capacidades, fusermount3 es setuid, ssh-agent se declara no volcable y
+    gnome-keyring-daemon (comm cortado a 15 caracteres) puede llevar capacidades de archivo.
+    """
+    try:
+        comm = (base / "comm").read_text(encoding="ascii").strip()
+        fields = (base / "status").read_bytes().splitlines()
+        user_ids = next(line.split()[1:] for line in fields if line.startswith(b"Uid:"))
+    except (OSError, ValueError, StopIteration):
+        return False
+    user = str(os.getuid()).encode()
+    return ((comm in ("sway", "ssh-agent", "gnome-keyring-d") and user_ids == [user] * 4)
+            or (comm == "fusermount3" and user_ids[:2] == [user, b"0"]))
+
+
 def open_targets(proc):
     """Include user processes, their mappings and mount points. Unknown means in use."""
     try:
@@ -169,7 +186,7 @@ def open_targets(proc):
                 except MISSING:
                     continue
             except PermissionError:
-                if not session_manager(base):
+                if not (session_manager(base) or known_helper(base)):
                     return None
     except (OSError, StopIteration, CleanupError):
         return None
@@ -195,7 +212,10 @@ def identity(info):
     return info.st_dev, info.st_ino
 
 
-def fingerprint(info):
+def fingerprint(info, linked=frozenset()):
+    # Al quitar un nombre de un enlace duro cambian st_nlink y st_ctime en los demás.
+    if identity(info) in linked:
+        return (*identity(info), info.st_mode, info.st_uid, info.st_mtime_ns, info.st_blocks)
     return (*identity(info), info.st_mode, info.st_uid, info.st_nlink,
             info.st_ctime_ns, info.st_mtime_ns, info.st_blocks)
 
@@ -211,8 +231,9 @@ class Node:
         for child in self.children:
             yield from child.files()
 
-    def signature(self):
-        return self.name, fingerprint(self.info), tuple(child.signature() for child in self.children)
+    def signature(self, linked=frozenset()):
+        return (self.name, fingerprint(self.info, linked),
+                tuple(child.signature(linked) for child in self.children))
 
 
 def allocated(files):
@@ -249,8 +270,10 @@ def read_tree(parent, name, device, filesystem, cutoff=None, *, info=None, sizin
     mode = info.st_mode
     if info.st_dev != device or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
         raise CleanupError("cleanup.changed")
-    if not sizing and (info.st_uid != os.getuid() or (not stat.S_ISDIR(mode) and info.st_nlink != 1)
-                       or (cutoff is not None and (LOCK_NAME.fullmatch(name) or name.startswith(".#")
+    # Sin cutoff (caché) se admiten enlaces duros: borrar un nombre no toca los demás.
+    if not sizing and (info.st_uid != os.getuid()
+                       or (cutoff is not None and ((not stat.S_ISDIR(mode) and info.st_nlink != 1)
+                                                   or LOCK_NAME.fullmatch(name) or name.startswith(".#")
                                                    or max(info.st_mtime, info.st_ctime) > cutoff))):
         raise CleanupError("cleanup.changed")
     if not stat.S_ISDIR(mode):
@@ -374,14 +397,14 @@ class Result:
     skipped_count: int = 0
 
 
-def remove_node(parent, node, filesystem, result):
+def remove_node(parent, node, filesystem, result, linked=frozenset()):
     info = os.stat(node.name, dir_fd=parent, follow_symlinks=False)
-    if fingerprint(info) != fingerprint(node.info):
+    if fingerprint(info, linked) != fingerprint(node.info, linked):
         raise CleanupError("cleanup.changed")
     if stat.S_ISDIR(info.st_mode):
         with child_directory(parent, node.name, info, filesystem) as child:
             for entry in node.children:
-                remove_node(child, entry, filesystem, result)
+                remove_node(child, entry, filesystem, result, linked)
             current = os.stat(node.name, dir_fd=parent, follow_symlinks=False)
             if identity(current) != identity(info):
                 raise CleanupError("cleanup.changed")
@@ -396,6 +419,8 @@ def execute_local(action, plan):
     result = Result(skipped=list(plan.skipped))
     marks = read_marks() if action == "cache" else None
     cutoff = time.time() - DAY if action == "tmp" else None
+    linked = frozenset(identity(info) for node in plan.planned.values() for info in node.files()
+                       if not stat.S_ISDIR(info.st_mode) and info.st_nlink > 1)
     with directory(plan.root) as descriptor:
         device, inode = identity(os.fstat(descriptor))
         filesystem = mount_id(descriptor)
@@ -406,9 +431,9 @@ def execute_local(action, plan):
                 if (marks is not None and name not in marks) or in_use(plan.root / name, open_targets(PROC)):
                     raise CleanupError("cleanup.changed")
                 current = read_tree(descriptor, name, device, filesystem, cutoff)
-                if current.signature() != approved.signature():
+                if current.signature(linked) != approved.signature(linked):
                     raise CleanupError("cleanup.changed")
-                remove_node(descriptor, current, filesystem, result)
+                remove_node(descriptor, current, filesystem, result, linked)
             except (OSError, CleanupError, RecursionError):
                 result.skipped.append(name)
     return result
@@ -556,24 +581,33 @@ def dnf_settings():
 
 
 def orphan_plan(platform):
+    # Tras la ventana el gestor no tiene entrada: el sí ya se pidió allí con esta lista.
+    window = task_progress.active() is not None
     if platform == "arch" and available(PACMAN):
         targets = package_names(query(PACMAN, "-Qdtq", codes=(0, 1)))
         if not targets:
             return None
         names = package_names(query(PACMAN, "-Rs", "--print", "--print-format", "%n", "--", *targets))
         files = file_snapshot(query(PACMAN, "-Qlq", "--", *names))
-        return SystemPlan((PACMAN, "-Rns", "--", *targets), files, names)
+        consent = ("--noconfirm",) if window else ()
+        return SystemPlan((PACMAN, "-Rns", *consent, "--", *targets), files, names)
     dnf = dnf_settings() if platform == "fedora" else None
     if dnf and available(RPM):
         binary, no_plugins, no_repos, _ = dnf
         options = (binary, no_plugins, no_repos)
+        # Con versión: «nombre.arch» quitaría también las versiones instaladas que no son huérfanas.
         names = package_names(query(*options, "--quiet", "--cacheonly", "repoquery", "--unneeded",
-                                    "--queryformat=%{name}.%{arch}\\n"))
+                                    "--queryformat=%{name}-%{evr}.%{arch}\\n"))
         if not names:
             return None
         files = file_snapshot(query(RPM, "-ql", "--", *names))
-        command = (*options, "--setopt=assumeyes=False", "--setopt=assumeno=False",
-                   "--setopt=defaultyes=False", "autoremove")
+        if window:
+            # Nombres explícitos: solo sale lo aceptado, aunque cambie la lista de huérfanos.
+            command = (*options, "--setopt=clean_requirements_on_remove=False", "--assumeyes",
+                       "remove", "--", *names)
+        else:
+            command = (*options, "--setopt=assumeyes=False", "--setopt=assumeno=False",
+                       "--setopt=defaultyes=False", "autoremove")
         return SystemPlan(command, files, names)
     return None
 

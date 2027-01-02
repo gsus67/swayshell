@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La limpieza de disco vuelve a borrar** (#720). Sway, `fusermount3`, `ssh-agent` y
+  `gnome-keyring-daemon`, que el núcleo puede no dejar inspeccionar, ya no bloquean las limpiezas de
+  temporales y de caché; las carpetas de caché con enlaces duros se limpian sin tocar los demás nombres;
+  y los paquetes huérfanos confirmados en la ventana se desinstalan.
+
 ## v0.1.151
 
 - **Desbloqueo con nombres de usuario NSS válidos** (#719). La pantalla de bloqueo nativa ahora admite

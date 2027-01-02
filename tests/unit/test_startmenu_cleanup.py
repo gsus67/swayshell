@@ -141,6 +141,59 @@ class LocalCleanupTests(unittest.TestCase):
         self.assertTrue(lock.is_file())
         self.assertTrue(alias.is_symlink())
 
+    def test_privileged_session_processes_do_not_block_cache_cleanup(self):
+        cache = self.cache_dir("selected")
+        cleanup.set_mark("selected", True)
+        proc = self.root / "proc"
+        (proc / "self").mkdir(parents=True)
+        (proc / "self/mountinfo").write_text("1 0 0:1 / / rw - tmpfs tmpfs rw\n")
+        uid = os.getuid()
+        for pid, comm, uids in ((100, "sway", (uid,) * 4), (101, "fusermount3", (uid, 0, 0, 0))):
+            base = proc / str(pid)
+            base.mkdir()
+            (base / "comm").write_text(comm + "\n")
+            (base / "status").write_text("Uid:\t" + "\t".join(map(str, uids)) + "\n")
+        real_open_targets = cleanup.open_targets
+        with (patch.object(cleanup, "open_targets", side_effect=lambda _proc: real_open_targets(proc)),
+              patch.object(cleanup, "process_paths", side_effect=PermissionError),
+              patch.object(cleanup, "available", return_value=False),
+              patch.object(cleanup.task_progress, "active", return_value=self.root),
+              patch.object(cleanup.task_progress, "ask", return_value=True),
+              patch.object(cleanup.task_progress, "note"), contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(cleanup.terminal("cache"), 0)
+        self.assertFalse(cache.exists())
+
+    def test_cache_with_hard_links_is_cleaned_without_touching_other_names(self):
+        first = self.cache_dir("first")
+        second = self.cache_dir("second")
+        outside = self.root / "environment"
+        os.link(first / "data", outside)
+        os.link(first / "data", first / "twin")
+        os.link(first / "data", second / "shared")
+        for folder in (first, second):
+            cleanup.set_mark(folder.name, True)
+        plan = cleanup.local_plan("cache", set())
+        self.assertEqual(set(plan.planned), {"first", "second"})
+        with patch.object(cleanup, "open_targets", return_value=set()):
+            result = cleanup.execute_local("cache", plan)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(result.freed, plan.size)
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertEqual(outside.read_bytes(), b"test" * 2048)
+
+    def test_changed_hard_linked_file_still_stops_deletion(self):
+        selected = self.cache_dir("selected")
+        outside = self.root / "environment"
+        os.link(selected / "data", outside)
+        cleanup.set_mark("selected", True)
+        plan = cleanup.local_plan("cache", set())
+        os.utime(outside, (1, 1))
+        with patch.object(cleanup, "open_targets", return_value=set()):
+            result = cleanup.execute_local("cache", plan)
+        self.assertEqual(result.skipped, ["selected"])
+        self.assertTrue((selected / "data").is_file())
+
     def test_marks_reject_paths_links_and_control_characters(self):
         for name in ("../outside", "..", "/absolute", "line\nbreak", "\x1b[31m", "look\u202elater"):
             with self.subTest(name=name), self.assertRaises(cleanup.CleanupError):
@@ -200,6 +253,22 @@ class ProcessTests(unittest.TestCase):
             (base / "exe").symlink_to("/usr/lib/systemd/systemd")
             self.assertIsNotNone(cleanup.open_targets(self.proc))
 
+    def test_unreadable_helpers_are_only_accepted_by_name_and_uid(self):
+        uid = os.getuid()
+        user, setuid = (uid,) * 4, (uid, 0, 0, 0)
+        base = self.process(100, uid)
+        other = (uid, uid + 1, uid, uid)
+        cases = (("sway", user, True), ("fusermount3", setuid, True), ("sway", setuid, False),
+                 ("ssh-agent", user, True), ("gnome-keyring-d", user, True),
+                 ("ssh-agent", other, False), ("gnome-keyring-d", other, False),
+                 ("fusermount3", user, False), ("editor", user, False))
+        with patch.object(cleanup, "process_paths", side_effect=PermissionError):
+            for comm, uids, accepted in cases:
+                with self.subTest(comm=comm, uids=uids):
+                    (base / "comm").write_text(comm + "\n")
+                    (base / "status").write_text("Uid:\t" + "\t".join(map(str, uids)) + "\n")
+                    self.assertEqual(cleanup.open_targets(self.proc) is not None, accepted)
+
 
 class SystemCleanupTests(unittest.TestCase):
     def test_privileged_command_uses_transient_service_and_preserves_exit_status(self):
@@ -248,6 +317,61 @@ class SystemCleanupTests(unittest.TestCase):
             self.assertEqual(cleanup.core_plan().command, (cleanup.FIND, "-P", cleanup.COREDUMPS, "-xdev",
                              "-mindepth", "1", "-maxdepth", "1", "-type", "f", "-name", "core.*", "-links", "1", "-delete"))
             self.assertEqual(cleanup.journal_plan().command, (cleanup.JOURNALCTL, "--rotate", "--vacuum-size=50M"))
+
+    def test_only_the_orphaned_version_of_a_multiversion_package_is_removed(self):
+        # Two installed versions and only the old one orphaned; epoch and ~ ^ + occur in real versions.
+        old, new = "1:6.1~rc1^git+2-1.fc45", "1:6.2-1.fc45"
+        calls = []
+
+        def query(*command, codes=(0,)):
+            calls.append(command)
+            if "repoquery" not in command:
+                return []
+            form = next(str(arg) for arg in command if str(arg).startswith("--queryformat=")).partition("=")[2]
+            for tag, value in (("%{name}", "kernel-devel"), ("%{evr}", old), ("%{arch}", "x86_64")):
+                form = form.replace(tag, value)
+            return [form.removesuffix("\\n")]
+
+        with patch.object(cleanup, "available", return_value=True), \
+                patch.object(cleanup, "query", side_effect=query), \
+                patch.object(cleanup.task_progress, "active", return_value=Path("/nonexistent")):
+            plan = cleanup.orphan_plan("fedora")
+        orphan = f"kernel-devel-{old}.x86_64"
+        self.assertEqual(plan.names, (orphan,))
+        self.assertEqual(plan.command[-3:], ("remove", "--", orphan))
+        self.assertEqual(calls[-1], (cleanup.RPM, "-ql", "--", orphan))
+        self.assertFalse(any(new in str(arg) for arg in plan.command))
+        for unsafe in ("-y", "kernel devel", f"kernel-devel-{old}.x86_64 --assumeyes"):
+            with self.subTest(unsafe=unsafe), self.assertRaises(cleanup.CleanupError):
+                cleanup.package_names([unsafe])
+
+    def test_window_orphan_removal_answers_the_manager_for_the_accepted_names(self):
+        def query(*command, codes=(0,)):
+            if "repoquery" in command:
+                return ["unused.x86_64"]
+            if "-Qdtq" in command:
+                return ["orphan"]
+            return ["dependency", "orphan"] if "--print" in command else []
+
+        cases = (
+            ("fedora", (cleanup.DNF5, "--no-plugins", "--disable-repo=*",
+                        "--setopt=clean_requirements_on_remove=False", "--assumeyes", "remove", "--",
+                        "unused.x86_64")),
+            ("arch", (cleanup.PACMAN, "-Rns", "--noconfirm", "--", "orphan")),
+        )
+        for platform, command in cases:
+            with self.subTest(platform=platform), \
+                    patch.object(cleanup, "available", return_value=True), \
+                    patch.object(cleanup, "query", side_effect=query), \
+                    patch.object(cleanup, "distro", return_value=platform), \
+                    patch.object(cleanup.task_progress, "active", return_value=Path("/nonexistent")), \
+                    patch.object(cleanup.task_progress, "ask", return_value=True), \
+                    patch.object(cleanup.task_progress, "note"), \
+                    patch.object(cleanup.subprocess, "run") as run, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                run.return_value.returncode = 0
+                self.assertEqual(cleanup.terminal("orphans"), 0)
+                self.assertEqual(run.call_args_list[0].args[0][-len(command) - 1:], (cleanup.PKEXEC, *command))
 
     def test_confirmation_and_result_are_localized_and_notification_is_plain(self):
         for language, expected in (("en", "Disk space freed"), ("es", "Espacio liberado")):
