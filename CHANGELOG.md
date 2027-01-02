@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.154
+
 - **Interrumpir ya no deja el sistema a medias** (#722). Ctrl+C o cerrar la terminal durante una
   transacción de paquetes (preparación del acceso a dispositivos, herramientas y ayudante de compilación)
   espera a que termine y no empieza el paso siguiente. Al activar o quitar un disco, lo hecho se deshace,
