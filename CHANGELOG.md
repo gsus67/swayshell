@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.151
+
 - **Desbloqueo con nombres de usuario NSS válidos** (#719). La pantalla de bloqueo nativa ahora admite
   nombres con mayúsculas, puntos, dominio (`usuario@dominio`) y hasta 256 caracteres, rechazando solo
   valores vacíos, de más de 256 caracteres, `.`, `..`, solo numéricos, con guion inicial o con caracteres
