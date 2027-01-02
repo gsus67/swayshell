@@ -94,7 +94,7 @@ def read_catalog(directory):
     return catalog
 
 
-def update(directory, step=None, status=None, **fields):
+def update(directory, step=None, status=None, warning=None, **fields):
     """Merge changes into state.json; readers always see a complete file."""
     directory = Path(directory)
     with open(directory / ".lock", "ab") as lock:
@@ -104,6 +104,9 @@ def update(directory, step=None, status=None, **fields):
         if step is not None:
             steps[step] = status
         state.update(fields)
+        warnings = state.get("warnings") or []
+        if warning is not None and warning not in warnings:
+            state["warnings"] = [*warnings, warning]
         if state.get("phase") == "error":
             steps = {key: "error" if value == "running" else value for key, value in steps.items()}
         state["steps"] = steps
@@ -386,6 +389,9 @@ def main(argv=None):
     setter.add_argument("directory")
     setter.add_argument("key", choices=("phase", "password", "error", "logPath"))
     setter.add_argument("value")
+    warn = commands.add_parser("warn")
+    warn.add_argument("directory")
+    warn.add_argument("text")
     wait = commands.add_parser("wait")
     wait.add_argument("directory")
     wait.add_argument("pid", type=int)
@@ -405,6 +411,8 @@ def main(argv=None):
         update(directory, args.step, args.status, password=False)
     elif args.command == "set":
         update(directory, **{args.key: args.value == "1" if args.key == "password" else args.value})
+    elif args.command == "warn":
+        update(directory, warning=args.text)
     elif args.command == "wait":
         catalog = read_catalog(directory)
         if catalog is None:

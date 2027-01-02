@@ -215,7 +215,7 @@ class I18nTests(unittest.TestCase):
         for path in ROOT.glob("shell/modules/*/module.json"):
             used.add(json.loads(path.read_text())["nameKey"])
         installer = (ROOT / "scripts/install.sh").read_text()
-        used.update(re.findall(r'\b(?:message|fail) (install\.\w+)', installer))
+        used.update(re.findall(r'\b(?:message|fail|ui_warn) (install\.\w+)', installer))
         # Un prefijo dinámico ("startmenu.accent_" + valor) debe tener claves en el catálogo.
         prefixes = {key for key in used if key.endswith("_")}
         used -= prefixes

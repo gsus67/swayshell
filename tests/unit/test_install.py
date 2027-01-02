@@ -1153,6 +1153,7 @@ class InstallTests(unittest.TestCase):
             "is_arch() { return 1; }",
             "available() { return 1; }",
             "message() { printf '%s\\n' \"$2\"; }",
+            "ui_warn() { message \"$@\" >&2; }",
             "missing_desktop_extras=(papirus tumbler grim slurp wl-copy notify-send)",
             block.group(0),
         ))
