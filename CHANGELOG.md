@@ -12,8 +12,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Partidas y programas de Windows con espacios especiales en el nombre** (#731). Un espacio ideográfico o
   de no separación impedía copiar cualquier partida y abrir programas con esa ruta; ahora se admiten, y los
   nombres con caracteres de control o no codificables se omiten de la copia con un aviso, sin bloquear el
-  resto. La copia automática avisa si falla, al preparar el entorno de Windows por primera vez se anuncia
-  que tardará, y un programa que falla tras 30 segundos o más ya no se da por no abierto.
+  resto. La copia automática avisa si falla (reintentando mientras el escritorio aún no admita
+  notificaciones) y solo vuelve a avisar de los omitidos cuando crea una copia nueva. Al preparar el entorno
+  de Windows por primera vez se anuncia que tardará. Un programa que falla tras 30 segundos o más ya no se da
+  por no abierto; en esa primera preparación el aviso no distingue si falló ella o el programa.
 
 ## v0.1.156
 

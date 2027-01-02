@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import zipfile
 import zlib
@@ -47,6 +48,7 @@ MAX_ITEMS = 20_000
 MAX_SIZE = 16 << 30
 MAX_PATH_BYTES = 4 << 20
 MAX_ZIP_METADATA = 16 << 20
+NOTIFY_ATTEMPTS = 30
 FORMAT = b"swayshell-saves-v1:"
 
 
@@ -182,10 +184,9 @@ def inventory(user, skipped=None):
                 continue
             elif stat.S_ISREG(info.st_mode) and valid_path(path, False):
                 yield path, False, info
-            elif (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)) and (
-                    tuple(part.casefold() for part in path[:3]) not in EXCLUDED):
-                if skipped is not None:
-                    skipped.append(display_name(path, stat.S_ISDIR(info.st_mode)))
+            elif (skipped is not None and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                    and tuple(part.casefold() for part in path[:3]) not in EXCLUDED):
+                skipped.append(display_name(path, stat.S_ISDIR(info.st_mode)))
 
     entries = []
     total = 0
@@ -580,8 +581,14 @@ def notify_startup(key, error=None, **fields):
             body = f"{body} {t('exe_saves.' + error)}"
     # notify-send interprets backslash escapes in the body.
     command = ["/usr/bin/notify-send", "--", "swayshell · Proton", body.replace("\\", "\\\\")]
-    with suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(command, check=False, timeout=10)  # noqa: S603 - fixed notifier, no shell; text follows --
+    # At login this may run before the shell offers the notification service: retry until it answers.
+    for attempt in range(NOTIFY_ATTEMPTS):
+        if attempt:
+            time.sleep(1)
+        with suppress(OSError, subprocess.SubprocessError):
+            result = subprocess.run(command, check=False, timeout=10)  # noqa: S603 - fixed notifier, text follows --
+            if result.returncode == 0:
+                return
 
 
 def main(arguments):
@@ -612,7 +619,8 @@ def main(arguments):
         if action == "startup":
             notify_startup("exe_saves.startup_failed", code)
         return 1
-    if action == "startup" and result.get("skipped"):
+    # Only with a new copy, so that the same names are not reported at every login.
+    if action == "startup" and result.get("name") and result.get("skipped"):
         notify_startup("exe_saves.startup_skipped", count=result["skipped"],
                        names=", ".join(result["skipped_names"]))
     return 0

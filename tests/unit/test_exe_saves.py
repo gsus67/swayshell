@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -282,7 +282,8 @@ class ExeSavesTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "xdg-state")}))
         self.enterContext(patch.object(saves, "configured_language", return_value="en"))
         self.enterContext(patch("builtins.print"))
-        return self.enterContext(patch.object(saves.subprocess, "run"))
+        self.sleep = self.enterContext(patch.object(saves.time, "sleep"))
+        return self.enterContext(patch.object(saves.subprocess, "run", return_value=Mock(returncode=0)))
 
     def test_failed_automatic_backup_is_notified(self):
         run = self.startup_state(json.dumps({"folder": str(self.root / "gone"), "auto": True}))
@@ -301,11 +302,44 @@ class ExeSavesTests(unittest.TestCase):
         self.assertEqual(saves.main(["startup"]), 1)
         run.assert_called_once()
 
-    def test_automatic_backup_notifies_what_it_left_out(self):
+    def test_automatic_backup_notifies_what_it_left_out_only_with_a_new_copy(self):
         run = self.startup_state(json.dumps({"folder": str(self.base), "auto": True}))
-        self.put("Documents/good", b"save")
+        save = self.put("Documents/good", b"save")
         self.assertEqual(saves.main(["startup"]), 0)
         run.assert_not_called()
         self.put("Documents/bad\x01name", b"skip")
+        save.write_bytes(b"changed")
         self.assertEqual(saves.main(["startup"]), 0)
         self.assertIn("Documents/bad\ufffdname", run.call_args.args[0][3])
+        run.reset_mock()
+        self.assertEqual(saves.main(["startup"]), 0)
+        run.assert_not_called()
+
+    def test_startup_notification_is_retried_until_it_is_delivered(self):
+        run = self.startup_state("not json")
+        run.side_effect = [Mock(returncode=1), saves.subprocess.TimeoutExpired("notify-send", 10),
+                           OSError(), Mock(returncode=0)]
+        self.assertEqual(saves.main(["startup"]), 1)
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual([call.args for call in self.sleep.call_args_list], [(1,)] * 3)
+
+    def test_startup_notification_retries_are_bounded_and_outside_the_lock(self):
+        run = self.startup_state("not json")
+        lock = self.root / "xdg-state/swayshell/exe-saves/lock"
+
+        held = []
+
+        def fail(*_args, **_kwargs):
+            # Recorded, not raised: the notifier swallows OSError.
+            with lock.open("rb") as stream:
+                try:
+                    saves.fcntl.flock(stream, saves.fcntl.LOCK_EX | saves.fcntl.LOCK_NB)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+            return Mock(returncode=1)
+
+        run.side_effect = fail
+        self.assertEqual(saves.main(["startup"]), 1)
+        self.assertEqual(held, [False] * saves.NOTIFY_ATTEMPTS)
+        self.assertEqual(self.sleep.call_count, saves.NOTIFY_ATTEMPTS - 1)

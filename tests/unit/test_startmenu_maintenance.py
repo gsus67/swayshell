@@ -4156,10 +4156,18 @@ class ExeLauncherTests(unittest.TestCase):
         self.stub("umu-run", "sleep 2\nexit 3\n")
         target = self.home / "game.exe"
         target.touch()
-        self.assertEqual(self.launch(target), 3)
-        body = os.fsdecode(self.notification.read_bytes()).split("\0")[-2]
-        self.assertIn(f"{target} ended with exit 3. Log: ", body)
-        self.assertNotIn("Could not open", body)
+        registry = self.home / ".local/share/umu/default/system.reg"
+        # On the first launch the time includes the preparation: do not claim that the program was used.
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                if prepared:
+                    registry.parent.mkdir(parents=True, exist_ok=True)
+                    registry.touch()
+                self.assertEqual(self.launch(target), 3)
+                body = os.fsdecode(self.notification.read_bytes()).split("\0")[-2]
+                self.assertIn(f"{target} ended with exit 3. Log: ", body)
+                self.assertNotIn("Could not open", body)
+                self.assertEqual("The Windows environment setup or " in body, not prepared)
 
     def test_first_environment_preparation_is_announced_before_launching(self):
         self.stub("notify-send", 'printf "%s\\0" "$@" >> "$EXE_NOTIFY"\n')

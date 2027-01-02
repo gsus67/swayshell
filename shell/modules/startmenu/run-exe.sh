@@ -130,13 +130,16 @@ if ! command -v "$umu" >/dev/null; then
 fi
 
 # The first launch builds the environment and shows no window for minutes.
+first_launch=0
 if [[ ! -e $WINEPREFIX/system.reg ]]; then
+    first_launch=1
     notify 'Preparando el entorno de Windows por primera vez; puede tardar varios minutos.' \
         'Setting up the Windows environment for the first time; it can take several minutes.'
 fi
 
 # A failure within this time means that the program did not open; a later one,
-# that it ran and then ended with an error.
+# that it ran and then ended with an error. On the first launch the time includes
+# the preparation, so a later failure does not tell which of the two happened.
 early_failure_seconds=30
 started=$SECONDS
 (cd -- "${file%/*}/" && "$umu" "${args[@]}") >&"$log_fd" 2>&1
@@ -148,6 +151,9 @@ if ((result != 0)); then
     if ((elapsed < early_failure_seconds)); then
         notify "No se pudo abrir $file_text (código $result). Registro: $log_text" \
             "Could not open $file_text (exit $result). Log: $log_text"
+    elif ((first_launch)); then
+        notify "La preparación del entorno de Windows o $file_text terminó con código $result. Registro: $log_text" \
+            "The Windows environment setup or $file_text ended with exit $result. Log: $log_text"
     else
         notify "$file_text terminó con código $result. Registro: $log_text" \
             "$file_text ended with exit $result. Log: $log_text"
