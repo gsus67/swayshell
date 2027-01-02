@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import qs.core
 import qs.ui
+import "Brightness.js" as Brightness
 import "Geometry.js" as Geometry
 
 Item {
@@ -96,8 +97,8 @@ Item {
     property string brightnessSeen: "[]"
     // Se pidió leer mientras se leía o se escribía: se lee otra vez al terminar.
     property bool brightnessAgain: false
-    // Cambio pedido mientras se leía o se escribía: {item, percent}. Solo se guarda el último.
-    property var brightnessNext: null
+    // Cambios pedidos y aún sin escribir: de cada monitor solo se guarda el último (Brightness.js).
+    property var brightnessQueue: ({})
     // Un monitor desconectado deja de estar elegido: al volver no le quita el sitio al que se usa.
     onOutputsChanged: {
         if (!outputs.some(output => output.name === selectedName))
@@ -460,17 +461,33 @@ Item {
     }
 
     function setBrightness(item: var, percent: int): void {
-        if (item === null || item.state !== "ok" || percent === item.percent)
+        if (item === null || item.state !== "ok")
             return;
+        brightnessQueue = Brightness.ask(brightnessQueue, item.name, percent);
+        writeBrightness();
+    }
+
+    function writeBrightness(): void {
         // Una lectura anterior que termine después pisaría lo escrito: la escritura espera a la lectura.
-        if (brightnessWriter.running || brightnessProbe.running) {
-            brightnessNext = {item: item, percent: percent};
+        if (brightnessWriter.running || brightnessProbe.running)
             return;
+        const next = Brightness.take(brightnessQueue, brightness);
+        if (next.write !== null) {
+            const {item, percent} = next.write;
+            brightnessError = null;
+            brightnessWriter.writing = {name: item.name, percent: percent};
+            brightnessWriter.arguments = ["brightness-set", item.kind, item.ref, String(percent)];
+            brightnessWriter.running = true;
         }
-        brightnessError = null;
-        brightnessWriter.target = item.name;
-        brightnessWriter.arguments = ["brightness-set", item.kind, item.ref, String(percent)];
-        brightnessWriter.running = true;
+        // Después de anotar lo que se escribe: el control no vuelve ni un instante a lo leído.
+        brightnessQueue = next.queue;
+    }
+
+    // El brillo que enseña el control: lo último pedido mientras no esté escrito y, si no, lo leído.
+    function shownBrightness(reading: var): var {
+        if (reading === null)
+            return undefined;
+        return Brightness.shown(brightnessQueue, brightnessWriter.writing, reading.name, reading.percent);
     }
 
     // Por qué un monitor no tiene el control activo (la herramienta que falta según su tipo).
@@ -1142,7 +1159,13 @@ Item {
     // guarda solo si la reposición sale bien. Puede que se cierre sin haber releído que falta
     // una pantalla o que en su conector hay otro monitor: por eso repone con `restore`, que la
     // omite, y no con `apply`, que rechazaría la orden entera.
+    // El brillo aún sin escribir (también el de la escritura que se corta) se lanza igualmente
+    // por separado, una orden por monitor.
     Component.onDestruction: {
+        for (const write of Brightness.owed(brightnessQueue, brightnessWriter.writing, brightness)) {
+            brightnessWriter.arguments = ["brightness-set", write.item.kind, write.item.ref, String(write.percent)];
+            brightnessWriter.startDetached();
+        }
         defer();
         recall();
         const restore = restoreArgs();
@@ -1425,22 +1448,19 @@ Item {
                 panel.readBrightness();
                 return;
             }
-            const next = panel.brightnessNext;
-            panel.brightnessNext = null;
-            if (next !== null)
-                panel.setBrightness(panel.brightnessOf(next.item), next.percent);
+            panel.writeBrightness();
         }
     }
 
     ScriptProcess {
         id: brightnessWriter
         script: "modules/display/display_cli.py"
-        property string target: ""
+        property var writing: null // {name, percent} de la escritura en curso.
         onExited: code => {
             // La escritura ya devuelve el porcentaje real: solo se lee de nuevo si falla (o si se pidió
             // una lectura durante ella), porque la lectura incluye `ddcutil detect` y tarda.
             let failed = false;
-            const target = brightnessWriter.target;
+            const target = brightnessWriter.writing.name;
             try {
                 const result = JSON.parse(brightnessWriter.text);
                 if (code === 0 && result.ok === true) {
@@ -1456,10 +1476,8 @@ Item {
                 failed = true;
                 panel.brightnessError = {name: target, key: "display.error_brightness"};
             }
-            const next = panel.brightnessNext;
-            panel.brightnessNext = null;
-            if (next !== null)
-                panel.setBrightness(panel.brightnessOf(next.item), next.percent);
+            brightnessWriter.writing = null;
+            panel.writeBrightness();
             if (!brightnessWriter.running && (failed || panel.brightnessAgain))
                 panel.readBrightness();
         }
@@ -2071,12 +2089,12 @@ Item {
                         stepSize: 1
                         live: false
                         enabled: reading?.state === "ok"
-                        value: reading?.percent ?? from
+                        value: panel.shownBrightness(reading) ?? from
                         Accessible.name: I18n.t("display.brightness_change", {name: entry.modelData.name})
 
-                        // Tras escribir, o si se rechaza, vuelve a mostrar lo leído.
+                        // Tras escribir, o si se rechaza, vuelve a mostrar lo pendiente o lo leído.
                         function syncReading(): void {
-                            value = Qt.binding(() => reading?.percent ?? from);
+                            value = Qt.binding(() => panel.shownBrightness(reading) ?? from);
                         }
 
                         function commit(): void {

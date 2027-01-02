@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **El brillo ya no salta al valor anterior** (#734). Mientras una escritura lenta
+  (monitor externo) está en curso, el control enseña el último valor pedido y ese valor
+  se aplica al terminar, también si se vuelve al de partida, se cambia el de otro
+  monitor o se cierra el panel entretanto.
+
 ## v0.1.157
 
 - **Partidas y programas de Windows con espacios especiales en el nombre** (#731). Un espacio ideográfico o

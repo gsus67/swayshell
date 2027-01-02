@@ -348,6 +348,12 @@ class ManifestTests(unittest.TestCase):
             [shutil.which("node"), str(ROOT / "tests/unit/display_geometry.test.js")], check=True, timeout=10,
         )
 
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_brightness_queue_keeps_the_last_asked_value_until_a_slow_writer_applies_it(self):
+        subprocess.run(  # noqa: S603 - local Node and fixed test file
+            [shutil.which("node"), str(ROOT / "tests/unit/display_brightness.test.js")], check=True, timeout=10,
+        )
+
     def test_power_button_uses_an_action_icon_and_vrr_notice_names_the_state_it_returns_to(self):
         panel = (MODULE_DIR / "Panel.qml").read_text()
         block = panel[panel.index('objectName: "displayPower"'):]
@@ -1547,7 +1553,7 @@ class PanelRestoreTests(unittest.TestCase):
             else:
                 (shell / "core").symlink_to(ROOT / "shell" / "core", target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
-            for name in (view, "Geometry.js"):
+            for name in (view, "Brightness.js", "Geometry.js"):
                 if name not in files:
                     (module / name).symlink_to(MODULE_DIR / name)
             for name, text in files.items():
@@ -1675,6 +1681,52 @@ class PanelRestoreTests(unittest.TestCase):
         # Nunca dos a la vez, y sin releer tras las escrituras que salen bien.
         self.assertEqual(self.brightness_io, ["read-start", "read-end", "write-start", "write-end",
                                               "write-start", "write-end"])
+
+    def test_the_slider_keeps_the_last_asked_value_while_a_slow_write_is_pending(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "slide:25", "writes:1", "slide:80", "writes:2", "bright", "wait:60",
+                 "bright", "close"], extra=self.SLOW)
+        self.assertEqual([write[-1] for write in writes], ["25", "80"])
+        # Al acabar la primera escritura no vuelve a 25: la segunda sigue en curso.
+        self.assertEqual(self.bright(output), [("true 80", "-", "-")] * 2)
+
+    def test_going_back_to_the_read_value_during_a_write_is_written_too(self):
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "slide:60", "writes:1", "slide:40", "writes:2", "wait:60", "bright",
+                 "close"], extra=self.SLOW)
+        self.assertEqual([write[-1] for write in writes], ["60", "40"])
+        self.assertEqual(self.bright(output), [("true 40", "-", "-")])
+
+    def test_a_change_queued_for_one_monitor_is_not_lost_by_changing_another(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        writes, output = self.run_panel(
+            [], ["idle", "lit", "slide:25", "writes:1", "choose:1", "slide:50", "choose:0", "slide:80",
+                 "writes:3", "wait:60", "bright", "choose:1", "bright", "close"],
+            extra={**self.SLOW, "brightness": [self.LAPTOP, external]})
+        self.assertEqual([write[-2:] for write in writes],
+                         [["intel_backlight", "25"], ["5", "50"], ["intel_backlight", "80"]])
+        self.assertEqual(self.bright(output), [("true 80", "-", "-"), ("true 50", "-", "-")])
+
+    def test_closing_the_panel_during_a_slow_write_still_applies_the_last_asked_values(self):
+        external = {"name": "HDMI-A-1", "kind": "ddc", "state": "ok", "percent": 70, "ref": "5"}
+        writes, _ = self.run_panel(
+            [], ["idle", "lit", "slide:25", "writes:1", "slide:80", "choose:1", "slide:50", "close",
+                 "writes:3", "wait:60"], extra={**self.SLOW, "brightness": [self.LAPTOP, external]})
+        # Las dos que quedaban se lanzan sueltas y a la vez: su orden entre monitores no importa.
+        self.assertEqual(writes[0][-2:], ["intel_backlight", "25"])
+        self.assertCountEqual([write[-2:] for write in writes[1:]], [["intel_backlight", "80"], ["5", "50"]])
+        # La cortada no termina; las dos sueltas, sí.
+        self.assertEqual(self.brightness_io.count("write-end"), 2)
+
+    def test_closing_the_panel_repeats_the_write_it_cuts_off_and_sends_the_one_waiting_for_a_reading(self):
+        cases = {"cut": (["slide:25", "writes:1", "close", "writes:2"], ["25", "25"]),
+                 "reading": (["reread", "slide:25", "close", "writes:1"], ["25"]),
+                 "nothing pending": (["slide:25", "writes:1", "wait:60", "close"], ["25"])}
+        done = self.at_once({name: partial(self.run_panel, [], ["idle", "lit", *steps, "wait:60"], extra=self.SLOW)
+                             for name, (steps, _) in cases.items()})
+        for name, result in done.items():
+            with self.subTest(case=name):
+                self.assertEqual([write[-1] for write in result()[0]], cases[name][1])
 
     def test_an_older_reading_that_ends_after_a_change_does_not_overwrite_it(self):
         writes, output = self.run_panel(
