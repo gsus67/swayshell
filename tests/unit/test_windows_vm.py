@@ -1002,6 +1002,17 @@ class InstallingTests(InstallingCase):
                 self.assertEqual(self.act(name, answer="s")[0], 1)
                 self.assertEqual(podman.changes, [])
 
+    def test_opening_probes_once_while_windows_installs(self):
+        for ready, answers in ((False, [False, True]), (True, [False, False, True])):
+            with self.subTest(ready=ready):
+                if ready:
+                    windows_vm.mark_ready(self.podman)
+                with patch.object(windows_vm, "rdp_ready", side_effect=answers) as probe, \
+                        patch.object(windows_vm, "rdp_client", return_value="/usr/bin/xfreerdp3"), \
+                        patch.object(windows_vm.time, "sleep"), \
+                        patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(windows_vm.open_vm(runner=self.podman, popen=FakeClient()), 0)
+                self.assertEqual(probe.call_count, 3 if ready else 1)
 
 
 class ReplaceTests(InstallingCase):

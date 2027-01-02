@@ -1147,6 +1147,9 @@ def _reconfigure(values, language, runner, report):
 
 
 def _wait_for_rdp():
+    # Sin «ready» puede estar instalándose y no responderá: un solo sondeo.
+    if (read_state() or {}).get("ready") is not True:
+        return rdp_ready()
     print(t("startmenu.windows_vm_waiting"))
     deadline = time.monotonic() + RDP_WAIT_SECONDS
     while not rdp_ready():

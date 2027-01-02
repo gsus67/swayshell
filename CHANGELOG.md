@@ -12,6 +12,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **La máquina virtual de Windows ya no corta su instalación** (#721). Mientras Windows se instala,
   **Aplicar** no hace nada y lo dice, y **Detener** y **Reparar** piden un «sí» explícito. **Aplicar** y
   **Reparar** solo borran el contenedor anterior cuando el nuevo arranca; si falla, vuelve el anterior.
+- **Abrir Windows sin esperas inútiles** (#721). Si Windows aún no ha respondido nunca, ya no se
+  esperan dos minutos: se comprueba una vez y se abre el visor.
 
 ## v0.1.154
 
