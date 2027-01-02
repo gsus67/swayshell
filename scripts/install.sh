@@ -625,13 +625,13 @@ collect_optionals() {
 
 show_optionals() {
     local template=$1 index key report
-    local -a keys=()
+    local -a entry_keys=()
     for index in "${!optional_names[@]}"; do
         report=message
         # La pantalla final solo avisa de lo que se dejó marcado en la ventana.
         if $gui; then
-            read -ra keys <<<"${optional_keys[index]}"
-            for key in "${keys[@]}"; do
+            read -ra entry_keys <<<"${optional_keys[index]}"
+            for key in "${entry_keys[@]}"; do
                 if [[ " $ui_optional " == *" $key "* ]]; then report=ui_warn; fi
             done
         fi
