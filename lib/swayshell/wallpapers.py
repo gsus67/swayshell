@@ -475,10 +475,18 @@ def ipc_is_locked(timeout=IPC_QUERY_TIMEOUT):
 # plazo deben ser positivos: sin pausa se lanzarían consultas sin descanso y sin plazo no
 # se consultaría ninguna vez, así que se rechazan con ValueError.
 LOCK_CONFIRM_TOOLS_S = 2.0
-LOCK_CONFIRM_MARGIN_S = 1.0
+LOCK_CONFIRM_MARGIN_S = 0.6
 LOCK_CONFIRM_WINDOW = LOCK_CONFIRM_TOOLS_S + LOCK_CONFIRM_MARGIN_S
 LOCK_CONFIRM_DELAY = 0.15
 LOCK_CONFIRM_MIN_QUERY = 0.1
+
+# logind solo retrasa la suspensión InhibitDelayMaxSec (5 s por defecto): todos los plazos del
+# bloqueo, contando arrancar el respaldo, caben en LOCK_BUDGET_S, que deja margen para arrancar
+# `swayshellctl`. El respaldo recibe lo que quede del plazo y nunca menos de LOCK_LAUNCH_MIN_S.
+LOCK_BUDGET_S = 4.5
+LOCK_IPC_TIMEOUT_S = 0.8
+LOCK_PGREP_TIMEOUT_S = 0.3
+LOCK_LAUNCH_MIN_S = 0.5
 
 
 def confirm_shell_locked(*, delay=LOCK_CONFIRM_DELAY, window=LOCK_CONFIRM_WINDOW):
@@ -620,8 +628,8 @@ def listener_arguments(idle, lock_command, *, screen_off=0, swaymsg=None, before
     # `before-sleep` fires on logind's PrepareForSleep (suspend, hibernate, lid close) and, with
     # -w, swayidle holds logind's delay inhibitor until the lock command returns, which only
     # happens once the session is locked. logind caps that wait at InhibitDelayMaxSec (5 s by
-    # default; swayshell does not change the system configuration): a lock slower than that
-    # (IPC up to 12 s, its 3 s confirmation, then the swaylock fallback) does not hold the sleep.
+    # default; swayshell does not change the system configuration): a lock slower than that does
+    # not hold the sleep, so every deadline of `lock_session` adds up to less (LOCK_BUDGET_S).
     if before_sleep:
         arguments += ["before-sleep", lock_command]
     if swaymsg:
@@ -1136,10 +1144,10 @@ def check_applied(edits, sway_config, stopped):
     return result
 
 
-def run_command(arguments):
+def run_command(arguments, *, timeout=12):
     try:
         return subprocess.run(  # noqa: S603 - resolved executable and separately validated argument list
-            arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False,
+            arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
         ).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -1183,7 +1191,9 @@ def session_command(*arguments):
     return [runner, "--user", "--collect", "--quiet", "--expand-environment=no", *environment, *arguments]
 
 
-def lock_session_fallback(*, ipc_attempted=False):
+def lock_session_fallback(*, ipc_attempted=False, deadline=None):
+    if deadline is None:
+        deadline = time.monotonic() + LOCK_BUDGET_S
     locker, pgrep = executable("swaylock"), executable("pgrep")
     if not (locker and pgrep):
         raise WallpaperError("wallpaper.lock_failed" if ipc_attempted else "wallpaper.lock_tools_missing")
@@ -1192,24 +1202,29 @@ def lock_session_fallback(*, ipc_attempted=False):
         raise WallpaperError(missing)
     if not executable("systemd-run"):
         raise WallpaperError("wallpaper.lock_session_missing")
-    if run_command([pgrep, "-u", str(os.geteuid()), "-x", "swaylock"]):
+    # Only a swaylock on this session's display covers it: one of another session does not count.
+    display = f"WAYLAND_DISPLAY={os.environ['WAYLAND_DISPLAY']}"
+    if run_command([pgrep, "-u", str(os.geteuid()), "--env", display, "-x", "swaylock"],
+                   timeout=LOCK_PGREP_TIMEOUT_S):
         return
     # The unit outlives this process: lock_exec drops the request if this process is gone.
-    if not run_command(session_command(
+    launch = session_command(
         f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--",
         sys.executable, "-I", "-B", str(ROOT / "lib/swayshell/lock_exec.py"), str(os.getpid()), locker, "-f",
-    )):
+    )
+    if not run_command(launch, timeout=max(deadline - time.monotonic(), LOCK_LAUNCH_MIN_S)):
         raise WallpaperError("wallpaper.lock_failed")
 
 
 def lock_session():
+    deadline = time.monotonic() + LOCK_BUDGET_S
     if configured_lock_backend() == "swaylock" and not swaylock_dependencies():
-        lock_session_fallback()
+        lock_session_fallback(deadline=deadline)
         return
     ipc = ipc_lock_command()
-    if ipc and run_command(ipc) and confirm_shell_locked():
+    if ipc and run_command(ipc, timeout=LOCK_IPC_TIMEOUT_S) and confirm_shell_locked():
         return
-    lock_session_fallback(ipc_attempted=bool(ipc))
+    lock_session_fallback(ipc_attempted=bool(ipc), deadline=deadline)
 
 
 def change(action, target, mode, value, *, home, assets, library, sway_config, lock_config):

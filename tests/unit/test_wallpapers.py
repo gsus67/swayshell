@@ -375,7 +375,8 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(self.lock_config.read_bytes(), self.original_lock)
         self.assertEqual(list(self.sway_config.parent.iterdir()), [self.sway_config])
         first_probe, launch, second_probe = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(first_probe, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
+        self.assertEqual(first_probe, ["/usr/bin/pgrep", "-u", str(os.geteuid()),
+                                       "--env", "WAYLAND_DISPLAY=wayland-1", "-x", "swaylock"])
         self.assertEqual(second_probe, first_probe)
         self.assertEqual(launch[0], "/usr/bin/systemd-run")
         self.assertIn("--user", launch)
