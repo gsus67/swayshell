@@ -33,10 +33,10 @@ sys.stdout.buffer.write("".join(
     printf '%s' "${text//[^ -~]/�}"
 }
 
-# Usage: notify_failure SPANISH_BODY ENGLISH_BODY
+# Usage: notify SPANISH_BODY ENGLISH_BODY
 # The caller passes the text that comes from outside (file name, log path) already
 # through printable_text; the translated text of the program is never altered.
-notify_failure() {
+notify() {
     local body
     command -v notify-send >/dev/null || return 0
     case $(notification_language) in
@@ -96,19 +96,19 @@ make_log() {
 if (($# != 1)) || [[ $1 != /* ]] ||
     ! IFS= read -r -d '' file < <(realpath -ze -- "$1") ||
     ! IFS= read -r -d '' lexical < <(realpath -zms -- "$1") || [[ $file != "$lexical" || ! -f $file ]]; then
-    notify_failure 'Selecciona un archivo .exe o .msi que exista.' 'Select an existing .exe or .msi file.'
+    notify 'Selecciona un archivo .exe o .msi que exista.' 'Select an existing .exe or .msi file.'
     exit 2
 fi
 case $file in
     *.[mM][sS][iI]) args=(msiexec /i "$file") ;;
     *.[eE][xX][eE]) args=("$file") ;;
-    *) notify_failure 'Selecciona un archivo .exe o .msi que exista.' 'Select an existing .exe or .msi file.'; exit 2 ;;
+    *) notify 'Selecciona un archivo .exe o .msi que exista.' 'Select an existing .exe or .msi file.'; exit 2 ;;
 esac
 
 previous_umask=$(umask)
 umask 077
 if ! make_log "$file"; then
-    notify_failure 'No se pudo crear el registro de ejecución.' 'Could not create the launch log.'
+    notify 'No se pudo crear el registro de ejecución.' 'Could not create the launch log.'
     exit 1
 fi
 exec {log_lock}<&-
@@ -124,17 +124,33 @@ if ! command -v "$umu" >/dev/null; then
     if [[ ! -f $umu || ! -x $umu ]]; then
         printf '%s\n' 'umu-run is missing.' >&"$log_fd"
         log_text=$(printable_text "$log")
-        notify_failure "Falta umu-run. Registro: $log_text" "umu-run is missing. Log: $log_text"
+        notify "Falta umu-run. Registro: $log_text" "umu-run is missing. Log: $log_text"
         exit 127
     fi
 fi
 
+# The first launch builds the environment and shows no window for minutes.
+if [[ ! -e $WINEPREFIX/system.reg ]]; then
+    notify 'Preparando el entorno de Windows por primera vez; puede tardar varios minutos.' \
+        'Setting up the Windows environment for the first time; it can take several minutes.'
+fi
+
+# A failure within this time means that the program did not open; a later one,
+# that it ran and then ended with an error.
+early_failure_seconds=30
+started=$SECONDS
 (cd -- "${file%/*}/" && "$umu" "${args[@]}") >&"$log_fd" 2>&1
 result=$?
+elapsed=$((SECONDS - started))
 if ((result != 0)); then
     file_text=$(printable_text "$file")
     log_text=$(printable_text "$log")
-    notify_failure "No se pudo abrir $file_text (código $result). Registro: $log_text" \
-        "Could not open $file_text (exit $result). Log: $log_text"
+    if ((elapsed < early_failure_seconds)); then
+        notify "No se pudo abrir $file_text (código $result). Registro: $log_text" \
+            "Could not open $file_text (exit $result). Log: $log_text"
+    else
+        notify "$file_text terminó con código $result. Registro: $log_text" \
+            "$file_text ended with exit $result. Log: $log_text"
+    fi
 fi
 exit "$result"
