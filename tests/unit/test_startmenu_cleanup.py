@@ -318,6 +318,33 @@ class SystemCleanupTests(unittest.TestCase):
                              "-mindepth", "1", "-maxdepth", "1", "-type", "f", "-name", "core.*", "-links", "1", "-delete"))
             self.assertEqual(cleanup.journal_plan().command, (cleanup.JOURNALCTL, "--rotate", "--vacuum-size=50M"))
 
+    def test_only_the_orphaned_version_of_a_multiversion_package_is_removed(self):
+        # Two installed versions and only the old one orphaned; epoch and ~ ^ + occur in real versions.
+        old, new = "1:6.1~rc1^git+2-1.fc45", "1:6.2-1.fc45"
+        calls = []
+
+        def query(*command, codes=(0,)):
+            calls.append(command)
+            if "repoquery" not in command:
+                return []
+            form = next(str(arg) for arg in command if str(arg).startswith("--queryformat=")).partition("=")[2]
+            for tag, value in (("%{name}", "kernel-devel"), ("%{evr}", old), ("%{arch}", "x86_64")):
+                form = form.replace(tag, value)
+            return [form.removesuffix("\\n")]
+
+        with patch.object(cleanup, "available", return_value=True), \
+                patch.object(cleanup, "query", side_effect=query), \
+                patch.object(cleanup.task_progress, "active", return_value=Path("/nonexistent")):
+            plan = cleanup.orphan_plan("fedora")
+        orphan = f"kernel-devel-{old}.x86_64"
+        self.assertEqual(plan.names, (orphan,))
+        self.assertEqual(plan.command[-3:], ("remove", "--", orphan))
+        self.assertEqual(calls[-1], (cleanup.RPM, "-ql", "--", orphan))
+        self.assertFalse(any(new in str(arg) for arg in plan.command))
+        for unsafe in ("-y", "kernel devel", f"kernel-devel-{old}.x86_64 --assumeyes"):
+            with self.subTest(unsafe=unsafe), self.assertRaises(cleanup.CleanupError):
+                cleanup.package_names([unsafe])
+
     def test_window_orphan_removal_answers_the_manager_for_the_accepted_names(self):
         def query(*command, codes=(0,)):
             if "repoquery" in command:

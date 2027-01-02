@@ -27,7 +27,7 @@ JOURNAL_LIMIT = 50 * 1024 * 1024
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 MISSING = (FileNotFoundError, ProcessLookupError)
 LOCK_NAME = re.compile(r"\.X\d+-lock|.*\.lock|lock|\.lock", re.IGNORECASE)
-PACKAGE = re.compile(r"[A-Za-z0-9@_+][A-Za-z0-9@._+-]*", re.ASCII)
+PACKAGE = re.compile(r"[A-Za-z0-9@_+][A-Za-z0-9@._+:~^-]*", re.ASCII)
 PACKAGED_ARCHIVE = re.compile(r".+\.pkg\.tar(?:\.[a-z0-9]+)?(?:\.sig)?")
 TEMP = Path("/tmp")  # noqa: S108 - fixed cleanup category, never used for new files
 PROC = Path("/proc")
@@ -595,8 +595,9 @@ def orphan_plan(platform):
     if dnf and available(RPM):
         binary, no_plugins, no_repos, _ = dnf
         options = (binary, no_plugins, no_repos)
+        # Con versión: «nombre.arch» quitaría también las versiones instaladas que no son huérfanas.
         names = package_names(query(*options, "--quiet", "--cacheonly", "repoquery", "--unneeded",
-                                    "--queryformat=%{name}.%{arch}\\n"))
+                                    "--queryformat=%{name}-%{evr}.%{arch}\\n"))
         if not names:
             return None
         files = file_snapshot(query(RPM, "-ql", "--", *names))
