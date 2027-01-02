@@ -487,6 +487,9 @@ LOCK_BUDGET_S = 4.5
 LOCK_IPC_TIMEOUT_S = 0.8
 LOCK_PGREP_TIMEOUT_S = 0.3
 LOCK_LAUNCH_MIN_S = 0.5
+# Si arrancar el respaldo agota su plazo, cuánto más se espera a ver swaylock antes de fallar:
+# lock_exec descarta la petición cuando quien la hizo ya no vive.
+LOCK_LAUNCH_GRACE_S = 5.0
 
 
 def confirm_shell_locked(*, delay=LOCK_CONFIRM_DELAY, window=LOCK_CONFIRM_WINDOW):
@@ -1145,10 +1148,13 @@ def check_applied(edits, sway_config, stopped):
 
 
 def run_command(arguments, *, timeout=12):
+    """True si termina bien; None, no False, si vence el plazo: la orden pudo llegar a cursarse."""
     try:
         return subprocess.run(  # noqa: S603 - resolved executable and separately validated argument list
             arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
         ).returncode == 0
+    except subprocess.TimeoutExpired:
+        return None
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -1204,16 +1210,26 @@ def lock_session_fallback(*, ipc_attempted=False, deadline=None):
         raise WallpaperError("wallpaper.lock_session_missing")
     # Only a swaylock on this session's display covers it: one of another session does not count.
     display = f"WAYLAND_DISPLAY={os.environ['WAYLAND_DISPLAY']}"
-    if run_command([pgrep, "-u", str(os.geteuid()), "--env", display, "-x", "swaylock"],
-                   timeout=LOCK_PGREP_TIMEOUT_S):
+    probe = [pgrep, "-u", str(os.geteuid()), "--env", display, "-x", "swaylock"]
+    if run_command(probe, timeout=LOCK_PGREP_TIMEOUT_S):
         return
     # The unit outlives this process: lock_exec drops the request if this process is gone.
     launch = session_command(
         f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--",
         sys.executable, "-I", "-B", str(ROOT / "lib/swayshell/lock_exec.py"), str(os.getpid()), locker, "-f",
     )
-    if not run_command(launch, timeout=max(deadline - time.monotonic(), LOCK_LAUNCH_MIN_S)):
-        raise WallpaperError("wallpaper.lock_failed")
+    launched = run_command(launch, timeout=max(deadline - time.monotonic(), LOCK_LAUNCH_MIN_S))
+    # Aunque el nuestro falle, otro swaylock puede haber bloqueado ya la sesión.
+    if launched or run_command(probe, timeout=LOCK_PGREP_TIMEOUT_S):
+        return
+    if launched is None:
+        # La unidad puede estar ya en cola: salir ahora la anularía. Matar este proceso sí la anula.
+        grace = time.monotonic() + LOCK_LAUNCH_GRACE_S
+        while time.monotonic() < grace:
+            time.sleep(LOCK_CONFIRM_DELAY)
+            if run_command(probe, timeout=LOCK_PGREP_TIMEOUT_S):
+                return
+    raise WallpaperError("wallpaper.lock_failed")
 
 
 def lock_session():
@@ -1222,9 +1238,16 @@ def lock_session():
         lock_session_fallback(deadline=deadline)
         return
     ipc = ipc_lock_command()
-    if ipc and run_command(ipc, timeout=LOCK_IPC_TIMEOUT_S) and confirm_shell_locked():
+    # None: venció el plazo, pero el shell pudo recibir la orden y estar bloqueando.
+    sent = run_command(ipc, timeout=LOCK_IPC_TIMEOUT_S) if ipc else False
+    if sent is not False and confirm_shell_locked():
         return
-    lock_session_fallback(ipc_attempted=bool(ipc), deadline=deadline)
+    try:
+        lock_session_fallback(ipc_attempted=bool(ipc), deadline=deadline)
+    except WallpaperError:
+        # El shell pudo terminar de bloquear mientras el respaldo fallaba.
+        if sent is False or not ipc_is_locked(timeout=LOCK_IPC_TIMEOUT_S):
+            raise
 
 
 def change(action, target, mode, value, *, home, assets, library, sway_config, lock_config):

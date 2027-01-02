@@ -106,13 +106,13 @@ class LockIntegrationTests(unittest.TestCase):
         confirm.assert_called_once_with()
 
     @patch("swayshell.wallpapers.confirm_shell_locked")
-    @patch("swayshell.wallpapers.run_command", side_effect=[False, False])
+    @patch("swayshell.wallpapers.run_command", side_effect=[False, False, False])
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     @patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"})
     def test_default_swaylock_failure_is_reported(self, _, run, confirm):
         with self.assertRaisesRegex(bg.WallpaperError, "wallpaper.lock_failed"):
             bg.lock_session()
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
         confirm.assert_not_called()
 
     @patch("swayshell.wallpapers.confirm_shell_locked", return_value=True)
@@ -149,7 +149,8 @@ class LockIntegrationTests(unittest.TestCase):
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: "/usr/bin/quickshell" if name == "quickshell" else None)
     @patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"})
     def test_lock_session_reports_failure_when_is_locked_stays_false_without_fallback(self, _, _run, confirm):
-        with self.assertRaisesRegex(bg.WallpaperError, "wallpaper.lock_failed"):
+        with patch("swayshell.wallpapers.ipc_is_locked", return_value=False), \
+                self.assertRaisesRegex(bg.WallpaperError, "wallpaper.lock_failed"):
             bg.lock_session()
         confirm.assert_called_once_with()
 
@@ -601,6 +602,85 @@ class LockIntegrationTests(unittest.TestCase):
                 [(started, limit)] = self._run_lock_with_hung_ipc(hung)
                 # Contando lo que puede tardar en arrancar el respaldo (#729).
                 self.assertLess(started + limit, 5.0)
+
+    def _run_lock(self, answer):
+        """`lock_session` simulada; `answer(orden, segundos)` da (código, salida) o None si no responde."""
+        clock = {"now": 100.0}
+        calls = []
+
+        def run(arguments, **kwargs):
+            name = Path(arguments[0]).name
+            if name == "quickshell":
+                name = arguments[-1]
+            calls.append((name, clock["now"] - 100.0))
+            reply = answer(name, clock["now"] - 100.0)
+            if reply is None:
+                clock["now"] += kwargs["timeout"]
+                raise subprocess.TimeoutExpired(arguments, kwargs["timeout"])
+            clock["now"] += 0.01
+            return subprocess.CompletedProcess(arguments, reply[0], reply[1], "")
+
+        def sleep(seconds):
+            clock["now"] += seconds
+
+        environment = {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"}
+        with patch.dict(os.environ, environment), \
+                patch("swayshell.wallpapers.subprocess.run", side_effect=run), \
+                patch("swayshell.wallpapers.configured_lock_backend", return_value="quickshell"), \
+                patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
+                patch("swayshell.wallpapers.time.monotonic", side_effect=lambda: clock["now"]), \
+                patch("swayshell.wallpapers.time.sleep", side_effect=sleep):
+            bg.lock_session()
+        return calls, clock["now"] - 100.0
+
+    def test_a_lock_order_that_times_out_is_confirmed_before_starting_swaylock(self):
+        replies = {"lock": None, "isLocked": (0, "true\n")}
+        calls, elapsed = self._run_lock(lambda name, now: replies[name])
+        self.assertEqual([name for name, _ in calls], ["lock", "isLocked"])
+        self.assertLess(elapsed, bg.LOCK_BUDGET_S)
+
+    def test_a_slow_fallback_keeps_its_requester_alive_until_swaylock_appears(self):
+        def answer(name, now):
+            if name == "systemd-run":
+                return None
+            return (0, "") if name == "pgrep" and now >= 6 else (1, "")
+
+        calls, elapsed = self._run_lock(answer)
+        self.assertEqual([name for name, _ in calls].count("systemd-run"), 1)
+        self.assertGreaterEqual(elapsed, 6)
+
+    def test_a_fallback_that_never_locks_fails_after_a_bounded_wait(self):
+        seen = []
+
+        def answer(name, now):
+            seen.append(now)
+            return None if name == "systemd-run" else (1, "")
+
+        with self.assertRaisesRegex(bg.WallpaperError, "wallpaper.lock_failed"):
+            self._run_lock(answer)
+        self.assertGreaterEqual(seen[-1], bg.LOCK_LAUNCH_GRACE_S)
+        self.assertLess(seen[-1], bg.LOCK_BUDGET_S + bg.LOCK_LAUNCH_GRACE_S + 0.5)
+
+    def test_a_failed_fallback_is_not_reported_when_the_session_is_already_locked(self):
+        def run_with(locker):
+            launched = []
+
+            def answer(name, now):
+                if name == "lock":
+                    return 0, ""
+                if name == "systemd-run":
+                    launched.append(now)
+                    return 1, ""
+                if name == "pgrep":
+                    return (0 if launched and locker == "swaylock" else 1), ""
+                return 0, "true\n" if launched and locker == "shell" else "false\n"
+
+            self._run_lock(answer)
+            return len(launched)
+
+        for locker in ("swaylock", "shell"):
+            with self.subTest(locker=locker):
+                self.assertEqual(run_with(locker), 1)
 
     def test_the_lock_deadlines_add_up_below_the_logind_delay(self):
         worst = (bg.LOCK_IPC_TIMEOUT_S + bg.LOCK_CONFIRM_WINDOW + bg.LOCK_CONFIRM_MIN_QUERY
