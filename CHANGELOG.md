@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.158
+
 - **El brillo ya no salta al valor anterior** (#734). Mientras una escritura lenta
   (monitor externo) está en curso, el control enseña el último valor pedido y ese valor
   se aplica al terminar, también si se vuelve al de partida, se cambia el de otro
