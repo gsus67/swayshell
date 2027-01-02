@@ -11,6 +11,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Borrar los datos de Android ya no vacía carpetas montadas dentro** (#718). Si hay algo montado en ellos
   (por ejemplo, una carpeta personal con `mount --bind`), no se borra nada y se muestra qué desmontar.
+  Si no se pueden comprobar los montajes, los datos se conservan y se avisa.
 
 ## v0.1.149
 

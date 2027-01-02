@@ -781,6 +781,29 @@ class RemoveTest(AndroidTest):
         self.mount(mounted)
         self.assert_refused(mounted)
 
+    def test_unreadable_mounts_keep_the_data(self):
+        note = self.patch(android.task_progress, "note")
+        mountinfo = self.proc / "self/mountinfo"
+        breakages = {
+            # El \r parte la línea de mountinfo.
+            "línea partida": lambda: self.mount(self.data / "data/media/0/Mis\rfotos"),
+            "mountinfo ilegible": mountinfo.unlink,
+        }
+        for case, breakage in breakages.items():
+            with self.subTest(case):
+                breakage()
+                self.elevated.reset_mock()
+                note.reset_mock()
+                with patch("builtins.input", return_value="s"), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(android.remove(self.host()), 1)
+                self.assertEqual([call.args[1] for call in self.elevated.call_args_list],
+                                 [STOP_CONTAINER, ["remove-waydroid"]])
+                message = android.t("startmenu.android_data_mounts_unknown")
+                self.assertNotEqual(message, "startmenu.android_data_mounts_unknown")
+                self.assertIn(message, output.getvalue())
+                note.assert_called_once_with(message, keep=True)
+
     def test_mounts_outside_the_data_do_not_stop_the_deletion(self):
         self.mount(self.directory, self.data.parent, f"{self.data}-otro")
         self.assertEqual(self.remove("s")[-1], self.delete_data())

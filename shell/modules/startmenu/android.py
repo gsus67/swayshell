@@ -607,6 +607,12 @@ def remove(host):
                 print(message)
                 task_progress.note(message, keep=True)
                 return 1
+            except (cleanup.CleanupError, OSError):
+                # Sin saber qué hay montado no se borra nada.
+                message = t("startmenu.android_data_mounts_unknown")
+                print(message)
+                task_progress.note(message, keep=True)
+                return 1
             if command and (result := run_elevated(host, command)):
                 return result
         else:
